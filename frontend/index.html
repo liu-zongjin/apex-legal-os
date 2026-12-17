@@ -24,7 +24,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=20261217casenav2" />
+  <link rel="stylesheet" href="/static/style.min.css?v=20261217askreview1" />
   <link rel="stylesheet" href="/static/work-sidebar.css?v=20261215sidebar2" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=2026121301" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
@@ -231,7 +231,7 @@
   <script src="/static/apex-case-picker.js?v=1"></script>
   <script defer src="/static/mobile-brand.js?v=2"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
-<script src="/static/apex-downloads.js?v=20261128word"></script>
+<script src="/static/apex-downloads.js?v=20261217caseqa2"></script>
 <meta name="stella-system-messages" content="https://stella-admin.pages.dev/v1/messages">
 <link rel="stylesheet" href="/static/apex-system-messages.css?v=2026121301">
 <script src="/static/apex-system-messages.js?v=2026102003" defer></script>
@@ -2250,6 +2250,13 @@
           </button>
         </div>
       </div>
+        <button type="button" id="ask-task-cost" class="ask-task-cost" hidden
+                aria-controls="ask-task-cost-detail" aria-expanded="false" onclick="toggleAskTaskCost()">
+          <span></span>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5"></circle><path d="M8 7v4M8 4.5v1" stroke-linecap="round"></path>
+          </svg>
+        </button>
         <div class="ask-reasoning-picker" id="ask-reasoning-picker" hidden>
           <button class="ask-model-picker-btn" id="ask-reasoning-btn" type="button" onclick="toggleAskReasoningMenu(event)" aria-haspopup="dialog" aria-expanded="false" title="调节 DeepSeek 的思考深度">思考：<span id="ask-reasoning-label">快速</span><span aria-hidden="true">⌄</span></button>
           <div class="ask-reasoning-menu" id="ask-reasoning-menu" role="dialog" aria-label="思考深度" hidden>
@@ -2273,6 +2280,7 @@
         </svg>
       </button>
       </div>
+      <div id="ask-task-cost-detail" class="ask-task-cost-detail" hidden></div>
       </div>
     </div>
     <section class="ask-workspace-menu" id="ask-sources-menu" aria-label="检索来源" hidden>
@@ -2445,9 +2453,13 @@
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
           <span>本地文件</span>
         </button>
-        <button type="button" class="ask-file-action" id="ask-case-files-btn" onclick="closeAskWorkspaceMenu('files', true); openAskCaseFilePicker()" title="从已绑定的案件文件夹选择">
+        <button type="button" class="ask-file-action" id="ask-whole-case-btn" onclick="closeAskWorkspaceMenu('files', true); openAskCaseFilePicker({wholeCase:true})" title="直接使用整案智能检索，排除 Stella 办案成果">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4h4l1.2 1.4H14v7.1H2zM6 9l1.3 1.3L10 7.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>整个案件文件夹</span>
+        </button>
+        <button type="button" class="ask-file-action" id="ask-case-files-btn" onclick="closeAskWorkspaceMenu('files', true); openAskCaseFilePicker()" title="选择一个或多个文件夹和文件">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11zM5 2.8h5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span>案件文件</span>
+          <span>案件文件与子文件夹</span>
         </button>
     </section>
     <div class="ask-skill-menu ask-search-menu" id="ask-search-menu" role="menu" aria-label="选择联网搜索引擎" hidden>
@@ -3577,14 +3589,14 @@
   <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
   <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
-  <script defer src="/static/home-workbench.js?v=20261217casenav2"></script>
-  <script src="/static/apex-feature-loader.js?v=20261217casenav2"></script>
+  <script defer src="/static/home-workbench.js?v=20261217caseqa2"></script>
+  <script src="/static/apex-feature-loader.js?v=20261217askreview1"></script>
   <script src="/static/ask-reasoning-slider.js?v=2026121301"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=20261215settings">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=20261217casenav2"></script>
+  <script src="/static/app-bootstrap.js?v=20261217askreview1"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=5"></script>
   <script src="/static/sidebar-directory.js?v=20261215taxonomy2"></script>
@@ -3606,7 +3618,7 @@
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=536', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=544', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

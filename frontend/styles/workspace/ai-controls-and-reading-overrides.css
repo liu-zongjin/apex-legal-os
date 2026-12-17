@@ -369,8 +369,8 @@ body.dark-mode .body-web-import.body-web-palette {
 }
 .ask-case-source-preview[open] { display: flex; flex-direction: column; gap: var(--apex-space-3); }
 .ask-case-source-preview::backdrop { background: rgba(0, 0, 0, .4); }
-.ask-case-source-preview header,
-.ask-case-source-preview footer { display: flex; align-items: start; justify-content: space-between; gap: var(--apex-space-3); }
+.ask-case-source-preview > header,
+.ask-case-source-preview > footer { display: flex; align-items: start; justify-content: space-between; gap: var(--apex-space-3); }
 .ask-case-source-preview h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; margin: 0; }
 .ask-case-source-preview button { flex: none; white-space: nowrap; }
 .ask-case-source-preview [data-note] { margin: 0; color: var(--text-secondary); font-size: 13px; overflow-wrap: anywhere; }
@@ -384,7 +384,39 @@ body.dark-mode .body-web-import.body-web-palette {
 }
 .ask-case-source-preview [data-body] p { white-space: pre-wrap; line-height: 1.8; }
 .ask-case-source-preview [data-body] small { color: var(--text-secondary); }
-.ask-case-source-preview [data-body] .match { background: #fff1bc; color: #211b13; }
+.ask-case-source-preview [data-word] {
+  background: var(--apex-surface-solid);
+  color: var(--apex-text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.ask-case-source-preview [data-word] section { padding: var(--apex-space-2); }
+.ask-case-source-preview [data-word] p { margin: var(--apex-space-1) 0 0; }
+.ask-case-source-preview .word-table { overflow-x: auto; margin-block: var(--apex-space-2); }
+.ask-case-source-preview .word-table table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.7; }
+.ask-case-source-preview .word-table caption { text-align: start; padding: var(--apex-space-2); color: var(--apex-text-secondary); }
+.ask-case-source-preview .word-table :is(th, td) {
+  padding: var(--apex-space-2);
+  border: 1px solid var(--apex-border-subtle);
+  text-align: start;
+  vertical-align: top;
+}
+.ask-case-source-preview .word-table th {
+  width: 1%;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--apex-text-secondary);
+  background: var(--apex-surface-muted);
+}
+.ask-case-source-preview .word-table td { min-width: 6em; white-space: pre-wrap; }
+.ask-case-source-preview [data-word] .match { background: var(--kb-theme-soft); }
+.ask-case-source-preview .word-table .match th { color: var(--kb-theme-ink); background: var(--kb-theme-surface); }
+.ask-case-source-preview [data-word] mark { color: inherit; background: var(--kb-theme-line); }
+@media (max-width: 600px) {
+  .ask-case-source-preview [data-word] { padding: var(--apex-space-1); }
+  .ask-case-source-preview .word-table :is(th, td) { padding-inline: var(--apex-space-1); }
+}
 .ask-case-source-preview [data-paper] { padding: 0; background: var(--bg-secondary); }
 .ask-case-source-preview [data-paper] img { display: block; max-width: 100%; height: auto; margin-inline: auto; }
 .ask-case-source-preview iframe { display: block; width: 100%; height: 100%; border: 0; }
@@ -802,6 +834,41 @@ body.dark-mode .ask-panel .ask-search-menu .ask-skill-menu-item { color:var(--te
 .ask-panel .ask-composer-toolbar .ask-file-actions .ask-workspace-control:hover,
 .ask-panel .ask-composer-toolbar .ask-file-actions .ask-workspace-control[aria-expanded="true"] { background: var(--bg-soft); }
 .ask-panel .ask-composer-toolbar .ask-reasoning-picker { position: static; flex: none; margin-left: auto; }
+.ask-panel .ask-composer-toolbar .ask-task-cost:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--apex-space-1);
+  margin-inline-start: auto;
+  min-height: 32px;
+  padding-inline: var(--apex-space-2);
+  background: transparent;
+  color: var(--apex-text-secondary);
+  border: 0;
+  border-radius: var(--apex-radius-md);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ask-panel .ask-composer-toolbar .ask-task-cost:not([hidden]) + .ask-reasoning-picker { margin-left: 0; }
+.ask-panel .ask-composer-toolbar .ask-task-cost:is(:hover, [aria-expanded="true"]) {
+  background: var(--bg-soft);
+  color: var(--kb-theme-ink);
+}
+.ask-panel .ask-task-cost-detail {
+  padding: var(--apex-space-2);
+  margin-top: var(--apex-space-1);
+  border-top: 1px solid var(--border);
+  color: var(--apex-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  max-height: min(20vh, 144px);
+  overflow-y: auto;
+}
 .ask-panel .ask-composer-toolbar .ask-send-btn { position: static !important; flex: none; transform: none; }
 .ask-panel .ask-composer-toolbar .ask-skill-btn-label { max-width: min(13ch, 35vw); }
 @media (max-width: 600px) {

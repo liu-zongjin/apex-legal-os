@@ -220,6 +220,10 @@ def sync_message(conn, key, record, case_id, existed):
     started = conn.execute('SELECT started_ms FROM ai_context_meta WHERE id=1').fetchone()[0]
     eligible = old['eligible'] if old else int(not existed and record.get('contextEligible') is True and int(record.get('ts') or 0) >= started)
     usage = record.get('contextUsage') or {}
+    # Like context counters, per-answer cost is display metadata only. Keep it
+    # out of the message text used for summarisation, exports and future prompts.
+    if record.get('role') == 'ai' and isinstance(record.get('taskCost'), dict):
+        usage = {**usage, 'task_cost': record['taskCost']}
     private_answer = record.get('role')=='ai' and bool(usage.get('private_context'))
     no_memory = max(int(bool(record.get('noMemory'))),int(private_answer),old['no_memory'] if old else 0)
     # Saving or changing a conversation's scope cannot turn its old messages
@@ -234,7 +238,7 @@ def sync_message(conn, key, record, case_id, existed):
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET
         no_memory=excluded.no_memory,content_hash=excluded.content_hash,case_id=excluded.case_id,
         usage_json=excluded.usage_json,request_id=excluded.request_id''',
-        (mid,key,eligible,no_memory,digest,case_id,json.dumps(record.get('contextUsage'),ensure_ascii=False),str(record.get('requestId') or '')))
+        (mid,key,eligible,no_memory,digest,case_id,json.dumps(usage or None,ensure_ascii=False),str(record.get('requestId') or '')))
 
 
 def finish_save(conn, key, ids):

@@ -6297,8 +6297,13 @@ function openAutomatedFilingTab(caseId = 0) {
 function openCaseWorkflowsTab(caseId = 0, caseTitle = '', mode = '') {
   const id = Number(caseId || 0);
   const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_WORKFLOWS && Number(tab.data?.caseId || 0) === id && (tab.data?.mode || '') === mode);
-  if (existing) { switchTab(existing.id); return; }
-  openTab(TAB_TYPES.CASE_WORKFLOWS, caseTitle ? `${caseTitle} · 案件中台` : (mode==='tasks'?'材料分析任务':'案件中台'), {caseId:id,mode});
+  const returnTabId = tabState.activeTabId;
+  if (existing) {
+    if (existing.id !== returnTabId) existing.data.returnTabId = returnTabId;
+    switchTab(existing.id);
+    return;
+  }
+  openTab(TAB_TYPES.CASE_WORKFLOWS, caseTitle ? `${caseTitle} · 案件中台` : (mode==='tasks'?'材料分析任务':'案件中台'), {caseId:id,mode,returnTabId});
 }
 
 function openCaseArchiveTab(caseId = 0, caseTitle = '') {
@@ -18336,8 +18341,9 @@ async function bulkDeleteSelected() {
 const ARTICLE_TRASH_PAGE_SIZE = 100;
 const articleTrashState = { items: [], total: 0, selected: new Set(), loading: false, opener: null };
 
-function confirmArticleTrashAction(title, message, confirmLabel = '确认', danger = false) {
+function confirmArticleTrashAction(title, message, confirmLabel = '确认', danger = false, options = {}) {
   return new Promise(resolve => {
+    if (options.signal?.aborted) return resolve(false);
     const previousFocus = document.activeElement;
     const overlay = document.createElement('div');
     overlay.className = 'article-trash-confirm-overlay';
@@ -18352,15 +18358,32 @@ function confirmArticleTrashAction(title, message, confirmLabel = '确认', dang
       </section>`;
     overlay.querySelector('#article-trash-confirm-title').textContent = title;
     overlay.querySelector('#article-trash-confirm-message').textContent = message;
+    if (options.multiline) {
+      const text = overlay.querySelector('#article-trash-confirm-message');
+      text.classList.add('multiline');
+      text.tabIndex = 0;
+    }
+    if (options.cancelLabel) overlay.querySelector('[data-confirm="cancel"]').textContent = options.cancelLabel;
     overlay.querySelector('[data-confirm="accept"]').textContent = confirmLabel;
     const finish = accepted => {
+      options.signal?.removeEventListener('abort', cancel);
       document.removeEventListener('keydown', onKey);
       overlay.remove();
       previousFocus?.focus?.({ preventScroll: true });
       resolve(accepted);
     };
+    const cancel = () => finish(false);
+    options.signal?.addEventListener('abort', cancel, {once:true});
     const onKey = event => {
       if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+      if (options.multiline && event.key === 'Tab') {
+        const first = overlay.querySelector('p');
+        const last = overlay.querySelector('[data-confirm="accept"]');
+        if (document.activeElement === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }
     };
     overlay.addEventListener('click', event => {
       if (event.target === overlay || event.target.closest('[data-confirm="cancel"]')) finish(false);
@@ -29367,6 +29390,12 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-workflows' && e.data.version === 1) {
       if (!getCaseManagerTabForMessageSource(e.source)) return;
       openCaseWorkflowsTab(e.data.caseId, e.data.caseTitle || '');
+    } else if (e.origin === location.origin && e.data?.type === 'apex:case-hub-back' && e.data.version === 1) {
+      const hub = tabState.tabs.find(tab => tab.id === tabState.activeTabId && tab.type === TAB_TYPES.CASE_WORKFLOWS);
+      if (!hub || !e.source || document.getElementById(hub.id)?.querySelector('iframe')?.contentWindow !== e.source) return;
+      const target = hub.data?.returnTabId;
+      if (target === 'main' || (target !== hub.id && tabState.tabs.some(tab => tab.id === target))) switchTab(target);
+      else activateCaseHome();
     } else if (e.origin === location.origin && ['apex:case-hub-knowledge', 'apex:case-hub-research-history'].includes(e.data?.type) && e.data.version === 1) {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const caseId = Number(e.data.caseId);
@@ -30244,8 +30273,37 @@ let askResearchProgressTimer = null;
 let askResearchProgressPollTimer = null;
 let askPendingLocalFiles = [];
 
+function askCaseReadMode(files) {
+  if (files?.type !== 'case_files' || !Array.isArray(files.paths)) return '';
+  const whole = files.paths.length === 1 && files.paths[0] === '__CASE_ROOT__';
+  if (!whole && !files.paths.some(path => typeof path === 'string' && path.endsWith('/'))) return '';
+  return files.caseReadMode === 'full' ? 'full' : 'smart';
+}
+
+function askCaseScopeLabel(files) {
+  const mode = askCaseReadMode(files);
+  if (!mode) return '';
+  const folders = files.paths.filter(path => path.endsWith('/')).length;
+  const singles = files.paths.length - folders;
+  const scope = folders ? `${folders} 个文件夹${singles ? `、${singles} 个文件` : ''}` : '整个案件文件夹';
+  return `${scope} · ${mode === 'full' ? '全卷审阅' : '智能检索'}`;
+}
+
 function cloneAskContext(context) {
-  return context ? JSON.parse(JSON.stringify(context)) : null;
+  if (!context) return null;
+  const copy = JSON.parse(JSON.stringify(context));
+  const files = copy.type === 'combined' ? copy.files : copy;
+  // Earlier conversations could carry an hour-long OCR permission for the entire folder.
+  const mode = askCaseReadMode(files);
+  if (mode) {
+    const wholeCase = files.paths.length === 1 && files.paths[0] === '__CASE_ROOT__';
+    // A directory is one dynamic scope, never a snapshot of its children.
+    const entries = wholeCase ? [] : files.paths.map(path => ({
+      path, name:path.replace(/\/$/, '').split('/').pop(), is_directory:path.endsWith('/'),
+    }));
+    Object.assign(files, {wholeCase, caseReadMode:mode, files:entries, allowCloudOcr:false, ocrConsentUntil:0});
+  }
+  return copy;
 }
 
 function saveAskDraft(input) {
@@ -30654,7 +30712,7 @@ function askCombinedSummary(context) {
   if (kinds.includes('files')) {
     const files = context.files || {};
     const count = Number(files.files?.length || files.paths?.length || 0);
-    parts.push(files.wholeCase ? '案件文件（整个绑定文件夹）' : `${files.type === 'local_attachments' ? '本地文件' : '案件文件'}（${count} 个）`);
+    parts.push(askCaseScopeLabel(files) || `${files.type === 'local_attachments' ? '本地文件' : '案件文件'}（${count} 个）`);
   }
   return parts.join(' + ') || '未选择来源';
 }
@@ -30683,7 +30741,12 @@ function releaseAskMcpSourcesForLocalUse() {
 /** 选择文件后：已有明确范围时叠加为组合，全库状态仍按原来的替换行为。 */
 function applyAskFilesContext(filesContext) {
   releaseAskMcpSourcesForLocalUse();
+  askLocalSourceMemory = null;
   if (askContext?.type === 'combined') {
+    if (filesContext.type === 'case_files' && askContext.kb?.type === 'case_articles' &&
+        Number(askContext.kb.caseId) !== Number(filesContext.caseId)) {
+      throw new Error('当前知识库已限定其他案件的文章，请先退出原范围');
+    }
     askContext = {...askContext, files: filesContext, kinds: [...new Set([...(askContext.kinds || []), 'files'])]};
     if (askSourceMode === 'hybrid') askSourceMode = 'local_only';
     return true;
@@ -31294,6 +31357,7 @@ function restoreAskLocalScope() {
 function refreshAskSourceScope() {
   syncAskContextToActiveTab();
   _updateAskContextBar();
+  renderAskSelectedFiles();
   renderAskHistory();
   renderAskHistoryIndex();
   updateAskSourceModeUI();
@@ -31386,7 +31450,7 @@ function updateAskSourceModeUI() {
   updateCaseAiFocusBar();
   const title = document.getElementById('ask-panel-title');
   if (title) title.textContent = isCaseDatabase ? '案件 AI 管理' : isCombined ? 'AI增强 · 组合' : isFada ? '法答网 AI增强' : 'AI增强';
-  ['ask-capability-map-btn', 'ask-skill-btn', 'ask-local-files-btn', 'ask-case-files-btn'].forEach(id => {
+  ['ask-capability-map-btn', 'ask-skill-btn', 'ask-local-files-btn', 'ask-case-files-btn', 'ask-whole-case-btn'].forEach(id => {
     const element = document.getElementById(id);
     if (element) { element.hidden = isCaseDatabase; element.style.display = isCaseDatabase ? 'none' : ''; }
   });
@@ -31420,7 +31484,7 @@ function updateAskSourceModeUI() {
       : isCaseDatabase ? (askContext.caseId ? '案件 AI 管理：围绕所选案件及其已同步资料回答' : '案件 AI 管理：基于全部案件及一张网已同步资料回答（含已归档案件）')
       : isFada ? '仅基于所选法答网精选答问原文回答'
       : isDirectAi ? (askSourceMode === 'direct_ai_web' ? '直接问 AI：联网搜索公开网页，由所选模型回答' : '直接问 AI：使用模型自身知识回答')
-      : isCaseFiles ? `基于${askContext.wholeCase ? '整个绑定的案件文件夹' : ` ${Number(askContext.files?.length || 0)} 个${askContext.type === 'local_attachments' ? '本地' : '案件'}文件`}${askContext.includeAuthoritative ? '、权威法律来源' : ''}${askContext.includePublicWeb ? '及一般互联网' : ''}回答`
+      : isCaseFiles ? `基于${askCaseScopeLabel(askContext) || ` ${Number(askContext.files?.length || 0)} 个${askContext.type === 'local_attachments' ? '本地' : '案件'}文件`}${askContext.includeAuthoritative ? '、权威法律来源' : ''}${askContext.includePublicWeb ? '及一般互联网' : ''}回答`
       : isAutoMcp ? '综合问答：本地知识库 + AI 按问题自动挑选相关 MCP（法答网与文件不参与）'
       : isPublicWeb ? '仅检索网络公开裁判文书'
       : '仅基于本地知识库回答，不调用任何 MCP';
@@ -32235,6 +32299,7 @@ function setAskSourceMode(mode) {
     renderAskHistoryIndex();
   }
   closeAskMcpMenu();
+  renderAskSelectedFiles();
   updateAskSourceModeUI();
   const input = document.getElementById('ask-input');
   if (input) input.focus();
@@ -32371,6 +32436,9 @@ function getStableAskHistoryHash(value) {
 
 function getAskBaseHistoryKey(ctx) {
   if (!ctx) return 'ask_history_global';
+  // Keep existing file and root history keys. New directory scopes are order-independent.
+  const directoryKey = files => files.type === 'case_files' && files.paths?.some(path => String(path).endsWith('/'))
+    ? JSON.stringify([files.caseReadMode === 'full' ? 'full' : 'smart', [...new Set(files.paths)].sort()]) : '';
   if (ctx.type === 'combined') {
     const kinds = [...new Set(ctx.kinds || [])].sort();
     const parts = [kinds.join('+')];
@@ -32379,7 +32447,7 @@ function getAskBaseHistoryKey(ctx) {
     if (kinds.includes('files')) {
       const files = ctx.files || {};
       parts.push(String(files.type || ''), String(files.caseId || ''), String(files.sessionId || ''),
-        getStableAskHistoryHash(JSON.stringify(files.paths || files.files || [])));
+        getStableAskHistoryHash(directoryKey(files) || JSON.stringify(files.paths || files.files || [])));
     }
     return `ask_history_combined_${getStableAskHistoryHash(parts.join('|'))}`;
   }
@@ -32396,7 +32464,7 @@ function getAskBaseHistoryKey(ctx) {
   if (ctx.type === 'results') return `ask_history_results_${(ctx.ids || []).map(Number).filter(Boolean).join('_')}`;
   if (ctx.type === 'case_files') {
     const paths = [...new Set((ctx.paths || []).map(value => String(value)))].sort((left, right) => left.localeCompare(right, 'zh-CN'));
-    return `ask_history_case_files_${Number(ctx.caseId || 0)}_${getStableAskHistoryHash(paths.join('\n'))}`;
+    return `ask_history_case_files_${Number(ctx.caseId || 0)}_${getStableAskHistoryHash(directoryKey(ctx) || paths.join('\n'))}`;
   }
   if (ctx.type === 'local_attachments') return `ask_history_local_files_${ctx.sessionId || getStableAskHistoryHash(JSON.stringify(ctx.files || []))}`;
   return 'ask_history_global';
@@ -32475,6 +32543,10 @@ function syncAskConversationView(showLoading = true) {
   if (askContext?.caseHub) updateCaseHubDraftControls();
   const send = document.getElementById('ask-send-btn');
   if (send) send.disabled = !!task;
+  if (document.getElementById('ask-task-cost')) {
+    const latest = task ? null : askHistoryCache.get(key)?.at(-1);
+    renderAskTaskCost(task ? task.taskCost : latest?.taskCost, !!task, task?.requestId || latest?.requestId || latest?.id);
+  }
   removeAskLoading();
   if (showLoading && task) {
     showAskLoading(task.loadingExtra || '（正在后台生成，可自由切换对话）');
@@ -32607,6 +32679,9 @@ function getAskScopeLabel(ctx) {
   if (ctx.type === 'domain') return `领域 · ${ctx.domain}`;
   if (ctx.type === 'author') return `作者 · ${ctx.author}`;
   if (ctx.type === 'results') return '当前检索结果';
+  if (ctx.type === 'combined' && ctx.kinds?.includes('files') && ctx.files?.type === 'case_files') {
+    return askCaseScopeLabel(ctx.files) || `案件文件 · ${ctx.files.paths?.length || 0} 个文件`;
+  }
   if (ctx.type === 'case_files') return `案件文件 · ${ctx.caseTitle || '当前案件'}`;
   if (ctx.type === 'local_attachments') return `本地文件 · ${Number(ctx.files?.length || 0)} 个文件`;
   return '知识库范围';
@@ -32667,6 +32742,7 @@ const askHistoryTypeOptions = {
 };
 
 function getAskHistoryType(context) {
+  if (context?.type === 'combined' && context.kinds?.includes('files') && context.files?.type === 'case_files') return 'case_files';
   if (context?.type === 'case_database' && Number(context.caseId) > 0) return 'focused';
   return Object.prototype.hasOwnProperty.call(askHistoryTypeOptions.enhance, context?.type) || context?.type === 'case_database'
     ? context.type : 'global';
@@ -32991,12 +33067,13 @@ function openAskHistoryEntry(encodedKey) {
     const leavesEmptyDraft = key !== previousKey && askEmptyConversationCreatedAt.has(previousKey)
       && !askHistoryCache.get(previousKey)?.length;
     const emptyContext = !records.length && key === previousKey ? askContext : null;
-    askContext = records.find(item => item.askContext)?.askContext || emptyContext;
+    askContext = cloneAskContext(records.find(item => item.askContext)?.askContext || emptyContext);
     askSourceMode = sourceModeForAskContext(askContext);
     updateAskSourceModeUI();
     activateAskHistoryKey(key, askContext);
     syncAskContextToActiveTab();
     _updateAskContextBar();
+    renderAskSelectedFiles();
     renderAskHistory();
     renderAskHistoryIndex(undefined, leavesEmptyDraft ? 'discard' : '');
     if (!document.getElementById('ask-panel')?.classList.contains('fullscreen')) toggleAskHistorySidebar(false);
@@ -33052,6 +33129,7 @@ async function createNewAskConversation() {
   await ensureAskHistoryLoaded();
   askHistorySelections[getAskHistoryWorkspace()] = getAskContextCaseLink(askContext) ? 'cases' : 'temporary';
   startFreshAskConversation();
+  renderAskSelectedFiles();
   const input = document.getElementById('ask-input');
   input?.focus({ preventScroll: true });
   renderAskHistory();
@@ -33068,12 +33146,20 @@ function chooseAskLocalFiles() {
 
 async function handleAskLocalFiles(fileList) {
   const files = Array.from(fileList || []);
-  if (!files.length || askPendingLocalFiles.length) return;
+  if (!files.length) return;
   if (askContext?.caseHub) return showToast('请从「案件文件」选择本案材料', 'warning');
   const historyKey = getAskHistoryKey(askContext);
+  if (askPendingLocalFiles.some(file => file.historyKey === historyKey)) {
+    return showToast('正在读取本地文件，请稍候再添加。', 'warning');
+  }
+  const originalTab = tabState.activeTabId;
   const model = document.getElementById('ask-model-select')?.value || DEFAULT_AI_ASK_MODEL;
-  const stillInConversation = () => getAskHistoryKey(askContext) === historyKey && !askContext?.caseHub;
-  askPendingLocalFiles = files.map((file, index) => ({id: String(index), name: file.name, size: file.size, pending: true}));
+  const stillInConversation = () => tabState.activeTabId === originalTab &&
+    getAskHistoryKey(askContext) === historyKey && !askContext?.caseHub;
+  // A different conversation can start a preparation while this one is waiting for OCR.
+  askPendingLocalFiles.push(...files.map((file, index) => ({
+    id: String(index), name: file.name, size: file.size, pending: true, historyKey,
+  })));
   renderAskSelectedFiles();
   try {
     const buildForm = allowOcr => {
@@ -33100,17 +33186,17 @@ async function handleAskLocalFiles(fileList) {
     if (!stillInConversation()) throw new Error('对话已切换，请回到原对话重新选择本地文件');
     const incomingFiles = {type: 'local_attachments', sessionId: data.session_id, files: data.files || []};
     if (!applyAskFilesContext(incomingFiles)) askContext = incomingFiles;
-    askPendingLocalFiles = [];
-    const tab = tabState.tabs.find(item => item.type === TAB_TYPES.AI_ASK);
-    if (tab) tab.data = {...(tab.data || {}), context: JSON.parse(JSON.stringify(askContext)), freshStart: true};
+    const tab = tabState.tabs.find(item => item.id === originalTab && item.type === TAB_TYPES.AI_ASK);
+    if (tab?.data) tab.data.freshStart = false;
     syncAskSourceModeFromSources();
     startFreshAskConversation();
-    _updateAskContextBar(); updateAskSourceModeUI(); renderAskSelectedFiles(); renderAskHistory();
+    _updateAskContextBar(); updateAskSourceModeUI(); renderAskHistory();
     showToast(`已选择 ${Number(askCurrentFilesContext()?.files?.length || 0)} 个本地文件`, 'success');
   } catch (error) {
-    askPendingLocalFiles = [];
-    renderAskSelectedFiles();
     if (error.message !== '已取消 OCR 识别') showToast(error.message || '本地文件准备失败', 'error');
+  } finally {
+    askPendingLocalFiles = askPendingLocalFiles.filter(file => file.historyKey !== historyKey);
+    renderAskSelectedFiles();
   }
 }
 
@@ -33118,24 +33204,46 @@ function renderAskSelectedFiles() {
   const container = document.getElementById('ask-selected-files');
   if (!container) return;
   const fileContext = askCurrentFilesContext();
-  const files = askPendingLocalFiles.length ? askPendingLocalFiles : (fileContext?.files || []);
-  container.hidden = !files.length && !fileContext?.wholeCase;
-  if (fileContext?.wholeCase) { container.innerHTML = '<span class="ask-selected-file"><span>整个绑定的案件文件夹（不含 Stella 办案成果）</span><button type="button" class="ask-selected-file-remove" aria-label="取消整个案件文件夹" onclick="removeAskSelectedFile(0)">×</button></span>'; document.getElementById('ask-panel')?.classList.add('has-selected-files'); return; }
-  container.innerHTML = files.map((file, index) => `<span class="ask-selected-file" title="点击右侧 × 可单独取消这个文件：${escapeHtml(file.path || file.name || '')}">
-    <span>${file.pending ? '正在读取… ' : ''}${escapeHtml(file.name || '文件')}</span>
-    ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消这个文件" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>`}
+  const historyKey = askPendingLocalFiles.length ? getAskHistoryKey(askContext) : '';
+  const pending = askPendingLocalFiles.filter(file => !file.historyKey || file.historyKey === historyKey);
+  const files = pending.length ? pending : (fileContext?.files || []);
+  const folderLabel = !pending.length && askCaseScopeLabel(fileContext);
+  const boundCase = !pending.length && fileContext?.type === 'case_files' && Number(fileContext.caseId) > 0;
+  const whole = folderLabel && fileContext.paths[0] === '__CASE_ROOT__';
+  container.hidden = !files.length && !boundCase;
+  document.getElementById('ask-panel')?.classList.toggle('has-selected-files', !container.hidden);
+  if (whole) {
+    container.innerHTML = `<span class="ask-selected-file">
+      <button type="button" id="ask-edit-case-files" class="ask-case-scope" title="选择子文件夹、文件或更改阅读方式" onclick="openAskCaseFilePicker()">${folderLabel} ▾</button>
+      <button type="button" class="ask-selected-file-remove" aria-label="取消整个案件文件夹" onclick="removeAskSelectedFile(0)">×</button>
+    </span>`;
+    return;
+  }
+  const shortcuts = boundCase ? `<span class="ask-selected-file ask-case-shortcuts">
+    <button type="button" class="ask-case-scope" id="ask-use-whole-case" title="直接切换到整个案件文件夹 · 智能检索，包含子文件夹，排除 Stella 办案成果" onclick="openAskCaseFilePicker({wholeCase:true})">切换到整案</button>
+    <button type="button" class="ask-case-scope" id="ask-edit-case-files" title="选择文件夹、文件或更改阅读方式" onclick="openAskCaseFilePicker()">${folderLabel || '选择材料'} ▾</button>
+  </span>` : '';
+  container.innerHTML = shortcuts + files.map((file, index) => `<span class="ask-selected-file" title="${escapeHtml(file.path || file.name || '')}">
+    ${file.is_directory ? '<span class="ask-tree-icon" aria-label="文件夹">' + renderFinderFolderIcon([]) + '</span>' : ''}
+    <span>${file.pending ? '正在读取… ' : ''}${escapeHtml(file.is_directory ? file.path.slice(0, -1) : file.name || '文件')}</span>
+    ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消选择" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>`}
   </span>`).join('');
-  document.getElementById('ask-panel')?.classList.toggle('has-selected-files', files.length > 0);
 }
 
 function removeAskSelectedFile(index) {
   const fileContext = askCurrentFilesContext();
   if (!fileContext) return;
-  if (fileContext.wholeCase) { fileContext.wholeCase = false; fileContext.files = []; fileContext.paths = []; }
+  const wasFolder = askCaseReadMode(fileContext);
   const files = [...(fileContext.files || [])];
   files.splice(index, 1);
   fileContext.files = files;
   if (fileContext.type === 'case_files') fileContext.paths = files.map(file => file.path);
+  if (wasFolder) {
+    fileContext.wholeCase = false;
+    fileContext.allowCloudOcr = false;
+    fileContext.ocrConsentUntil = 0;
+    if (!askCaseReadMode(fileContext)) delete fileContext.caseReadMode;
+  }
   if (askContext?.caseHub) {
     askContext = {...askContext, files: files.length ? fileContext : {...fileContext, allowCloudOcr: false, ocrConsentUntil: 0}};
   } else if (askContext?.type === 'combined') {
@@ -33148,9 +33256,9 @@ function removeAskSelectedFile(index) {
   } else if (!files.length) {
     askContext = null;
   }
-  const tab = tabState.tabs.find(item => item.type === TAB_TYPES.AI_ASK);
-  if (tab) tab.data = {...(tab.data || {}), context: askContext ? JSON.parse(JSON.stringify(askContext)) : null};
   syncAskSourceModeFromSources();
+  if (wasFolder) startFreshAskConversation();
+  else syncAskContextToActiveTab();
   _updateAskContextBar(); updateAskSourceModeUI(); renderAskSelectedFiles(); renderAskHistory();
 }
 
@@ -33183,9 +33291,21 @@ function ensureAskCaseFilePicker() {
       <input type="checkbox" id="ask-case-file-whole" aria-labelledby="ask-case-file-whole-label" aria-describedby="ask-case-file-whole-description" onchange="toggleAskCaseWholeFolder(this.checked)">
       <span><strong id="ask-case-file-whole-label">使用整个案件文件夹</strong><small id="ask-case-file-whole-description">包含子文件夹，排除 Stella 办案成果</small></span>
     </label>
+    <div id="ask-case-read-mode" hidden>
+      <div role="group" aria-label="案件文件阅读方式" aria-describedby="ask-case-read-hint">
+        <button type="button" data-case-read-mode="smart" onclick="setAskCaseReadMode('smart')">智能检索</button>
+        <button type="button" data-case-read-mode="full" onclick="setAskCaseReadMode('full')">全卷审阅</button>
+      </div>
+      <small id="ask-case-read-hint" role="status"></small>
+    </div>
     <div class="ask-case-file-picker-path" id="ask-case-file-picker-path" role="status" hidden>文件列表</div>
     <div class="ask-case-file-picker-list" id="ask-case-file-picker-list"></div>
-    <footer class="case-timeline-modal-footer" id="ask-case-file-picker-footer" hidden><span id="ask-case-file-picker-count" role="status">未选择文件</span><button type="button" class="case-timeline-btn" onclick="closeAskCaseFilePicker()">取消</button><button type="button" class="case-timeline-btn primary" id="ask-case-file-picker-confirm" onclick="confirmAskCaseFiles()" disabled>使用所选文件</button></footer>
+    <footer class="case-timeline-modal-footer" id="ask-case-file-picker-footer" hidden>
+      <span id="ask-case-file-picker-count" role="status">未选择文件</span>
+      <button type="button" id="ask-case-file-picker-clear" onclick="clearAskCaseSelection()">清空选择</button>
+      <button type="button" class="case-timeline-btn" onclick="closeAskCaseFilePicker()">取消</button>
+      <button type="button" class="case-timeline-btn primary" id="ask-case-file-picker-confirm" onclick="confirmAskCaseFiles()" disabled>使用所选文件</button>
+    </footer>
   </section>`;
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
@@ -33209,8 +33329,10 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   const inFiles = !!caseItem;
   const caseLocked = askCaseFilePickerState.caseLocked;
   const caseName = caseItem?.title || caseItem?.case_name || '当前案件';
-  document.getElementById('ask-case-file-picker-title').textContent = inFiles ? '选择案件文件' : '选择案件';
-  document.getElementById('ask-case-file-picker-step').hidden = caseLocked;
+  const quick = askCaseFilePickerState.quickWhole;
+  document.getElementById('ask-case-file-picker-title').textContent = quick ? '选择整个案件文件夹' : inFiles ? '选择案件文件' : '选择案件';
+  document.getElementById('ask-case-file-picker-step').hidden = caseLocked || quick;
+  document.getElementById('ask-case-file-picker-intro').textContent = quick ? '选择案件后直接启用智能检索，包含子文件夹，排除 Stella 办案成果' : '仅显示已绑定本地文件夹的在办案件';
   document.getElementById('ask-case-file-picker-step').textContent = `第 ${inFiles ? 2 : 1} 步，共 2 步`;
   document.getElementById('ask-case-file-picker-intro').hidden = inFiles;
   document.getElementById('ask-case-file-current').hidden = !inFiles;
@@ -33220,6 +33342,7 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   name.title = name.textContent;
   document.getElementById('ask-case-file-case-tags').replaceChildren();
   document.getElementById('ask-case-file-whole-row').hidden = !inFiles;
+  document.getElementById('ask-case-read-mode').hidden = !inFiles || !askCaseFilePickerState.wholeCase;
   const path = document.getElementById('ask-case-file-picker-path');
   path.hidden = !inFiles;
   path.textContent = '文件列表';
@@ -33233,20 +33356,32 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   }
 }
 
-async function openAskCaseFilePicker() {
+async function openAskCaseFilePicker(options = {}) {
   const overlay = ensureAskCaseFilePicker();
+  const quickWhole = options.wholeCase === true;
+  if (quickWhole && askCaseFilePickerState?.preparation) return;
+  clearTimeout(askCaseFileSearchTimer);
   askCaseFilePickerOpener = document.activeElement;
   // 重新打开时保留已选文件，用户可以只勾掉其中几个，而不必全部重选。
   const current = askCurrentFilesContext();
-  const reuseCase = current?.type === 'case_files' ? Number(current.caseId) || 0 : 0;
-  const caseLocked = Boolean(askContext?.caseHub && reuseCase);
-  const preselected = new Map((reuseCase ? (current.files || []) : [])
-    .filter(file => file.path)
-    .map(file => [file.path, {path: file.path, name: file.name || file.path, ai_supported: true}]));
-  askCaseFilePickerState = {cases: [], caseItem: null, caseLocked, items: [], selected: preselected, wholeCase:!!(reuseCase && current?.wholeCase), searchResults: [], treeChildren: new Map(), treeExpanded: new Set(), treeLoading: new Set(), folderTags: new Map()};
-  overlay.classList.add('open');
+  const articleCase = askContext?.kb?.type === 'case_articles' ? Number(askContext.kb.caseId) : 0;
+  const reuseCase = articleCase || (current?.type === 'case_files' ? Number(current.caseId) || 0 : 0);
+  const caseLocked = Boolean((askContext?.caseHub || articleCase) && reuseCase);
+  const reuseSelection = current?.type === 'case_files' && reuseCase === Number(current.caseId);
+  const paths = reuseSelection ? current.paths || current.files?.map(file => file.path) || [] : [];
+  const wholeCase = quickWhole || (paths.length === 1 && paths[0] === '__CASE_ROOT__');
+  const preselected = new Map((wholeCase ? [] : paths).filter(Boolean).map(path => [path, {
+    path, name:path.replace(/\/$/, '').split('/').pop(), is_directory:path.endsWith('/'),
+  }]));
+  const mode = !quickWhole && reuseSelection && askCaseReadMode(current);
+  askCaseFilePickerState = {cases: [], caseItem: null, caseLocked, quickWhole, items: [], selected: preselected, wholeCase, caseReadMode:mode || 'smart', searchResults: [], treeChildren: new Map(), treeExpanded: new Set(), treeLoading: new Set(), folderTags: new Map()};
+  if (!quickWhole || !reuseCase) overlay.classList.add('open');
   if (reuseCase) {
-    askCaseFilePickerState.cases = [{id: reuseCase, title: current.caseTitle || '当前案件', folder_bound: true}];
+    askCaseFilePickerState.cases = [{id: reuseCase, title: reuseSelection && current.caseTitle || '当前案件', folder_bound: true}];
+    if (quickWhole) {
+      askCaseFilePickerState.caseItem = askCaseFilePickerState.cases[0];
+      return confirmAskCaseFiles();
+    }
     return selectAskCaseForFiles(reuseCase, {keepSelection: true});
   }
   return renderAskCaseChoices();
@@ -33272,7 +33407,12 @@ async function renderAskCaseChoices() {
       const rows = ApexCasePicker.flatten(await ApexCasePicker.load(query)).filter(item => item.folder_bound);
       return rows;
     }, onSelect: item => {
+      if (askCaseFilePickerState.preparation) return;
       askCaseFilePickerState.cases = [item];
+      if (askCaseFilePickerState.quickWhole) {
+        askCaseFilePickerState.caseItem = item;
+        return confirmAskCaseFiles();
+      }
       selectAskCaseForFiles(Number(item.id));
     } });
   const opened = picker.open(true);
@@ -33289,7 +33429,7 @@ async function selectAskCaseForFiles(caseId, options) {
   if (!item) return;
   const state = askCaseFilePickerState;
   state.caseItem = item;
-  if (!options?.keepSelection) { state.selected.clear(); state.wholeCase = false; }
+  if (!options?.keepSelection) { state.selected.clear(); state.wholeCase = false; state.caseReadMode = 'smart'; }
   updateAskCaseFilePickerStage(item);
   document.getElementById('ask-case-file-whole').checked = !!state.wholeCase;
   state.searchResults = [];
@@ -33319,12 +33459,6 @@ async function loadAskTreeChildren(path) {
     const items = data.items || [];
     state.treeChildren.set(path, items);
     state.folderTags.set(path, data.folder_finder_tags || []);
-    // A previously attached file may have moved or become unsupported since this picker was last opened.
-    const supported = new Set(items.filter(item => item.ai_supported).map(item => item.path));
-    for (const selectedPath of state.selected.keys()) {
-      const folder = selectedPath.slice(0, Math.max(0, selectedPath.lastIndexOf('/')));
-      if (folder === path && !supported.has(selectedPath)) state.selected.delete(selectedPath);
-    }
     if (!path) state.items = items;
     return items;
   } catch (error) {
@@ -33352,24 +33486,29 @@ function renderAskCaseFileTree() {
   updateAskCaseFilePickerCount();
 }
 
-function askTreeRow(item, depth) {
+function askTreeRow(item, depth, search = false) {
   const state = askCaseFilePickerState;
   const levelClass = `depth-${Math.min(depth, 6)}`;
   const indent = Math.min(depth, 8);
-  if (item.is_directory) {
-    const expanded = state.treeExpanded.has(item.path);
-    const loading = state.treeLoading.has(item.path);
-    const children = state.treeChildren.get(item.path);
-    const count = children ? `<small>${children.length} 项</small>` : '<small></small>';
-    const finderTags = renderFinderTagDots(item.finder_tags);
-    return `<button type="button" class="ask-file-picker-row folder ${levelClass} ${expanded ? 'expanded' : ''}" data-path="${escapeHtml(item.path)}" style="--depth:${indent}" title="${escapeHtml(item.name)}" aria-expanded="${expanded ? 'true' : 'false'}" onclick="toggleAskTreeFolder(this.dataset.path, event)">
-      <span class="ask-tree-chevron${loading ? ' loading' : ''}"></span><span class="ask-tree-icon">${renderFinderFolderIcon(item.finder_tags)}</span><span class="ask-tree-name">${escapeHtml(item.name)}</span><span class="ask-tree-tail">${finderTags}${count}</span>
-    </button>`;
-  }
-  const supported = !!item.ai_supported, checked = state.selected.has(item.path);
+  const path = escapeHtml(item.path);
+  const name = escapeHtml(item.name);
   const finderTags = renderFinderTagDots(item.finder_tags);
-  return `<label class="ask-file-picker-row file ${levelClass} ${checked ? 'selected' : ''} ${supported ? '' : 'disabled'}" data-path="${escapeHtml(item.path)}" style="--depth:${indent}" title="${escapeHtml(item.path)}">
-    <input type="checkbox" ${checked ? 'checked' : ''} ${supported ? '' : 'disabled'} onchange="toggleAskCaseFile(this.closest('label').dataset.path, this.checked)"><span class="ask-tree-icon"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span><span class="ask-tree-name">${escapeHtml(item.name)}</span><span class="ask-tree-tail">${finderTags}<small>${supported ? escapeHtml(item.kind || item.extension || '文件') : '暂不支持问答'}</small></span>
+  if (item.is_directory) {
+    const expanded = !search && state.treeExpanded.has(item.path);
+    const loading = !search && state.treeLoading.has(item.path);
+    const children = state.treeChildren.get(item.path);
+    const tail = item.ai_excluded ? '不纳入检索' : search ? path : children ? `${children.length} 项` : '';
+    const action = search ? 'locateAskTreeFolder(this.dataset.path)' : 'toggleAskTreeFolder(this.dataset.path, event)';
+    return `<div class="ask-file-picker-row folder ${levelClass} ${expanded ? 'expanded' : ''}" data-path="${path}" style="--depth:${indent}">
+      <input type="checkbox" aria-label="选择文件夹 ${path}" title="${item.ai_excluded ? '此目录不纳入检索' : '包含此文件夹及所有子文件夹'}" ${item.ai_excluded ? 'disabled data-unavailable' : ''} onchange="toggleAskCaseFile(this.parentElement.dataset.path, this.checked)">
+      <button type="button" class="ask-folder-open" data-path="${path}" title="${search ? '定位到 ' : ''}${path}" ${search ? '' : `aria-expanded="${expanded}"`} onclick="${action}">
+        <span class="ask-tree-chevron${loading ? ' loading' : ''}"></span><span class="ask-tree-icon">${renderFinderFolderIcon(item.finder_tags)}</span><span class="ask-tree-name">${name}</span><span class="ask-tree-tail">${finderTags}<small>${tail}</small></span>
+      </button>
+    </div>`;
+  }
+  const supported = !!item.ai_supported;
+  return `<label class="ask-file-picker-row file ${levelClass} ${supported ? '' : 'disabled'}" data-path="${path}" style="--depth:${indent}" title="${path}">
+    <input type="checkbox" ${supported ? '' : 'disabled data-unavailable'} ${item.ai_excluded ? 'data-excluded' : ''} onchange="toggleAskCaseFile(this.parentElement.dataset.path, this.checked)"><span class="ask-tree-icon"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span><span class="ask-tree-name">${name}</span><span class="ask-tree-tail">${finderTags}<small>${supported ? search ? path : escapeHtml(item.kind || item.extension || '文件') : '暂不支持问答'}</small></span>
   </label>`;
 }
 
@@ -33400,24 +33539,10 @@ async function toggleAskTreeFolder(path, event) {
 
 /** 搜索结果：按所在路径深度缩进展示，文件夹可定位回树。 */
 function renderAskCaseSearchResults(items) {
-  const state = askCaseFilePickerState;
   const list = document.getElementById('ask-case-file-picker-list');
   if (!list) return;
   document.getElementById('ask-case-file-picker-path').textContent = `搜索结果 · ${items.length} 项`;
-  const rows = items.map(item => {
-    const depth = Math.min(item.path.split('/').length - 1, 6);
-    if (item.is_directory) {
-      const finderTags = renderFinderTagDots(item.finder_tags);
-      return `<button type="button" class="ask-file-picker-row folder depth-${depth}" data-path="${escapeHtml(item.path)}" style="--depth:${Math.min(depth, 8)}" title="定位到 ${escapeHtml(item.path)}" onclick="locateAskTreeFolder(this.dataset.path)">
-        <span class="ask-tree-chevron"></span><span class="ask-tree-icon">${renderFinderFolderIcon(item.finder_tags)}</span><span class="ask-tree-name">${escapeHtml(item.name)}</span><span class="ask-tree-tail">${finderTags}<small>定位到文件夹</small></span>
-      </button>`;
-    }
-    const supported = !!item.ai_supported, checked = state.selected.has(item.path);
-    const finderTags = renderFinderTagDots(item.finder_tags);
-    return `<label class="ask-file-picker-row file depth-${depth} ${checked ? 'selected' : ''} ${supported ? '' : 'disabled'}" data-path="${escapeHtml(item.path)}" style="--depth:${Math.min(depth, 8)}" title="${escapeHtml(item.path)}">
-      <input type="checkbox" ${checked ? 'checked' : ''} ${supported ? '' : 'disabled'} onchange="toggleAskCaseFile(this.closest('label').dataset.path, this.checked)"><span class="ask-tree-icon"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span><span class="ask-tree-name">${escapeHtml(item.name)}</span><span class="ask-tree-tail">${finderTags}<small>${supported ? escapeHtml(item.path) : '暂不支持问答'}</small></span>
-    </label>`;
-  }).join('');
+  const rows = items.map(item => askTreeRow(item, item.path.split('/').length - 1, true)).join('');
   list.innerHTML = rows || '<div class="article-case-link-empty" role="status">没有找到匹配项</div>';
   updateAskCaseFilePickerCount();
 }
@@ -33464,23 +33589,34 @@ function findAskTreeItem(path) {
 }
 
 function toggleAskCaseFile(path, checked) {
+  const state = askCaseFilePickerState;
   const item = findAskTreeItem(path);
-  if (checked && askCaseFilePickerState.wholeCase) { askCaseFilePickerState.wholeCase=false; document.getElementById('ask-case-file-whole').checked=false; }
-  if (checked && item) askCaseFilePickerState.selected.set(path, item); else askCaseFilePickerState.selected.delete(path);
-  document.querySelector(`#ask-case-file-picker-list label[data-path="${CSS.escape(path)}"]`)?.classList.toggle('selected', checked);
+  if (!item || state.preparation || (item.is_directory ? item.ai_excluded : !item.ai_supported)) return;
+  const key = item.is_directory ? path + '/' : path;
+  if (checked) {
+    state.wholeCase = false;
+    if (item.is_directory) {
+      for (const child of state.selected.keys()) {
+        if (child.startsWith(key)) state.selected.delete(child);
+      }
+    }
+    state.selected.set(key, item);
+  } else {
+    state.selected.delete(key);
+  }
   updateAskCaseFilePickerCount();
 }
 
 function toggleAskCaseWholeFolder(checked) {
   askCaseFilePickerState.wholeCase = checked;
-  if (checked) {
-    askCaseFilePickerState.selected.clear();
-    document.querySelectorAll('#ask-case-file-picker-list label.selected').forEach(row => {
-      row.classList.remove('selected');
-      row.querySelector('input').checked = false;
-    });
-  }
+  if (checked) askCaseFilePickerState.selected.clear();
   updateAskCaseFilePickerCount();
+}
+
+function clearAskCaseSelection() {
+  askCaseFilePickerState.selected.clear();
+  askCaseFilePickerState.caseReadMode = 'smart';
+  toggleAskCaseWholeFolder(false);
 }
 
 let askCaseFileSearchTimer = null;
@@ -33516,26 +33652,85 @@ function askCaseFilePickerBack() {
   renderAskCaseChoices(); updateAskCaseFilePickerCount();
 }
 
+function setAskCaseReadMode(mode) {
+  if (askCaseFilePickerState.preparation) return;
+  askCaseFilePickerState.caseReadMode = mode;
+  updateAskCaseFilePickerCount();
+}
+
 function updateAskCaseFilePickerCount() {
-  const {selected, wholeCase: whole, preparation} = askCaseFilePickerState;
-  const count = selected.size;
-  document.getElementById('ask-case-file-picker-count').textContent = whole ? '已选择整个案件文件夹' : count ? `已选择 ${count} 个文件` : '未选择文件';
+  const {selected, wholeCase: whole, caseReadMode, preparation, quickWhole} = askCaseFilePickerState;
+  const shortcut = document.getElementById('ask-use-whole-case');
+  if (shortcut) shortcut.disabled = !!preparation;
+  if (quickWhole) return;
+  const root = document.getElementById('ask-case-file-whole');
+  root.checked = !!whole;
+  root.disabled = !!preparation;
+  const parents = new Set();
+  let folders = 0;
+  for (const path of selected.keys()) {
+    if (path.endsWith('/')) folders++;
+    for (let i = path.indexOf('/'); i !== -1 && i < path.length - 1; i = path.indexOf('/', i + 1)) {
+      parents.add(path.slice(0, i));
+    }
+  }
+  // Reflect coverage using only visible rows. Never load a directory just to select it.
+  for (const row of document.querySelectorAll('#ask-case-file-picker-list .ask-file-picker-row[data-path]')) {
+    const box = row.querySelector('input');
+    const path = row.dataset.path;
+    const folder = row.classList.contains('folder');
+    const unavailable = box.hasAttribute('data-unavailable') || (folders > 0 && box.hasAttribute('data-excluded'));
+    let covered = false;
+    for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) {
+      if (selected.has(path.slice(0, i + 1))) { covered = true; break; }
+    }
+    box.checked = selected.has(folder ? path + '/' : path) || (covered && !unavailable);
+    box.indeterminate = folder && !box.checked && parents.has(path);
+    box.disabled = !!preparation || covered || (unavailable && !box.checked);
+    row.classList.toggle('selected', box.checked);
+    row.classList.toggle('covered', covered && box.checked);
+    if (covered && box.checked) row.title = '已包含在所选文件夹中，请先取消上级文件夹';
+    else if (folders && box.hasAttribute('data-excluded')) row.title = '办案成果不能与文件夹混选';
+    else row.title = path;
+  }
+  const modes = document.getElementById('ask-case-read-mode');
+  modes.hidden = !whole && !folders;
+  if (!modes.hidden) {
+    for (const option of modes.querySelectorAll('[data-case-read-mode]')) {
+      option.disabled = !!preparation;
+      option.setAttribute('aria-pressed', String(option.dataset.caseReadMode === caseReadMode));
+    }
+    document.getElementById('ask-case-read-hint').textContent = caseReadMode === 'full'
+      ? '仅审阅所选范围，材料将分批发送给所选模型，可能耗时较长并产生较高费用。'
+      : '将候选文件的相对路径和相关片段发送给所选模型，按需查阅。';
+  }
+  const singles = selected.size - folders;
+  const summary = [folders && `${folders} 个文件夹`, singles && `${singles} 个文件`].filter(Boolean).join('、');
+  const count = document.getElementById('ask-case-file-picker-count');
+  count.textContent = whole ? '已选择整个案件文件夹' : summary ? `已选择 ${summary}` : '未选择文件';
+  count.title = [...selected.keys()].join('\n');
+  document.getElementById('ask-case-file-picker-clear').disabled = !!preparation || (!whole && !selected.size);
   const button = document.getElementById('ask-case-file-picker-confirm');
-  button.disabled = !!preparation || (!whole && !count);
-  button.textContent = preparation ? '正在准备…' : '使用所选文件';
+  button.disabled = !!preparation || (!whole && !selected.size);
+  button.textContent = preparation ? '正在准备…' : folders || whole ? '使用所选范围' : '使用所选文件';
 }
 
 async function confirmAskCaseFiles() {
   const state = askCaseFilePickerState;
   const caseItem = state.caseItem;
   if (!caseItem || (!state.selected.size && !state.wholeCase) || state.preparation) return;
-  const preparation = {};
+  const preparation = {historyKey:getAskHistoryKey(askContext)};
   state.preparation = preparation;
   updateAskCaseFilePickerCount();
   const wholeCase = !!state.wholeCase;
   const paths = wholeCase ? ['__CASE_ROOT__'] : [...state.selected.keys()];
+  const deferred = wholeCase || paths.some(path => path.endsWith('/'));
   const selectedModel = document.getElementById('ask-model-select')?.value || DEFAULT_AI_ASK_MODEL;
-  const isCurrent = () => state === askCaseFilePickerState && state.caseItem === caseItem &&
+  const originalContext = askContext;
+  const originalTab = tabState.activeTabId;
+  const isCurrent = () => askContext === originalContext && tabState.activeTabId === originalTab &&
+    getAskHistoryKey(askContext) === preparation.historyKey &&
+    state === askCaseFilePickerState && state.caseItem === caseItem &&
     state.preparation === preparation && !!state.wholeCase === wholeCase &&
     (wholeCase || (paths.length === state.selected.size && paths.every(path => state.selected.has(path))));
   let cloudOcrConsent = false;
@@ -33543,7 +33738,7 @@ async function confirmAskCaseFiles() {
     let response = await fetch(`/api/case-manager/cases/${caseItem.id}/local-files/ai/prepare`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({paths, allow_cloud_ocr:false, model:selectedModel})});
     let data = await response.json();
     if (!isCurrent()) return;
-    if (data.consent_required?.length) {
+    if (!deferred && data.consent_required?.length) {
       if (!await confirmArticleTrashAction('需要云端 OCR', `以下文件需要发送到现有 OCR 服务识别：\n${data.consent_required.map(item => item.name).join('\n')}\n\n是否同意并继续？`, '同意并继续')) return;
       if (!isCurrent()) return;
       cloudOcrConsent = true;
@@ -33552,16 +33747,27 @@ async function confirmAskCaseFiles() {
     if (!isCurrent()) return;
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '文件准备失败');
     if (data.consent_required?.length) throw new Error('部分文件仍需要 OCR，请检查 OCR 服务后重试');
-    const files = data.files || [];
+    const scopePaths = new Set(Array.isArray(data.paths) ? data.paths : []);
+    if (deferred && !wholeCase && (!data.deferred || data.whole_case ||
+        scopePaths.size !== paths.length || paths.some(path => !scopePaths.has(path)))) {
+      throw new Error('所选目录范围已变更，请重新选择文件夹');
+    }
+    const files = wholeCase ? [] : deferred ? paths.map(path => ({
+      path, name:state.selected.get(path).name, is_directory:path.endsWith('/'),
+    })) : data.files || [];
     const readyPaths = files.map(file => file.path);
-    if (!wholeCase && (readyPaths.length !== paths.length || paths.some(path => !readyPaths.includes(path)))) {
+    if (!deferred && (readyPaths.length !== paths.length || paths.some(path => !readyPaths.includes(path)))) {
       throw new Error(data.truncated ? '所选文件超过处理上限，请减少文件后重试' : '部分所选文件已变更或无法读取，请缩小范围后重试');
     }
-    const incomingFiles = {type:'case_files', caseId:Number(caseItem.id), caseTitle:caseItem.title || caseItem.case_name || '当前案件', wholeCase, paths:wholeCase ? paths : readyPaths, files:wholeCase ? [] : files, includeAuthoritative:false, includePublicWeb:false, allowCloudOcr:cloudOcrConsent, ocrConsentUntil:cloudOcrConsent ? Date.now()+3600000 : 0};
+    const incomingFiles = {type:'case_files', caseId:Number(caseItem.id), caseTitle:caseItem.title || caseItem.case_name || '当前案件', wholeCase, paths:deferred ? paths : readyPaths, files, includeAuthoritative:false, includePublicWeb:false, allowCloudOcr:cloudOcrConsent, ocrConsentUntil:cloudOcrConsent ? Date.now()+3600000 : 0};
+    if (deferred) incomingFiles.caseReadMode = state.caseReadMode;
     if (!applyAskFilesContext(incomingFiles)) askContext = incomingFiles;
-    const tab = tabState.tabs.find(item => item.type === TAB_TYPES.AI_ASK); if (tab) tab.data = {...(tab.data || {}), context:JSON.parse(JSON.stringify(askContext)), freshStart:true};
+    // startFreshAskConversation persists this selection and key to the active tab now.
+    const tab = tabState.tabs.find(item => item.id === originalTab && item.type === TAB_TYPES.AI_ASK);
+    if (tab?.data) tab.data.freshStart = false;
     syncAskSourceModeFromSources(); startFreshAskConversation(); closeAskCaseFilePicker(); _updateAskContextBar(); updateAskSourceModeUI(); renderAskSelectedFiles(); renderAskHistory();
-    showToast(wholeCase ? '已选择整个案件文件夹' : `已选择 ${Number(askCurrentFilesContext()?.files?.length || 0)} 个案件文件`, 'success');
+    if (state.quickWhole) document.getElementById('ask-input')?.focus({preventScroll:true});
+    showToast(wholeCase ? '已选择整个案件文件夹' : deferred ? `已选择 ${askCaseScopeLabel(incomingFiles)}` : `已选择 ${files.length} 个案件文件`, 'success');
   } catch (error) {
     if (isCurrent()) showToast(error.message || '文件准备失败', 'error');
   } finally {
@@ -33910,11 +34116,19 @@ function currentAskWelcomeText() {
     const sectionLabels = { allDomain: '全部专业领域', allAuthor: '全部作者', allCustomLib: '自定义库' };
     welcomeText = `${userName}，当前基于「${escapeHtml(sectionLabels[askContext.section] || askContext.section)}」下的所有文章回答，请提问。`;
   } else if (askContext && askContext.type === 'case_files') {
-    welcomeText = `${userName}，当前基于“${escapeHtml(askContext.caseTitle || '当前案件')}”选中的 ${Number(askContext.files?.length || 0)} 个本地文件回答。${askContext.includeAuthoritative ? ' 已启用权威法律来源。' : ''}${askContext.includePublicWeb ? ' 已启用一般互联网。' : ''}`;
+    const scope = askCaseScopeLabel(askContext) || `所选 ${Number(askContext.files?.length || 0)} 个本地文件`;
+    welcomeText = `${userName}，当前回答范围为“${escapeHtml(askContext.caseTitle || '当前案件')}”的${scope}。${askContext.includeAuthoritative ? ' 已启用权威法律来源。' : ''}${askContext.includePublicWeb ? ' 已启用一般互联网。' : ''}`;
   } else if (askContext && askContext.type === 'local_attachments') {
     welcomeText = `${userName}，当前基于选中的 ${Number(askContext.files?.length || 0)} 个本地文件回答；需要外部检索时请在问题中说明。`;
   }
 
+  const files = askContext?.type === 'combined' ? askContext.files : askContext;
+  if (files?.type === 'case_files' && askCaseReadMode(files)) {
+    const hint = askCaseReadMode(files) === 'full'
+      ? '全卷审阅会分批向所选模型发送材料，耗时和费用可能较高。'
+      : '智能检索会向所选模型发送候选文件的相对路径和相关片段，按需查阅，未必覆盖全卷。';
+    return askContext?.caseHub ? `可围绕本案提问，也可选择预置问题。${hint}` : `${welcomeText}<br>${hint}`;
+  }
   return welcomeText;
 }
 
@@ -34108,10 +34322,15 @@ function _renderOneMessage(chatArea, record) {
       if (cs.verified) card.classList.add('verified');
       const titleLine = document.createElement('div');
       titleLine.className = 'ask-cited-card-title';
-      const location = cs.heading
-        ? ` · ${cs.heading}`
+      const caseFile = cs.source_type === 'local_file';
+      const wordFile = caseFile && /\.docx$/i.test(cs.source);
+      const heading = wordFile && /^提取文本片段\s*\d+（未取得原件页码或段落位置）$/.test(cs.heading || cs.locator)
+        ? (cs.citation_span_version >= 2 ? 'Word 原文' : '已保存的片段') : cs.heading || cs.locator;
+      const location = heading
+        ? ` · ${heading}`
         : (cs.paragraph_index ? ` · 第 ${cs.paragraph_index} 段` : '');
-      titleLine.textContent = `${cs.title || '知识库文章'}${location}`;
+      titleLine.textContent = `${(caseFile && cs.source) || cs.title || '知识库文章'}${location}`;
+      titleLine.title = titleLine.textContent;
       card.appendChild(titleLine);
       const caseDetails = [cs.case_number, cs.court, cs.judgment_date || cs.year, cs.source_note].filter(Boolean);
       if (caseDetails.length) {
@@ -34170,20 +34389,28 @@ function _renderOneMessage(chatArea, record) {
       }
       card.onclick = () => {
         if (cs.source_type === 'case_database' && cs.case_links?.length > 1) { card.querySelector('.ask-case-citation-links button')?.focus(); return; }
-        openAskCitationSource(cs);
+        // Older cards may only have the beginning of a long span. Pass the
+        // associated statement as a location hint, never as a saved quotation.
+        let ref;
+        if (wordFile && !(cs.citation_span_version >= 2) && cs.citation_status !== 'candidate') {
+          const fileIndex = String(cs.id || '').match(/^file-(\d+)$/)?.[1];
+          ref = bubble.querySelector(`.ask-file-ref[data-file-kind="DB"][data-file-n="${citedIdx + 1}"]`);
+          if (!ref && fileIndex) ref = bubble.querySelector(`.ask-file-ref[data-file-kind="FILE"][data-file-n="${fileIndex}"]`);
+        }
+        openAskCitationSource(cs, ref ? getAskCitationClaim(ref) : null);
       };
       const wikiSource = getWikiCaseSource(cs.url || (cs.source_type === 'public_web' ? cs.source : ''));
-      if (wikiSource) {
+      if (wikiSource || caseFile) {
         card.tabIndex = 0;
         card.setAttribute('role', 'button');
         card.onkeydown = event => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            openAskCitationSource(cs);
+            card.click();
           }
         };
       }
-      card.title = wikiSource ? '在 Stella 查看文书并定位卡片节选' : cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
+      card.title = caseFile ? '打开案件原件核对引用' : wikiSource ? '在 Stella 查看文书并定位卡片节选' : cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
         ? '点击精确跳转到文章对应段落'
         : '点击打开文章并定位原文';
       (citedIdx === 0 ? citedEl : more).appendChild(card);
@@ -34197,9 +34424,12 @@ function _renderOneMessage(chatArea, record) {
     const sourcesEl = document.createElement('div');
     sourcesEl.className = 'ask-sources';
     additionalSources.forEach(s => {
-      const tag = document.createElement('span');
+      const localFile = s.source_type === 'local_file' || s.source_type === 'local_attachment';
+      const tag = document.createElement(localFile ? 'button' : 'span');
+      if (localFile) tag.type = 'button';
       tag.className = 'ask-source-tag';
-      tag.title = s.search_provider ? `${s.title} · ${s.search_provider}` : s.title;
+      tag.title = localFile ? [s.source_type === 'local_file' ? s.source : s.title, s.locator].filter(Boolean).join(' · ')
+        : s.search_provider ? `${s.title} · ${s.search_provider}` : s.title;
       tag.innerHTML = (s.url
         ? '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M5.2 8.2 3.9 9.5a2.3 2.3 0 0 0 3.2 3.2l1.3-1.3M10.8 7.8l1.3-1.3a2.3 2.3 0 0 0-3.2-3.2L7.6 4.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
         : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>') + ' ' + escapeHtml(s.title) + (s.search_provider ? ' · ' + escapeHtml(s.search_provider) : '');
@@ -34208,7 +34438,7 @@ function _renderOneMessage(chatArea, record) {
           openAskWebSource(s.url);
           return;
         }
-        if (s.source_type === 'case_database') { openAskCitationSource(s); return; }
+        if (localFile || s.source_type === 'case_database') { openAskCitationSource(s); return; }
         closeAskPanel();
         openDetailWithHighlight(s.id, s.excerpt || '');
       };
@@ -34220,7 +34450,7 @@ function _renderOneMessage(chatArea, record) {
   // 将内容容器添加到消息元素
   msgEl.appendChild(contentContainer);
 
-  // 公共文书的文中引用直接预览。其余引用保留原来的卡片定位。
+  // Word 和公共文书的文中引用携带当前陈述，其他引用保留卡片定位。
   let citationJumpSequence = 0;
   bubble.addEventListener('click', async event => {
     const ref = event.target.closest('.ask-file-ref');
@@ -34230,14 +34460,21 @@ function _renderOneMessage(chatArea, record) {
     const n = Number(ref.dataset.fileN);
     let target = null;
     if (kind === 'FILE' && Number.isFinite(n)) {
-      target = contentContainer.querySelector(`.ask-cited-card[data-cite-id="file-${n}"]`)
-        || contentContainer.querySelector(`.ask-cited-card[data-cite-index="${n - 1}"]`);
+      // Standalone file numbers refer to the original spans. Only a sparse subset is cited.
+      target = contentContainer.querySelector(`.ask-cited-card[data-cite-id="file-${n}"]`);
+      if (!target) return showToast('未找到该编号对应的文件引用，请核对原文。', 'warning');
+    } else if (kind === 'WEB' && cited.some(item => ['local_file', 'local_attachment'].includes(item.source_type))) {
+      // A web lookup has its own numbering and several lookups can each return WEB:1.
+      const matches = contentContainer.querySelectorAll(`.ask-cited-card[data-cite-id="web-${n}"]`);
+      if (matches.length !== 1) return showToast('无法唯一确定该网页来源，请核对引用列表。', 'warning');
+      target = matches[0];
     } else if (Number.isFinite(n)) {
       target = contentContainer.querySelector(`.ask-cited-card[data-cite-index="${n - 1}"]`);
     }
     if (target) {
       const citation = cited[Number(target.dataset.citeIndex)];
-      if (getWikiCaseSource(citation?.url || (citation?.source_type === 'public_web' ? citation.source : ''))) {
+      if ((citation?.source_type === 'local_file' && /\.docx$/i.test(citation.source)) ||
+          getWikiCaseSource(citation?.url || (citation?.source_type === 'public_web' ? citation.source : ''))) {
         openAskCitationSource(citation, getAskCitationClaim(ref));
         return;
       }
@@ -34370,7 +34607,7 @@ function openAskCitationSource(citation, claim = null) {
   if (citation?.source_type === 'local_file') {
     const contextCaseId = Number(citation.case_id || askContext?.caseId || 0);
     if (!contextCaseId || !citation.source) return;
-    openAskCaseCitationPreview(contextCaseId, citation);
+    openAskCaseCitationPreview(contextCaseId, citation, claim);
     return;
   }
   if (citation?.source_type === 'local_attachment') {
@@ -34429,12 +34666,13 @@ function openAskCitationSource(citation, claim = null) {
   if (articleTab) askCitationReturnByTabId.set(articleTab.id, returnState);
 }
 
-async function openAskCaseCitationPreview(caseId, citation) {
+async function openAskCaseCitationPreview(caseId, citation, claim = null) {
   const previousFocus = document.activeElement;
   const path = citation.source;
   const filename = path.split(/[\\/]/).pop() || path;
   const locator = String(citation.locator || citation.heading || '');
-  const quote = String(citation.quote || citation.excerpt || '').trim();
+  const savedQuote = String(citation.quote || citation.excerpt || '');
+  const quote = savedQuote.trim();
   const visual = citation.vision || citation.ocr || /视觉识读|OCR/i.test(locator);
   const pageMatch = locator.match(/(?:第\s*)?(\d+)\s*页|\bpage\s*(\d+)/i);
   const pageNumber = Number(pageMatch?.[1] || pageMatch?.[2]);
@@ -34571,20 +34809,83 @@ async function openAskCaseCitationPreview(caseId, citation) {
   }
 
   try {
-    const data = await (await readPreview('citation-preview')).json();
+    const wordOptions = /\.docx$/i.test(path) ? {
+      quote: savedQuote.slice(0, 4000),
+      claim: String(claim || '').slice(-500),
+      citation_span_version: Number(citation.citation_span_version) || 0,
+      word_quotes: Array.isArray(citation.word_quotes)
+        ? citation.word_quotes.filter(text => typeof text === 'string' && text.length <= 600).slice(0, 5) : [],
+    } : {};
+    const data = await (await readPreview('citation-preview', wordOptions)).json();
     if (!dialog.open) return;
     if (data.kind === 'docx') {
-      const compact = value => String(value || '').replace(/\s+/g, '');
-      const needle = compact(quote).slice(0, 40);
-      let first = null;
-      for (const paragraph of data.paragraphs) {
-        const p = document.createElement('p'), label = document.createElement('small');
-        label.textContent = `第${paragraph.number}段`; p.append(label, document.createElement('br'), document.createTextNode(paragraph.text));
-        if (!first && needle.length >= 12 && compact(paragraph.text).includes(needle)) { p.className = 'match'; first = p; }
-        body.appendChild(p);
+      body.dataset.word = '';
+      let status = data.match_status, location = data.location || '';
+      if (typeof data.word_html === 'string') {
+        // WordPreview.html escapes document text and emits only reading markup.
+        const template = document.createElement('template');
+        template.innerHTML = data.word_html;
+        for (const el of template.content.querySelectorAll('*')) {
+          if (!/^(SECTION|HEADER|SMALL|P|MARK|DIV|TABLE|CAPTION|TBODY|TR|TH|TD)$/.test(el.tagName)
+              || el.getAttributeNames().some(name => !['class', 'scope', 'colspan', 'rowspan'].includes(name))) {
+            throw Error('原文预览格式异常，请使用默认应用打开原件核对。');
+          }
+        }
+        body.replaceChildren(template.content);
+        if (data.matched_quote && wordOptions.word_quotes.includes(data.matched_quote)) {
+          fragment.querySelector('[data-quote]').textContent = data.matched_quote;
+          fragment.hidden = false;
+        }
+      } else {
+        // An older server may return just the ordered blocks or paragraphs.
+        // Match the whole fragment across rows without joining separate numbers.
+        const blocks = data.blocks?.length ? data.blocks : data.paragraphs || [];
+        const compact = text => text.replace(/(\d)\s+(?=\d)/g, '$1\0').replace(/\s+/g, '');
+        const needle = compact(quote);
+        let offset = 0, digits = false;
+        const parts = [];
+        const rows = blocks.map(block => {
+          const line = compact(block.text);
+          if (digits && /^\d/.test(line)) { parts.push('\0'); offset++; }
+          const start = offset;
+          parts.push(line);
+          offset += line.length;
+          digits = /\d$/.test(line);
+          return {start, end: offset, label:block.location || `第${block.number}段`, text:block.text};
+        });
+        const full = parts.join('');
+        const start = needle.length >= 4 && /\p{L}/u.test(needle) ? full.indexOf(needle) : -1;
+        status = start < 0 ? 'missing' : full.indexOf(needle, start + 1) >= 0 ? 'ambiguous' : 'excerpt';
+        if (start >= 0 && ((/^\d/.test(needle) && /\d/.test(full[start - 1])) ||
+            (/\d$/.test(needle) && /\d/.test(full[start + needle.length])))) status = 'missing';
+        for (const row of rows) {
+          const p = document.createElement('p'), label = document.createElement('small');
+          label.textContent = row.label;
+          p.append(label, document.createElement('br'), document.createTextNode(row.text));
+          if (status === 'excerpt' && row.start < start + needle.length && row.end > start) {
+            p.className = 'match';
+            if (!location) location = row.label;
+          }
+          body.appendChild(p);
+        }
       }
-      note.textContent = first ? (citation.citation_span_version ? '已在提取的 Word 段落中匹配到依据片段，请核对上下文。' : '已匹配旧回答保存的来源片段开头，但该位置未必对应当前观点，请核对上下文或重新生成。') : '未能精确匹配依据片段，请在原文中查找并核对；旧回答可能只保存了较长片段的开头。';
-      first?.scrollIntoView({block:'center'});
+      const where = location ? location + '。' : '';
+      if (status === 'exact') note.textContent = where + '已定位引用文字，请结合上下文核对。';
+      else if (status === 'related') note.textContent = where + '旧回答保存的片段未包含该字段。高亮处为相邻原文，请核对。';
+      else if (status === 'excerpt') note.textContent = where + '已定位保存的片段，具体陈述仍需核对。';
+      else if (status === 'ambiguous') note.textContent = where + '原文有多处匹配，无法确定引用的具体位置。';
+      else note.textContent = quote ? '未在当前 Word 原文中定位到保存的片段，请核对原件。' : 'Word 原文预览。';
+      if (data.truncated) note.textContent += '预览未包含全部原文。';
+
+      const focus = body.querySelector('mark') || body.querySelector('.match');
+      if (focus && status !== 'ambiguous') {
+        const rect = focus.getClientRects()[0];
+        const table = focus.closest('.word-table');
+        if (rect && table && table.scrollWidth > table.clientWidth) {
+          table.scrollLeft = rect.left - table.getBoundingClientRect().left + (rect.width - table.clientWidth) / 2;
+        }
+        if (rect) body.scrollTop = rect.top - body.getBoundingClientRect().top + (Math.min(rect.height, body.clientHeight / 2) - body.clientHeight) / 2;
+      }
     } else note.textContent = '此格式暂不支持段落预览，请使用默认应用打开原件核对。';
   } catch (error) { if (dialog.open) note.textContent = error.message || '无法读取原文'; }
 }
@@ -35142,7 +35443,7 @@ function _updateAskContextBar() {
   } else if (askContext && askContext.type === 'case_files') {
     bar.style.display = 'flex';
     if (prefixEl) prefixEl.textContent = '基于案件文件「';
-    if (titleEl) titleEl.textContent = `${askContext.caseTitle || '当前案件'} · ${askContext.wholeCase ? '整个绑定文件夹' : `${Number(askContext.files?.length || 0)} 个文件`}`;
+    if (titleEl) titleEl.textContent = `${askContext.caseTitle || '当前案件'} · ${askCaseScopeLabel(askContext) || `${Number(askContext.files?.length || 0)} 个文件`}`;
     if (suffixEl) suffixEl.textContent = `」回答${askContext.includeAuthoritative ? ' + 权威法律来源' : ''}${askContext.includePublicWeb ? ' + 一般互联网' : ''}`;
   } else if (askContext && askContext.type === 'local_attachments') {
     bar.style.display = 'flex';
@@ -35214,8 +35515,8 @@ function openCaseHubKnowledge(caseId, caseTitle, scope, timelinePaths) {
     const paths = Array.isArray(timelinePaths) ? [...new Set(timelinePaths.filter(path => typeof path === 'string' && path && path !== '__CASE_ROOT__'))] : null;
     askContext = {type:'combined', kinds:['knowledge','files'], caseHub:true, mcpSources:[],
       kb:null, fada:{ids:null,title:'全部答问'},
-      files:{type:'case_files',caseId,caseTitle,wholeCase:!paths,paths:paths || ['__CASE_ROOT__'],
-        files:paths ? paths.map(path => ({path,name:path.split(/[\\/]/).pop()})) : []}};
+      files:{type:'case_files',caseId,caseTitle,wholeCase:!paths,...(paths ? {} : {caseReadMode:'smart'}),paths:paths || ['__CASE_ROOT__'],
+        files:paths ? paths.map(path => ({path,name:path.replace(/\/$/, '').split(/[\\/]/).pop()})) : []}};
   }
   askSourceMode = 'local_only';
   openAskPanel();
@@ -35266,7 +35567,7 @@ function updateCaseHubOcrControl() {
   const input = document.getElementById('ask-case-hub-ocr');
   if (!option || !input) return;
   const model = document.getElementById('ask-model-select')?.value || DEFAULT_AI_ASK_MODEL;
-  const hasFiles = Boolean(askContext?.caseHub && askContext.files?.paths?.length);
+  const hasFiles = Boolean(askContext?.caseHub && askContext.files?.paths?.length && !askCaseReadMode(askContext.files));
   if (!hasFiles) {
     if (askCaseHubVisionCheck?.controller) resetCaseHubVisionCheck();
     option.hidden = input.disabled = true;
@@ -35449,7 +35750,7 @@ function clearCaseHubDraftPreset() {
 }
 
 function setCaseHubOcrConsent(enabled) {
-  if (!askContext?.caseHub || !askContext.files?.paths?.length ||
+  if (!askContext?.caseHub || !askContext.files?.paths?.length || askCaseReadMode(askContext.files) ||
       document.getElementById('ask-case-hub-ocr')?.disabled !== false) return;
   askContext.files.ocrConsentUntil = enabled ? Date.now() + 3600000 : 0;
   syncAskContextToActiveTab();
@@ -35585,7 +35886,7 @@ function mountAskPanelInTab(tab, pageEl) {
   const panel = document.getElementById('ask-panel');
   const mount = pageEl?.querySelector('.ask-tab-mount');
   if (!panel || !mount) return;
-  askContext = tab.data?.context || null;
+  askContext = cloneAskContext(tab.data?.context);
   if (tab.type === TAB_TYPES.CASE_AI && askContext?.type !== 'case_database') askContext = {type: 'case_database'};
   const storedMode = tab.data?.sourceMode || '';
   const storedAuto = tab.data?.autoMcp === true;
@@ -36443,12 +36744,90 @@ async function saveAskCaseLink() {
   }
 }
 
+function toggleAskTaskCost() {
+  const button = document.getElementById('ask-task-cost');
+  const detail = document.getElementById('ask-task-cost-detail');
+  followAskLiveOutput(document.getElementById('ask-chat-area'), () => {
+    detail.hidden = !detail.hidden;
+    button.setAttribute('aria-expanded', String(!detail.hidden));
+  });
+}
+
+function renderAskTaskCost(cost, live, entryId) {
+  const button = document.getElementById('ask-task-cost');
+  if (!button) return;
+  const detail = document.getElementById('ask-task-cost-detail');
+  if (button.dataset.entry !== entryId || !cost) {
+    button.dataset.entry = entryId || '';
+    detail.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  }
+  button.hidden = !cost && !live;
+  const span = button.querySelector('span');
+  if (button.hidden) {
+    span.textContent = detail.textContent = '';
+    return;
+  }
+  const money = (value, symbol) => {
+    if (value > 0 && value < .0001) return '<' + symbol + '0.0001';
+    const digits = value && value < .01 ? 4 : value && value < 1 ? 3 : 2;
+    return symbol + value.toFixed(digits);
+  };
+  const count = n => Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString('zh-CN') : '—';
+  const amounts = [];
+  for (const [currency, symbol] of [['CNY', '¥'], ['USD', '$']]) {
+    const value = cost?.amounts?.[currency];
+    if (Number.isFinite(value) && value >= 0) amounts.push(money(value, symbol));
+  }
+  const partial = cost?.failed || cost?.unpriced || cost?.images;
+  const notes = [];
+  let label;
+  if (!cost?.requests) {
+    label = live ? '费用估算中' : '未调用模型';
+    notes.push(live ? '等待模型调用，费用会随用量更新。' : '本次任务未发起模型请求。');
+  } else {
+    if (!amounts.length) label = cost.unpriced ? '暂无单价' : '费用待核对';
+    else if (cost.subscription === cost.requests && cost.amounts.USD === 0) label = '套餐内 $0.00';
+    else label = (partial ? '部分约 ' : cost.reported_costs === cost.requests ? '本次 ' : '本次约 ') + amounts.join(' + ');
+    notes.push('模型调用 ' + count(cost.requests) + ' 次 · 输入 ' + count(cost.prompt_tokens)
+      + ' · 输出 ' + count(cost.completion_tokens) + ' token'
+      + (cost.cached_prompt_tokens ? ' · 其中缓存命中 ' + count(cost.cached_prompt_tokens) : ''));
+    if (cost.subscription) notes.push(count(cost.subscription) + ' 次使用套餐额度'
+      + (Number.isFinite(cost.list_usd) && cost.list_usd > 0 ? '，按标价折合 ' + money(cost.list_usd, '$') : '') + '。');
+    if (cost.list_pricing) notes.push('部分费用暂按模型标价计算，尚未扣除可能适用的套餐额度。');
+    if (cost.estimated) notes.push('部分用量按已发送和已生成的文字估算。' + (live ? '收到服务商用量后校正。' : ''));
+    if (cost.cache_unknown) notes.push('未回报缓存命中的请求按普通输入计价。');
+    if (cost.images) notes.push('未回报的图片用量暂未计入。');
+    if (cost.unpriced) notes.push(count(cost.unpriced) + ' 次调用缺少可核实的模型单价，暂未计入。');
+    if (cost.failed) notes.push(count(cost.failed) + ' 次中断或失败的调用没有确认用量，暂未计入。');
+  }
+  notes.push('仅统计本次模型费用，另计的 OCR 和检索服务未包含。最终以服务商账单为准。');
+  if (span.textContent !== label) span.textContent = label;
+  const text = notes.join('\n');
+  if (detail.textContent !== text) detail.textContent = text;
+  button.title = '查看本次模型用量和费用说明';
+}
+
 // ── 追加消息到聊天区（实时，同时存储） ──────────────
 
 async function appendAskMessage(role, content, sources, ctx, citedSources, reasoning, isReasoningModel, model = '', requestId = '', strategyMeta = null, historyKeyOverride = '') {
   const chatArea = document.getElementById('ask-chat-area');
   const targetContext = ctx || null;
   const targetHistoryKey = historyKeyOverride || getAskHistoryKey(targetContext);
+  const current = askConversationTasks.get(targetHistoryKey);
+  const answering = role === 'ai' && requestId && current?.requestId === requestId;
+  if (answering && strategyMeta?.error && !current.cancelled && current.dispatched) {
+    // A fast failure may arrive before the first progress poll.
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 1200);
+    try {
+      const response = await fetch('/api/ask-progress/' + encodeURIComponent(requestId),
+        {cache:'no-store', signal:controller.signal});
+      if (response.ok) current.taskCost = (await response.json()).task_cost || current.taskCost;
+    } catch (_) { /* Keep the most recent partial estimate if the service is unreachable. */ }
+    finally { clearTimeout(deadline); }
+    if (current.cancelled || askConversationTasks.get(targetHistoryKey) !== current) return;
+  }
 
   const record = {
     id: genAskId(),
@@ -36465,6 +36844,7 @@ async function appendAskMessage(role, content, sources, ctx, citedSources, reaso
     strategyDecision: strategyMeta?.strategy_decision || null,
     artifacts: strategyMeta?.artifacts || [],
     contextUsage: strategyMeta?.context_usage || null,
+    taskCost: strategyMeta?.task_cost || (answering && current.taskCost) || null,
     contextEligible: strategyMeta?.error !== true,
     noMemory: role === 'user' ? (strategyMeta?.noMemory ?? !!document.getElementById('memory-temporary')?.checked) : strategyMeta?.context_usage?.enabled === false || !!strategyMeta?.context_usage?.private_context,
     askContext: targetContext,
@@ -36480,11 +36860,28 @@ async function appendAskMessage(role, content, sources, ctx, citedSources, reaso
     if (chatArea) {
       _renderOneMessage(chatArea, record);
       updateCaseAiShortcutToolbar();
-      chatArea.scrollTop = chatArea.scrollHeight;
+      const task = askConversationTasks.get(targetHistoryKey);
+      const readingTop = role === 'ai' && requestId === task?.requestId ? task.readingTop : null;
+      chatArea.scrollTop = readingTop ?? chatArea.scrollHeight;
     }
   }
   persistence.catch(() => {});
   return record;
+}
+
+// Read the old gap before adding a step or a batch of streamed text. Once a
+// reader scrolls back to the bottom, the next update automatically follows.
+function askReadingOffset(host) {
+  return host?.clientHeight && host.scrollHeight - host.clientHeight - host.scrollTop > 12
+    ? host.scrollTop : null;
+}
+
+function followAskLiveOutput(host, update) {
+  const readingTop = askReadingOffset(host);
+  update();
+  // WebKit may move its scroll anchor when the progress list is replaced.
+  if (readingTop === null) host.scrollTop = host.scrollHeight;
+  else if (host.scrollTop !== readingTop) host.scrollTop = readingTop;
 }
 
 function showAskLoading(extraText) {
@@ -36492,7 +36889,9 @@ function showAskLoading(extraText) {
   const loadingEl = document.createElement('div');
   loadingEl.className = 'ask-msg ask-msg-ai';
   loadingEl.id = 'ask-loading-msg';
-  const startedAt = askConversationTasks.get(getAskHistoryKey(askContext))?.startedAt || Date.now();
+  const task = askConversationTasks.get(getAskHistoryKey(askContext));
+  const startedAt = task?.startedAt || Date.now();
+  loadingEl.dataset.requestId = task?.requestId || '';
   loadingEl.innerHTML = `
     <div class="ask-research-progress" aria-label="AI 处理进度">
       <div class="ask-research-progress-title"><span class="ask-progress-heading"><span class="ask-progress-glyph" aria-hidden="true">✦</span><span>处理进度<small>根据实际步骤实时更新</small></span></span><small id="ask-research-elapsed">已用时 0 秒</small></div>
@@ -36504,6 +36903,10 @@ function showAskLoading(extraText) {
     </div>`;
   chatArea.appendChild(loadingEl);
   chatArea.scrollTop = chatArea.scrollHeight;
+  if (task) {
+    task.readingTop = null;
+    task.showStreamPreview?.();
+  }
   clearInterval(askResearchProgressTimer);
   askResearchProgressTimer = setInterval(() => {
     const current = document.getElementById('ask-loading-msg');
@@ -36528,7 +36931,7 @@ function renderAskProgressEvents(events) {
       visibleEvents.push(event);
     }
   }
-  container.innerHTML = visibleEvents.map((event, index) => {
+  const markup = visibleEvents.map((event, index) => {
     const isLast = index === visibleEvents.length - 1;
     const activeStage = /^(正在|已接收|回答已生成)/.test(event.message || '');
     const stateClass = event.status === 'error' || event.status === 'cancelled' ? 'problem' : (isLast && event.status !== 'complete' && activeStage ? 'active' : 'done');
@@ -36536,6 +36939,8 @@ function renderAskProgressEvents(events) {
     const detail = formattedData ? `<small>${escapeHtml(formattedData)}</small>` : '';
     return `<div class="ask-research-step ${stateClass}">${escapeHtml(event.message || event.stage || '处理中')}${detail}</div>`;
   }).join('');
+  if (container.innerHTML === markup) return;
+  followAskLiveOutput(current.parentElement, () => { container.innerHTML = markup; });
 }
 
 function formatAskProgressData(stage, data) {
@@ -36600,8 +37005,16 @@ async function stopAskTask() {
   task.stopping=true;task.cancelled=true;
   task.controller?.abort();
   clearTimeout(task.pollTimer);
-  let acknowledged=false;
-  try { const response=await fetch(`/api/ask-cancel/${encodeURIComponent(task.requestId)}`,{method:'POST'});const data=await response.json();acknowledged=response.ok && data.success === true; } catch (_) {}
+  // A 409 finished the server request. Aborting the local prompt prevents its only retry.
+  let acknowledged=!!task.awaitingCaseConsent;
+  if (!acknowledged) {
+    try {
+      const response = await fetch(`/api/ask-cancel/${encodeURIComponent(task.requestId)}`, {method:'POST'});
+      const data = await response.json();
+      acknowledged = response.ok && data.success === true;
+      if (acknowledged && data.task_cost) task.taskCost = data.task_cost;
+    } catch (_) {}
+  }
   if (!acknowledged) {
     task.stopping=false;task.cancelled=false;task.recovered=true;
     task.loadingExtra='（停止请求未送达，正在确认任务状态；可以切换其他对话）';
@@ -36626,19 +37039,30 @@ function startAskProgressPolling(requestId) {
     const visible = !document.hidden && document.getElementById('ask-panel')?.getClientRects().length;
     const active = getAskHistoryKey(askContext)===task.historyKey;
     try {
-      if (visible && (active || task.recovered)) {
+      if (visible && !task.awaitingCaseConsent && (active || task.recovered)) {
         const response=await fetch(`/api/ask-progress/${encodeURIComponent(requestId)}`,{cache:'no-store'});
         if (response.ok && askConversationTasks.get(task.historyKey)===task && !task.stopping) {
-          const data=await response.json();task.events=data.events || [];
+          const data=await response.json();
+          if (askConversationTasks.get(task.historyKey)!==task || task.stopping) return;
+          task.events=data.events || [];
+          if (data.task_cost) {
+            task.taskCost = data.task_cost;
+            if (getAskHistoryKey(askContext) === task.historyKey) {
+              followAskLiveOutput(document.getElementById('ask-chat-area'), () => renderAskTaskCost(task.taskCost, true, requestId));
+            }
+          }
           if (task.recovered && data.status==='pending' && Date.now()-task.startedAt>60000) {
             await appendRecoveredAskAnswer(task,{success:false,answer:'⚠️ 原问答任务状态已失效，请重新生成。'});finishAskConversationTask(task);return;
           }
-          if (active) renderAskProgressEvents(task.events);
+          if (!task.awaitingCaseConsent && getAskHistoryKey(askContext)===task.historyKey) renderAskProgressEvents(task.events);
           if (task.recovered && ['complete','error','cancelled'].includes(data.status)) {
             if (data.status==='complete' && data.result) await appendRecoveredAskAnswer(task,data.result);
             else if (data.status!=='complete') {
               const errorEvent=[...(data.events || [])].reverse().find(event=>event.status==='error');
-              await appendRecoveredAskAnswer(task,{success:false,answer:data.status==='cancelled' ? '⏹ 任务已停止，未生成回答' : `⚠️ ${errorEvent?.message || '原问答任务未能完成，请重新生成。'}`});
+              const reason=errorEvent?.message==='等待确认本次需要识读的扫描页'
+                ? '上次云端 OCR 授权未完成，请重新提问并确认需要识读的页面。'
+                : errorEvent?.message || '原问答任务未能完成，请重新生成。';
+              await appendRecoveredAskAnswer(task,{success:false,answer:data.status==='cancelled' ? '⏹ 任务已停止，未生成回答' : `⚠️ ${reason}`});
             }
             else throw new Error('等待原回答保存');
             finishAskConversationTask(task);return;
@@ -36649,6 +37073,33 @@ function startAskProgressPolling(requestId) {
     if (askConversationTasks.get(task.historyKey)===task) task.pollTimer=setTimeout(poll,document.hidden ? 10000 : task.recovered ? 1500 : 1000);
   };
   poll();
+}
+
+// Keep the same scope notice in live answers, recovered conversations and copy/export.
+function askAnswerWithCoverage(data) {
+  const warnings = Array.isArray(data.warnings) ? [...data.warnings] : [];
+  const reading = data.file_reading;
+  let notice = '';
+  if (['smart', 'full'].includes(reading?.mode)) {
+    const mode = reading.mode === 'smart' ? '智能检索，未通读全卷'
+      : reading.complete === true ? '全卷审阅' : '全卷审阅未覆盖全部材料';
+    const counts = [];
+    if (Number.isInteger(reading.discovered)) counts.push(`可处理 ${reading.discovered} 份`);
+    if (Number.isInteger(reading.opened)) counts.push(`调阅 ${reading.opened} 份`);
+    if (reading.skipped_pages) counts.push(`${reading.skipped_pages} 页未识读`);
+    if (reading.failed) counts.push(`${reading.failed} 份处理失败`);
+    if (reading.unreadable) counts.push(`${reading.unreadable} 项不可读`);
+    if (reading.unsupported) counts.push(`${reading.unsupported} 份格式不支持`);
+    if (reading.ocr_pages) counts.push(`云端 OCR ${reading.ocr_pages} 页`);
+    notice = `**${mode}** ${counts.join('，')}。\n\n`;
+    // The full backend summary remains in the expandable research trace.
+    const summary = data.research_trace?.[0];
+    if (typeof summary === 'string' && summary.startsWith(mode) && warnings.includes(summary)) {
+      warnings.splice(warnings.indexOf(summary), 1);
+    }
+  }
+  const warning = warnings.length ? `\n\n> 来源提示：${warnings.join('；')}` : '';
+  return notice + String(data.answer || '') + warning;
 }
 
 function appendRecoveredAskAnswer(task, data) {
@@ -36664,10 +37115,8 @@ function appendRecoveredAskAnswer(task, data) {
     || (data.article_title ? [{ id: data.article_id, title: data.article_title }] : []);
   const trace = Array.isArray(data.research_trace)
     ? data.research_trace.map((step, index) => `（第 ${index + 1} 步）${step}`).join('\n') : '';
-  const warningText = Array.isArray(data.warnings) && data.warnings.length
-    ? `\n\n> 来源提示：${data.warnings.join('；')}` : '';
   const record = {
-    id: genAskId(), role: 'ai', content: String(data.answer || '') + warningText,
+    id: genAskId(), role: 'ai', content: askAnswerWithCoverage(data),
     sources: sources || null, citedSources: data.cited_sources || null,
     reasoning: trace || null, isReasoningModel: !!data.is_reasoning_model,
     model: data.model_used || task.model || '', askContext: task.context || null,
@@ -36676,6 +37125,7 @@ function appendRecoveredAskAnswer(task, data) {
     strategyDecision: data.strategy_decision || null,
     artifacts: data.artifacts || [],
     contextUsage: data.context_usage || null, contextEligible: data.success !== false,
+    taskCost: data.task_cost || task.taskCost || null,
     noMemory: !!history[questionIndex]?.noMemory || !!data.context_usage?.private_context,
     recoveredRequestId: task.requestId, requestId: task.requestId, ts: Date.now(),
   };
@@ -36683,7 +37133,10 @@ function appendRecoveredAskAnswer(task, data) {
   askHistoryCache.set(key, history);
   const saving = saveAskHistory(history, key, task.context || null);
   if (getAskHistoryKey(askContext) === key) {
+    const area = document.getElementById('ask-chat-area');
+    const readingTop = askReadingOffset(area);
     renderAskHistory();
+    if (readingTop !== null) area.scrollTop = readingTop;
     renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
   }
   return saving;
@@ -36711,7 +37164,13 @@ function removeAskLoading() {
   clearInterval(askResearchProgressPollTimer);
   askResearchProgressPollTimer = null;
   const loadingEl = document.getElementById('ask-loading-msg');
-  if (loadingEl) loadingEl.remove();
+  if (loadingEl) {
+    const task = askConversationTasks.get(getAskHistoryKey(askContext));
+    if (task && task.requestId === loadingEl.dataset.requestId && task.readingTop == null) {
+      task.readingTop = askReadingOffset(loadingEl.parentElement);
+    }
+    loadingEl.remove();
+  }
 }
 
 // 模型选择切换处理（面板打开后绑定）
@@ -37307,12 +37766,15 @@ async function applyAskPreset(id) {
     return showToast('搭配中的 MCP 来源当前不可用','warning');
   }
   try {
+    const originalContext = askContext;
     const scope = askPresetScope(preset);
     if (preset.skill_id && !askSkillListLoaded) await loadAskSkillList();
+    if (askContext !== originalContext) return;
     if (preset.skill_id && !askSkillList?.some(skill => skill.id === preset.skill_id)) throw new Error('搭配中的 Skill 已不可用，请重新选择后保存');
     const response = await fetch('/api/preferences/case-search-source', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:preset.case_source})});
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '案例来源设置失败');
+    if (askContext !== originalContext) return;
     applyCaseSearchSourceDefault(data.value);
     askSkillId = preset.skill_id || '';
     localStorage.setItem('ask-skill-id', askSkillId);
@@ -37419,15 +37881,59 @@ async function initAskModelSelect() {
   updateModelLabel.call(sel);
 }
 
+function appendAskFileAccess(form, files) {
+  const mode = askCaseReadMode(files);
+  if (mode) form.set('case_read_mode', mode);
+  form.set('allow_cloud_ocr', !mode && Number(files.ocrConsentUntil || 0) > Date.now() ? 'true' : 'false');
+}
+
+async function fetchAskWithCaseConsent(url, options, isCurrent, task = null) {
+  const response = await fetch(url, options);
+  if (response.status !== 409 || !options.body.has('case_read_mode')) return response;
+  const {detail} = await response.clone().json().catch(() => ({}));
+  if (detail?.code !== 'CASE_OCR_CONSENT_REQUIRED') return response;
+  if (typeof detail.grant !== 'string' || !detail.grant || !Array.isArray(detail.files) || !detail.files.length ||
+      detail.files.some(file => typeof file?.name !== 'string' || !file.name || !Array.isArray(file.pages) ||
+        !file.pages.length || file.pages.some(page => !Number.isSafeInteger(page) || page < 1))) return response;
+
+  const checkCurrent = () => {
+    options.signal?.throwIfAborted();
+    if (!isCurrent() || !document.getElementById('ask-panel')?.getClientRects().length) {
+      throw Object.assign(new Error('对话或阅读范围已切换，未发送扫描页。请回到原对话重新提问。'), {askTerminal:true});
+    }
+  };
+  checkCurrent();
+  const pages = detail.files.map(file => `${file.name}（第 ${file.pages.join('、')} 页）`).join('\n');
+  const full = options.body.get('case_read_mode') === 'full';
+  const action = full ? '拒绝授权将无法完成全卷审阅。' : '跳过后仅使用可读取的材料。';
+  if (task) task.awaitingCaseConsent = true;
+  let allow;
+  try {
+    allow = await confirmArticleTrashAction('是否允许本次云端 OCR？',
+      `仅将以下页面发送到已配置的云端 OCR 服务，授权仅限本次请求。${action}\n\n${pages}`,
+      '仅本次允许', false, {cancelLabel: full ? '不允许' : '跳过这些页', signal:options.signal, multiline:true});
+  } finally {
+    if (task) task.awaitingCaseConsent = false;
+  }
+  checkCurrent();
+  // Never write the grant to a history record or the resumable task. Retry this same turn once.
+  options.body.set('case_ocr_grant', allow ? detail.grant : 'declined');
+  return fetch(url, options);
+}
+
 async function sendAskQuestion() {
   const input = document.getElementById('ask-input');
   const originalInput = input?.value || '';
   const question = originalInput.trim();
   if (!question) return;
+  const originalContext = askContext;
   const requestContext = cloneAskContext(askContext);
   const requestKinds = requestContext?.type === 'combined' ? requestContext.kinds || [] : [];
   const requestHistoryKey = getAskHistoryKey(requestContext);
   if (askConversationTasks.has(requestHistoryKey)) return;
+  const preparingFiles = () => askCaseFilePickerState.preparation?.historyKey === requestHistoryKey ||
+    askPendingLocalFiles.some(file => file.historyKey === requestHistoryKey);
+  if (preparingFiles()) return showToast('正在准备所选材料，请稍候再发送。', 'warning');
   if (askSearchSelectionPending) return showToast('正在切换搜索引擎，请稍候再发送。', 'warning');
   const requestKbScope = requestKinds.includes('knowledge')
     ? askCombinedKbScope(requestContext.kb)
@@ -37464,7 +37970,15 @@ async function sendAskQuestion() {
   const requestPreset = requestContext?.caseHub ? getActiveCaseHubQuestion(input) : null;
   const requestPresetId = requestPreset ? input.dataset.caseHubPreset : '';
   const requestStance = requestPreset?.caseSide ? caseHubPresetStance(question) : '';
-  const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput;
+  const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput && !preparingFiles();
+  const requestFiles = requestContext?.type === 'combined' ? requestContext.files : requestContext;
+  const folderMode = askCaseReadMode(requestFiles);
+  const sameFolder = () => {
+    const current = askCurrentFilesContext();
+    return askContext === originalContext && getAskHistoryKey(askContext) === requestHistoryKey &&
+      askCaseReadMode(current) === folderMode && (!modelSelect || modelSelect.value === selectedModel) &&
+      (!folderMode || (current.caseId === requestFiles.caseId && JSON.stringify(current.paths) === JSON.stringify(requestFiles.paths)));
+  };
 
   if (modelSelect?.selectedOptions[0]?.dataset.provider) {
     const sync = syncAskModelCatalog();
@@ -37482,20 +37996,24 @@ async function sendAskQuestion() {
   if (requestPreset?.exportPack) {
     const caseId = Number(requestContext.files.caseId);
     const button = document.getElementById('ask-send-btn');
-    if (button?.disabled) return;
-    if (button) button.disabled = true;
+    if (!sameDraft() || (folderMode && !sameFolder()) || button?.disabled || button?.dataset.exportPending) return;
+    if (button) { button.disabled = true; button.dataset.exportPending = 'true'; }
     showToast('正在读取案件材料并生成知识包，请稍候', 'info');
     try {
       const form = new FormData();
       form.append('question', question); form.append('focus_case_id', String(caseId));
       form.append('model', selectedModel);
-      form.append('allow_cloud_ocr', Number(requestContext.files.ocrConsentUntil || 0) > Date.now() ? 'true' : 'false');
+      appendAskFileAccess(form, requestContext.files);
       form.append('paths', JSON.stringify(requestContext.files.paths));
       form.append('sources', requestKinds.filter(kind => ['knowledge', 'fada'].includes(kind)).join(','));
-      const response = await ApexDownloads.fetch('/api/case-hub/knowledge-pack', {method:'POST',body:form}, {source:'案件中台 · 知识包',category:'ai',case_id:caseId,purpose:'case'});
+      const response = await ApexDownloads.fetch('/api/case-hub/knowledge-pack', {method:'POST',body:form},
+        {source:'案件中台 · 知识包',category:'ai',case_id:caseId,purpose:'case'},
+        (url, options) => fetchAskWithCaseConsent(url, options, () => sameDraft() && sameFolder()));
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(typeof data.detail === 'string' ? data.detail : '案件文件需要 OCR 授权，请先在案件文件中选择并授权后重试');
+        throw new Error(typeof data.detail === 'string' ? data.detail
+          : data.detail?.code === 'CASE_OCR_CONSENT_REQUIRED' ? '需重新确认扫描页，请重新导出知识包。'
+          : '案件文件需要 OCR 授权，请先在案件文件中选择并授权后重试');
       }
       const blob = await response.blob(), url = ApexDownloads.objectURL(blob), link = document.createElement('a');
       link.href = url; link.download = '案件知识包.zip'; document.body.appendChild(link); link.click(); link.remove();
@@ -37504,7 +38022,12 @@ async function sendAskQuestion() {
       if (sameDraft()) { input.value = ''; autoResizeAskInput(input); saveAskDraft(input); }
       showToast('知识包已生成，请查看压缩包内的检索说明', 'success');
     } catch (error) { showToast(error.message || '知识包生成失败', 'error'); }
-    finally { if (button) button.disabled = false; }
+    finally {
+      if (button) {
+        delete button.dataset.exportPending;
+        button.disabled = askConversationTasks.has(getAskHistoryKey(askContext));
+      }
+    }
     return;
   }
 
@@ -37522,7 +38045,7 @@ async function sendAskQuestion() {
     return showToast('所选 Skill 已不可用，请重新选择。', 'warning');
   }
   await ensureAskHistoryLoaded();
-  if (!sameDraft() || askConversationTasks.has(requestHistoryKey)) return;
+  if (!sameDraft() || (folderMode && !sameFolder()) || askConversationTasks.has(requestHistoryKey)) return;
   if (askConversationTasks.size>=4) return showToast('最多同时生成 4 个回答，请稍候再发送。','warning');
   const progressRequestId = `ask_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -37617,8 +38140,7 @@ async function sendAskQuestion() {
           formData.append('focus_case_id', String(Number(files.caseId || 0)));
           formData.append('paths', JSON.stringify(files.paths || []));
         }
-        const cloudOcrStillAuthorized = Number(files.ocrConsentUntil || 0) > Date.now();
-        formData.append('allow_cloud_ocr', cloudOcrStillAuthorized ? 'true' : 'false');
+        appendAskFileAccess(formData, files);
       }
     } else if (requestContext?.type === 'fada') {
       apiUrl = '/api/fada-ask';
@@ -37658,8 +38180,7 @@ async function sendAskQuestion() {
       formData.append('paths', JSON.stringify(requestContext.paths || []));
       formData.append('include_authoritative', requestContext.includeAuthoritative ? 'true' : 'false');
       formData.append('include_public_web', requestContext.includePublicWeb ? 'true' : 'false');
-      const cloudOcrStillAuthorized = Number(requestContext.ocrConsentUntil || 0) > Date.now();
-      formData.append('allow_cloud_ocr', cloudOcrStillAuthorized ? 'true' : 'false');
+      appendAskFileAccess(formData, requestContext);
     } else if (requestContext && requestContext.type === 'local_attachments') {
       apiUrl = '/api/ai-ask/local-files/ask';
       formData.append('session_id', requestContext.sessionId || '');
@@ -37673,11 +38194,10 @@ async function sendAskQuestion() {
 
     const streamed = apiUrl === '/api/ask' && requestSourceMode === 'direct_ai'
       && typeof ReadableStream !== 'undefined' && typeof Response !== 'undefined' && 'body' in Response.prototype;
-    const responsePromise = fetch(streamed ? '/api/ask-stream' : apiUrl, {
-      method: 'POST',
-      body: formData,
-      signal: task.controller.signal,
-    });
+    const options = {method:'POST', body:formData, signal:task.controller.signal};
+    const responsePromise = formData.has('case_read_mode')
+      ? fetchAskWithCaseConsent(apiUrl, options, () => sameFolder() && askConversationTasks.get(requestHistoryKey) === task, task)
+      : fetch(streamed ? '/api/ask-stream' : apiUrl, options);
     task.dispatched=true;
     if (sameDraft()) {
       input.value = '';
@@ -37702,6 +38222,7 @@ async function sendAskQuestion() {
       const detail = errData.detail;
       const errMsg = typeof detail === 'string' ? detail : Array.isArray(detail)
         ? detail.map(item => item?.msg || '输入参数无效').join('；')
+        : detail?.code === 'CASE_OCR_CONSENT_REQUIRED' ? '需重新确认扫描页，请重新提问。'
         : detail?.code === 'OCR_CONSENT_REQUIRED' ? '所选文件需要先授权文字识别，请重新选择文件并确认。'
         : `请求失败（${response.status}）`;
       await appendAskMessage('ai', `⚠️ ${errMsg}`, null, requestContext, null, null, false, selectedModel, progressRequestId, {error:true}, requestHistoryKey);
@@ -37724,10 +38245,8 @@ async function sendAskQuestion() {
     // 只保存后端返回的客观检索步骤；reasoning_content 属模型内部草稿，不能展示或导出。
     const reasoning = trace || null;
     const isReasoningModel = data.is_reasoning_model || false;
-    const warningText = Array.isArray(data.warnings) && data.warnings.length
-      ? `\n\n> 来源提示：${data.warnings.join('；')}` : '';
     if (data.memory_saved?.length) showToast('已更新长期记忆，可在“长期记忆”面板查看', 'success');
-    await appendAskMessage('ai', data.answer + warningText, sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
+    await appendAskMessage('ai', askAnswerWithCoverage(data), sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
     const finalSave = askHistorySaveQueues.get(requestHistoryKey);
     if (finalSave) await finalSave;
     clearPendingAskTask(progressRequestId);
@@ -38485,11 +39004,29 @@ window.openAiContextSource = async (key,mid) => {
 async function readAskStream(response, task) {
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = '', preview = null, text = '', result = null;
+  let frame = null, rendered = 0;
   function show() {
-    if(getAskHistoryKey(askContext)!==task.historyKey || task.cancelled) { preview?.remove(); preview=null; return; }
-    if(!preview?.isConnected) {preview=document.createElement('div');preview.className='ask-stream-preview';preview.setAttribute('role','status');document.getElementById('ask-chat-area')?.appendChild(preview);}
-    preview.textContent='正在生成 · 完成后保存\n'+text;
+    if (!text || frame !== null || task.cancelled || getAskHistoryKey(askContext) !== task.historyKey) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      if (!text || task.cancelled || getAskHistoryKey(askContext) !== task.historyKey) return;
+      const area = document.getElementById('ask-chat-area');
+      if (!area) return;
+      followAskLiveOutput(area, () => {
+        if (!preview?.isConnected) {
+          preview = document.createElement('div');
+          preview.className = 'ask-stream-preview';
+          preview.setAttribute('role', 'status');
+          preview.textContent = '正在生成 · 完成后保存\n';
+          rendered = 0;
+          area.appendChild(preview);
+        }
+        followAskLiveOutput(preview, () => preview.firstChild.appendData(text.slice(rendered)));
+        rendered = text.length;
+      });
+    });
   }
+  task.showStreamPreview = show;
   try {
     while(true) {
       const {done,value}=await reader.read();
@@ -38521,7 +39058,23 @@ async function readAskStream(response, task) {
     }
     if(!result)throw Error('生成连接已中断，正在恢复任务状态');
     return result;
-  } finally { preview?.remove();try{await reader.cancel();}catch(_){}reader.releaseLock(); }
+  } finally {
+    if (frame !== null) cancelAnimationFrame(frame);
+    delete task.showStreamPreview;
+    if (preview?.isConnected && getAskHistoryKey(askContext) === task.historyKey) {
+      const area = preview.parentElement;
+      task.readingTop = askReadingOffset(area);
+      const previewTop = askReadingOffset(preview);
+      const loading = document.getElementById('ask-loading-msg');
+      if (task.readingTop === null && previewTop !== null && loading) {
+        // The saved reply replaces both progress and preview in a single scroller.
+        task.readingTop = area.scrollTop + loading.getBoundingClientRect().top - area.getBoundingClientRect().top + previewTop;
+      }
+    }
+    preview?.remove();
+    try { await reader.cancel(); } catch (_) {}
+    reader.releaseLock();
+  }
 }
 
 

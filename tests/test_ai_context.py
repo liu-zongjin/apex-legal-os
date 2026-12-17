@@ -43,6 +43,25 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
     def prepare(self,key,mid,question,enabled=True,cid=None):
         return ctx.prepare(self.db,key,mid,question,'fixture-model',enabled,cid)
 
+    async def test_task_cost_roundtrip_is_separate_from_context_and_private_memory(self):
+        key = 'ask_history_cost'
+        cost = {'amounts': {'CNY': .00123}, 'requests': 2}
+        records = [
+            {'id': 'cost-q', 'role': 'user', 'content': '测试问题', 'ts': self.clock, 'taskCost': cost},
+            {'id': 'cost-a', 'role': 'ai', 'content': '回答', 'ts': self.clock + 1, 'taskCost': cost},
+            {'id': 'cost-b', 'role': 'ai', 'content': '补充', 'ts': self.clock + 2, 'taskCost': cost,
+             'contextUsage': {'private_context': True}},
+        ]
+        self.main.save_ai_ask_history(self.main.AIAskHistoryPayload(history_key=key, records=records))
+        question, answer, private = self.main.get_ai_ask_history()['conversations'][0]['records']
+        self.assertNotIn('taskCost', question)
+        self.assertEqual(answer['taskCost'], cost)
+        self.assertIsNone(answer['contextUsage'])
+        self.assertEqual(answer['content'], '回答')
+        self.assertEqual(private['contextUsage'], {'private_context': True})
+        self.assertEqual(private['taskCost'], cost)
+        self.assertTrue(private['noMemory'])
+
     async def test_combined_case_folder_is_saved_and_checked_as_case_scope(self):
         key = 'ask_history_combined_case'
         context = {'type':'combined', 'caseHub':True, 'kinds':['knowledge','files'],

@@ -25,6 +25,7 @@ vm.runInContext(`
   function renderAskHistory() {}
   function saveTabsState() {}
   ${getFunction('openCaseHubKnowledge')}
+  ${getFunction('askCaseReadMode')}
   ${getFunction('removeAskSelectedFile')}
   openCaseHubKnowledge(7, '匿名案件', undefined, ['诉讼材料/合同.pdf', '付款.pdf']);
   globalThis.first = JSON.parse(JSON.stringify(askContext));
@@ -38,4 +39,5 @@ assert.deepEqual(Array.from(context.first.files.paths), ['诉讼材料/合同.pd
 assert.equal(context.first.files.wholeCase, false);
 assert.deepEqual(Array.from(context.afterRemove.files.paths), ['付款.pdf']);
 assert.deepEqual(Array.from(context.otherMode.files.paths), ['__CASE_ROOT__']);
+assert.equal(context.otherMode.files.caseReadMode, 'smart');
 console.log('Timeline knowledge scope and file removal passed');

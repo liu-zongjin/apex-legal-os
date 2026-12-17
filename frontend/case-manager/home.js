@@ -274,15 +274,17 @@ function caseHomeAnswer(n, f) {
     ${value ? caseHomeBtn(caseHomeIcon('copy',15)+'复制','copy',value,'major','复制'+label) : ''}</div></div>`;
 }
 function caseHomeContact(person, f) {
-  const {key,label,name,phone} = person;
+  const {key,label,name,phone,email,pinned} = person;
   const phoneKey = key === 'judge' ? 'jphone' : key === 'clerk' ? 'cphone' : '';
-  const match = f.key === 'phones' || (key && (f.key === phoneKey || f.key === key));
+  const match = (f.key === 'phones' && key != null && phone) || (key && (f.key === phoneKey || f.key === key));
   const avatar = Array.from(name || label || '—')[0];
-  return `<div class="info contactBlock ${key === 'judge' ? 'judge' : 'clerk'}${match ? ' rowhit' : ''}">
+  const pin = pinned ? `<span class="contact-pin-mark" role="img" aria-label="已置顶" title="已置顶">${contactPinIcon()}</span>` : '';
+  const value = phone || email;
+  return `<div class="info contactBlock ${key || ''}${match ? ' rowhit' : ''}">
     <span class="portrait" aria-hidden="true">${esc(avatar)}</span>
-    <div class="pers"><div class="whoRow"><span class="val">${esc(name || '未登记')}</span><label>${esc(label)}</label></div>
-    <span class="phone">${phone ? caseHomeIcon('phone',13)+`<span class="${match && f.key === phoneKey ? 'hit':''}">${esc(phone)}</span>` : '暂无电话'}</span></div>
-    ${caseHomeCopyBtn(phone,label+'电话')}</div>`;
+    <div class="pers"><div class="whoRow"><span class="val">${esc(name || (pinned ? '未命名' : '未登记'))}</span><label>${pin}${esc(label)}</label></div>
+    <span class="phone">${value ? caseHomeIcon(phone ? 'phone' : 'mail',13)+`<span class="${match && f.key === phoneKey ? 'hit':''}">${esc(value)}</span>` : '暂无电话'}</span></div>
+    ${caseHomeCopyBtn(value,(pinned && name ? name : label) + (phone ? '电话' : '邮箱'))}</div>`;
 }
 function caseHomeStageSelector(c, n, proc) {
   const list = c.numbers;
@@ -523,9 +525,7 @@ function caseHomeShow(keep = false) {
     return `<div class="info"><label>${esc(p.role)}</label><span class="val${hit?' hit':''}">${esc(p.name)}</span>
       ${p.client && p.role !== '委托人' ? '<span class="client">委托人</span>' : ''}${caseHomeCopyBtn(p.name,p.role)}</div>`;
   });
-  const contacts = [...n.contacts];
-  if (!contacts.some(p => p.key === 'judge')) contacts.unshift({key:'judge',label:n.judgeLabel});
-  if (!contacts.some(p => p.key === 'clerk')) contacts.push({key:'clerk',label:n.clerkLabel});
+  const contacts = caseHomeDisplayContacts(c, n);
   details.innerHTML = `<div class="head"><h2 title="${esc(c.name)}">${esc(c.name)}</h2>${tabs}
       ${caseHomeBtn('案件详情'+caseHomeIcon('jump',14),'detail',c.id,'view')}</div>
     <div class="vdetails"><div class="facts">${field('案号','no')}${field(n.courtLabel,'court')}</div>

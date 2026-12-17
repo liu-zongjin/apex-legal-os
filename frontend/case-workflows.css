@@ -540,6 +540,8 @@ html.dark-mode, html[data-theme="dark"] {
 .case-title-switch #caseTitleSuffix { flex: none; white-space: nowrap; }
 .case-title-switch .workflow-icon { flex: none; width: 14px; height: 14px; margin-left: var(--apex-space-2); color: var(--apex-text-secondary); transform: rotate(90deg); transition: transform var(--apex-duration-fast) var(--apex-ease); }
 .case-title-switch[aria-expanded=true] .workflow-icon { transform: rotate(-90deg); }
+#caseHubBack { display: inline-flex; align-items: center; gap: var(--apex-space-1); flex: none; min-height: 32px; padding: 4px var(--apex-space-2); }
+#caseHubBack .workflow-icon { width: 15px; height: 15px; transform: rotate(180deg); }
 #knowledgePlus { display: inline-flex; align-items: center; gap: var(--apex-space-1); flex: none; min-height: 32px; padding: 4px var(--apex-space-2); border-color: color-mix(in srgb, var(--workflow-accent) 15%, transparent); border-radius: var(--apex-radius-sm); background: color-mix(in srgb, var(--workflow-accent) 6%, var(--apex-surface-solid)); color: var(--workflow-accent); font-size: 12px; }
 #knowledgePlus .workflow-icon { width: 15px; height: 15px; }
 .case-picker-popover { position: absolute; z-index: 3; top: calc(100% + var(--apex-space-2)); left: 0; width: min(420px, calc(100vw - 48px)); padding: var(--apex-space-2); border: 1px solid var(--apex-border-subtle); border-radius: var(--apex-radius-lg); background: var(--apex-surface-solid); box-shadow: var(--apex-shadow-float); }

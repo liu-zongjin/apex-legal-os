@@ -282,8 +282,13 @@ function openAutomatedFilingTab(caseId = 0) {
 function openCaseWorkflowsTab(caseId = 0, caseTitle = '', mode = '') {
   const id = Number(caseId || 0);
   const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_WORKFLOWS && Number(tab.data?.caseId || 0) === id && (tab.data?.mode || '') === mode);
-  if (existing) { switchTab(existing.id); return; }
-  openTab(TAB_TYPES.CASE_WORKFLOWS, caseTitle ? `${caseTitle} · 案件中台` : (mode==='tasks'?'材料分析任务':'案件中台'), {caseId:id,mode});
+  const returnTabId = tabState.activeTabId;
+  if (existing) {
+    if (existing.id !== returnTabId) existing.data.returnTabId = returnTabId;
+    switchTab(existing.id);
+    return;
+  }
+  openTab(TAB_TYPES.CASE_WORKFLOWS, caseTitle ? `${caseTitle} · 案件中台` : (mode==='tasks'?'材料分析任务':'案件中台'), {caseId:id,mode,returnTabId});
 }
 
 function openCaseArchiveTab(caseId = 0, caseTitle = '') {

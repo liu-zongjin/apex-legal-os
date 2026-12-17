@@ -227,6 +227,107 @@ class CaseFilesTests(unittest.TestCase):
                             for block in response.json()['blocks']))
         self.assertNotEqual(invalid.status_code, 200)
 
+    def test_word_citation_targets_the_current_field_and_preserves_old_excerpt_boundaries(self):
+        from bs4 import BeautifulSoup
+        from docx import Document
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from backend import case_files
+        from backend.file_text import read_docx
+
+        path = self.root / '要素式文书.docx'
+        doc = Document()
+        doc.add_paragraph('民事文书')
+        doc.add_paragraph('<script>原文内的标签</script>')
+        table = doc.add_table(rows=5, cols=2)
+        table.cell(0, 0).merge(table.cell(0, 1)).text = '诉讼请求'
+        for row, (label, value) in zip(table.rows[1:], [
+            ('合同价款', '85,600元'), ('其他事项', '其他选项□ ' * 73),
+            ('是否主张诉讼费用', '是\n否□'), ('标的总额', '85,600元'),
+        ]):
+            row.cells[0].text, row.cells[1].text = label, value
+        doc.add_paragraph('具状人签字')
+        doc.add_paragraph('日期')
+        doc.save(path)
+        text = read_docx(path)
+        old = text[text.index('合同价款'):][:400]
+        self.assertNotIn('标的总额', old)
+        app = FastAPI()
+        case_files.register_case_file_routes(app, self.get_db, self.root, parse_file=None, call_ai=None)
+        api = '/api/case-manager/cases/1/local-files/citation-preview'
+        payload = {'path': path.name, 'quote': '合同价款\t85,600元', 'citation_span_version': 2,
+                   'word_quotes': ['标的总额\t85,600元'], 'claim': '“标的总额”栏为85600元'}
+        with patch.object(case_files, '_bound_root', return_value=self.root), TestClient(app) as client:
+            def check(**changes):
+                response = client.post(api, json={**payload, **changes})
+                self.assertEqual(response.status_code, 200, response.text[:160])
+                return response.json()
+
+            result = check()
+            self.assertEqual((result['match_status'], result['location']), ('exact', 'Word 第1表第5行'))
+            html = BeautifulSoup(result['word_html'], 'html.parser')
+            self.assertEqual([el.get_text() for el in html.select('mark')], ['标的总额', '85,600元'])
+            self.assertEqual(len(html.select('tr')), 5)
+            self.assertEqual(html.select_one('td')['colspan'], '2')
+            self.assertFalse(html.select('script'))
+            self.assertIn('<script>原文内的标签</script>', html.get_text())
+            self.assertLess(html.get_text().index('标的总额'), html.get_text().index('具状人签字'))
+            self.assertEqual(check(claim='合同价款85600元')['location'], 'Word 第1表第2行')
+            related = check(quote=old, citation_span_version=1, word_quotes=[])
+            self.assertEqual((related['match_status'], related['location']), ('related', 'Word 第1表第5行'))
+            self.assertFalse(related['matched_quote'])
+            mismatch = check(quote=old, citation_span_version=1, claim='标的总额为185600元')
+            self.assertEqual(mismatch['match_status'], 'excerpt')
+            self.assertNotIn('第5行', mismatch['location'])
+            repeated = check(quote='85600元', word_quotes=[], claim='')
+            self.assertEqual(repeated['match_status'], 'ambiguous')
+            self.assertNotIn('<mark>', repeated['word_html'])
+            changed = check(quote=old[:100] + '后文已改动', citation_span_version=1)
+            self.assertEqual(changed['match_status'], 'missing')
+            self.assertNotIn('<mark>', changed['word_html'])
+            self.assertEqual(client.post(api, json={**payload, 'path': '../材料.docx'}).status_code, 400)
+            self.assertEqual(client.post(api, json={**payload, 'word_quotes': ['x']*6}).status_code, 422)
+
+    def test_word_symbol_checkboxes_survive_extraction_and_legacy_location(self):
+        from docx import Document
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+        from backend.case_source_preview import WordPreview
+        from backend.file_text import read_docx
+
+        path = self.root / '费用.docx'
+        doc = Document()
+        table = doc.add_table(rows=3, cols=2)
+        for row, (label, font, code) in zip(table.rows, [
+            ('是否主张诉讼费用', 'Wingdings 2', '0052'),
+            ('是否主张鉴定费用', 'wingdings 2', 'f052'),
+            ('是否主张保全费用', 'Symbol', '0052'),
+        ]):
+            row.cells[0].text = label
+            p = row.cells[1].paragraphs[0]
+            symbol = OxmlElement('w:sym')
+            symbol.set(qn('w:font'), font)
+            symbol.set(qn('w:char'), code)
+            p.add_run('是')._r.append(symbol)
+            p.add_run('\n否□')
+        doc.add_paragraph('是否主张其他费用 是☑ 否□')
+        doc.save(path)
+        text = read_docx(path)
+        self.assertEqual(text.count('☑'), 3)
+        self.assertIn('是否主张保全费用\t是\n否□', text)
+        word = WordPreview(path)
+        quote = '是否主张诉讼费用\t是☑\n否□'
+        self.assertIn(quote, text)
+        current = word.ask_preview(quote, '“是否主张诉讼费用”栏勾选“是”', 2, [])
+        self.assertEqual(current['match_status'], 'exact')
+        self.assertIn('<mark>是☑\n否□</mark>', current['word_html'])
+        legacy = text.replace('☑', '', 2)
+        old = word.ask_preview(legacy, '“是否主张鉴定费用”栏', 1, [])
+        self.assertEqual((old['match_status'], old['location']), ('excerpt', 'Word 第1表第2行'))
+        self.assertIn('<mark>是☑\n否□</mark>', old['word_html'])
+        self.assertEqual(word.ask_preview(quote.replace('☑', ''), '', 2, [])['match_status'], 'missing')
+        self.assertEqual(word.ask_preview('是否主张其他费用 是 否□', '', 1, [])['match_status'], 'missing')
+
     def test_file_evidence_budget_preserves_each_file_and_original_spans(self):
         from backend import ai_context
         rows=[{'relative_path':f'{i}.txt','display_name':f'{i}.txt','chunk_index':0,'locator':'第1页',
@@ -697,6 +798,32 @@ class CaseFilesTests(unittest.TestCase):
         self.assertIsNotNone(_cached_index(self.get_db, 1, "证据.txt", path))
         path.write_text("第二版证据内容，已经发生变化。" * 80, encoding="utf-8")
         self.assertIsNone(_cached_index(self.get_db, 1, "证据.txt", path))
+
+    def test_only_word_cache_refreshes_for_symbol_extraction(self):
+        from backend import case_files, case_folder_materials
+        from docx import Document
+
+        word, plain = self.root / '费用.DOCX', self.root / '说明.txt'
+        doc = Document()
+        doc.add_paragraph('是否主张费用 是☑')
+        doc.save(word)
+        plain.write_text('费用说明', encoding='utf-8')
+        for path in (word, plain):
+            _store_index(self.get_db, 1, path.name, path, '费用说明')
+
+        def cached_names():
+            with patch.object(case_files, '_bound_root', return_value=self.root), \
+                    patch.object(case_folder_materials, 'get_case_folder_names', return_value={'ai_answer':'成果'}):
+                materials = case_folder_materials.Materials(
+                    self.get_db, 1, '费用', '', 'smart', None, None, None, None, ['__CASE_ROOT__'])
+                return {materials.entries[i].relative for i in materials.cache_hits(['费用'])}
+
+        self.assertEqual(cached_names(), {word.name, plain.name})
+        with self.get_db() as conn:
+            conn.execute('UPDATE case_manager_local_file_index SET parser_version=?', (PARSER_VERSION,))
+        self.assertIsNone(_cached_index(self.get_db, 1, word.name, word))
+        self.assertIsNotNone(_cached_index(self.get_db, 1, plain.name, plain))
+        self.assertEqual(cached_names(), {plain.name})
 
     def test_index_path_is_rewritten_after_local_rename(self):
         path = self.root / "原名称.txt"

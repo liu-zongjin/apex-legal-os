@@ -21,11 +21,29 @@ window.openAiContextSource = async (key,mid) => {
 async function readAskStream(response, task) {
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = '', preview = null, text = '', result = null;
+  let frame = null, rendered = 0;
   function show() {
-    if(getAskHistoryKey(askContext)!==task.historyKey || task.cancelled) { preview?.remove(); preview=null; return; }
-    if(!preview?.isConnected) {preview=document.createElement('div');preview.className='ask-stream-preview';preview.setAttribute('role','status');document.getElementById('ask-chat-area')?.appendChild(preview);}
-    preview.textContent='正在生成 · 完成后保存\n'+text;
+    if (!text || frame !== null || task.cancelled || getAskHistoryKey(askContext) !== task.historyKey) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      if (!text || task.cancelled || getAskHistoryKey(askContext) !== task.historyKey) return;
+      const area = document.getElementById('ask-chat-area');
+      if (!area) return;
+      followAskLiveOutput(area, () => {
+        if (!preview?.isConnected) {
+          preview = document.createElement('div');
+          preview.className = 'ask-stream-preview';
+          preview.setAttribute('role', 'status');
+          preview.textContent = '正在生成 · 完成后保存\n';
+          rendered = 0;
+          area.appendChild(preview);
+        }
+        followAskLiveOutput(preview, () => preview.firstChild.appendData(text.slice(rendered)));
+        rendered = text.length;
+      });
+    });
   }
+  task.showStreamPreview = show;
   try {
     while(true) {
       const {done,value}=await reader.read();
@@ -57,5 +75,21 @@ async function readAskStream(response, task) {
     }
     if(!result)throw Error('生成连接已中断，正在恢复任务状态');
     return result;
-  } finally { preview?.remove();try{await reader.cancel();}catch(_){}reader.releaseLock(); }
+  } finally {
+    if (frame !== null) cancelAnimationFrame(frame);
+    delete task.showStreamPreview;
+    if (preview?.isConnected && getAskHistoryKey(askContext) === task.historyKey) {
+      const area = preview.parentElement;
+      task.readingTop = askReadingOffset(area);
+      const previewTop = askReadingOffset(preview);
+      const loading = document.getElementById('ask-loading-msg');
+      if (task.readingTop === null && previewTop !== null && loading) {
+        // The saved reply replaces both progress and preview in a single scroller.
+        task.readingTop = area.scrollTop + loading.getBoundingClientRect().top - area.getBoundingClientRect().top + previewTop;
+      }
+    }
+    preview?.remove();
+    try { await reader.cancel(); } catch (_) {}
+    reader.releaseLock();
+  }
 }

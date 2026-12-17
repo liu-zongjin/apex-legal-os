@@ -58,8 +58,8 @@ class CitationIndex:
             offset += len(part) + 1
         self.text, self.offsets = _compact('\n'.join(self.parts))
 
-    def find(self, quote):
-        needle, _ = _compact(_PAGE_MARKER.sub('', quote))
+    def find(self, quote, *, literal=False, limit=None):
+        needle, _ = _compact(quote if literal else _PAGE_MARKER.sub('', quote))
         if len(needle) < 4:
             return []
         hits = []
@@ -82,6 +82,8 @@ class CitationIndex:
                     ranges.append((part, lo, hi))
             if ranges:
                 hits.append(ranges)
+                if limit and len(hits) >= limit:
+                    break
         return hits
 
     def _number_continues(self, position, direction):
@@ -105,9 +107,72 @@ def _marked(text, ranges):
     return ''.join(parts)
 
 
+_AMOUNTS = re.compile(r'(?<![\d.])\d+(?:\.\d+)?(?:亿|万|千)?元')
+
+
+def _field_label(text):
+    label = re.sub(r'^\d+[.、)]', '', _compact(text)[0]).strip('：:')
+    return label if 4 <= len(label) <= 36 else ''
+
+
+def _word_score(claim, source):
+    """Rank literal context for display only. A shared number alone is insufficient."""
+    text = _compact(source)[0]
+    amounts = set(_AMOUNTS.findall(claim))
+    values = set(_AMOUNTS.findall(text))
+    if amounts and not amounts.intersection(values):
+        return 0
+    label = _field_label(source.split('\t', 1)[0]) if '\t' in source else ''
+    field = bool(label and label in claim)
+    phrases = re.findall(r'[“「"]([^”」"]{3,100})[”」"]', claim)
+    quoted = sum(len(p) for p in phrases if p in text)
+    words = set(re.findall(r'(?=([^\W\d_]{4}))', text))
+    overlap = sum(word in claim for word in words)
+    if not quoted and not overlap and not field:
+        return 0
+    return quoted * 4 + 12 * field + min(overlap, 24) + 8 * bool(amounts.intersection(values))
+
+
+def _word_units(span):
+    # read_docx separates rows with blank lines and adjacent cells with tabs.
+    # Retain field labels and options, and keep complete sentences in long cells.
+    for paragraph in re.split(r'\n[ \t]*\n', span):
+        if '\t' in paragraph and len(paragraph) <= 240:
+            yield paragraph.strip()
+        else:
+            for sentence in re.split(r'\n|(?<=[。！？])', paragraph):
+                if 6 <= len(sentence.strip()) <= 600:
+                    yield sentence.strip()
+
+
+def word_citation_fields(span, claims):
+    """Return only verbatim slices of the numbered evidence supplied to the model."""
+    units = list(_word_units(span))
+    choices = []
+    for claim in claims:
+        key = _compact(claim)[0]
+        ranked = [(_word_score(key, unit), unit) for unit in units]
+        best = max((score for score, _ in ranked), default=0)
+        winners = {unit for score, unit in ranked if score == best}
+        if best and len(winners) == 1:
+            quote = winners.pop()
+            if quote not in choices:
+                choices.append(quote)
+    if not choices:
+        return {}
+    result = {'quote': choices[0], 'citation_span_version': 2}
+    if len(choices) > 1:
+        result['word_quotes'] = choices[1:6]
+    return result
+
+
 class WordPreview:
-    def __init__(self, path):
-        self.blocks = list(read_docx_blocks(path))
+    def __init__(self, path, *, limit=None):
+        blocks = read_docx_blocks(path)
+        self.blocks = list(islice(blocks, limit + 1) if limit else blocks)
+        self.truncated = bool(limit and len(self.blocks) > limit)
+        if self.truncated:
+            self.blocks.pop()
         parts = []
         self.part_blocks = []
         for block in self.blocks:
@@ -125,6 +190,80 @@ class WordPreview:
         last = self.part_blocks[hits[0][-1][0]].location
         return f'Word {first}' if first == last else f'Word {first}至{last}'
 
+    def _nearby_field(self, saved, claim, hit):
+        """An older combined card could lose the last 400 characters of its span.
+
+        Offer an explicitly named neighbouring field as a lead only. Never
+        infer the location of a claim merely from an amount elsewhere in a file.
+        """
+        last, _, end = hit[-1]
+        origin = self.part_blocks[last]
+        if not origin.table or len(saved) != 400:
+            return ''
+        amounts = set(_AMOUNTS.findall(claim))
+        prefix = _compact(saved)[0]
+        tail = self.index.parts[last][end:][:400]
+        remaining = 400 - len(tail)
+        candidates = []
+        # A separate numbered request may follow the saved prefix in the same cell.
+        for line in tail.splitlines()[1:]:
+            clause = re.sub(r'^[一二三四五六七八九十\d]+[、.]', '', _compact(line)[0]).strip('。；')
+            if len(clause) >= 8 and clause in claim and clause not in prefix:
+                candidates.append(line.strip())
+        for part in range(last + 1, len(self.part_blocks)):
+            block = self.part_blocks[part]
+            if remaining <= 0 or block.table != origin.table:
+                break
+            remaining -= len(self.index.parts[part]) + 1
+            if self.part_blocks[part - 1] is block or len(block.cells) < 2 or len(block.text) > 240:
+                continue
+            label = _field_label(block.cells[0])
+            if not label or label not in claim or label in prefix:
+                continue
+            values = set(_AMOUNTS.findall(_compact(block.text)[0]))
+            if amounts and not amounts.intersection(values):
+                continue
+            if not amounts and not any(pair in claim for pair in ('“' + label + '”', '"' + label + '"')):
+                continue
+            candidates.append(block.text.strip())
+        return candidates[0] if len(candidates) == 1 else ''
+
+    def ask_preview(self, quote, claim, version, alternatives):
+        """Match the clicked statement against the saved evidence, then the original."""
+        key = _compact(claim.replace('**', ''))[0]
+        selected = quote.strip()
+        status = 'exact' if version == 2 else 'excerpt'
+        if key and version == 2:
+            ranked = [(_word_score(key, text), text) for text in [selected, *alternatives]]
+            best = max(score for score, _ in ranked)
+            winners = {text for score, text in ranked if score == best}
+            if best and len(winners) == 1:
+                selected = winners.pop()
+            else:
+                status = 'excerpt'
+        index = self.index
+        hits = index.find(selected, literal=True, limit=2)
+        if not hits and version in (0, 1, None) and any(b.legacy_parts for b in self.blocks):
+            # Before v4, Word symbol runs were omitted. Keep offsets into the
+            # original cells, never drop an explicit check from the saved quote.
+            index = CitationIndex(part for b in self.blocks for part in (b.legacy_parts or b.cells or (b.text,)))
+            hits = index.find(selected, literal=True, limit=2)
+        if version != 2 and key and len(hits) == 1:
+            adjacent = self._nearby_field(quote, key, hits[0]) if version == 1 else ''
+            focused = adjacent or word_citation_fields(selected, [claim]).get('quote')
+            if focused:
+                located = (self.index if adjacent else index).find(focused, literal=True, limit=2)
+                if len(located) == 1:
+                    hits, selected = located, focused
+                    status = 'related' if adjacent else 'excerpt'
+        if not hits:
+            status = 'missing'
+        elif len(hits) > 1:
+            status = 'ambiguous'
+        unique = hits if len(hits) == 1 else []
+        return {'word_html': self.html(unique), 'match_status': status, 'location': self.locator(unique),
+                'truncated': self.truncated, 'matched_quote': selected if unique and status != 'related' else ''}
+
     def html(self, hits):
         ranges = defaultdict(list)
         for hit in hits:
@@ -134,13 +273,16 @@ class WordPreview:
         index = 0
         for table, blocks in groupby(self.blocks, key=lambda block: block.table):
             if table:
+                blocks = list(blocks)
+                width = max(len(block.cells) for block in blocks)
                 parts.append(f'<div class="word-table"><table><caption>第{table}表</caption><tbody>')
             for block in blocks:
                 if block.cells:
                     end = index + len(block.cells)
                     styled = ' class="match"' if any(i in ranges for i in range(index, end)) else ''
                     label = escape(block.location.rsplit('表', 1)[-1])
-                    cells = ''.join(f'<td>{_marked(cell, ranges.get(i, ()))}</td>'
+                    span = f' colspan="{width}"' if width > 1 and len(block.cells) == 1 else ''
+                    cells = ''.join(f'<td{span}>{_marked(cell, ranges.get(i, ()))}</td>'
                                     for i, cell in enumerate(block.cells, index))
                     parts.append(f'<tr{styled}><th scope="row">{label}</th>{cells}</tr>')
                     index = end
@@ -231,7 +373,7 @@ def _local_ocr_lines(png, width, height, *, language=_OCR_MULTILINGUAL):
             event.set()
 
 
-def _recognize_ocr_lines(png, width, height, *, language=_OCR_MULTILINGUAL):
+def _recognize_ocr_lines(png, width, height, *, language=_OCR_MULTILINGUAL, timeout=8):
     """Get line boxes from the local OS or local Tesseract, never a cloud service."""
     from pathlib import Path
     from .native_helpers import macos_helper
@@ -242,7 +384,7 @@ def _recognize_ocr_lines(png, width, height, *, language=_OCR_MULTILINGUAL):
     def vision(command):
         try:
             result = subprocess.run(command, input=png, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                    timeout=8, check=True)
+                                    timeout=timeout, check=True)
             items = json.loads(result.stdout).get('items', [])
             lines = [{'text': item['text'], 'rect': (item['x'] * width, item['y'] * height,
                      (item['x'] + item['width']) * width, (item['y'] + item['height']) * height)}
@@ -274,7 +416,7 @@ def _recognize_ocr_lines(png, width, height, *, language=_OCR_MULTILINGUAL):
         with Image.open(io.BytesIO(png)) as source:
             source.convert('L').save(grayscale, 'PNG', compress_level=1)
         result = subprocess.run([tesseract, 'stdin', 'stdout', '-l', language, 'tsv'], input=grayscale.getvalue(),
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8, check=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=True)
         groups = {}
         for row in csv.DictReader(io.StringIO(result.stdout.decode('utf-8')), delimiter='\t'):
             text = row.get('text', '').strip()

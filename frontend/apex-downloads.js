@@ -96,14 +96,14 @@
       return blob;
     } catch(error) {update(task,{status:'failed',phase:'下载失败',error:error.message});throw error;}
   }
-  async function monitoredFetch(url, options={}, metadata={}) {
+  async function monitoredFetch(url, options={}, metadata={}, request=fetch) {
     const descriptor={...context(url),...metadata};
     const invoiceScan=/\/invoices(?:\?|$)/.test(String(url));
     try{const account=JSON.parse(typeof options.body==='string'?options.body:'{}').account;if(descriptor.category==='invoice'&&account){const label={qq_mail:'QQ邮箱',qq_exmail:'腾讯企业邮箱',netease_exmail:'网易企业邮箱'}[account];if(label)descriptor.source='发票中心 · '+label;}}catch(_){}
     const task=await begin(descriptor);
     if(invoiceScan)update(task,{phase:'扫描发票'});
     try {
-      const response=await fetch(url,options);
+      const response=await request(url,options);
       if(!response.ok){update(task,{status:'failed',error:'请求失败（HTTP '+response.status+'）',phase:invoiceScan?'扫描失败':'下载失败'});return response;}
       responseTasks.set(response,task);
       const nativeArrayBuffer=response.arrayBuffer.bind(response);

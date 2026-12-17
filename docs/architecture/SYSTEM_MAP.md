@@ -420,13 +420,104 @@ and table rows. Highlight ranges map normalized layout and number formatting
 back to the original text. PDF highlights are drawn only in the preview, and
 visual-only transcriptions retain their page reference.
 
-The AI file picker accepts an entire bound case folder as a case-scoped root
-selection, excluding Stella's generated-output folder to prevent recursively
-re-ingesting task snapshots. Preparation uses the chosen model or the configured default; visual
-PDF/image pages go directly to that model without cloud OCR. Combined answers and
-knowledge packages use the same direct visual input, label transcriptions as
-unverified and fail rather than silently drop pages. More than 100 whole-folder
-files or 100 visual pages requires a narrower selection, with an explicit error.
+## Case-folder Q&A (2026-12-17)
+
+The one-click case shortcut sends the sole path `__CASE_ROOT__` without
+loading the tree. Subfolders use case-relative paths with a trailing `/`
+and may be combined with individual file paths. Preparation validates the
+selection and returns deferred paths without walking the directories. The
+server rejects mixed root markers, links, hidden and output paths in directory
+selections. Parent selections subsume descendants. Only those subtrees and
+individual files are inventoried per question, including for cached text,
+counts, OCR grants and exports. The picker and history keep the original
+scope instead of materializing file lists. File-only selections retain their
+previous preparation, count limits and full-reading behavior.
+File Q&A, combined Q&A, case-hub presets and knowledge-pack export accept
+`case_read_mode=smart|full`. The default is smart even for earlier history.
+
+`case_folder_materials.py` builds a new inventory on demand, excluding links,
+hidden paths and current and legacy output directories. A model can request
+only numbered entries from this inventory. Reads use verified snapshots and
+check binding and file identity again before returning evidence. A text cache
+is reused after validating the file digest. Case-hub timeline and party clues
+may rank source paths but cannot serve as original evidence.
+`case_folder_agent.py` ranks filenames and existing text, follows attachment
+references and permits three rounds of constrained tool calls, with up to two
+parallel subquestion reviews per round. Smart mode limits opened files (18),
+selected pages (64), visual or OCR pages (5), copied bytes and context. These
+are per-question budgets, independent of directory size. The computational
+tools in `case_local_compute.py` interpret a restricted arithmetic expression
+and support read-only table queries. No system command runner is available.
+
+When several scans compete, smart retrieval shares the visual budget across
+documents. If all initial matches are lists, secondary references or rebuttals,
+it looks for independent originals even without a recognizable question form.
+For a party's account of a specific issue, case_folder_focus.py separates
+speaker and subject. Shortlisting reserves space for distinct document forms
+and signed originals before cutting to 32 results. Initial reads favor native
+matches, promising interior pages, and heading or signature pages.
+When those sources do not address the issue, up to four small unlabelled files
+can be checked locally (8 MiB total), including at most two scan header probes. Header OCR
+only helps select files. It is never cached, cited or sent as evidence.
+Direct and combined answers distinguish literal matches, related terms and
+rebuttals, and flag a stronger uncited lead separately. Before citation
+renumbering they check unqualified claims about a single speaker. If all cited
+passages fail the attribution check or explicitly negate the same action, the
+claim is replaced by a verification note retaining the original citations.
+Uncited claims are only withdrawn when every available source has an explicit
+attribution gap. The check does not infer aliases or invent a corrected claim.
+For a single statement
+question with the default library and case files, combined Q&A searches the
+library but retains at most three passages matching the speaker and topic.
+Explicit library selections and requests for legal analysis keep their scope.
+The offline benchmark in tests/benchmark_case_folder_recall.py measures source
+and page recall with simulated visual transcription and planner calls. Run
+with `--variations` for the second set of natural-language questions and
+`--middle-pages` for twelve interior positions and one negative control.
+
+If native search misses and the question provides a short Chinese phrase,
+smart mode can compare printed shapes on one verified PDF of at least six
+pages and at most 64 MiB. It samples at most 16 interior thumbnails, with a
+12 megapixel budget and a soft 450 ms processing deadline checked between
+pages. The renderer periodically reduces MuPDF's shared cache of unused
+decoded resources, without clearing the whole store. It ranks up to two
+leads for ordinary page reading. A single-document
+vision search can check other pages from its remaining allowance when the
+transcription lacks the phrase. The optional `file_reading.local_shape_pages`
+counts local comparisons separately from reads. Neither shapes nor scores
+serve as evidence. The images stay local and ephemeral. A consent retry uses
+the selected pages without a second comparison. Explicit page requests and
+full review bypass this comparison.
+
+`case_page_reader.py` reads native text and selected physical pages. Vision
+errors never trigger cloud OCR. For text models a 409 challenge lists exact
+pages. A one-use `case_ocr_grant` expires after ten minutes and is checked
+against case, root, file versions, question, model and mode. Declining it
+leaves native text usable and discloses missing pages. No grant enters history.
+Explicit full mode visits each supported source in batches, subject to model
+and extraction limits. A coverage gap must be reported even when partial
+results are available. Large combined reviews use the individual batch
+references to recover original passages for the final shared answer.
+Responses carry `file_reading`, trace and coverage notes. Exports include
+scope limitations in the manifest.
+
+Exact whole-folder count questions use the local inventory. In smart mode
+an unambiguous request such as 只读《证据册.pdf》第2、4页 selects those
+physical pages directly. A quoted filename restriction narrows the tools'
+visible inventory. The independent grep tool can locate text even if an
+unrelated filename already matched. Small text and document header searches
+reuse bounded samples during one retrieval only. Smart mode discloses scope
+and sends a ranked shortlist to the planner. The model cannot read unlisted
+IDs by guessing their numbers.
+
+After synthesis the file and combined routes recheck opened originals.
+Full mode also compares the final inventory to detect additions. Each batch
+may cite only its own spans, and a synthesis can carry forward only references
+found in the batch notes. The combined route retrieves the cited originals
+without another intermediate synthesis. File answers share the combined
+literal-field conflict checks, which do not establish the truth of a claim.
+Visual and OCR pages are checked against the bound file before each upload.
+The OCR page ceiling is independent of model call accounting.
 
 ## Case hub litigation visualization (2026-12-02)
 
@@ -522,6 +613,10 @@ article links. On opening the tab it loads the linked articles and requests
 recommendations separately. A recommendation never writes a link. Single and
 batch binding share the same case-scoped association API. The historical Q&A entry reads the existing project records in the workbench,
 with search, citation links, and Markdown/Word exports.
+The active case hub can send version-1 `apex:case-hub-back` to its same-origin host.
+The host selects the last opener stored on that hub tab or activates case home
+if the opener is gone. The message cannot specify a destination.
+
 The workbench host accepts version-1 `apex:case-hub-knowledge` with optional
 `scope: "case_articles"` from the registered iframe for that case and opens the
 combined AI panel with the linked knowledge source selected. On each question,
@@ -558,6 +653,13 @@ dates, and amounts. Unmatched statements keep the full document available.
 The original site remains available and a cache miss retains the saved excerpt.
 The combined case-file PDF preview uses `citation-page` in same-page, native-text
 mode without OCR. It labels the actual page and preserves in-app full-PDF access.
+For Word, `citation-preview` accepts the saved quote, the clicked statement and
+up to five alternate verbatim quotes from the same numbered span. Version 2
+cards preserve the relevant row or sentence for each distinct match. The
+shared Word renderer locates text across cells and keeps original row order.
+An adjacent field outside a truncated legacy quote is labeled separately.
+Ambiguous and missing matches do not highlight a location. Requests without
+a quote still receive paragraphs and ordered blocks for older consumers.
 
 Case hub sends applicable preset and stance metadata with the current user text.
 File-only review skips retrieval planning. The case-material outline reuses the
@@ -927,7 +1029,8 @@ compatibility. Only configured built-in catalog APIs receive their own Bearer
 token at their original endpoint. Public DeepSeek version and Qianwen text tables
 are read without credentials. Custom model lists stay under user control.
 A bounded private `local_ai_catalog.json` cache stores validated IDs, labels,
-timestamps and source fingerprints. Explicit default and purpose IDs remain
+timestamps, source fingerprints and optional per-million text rates from the
+existing DeepSeek and OpenCode discovery responses. Explicit default and purpose IDs remain
 routable if the cache is missing. Qianwen uses its own `qianwen:` prefix and
 the pay-as-you-go Chat Completions endpoint.
 
@@ -2600,9 +2703,26 @@ provider usage remains authoritative. Nested planners/retries share one bounded
 foreground allowance and reserve final-answer requests. Complete selected files
 are scheduled in ordered batches rather than silently reduced to excerpts.
 
+Each foreground question owns one cost meter shared by model attempts across
+planning, retries, fallback, continuation and a matching OCR consent retry.
+`ai_pricing` prices individual calls by model, provider, start time, context
+tier and reported cache reads. Official OpenCode charges take precedence over
+list prices. Missing prices and interrupted calls without usage are marked
+separately. Background jobs, OCR and search service charges are excluded.
+The existing progress, cancellation and answer responses expose an additive
+`task_cost` snapshot with numeric counts and separate CNY and USD totals.
+For supported official endpoints the final call can stream upstream to count
+output during generation. Only direct answers forward answer deltas. The
+provider's final usage replaces provisional counts. No extra model request is
+needed. Saved replies keep the snapshot in message metadata, separate from
+prompt text, memory and exports. Progress and streaming previews follow the
+bottom until the reader scrolls up. Returning to the bottom resumes following.
+
 `file_text` extracts complete Word text independently of the article renderer.
-Parser v3 refreshes case indexes and reparses legacy Word upload sessions from
-stored originals. `file_vision` first inspects PDFs locally, reuses native text and
+Parser v4 retains Wingdings 2 checked boxes and refreshes DOCX indexes and
+upload sessions on demand. Other formats keep their v3 caches. Word previews
+can match older excerpts that omitted symbol runs while retaining literal
+Unicode checkboxes. `file_vision` first inspects PDFs locally, reuses native text and
 renders only scanned or task-relevant graphic pages. Model/transport capabilities
 come from verified mappings, bounded provider metadata discovery or custom
 `vision_models` settings. Chat Completions and Responses preserve

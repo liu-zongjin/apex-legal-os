@@ -268,6 +268,75 @@ body.dark-mode .tab-body-edit-btn:hover {
 #ask-case-file-whole-row span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 #ask-case-file-whole-row strong { font-size: 13px; font-weight: 650; line-height: 1.35; }
 #ask-case-file-whole-row small { color: var(--text-secondary); font-size: 12px; line-height: 1.4; }
+#ask-case-read-mode {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--apex-space-2);
+  margin: 0 var(--ask-file-gutter) var(--apex-space-3);
+}
+#ask-case-read-mode [role="group"] {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-light);
+  border-radius: var(--apex-radius-md);
+}
+#ask-case-read-mode button {
+  min-height: 30px;
+  padding: var(--apex-space-1) var(--apex-space-3);
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-secondary);
+  border: 0;
+  border-radius: var(--apex-radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+#ask-case-read-mode button:hover { color: var(--kb-theme-ink); }
+#ask-case-read-mode button[aria-pressed="true"] {
+  background: var(--theme-primary-soft);
+  color: var(--kb-theme-ink);
+  font-weight: 650;
+}
+#ask-case-read-hint { color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+.ask-panel .ask-selected-file button.ask-case-scope {
+  font: inherit;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-panel .ask-selected-file button.ask-case-scope:hover { color: var(--kb-theme-ink); }
+.ask-panel .ask-selected-file button.ask-case-scope:focus-visible { outline: 2px solid var(--accent); }
+.ask-panel .ask-selected-file.ask-case-shortcuts {
+  color: var(--kb-theme-ink);
+  background: var(--theme-primary-soft);
+  border-color: var(--border-light);
+  font-weight: 600;
+}
+.ask-panel .ask-case-shortcuts #ask-use-whole-case { flex: none; }
+.ask-panel .ask-case-shortcuts #ask-edit-case-files {
+  padding-inline-start: var(--apex-space-2, 8px);
+  border-inline-start: 1px solid var(--border);
+}
+.ask-panel .ask-case-shortcuts button:hover { text-decoration: underline; }
+.ask-panel .ask-selected-file .ask-tree-icon { flex: none; }
+#ask-case-file-picker-clear {
+  background: transparent;
+  border: 0;
+  padding: var(--apex-space-2, 8px);
+  font-size: 12px;
+  color: var(--kb-theme-ink);
+  cursor: pointer;
+}
+#ask-case-file-picker-clear:disabled { opacity: .5; cursor: default; }
+#ask-case-file-picker-clear:enabled:hover { text-decoration: underline; }
+@media (max-width: 480px) {
+  #ask-case-file-picker-count { flex-basis: 100%; }
+  #ask-case-file-picker-clear { margin-inline-end: auto; padding-inline: 0; }
+}
 .ask-case-file-picker button:focus-visible,
 .ask-case-file-picker label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ask-case-file-picker #ask-case-file-picker-list.apex-case-picker-inline { max-height: none; padding: 0; border: 0; border-radius: 0; background: var(--bg-card); }
@@ -322,7 +391,30 @@ body.dark-mode .tab-body-edit-btn:hover {
 .ask-file-picker-row:hover { background: rgba(var(--kb-theme-rgb), .04); border-color: rgba(var(--kb-theme-rgb), .16); }
 .ask-file-picker-row.selected { background: rgba(var(--kb-theme-rgb), .08); border-color: rgba(var(--kb-theme-rgb), .3); }
 .ask-file-picker-row.disabled { opacity: .5; cursor: not-allowed; }
-.ask-file-picker-row input { accent-color: var(--kb-theme-ink); }
+.ask-file-picker-row input { accent-color: var(--kb-theme-ink); cursor: pointer; }
+.ask-file-picker-row input:disabled { cursor: default; }
+.ask-file-picker-row.folder { grid-template-columns: 22px minmax(0, 1fr); }
+.ask-file-picker-row .ask-folder-open {
+  display: grid;
+  grid-template-columns: 14px 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--apex-space-2, 8px);
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.ask-file-picker-row .ask-tree-tail { max-width: min(28vw, 240px); }
+.ask-file-picker-row.covered { background: var(--bg-soft); border-color: transparent; }
+@media (max-width: 480px) {
+  .ask-file-picker-row { padding-inline: min(calc(var(--depth, 0) * 10px), 40px) 0; gap: 4px; }
+  .ask-file-picker-row .ask-folder-open { gap: 4px; }
+  .ask-file-picker-row .ask-tree-tail { max-width: 20vw; }
+}
 
 .ask-tree-chevron {
   width: 8px;

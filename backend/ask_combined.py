@@ -17,6 +17,10 @@ from itertools import zip_longest
 
 from fastapi import HTTPException
 
+from .case_folder_focus import (EVIDENCE_LIST, SECONDARY, STATEMENT_FORM, STATEMENT_RULES,
+                                addressed_to, contrary_statement, issue_strength, speaker_claim,
+                                statement_focus, statement_gap)
+
 SOURCE_LABELS = {"knowledge": "知识库文章", "fada": "法答网答问", "files": "所选文件", "publicweb": "互联网公开案例", "web": "互联网网页", "case_mcp": "专业法律数据库"}
 # Shares of the free input budget. Verbatim file spans cost the most per unit of
 # evidence, but they stay first-class for case work.
@@ -34,7 +38,17 @@ CASE_STANCES = {
     'support_plaintiff': '支持原告观点', 'support_defendant': '支持被告观点',
     'adverse_plaintiff': '不利于原告观点', 'adverse_defendant': '不利于被告观点',
 }
-_SKIP_NETWORK = re.compile(r'(?:(?:本次|本轮|全程)\s*)?(?:不(?:要|用|必|再)?|无需|禁止)\s*(?:联网(?:搜索|检索)?|(?:搜索|检索|查询|使用)(?:互联网|公开网络|公开网页))')
+_SKIP_NETWORK = re.compile(
+    r'(?:不(?:要|用|必|再|许|得|允许)?|无需|禁止|勿|拒绝|避免|严禁|切勿)\s*'
+    r'(?:(?:搜索|访问|检索|查询|使用|调用|进行)\s*)?(?:联网|上网|互联网|公开网络|公开网页|外部检索|网络搜索)'
+    r'|(?:仅|只)(?:能|需|要)?(?:基于|依据|使用|根据|查阅|查找|搜索|检索|分析|阅读|看)'
+    r'(?:已选|所选|这些|本地|本案|该案|本次)(?:的)?(?:文件|材料|文档|原文|卷宗|案卷|证据)')
+
+
+def skip_network(question):
+    return bool(_SKIP_NETWORK.search(question))
+
+
 _SKIP_PROFESSIONAL = re.compile(r'(?:(?:本次|本轮|全程)\s*)?(?:不(?:要|用|必|再)?|无需|禁止)\s*(?:(?:查找|查询|查|检索|搜索|使用|调用)\s*)?专业\s*(?:法律|案例|法规)?\s*(?:数据库|库)')
 MAX_KNOWLEDGE_ARTICLES = 12
 MAX_FADA_ITEMS = 12
@@ -270,27 +284,34 @@ async def file_evidence(question, model, file_scope, budget, get_db, parse_file,
     """Selected file spans, using the indexed-span selection of the file routes."""
     from . import case_files
     file_scope = file_scope if isinstance(file_scope, dict) else {}
-    rows, visual_files, warnings = await case_files.collect_ai_file_rows(
-        get_db, parse_file,
-        case_id=file_scope.get("case_id"),
-        paths=file_scope.get("paths") or [],
-        session_id=file_scope.get("session_id") or "",
-        file_ids=json.dumps(file_scope.get("file_ids") or []),
-        allow_cloud_ocr=bool(file_scope.get("allow_cloud_ocr")),
-        model=model,
-        question=question,
-    )
-    if visual_files:
-        from .ai_capabilities import document_model
-        from .file_vision import read_visual_pages
-        rows.extend(await read_visual_pages(visual_files, document_model(model), call_ai, progress))
-        warnings.append("扫描页由所选模型直接识读，识读文字与引句尚未由文字层核验，请打开对应原页核对。")
-    if not rows:
-        return [], warnings
-    if progress:
-        progress(f"已读取所选文件，共 {len(rows)} 个原文片段，正在与知识库、法答网材料统一分配篇幅")
-    selected, partial = case_files._budgeted_file_chunks(
-        question, rows, model, "", budget_share=budget)
+    if file_scope.get('case_id') and case_files.is_folder_scope(file_scope.get('paths')):
+        from .case_folder_agent import retrieve, combined_rows
+        rows, warnings = await retrieve(file_scope, question, model, get_db, parse_file, call_ai, progress, budget)
+        selected, notes = await combined_rows(file_scope, question, model, rows, budget, call_ai, progress)
+        warnings.extend(notes)
+        partial = False
+    else:
+        rows, visual_files, warnings = await case_files.collect_ai_file_rows(
+            get_db, parse_file,
+            case_id=file_scope.get("case_id"),
+            paths=file_scope.get("paths") or [],
+            session_id=file_scope.get("session_id") or "",
+            file_ids=json.dumps(file_scope.get("file_ids") or []),
+            allow_cloud_ocr=bool(file_scope.get("allow_cloud_ocr")),
+            model=model,
+            question=question,
+        )
+        if visual_files:
+            from .ai_capabilities import document_model
+            from .file_vision import read_visual_pages
+            rows.extend(await read_visual_pages(visual_files, document_model(model), call_ai, progress))
+            warnings.append("扫描页由所选模型直接识读，识读文字与引句尚未由文字层核验，请打开对应原页核对。")
+        if not rows:
+            return [], warnings
+        if progress:
+            progress(f"已读取所选文件，共 {len(rows)} 个原文片段，正在与知识库、法答网材料统一分配篇幅")
+        selected, partial = case_files._budgeted_file_chunks(
+            question, rows, model, "", budget_share=budget)
     items = []
     for row in selected:
       for span in _evidence_spans(row.get('chunk_text') or ''):
@@ -302,7 +323,9 @@ async def file_evidence(question, model, file_scope, budget, get_db, parse_file,
             "locator": row.get("locator") or "",
             "case_id": file_scope.get("case_id"),
             "session_id": file_scope.get("session_id") or "",
-            "excerpt": span[:400], "vision":bool(row.get('vision')),
+            "file_span": span,
+            "excerpt": span[:400], "vision": bool(row.get("vision")), "ocr": bool(row.get("ocr")),
+            "derived": row.get('chunk_index', 0) < 0 or str(row.get('locator', '')).startswith('文件名'),
             "block": (f"《{row.get('display_name') or '所选文件'}》"
                       f"来源：{row.get('relative_path') or ''} · {row.get('locator') or ''}\n"
                       f"{span}"),
@@ -328,6 +351,56 @@ COMBINED_RULES = (
 )
 
 
+def _statement_rank(item, speaker, issue):
+    """Rank subject-matched original passages. A filename never establishes authorship."""
+    if item['kind'] != 'files':
+        item['statement_gap'] = '所引外部资料无法单独证实本案当事人的具体表述'
+        return 0
+    if item.get('derived'):
+        item['statement_gap'] = '所引目录或计算结果无法证实当事人的具体表述'
+        return 0
+    title = item.get('title') or ''
+    body = item.get('plain_text') or item['block'].partition('\n')[2] or item['block']
+    item['plain_text'] = body
+    if EVIDENCE_LIST.search(title) or EVIDENCE_LIST.match(body.lstrip()):
+        gap = '证据清单中的证明目的仅代表提交方主张，须核对所列原文'
+    elif SECONDARY.search(title):
+        gap = '所引片段可能是二手资料或草稿，无法单独确认所问一方的原话'
+    else:
+        gap = statement_gap(speaker, issue, body)
+    if gap:
+        item['statement_gap'] = gap
+        item['source_note'] = gap + '。'
+        return 0
+    text = ''.join(body.split())
+    if addressed_to(speaker, title):
+        item['source_note'] = '此处所问主体可能是收函人或被反驳的一方，请核对实际发言人。'
+        return 0
+    strength = item['issue_strength'] = issue_strength(issue, body)
+    if len(body) > 400 and issue_strength(issue, body[:400]) < strength:
+        # Preserve one continuous quote around a later match in an 800-character span.
+        item['excerpt'] = max((body[200:600], body[-400:]), key=lambda part: issue_strength(issue, part))
+    return (1 + 4 * strength + 2 * (speaker in text or speaker in title)
+            + bool(STATEMENT_FORM.search(title)))
+
+
+def statement_warnings(items, cited):
+    """Report missed leads separately. Never turn them into model citations."""
+    notes = []
+    strength = max((i.get('issue_strength', 0) for i in cited), default=0)
+    if not any(i.get('statement_rank') for i in cited):
+        notes.append('回答未引用可核对该主体表述的案件原文。证据清单、转述或法律规定不能代替原文，请核实。')
+    elif strength < 2:
+        notes.append('所引案件原文未直接命中所问事项的关键词，近似用语仅供定位，请核对原词，不能混同。')
+    lead = max(items, key=lambda i: i.get('issue_strength', 0), default={})
+    if lead.get('issue_strength', 0) > strength:
+        source = str(lead.get('source') or lead['title'])[-160:]
+        # Coverage notes are displayed in Markdown. Only name the location.
+        location = re.sub(r'[^\w .（）/、-]', ' ', source + ' ' + str(lead.get('locator', ''))[:60])
+        notes.append(f'另有相关片段未被回答引用，请核对《{location.strip()}》。')
+    return notes
+
+
 def build_messages(question, items, skill_instruction=""):
     blocks = []
     for index, item in enumerate(items, 1):
@@ -344,15 +417,15 @@ _CITED_SENTENCE = re.compile(r"[^。！？；\r\n]+(?:[。！？；][ \t]*(?:【
 _CASE_COMPARISON = re.compile(r"参照|参见|援引|转引|提及|比较|对照|对比|区分|类比|区别|另案|相同|不同|未查到|未检得|未找到|假设|示例")
 _SOURCE_ATTRIBUTION = re.compile(
     r"(?:原文|所引材料|材料|合同|协议|判决书|裁定书|裁判文书|起诉状|答辩状|付款凭证)"
-    r"(?:中)?(?:明确)?(?:载明|记载|写明)[：:,，\s]*"
+    r"(?:中)?(?:(?:明确)?(?:载明|记载|写明)[：:,，\s]*|(?=[“\"][^“”\"\n]{2,12}[”\"]栏))"
 )
 _AMOUNT_LITERAL = r"(?:人民币[ \t]*|¥[ \t]*)?(?:[0-9]{1,3}(?:,[0-9]{3}){1,4}|[0-9]{1,15})(?:\.[0-9]{1,4})?[ \t]*(?:亿元|万元|千元|元)"
 _DAY_LITERAL = r"[0-9]{4}(?:[ \t]*年[ \t]*[0-9]{1,2}[ \t]*月[ \t]*[0-9]{1,2}[ \t]*[日号]|[-/][0-9]{1,2}[-/][0-9]{1,2})"
 _EXACT_VALUE = re.compile(rf"(?<![0-9.,+−-])(?:{_DAY_LITERAL}|{_AMOUNT_LITERAL})(?![0-9])")
 _EXACT_FIELD = re.compile(
-    r"(?P<field>合同总价|合同价款|合同金额|借款本金|保证金|违约金|诉讼请求金额|支付金额|"
+    r"[“\"]?(?P<field>合同总价|合同价款|合同金额|借款本金|保证金|违约金|诉讼请求金额|标的总额|支付金额|"
     r"裁判日期|判决日期|签订日期|付款日期|到期日期|交付日期)"
-    rf"[ \t]*(?:为|是|[:=])[ \t]*(?P<value>{_DAY_LITERAL}|{_AMOUNT_LITERAL})"
+    rf"(?:[”\"]栏)?(?:[ \t]*(?:为|是|[:=])| *\t)[ \t]*(?P<value>{_DAY_LITERAL}|{_AMOUNT_LITERAL})"
     r"(?=[ \t]*(?:[。！？；，、,：:)）!?;\r\n]|$))"
 )
 _AMOUNT_PARTS = re.compile(r"(?:人民币[ \t]*|¥[ \t]*)?([0-9,.]+)[ \t]*(亿元|万元|千元|元)$")
@@ -362,6 +435,78 @@ _YUAN_UNITS = {"元": 1, "千元": 1000, "万元": 10000, "亿元": 100000000}
 def _marker_number(match):
     digits = match.group(1).lstrip("0")
     return int(digits) if 0 < len(digits) <= 12 else 0
+
+
+def file_claims(answer, marker=MARKER):
+    """Collect the text preceding each reference, including adjacent and reused numbers."""
+    claims = {}
+    for line in answer.splitlines():
+        previous, claim = 0, ''
+        for match in marker.finditer(line):
+            prefix = line[previous:match.start()].strip(' \t*。；！？|')
+            previous = match.end()
+            if re.search(r'\w', prefix):
+                claim = re.split(r'[。！？]', prefix)[-1].replace('**', '')[-420:]
+            number = _marker_number(match)
+            if claim and number:
+                group = claims.setdefault(number, [])
+                if len(group) < 12 and claim not in group:
+                    group.append(claim)
+    return claims
+
+
+def focus_word_citation(card, span, claims):
+    if not span or not claims or not any(str(card.get(field) or '').lower().endswith('.docx')
+                                         for field in ('title', 'source')):
+        return
+    from .case_source_preview import word_citation_fields
+    fields = word_citation_fields(span, claims)
+    if fields:
+        card.update(fields)
+    elif len(span) <= 800 and card.get('quote') == span[:400]:
+        # Preserve the complete span when no individual sentence stands out.
+        card['quote'] = span
+
+
+def guard_statement_answer(answer, items, speaker, issue, marker, warnings):
+    """Withdraw a claim only if all cited passages explicitly conflict with its attribution.
+
+    Run before renumbering. Retain the same references for review, never promote
+    a different, uncited item or repeat untrusted source text as generated prose.
+    """
+    sentences = re.compile(r'[^。！？；\r\n]+(?:[。！？；][ \t]*(?:' + marker.pattern + r'[ \t]*)+)?')
+    unsupported = bool(items) and all(item.get('statement_gap') for item in items)
+
+    def check(match):
+        raw = match.group()
+        markers = list(marker.finditer(raw))
+        if not markers and not unsupported:
+            return raw
+        end = markers[0].start() if markers else len(raw)
+        if markers and marker.sub('', raw[end:]).strip(' \t*'):
+            return raw  # A marker inside a sentence may support only one clause.
+        prefix = re.match(r'\s*(?:(?:[-+*]|\d+[.、])\s+)?', raw)[0]
+        claim = speaker_claim(speaker, raw[len(prefix):end].rstrip('。！；'))
+        if not claim:
+            return raw
+        references = [_marker_number(m) for m in markers]
+        cited = [items[n-1] for n in references if 1 <= n <= len(items)]
+        if not cited and not unsupported:
+            return raw
+        gaps = set()
+        for item in cited:
+            reason = item.get('statement_gap') or contrary_statement(speaker, issue, item['plain_text'], claim)
+            if not reason:
+                return raw
+            gaps.add(reason)
+        replacement = next(iter(gaps)) if len(gaps) == 1 else '现有依据不足以确认所问一方的具体表述'
+        return (prefix + replacement + ''.join(m.group() for m in markers)
+                + ('。' if raw[:end].rstrip().endswith(('。', '！', '？', '；')) else ''))
+
+    checked = sentences.sub(check, answer)
+    if checked != answer:
+        warnings.append('已撤回与所引材料的发言人、来源性质或否定用语不符的归纳，请按所列位置核对原件。')
+    return checked
 
 
 def map_citations(answer, items):
@@ -451,7 +596,7 @@ def citation_warnings(answer, items, question):
     question_values = None
     for statement, number in _directly_cited_claims(answer, items):
         item = items[number - 1]
-        if item.get("vision"):
+        if item.get("vision") or item.get("ocr") or item.get("derived"):
             continue  # The source text itself still requires visual verification.
         dockets = case_numbers(statement) if claimed else {}
         source_docket = (item.get("case_metadata") or {}).get("case_number")
@@ -460,7 +605,7 @@ def citation_warnings(answer, items, question):
             if docket in supplied and docket not in question_cases and docket not in evidence_cases[number - 1]:
                 conflicts[f"正文案号 {shown}，所引材料案号 {source_docket}"] = None
 
-        normalized = unicodedata.normalize("NFKC", statement)
+        normalized = unicodedata.normalize("NFKC", statement.replace('**', ''))
         attribution = _SOURCE_ATTRIBUTION.match(normalized)
         field = _EXACT_FIELD.fullmatch(normalized[attribution.end():]) if attribution else None
         if not field:
@@ -474,18 +619,24 @@ def citation_warnings(answer, items, question):
         if value in question_values:
             continue
         if number not in field_matches:
-            source_text = unicodedata.normalize("NFKC", item["block"])
+            # Combined file blocks also contain the filename and locator.
+            # Neither is evidence of the amounts or dates in the document.
+            source_text = unicodedata.normalize("NFKC", item.get("file_span", item["block"]))
             by_field = {}
+            table_fields = set()
             for match in _EXACT_FIELD.finditer(source_text):
                 by_field.setdefault(match["field"], {})[_literal_key(match["value"])] = match["value"]
+                if '\t' in match.group() and re.match(r'[ \t。；\r]*(?:\n|$)', source_text[match.end():]):
+                    table_fields.add(match["field"])
             other_values = {_literal_key(match.group()) for match in _EXACT_VALUE.finditer(source_text)} if by_field else set()
-            field_matches[number] = by_field, other_values
-        by_field, other_values = field_matches[number]
+            field_matches[number] = by_field, other_values, table_fields
+        by_field, other_values, table_fields = field_matches[number]
         matching_field = by_field.get(field["field"])
         if not matching_field or len(matching_field) != 1:
             continue
         source_key, source_value = next(iter(matching_field.items()))
-        if source_key and source_key[0] == value[0] and source_key != value and value not in other_values:
+        if (source_key and source_key[0] == value[0] and source_key != value
+                and (field["field"] in table_fields or value not in other_values)):
             conflicts[f"{field['field']}正文写为 {field['value']}，所引材料写为 {source_value}"] = None
     if conflicts:
         shown = "；".join(list(conflicts)[:5])
@@ -719,6 +870,8 @@ def citation_payload(item, index):
     }
     if item.get("case_id"):
         payload["case_id"] = int(item["case_id"])
+        if item.get('source_note'):
+            payload['source_note'] = item['source_note']
     else:
         payload["session_id"] = item.get("session_id") or ""
         payload["source"] = item.get("source") or ""
@@ -809,7 +962,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
     if not wanted:
         raise HTTPException(status_code=400, detail="请至少选择一个数据源")
     directives = [clause.strip() for clause in re.split(r'[，。；、！？,;!?\n]+', original_question)]
-    if any(_SKIP_NETWORK.fullmatch(clause) for clause in directives):
+    if skip_network(original_question):
         excluded = {'web', 'publicweb', 'case_mcp'}
     elif any(_SKIP_PROFESSIONAL.fullmatch(clause) for clause in directives):
         excluded = {'case_mcp'}
@@ -825,6 +978,13 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
         answer_question += '\n本轮指代参考（以用户原话为准）：' + question
     if case_hub and case_preset_id in CASE_PRESET_LABELS:
         answer_question += '\n所选预置（以用户原话和勾选来源为准）：' + CASE_PRESET_LABELS[case_preset_id]
+    speaker, issue = ('', '')
+    if 'files' in wanted and file_scope and file_scope.get('case_id') and not case_preset_id:
+        speaker, issue = statement_focus(original_question)
+    focus_library = (bool(speaker) and set(wanted) == {'knowledge', 'files'}
+                     and (not kb_scope or kb_scope == {'type': 'section'}))
+    if speaker:
+        skill_instruction += '\n' + STATEMENT_RULES + '法律规定与其他案件不能替代本案当事人的具体表述。'
     effort = (ai_input.SCOPE.get() or {}).get('reasoning_effort', '')
     output_reserve = ai_reasoning.output_tokens(model, ANSWER_TOKENS, effort)
     budget = ai_context.model_budget(model) - output_reserve
@@ -833,6 +993,9 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
         raise HTTPException(status_code=413, detail="问题过长，请缩短后重试")
     weight = sum(SHARES[name] for name in wanted)
     shares = {name: int(free * SHARES[name] / weight) for name in wanted}
+    if focus_library:
+        shares['knowledge'] = min(shares['knowledge'], max(1000, free // 5))
+        shares['files'] = free - shares['knowledge']
     items, warnings = [], []
     scope_notes = []
     if skipped:
@@ -853,7 +1016,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             warnings.extend(notes)
             if not found:
                 raise HTTPException(status_code=422, detail="没有可读取的案件文件，无法识别本案争点")
-            if any(name != 'files' for name in wanted):
+            if not focus_library and any(name != 'files' for name in wanted):
                 if progress:
                     progress('正在结合所选文件识别本轮检索争点')
                 prompt = "\n\n".join(item["block"] for item in found)
@@ -897,6 +1060,12 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             )
             conn.close()
             conn = None
+            if focus_library:
+                # The selected library is still searched. Generic legal rules do not
+                # document a named party's account, nor do roles identify this case.
+                named = speaker not in {'对方', '我方', '原告', '被告', '申请人', '被申请人'}
+                found = [item for item in found if named and speaker in ''.join(item['block'].split())
+                         and issue_strength(issue, item['block']) >= 2][:3]
             items.extend(found)
             warnings.extend(notes)
         if "fada" in wanted:
@@ -1029,19 +1198,31 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
             status_code=422,
             detail="所选来源都没有取得可用材料：" + "；".join(warnings) if warnings
             else "所选来源都没有取得可用材料，请调整问题或来源后重试")
-    # Keep every represented file, as well as each available source, when fitting the prompt.
+    folder = file_scope if 'files' in wanted and file_scope and file_scope.get('file_reading') else {}
+    if folder:
+        file_instruction = folder['instructions']
+        if speaker:
+            file_instruction = file_instruction.replace(STATEMENT_RULES, '', 1)
+        skill_instruction += '\n' + file_instruction
+        answer_question += folder.get('computations', '')
+    if speaker:
+        for item in items:
+            item['statement_rank'] = _statement_rank(item, speaker, issue)
+        items.sort(key=lambda item: item['statement_rank'], reverse=True)
+    # Keep every explicitly selected file and each available source when fitting the prompt.
     if task_understanding and task_understanding.get('status') == 'ready':
         answer_question += '\n逐项核对以下原话要求。仍须覆盖本轮其余明确要求：\n' + '\n'.join(task_understanding['tasks'])
     messages = build_messages(answer_question, items, skill_instruction)
     omitted = 0
     while ai_input.size(messages) > budget:
-        groups = [(item['kind'], (item.get('source') or item.get('title')) if item['kind'] == 'files' else '') for item in items]
+        groups = [(item['kind'], (item.get('source') or item.get('title')) if item['kind'] == 'files' and not folder else '') for item in items]
         counts = Counter(groups)
         removable = [index for index, group in enumerate(groups) if counts[group] > 1]
         if not removable:
             raise HTTPException(status_code=413, detail="所选材料超出模型输入容量，请缩小材料范围后重试")
         longest = max(removable, key=lambda index: (
-            not items[index].get('issue_shortlist_slot'), _tokens(items[index]["block"]),
+            not items[index].get('issue_shortlist_slot'), -items[index].get('statement_rank', 0),
+            _tokens(items[index]["block"]),
         ))
         items.pop(longest)
         omitted += 1
@@ -1052,11 +1233,20 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
     if progress:
         progress(f"已汇总 {len(items)} 条材料，正在统一归纳")
     answer, reasoning, actual_model = await call_ai(model, messages)
+    if folder.get('verify_sources'):
+        from .case_files import _run_in_thread
+        await _run_in_thread(folder['verify_sources'])
     answer = str(answer or "").strip()
     if not answer:
         raise HTTPException(status_code=502, detail="AI 未返回回答正文")
     warnings.extend(citation_warnings(answer, items, original_question or question))
+    if speaker:
+        checked = guard_statement_answer(answer, items, speaker, issue, MARKER, warnings)
+        if checked != answer:
+            answer, reasoning = checked, ''
     clean, cited, matched = map_citations(answer, items)
+    if speaker:
+        warnings.extend(statement_warnings(items, cited))
     # Span numbers belong to a single file's own view; here every source shares
     # one numbering, so a stray [FILE:n] would jump to the wrong material.
     clean = re.sub(r"\[FILE:\d+\]", "", clean).strip()
@@ -1065,11 +1255,18 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
     citation_status = "cited" if matched else "candidate"
     payload = [{**citation_payload(item, index), "citation_status": citation_status}
                for index, item in enumerate(cited if matched else items, 1)]
+    if matched:
+        claims = file_claims(clean)
+        for index, (item, card) in enumerate(zip(cited, payload), 1):
+            if item['kind'] == 'files' and not (item.get('vision') or item.get('ocr') or item.get('derived')):
+                focus_word_citation(card, item.get('file_span'), claims.get(index))
     kinds = sorted({item["kind"] for item in cited})
     trace = [
         f"本次使用{len(wanted)}个数据源：" + "、".join(SOURCE_LABELS[name] for name in wanted),
         "材料条数：" + "、".join(f"{SOURCE_LABELS[name]} {breakdown.get(name, 0)} 条" for name in wanted),
     ]
+    if focus_library:
+        trace.append('本轮优先核对案件原文，知识库按主体和事项共同筛选，最多纳入 3 段相关材料。')
     if len(kinds) > 1:
         trace.append("回答引用了多个来源，具体出处见引用卡片。")
     return {
@@ -1083,7 +1280,8 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
                               'source_type': 'public_web', 'search_provider': item.get('search_provider') or ''}
                              for item in items if item['kind'] == 'web'],
         "warnings": list(dict.fromkeys(warnings)),
-        "research_trace": trace,
+        "research_trace": folder.get('trace', []) + trace,
+        **({'file_reading': folder['file_reading']} if folder else {}),
         "source_breakdown": breakdown,
         "combined_sources": wanted,
         **({'task_understanding': task_understanding}

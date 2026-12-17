@@ -79,18 +79,31 @@ async def close_ai_transport():
             await pools[key].aclose()
 
 
-async def streamed_response(client, url, payload, headers, callback):
-    """Normalize an opt-in direct-answer stream to the existing choices shape."""
+def supports_stream_usage(url, attempt):
+    if not attempt:
+        return False
+    return any(attempt['model'].startswith(prefix) and url.startswith(endpoint)
+               for prefix, endpoint in (
+                   ('deepseek-', 'https://api.deepseek.com/'),
+                   ('opencode:', 'https://opencode.ai/'),
+                   ('qianwen:', 'https://maas.qianwenaiapi.com/')))
+
+
+async def streamed_response(client, url, payload, headers, callback, attempt_cost=None):
+    """Stream upstream for live counts. Only direct answers forward text deltas."""
+    from .ai_input import count_delta
     content = []; reasoning = []; finish = 'stop'; usage = {}; complete = False
-    await callback('reset', '')
+    if callback is not None:
+        await callback('reset', '')
+    if supports_stream_usage(url, attempt_cost):
+        payload = {**payload, 'stream_options': {'include_usage': True}}
     async with client.stream('POST', url, json={**payload, 'stream':True}, headers=headers) as response:
-        if response.status_code != 200:
+        if response.status_code != 200 or 'text/event-stream' not in response.headers.get('content-type', '').lower():
+            # aread() buffers and decodes the body. Rewrapping it with the
+            # original Content-Encoding would decompress JSON/errors twice.
             await response.aread()
-            return httpx.Response(response.status_code, content=response.content, headers=response.headers)
+            return response
         import json
-        if 'text/event-stream' not in response.headers.get('content-type', ''):
-            await response.aread()
-            return httpx.Response(200, content=response.content, headers=response.headers)
         size = 0
         async for line in response.aiter_lines():
             if not line.startswith('data:'): continue
@@ -119,9 +132,13 @@ async def streamed_response(client, url, payload, headers, callback):
                 if text:
                     size += len(text)
                     if size > 1000000: raise ValueError('Streamed answer exceeds the display limit')
-                    content.append(text); await callback('delta', text)
+                    count_delta(attempt_cost, text)
+                    content.append(text)
+                    if callback is not None:
+                        await callback('delta', text)
                 reasoning_text = delta.get('reasoning_content')
                 if isinstance(reasoning_text, str):
+                    count_delta(attempt_cost, reasoning_text)
                     reasoning.append(reasoning_text)
                 finish = choice.get('finish_reason') or finish
                 if choice.get('finish_reason'):

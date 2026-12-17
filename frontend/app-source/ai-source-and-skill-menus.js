@@ -716,6 +716,7 @@ function setAskSourceMode(mode) {
     renderAskHistoryIndex();
   }
   closeAskMcpMenu();
+  renderAskSelectedFiles();
   updateAskSourceModeUI();
   const input = document.getElementById('ask-input');
   if (input) input.focus();

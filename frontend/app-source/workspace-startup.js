@@ -306,6 +306,12 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-workflows' && e.data.version === 1) {
       if (!getCaseManagerTabForMessageSource(e.source)) return;
       openCaseWorkflowsTab(e.data.caseId, e.data.caseTitle || '');
+    } else if (e.origin === location.origin && e.data?.type === 'apex:case-hub-back' && e.data.version === 1) {
+      const hub = tabState.tabs.find(tab => tab.id === tabState.activeTabId && tab.type === TAB_TYPES.CASE_WORKFLOWS);
+      if (!hub || !e.source || document.getElementById(hub.id)?.querySelector('iframe')?.contentWindow !== e.source) return;
+      const target = hub.data?.returnTabId;
+      if (target === 'main' || (target !== hub.id && tabState.tabs.some(tab => tab.id === target))) switchTab(target);
+      else activateCaseHome();
     } else if (e.origin === location.origin && ['apex:case-hub-knowledge', 'apex:case-hub-research-history'].includes(e.data?.type) && e.data.version === 1) {
       const tab = tabState.tabs.find(item => item.type === TAB_TYPES.CASE_WORKFLOWS && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === e.source);
       const caseId = Number(e.data.caseId);

@@ -44,6 +44,11 @@ def normalize_response(data, streamed_text=''):
         normalized_usage['total_tokens'] = usage['input_tokens'] + usage['output_tokens']
     if usage.get('input_tokens_details'):
         normalized_usage['prompt_tokens_details'] = usage['input_tokens_details']
+    if 'cost' in usage:
+        normalized_usage['cost'] = usage['cost']
+    if isinstance(usage.get('opencode'), dict):
+        normalized_usage['opencode'] = {k: usage['opencode'][k]
+            for k in ('list_cost', 'estimated', 'billing_source') if k in usage['opencode']}
     return httpx.Response(200, json={
         'choices': [{'message': {'role': 'assistant', 'content': content, 'reasoning_content': ''},
                      'finish_reason': 'length' if data['status'] == 'incomplete' else 'stop'}],
@@ -51,7 +56,7 @@ def normalize_response(data, streamed_text=''):
     })
 
 
-async def call_responses(client, url, model, messages, max_tokens, headers, callback=None):
+async def call_responses(client, url, model, messages, max_tokens, headers, callback=None, attempt_cost=None):
     # Replay local history explicitly. Never store a remote conversation or use
     # previous_response_id; tools and unrelated vendor settings are not enabled.
     def content_parts(content):
@@ -67,9 +72,11 @@ async def call_responses(client, url, model, messages, max_tokens, headers, call
             else:
                 raise ValueError('Unsupported multimodal content block')
         return result
+    from .ai_transport import FINAL, supports_stream_usage
+    streaming = callback is not None or (FINAL.get() and supports_stream_usage(url, attempt_cost))
     payload = {'model': model, 'input': [{'role': m['role'], 'content': content_parts(m.get('content', ''))} for m in messages],
-               'max_output_tokens': max_tokens, 'store': False, 'stream': callback is not None}
-    if callback is None:
+               'max_output_tokens': max_tokens, 'store': False, 'stream': streaming}
+    if not streaming:
         response = await client.post(url, json=payload, headers=headers)
         if response.status_code != 200:
             return response
@@ -78,12 +85,14 @@ async def call_responses(client, url, model, messages, max_tokens, headers, call
         except (ValueError, TypeError, AttributeError) as exc:
             raise httpx.RemoteProtocolError('模型返回的 Responses 数据无效') from exc
 
-    await callback('reset', '')
+    from .ai_input import count_delta
+    if callback is not None:
+        await callback('reset', '')
     async with client.stream('POST', url, json=payload, headers=headers) as response:
         if response.status_code != 200:
             await response.aread()
             return httpx.Response(response.status_code, content=response.content)
-        if 'text/event-stream' not in response.headers.get('content-type', ''):
+        if 'text/event-stream' not in response.headers.get('content-type', '').lower():
             await response.aread()
             try:
                 return normalize_response(response.json())
@@ -113,7 +122,9 @@ async def call_responses(client, url, model, messages, max_tokens, headers, call
                     if size > 1000000:
                         raise ValueError('answer exceeds display limit')
                     content.append(text)
-                    await callback('delta', text)
+                    count_delta(attempt_cost, text)
+                    if callback is not None:
+                        await callback('delta', text)
                 elif kind in {'response.completed', 'response.incomplete'}:
                     return normalize_response(event.get('response'), ''.join(content))
             except (ValueError, TypeError, AttributeError) as exc:

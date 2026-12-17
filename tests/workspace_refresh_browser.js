@@ -56,6 +56,7 @@ async function serve(route) {
     if (name === '/api/domains') json = [{ id: 1, domain: '合同法', count: 1, children: [] }];
     if (name === '/api/authors') json = [{ author: '示例作者', count: 1 }];
     if (name === '/api/tag-categories') json = [{ id: 2, name: '示例库', count: 1, tags: [] }];
+    if (name === '/api/case-workflows/cases/901') json = sampleCase;
     if (name === '/api/case-manager/cases') {
       json = url.searchParams.get('case_id') === '901' ? sampleCase : { items: [sampleCase], total: 1 };
     }
@@ -72,7 +73,7 @@ async function serve(route) {
     if (name.endsWith('/session-status')) json = { server_reachable: true, authenticated: true };
     return route.fulfill({ json });
   }
-  const pages = new Set(['/case-manager', '/qq-mail', '/invoice-center', '/power-attorney-generator']);
+  const pages = new Set(['/case-workflows', '/case-manager', '/qq-mail', '/invoice-center', '/power-attorney-generator']);
   const relative = name === '/' ? 'index.html' : pages.has(name) ? name.slice(1) + '.html' :
     name.startsWith('/static/') ? name.slice('/static/'.length) : '';
   const file = path.resolve(root, relative);
@@ -240,6 +241,33 @@ async function checkLaunchWorkspace(page) {
   await checkWorkspace(cold, 'case_manager', latest);
   await active.locator('#tabs [data-tab="todos"].active').waitFor();
   await cold.close();
+}
+
+async function checkHubReturn(page) {
+  await page.goto(origin + '/?native-shell=1');
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  const frame = page.frameLocator('.tab-page.active > iframe.tab-iframe');
+  const back = frame.getByRole('button', { name: '返回', exact: true });
+  await page.evaluate(() => activateCaseHome());
+  await frame.locator('#caseHome').waitFor();
+  const source = await page.evaluate(() => tabState.activeTabId);
+  await frame.locator('#tabs [data-tab="cases"]').click();
+  const search = frame.locator('.jm-search-field [data-apex-page-search]');
+  await search.fill('匿名');
+  await frame.locator('body').evaluate(() => window.openCaseWorkflows(901, '匿名示例案件'));
+  await back.click();
+  await search.waitFor();
+  assert.equal(await page.evaluate(() => tabState.activeTabId), source);
+  assert.equal(await search.inputValue(), '匿名');
+  await page.setViewportSize({width: 390, height: 844});
+  await page.evaluate(() => { switchTab('main'); openCaseWorkflowsTab(901); });
+  await back.waitFor();
+  assert.equal(await page.evaluate(() => tabState.tabs.filter(t => t.type === TAB_TYPES.CASE_WORKFLOWS).length), 1);
+  await back.click();
+  await page.waitForFunction(() => tabState.activeTabId === 'main');
+  await page.evaluate(id => { switchTab(id); openCaseWorkflowsTab(901); closeTab(id); }, source);
+  await back.click();
+  await frame.locator('#caseHome').waitFor();
 }
 
 async function checkCaseHomeNavigation(page) {
@@ -435,7 +463,7 @@ async function checkLaunchStorage(browser) {
   for (const [name, engine, options] of browsers) {
     const browser = await engine.launch(options);
     try {
-      for (const check of [checkCaseHomeNavigation, checkCaseHomeTouch, checkLaunchWorkspace]) {
+      for (const check of [checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkLaunchWorkspace]) {
         const hasTouch = check === checkCaseHomeTouch;
         const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1280, height: 800 };
         const startup = await browser.newContext({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce' });

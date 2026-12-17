@@ -194,6 +194,11 @@
     dialog.showModal();
     return result;
   }
+  $('caseHubBack').addEventListener('click', () => {
+    if (parent !== window) parent.postMessage({type: 'apex:case-hub-back', version: 1}, location.origin);
+    else if (document.referrer.startsWith(location.origin + '/') && history.length > 1) history.back();
+    else location.assign('/case-manager?tab=home');
+  });
   $('knowledgePlus').addEventListener('click', () => openCaseHubKnowledge());
   function syncModeUrl() {
     const params = new URLSearchParams(location.search);

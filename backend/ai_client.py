@@ -72,7 +72,7 @@ async def call_ai_with_fallback(
     temperature: float = 0.1,
     max_tokens: int = 1200,
 ) -> Tuple[Dict[str, Any], str]:
-    async def request(selected: str) -> httpx.Response:
+    async def request(selected: str):
         url, key, real_model = api_config(selected)
         if not key:
             raise RuntimeError(f"AI 服务未配置密钥：{selected}")
@@ -106,27 +106,27 @@ async def call_ai_with_fallback(
                     pool=15.0,
                 )
                 async with ai_http_client(timeout=timeout_config) as client:
-                    from .ai_input import before_request
-                    before_request()
-                    if uses_responses(selected):
-                        return await call_responses(client, url, real_model, messages, max_tokens, headers)
-                    response = await client.post(
-                        url,
-                        headers=headers,
-                        json=payload,
-                    )
-                    return response
+                    from . import ai_input
+                    ai_input.before_request()
+                    with ai_input.measure_model_attempt(request_model_id(selected), messages) as attempt_cost:
+                        if uses_responses(selected):
+                            response = await call_responses(client, url, real_model, messages, max_tokens, headers)
+                        else:
+                            response = await client.post(url, headers=headers, json=payload)
+                        data = response.json() if response.status_code == 200 else None
+                        ai_input.record_response(data, attempt_cost, url)
+                        return response, data
             except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError):
                 if attempt == 1:
                     raise
         raise RuntimeError("AI 请求未返回结果")
 
-    response = await request(model)
+    response, data = await request(model)
     actual_model = model
     fallback = fallback_model()
     if response.status_code in FALLBACK_STATUS_CODES and model != fallback and not has_image_input(messages):
-        response = await request(fallback)
+        response, data = await request(fallback)
         actual_model = fallback
     if response.status_code != 200:
         raise RuntimeError(f"AI 服务错误（{response.status_code}）：{response.text[:500]}")
-    return response.json(), actual_model
+    return data, actual_model

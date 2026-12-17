@@ -574,6 +574,7 @@ function restoreAskLocalScope() {
 function refreshAskSourceScope() {
   syncAskContextToActiveTab();
   _updateAskContextBar();
+  renderAskSelectedFiles();
   renderAskHistory();
   renderAskHistoryIndex();
   updateAskSourceModeUI();
@@ -666,7 +667,7 @@ function updateAskSourceModeUI() {
   updateCaseAiFocusBar();
   const title = document.getElementById('ask-panel-title');
   if (title) title.textContent = isCaseDatabase ? '案件 AI 管理' : isCombined ? 'AI增强 · 组合' : isFada ? '法答网 AI增强' : 'AI增强';
-  ['ask-capability-map-btn', 'ask-skill-btn', 'ask-local-files-btn', 'ask-case-files-btn'].forEach(id => {
+  ['ask-capability-map-btn', 'ask-skill-btn', 'ask-local-files-btn', 'ask-case-files-btn', 'ask-whole-case-btn'].forEach(id => {
     const element = document.getElementById(id);
     if (element) { element.hidden = isCaseDatabase; element.style.display = isCaseDatabase ? 'none' : ''; }
   });
@@ -700,7 +701,7 @@ function updateAskSourceModeUI() {
       : isCaseDatabase ? (askContext.caseId ? '案件 AI 管理：围绕所选案件及其已同步资料回答' : '案件 AI 管理：基于全部案件及一张网已同步资料回答（含已归档案件）')
       : isFada ? '仅基于所选法答网精选答问原文回答'
       : isDirectAi ? (askSourceMode === 'direct_ai_web' ? '直接问 AI：联网搜索公开网页，由所选模型回答' : '直接问 AI：使用模型自身知识回答')
-      : isCaseFiles ? `基于${askContext.wholeCase ? '整个绑定的案件文件夹' : ` ${Number(askContext.files?.length || 0)} 个${askContext.type === 'local_attachments' ? '本地' : '案件'}文件`}${askContext.includeAuthoritative ? '、权威法律来源' : ''}${askContext.includePublicWeb ? '及一般互联网' : ''}回答`
+      : isCaseFiles ? `基于${askCaseScopeLabel(askContext) || ` ${Number(askContext.files?.length || 0)} 个${askContext.type === 'local_attachments' ? '本地' : '案件'}文件`}${askContext.includeAuthoritative ? '、权威法律来源' : ''}${askContext.includePublicWeb ? '及一般互联网' : ''}回答`
       : isAutoMcp ? '综合问答：本地知识库 + AI 按问题自动挑选相关 MCP（法答网与文件不参与）'
       : isPublicWeb ? '仅检索网络公开裁判文书'
       : '仅基于本地知识库回答，不调用任何 MCP';

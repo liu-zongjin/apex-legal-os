@@ -1,10 +1,88 @@
 
+function toggleAskTaskCost() {
+  const button = document.getElementById('ask-task-cost');
+  const detail = document.getElementById('ask-task-cost-detail');
+  followAskLiveOutput(document.getElementById('ask-chat-area'), () => {
+    detail.hidden = !detail.hidden;
+    button.setAttribute('aria-expanded', String(!detail.hidden));
+  });
+}
+
+function renderAskTaskCost(cost, live, entryId) {
+  const button = document.getElementById('ask-task-cost');
+  if (!button) return;
+  const detail = document.getElementById('ask-task-cost-detail');
+  if (button.dataset.entry !== entryId || !cost) {
+    button.dataset.entry = entryId || '';
+    detail.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  }
+  button.hidden = !cost && !live;
+  const span = button.querySelector('span');
+  if (button.hidden) {
+    span.textContent = detail.textContent = '';
+    return;
+  }
+  const money = (value, symbol) => {
+    if (value > 0 && value < .0001) return '<' + symbol + '0.0001';
+    const digits = value && value < .01 ? 4 : value && value < 1 ? 3 : 2;
+    return symbol + value.toFixed(digits);
+  };
+  const count = n => Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString('zh-CN') : '—';
+  const amounts = [];
+  for (const [currency, symbol] of [['CNY', '¥'], ['USD', '$']]) {
+    const value = cost?.amounts?.[currency];
+    if (Number.isFinite(value) && value >= 0) amounts.push(money(value, symbol));
+  }
+  const partial = cost?.failed || cost?.unpriced || cost?.images;
+  const notes = [];
+  let label;
+  if (!cost?.requests) {
+    label = live ? '费用估算中' : '未调用模型';
+    notes.push(live ? '等待模型调用，费用会随用量更新。' : '本次任务未发起模型请求。');
+  } else {
+    if (!amounts.length) label = cost.unpriced ? '暂无单价' : '费用待核对';
+    else if (cost.subscription === cost.requests && cost.amounts.USD === 0) label = '套餐内 $0.00';
+    else label = (partial ? '部分约 ' : cost.reported_costs === cost.requests ? '本次 ' : '本次约 ') + amounts.join(' + ');
+    notes.push('模型调用 ' + count(cost.requests) + ' 次 · 输入 ' + count(cost.prompt_tokens)
+      + ' · 输出 ' + count(cost.completion_tokens) + ' token'
+      + (cost.cached_prompt_tokens ? ' · 其中缓存命中 ' + count(cost.cached_prompt_tokens) : ''));
+    if (cost.subscription) notes.push(count(cost.subscription) + ' 次使用套餐额度'
+      + (Number.isFinite(cost.list_usd) && cost.list_usd > 0 ? '，按标价折合 ' + money(cost.list_usd, '$') : '') + '。');
+    if (cost.list_pricing) notes.push('部分费用暂按模型标价计算，尚未扣除可能适用的套餐额度。');
+    if (cost.estimated) notes.push('部分用量按已发送和已生成的文字估算。' + (live ? '收到服务商用量后校正。' : ''));
+    if (cost.cache_unknown) notes.push('未回报缓存命中的请求按普通输入计价。');
+    if (cost.images) notes.push('未回报的图片用量暂未计入。');
+    if (cost.unpriced) notes.push(count(cost.unpriced) + ' 次调用缺少可核实的模型单价，暂未计入。');
+    if (cost.failed) notes.push(count(cost.failed) + ' 次中断或失败的调用没有确认用量，暂未计入。');
+  }
+  notes.push('仅统计本次模型费用，另计的 OCR 和检索服务未包含。最终以服务商账单为准。');
+  if (span.textContent !== label) span.textContent = label;
+  const text = notes.join('\n');
+  if (detail.textContent !== text) detail.textContent = text;
+  button.title = '查看本次模型用量和费用说明';
+}
+
 // ── 追加消息到聊天区（实时，同时存储） ──────────────
 
 async function appendAskMessage(role, content, sources, ctx, citedSources, reasoning, isReasoningModel, model = '', requestId = '', strategyMeta = null, historyKeyOverride = '') {
   const chatArea = document.getElementById('ask-chat-area');
   const targetContext = ctx || null;
   const targetHistoryKey = historyKeyOverride || getAskHistoryKey(targetContext);
+  const current = askConversationTasks.get(targetHistoryKey);
+  const answering = role === 'ai' && requestId && current?.requestId === requestId;
+  if (answering && strategyMeta?.error && !current.cancelled && current.dispatched) {
+    // A fast failure may arrive before the first progress poll.
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 1200);
+    try {
+      const response = await fetch('/api/ask-progress/' + encodeURIComponent(requestId),
+        {cache:'no-store', signal:controller.signal});
+      if (response.ok) current.taskCost = (await response.json()).task_cost || current.taskCost;
+    } catch (_) { /* Keep the most recent partial estimate if the service is unreachable. */ }
+    finally { clearTimeout(deadline); }
+    if (current.cancelled || askConversationTasks.get(targetHistoryKey) !== current) return;
+  }
 
   const record = {
     id: genAskId(),
@@ -21,6 +99,7 @@ async function appendAskMessage(role, content, sources, ctx, citedSources, reaso
     strategyDecision: strategyMeta?.strategy_decision || null,
     artifacts: strategyMeta?.artifacts || [],
     contextUsage: strategyMeta?.context_usage || null,
+    taskCost: strategyMeta?.task_cost || (answering && current.taskCost) || null,
     contextEligible: strategyMeta?.error !== true,
     noMemory: role === 'user' ? (strategyMeta?.noMemory ?? !!document.getElementById('memory-temporary')?.checked) : strategyMeta?.context_usage?.enabled === false || !!strategyMeta?.context_usage?.private_context,
     askContext: targetContext,
@@ -36,11 +115,28 @@ async function appendAskMessage(role, content, sources, ctx, citedSources, reaso
     if (chatArea) {
       _renderOneMessage(chatArea, record);
       updateCaseAiShortcutToolbar();
-      chatArea.scrollTop = chatArea.scrollHeight;
+      const task = askConversationTasks.get(targetHistoryKey);
+      const readingTop = role === 'ai' && requestId === task?.requestId ? task.readingTop : null;
+      chatArea.scrollTop = readingTop ?? chatArea.scrollHeight;
     }
   }
   persistence.catch(() => {});
   return record;
+}
+
+// Read the old gap before adding a step or a batch of streamed text. Once a
+// reader scrolls back to the bottom, the next update automatically follows.
+function askReadingOffset(host) {
+  return host?.clientHeight && host.scrollHeight - host.clientHeight - host.scrollTop > 12
+    ? host.scrollTop : null;
+}
+
+function followAskLiveOutput(host, update) {
+  const readingTop = askReadingOffset(host);
+  update();
+  // WebKit may move its scroll anchor when the progress list is replaced.
+  if (readingTop === null) host.scrollTop = host.scrollHeight;
+  else if (host.scrollTop !== readingTop) host.scrollTop = readingTop;
 }
 
 function showAskLoading(extraText) {
@@ -48,7 +144,9 @@ function showAskLoading(extraText) {
   const loadingEl = document.createElement('div');
   loadingEl.className = 'ask-msg ask-msg-ai';
   loadingEl.id = 'ask-loading-msg';
-  const startedAt = askConversationTasks.get(getAskHistoryKey(askContext))?.startedAt || Date.now();
+  const task = askConversationTasks.get(getAskHistoryKey(askContext));
+  const startedAt = task?.startedAt || Date.now();
+  loadingEl.dataset.requestId = task?.requestId || '';
   loadingEl.innerHTML = `
     <div class="ask-research-progress" aria-label="AI 处理进度">
       <div class="ask-research-progress-title"><span class="ask-progress-heading"><span class="ask-progress-glyph" aria-hidden="true">✦</span><span>处理进度<small>根据实际步骤实时更新</small></span></span><small id="ask-research-elapsed">已用时 0 秒</small></div>
@@ -60,6 +158,10 @@ function showAskLoading(extraText) {
     </div>`;
   chatArea.appendChild(loadingEl);
   chatArea.scrollTop = chatArea.scrollHeight;
+  if (task) {
+    task.readingTop = null;
+    task.showStreamPreview?.();
+  }
   clearInterval(askResearchProgressTimer);
   askResearchProgressTimer = setInterval(() => {
     const current = document.getElementById('ask-loading-msg');
@@ -84,7 +186,7 @@ function renderAskProgressEvents(events) {
       visibleEvents.push(event);
     }
   }
-  container.innerHTML = visibleEvents.map((event, index) => {
+  const markup = visibleEvents.map((event, index) => {
     const isLast = index === visibleEvents.length - 1;
     const activeStage = /^(正在|已接收|回答已生成)/.test(event.message || '');
     const stateClass = event.status === 'error' || event.status === 'cancelled' ? 'problem' : (isLast && event.status !== 'complete' && activeStage ? 'active' : 'done');
@@ -92,6 +194,8 @@ function renderAskProgressEvents(events) {
     const detail = formattedData ? `<small>${escapeHtml(formattedData)}</small>` : '';
     return `<div class="ask-research-step ${stateClass}">${escapeHtml(event.message || event.stage || '处理中')}${detail}</div>`;
   }).join('');
+  if (container.innerHTML === markup) return;
+  followAskLiveOutput(current.parentElement, () => { container.innerHTML = markup; });
 }
 
 function formatAskProgressData(stage, data) {
@@ -156,8 +260,16 @@ async function stopAskTask() {
   task.stopping=true;task.cancelled=true;
   task.controller?.abort();
   clearTimeout(task.pollTimer);
-  let acknowledged=false;
-  try { const response=await fetch(`/api/ask-cancel/${encodeURIComponent(task.requestId)}`,{method:'POST'});const data=await response.json();acknowledged=response.ok && data.success === true; } catch (_) {}
+  // A 409 finished the server request. Aborting the local prompt prevents its only retry.
+  let acknowledged=!!task.awaitingCaseConsent;
+  if (!acknowledged) {
+    try {
+      const response = await fetch(`/api/ask-cancel/${encodeURIComponent(task.requestId)}`, {method:'POST'});
+      const data = await response.json();
+      acknowledged = response.ok && data.success === true;
+      if (acknowledged && data.task_cost) task.taskCost = data.task_cost;
+    } catch (_) {}
+  }
   if (!acknowledged) {
     task.stopping=false;task.cancelled=false;task.recovered=true;
     task.loadingExtra='（停止请求未送达，正在确认任务状态；可以切换其他对话）';
@@ -182,19 +294,30 @@ function startAskProgressPolling(requestId) {
     const visible = !document.hidden && document.getElementById('ask-panel')?.getClientRects().length;
     const active = getAskHistoryKey(askContext)===task.historyKey;
     try {
-      if (visible && (active || task.recovered)) {
+      if (visible && !task.awaitingCaseConsent && (active || task.recovered)) {
         const response=await fetch(`/api/ask-progress/${encodeURIComponent(requestId)}`,{cache:'no-store'});
         if (response.ok && askConversationTasks.get(task.historyKey)===task && !task.stopping) {
-          const data=await response.json();task.events=data.events || [];
+          const data=await response.json();
+          if (askConversationTasks.get(task.historyKey)!==task || task.stopping) return;
+          task.events=data.events || [];
+          if (data.task_cost) {
+            task.taskCost = data.task_cost;
+            if (getAskHistoryKey(askContext) === task.historyKey) {
+              followAskLiveOutput(document.getElementById('ask-chat-area'), () => renderAskTaskCost(task.taskCost, true, requestId));
+            }
+          }
           if (task.recovered && data.status==='pending' && Date.now()-task.startedAt>60000) {
             await appendRecoveredAskAnswer(task,{success:false,answer:'⚠️ 原问答任务状态已失效，请重新生成。'});finishAskConversationTask(task);return;
           }
-          if (active) renderAskProgressEvents(task.events);
+          if (!task.awaitingCaseConsent && getAskHistoryKey(askContext)===task.historyKey) renderAskProgressEvents(task.events);
           if (task.recovered && ['complete','error','cancelled'].includes(data.status)) {
             if (data.status==='complete' && data.result) await appendRecoveredAskAnswer(task,data.result);
             else if (data.status!=='complete') {
               const errorEvent=[...(data.events || [])].reverse().find(event=>event.status==='error');
-              await appendRecoveredAskAnswer(task,{success:false,answer:data.status==='cancelled' ? '⏹ 任务已停止，未生成回答' : `⚠️ ${errorEvent?.message || '原问答任务未能完成，请重新生成。'}`});
+              const reason=errorEvent?.message==='等待确认本次需要识读的扫描页'
+                ? '上次云端 OCR 授权未完成，请重新提问并确认需要识读的页面。'
+                : errorEvent?.message || '原问答任务未能完成，请重新生成。';
+              await appendRecoveredAskAnswer(task,{success:false,answer:data.status==='cancelled' ? '⏹ 任务已停止，未生成回答' : `⚠️ ${reason}`});
             }
             else throw new Error('等待原回答保存');
             finishAskConversationTask(task);return;
@@ -205,6 +328,33 @@ function startAskProgressPolling(requestId) {
     if (askConversationTasks.get(task.historyKey)===task) task.pollTimer=setTimeout(poll,document.hidden ? 10000 : task.recovered ? 1500 : 1000);
   };
   poll();
+}
+
+// Keep the same scope notice in live answers, recovered conversations and copy/export.
+function askAnswerWithCoverage(data) {
+  const warnings = Array.isArray(data.warnings) ? [...data.warnings] : [];
+  const reading = data.file_reading;
+  let notice = '';
+  if (['smart', 'full'].includes(reading?.mode)) {
+    const mode = reading.mode === 'smart' ? '智能检索，未通读全卷'
+      : reading.complete === true ? '全卷审阅' : '全卷审阅未覆盖全部材料';
+    const counts = [];
+    if (Number.isInteger(reading.discovered)) counts.push(`可处理 ${reading.discovered} 份`);
+    if (Number.isInteger(reading.opened)) counts.push(`调阅 ${reading.opened} 份`);
+    if (reading.skipped_pages) counts.push(`${reading.skipped_pages} 页未识读`);
+    if (reading.failed) counts.push(`${reading.failed} 份处理失败`);
+    if (reading.unreadable) counts.push(`${reading.unreadable} 项不可读`);
+    if (reading.unsupported) counts.push(`${reading.unsupported} 份格式不支持`);
+    if (reading.ocr_pages) counts.push(`云端 OCR ${reading.ocr_pages} 页`);
+    notice = `**${mode}** ${counts.join('，')}。\n\n`;
+    // The full backend summary remains in the expandable research trace.
+    const summary = data.research_trace?.[0];
+    if (typeof summary === 'string' && summary.startsWith(mode) && warnings.includes(summary)) {
+      warnings.splice(warnings.indexOf(summary), 1);
+    }
+  }
+  const warning = warnings.length ? `\n\n> 来源提示：${warnings.join('；')}` : '';
+  return notice + String(data.answer || '') + warning;
 }
 
 function appendRecoveredAskAnswer(task, data) {
@@ -220,10 +370,8 @@ function appendRecoveredAskAnswer(task, data) {
     || (data.article_title ? [{ id: data.article_id, title: data.article_title }] : []);
   const trace = Array.isArray(data.research_trace)
     ? data.research_trace.map((step, index) => `（第 ${index + 1} 步）${step}`).join('\n') : '';
-  const warningText = Array.isArray(data.warnings) && data.warnings.length
-    ? `\n\n> 来源提示：${data.warnings.join('；')}` : '';
   const record = {
-    id: genAskId(), role: 'ai', content: String(data.answer || '') + warningText,
+    id: genAskId(), role: 'ai', content: askAnswerWithCoverage(data),
     sources: sources || null, citedSources: data.cited_sources || null,
     reasoning: trace || null, isReasoningModel: !!data.is_reasoning_model,
     model: data.model_used || task.model || '', askContext: task.context || null,
@@ -232,6 +380,7 @@ function appendRecoveredAskAnswer(task, data) {
     strategyDecision: data.strategy_decision || null,
     artifacts: data.artifacts || [],
     contextUsage: data.context_usage || null, contextEligible: data.success !== false,
+    taskCost: data.task_cost || task.taskCost || null,
     noMemory: !!history[questionIndex]?.noMemory || !!data.context_usage?.private_context,
     recoveredRequestId: task.requestId, requestId: task.requestId, ts: Date.now(),
   };
@@ -239,7 +388,10 @@ function appendRecoveredAskAnswer(task, data) {
   askHistoryCache.set(key, history);
   const saving = saveAskHistory(history, key, task.context || null);
   if (getAskHistoryKey(askContext) === key) {
+    const area = document.getElementById('ask-chat-area');
+    const readingTop = askReadingOffset(area);
     renderAskHistory();
+    if (readingTop !== null) area.scrollTop = readingTop;
     renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
   }
   return saving;
@@ -267,5 +419,11 @@ function removeAskLoading() {
   clearInterval(askResearchProgressPollTimer);
   askResearchProgressPollTimer = null;
   const loadingEl = document.getElementById('ask-loading-msg');
-  if (loadingEl) loadingEl.remove();
+  if (loadingEl) {
+    const task = askConversationTasks.get(getAskHistoryKey(askContext));
+    if (task && task.requestId === loadingEl.dataset.requestId && task.readingTop == null) {
+      task.readingTop = askReadingOffset(loadingEl.parentElement);
+    }
+    loadingEl.remove();
+  }
 }

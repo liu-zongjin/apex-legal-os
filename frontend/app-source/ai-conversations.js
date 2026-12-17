@@ -21,6 +21,9 @@ function getStableAskHistoryHash(value) {
 
 function getAskBaseHistoryKey(ctx) {
   if (!ctx) return 'ask_history_global';
+  // Keep existing file and root history keys. New directory scopes are order-independent.
+  const directoryKey = files => files.type === 'case_files' && files.paths?.some(path => String(path).endsWith('/'))
+    ? JSON.stringify([files.caseReadMode === 'full' ? 'full' : 'smart', [...new Set(files.paths)].sort()]) : '';
   if (ctx.type === 'combined') {
     const kinds = [...new Set(ctx.kinds || [])].sort();
     const parts = [kinds.join('+')];
@@ -29,7 +32,7 @@ function getAskBaseHistoryKey(ctx) {
     if (kinds.includes('files')) {
       const files = ctx.files || {};
       parts.push(String(files.type || ''), String(files.caseId || ''), String(files.sessionId || ''),
-        getStableAskHistoryHash(JSON.stringify(files.paths || files.files || [])));
+        getStableAskHistoryHash(directoryKey(files) || JSON.stringify(files.paths || files.files || [])));
     }
     return `ask_history_combined_${getStableAskHistoryHash(parts.join('|'))}`;
   }
@@ -46,7 +49,7 @@ function getAskBaseHistoryKey(ctx) {
   if (ctx.type === 'results') return `ask_history_results_${(ctx.ids || []).map(Number).filter(Boolean).join('_')}`;
   if (ctx.type === 'case_files') {
     const paths = [...new Set((ctx.paths || []).map(value => String(value)))].sort((left, right) => left.localeCompare(right, 'zh-CN'));
-    return `ask_history_case_files_${Number(ctx.caseId || 0)}_${getStableAskHistoryHash(paths.join('\n'))}`;
+    return `ask_history_case_files_${Number(ctx.caseId || 0)}_${getStableAskHistoryHash(directoryKey(ctx) || paths.join('\n'))}`;
   }
   if (ctx.type === 'local_attachments') return `ask_history_local_files_${ctx.sessionId || getStableAskHistoryHash(JSON.stringify(ctx.files || []))}`;
   return 'ask_history_global';
@@ -125,6 +128,10 @@ function syncAskConversationView(showLoading = true) {
   if (askContext?.caseHub) updateCaseHubDraftControls();
   const send = document.getElementById('ask-send-btn');
   if (send) send.disabled = !!task;
+  if (document.getElementById('ask-task-cost')) {
+    const latest = task ? null : askHistoryCache.get(key)?.at(-1);
+    renderAskTaskCost(task ? task.taskCost : latest?.taskCost, !!task, task?.requestId || latest?.requestId || latest?.id);
+  }
   removeAskLoading();
   if (showLoading && task) {
     showAskLoading(task.loadingExtra || '（正在后台生成，可自由切换对话）');
@@ -257,6 +264,9 @@ function getAskScopeLabel(ctx) {
   if (ctx.type === 'domain') return `领域 · ${ctx.domain}`;
   if (ctx.type === 'author') return `作者 · ${ctx.author}`;
   if (ctx.type === 'results') return '当前检索结果';
+  if (ctx.type === 'combined' && ctx.kinds?.includes('files') && ctx.files?.type === 'case_files') {
+    return askCaseScopeLabel(ctx.files) || `案件文件 · ${ctx.files.paths?.length || 0} 个文件`;
+  }
   if (ctx.type === 'case_files') return `案件文件 · ${ctx.caseTitle || '当前案件'}`;
   if (ctx.type === 'local_attachments') return `本地文件 · ${Number(ctx.files?.length || 0)} 个文件`;
   return '知识库范围';
@@ -317,6 +327,7 @@ const askHistoryTypeOptions = {
 };
 
 function getAskHistoryType(context) {
+  if (context?.type === 'combined' && context.kinds?.includes('files') && context.files?.type === 'case_files') return 'case_files';
   if (context?.type === 'case_database' && Number(context.caseId) > 0) return 'focused';
   return Object.prototype.hasOwnProperty.call(askHistoryTypeOptions.enhance, context?.type) || context?.type === 'case_database'
     ? context.type : 'global';
@@ -641,12 +652,13 @@ function openAskHistoryEntry(encodedKey) {
     const leavesEmptyDraft = key !== previousKey && askEmptyConversationCreatedAt.has(previousKey)
       && !askHistoryCache.get(previousKey)?.length;
     const emptyContext = !records.length && key === previousKey ? askContext : null;
-    askContext = records.find(item => item.askContext)?.askContext || emptyContext;
+    askContext = cloneAskContext(records.find(item => item.askContext)?.askContext || emptyContext);
     askSourceMode = sourceModeForAskContext(askContext);
     updateAskSourceModeUI();
     activateAskHistoryKey(key, askContext);
     syncAskContextToActiveTab();
     _updateAskContextBar();
+    renderAskSelectedFiles();
     renderAskHistory();
     renderAskHistoryIndex(undefined, leavesEmptyDraft ? 'discard' : '');
     if (!document.getElementById('ask-panel')?.classList.contains('fullscreen')) toggleAskHistorySidebar(false);
@@ -702,6 +714,7 @@ async function createNewAskConversation() {
   await ensureAskHistoryLoaded();
   askHistorySelections[getAskHistoryWorkspace()] = getAskContextCaseLink(askContext) ? 'cases' : 'temporary';
   startFreshAskConversation();
+  renderAskSelectedFiles();
   const input = document.getElementById('ask-input');
   input?.focus({ preventScroll: true });
   renderAskHistory();

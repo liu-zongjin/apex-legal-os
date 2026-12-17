@@ -36,8 +36,37 @@ let askResearchProgressTimer = null;
 let askResearchProgressPollTimer = null;
 let askPendingLocalFiles = [];
 
+function askCaseReadMode(files) {
+  if (files?.type !== 'case_files' || !Array.isArray(files.paths)) return '';
+  const whole = files.paths.length === 1 && files.paths[0] === '__CASE_ROOT__';
+  if (!whole && !files.paths.some(path => typeof path === 'string' && path.endsWith('/'))) return '';
+  return files.caseReadMode === 'full' ? 'full' : 'smart';
+}
+
+function askCaseScopeLabel(files) {
+  const mode = askCaseReadMode(files);
+  if (!mode) return '';
+  const folders = files.paths.filter(path => path.endsWith('/')).length;
+  const singles = files.paths.length - folders;
+  const scope = folders ? `${folders} 个文件夹${singles ? `、${singles} 个文件` : ''}` : '整个案件文件夹';
+  return `${scope} · ${mode === 'full' ? '全卷审阅' : '智能检索'}`;
+}
+
 function cloneAskContext(context) {
-  return context ? JSON.parse(JSON.stringify(context)) : null;
+  if (!context) return null;
+  const copy = JSON.parse(JSON.stringify(context));
+  const files = copy.type === 'combined' ? copy.files : copy;
+  // Earlier conversations could carry an hour-long OCR permission for the entire folder.
+  const mode = askCaseReadMode(files);
+  if (mode) {
+    const wholeCase = files.paths.length === 1 && files.paths[0] === '__CASE_ROOT__';
+    // A directory is one dynamic scope, never a snapshot of its children.
+    const entries = wholeCase ? [] : files.paths.map(path => ({
+      path, name:path.replace(/\/$/, '').split('/').pop(), is_directory:path.endsWith('/'),
+    }));
+    Object.assign(files, {wholeCase, caseReadMode:mode, files:entries, allowCloudOcr:false, ocrConsentUntil:0});
+  }
+  return copy;
 }
 
 function saveAskDraft(input) {
@@ -446,7 +475,7 @@ function askCombinedSummary(context) {
   if (kinds.includes('files')) {
     const files = context.files || {};
     const count = Number(files.files?.length || files.paths?.length || 0);
-    parts.push(files.wholeCase ? '案件文件（整个绑定文件夹）' : `${files.type === 'local_attachments' ? '本地文件' : '案件文件'}（${count} 个）`);
+    parts.push(askCaseScopeLabel(files) || `${files.type === 'local_attachments' ? '本地文件' : '案件文件'}（${count} 个）`);
   }
   return parts.join(' + ') || '未选择来源';
 }
@@ -475,7 +504,12 @@ function releaseAskMcpSourcesForLocalUse() {
 /** 选择文件后：已有明确范围时叠加为组合，全库状态仍按原来的替换行为。 */
 function applyAskFilesContext(filesContext) {
   releaseAskMcpSourcesForLocalUse();
+  askLocalSourceMemory = null;
   if (askContext?.type === 'combined') {
+    if (filesContext.type === 'case_files' && askContext.kb?.type === 'case_articles' &&
+        Number(askContext.kb.caseId) !== Number(filesContext.caseId)) {
+      throw new Error('当前知识库已限定其他案件的文章，请先退出原范围');
+    }
     askContext = {...askContext, files: filesContext, kinds: [...new Set([...(askContext.kinds || []), 'files'])]};
     if (askSourceMode === 'hybrid') askSourceMode = 'local_only';
     return true;

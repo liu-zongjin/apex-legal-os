@@ -176,6 +176,23 @@ class CitationTests(unittest.TestCase):
             with self.subTest(text=text, question=question):
                 self.assertEqual(ask_combined.citation_warnings(text, evidence, question), [])
 
+    def test_table_amount_is_checked_against_its_own_field_not_a_filename_or_another_row(self):
+        span = '标的总额\t85,600元\n\n已支付购房款\t86,500元'
+        item = {'block': '《标的总额：86,500元。docx》\n' + span, 'file_span': span}
+        claim = '起诉状“标的总额”栏：**86,500元**【依据1】。'
+        warnings = ask_combined.citation_warnings(claim, [item], '合计多少？')
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('标的总额正文写为 86,500元，所引材料写为 85,600元', warnings[0])
+        for text, source in [
+            (claim.replace('86,500元', '8.56万元'), item),
+            (claim, {**item, 'file_span': span + '\n标的总额\t87,500元'}),
+            (claim, {**item, 'file_span': '标的总额\t85,600元、86,500元两档。'}),
+            (claim, {**item, 'vision': True}),
+            (claim, {**item, 'file_span': '另行确定。'}),
+        ]:
+            with self.subTest(text=text, source=source):
+                self.assertEqual(ask_combined.citation_warnings(text, [source], '合计多少？'), [])
+
     def test_case_evidence_distinguishes_sources_and_keeps_identifiers(self):
         case = {
             'title': '匿名建设工程裁判',
@@ -288,7 +305,262 @@ class CitationTests(unittest.TestCase):
         self.assertEqual(ask_combined.citation_payload(items[1], 2)['quote'], '第二处原文。')
 
 
+class StatementFocusTests(unittest.TestCase):
+    def test_only_direct_single_statement_questions(self):
+        from backend.case_folder_focus import statement_focus
+        for question, expected in (
+            ('对方关于交付时间的问题是怎么说的？', ('对方', '交付时间')),
+            ('甲公司对于押金有何答复', ('甲公司', '押金')),
+            ('请问，关于交付时间，甲公司的说法是什么？', ('甲公司', '交付时间')),
+            ('乙单位针对设备维护一事如何回应？', ('乙单位', '设备维护')),
+            ('某单位承诺何时退费？', ('某单位', '退费')),
+            ('乙公司的代理人对样本如何表态？', ('乙公司的代理人', '样本')),
+            ('甲方当庭对交货时间作何陈述？', ('甲方', '交货时间')),
+            ('甲方对交货时间作了什么书面承诺？', ('甲方', '交货时间')),
+            ('关于折抵租金，甲方在调解时是否同意？', ('甲方', '折抵租金')),
+            ('被告对证据三提出了哪些质证意见？', ('被告', '证据三')),
+            ('甲公司在调解时就押金给过什么答复？', ('甲公司', '押金')),
+            ('乙公司是否书面承诺退还押金？', ('乙公司', '退还押金')),
+            ('乙公司是如何回应延期交付的？', ('乙公司', '延期交付')),
+            ('乙公司同意延期交付了吗？', ('乙公司', '延期交付')),
+            ('乙方承诺的交货期限是什么？', ('乙方', '交货期限')),
+            ('请整理甲公司在庭审笔录中关于尾款的陈述。', ('甲公司', '尾款')),
+            ('甲公司应当如何答复？', ('', '')),
+            ('甲公司是否应当承诺退款？', ('', '')),
+            ('你对押金有什么意见？', ('', '')),
+            ('甲公司对押金的答复是什么，是否合法？', ('', '')),
+            ('甲公司对押金怎么说？请结合知识库分析。', ('', '')),
+            ('民法典对于租赁押金是怎么说的？', ('', '')),
+            ('甲公司对押金怎么说，与其他类案比较如何？', ('', '')),
+            ('请核对付款金额及期限。', ('', '')),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(statement_focus(question), expected)
+
+    def test_multiple_tasks_only_supply_retrieval_hints(self):
+        from backend.case_folder_focus import statement_focus, retrieval_statement_focus
+        question = '甲方就押金有何答复？并分析适用法规。'
+        self.assertEqual(statement_focus(question), ('', ''))
+        self.assertEqual(retrieval_statement_focus(question), ('甲方', '押金'))
+
+    def test_related_terms_are_leads_and_a_shared_activity_is_not_a_match(self):
+        from backend.case_folder_focus import issue_strength
+        for text, score in (
+            ('甲公司缴纳装修保证金。', 3), ('请退还保证金。', 2), ('装修押金暂不收取。', 1),
+            ('另行缴纳装修管理费。', 1), ('装修管理费无需另缴。', 1),
+            ('装修项目由甲负责。', 0), ('装修税已缴纳。', 0),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(issue_strength('装修保证金', text), score)
+
+
+class StatementFlowTests(unittest.IsolatedAsyncioTestCase):
+    question = '甲公司关于交付时间的问题是怎么说的？'
+
+    async def run_statement(self, *, hub=True, scope=None, question=None, reply='见原件【依据1】',
+                            budget=32000, rows=None):
+        rows = rows or [
+            ('原告证据清单.pdf', '甲公司情况说明，证明目的：甲公司同意本月交付。'),
+            ('甲公司情况说明一.pdf', '对于仓储费用，我司尚在核实。'),
+            ('甲公司情况说明二.pdf', '关于交付时间，我司尚未确认具体日期。' + '交接需另行通知。' * 70),
+        ] + [(f'其他单位答复{i}.pdf', '关于交付时间，我方提交过申请。') for i in range(12)]
+        evidence = [dict(kind='files', title=name, source='来函/' + name, case_id=7, locator='第 2 页',
+                         block=f'《{name}》\n{body}', excerpt=body[:400]) for name, body in rows]
+        self.search = Mock(return_value=([{'id': 17, 'title': '合同规则', 'content': '交付时间的一般法规。'}], []))
+        self.prepare = AsyncMock(return_value=('合同规则', '', 'model'))
+        self.answer = AsyncMock(return_value=(reply, '', 'model'))
+        files = {'case_id': 7, 'paths': ['__CASE_ROOT__'], 'file_reading': {'mode': 'smart'}, 'instructions': ''}
+        with patch('backend.ai_context.model_budget', return_value=budget), \
+             patch.object(ask_combined, 'file_evidence', return_value=(evidence, [])):
+            return await ask_combined.answer_combined(
+                question or self.question, 'model', {'knowledge', 'files'}, get_db=_Connection,
+                call_ai=self.answer, parse_file=None, search_articles=self.search, prepare_research=self.prepare,
+                load_fada_items=None, national_law_context=None, case_hub=hub,
+                kb_scope=scope or {'type': 'section'}, file_scope=files)
+
+    async def test_topic_original_first_and_full_library_still_searched(self):
+        for hub in (True, False):
+            with self.subTest(case_hub=hub):
+                result = await self.run_statement(hub=hub)
+                self.search.assert_called_once()
+                self.prepare.assert_not_awaited()
+                self.answer.assert_awaited_once()
+                self.assertEqual(result['combined_sources'], ['knowledge', 'files'])
+                self.assertEqual(result['source_breakdown']['knowledge'], 0)
+                self.assertEqual(result['cited_sources'][0]['source'], '来函/甲公司情况说明二.pdf')
+                messages = self.answer.await_args.args[1]
+                self.assertNotIn('一般法规', messages[1]['content'])
+                self.assertIn('证明目的', messages[0]['content'])
+                self.assertTrue(any('知识库' in t and '筛选' in t for t in result['research_trace']))
+
+    async def test_selected_article_retained_and_tight_budget_protects_target_span(self):
+        result = await self.run_statement(scope={'type': 'article', 'id': 17}, budget=9000)
+        self.assertEqual(self.search.call_args.kwargs['article_ids'], [17])
+        self.assertEqual(result['source_breakdown']['knowledge'], 1)
+        self.assertEqual(result['cited_sources'][0]['source'], '来函/甲公司情况说明二.pdf')
+        self.assertTrue(any('未纳入' in note for note in result['warnings']))
+
+    async def test_index_alone_cannot_substantiate_the_speakers_position(self):
+        result = await self.run_statement(rows=[('原告证据清单.pdf', '证明目的：甲公司同意本月交付。')])
+        self.assertTrue(any('证据清单' in w and '原文' in w for w in result['warnings']))
+        self.assertIn('证明目的', result['cited_sources'][0]['source_note'])
+
+    async def test_uncited_original_is_a_separate_location_hint_not_a_fabricated_citation(self):
+        result = await self.run_statement(rows=[('答辩状.pdf', '甲公司确认收到材料。'),
+                                                ('情况说明.pdf', '交付时间为周一。')],
+                                          reply='只看到收件表述【依据2】。')
+        self.assertEqual([r['title'] for r in result['cited_sources']], ['答辩状.pdf'])
+        self.assertTrue(any('情况说明.pdf' in n and '第 2 页' in n and '未被回答引用' in n
+                            for n in result['warnings']))
+
+    async def test_original_denial_preserved_and_indirect_rebuttal_not_treated_as_self_statement(self):
+        rows = [('乙公司质证意见.pdf', '不同意甲公司关于装修保证金的主张。'),
+                ('甲公司答复.pdf', '甲公司负责装修项目。' * 45),
+                ('情况说明.pdf', '有关装修管理费无需另缴。')]
+        question = '甲公司就装修保证金怎么说的？'
+        result = await self.run_statement(question=question, rows=rows)
+        self.assertEqual(result['cited_sources'][0]['title'], '情况说明.pdf')
+        self.assertTrue(any('不能混同' in note for note in result['warnings']))
+        denial = '甲公司明确不同意另缴装修保证金。'
+        rows.append(('复函.pdf', '前文' * 300 + denial))
+        result = await self.run_statement(question=question, rows=rows)
+        self.assertIn(denial, result['cited_sources'][0]['quote'])
+        self.assertNotIn('不能混同', ''.join(result['warnings']))
+
+    async def test_false_attribution_is_withdrawn_in_both_routes_without_another_model_call(self):
+        from backend.case_files import _audit_folder_answer
+        question = '甲公司就装修保证金怎么说的？'
+        for title, text, reason in (
+            ('甲公司复函.pdf', '乙公司陈述：装修保证金于下月退还。', '发言人'),
+            ('对方质证意见.pdf', '乙公司不同意甲公司关于装修保证金的主张。', '反驳'),
+            ('来函.pdf', '致甲公司：装修保证金经核实后另行答复。', '收函'),
+            ('答辩状.pdf', '据甲公司答复，装修保证金已退还。', '转述'),
+            ('庭审笔录.pdf', '甲公司明确不同意退还装修保证金。', '不同意'),
+            ('询问笔录.pdf', '甲公司：我方不同意退还装修保证金。', '不同意'),
+            ('谈话记录.pdf', '甲公司：我这里只说明已收到书面通知。\n乙公司：同意退还装修保证金。', '多名发言人'),
+            ('情况说明.pdf', '有关装修保证金事宜，我司另行通知。\n落款：乙公司', '出具人'),
+            ('证据清单.pdf', '证明目的：甲公司承诺退还装修保证金。', '证明目的'),
+        ):
+            with self.subTest(title=title):
+                claim = '甲公司承诺退还装修保证金'
+                result = await self.run_statement(question=question, rows=[(title, text)], reply=claim+'【依据1】。')
+                self.answer.assert_awaited_once()
+                self.prepare.assert_not_awaited()
+                self.assertNotIn(claim, result['answer'])
+                self.assertIn(reason, result['answer'])
+                self.assertIn('【依据1】', result['answer'])
+                self.assertEqual(result['cited_sources'][0]['quote'], text)
+                self.assertTrue(any('已撤回' in warning for warning in result['warnings']))
+                row = dict(chunk_text=text, display_name=title, relative_path=title,
+                           chunk_index=0, locator='第 2 页', vision=True)
+                clean, warnings = _audit_folder_answer(claim+'。 [FILE:1]', [row], question)
+                self.assertNotIn(claim, clean)
+                self.assertIn(reason, clean)
+                self.assertIn('[FILE:1]', clean)
+                self.assertTrue(any('已撤回' in warning for warning in warnings))
+
+    async def test_procedural_roles_are_not_aliases_of_the_opposing_party(self):
+        for speaker, other in [('申请人', '被申请人'), ('被上诉人', '上诉人'), ('甲研究所', '乙事务所')]:
+            with self.subTest(speaker=speaker):
+                claim = speaker + '同意延期交付'
+                result = await self.run_statement(question=speaker + '关于交付时间怎么说的？',
+                                                  rows=[('笔录.pdf', other + '：同意延期交付。')],
+                                                  reply=claim + '【依据1】。')
+                self.assertNotIn(claim, result['answer'])
+                self.assertIn('发言人', result['answer'])
+
+    async def test_mixed_sources_keep_original_numbering_until_audit_and_do_not_assign_other_turns(self):
+        rows = [('答复.pdf', '甲公司确认交付时间为周一。'), ('异议.pdf', '不同意甲公司关于交付时间的主张。')]
+        wrong = '甲公司明确表示交付时间为周二'
+        reply = '- **' + wrong + '**【依据2】。\n\n另见周一的安排【依据1】。'
+        result = await self.run_statement(rows=rows, reply=reply)
+        self.assertNotIn(wrong, result['answer'])
+        self.assertIn('【依据1】。\n\n另见周一的安排【依据2】。', result['answer'])
+        self.assertEqual([i['title'] for i in result['cited_sources']], ['异议.pdf', '答复.pdf'])
+        law = await self.run_statement(rows=rows[:1], scope={'type': 'article', 'id':17}, reply=wrong+'【依据2】。')
+        self.assertNotIn(wrong, law['answer'])
+        self.assertEqual(law['cited_sources'][0]['source_type'], 'article')
+        no_cite = await self.run_statement(rows=rows[1:], reply=wrong+'。')
+        self.assertNotIn(wrong, no_cite['answer'])
+        self.assertNotIn('【依据', no_cite['answer'])
+        self.assertEqual(no_cite['cited_sources'][0]['citation_status'], 'candidate')
+
+    async def test_verified_or_qualified_statement_and_ambiguous_evidence_survive(self):
+        question = '甲公司就装修保证金怎么说的？'
+        for source, reply in (
+            ('甲公司明确不同意退还装修保证金。', '甲公司明确不同意退还装修保证金【依据1】。'),
+            ('甲公司不同意退还装修保证金，但后来改为同意。', '甲公司同意退还装修保证金【依据1】。'),
+            ('乙公司称甲公司同意退款。', '据乙公司转述，甲公司曾表示同意退款【依据1】。'),
+            ('乙公司：我方同意退还装修保证金。', '不能认定甲公司同意退还装修保证金【依据1】。'),
+            ('乙公司：尚待核实。甲公司：我方同意退还装修保证金。', '甲公司同意退还装修保证金【依据1】。'),
+            ('甲公司不同意支付装修保证金。', '甲公司确认退还装修保证金【依据1】。'),
+        ):
+            with self.subTest(reply=reply, source=source):
+                result = await self.run_statement(question=question, rows=[('笔录.pdf', source)], reply=reply)
+                self.assertEqual(result['answer'], reply)
+        reply = '甲公司承诺周一交付【依据1】【依据2】。'
+        result = await self.run_statement(rows=[('答复.pdf', '甲公司承诺周一交付。'),
+                                                ('证据清单.pdf', '证明目的：承诺交付。')], reply=reply)
+        self.assertEqual(result['answer'], reply)
+
+    def test_direct_route_withdrawal_preserves_citation_and_drops_unverified_reasoning(self):
+        from tests.test_case_folder_agent import FolderAsk
+        fixture = FolderAsk()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        name = '庭审笔录.txt'
+        (fixture.root / name).write_text('乙公司：我方同意退还装修保证金。', encoding='utf-8')
+        fixture.call.return_value = ('甲公司同意退还装修保证金[FILE:1]。', '归属错误的推断', 'deepseek-flash')
+        for paths in (['__CASE_ROOT__'], [name]):
+            with self.subTest(paths=paths):
+                fixture.call.reset_mock()
+                result = fixture.ask(question='甲公司就装修保证金怎么说的？', paths=json.dumps(paths))
+                fixture.call.assert_awaited_once()
+                self.assertNotIn('甲公司同意', result['answer'])
+                self.assertIn('[FILE:1]', result['answer'])
+                self.assertEqual(result['cited_sources'][0]['source'], name)
+                self.assertFalse(result['reasoning'])
+
+    async def test_explicit_rule_research_keeps_existing_outline_and_evidence(self):
+        result = await self.run_statement(question=self.question + '并结合知识库分析相关法律依据。')
+        self.prepare.assert_awaited_once()
+        self.assertEqual(result['source_breakdown']['knowledge'], 1)
+        self.assertIn('一般法规', self.answer.await_args.args[1][1]['content'])
+
+
 class AnswerFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_word_citations_focus_on_the_claim_even_beyond_the_saved_prefix(self):
+        from backend import case_files
+        field = '11. 标的总额\t85,600元'
+        fees = '9. 是否主张诉讼费用\t是\n否□'
+        price = '1. 成交价款\t85,600元'
+        text = '\n\n'.join([price, '其他选项□ ' * 75, fees, field])
+        self.assertTrue(400 < text.index(field) < 800)
+        row = dict(display_name='要素式文书.docx', relative_path='材料/要素式文书.docx',
+                   chunk_index=0, locator='提取文本片段 1', chunk_text=text)
+        claim = '标的总额为85600元【依据2】【依据1】。\n“是否主张诉讼费用”栏勾选是【依据2】。'
+        call = AsyncMock(return_value=(claim, '', 'fixture'))
+        other = dict(row, display_name='另件.docx', relative_path='另件.docx',
+                     chunk_text='其他材料中的标的总额为999元。')
+        with patch.object(case_files, 'collect_ai_file_rows', AsyncMock(return_value=([other, row], [], []))):
+            result = await ask_combined.answer_combined(
+                '共主张多少金额？', 'fixture', {'files'}, get_db=_Connection, call_ai=call,
+                parse_file=None, file_scope={'case_id': 9, 'paths': ['另件.docx', '材料/要素式文书.docx']},
+                search_articles=Mock(), load_fada_items=Mock(), national_law_context=None)
+        self.assertEqual(call.await_count, 1)
+        self.assertIn(field, call.await_args.args[1][1]['content'])
+        first, second = result['cited_sources']
+        self.assertEqual(first['quote'], field)
+        self.assertEqual(first['word_quotes'], [fees])
+        self.assertEqual(first['citation_span_version'], 2)
+        self.assertNotIn('file_span', first)
+        self.assertNotIn('85600', second['quote'])
+        self.assertEqual(second['citation_span_version'], 1)
+        self.assertIn('【依据1】【依据2】', result['answer'])
+        standalone = case_files._file_citation_cards('标的总额为85600元[FILE:2]', [other, row],
+                                                     source_type='local_file', case_id=9)
+        self.assertEqual([(c['id'], c['quote']) for c in standalone], [('file-2', field)])
+
     async def test_route_passes_scoped_adapters_and_keeps_citations(self):
         from backend import main
 

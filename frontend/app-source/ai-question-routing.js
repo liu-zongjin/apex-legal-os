@@ -1,13 +1,57 @@
 
+function appendAskFileAccess(form, files) {
+  const mode = askCaseReadMode(files);
+  if (mode) form.set('case_read_mode', mode);
+  form.set('allow_cloud_ocr', !mode && Number(files.ocrConsentUntil || 0) > Date.now() ? 'true' : 'false');
+}
+
+async function fetchAskWithCaseConsent(url, options, isCurrent, task = null) {
+  const response = await fetch(url, options);
+  if (response.status !== 409 || !options.body.has('case_read_mode')) return response;
+  const {detail} = await response.clone().json().catch(() => ({}));
+  if (detail?.code !== 'CASE_OCR_CONSENT_REQUIRED') return response;
+  if (typeof detail.grant !== 'string' || !detail.grant || !Array.isArray(detail.files) || !detail.files.length ||
+      detail.files.some(file => typeof file?.name !== 'string' || !file.name || !Array.isArray(file.pages) ||
+        !file.pages.length || file.pages.some(page => !Number.isSafeInteger(page) || page < 1))) return response;
+
+  const checkCurrent = () => {
+    options.signal?.throwIfAborted();
+    if (!isCurrent() || !document.getElementById('ask-panel')?.getClientRects().length) {
+      throw Object.assign(new Error('对话或阅读范围已切换，未发送扫描页。请回到原对话重新提问。'), {askTerminal:true});
+    }
+  };
+  checkCurrent();
+  const pages = detail.files.map(file => `${file.name}（第 ${file.pages.join('、')} 页）`).join('\n');
+  const full = options.body.get('case_read_mode') === 'full';
+  const action = full ? '拒绝授权将无法完成全卷审阅。' : '跳过后仅使用可读取的材料。';
+  if (task) task.awaitingCaseConsent = true;
+  let allow;
+  try {
+    allow = await confirmArticleTrashAction('是否允许本次云端 OCR？',
+      `仅将以下页面发送到已配置的云端 OCR 服务，授权仅限本次请求。${action}\n\n${pages}`,
+      '仅本次允许', false, {cancelLabel: full ? '不允许' : '跳过这些页', signal:options.signal, multiline:true});
+  } finally {
+    if (task) task.awaitingCaseConsent = false;
+  }
+  checkCurrent();
+  // Never write the grant to a history record or the resumable task. Retry this same turn once.
+  options.body.set('case_ocr_grant', allow ? detail.grant : 'declined');
+  return fetch(url, options);
+}
+
 async function sendAskQuestion() {
   const input = document.getElementById('ask-input');
   const originalInput = input?.value || '';
   const question = originalInput.trim();
   if (!question) return;
+  const originalContext = askContext;
   const requestContext = cloneAskContext(askContext);
   const requestKinds = requestContext?.type === 'combined' ? requestContext.kinds || [] : [];
   const requestHistoryKey = getAskHistoryKey(requestContext);
   if (askConversationTasks.has(requestHistoryKey)) return;
+  const preparingFiles = () => askCaseFilePickerState.preparation?.historyKey === requestHistoryKey ||
+    askPendingLocalFiles.some(file => file.historyKey === requestHistoryKey);
+  if (preparingFiles()) return showToast('正在准备所选材料，请稍候再发送。', 'warning');
   if (askSearchSelectionPending) return showToast('正在切换搜索引擎，请稍候再发送。', 'warning');
   const requestKbScope = requestKinds.includes('knowledge')
     ? askCombinedKbScope(requestContext.kb)
@@ -44,7 +88,15 @@ async function sendAskQuestion() {
   const requestPreset = requestContext?.caseHub ? getActiveCaseHubQuestion(input) : null;
   const requestPresetId = requestPreset ? input.dataset.caseHubPreset : '';
   const requestStance = requestPreset?.caseSide ? caseHubPresetStance(question) : '';
-  const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput;
+  const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput && !preparingFiles();
+  const requestFiles = requestContext?.type === 'combined' ? requestContext.files : requestContext;
+  const folderMode = askCaseReadMode(requestFiles);
+  const sameFolder = () => {
+    const current = askCurrentFilesContext();
+    return askContext === originalContext && getAskHistoryKey(askContext) === requestHistoryKey &&
+      askCaseReadMode(current) === folderMode && (!modelSelect || modelSelect.value === selectedModel) &&
+      (!folderMode || (current.caseId === requestFiles.caseId && JSON.stringify(current.paths) === JSON.stringify(requestFiles.paths)));
+  };
 
   if (modelSelect?.selectedOptions[0]?.dataset.provider) {
     const sync = syncAskModelCatalog();
@@ -62,20 +114,24 @@ async function sendAskQuestion() {
   if (requestPreset?.exportPack) {
     const caseId = Number(requestContext.files.caseId);
     const button = document.getElementById('ask-send-btn');
-    if (button?.disabled) return;
-    if (button) button.disabled = true;
+    if (!sameDraft() || (folderMode && !sameFolder()) || button?.disabled || button?.dataset.exportPending) return;
+    if (button) { button.disabled = true; button.dataset.exportPending = 'true'; }
     showToast('正在读取案件材料并生成知识包，请稍候', 'info');
     try {
       const form = new FormData();
       form.append('question', question); form.append('focus_case_id', String(caseId));
       form.append('model', selectedModel);
-      form.append('allow_cloud_ocr', Number(requestContext.files.ocrConsentUntil || 0) > Date.now() ? 'true' : 'false');
+      appendAskFileAccess(form, requestContext.files);
       form.append('paths', JSON.stringify(requestContext.files.paths));
       form.append('sources', requestKinds.filter(kind => ['knowledge', 'fada'].includes(kind)).join(','));
-      const response = await ApexDownloads.fetch('/api/case-hub/knowledge-pack', {method:'POST',body:form}, {source:'案件中台 · 知识包',category:'ai',case_id:caseId,purpose:'case'});
+      const response = await ApexDownloads.fetch('/api/case-hub/knowledge-pack', {method:'POST',body:form},
+        {source:'案件中台 · 知识包',category:'ai',case_id:caseId,purpose:'case'},
+        (url, options) => fetchAskWithCaseConsent(url, options, () => sameDraft() && sameFolder()));
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        throw new Error(typeof data.detail === 'string' ? data.detail : '案件文件需要 OCR 授权，请先在案件文件中选择并授权后重试');
+        throw new Error(typeof data.detail === 'string' ? data.detail
+          : data.detail?.code === 'CASE_OCR_CONSENT_REQUIRED' ? '需重新确认扫描页，请重新导出知识包。'
+          : '案件文件需要 OCR 授权，请先在案件文件中选择并授权后重试');
       }
       const blob = await response.blob(), url = ApexDownloads.objectURL(blob), link = document.createElement('a');
       link.href = url; link.download = '案件知识包.zip'; document.body.appendChild(link); link.click(); link.remove();
@@ -84,7 +140,12 @@ async function sendAskQuestion() {
       if (sameDraft()) { input.value = ''; autoResizeAskInput(input); saveAskDraft(input); }
       showToast('知识包已生成，请查看压缩包内的检索说明', 'success');
     } catch (error) { showToast(error.message || '知识包生成失败', 'error'); }
-    finally { if (button) button.disabled = false; }
+    finally {
+      if (button) {
+        delete button.dataset.exportPending;
+        button.disabled = askConversationTasks.has(getAskHistoryKey(askContext));
+      }
+    }
     return;
   }
 
@@ -102,7 +163,7 @@ async function sendAskQuestion() {
     return showToast('所选 Skill 已不可用，请重新选择。', 'warning');
   }
   await ensureAskHistoryLoaded();
-  if (!sameDraft() || askConversationTasks.has(requestHistoryKey)) return;
+  if (!sameDraft() || (folderMode && !sameFolder()) || askConversationTasks.has(requestHistoryKey)) return;
   if (askConversationTasks.size>=4) return showToast('最多同时生成 4 个回答，请稍候再发送。','warning');
   const progressRequestId = `ask_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -197,8 +258,7 @@ async function sendAskQuestion() {
           formData.append('focus_case_id', String(Number(files.caseId || 0)));
           formData.append('paths', JSON.stringify(files.paths || []));
         }
-        const cloudOcrStillAuthorized = Number(files.ocrConsentUntil || 0) > Date.now();
-        formData.append('allow_cloud_ocr', cloudOcrStillAuthorized ? 'true' : 'false');
+        appendAskFileAccess(formData, files);
       }
     } else if (requestContext?.type === 'fada') {
       apiUrl = '/api/fada-ask';
@@ -238,8 +298,7 @@ async function sendAskQuestion() {
       formData.append('paths', JSON.stringify(requestContext.paths || []));
       formData.append('include_authoritative', requestContext.includeAuthoritative ? 'true' : 'false');
       formData.append('include_public_web', requestContext.includePublicWeb ? 'true' : 'false');
-      const cloudOcrStillAuthorized = Number(requestContext.ocrConsentUntil || 0) > Date.now();
-      formData.append('allow_cloud_ocr', cloudOcrStillAuthorized ? 'true' : 'false');
+      appendAskFileAccess(formData, requestContext);
     } else if (requestContext && requestContext.type === 'local_attachments') {
       apiUrl = '/api/ai-ask/local-files/ask';
       formData.append('session_id', requestContext.sessionId || '');
@@ -253,11 +312,10 @@ async function sendAskQuestion() {
 
     const streamed = apiUrl === '/api/ask' && requestSourceMode === 'direct_ai'
       && typeof ReadableStream !== 'undefined' && typeof Response !== 'undefined' && 'body' in Response.prototype;
-    const responsePromise = fetch(streamed ? '/api/ask-stream' : apiUrl, {
-      method: 'POST',
-      body: formData,
-      signal: task.controller.signal,
-    });
+    const options = {method:'POST', body:formData, signal:task.controller.signal};
+    const responsePromise = formData.has('case_read_mode')
+      ? fetchAskWithCaseConsent(apiUrl, options, () => sameFolder() && askConversationTasks.get(requestHistoryKey) === task, task)
+      : fetch(streamed ? '/api/ask-stream' : apiUrl, options);
     task.dispatched=true;
     if (sameDraft()) {
       input.value = '';
@@ -282,6 +340,7 @@ async function sendAskQuestion() {
       const detail = errData.detail;
       const errMsg = typeof detail === 'string' ? detail : Array.isArray(detail)
         ? detail.map(item => item?.msg || '输入参数无效').join('；')
+        : detail?.code === 'CASE_OCR_CONSENT_REQUIRED' ? '需重新确认扫描页，请重新提问。'
         : detail?.code === 'OCR_CONSENT_REQUIRED' ? '所选文件需要先授权文字识别，请重新选择文件并确认。'
         : `请求失败（${response.status}）`;
       await appendAskMessage('ai', `⚠️ ${errMsg}`, null, requestContext, null, null, false, selectedModel, progressRequestId, {error:true}, requestHistoryKey);
@@ -304,10 +363,8 @@ async function sendAskQuestion() {
     // 只保存后端返回的客观检索步骤；reasoning_content 属模型内部草稿，不能展示或导出。
     const reasoning = trace || null;
     const isReasoningModel = data.is_reasoning_model || false;
-    const warningText = Array.isArray(data.warnings) && data.warnings.length
-      ? `\n\n> 来源提示：${data.warnings.join('；')}` : '';
     if (data.memory_saved?.length) showToast('已更新长期记忆，可在“长期记忆”面板查看', 'success');
-    await appendAskMessage('ai', data.answer + warningText, sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
+    await appendAskMessage('ai', askAnswerWithCoverage(data), sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
     const finalSave = askHistorySaveQueues.get(requestHistoryKey);
     if (finalSave) await finalSave;
     clearPendingAskTask(progressRequestId);

@@ -73,7 +73,7 @@ function _updateAskContextBar() {
   } else if (askContext && askContext.type === 'case_files') {
     bar.style.display = 'flex';
     if (prefixEl) prefixEl.textContent = '基于案件文件「';
-    if (titleEl) titleEl.textContent = `${askContext.caseTitle || '当前案件'} · ${askContext.wholeCase ? '整个绑定文件夹' : `${Number(askContext.files?.length || 0)} 个文件`}`;
+    if (titleEl) titleEl.textContent = `${askContext.caseTitle || '当前案件'} · ${askCaseScopeLabel(askContext) || `${Number(askContext.files?.length || 0)} 个文件`}`;
     if (suffixEl) suffixEl.textContent = `」回答${askContext.includeAuthoritative ? ' + 权威法律来源' : ''}${askContext.includePublicWeb ? ' + 一般互联网' : ''}`;
   } else if (askContext && askContext.type === 'local_attachments') {
     bar.style.display = 'flex';
@@ -145,8 +145,8 @@ function openCaseHubKnowledge(caseId, caseTitle, scope, timelinePaths) {
     const paths = Array.isArray(timelinePaths) ? [...new Set(timelinePaths.filter(path => typeof path === 'string' && path && path !== '__CASE_ROOT__'))] : null;
     askContext = {type:'combined', kinds:['knowledge','files'], caseHub:true, mcpSources:[],
       kb:null, fada:{ids:null,title:'全部答问'},
-      files:{type:'case_files',caseId,caseTitle,wholeCase:!paths,paths:paths || ['__CASE_ROOT__'],
-        files:paths ? paths.map(path => ({path,name:path.split(/[\\/]/).pop()})) : []}};
+      files:{type:'case_files',caseId,caseTitle,wholeCase:!paths,...(paths ? {} : {caseReadMode:'smart'}),paths:paths || ['__CASE_ROOT__'],
+        files:paths ? paths.map(path => ({path,name:path.replace(/\/$/, '').split(/[\\/]/).pop()})) : []}};
   }
   askSourceMode = 'local_only';
   openAskPanel();
@@ -197,7 +197,7 @@ function updateCaseHubOcrControl() {
   const input = document.getElementById('ask-case-hub-ocr');
   if (!option || !input) return;
   const model = document.getElementById('ask-model-select')?.value || DEFAULT_AI_ASK_MODEL;
-  const hasFiles = Boolean(askContext?.caseHub && askContext.files?.paths?.length);
+  const hasFiles = Boolean(askContext?.caseHub && askContext.files?.paths?.length && !askCaseReadMode(askContext.files));
   if (!hasFiles) {
     if (askCaseHubVisionCheck?.controller) resetCaseHubVisionCheck();
     option.hidden = input.disabled = true;
@@ -380,7 +380,7 @@ function clearCaseHubDraftPreset() {
 }
 
 function setCaseHubOcrConsent(enabled) {
-  if (!askContext?.caseHub || !askContext.files?.paths?.length ||
+  if (!askContext?.caseHub || !askContext.files?.paths?.length || askCaseReadMode(askContext.files) ||
       document.getElementById('ask-case-hub-ocr')?.disabled !== false) return;
   askContext.files.ocrConsentUntil = enabled ? Date.now() + 3600000 : 0;
   syncAskContextToActiveTab();
@@ -516,7 +516,7 @@ function mountAskPanelInTab(tab, pageEl) {
   const panel = document.getElementById('ask-panel');
   const mount = pageEl?.querySelector('.ask-tab-mount');
   if (!panel || !mount) return;
-  askContext = tab.data?.context || null;
+  askContext = cloneAskContext(tab.data?.context);
   if (tab.type === TAB_TYPES.CASE_AI && askContext?.type !== 'case_database') askContext = {type: 'case_database'};
   const storedMode = tab.data?.sourceMode || '';
   const storedAuto = tab.data?.autoMcp === true;

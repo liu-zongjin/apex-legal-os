@@ -12,6 +12,13 @@ from . import ai_context
 DEFER_COMPLETION = contextvars.ContextVar('ask_defer_completion', default=False)
 
 
+def progress_error(detail):
+    """Keep one-time OCR challenges out of persistent task progress."""
+    if isinstance(detail, dict) and detail.get('code') == 'CASE_OCR_CONSENT_REQUIRED':
+        return '等待确认本次需要识读的扫描页'
+    return str(detail)[:180]
+
+
 def normalise_conversation_context(raw_context: Optional[str]) -> List[Dict[str, str]]:
     """Validate client history, unless the request has managed history already."""
     managed_history = ai_context.current_history()

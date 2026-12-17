@@ -23,6 +23,15 @@ PREFIX = {'deepseek': '', 'siliconflow': '', 'ark': 'doubao:', 'opencode': 'open
 MAX_MODELS = 200
 _pending = None
 
+# All rates are per million tokens. OpenCode quotes USD, the Chinese
+# DeepSeek table quotes CNY. Only the known weekday split is supported.
+_PRICE_FIELDS = {'input', 'output', 'cache'}
+_PEAK_RULE = {'when': {
+    'utc_days': {'in': ['mon', 'tue', 'wed', 'thu', 'fri']},
+    'any': [{'all': [{'utc_hours': {'gte': start}}, {'utc_hours': {'lt': end}}]}
+            for start, end in [('01:00', '04:00'), ('06:00', '10:00')]],
+}, 'factor': 2}
+
 
 def is_retired_model(model):
     """Exclude the old connector alias and retired gateway models."""
@@ -55,17 +64,106 @@ def _label(value):
     return ''
 
 
-def deepseek_versions(text):
+def _valid_rates(row):
+    return all(type(row.get(k)) in (int, float) and 0 <= row[k] <= 1_000_000 for k in _PRICE_FIELDS)
+
+
+def _valid_price(source, price):
+    """Keep only numeric rates with a known unit and a supported pricing rule."""
+    if not isinstance(price, dict) or not _valid_rates(price):
+        return False
+    if 'peak' in price:
+        peak = price['peak']
+        return (set(price) == _PRICE_FIELDS | {'peak'} and isinstance(peak, dict)
+                and set(peak) == _PRICE_FIELDS and _valid_rates(peak))
+    if source != 'opencode':
+        return False
+    if 'tiers' not in price:
+        return set(price) == _PRICE_FIELDS
+    tiers = price['tiers']
+    if set(price) != _PRICE_FIELDS | {'tiers'} or not isinstance(tiers, list) or not 1 <= len(tiers) <= 8:
+        return False
+    previous = 0
+    for tier in tiers:
+        if (not isinstance(tier, dict) or set(tier) != _PRICE_FIELDS | {'above'} or not _valid_rates(tier)
+                or type(tier['above']) is not int or not previous < tier['above'] <= 2**53 - 1):
+            return False
+        previous = tier['above']
+    return True
+
+
+def _deepseek_prices(rows, columns):
+    if len(rows) != 6:
+        return {}
+    result = {}
+    for name, index in columns.items():
+        price = {'peak': {}}
+        for (period, field), cells in rows.items():
+            match = re.fullmatch(r'(\d{1,7}(?:\.\d{1,12})?)\s*元', cells[index])
+            if match:
+                (price['peak'] if period == '高峰时段' else price)[field] = float(match[1])
+        if _valid_price('versions', price):
+            result[name] = price
+    return result
+
+
+def deepseek_versions(text, prices=None):
     """Pair cells by column, not by position or the first date in a release note."""
     header = []
+    versions, columns, rows = {}, {}, {}
+    fields = {'百万tokens输入/（缓存命中）': 'cache', '百万tokens输入/（缓存未命中）': 'input',
+              '百万tokens输出': 'output'}
     for line in text.splitlines():
         cells = [cell.strip(' `*') for cell in line.strip().strip('|').split('|')]
         if cells[0] == '模型':
+            if versions:
+                break
+            rows.clear()
             header = [re.sub(r'\(\d+\)$', '', cell).strip(' `*') for cell in cells]
         if cells[0] == '模型版本' and len(cells) == len(header):
-            return {name: version.replace('-', ' ') for name, version in zip(header, cells)
-                    if _valid_id('deepseek', name) and re.fullmatch(r'DeepSeek-[A-Za-z0-9.-]{1,80}', version)}
-    return {}
+            for index, (name, version) in enumerate(zip(header, cells)):
+                if _valid_id('deepseek', name) and re.fullmatch(r'DeepSeek-[A-Za-z0-9.-]{1,80}', version):
+                    versions[name] = version.replace('-', ' ')
+                    columns[name] = index
+        if (len(cells) == len(header) and len(cells) > 3 and cells[0].startswith('价格')
+                and cells[2] in ('空闲时段', '高峰时段')):
+            field = fields.get(''.join(cells[1].split()))
+            if field:
+                rows[cells[2], field] = cells
+    if prices is not None:
+        prices.update(_deepseek_prices(rows, columns))
+    return versions
+
+
+def _opencode_price(cost):
+    """Extract plain text rates, paired context overrides or the weekday multiplier."""
+    def rates(input_row, output_row):
+        if 'unit' in input_row or 'unit' in output_row:
+            raise ValueError('nonstandard text pricing units')
+        return {'input': input_row['price'], 'cache': input_row['cache']['read'], 'output': output_row['price']}
+
+    try:
+        prompt, completion = cost['text']['input'], cost['text']['output']
+        price = rates(prompt, completion)
+        inputs, outputs = prompt.get('overrides', []), completion.get('overrides', [])
+        if (not isinstance(inputs, list) or not isinstance(outputs, list)
+                or len(inputs) != len(outputs) or len(inputs) > 8):
+            return None
+        if inputs:
+            price['tiers'] = []
+            for left, right in zip(inputs, outputs):
+                threshold = left['when']['context']['gt']
+                if left['when'] != right['when'] or left['when'] != {'context': {'gt': threshold}}:
+                    return None
+                price['tiers'].append(dict(rates(left, right), above=threshold))
+        if cost.get('multipliers'):
+            if inputs or cost['multipliers'] != [_PEAK_RULE] or not _valid_rates(price):
+                return None
+            price['peak'] = {key: value * 2 for key, value in price.items()}
+        return price if _valid_price('opencode', price) else None
+    except (KeyError, TypeError, ValueError):
+        # Missing or unfamiliar billing metadata cannot disable model discovery.
+        return None
 
 
 def qianwen_models(text):
@@ -77,7 +175,7 @@ def qianwen_models(text):
             for name in names if _valid_id('qianwen', name)}
 
 
-def api_models(provider, payload, key):
+def api_models(provider, payload, key, prices=None):
     result = {}
     data = payload.get('data') if isinstance(payload, dict) else None
     if not isinstance(data, list):
@@ -103,6 +201,10 @@ def api_models(provider, payload, key):
         if provider == 'deepseek':
             label = label.replace('-', ' ')
         result[name] = label
+        if provider == 'opencode' and prices is not None:
+            price = _opencode_price(item.get('cost'))
+            if price:
+                prices[name] = price
         if len(result) >= MAX_MODELS:
             break
     return result
@@ -139,12 +241,17 @@ def load_cache(directory):
         provider = 'deepseek' if source == 'versions' else source
         if all(_valid_id(provider, name) and (label == '' or _label(label)) for name, label in models.items()):
             result[source] = {'models': models, 'at': entry['at'], 'scope': entry['scope']}
+            prices = entry.get('prices')
+            if source in ('versions', 'opencode') and isinstance(prices, dict):
+                result[source]['prices'] = {name: prices[name] for name in models
+                                            if _valid_price(source, prices.get(name))}
     return result
 
 
 def _save(directory, cache):
     directory.mkdir(parents=True, exist_ok=True)
-    records = {s: {k: entry[k] for k in ('models', 'scope', 'at')} for s, entry in cache.items() if entry.get('models')}
+    records = {s: {k: entry[k] for k in ('models', 'scope', 'at', 'prices') if k in entry}
+               for s, entry in cache.items() if entry.get('models')}
     fd, path = tempfile.mkstemp(dir=str(directory), prefix='.local_ai_catalog.', suffix='.tmp')
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
@@ -222,11 +329,14 @@ async def _fetch(source, url, headers, key):
                 content.extend(chunk)
                 if len(content) > 2_000_000:
                     raise ValueError('model list too large')
+    prices = {}
     if source == 'versions':
-        return deepseek_versions(content.decode('utf-8'))
-    if source == 'qianwen':
-        return qianwen_models(content.decode('utf-8'))
-    return api_models(source, json.loads(content), key)
+        models = deepseek_versions(content.decode('utf-8'), prices)
+    elif source == 'qianwen':
+        models = qianwen_models(content.decode('utf-8'))
+    else:
+        models = api_models(source, json.loads(content), key, prices)
+    return (models, prices) if prices else models
 
 
 async def _refresh(definitions, force, cache):
@@ -242,14 +352,18 @@ async def _refresh(definitions, force, cache):
         if key:
             headers = {'Authorization': 'Bearer ' + key}
         try:
-            models = await asyncio.wait_for(_fetch(source, url, headers, key), timeout=10)
+            fetched = await asyncio.wait_for(_fetch(source, url, headers, key), timeout=10)
+            models, prices = fetched if isinstance(fetched, tuple) else (fetched, {})
             if not models:
                 raise ValueError('no chat models')
         except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
             target = '版本表' if source == 'versions' else '模型目录'
             error = target + '未更新，' + ('保留上次结果' if entry.get('models') else '沿用本地列表')
             return source, dict(entry, error=error, retry_from=now)
-        return source, {'models': models, 'at': now, 'scope': _scope(source)}
+        record = {'models': models, 'at': now, 'scope': _scope(source)}
+        if prices:
+            record['prices'] = prices
+        return source, record
 
     jobs = []
     for provider in PREFIX:

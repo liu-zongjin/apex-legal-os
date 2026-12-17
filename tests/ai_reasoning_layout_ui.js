@@ -1,7 +1,7 @@
 /* Production composer markup: inputs, attachments and visible controls must stay independently usable. */
 const fs = require('fs');
 const assert = require('node:assert/strict');
-const { chromium } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
+const { chromium, webkit } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 
 (async () => {
   const html = fs.readFileSync('frontend/index.html', 'utf8');
@@ -11,11 +11,16 @@ const { chromium } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright
   const end = html.indexOf('    <div class="ask-preset-menu"', start);
   assert(start >= 0 && end > start, 'composer markup is present');
   const content = html.slice(start, end).replace('id="ask-reasoning-picker" hidden', 'id="ask-reasoning-picker"');
-  const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+  const progress = fs.readFileSync('frontend/app-source/ai-message-progress.js', 'utf8');
+  const browser = process.env.STELLA_TEST_WEBKIT_PATH
+    ? await webkit.launch({headless: true, executablePath: process.env.STELLA_TEST_WEBKIT_PATH})
+    : await chromium.launch({headless: true});
   try {
     for (const width of [320, 375, 600, 601, 760, 761, 800, 1024, 1400]) {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
-      await page.setContent(`<style>${css}</style><div id="ask-panel" class="ask-panel open ask-tabbed fullscreen"><div class="ask-chat-area"></div>${content}</div>`);
+      await page.setContent(`<style>${css}</style><div id="ask-panel" class="ask-panel open ask-tabbed fullscreen"><div class="ask-chat-area" id="ask-chat-area"></div>${content}</div>`);
+      await page.addScriptTag({content:progress});
+      await page.evaluate(() => renderAskTaskCost({requests:2, amounts:{CNY:.0023, USD:.01}, prompt_tokens:200, completion_tokens:30, cached_prompt_tokens:22},true,'one'));
       for (const attached of [false, true]) {
         const layout = await page.evaluate(attached => {
           const element = selector => document.querySelector(selector);
@@ -26,7 +31,7 @@ const { chromium } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright
             files.innerHTML = '<span class="ask-selected-file"><span>示例长文件名称_20261117.pdf</span><button type="button" aria-label="移除文件">×</button></span>';
           }
           const rect = selector => element(selector).getBoundingClientRect().toJSON();
-          const controls = ['#ask-sources-btn', '#ask-files-btn', '#ask-preset-btn', '#ask-skill-btn', '#ask-reasoning-btn', '#ask-send-btn'];
+          const controls = ['#ask-sources-btn', '#ask-files-btn', '#ask-preset-btn', '#ask-skill-btn', '#ask-task-cost', '#ask-reasoning-btn', '#ask-send-btn'];
           return {
             card: rect('.ask-composer-card'), input: rect('#ask-input'), actions: rect('.ask-file-actions'),
             reasoning: rect('#ask-reasoning-picker'), send: rect('#ask-send-btn'), files: attached ? rect('#ask-selected-files') : null,
@@ -45,6 +50,9 @@ const { chromium } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright
         for (const { selector, bounds, hit } of controls) {
           assert(bounds.width > 0 && bounds.height > 0 && hit, `${selector} is usable at ${context}`);
           assert(inside(bounds, card), `${selector} is clipped by the composer at ${context}`);
+          for (const other of controls) if (selector !== other.selector) {
+            assert(disjoint(bounds, other.bounds), `${selector} overlaps ${other.selector} at ${context}`);
+          }
         }
         assert(disjoint(reasoning, send) && disjoint(actions, reasoning) && disjoint(actions, send), `toolbar controls overlap at ${context}`);
         for (const region of [actions, reasoning, send, files].filter(Boolean)) {
@@ -55,6 +63,19 @@ const { chromium } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright
         }
         assert(send.right >= card.right - 36, `Send stays at the right edge at ${context}`);
       }
+      await page.click('#ask-task-cost');
+      assert.match(await page.innerText('#ask-task-cost-detail'), /缓存命中 22/);
+      await page.evaluate(() => {
+        document.body.classList.add('dark-mode');
+        renderAskTaskCost({requests:1, amounts:{USD:0}, subscription:1, list_usd:.012},false,'one');
+      });
+      assert.match(await page.innerText('#ask-task-cost'), /套餐内/);
+      assert.match(await page.innerText('#ask-task-cost-detail'), /折合 \$0.012/);
+      await page.evaluate(() => renderAskTaskCost({requests:1, amounts:{}, unpriced:1},false,'two'));
+      assert.match(await page.innerText('#ask-task-cost'), /暂无单价/);
+      assert(await page.isHidden('#ask-task-cost-detail'));
+      await page.evaluate(() => renderAskTaskCost({requests:1, amounts:{CNY:0.000001}},false,'three'));
+      assert.match(await page.innerText('#ask-task-cost'), /<¥0.0001/);
       await page.close();
     }
   } finally {

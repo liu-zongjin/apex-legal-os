@@ -448,6 +448,31 @@ class CaseHomeBrowser(unittest.TestCase):
             }"""))
         proc_query.press("Escape")
         menu.wait_for(state="hidden")
+        # Case pins stay in sheet order even when a court abbreviation and multiple
+        # enforcement numbers prevent a unique match. A specific clerk still follows the number.
+        page.set_viewport_size({"width":1600,"height":870})
+        search.evaluate("""() => {
+          const item = caseHomeSelected();
+          const court_contact = serializeContactGroups({
+            litigation:[{name:'审判员示例甲、书记员示例乙',phone:'020-00003001',pinned:true,order:0}],
+            enforcement:[{name:'示例丙法官',organization:'明湖法院',phone:'020-00003002',pinned:true,order:1}]
+          },'court');
+          const case_numbers = item.case_numbers.map(n => n.number_type === '首次执行' ? {...n,handler_contact:''} : n);
+          caseHomeReceiveSnapshot({cases:{active:[{...item,case_numbers,court_contact}]}});
+        }""")
+        chooser.press("Enter")
+        menu.locator(".hp-row").filter(has_text="首次执行").click()
+        contacts = loc("#dataView .contacts")
+        self.assertEqual(contacts.locator(".val").all_text_contents(), ["审判员示例甲、书记员示例乙","示例丙法官"])
+        self.assertEqual(contacts.get_by_role("img", name="已置顶").count(),2)
+        self.assertEqual(contacts.locator(".phone").all_text_contents(), ["020-00003001","020-00003002"])
+        self.assertLessEqual(loc("#dataView").evaluate("el=>el.scrollHeight-el.clientHeight"),1)
+        shot("pinned")
+        contacts.locator(".copy").last.click()
+        self.assertEqual(search.evaluate("()=>window.copies.at(-1)"),"020-00003002")
+        chooser.press("Enter")
+        menu.locator(".hp-row").filter(has_text="30019号").click()
+        self.assertEqual(contacts.locator(".phone").all_text_contents(), ["020-00003001","020-00003002","020-00002009"])
         search.evaluate("""() => {
           const item = caseHomeSelected();
           const no = caseHome.found[caseHome.index].c.numbers[caseHome.proc].no;

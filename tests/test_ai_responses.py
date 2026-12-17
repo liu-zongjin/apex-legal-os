@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import patch
 
 import httpx
-from backend import ai_client, ai_config, ai_responses, main
+from backend import ai_client, ai_config, ai_input, ai_responses, main
 from backend.ai_transport import DELTA, FINAL
 
 MODEL = 'opencode:grok-4.7'
@@ -95,7 +95,7 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
         async def callback(kind, value):
             calls.append((kind, value))
         async with httpx.AsyncClient(transport=httpx.MockTransport(
-                lambda r: httpx.Response(200, headers={'content-type': 'text/event-stream'}, text=sse(*events)))) as client:
+                lambda r: httpx.Response(200, headers={'content-type': 'Text/Event-Stream; charset=UTF-8'}, text=sse(*events)))) as client:
             value = await ai_responses.call_responses(client, 'https://example.test', 'grok-4.7', MESSAGES, 400, {}, callback)
         self.assertEqual(calls, [('reset', ''), ('delta', 'bl'), ('delta', 'ue')])
         self.assertEqual(value.json()['choices'][0]['message']['content'], 'blue')
@@ -104,6 +104,35 @@ class ResponsesTests(unittest.IsolatedAsyncioTestCase):
                     lambda r: httpx.Response(200, headers={'content-type': 'text/event-stream'}, text=body))) as client:
                 with self.assertRaises(httpx.RemoteProtocolError):
                     await ai_responses.call_responses(client, 'https://example.test', 'grok-4.7', MESSAGES, 400, {}, callback)
+
+    async def test_responses_cost_updates_during_stream_and_obeys_gateway_units(self):
+        final = result()
+        final['usage'].update(cost=.00013, opencode={'list_cost': .00026, 'billing_source': 'byok',
+                                                     'estimated': True, 'untrusted_extra': 'private'})
+        events = [{'type': 'response.output_text.delta', 'delta': 'blue'},
+                  {'type': 'response.completed', 'response': final}]
+        live = []
+        token = ai_input.SCOPE.set(ai_input.new_scope('匿名', track_cost=True))
+        try:
+            meter = ai_input.SCOPE.get()['meter']
+            async def callback(kind, text):
+                live.append(ai_input.task_cost(meter)['completion_tokens'])
+            url = 'https://opencode.ai/inference/go/openai/v1/responses'
+            async with httpx.AsyncClient(transport=httpx.MockTransport(
+                    lambda r: httpx.Response(200, headers={'content-type': 'text/event-stream'}, text=sse(*events)))) as client:
+                with ai_input.measure_model_attempt(MODEL, MESSAGES) as attempt:
+                    value = await ai_responses.call_responses(client, url, 'grok-4.7', MESSAGES, 400, {}, callback, attempt)
+                    ai_input.record_response(value.json(), attempt, url)
+            self.assertEqual(live[0], 0)
+            self.assertGreater(live[1], 0)
+            self.assertEqual(attempt['status'], 'reported')
+            self.assertEqual(attempt['completion_tokens'], 3)
+            self.assertEqual(ai_input.task_cost(meter)['amounts'], {'USD': .00013})
+            self.assertEqual(attempt['billing_source'], 'byok')
+            self.assertTrue(attempt['provider_estimated'])
+            self.assertNotIn('private', str(meter))
+        finally:
+            ai_input.SCOPE.reset(token)
 
     async def test_rate_limit_preserves_existing_fallback(self):
         requests = []

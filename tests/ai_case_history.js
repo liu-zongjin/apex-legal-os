@@ -5,7 +5,9 @@ const acorn = require('acorn');
 
 const source = fs.readFileSync('frontend/app.js', 'utf8');
 const tree = acorn.parse(source, {ecmaVersion: 'latest'});
-const functions = ['getAskContextCaseLink', 'getAskHistoryIndexes'].map(name => {
+const functions = ['getAskContextCaseLink', 'getAskHistoryIndexes', 'getAskHistoryType', 'getAskScopeLabel',
+  'askCaseReadMode', 'askCaseScopeLabel', 'cloneAskContext', 'getAskBaseHistoryKey', 'getStableAskHistoryHash',
+  'askCombinedKbScope'].map(name => {
   const node = tree.body.find(item => item.type === 'FunctionDeclaration' && item.id.name === name);
   assert(node, name);
   return source.slice(node.start, node.end);
@@ -16,8 +18,6 @@ const sandbox = {
   askHistoryFiledCases: new Map(),
   askEmptyConversationCreatedAt: new Map(),
   getAskHistoryKey: () => 'current',
-  cloneAskContext: value => value,
-  getAskScopeLabel: () => '',
 };
 vm.createContext(sandbox);
 vm.runInContext(functions, sandbox);
@@ -38,4 +38,22 @@ assert.equal(indexed.inactive.caseLinks.length, 0);
 assert.equal(sandbox.getAskContextCaseLink({type:'case_files',caseId:9}).caseId, 9);
 assert.equal(sandbox.getAskContextCaseLink({type:'case_database'}), null);
 assert.equal(sandbox.getAskHistoryIndexes('匿名乙案')[0].key, 'selected');
+const mixed = {...folder, files:{...folder.files, paths:['卷二/原件/', '卷一/', '附件.txt'],
+  caseReadMode:'smart', wholeCase:true, allowCloudOcr:true, ocrConsentUntil:Date.now()+3600000}};
+const restored = sandbox.cloneAskContext(mixed);
+assert.equal(restored.files.wholeCase, false);
+assert.equal(restored.files.allowCloudOcr, false);
+assert.equal(restored.files.ocrConsentUntil, 0);
+assert.deepEqual(Array.from(restored.files.files, file => file.name), ['原件', '卷一', '附件.txt']);
+assert.equal(sandbox.getAskHistoryType(restored), 'case_files');
+assert.equal(sandbox.getAskScopeLabel(restored), '2 个文件夹、1 个文件 · 智能检索');
+const key = sandbox.getAskBaseHistoryKey(restored);
+restored.files.paths.reverse();
+assert.equal(sandbox.getAskBaseHistoryKey(restored), key);
+assert.notEqual(sandbox.getAskBaseHistoryKey(folder), key);
+restored.files.caseReadMode = 'full';
+assert.notEqual(sandbox.getAskBaseHistoryKey(restored), key);
+restored.files.caseReadMode = 'smart';
+restored.files.paths.pop();
+assert.notEqual(sandbox.getAskBaseHistoryKey(restored), key);
 console.log('Case file conversation classification passed.');

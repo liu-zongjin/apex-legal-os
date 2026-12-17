@@ -1,12 +1,18 @@
 const fs=require('node:fs'),assert=require('node:assert/strict'),acorn=require('acorn');
-const {chromium}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
-const source=['ai-answer-rendering','ai-conversations','ai-panel-and-case-presets']
+const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
+const source=['ai-answer-rendering','ai-conversations','ai-panel-and-case-presets','statistics-navigation-and-shared-ui']
  .map(name=>fs.readFileSync(`frontend/app-source/${name}.js`,'utf8')).join('\n');
 const tree=acorn.parse(source,{ecmaVersion:'latest'});
 const names=['openAskCaseCitationPreview','syncAskConversationView','closeCaseHubPresetPicker'];
+names.push('_renderOneMessage','getAskArtifactPresentation','normaliseCaseDatabaseCitation','renderAskMarkdown',
+  'getWikiCaseSource','getAskCitationClaim','openAskCitationSource','escapeHtml','setAskCitationsExpanded');
 const code=names.map(name=>{const node=tree.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);assert(node);return source.slice(node.start,node.end)}).join('\n');
 (async()=>{
- const browser=await chromium.launch({headless:true}),page=await browser.newPage();
+ const browser=process.env.STELLA_TEST_WEBKIT_PATH
+   ? await webkit.launch({headless:true,executablePath:process.env.STELLA_TEST_WEBKIT_PATH})
+   : await chromium.launch({headless:true});
+ const page=await browser.newPage();
+ page.setDefaultTimeout(4000);
  try {
  await page.setContent('<div id="ask-chat-area"><section id="ask-case-hub-library" data-previous-scroll="0"></section></div><button type="button" data-case-hub-toggle aria-expanded="true">预置问题</button><button id="ask-send-btn"></button>');
  await page.addStyleTag({path:'frontend/apex-design-tokens.css'});
@@ -21,6 +27,96 @@ const code=names.map(name=>{const node=tree.body.find(n=>n.type==='FunctionDecla
  await page.waitForSelector('dialog .match');assert((await page.locator('dialog .match').innerText()).includes('第2段'));
  await page.locator('dialog [data-close]').click();await page.locator('dialog').waitFor({state:'detached'});
  assert(await opener.evaluate(element=>document.activeElement===element));
+
+ const dialog=page.locator('dialog.ask-case-source-preview');
+ const dismiss=async()=>{await dialog.locator('[data-close]').click();await dialog.waitFor({state:'detached'});};
+ await page.evaluate(()=>{
+   window.renderAskArtifacts=()=>{};
+   window.wordFixture={kind:'docx',blocks:[
+     {location:'第1段',text:'匿名起诉状'},{location:'第1表第11行',text:'请求返还本金 12,345元'},
+     {location:'第1表第12行',text:'并承担诉讼费用'},{location:'第2段',text:'签字盖章'},
+   ],paragraphs:[{number:1,text:'匿名起诉状'},{number:2,text:'签字盖章'}]};
+   window.fetch=async(url,options)=>{
+     window.wordEndpoint=url;
+     window.wordRequest=JSON.parse(options.body);
+     return Response.json(window.wordFixture);
+   };
+   return openAskCaseCitationPreview(3,{source:'申请书.docx',quote:'请求返还本金12,345元 并承担诉讼费用'});
+ });
+ assert.equal(await dialog.locator('.match').count(),2);
+ assert.match(await dialog.locator('[data-note]').innerText(),/第1表第11行/);
+ await dismiss();
+ await page.evaluate(()=>{
+   const prefix='相似表格标题'.repeat(12);
+   wordFixture.blocks=[{location:'第1表第2行',text:prefix+'不予退还。'}];
+   return openAskCaseCitationPreview(3,{source:'申请书.docx',quote:prefix+'应当退还。'});
+ });
+ assert.equal(await dialog.locator('.match').count(),0,'a shared prefix cannot confirm contradictory evidence');
+ assert.match(await dialog.locator('[data-note]').innerText(),/未在当前/);
+ await dismiss();
+
+ // Repeated inline references point to distinct fields with the same amount.
+ await page.evaluate(()=>{
+   const area=document.querySelector('#ask-chat-area');
+   area.style.cssText='height:120px;overflow:auto';
+   area.innerHTML='<div style="height:500px"></div>';
+   const file={source_type:'local_file',case_id:3,id:'file-8',source:'证据/起诉状.DOCX',citation_span_version:2,
+    locator:'提取文本片段 1（未取得原件页码或段落位置）',quote:'返还本金12,345元',word_quotes:['标的总额\t12,345元']};
+   _renderOneMessage(area,{id:'narrow',role:'ai',content:'返还本金12,345元[FILE:8]。\n\n“标的总额”栏为 **12,345元**[FILE:8]。',citedSources:[file]});
+   _renderOneMessage(area,{id:'legacy',role:'ai',content:'“标的总额”栏为 **12,345元**【依据1】【依据2】。',
+     citedSources:[{title:'匿名材料'},{...file,id:'file-2',citation_span_version:1,quote:'原片段'.padEnd(400,' '),word_quotes:[]}]});
+   const rows=Array.from({length:40},(_,i)=>i===21
+     ? '<tr class="match"><th scope="row">第22行</th><td><mark>标的总额</mark></td><td><mark>12,345元</mark></td></tr>'
+     : '<tr><th scope="row">第'+(i+1)+'行</th><td colspan="2">其他内容 &lt;img&gt;</td></tr>');
+   window.wordFixture={kind:'docx',location:'Word 第1表第22行',match_status:'exact',matched_quote:file.word_quotes[0],
+     word_html:'<section><header><small>第1段</small></header><p>起诉状</p></section>'+
+       '<div class="word-table"><table><caption>第1表</caption><tbody>'+rows.join('')+'</tbody></table></div>'};
+ });
+ const answer=page.locator('[data-msg-id="narrow"]');
+ assert.match(await answer.locator('.ask-cited-card-title').innerText(),/Word 原文/);
+ const ref=answer.locator('.ask-file-ref').last();
+ await ref.focus();
+ const chatScroll=await page.locator('#ask-chat-area').evaluate(el=>el.scrollTop);
+ await ref.press('Enter');
+ await dialog.locator('mark').first().waitFor();
+ assert.equal(await page.evaluate(()=>wordEndpoint),'/api/case-manager/cases/3/local-files/citation-preview');
+ assert.deepEqual(await page.evaluate(()=>wordRequest),{path:'证据/起诉状.DOCX',quote:'返还本金12,345元',
+   claim:'“标的总额”栏为 12,345元',word_quotes:['标的总额\t12,345元'],citation_span_version:2});
+ assert.equal(await dialog.locator('[data-quote]').textContent(),'标的总额\t12,345元');
+ assert.match(await dialog.locator('[data-note]').innerText(),/第1表第22行.*定位引用文字/);
+ assert.equal(await dialog.locator('img').count(),0);
+ const centered=()=>dialog.locator('[data-word]').evaluate(body=>{
+   const focus=body.querySelector('mark').getBoundingClientRect(),frame=body.getBoundingClientRect();
+   return body.scrollTop>0 && Math.abs(focus.y+focus.height/2-frame.y-frame.height/2)<6 &&
+     focus.x>=frame.x && focus.right<=frame.right && body.scrollWidth<=body.clientWidth+1;
+ });
+ assert(await centered());
+ await dismiss();
+ assert.equal(await page.locator('#ask-chat-area').evaluate(el=>el.scrollTop),chatScroll);
+ assert(await ref.evaluate(el=>document.activeElement===el));
+ await answer.locator('.ask-cited-card').click();
+ await dialog.locator('mark').first().waitFor();
+ assert.equal(await page.evaluate(()=>wordRequest.claim),'','card requests the saved primary quote');
+ await dismiss();
+ await page.setViewportSize({width:375,height:700});
+ await page.evaluate(()=>{document.body.classList.add('dark-mode');wordFixture.match_status='related';wordFixture.matched_quote='';});
+ const old=page.locator('[data-msg-id="legacy"]');
+ await old.locator('.ask-file-ref').last().click();
+ await dialog.locator('mark').first().waitFor();
+ assert.equal(await page.evaluate(()=>wordRequest.claim),'“标的总额”栏为 12,345元');
+ assert.equal(await page.evaluate(()=>wordRequest.quote.length),400);
+ assert.match(await dialog.locator('[data-note]').innerText(),/旧回答保存的片段未包含.*相邻原文/);
+ assert.equal(await dialog.locator('[data-quote]').textContent(),'原片段');
+ assert(await centered());
+ await dismiss();
+ await page.evaluate(()=>{document.body.classList.remove('dark-mode');wordFixture={kind:'docx',word_html:'<p>重复项目</p>',match_status:'ambiguous',truncated:true};});
+ await old.locator('.ask-cited-label').click();
+ await old.locator('.ask-cited-card').last().click();
+ await dialog.locator('[data-word]').waitFor();
+ assert.equal(await page.evaluate(()=>wordRequest.claim),'“标的总额”栏为 12,345元','legacy card includes the associated statement');
+ assert.match(await dialog.locator('[data-note]').innerText(),/多处匹配.*未包含全部/);
+ assert.equal(await dialog.locator('mark').count(),0);
+ await dismiss();
 
  await page.setViewportSize({width:410,height:720});
  const name='匿名案卷/'+ '匿名长文件名'.repeat(20)+'扫描传票.pdf';

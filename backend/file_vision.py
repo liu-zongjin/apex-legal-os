@@ -3,35 +3,41 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import re
 from pathlib import Path
 from fastapi import HTTPException
 
 VISUAL_SUFFIXES = {'.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif'}
 
 
+def profile_page(page, question='', *, min_image_coverage=None):
+    """Return native PDF text and whether this physical page also needs an image."""
+    force_visual = bool(re.search(r'图像|图片|图表|印章|签名|手写|版式|布局|涂改|真伪|骑缝|视觉', question))
+    text = page.get_text(sort=True) or ''
+    pictures = page.get_images()
+    # Large non-text graphics can carry tables even when a caption has
+    # a text layer. Small logos/decorations do not trigger visual work.
+    picture_area = sum(rect.get_area() for item in pictures for rect in page.get_image_rects(item[0]))
+    scanned = len(text.strip()) < 50 and (bool(pictures) or bool(page.get_drawings()))
+    graphic_content = len(text.strip()) < 300 and picture_area > page.rect.get_area() * .25
+    # A searchable OCR layer does not replace a substantial original
+    # image for callers that need to read the actual scan or form.
+    image_overlay = min_image_coverage is not None and picture_area >= page.rect.get_area() * min_image_coverage
+    return text, bool(scanned or graphic_content or image_overlay or (force_visual and (pictures or page.get_drawings())))
+
+
 def profile(path, question='', *, min_image_coverage=None):
     """Cheap local inspection; use native PDF text before allocating image work."""
-    import re
     if Path(path).suffix.lower() != '.pdf':
         return {'text': '', 'visual_pages': list(range(page_count(path)))}
     import fitz
-    force_visual = bool(re.search(r'图像|图片|图表|印章|签名|手写|版式|布局|涂改|真伪|骑缝|视觉', question))
     texts, visual = [], []
     with fitz.open(path) as document:
         for index, page in enumerate(document):
-            text = page.get_text(sort=True) or ''
+            text, needs_image = profile_page(page, question, min_image_coverage=min_image_coverage)
             if text.strip():
                 texts.append(f'【第 {index + 1} 页】\n{text}')
-            pictures = page.get_images()
-            # Large non-text graphics can carry tables even when a caption has
-            # a text layer. Small logos/decorations do not trigger visual work.
-            picture_area = sum(rect.get_area() for item in pictures for rect in page.get_image_rects(item[0]))
-            scanned = len(text.strip()) < 50 and (bool(pictures) or bool(page.get_drawings()))
-            graphic_content = len(text.strip()) < 300 and picture_area > page.rect.get_area() * .25
-            # A searchable OCR layer does not replace a substantial original
-            # image for callers that need to read the actual scan or form.
-            image_overlay = min_image_coverage is not None and picture_area >= page.rect.get_area() * min_image_coverage
-            if scanned or graphic_content or image_overlay or (force_visual and (pictures or page.get_drawings())):
+            if needs_image:
                 visual.append(index)
     return {'text': '\n\n'.join(texts), 'visual_pages': visual}
 

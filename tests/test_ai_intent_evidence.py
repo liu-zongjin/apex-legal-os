@@ -293,7 +293,26 @@ def test_page_progress_does_not_evict_earlier_stages():
         main._ask_progress_event(request_id, 'search', '正在检索')
         main._ask_progress_event(request_id, 'reading', '正在用所选模型阅读原页 1/2')
         main._ask_progress_event(request_id, 'error', '读取失败', status='error')
-        assert [event['message'] for event in state['events']][-3:] == ['正在检索', '正在用所选模型阅读原页 1/2', '读取失败']
+        assert len(state['events']) == 2 and state['status'] == 'running'
+        latest = main.get_ask_progress(request_id)
+        assert latest['status'] == 'error'
+        assert [event['message'] for event in latest['events']][-3:] == ['正在检索', '正在用所选模型阅读原页 1/2', '读取失败']
+    finally:
+        main._AI_ASK_PROGRESS.pop(request_id, None)
+
+
+def test_long_ask_progress_keeps_order_and_previous_poll_snapshots():
+    request_id = 'ask_progress_long_fixture'
+    try:
+        for i in range(70):
+            main._ask_progress_event(request_id, 'search', f'检索材料 {i}')
+        main._ask_progress_event(request_id, 'reading', '正在用所选模型阅读原页 1/2')
+        first = main.get_ask_progress(request_id)
+        main._ask_progress_event(request_id, 'reading', '正在用所选模型阅读原页 2/2')
+        second = main.get_ask_progress(request_id)
+        assert [event['sequence'] for event in second['events']] == list(range(12, 72))
+        assert first['events'][-1]['message'].endswith('1/2')
+        assert second['events'][-1]['message'].endswith('2/2')
     finally:
         main._AI_ASK_PROGRESS.pop(request_id, None)
 

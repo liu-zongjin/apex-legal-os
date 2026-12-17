@@ -592,12 +592,15 @@ async function applyAskPreset(id) {
     return showToast('搭配中的 MCP 来源当前不可用','warning');
   }
   try {
+    const originalContext = askContext;
     const scope = askPresetScope(preset);
     if (preset.skill_id && !askSkillListLoaded) await loadAskSkillList();
+    if (askContext !== originalContext) return;
     if (preset.skill_id && !askSkillList?.some(skill => skill.id === preset.skill_id)) throw new Error('搭配中的 Skill 已不可用，请重新选择后保存');
     const response = await fetch('/api/preferences/case-search-source', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:preset.case_source})});
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '案例来源设置失败');
+    if (askContext !== originalContext) return;
     applyCaseSearchSourceDefault(data.value);
     askSkillId = preset.skill_id || '';
     localStorage.setItem('ask-skill-id', askSkillId);

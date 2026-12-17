@@ -1,5 +1,6 @@
 """Production-path regressions: real assembly/guard, anonymous data, no paid APIs."""
 import asyncio
+import gzip
 import json
 import sqlite3
 import tempfile
@@ -12,7 +13,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from backend import ai_context, ai_input, case_ai, case_files, main, ask_cancel
+from backend import ai_client, ai_context, ai_input, ai_transport, case_ai, case_files, main, ask_cancel
 
 
 def response(content, finish='stop'):
@@ -140,9 +141,216 @@ class ReliabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('输入 408 token、输出 16 token', trace)
         self.assertNotIn('fixture-', trace)
         self.assertEqual(main.get_ask_progress(request_id)['result']['request_usage'], usage)
+        cost = result['task_cost']
+        self.assertEqual(main.get_ask_progress(request_id)['task_cost'], cost)
+        self.assertEqual(cost['requests'], 3)
+        self.assertEqual(cost['failed'], 1)
+        self.assertEqual(cost['unpriced'], 1)
+        self.assertEqual(cost['prompt_tokens'], 408)
+        self.assertEqual(cost['cached_prompt_tokens'], 100)
         export = main._safe_research_trace_text(f'（第 3 步）{trace}')
         self.assertIn(trace, export)
         self.assertEqual(set(other['request_usage']), {'model_requests', 'limit'})
+
+    async def test_live_stream_cost_is_replaced_by_final_usage_without_leaking_text(self):
+        key = 'fixture_cost_live_stream'
+        self.addCleanup(main._AI_ASK_PROGRESS.pop, key, None)
+        snapshots = []
+
+        async def emit(kind, text):
+            status = main.get_ask_progress(key)
+            self.assertNotIn('_meter', status)
+            self.assertNotIn('内部草稿', str(status) + text)
+            snapshots.append(status['task_cost'])
+
+        def handler(payload):
+            self.assertTrue(payload['stream_options']['include_usage'])
+            frames = [
+                {'choices': [{'delta': {'reasoning_content': '内部草稿'}}]},
+                {'choices': [{'delta': {'content': '第一句。'}}]},
+                {'choices': [{'delta': {'content': '第二句。'}, 'finish_reason': 'stop'}]},
+                {'choices': [], 'usage': {'prompt_tokens': 321, 'completion_tokens': 7, 'cost': 0,
+                    'prompt_tokens_details': {'cached_tokens': 44},
+                    'opencode': {'list_cost': .001, 'billing_source': 'go'}}},
+            ]
+            body = ''.join('data: ' + json.dumps(r) + '\n\n' for r in frames) + 'data: [DONE]\n\n'
+            return httpx.Response(200, text=body, headers={'content-type': 'text/event-stream'})
+
+        self.mock_http(handler)
+        self.stack.enter_context(patch.object(main, '_get_api_config',
+            return_value=('https://opencode.ai/inference/go/openai/v1/chat/completions', 'fixture-key', 'deepseek-flash')))
+        token = ai_transport.DELTA.set(emit)
+        try:
+            result = await main.ask_question(question='你好', source_mode='direct_ai',
+                model='opencode:deepseek-flash', request_id=key, memory_enabled=False)
+        finally:
+            ai_transport.DELTA.reset(token)
+        self.assertEqual(len(snapshots), 3)
+        self.assertEqual(snapshots[0]['running'], 1)
+        self.assertGreater(snapshots[0]['prompt_tokens'], 0)
+        self.assertGreater(snapshots[-1]['completion_tokens'], snapshots[1]['completion_tokens'])
+        self.assertGreater(snapshots[1]['completion_tokens'], ai_context.tokens('第一句。'))
+        cost = result['task_cost']
+        self.assertEqual((cost['requests'], cost['running'], cost['estimated']), (1, 0, 0))
+        self.assertEqual((cost['prompt_tokens'], cost['completion_tokens'], cost['cached_prompt_tokens']), (321, 7, 44))
+        self.assertEqual(cost['amounts'], {'USD': 0})
+        self.assertEqual((cost['subscription'], cost['list_usd']), (1, .001))
+        self.assertEqual(cost, main.get_ask_progress(key)['task_cost'])
+
+    async def test_stream_request_accepts_compressed_json_and_rate_limit_fallback(self):
+        def handler(payload):
+            self.assertTrue(payload['stream'])
+            limited = payload['model'] == 'deepseek-flash'
+            data = {'error': 'rate limit'} if limited else {
+                **response('有效回答。'), 'usage': {'prompt_tokens': 32, 'completion_tokens': 5}}
+            return httpx.Response(429 if limited else 200, content=gzip.compress(json.dumps(data).encode()),
+                                  headers={'content-type': 'application/json', 'content-encoding': 'gzip'})
+
+        self.mock_http(handler)
+        scope = ai_input.new_scope('匿名', track_cost=True)
+        token, final = ai_input.SCOPE.set(scope), ai_transport.FINAL.set(True)
+        try:
+            with patch.object(main, '_get_api_config', side_effect=lambda model: (
+                    'https://api.deepseek.com/chat/completions', 'fixture-key', model)), \
+                    patch.object(main, '_ai_fallback_models', return_value=['deepseek-v4-pro']):
+                data, used = await main._call_ai_with_fallback(
+                    'deepseek-flash', [{'role': 'user', 'content': '匿名'}])
+        finally:
+            ai_transport.FINAL.reset(final)
+            ai_input.SCOPE.reset(token)
+        self.assertEqual(used, 'deepseek-v4-pro')
+        self.assertEqual(data['choices'][0]['message']['content'], '有效回答。')
+        cost = ai_input.task_cost(scope['meter'])
+        self.assertEqual((cost['requests'], cost['failed'], cost['estimated']), (2, 1, 0))
+        self.assertEqual((cost['prompt_tokens'], cost['completion_tokens']), (32, 5))
+
+    async def test_combined_answer_reports_live_counts_before_returning_verified_text(self):
+        key = 'fixture_meter_combined_stream'
+        snapshots = []
+        self.addCleanup(main._AI_ASK_PROGRESS.pop, key, None)
+
+        class Body(httpx.AsyncByteStream):
+            async def __aiter__(inner):
+                for text in ('匿名原文', '内容。【依据1】'):
+                    frame = {'choices': [{'delta': {'content': text}}]}
+                    yield ('data: ' + json.dumps(frame) + '\n\n').encode()
+                    status = main.get_ask_progress(key)
+                    self.assertNotIn('匿名原文', str(status))
+                    snapshots.append(status['task_cost'])
+                yield b'data: {"choices": [], "usage": {"prompt_tokens": 510, "completion_tokens": 8, "prompt_cache_hit_tokens": 30}}\n\ndata: [DONE]\n\n'
+
+        def handler(payload):
+            self.assertTrue(payload['stream'])
+            self.assertTrue(payload['stream_options']['include_usage'])
+            return httpx.Response(200, stream=Body(), headers={'content-type': 'Text/Event-Stream; charset=UTF-8'})
+
+        self.mock_http(handler)
+        article = {'id': 1, 'title': '测试文章', 'content': '匿名原文内容。'}
+        with patch.object(main, '_get_api_config', return_value=('https://api.deepseek.com/chat/completions',
+                                                               'fixture-key', 'deepseek-flash')), \
+             patch.object(main, '_search_ask_articles', return_value=([article], [])):
+            result = await main.ask_combined_sources(question='违约金如何计算？', model='deepseek-flash',
+                                                    sources='knowledge', memory_enabled=False, request_id=key)
+        self.assertEqual(len(self.sent), 1)
+        self.assertGreater(snapshots[1]['amounts']['CNY'], snapshots[0]['amounts']['CNY'])
+        self.assertEqual(result['task_cost']['completion_tokens'], 8)
+        self.assertEqual(result['task_cost']['cached_prompt_tokens'], 30)
+        self.assertIn('匿名原文', result['answer'])
+
+    async def test_meter_includes_planner_fallback_but_excludes_background_work(self):
+        self.mock_http(lambda payload: httpx.Response(429) if payload['model'] == 'deepseek-flash'
+                       else httpx.Response(200, json=response('计划完成。')))
+        token = ai_input.SCOPE.set(ai_input.new_scope('匿名', track_cost=True))
+        try:
+            with patch.object(ai_client, 'ai_http_client', main.ai_http_client), \
+                 patch.object(ai_client, 'api_config', main._get_api_config), \
+                 patch.object(ai_client, 'fallback_model', return_value='deepseek-v4-pro'):
+                await ai_client.call_ai_with_fallback('deepseek-flash', [{'role': 'user', 'content': '规划'}])
+                async with ai_transport.background_ai():
+                    await ai_client.call_ai_with_fallback('deepseek-v4-pro', [{'role': 'user', 'content': '摘要'}])
+            meter = ai_input.SCOPE.get()['meter']
+            self.assertEqual(len(self.sent), 3)
+            self.assertEqual([(a['model'], a['status']) for a in meter['attempts']],
+                             [('deepseek-flash', 'failed'), ('deepseek-v4-pro', 'estimated')])
+            self.assertEqual(ai_input.task_cost(meter)['completion_tokens'], ai_context.tokens('计划完成。'))
+        finally:
+            ai_input.SCOPE.reset(token)
+
+    def test_partial_reports_preserve_known_counts_and_exclude_image_bytes(self):
+        token = ai_input.SCOPE.set(ai_input.new_scope('匿名', track_cost=True))
+        try:
+            messages = [{'role': 'user', 'content': [
+                {'type': 'text', 'text': '这张图'}, {'type': 'image_url', 'image_url': {'url': 'X' * 90000}}]}]
+            with ai_input.measure_model_attempt('opencode:deepseek-flash', messages) as attempt:
+                self.assertLess(attempt['prompt_tokens'], 40)
+                self.assertTrue(attempt['images'])
+                ai_input.record_response({**response('文字'), 'usage': {'prompt_tokens': 1400, 'cost': 12}},
+                                         attempt, 'https://opencode.ai.example.test/')
+            self.assertEqual(attempt['prompt_tokens'], 1400)
+            self.assertEqual(attempt['completion_tokens'], ai_context.tokens('文字'))
+            self.assertEqual(attempt['status'], 'estimated')
+            self.assertFalse(attempt['images'])
+            self.assertNotIn('provider_cost_usd', attempt)
+            with ai_input.measure_model_attempt('deepseek-flash', messages) as attempt:
+                ai_input.record_response({**response('文字'), 'usage': {'completion_tokens': 11, 'cost': 12}},
+                                         attempt, 'https://api.deepseek.com/chat/completions')
+            self.assertEqual(attempt['completion_tokens'], 11)
+            self.assertTrue(attempt['images'])
+            self.assertNotIn('provider_cost_usd', attempt)
+        finally:
+            ai_input.SCOPE.reset(token)
+
+    async def test_ocr_retry_carries_forward_only_previous_http_leg(self):
+        key = 'fixture_meter_ocr_retry'
+        self.addCleanup(main._AI_ASK_PROGRESS.pop, key, None)
+        self.mock_http(lambda payload: httpx.Response(200, json={**response('完成。'),
+            'usage': {'prompt_tokens': 51, 'completion_tokens': 12}}))
+
+        @main._cancellable_ask_endpoint
+        async def ask(question, request_id, model='deepseek-flash', case_ocr_grant='', memory_enabled=False):
+            await main._call_ai_with_fallback(model, [{'role': 'user', 'content': question}])
+            if not case_ocr_grant:
+                raise HTTPException(409, {'code': 'CASE_OCR_CONSENT_REQUIRED', 'grant': 'unused-secret'})
+            return {'answer': '完成。'}
+
+        with self.assertRaises(HTTPException):
+            await ask('你好', key)
+        first = main.get_ask_progress(key)
+        self.assertNotIn('unused-secret', str(first))
+        self.assertEqual(first['task_cost']['requests'], 1)
+        resumed = await ask('你好', key, case_ocr_grant='declined')
+        self.assertEqual(resumed['task_cost']['prompt_tokens'], 102)
+        self.assertEqual(resumed['task_cost']['requests'], len(self.sent))
+        self.assertEqual(resumed['request_usage']['model_requests'], 1)
+        with self.assertRaises(HTTPException):
+            await ask('你好', key)
+        independent = await ask('别的问题', key, case_ocr_grant='declined')
+        self.assertEqual(independent['task_cost']['requests'], 1)
+
+    async def test_parallel_cancel_does_not_cross_contaminate_meter(self):
+        key = 'fixture_cost_cancelled'
+        self.addCleanup(main._AI_ASK_PROGRESS.pop, key, None)
+        ready = asyncio.Event()
+
+        @main._cancellable_ask_endpoint
+        async def ask(question, request_id, model='deepseek-flash', memory_enabled=False):
+            with ai_input.measure_model_attempt(model, [{'role': 'user', 'content': question}]):
+                ready.set()
+                await asyncio.sleep(60)
+
+        self.mock_http(lambda payload: httpx.Response(200, json=response('完整回答。')))
+        first = asyncio.create_task(ask('你好', key))
+        await asyncio.wait_for(ready.wait(), 2)
+        second = await main.ask_question(question='你好', source_mode='direct_ai',
+                                         model='deepseek-flash', memory_enabled=False)
+        stopped = await main.cancel_ask_question(key)
+        with self.assertRaises(HTTPException) as exc:
+            await first
+        self.assertEqual(exc.exception.status_code, 499)
+        self.assertEqual(stopped['task_cost']['failed'], 1)
+        self.assertEqual(stopped['task_cost']['amounts'], {})
+        self.assertEqual(stopped['task_cost'], main.get_ask_progress(key)['task_cost'])
+        self.assertEqual((second['task_cost']['requests'], second['task_cost']['failed']), (1, 0))
 
     def test_resource_values_distinguish_explicit_zero_from_missing_or_invalid(self):
         token = ai_input.SCOPE.set(ai_input.new_scope('匿名问题', track_resources=True))

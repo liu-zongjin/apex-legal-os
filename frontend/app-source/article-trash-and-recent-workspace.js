@@ -2,8 +2,9 @@
 const ARTICLE_TRASH_PAGE_SIZE = 100;
 const articleTrashState = { items: [], total: 0, selected: new Set(), loading: false, opener: null };
 
-function confirmArticleTrashAction(title, message, confirmLabel = '确认', danger = false) {
+function confirmArticleTrashAction(title, message, confirmLabel = '确认', danger = false, options = {}) {
   return new Promise(resolve => {
+    if (options.signal?.aborted) return resolve(false);
     const previousFocus = document.activeElement;
     const overlay = document.createElement('div');
     overlay.className = 'article-trash-confirm-overlay';
@@ -18,15 +19,32 @@ function confirmArticleTrashAction(title, message, confirmLabel = '确认', dang
       </section>`;
     overlay.querySelector('#article-trash-confirm-title').textContent = title;
     overlay.querySelector('#article-trash-confirm-message').textContent = message;
+    if (options.multiline) {
+      const text = overlay.querySelector('#article-trash-confirm-message');
+      text.classList.add('multiline');
+      text.tabIndex = 0;
+    }
+    if (options.cancelLabel) overlay.querySelector('[data-confirm="cancel"]').textContent = options.cancelLabel;
     overlay.querySelector('[data-confirm="accept"]').textContent = confirmLabel;
     const finish = accepted => {
+      options.signal?.removeEventListener('abort', cancel);
       document.removeEventListener('keydown', onKey);
       overlay.remove();
       previousFocus?.focus?.({ preventScroll: true });
       resolve(accepted);
     };
+    const cancel = () => finish(false);
+    options.signal?.addEventListener('abort', cancel, {once:true});
     const onKey = event => {
       if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+      if (options.multiline && event.key === 'Tab') {
+        const first = overlay.querySelector('p');
+        const last = overlay.querySelector('[data-confirm="accept"]');
+        if (document.activeElement === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }
     };
     overlay.addEventListener('click', event => {
       if (event.target === overlay || event.target.closest('[data-confirm="cancel"]')) finish(false);

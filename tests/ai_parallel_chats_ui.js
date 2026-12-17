@@ -1,4 +1,4 @@
-const fs=require('fs'),assert=require('assert'),{chromium}=require('playwright');
+const fs=require('fs'),assert=require('assert'),{chromium}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const src=fs.readFileSync('frontend/app.js','utf8');
 assert(/oninput="autoResizeAskInput\(this\); saveAskDraft\(this\)"/.test(fs.readFileSync('frontend/index.html','utf8')));
 function extract(name){
@@ -7,18 +7,21 @@ function extract(name){
   const end=next.exec(rest),decl=/\n(?:const|let|var|class) \w/.exec(rest);const stop=Math.min(end?end.index:rest.length,decl?decl.index:rest.length);return rest.slice(0,stop);
 }
 (async()=>{
- const browser=await chromium.launch({headless:true,...(process.env.STELLA_UI_BROWSER ? {channel:process.env.STELLA_UI_BROWSER} : {})});
+ const browser=await chromium.launch({headless:true});
  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
- let rejectCancel=false, saveFault='', releaseSave;
+ let rejectCancel=false, saveFault='', releaseSave, holdAttachment;
  const pending=new Map(),cancelled=[],saved=new Map(),progress=new Map(),versions=new Map();
  await page.route('http://parallel.test/**',async route=>{
   const request=route.request(),url=new URL(request.url());
-  if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><div id="ask-panel"><div id="ask-chat-area"></div><textarea id="ask-input"></textarea><select id="ask-model-select"><option value="fixture">fixture</option></select><button id="ask-send-btn" onclick="sendAskQuestion()">发送</button><button id="new-chat" onclick="createNewAskConversation()">新建</button></div>'});
+  if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><div id="ask-panel"><div id="ask-chat-area"></div><textarea id="ask-input"></textarea><button id="ask-task-cost" hidden><span></span></button><div id="ask-task-cost-detail" hidden></div><select id="ask-model-select"><option value="fixture">fixture</option></select><button id="ask-send-btn" onclick="sendAskQuestion()">发送</button><button id="new-chat" onclick="createNewAskConversation()">新建</button></div>'});
   if(['/api/ask','/api/ask-stream','/api/fada-ask'].includes(url.pathname)){const body=request.postData();const key=/name="history_key"\r\n\r\n([^\r]+)/.exec(body)[1];const id=/name="request_id"\r\n\r\n([^\r]+)/.exec(body)[1];pending.set(key,{route,id,body,streamed:url.pathname.endsWith("-stream")});return;}
   if(url.pathname.startsWith('/api/ask-cancel/')){if(rejectCancel){const missing=rejectCancel==='missing';rejectCancel=false;return route.fulfill(missing ? {json:{success:false,reason:'任务不存在或已结束'}} : {status:503,json:{detail:'fixture interruption'}});}cancelled.push(url.pathname.split('/').pop());return route.fulfill({json:{success:true}});}
   if(url.pathname.startsWith('/api/ask-progress/'))return route.fulfill({json:progress.get(url.pathname.split('/').pop()) || {status:'running',events:[]}});
   if(url.pathname==='/api/skills')return route.fulfill({json:{skills:[{id:'fixture-skill',source:'personal',display_name:'匿名 Skill'}]}});
-  if(url.pathname==='/api/ai-ask/local-files/prepare')return route.fulfill({json:{session_id:'anonymous',files:[{id:'1',name:'匿名.txt'}]}});
+  if(url.pathname==='/api/ai-ask/local-files/prepare'){
+   if(holdAttachment){const notify=holdAttachment;holdAttachment=null;await new Promise(resolve=>notify(resolve));}
+   return route.fulfill({json:{session_id:'anonymous',files:[{id:'1',name:'匿名.txt'}]}});
+  }
   if(url.pathname==='/api/case-manager/cases/1/local-files/ai/prepare')return route.fulfill({json:{files:[{path:'anonymous.txt',name:'匿名.txt'}]}});
   if(url.pathname==='/api/ai-ask/history')return route.fulfill({json:{conversations:[...saved].map(([history_key,records])=>({history_key,records,version:versions.get(history_key)||0}))}});
   if(url.pathname==='/api/ai-ask/history/save'){const data=request.postDataJSON();if(saveFault==='hold'){saveFault='';await new Promise(resolve=>{releaseSave=resolve;});}if(saveFault==='unavailable'){saveFault='';return route.fulfill({status:503,json:{detail:'重启中'}});}if(saveFault==='conflict')return route.fulfill({status:409,json:{detail:'对话已在其他窗口更新'}});if(data.version!==undefined)assert.equal(data.version,versions.get(data.history_key)||0);const version=(versions.get(data.history_key)||0)+1;versions.set(data.history_key,version);saved.set(data.history_key,data.records);if(saveFault==='lost'){saveFault='';return route.abort();}return route.fulfill({json:{version}});}
@@ -28,22 +31,51 @@ function extract(name){
  await page.goto('http://parallel.test/');
  const names=['loadAskSkillList','updateAskSkillUI','selectAskSkill','setAskSourceMode','handleAskLocalFiles','confirmAskCaseFiles','cloneAskContext','saveAskDraft','restoreAskDraft','getStableAskHistoryHash','getAskBaseHistoryKey','getAskHistoryKey','activateAskHistoryKey','loadPendingAskTasks','loadPendingAskTask','savePendingAskTask','clearPendingAskTask','syncAskConversationView','finishAskConversationTask','startFreshAskConversation','getAskHistoryWorkspace','createNewAskConversation','openAskHistoryEntry','genAskId','saveAskHistory','pushAskRecord','appendAskMessage','showAskLoading','removeAskLoading','startAskProgressPolling','stopAskTask','appendRecoveredAskAnswer','recoverPendingAskTask','readAskStream','deleteAskRecord','regenerateAskAnswer','sendAskQuestion'];
  let bootstrap=`var askHistorySelections={enhance:"temporary",caseAI:"temporary"},askHistoryFiledCases=new Map(),askConversationTasks=new Map(),askDraftInitialized=false,askDraftStorageWarningShown=false,ASK_DRAFT_STORAGE_KEY='stella-ai-ask-draft-v1',ASK_DRAFT_MAX_AGE_MS=30*24*60*60*1000,askIsLoading=false,askActiveRequestId=null,askActiveRequestContext=null,askActiveRequestHistoryKey='',askAbortController=null,askContext=null,askActiveHistoryKey='ask_history_a',askActiveHistoryBaseKey='ask_history_global',askHistoryCache=new Map([['ask_history_a',[]],['ask_history_b',[]]]),askHistoryVersions=new Map(),askHistorySaveQueues=new Map(),askEmptyConversationCreatedAt=new Map(),askHistorySaveWarningAt=0,askSourceMode='direct_ai',askSkillId='',askSkillList=null,askSkillListLoaded=false,ASK_SKILL_EXCLUDED_IDS=new Set(),ASK_PENDING_TASK_KEY='parallel_pending',askResearchProgressTimer=null,askResearchProgressPollTimer=null,DEFAULT_AI_ASK_MODEL='fixture',ASK_MODEL_LABELS={},ASK_SLOW_MODELS=new Set(),ASK_MCP_SOURCE_LABELS={};
+ var askSearchSelectionPending=false,askSearchProviderState=null;
+ function getUnavailableSelectedAskMcpSources(){return [];} function getCaseHubPresetSourceIssue(){return '';}
  function ensureAskHistoryLoaded(){return Promise.resolve();} function loadAskHistory(ctx=askContext,key=getAskHistoryKey(ctx)){return askHistoryCache.get(key)||[];}
  async function apiFetch(url,init){const r=await fetch(url,init);if(!r.ok){const e=new Error('fixture save failed');e.status=r.status;throw e;}return r.json();}
  function showToast(){} function escapeHtml(s){return String(s);} function getSelectedAskMcpSources(){return [];} function askReasoningForModel(){return '';} function updateCaseAiShortcutToolbar(){} function renderAskHistoryIndex(){} function renderAskProgressEvents(){} function autoResizeAskInput(){} function syncAskAccountBalance(){} function refreshAskYuandianBalance(){} function sourceModeForAskContext(){return 'direct_ai';} function updateAskSourceModeUI(){} function syncAskContextToActiveTab(){} function _updateAskContextBar(){} function toggleAskHistorySidebar(){}
  var ASK_SKILL_QUARK_DRIVE_ID='quark',tabState={tabs:[]},TAB_TYPES={AI_ASK:'ai'},askPendingLocalFiles=[],askCaseFilePickerState={caseItem:{id:1,title:'匿名'},selected:new Map([['anonymous.txt',{}]])};
- function setSelectedAskMcpSources(){} function closeAskMcpMenu(){} function applyAskSkillMcpLinkage(){} function renderAskSkillMenu(){} function closeAskSkillMenu(){} function renderAskSelectedFiles(){} function closeAskCaseFilePicker(){} function updateAskCaseFilePickerCount(){}
+ function setSelectedAskMcpSources(){} function closeAskMcpMenu(){} function applyAskSkillMcpLinkage(){} function renderAskSkillMenu(){} function closeAskSkillMenu(){} function closeAskCaseFilePicker(){} function updateAskCaseFilePickerCount(){}
+ function applyAskFilesContext(files){askContext=files;return true;}
+ function syncAskSourceModeFromSources(){askSourceMode='local_only';}
  function _renderOneMessage(host,record){const p=document.createElement('p');p.textContent=record.content;p.dataset.msgId=record.id;host.append(p);}
  function renderAskHistory(){document.getElementById('ask-chat-area').replaceChildren();for(const r of loadAskHistory())_renderOneMessage(document.getElementById('ask-chat-area'),r);syncAskConversationView();}
  `;
- names.push('getAskContextCaseLink');
+ names.push('renderAskTaskCost','getAskContextCaseLink','askCaseReadMode','askAnswerWithCoverage');
+ names.push('askReadingOffset','followAskLiveOutput');
+ names.push('renderAskSelectedFiles','askCaseScopeLabel','askCurrentFilesContext');
  await page.addScriptTag({content:bootstrap+names.map(extract).join('\n')});
  // The current composer follows scope changes and survives refresh byte-for-byte.
  const draft='  未完成的匿名问题\n第二行  ';
  await page.fill('#ask-input',draft);await page.evaluate(()=>saveAskDraft(document.getElementById('ask-input')));
  await page.evaluate(()=>selectAskSkill('fixture-skill'));assert.equal(await page.inputValue('#ask-input'),draft);
  await page.evaluate(()=>setAskSourceMode('direct_ai_web'));assert.equal(await page.inputValue('#ask-input'),draft);
+ // A local upload must not send the draft against the previous scope, leak its
+ // filename into another conversation or replace that conversation on completion.
+ const started=new Promise(resolve=>{holdAttachment=resolve});
+ await page.evaluate(()=>{
+   showToast=message=>{window.lastToast=message};
+   const chips=document.createElement('div'); chips.id='ask-selected-files'; document.body.append(chips);
+   tabState.activeTabId='tab-a';tabState.tabs=[{id:'tab-a',type:'ai',data:{freshStart:false}}];
+   window.attachment=handleAskLocalFiles([new File(['匿名'],'甲会话材料.txt')]);
+ });
+ const releaseAttachment=await started;
+ assert.match(await page.innerText('#ask-selected-files'),/甲会话材料/);
+ await page.click('#ask-send-btn');
+ await page.waitForFunction(()=>window.lastToast || askConversationTasks.size);
+ assert.equal(await page.evaluate(()=>askConversationTasks.size),0);
+ assert.equal(await page.inputValue('#ask-input'),draft);
+ await page.click('#new-chat');
+ const newKey=await page.evaluate(()=>getAskHistoryKey(askContext));
+ assert.equal(await page.isHidden('#ask-selected-files'),true);
+ releaseAttachment();await page.evaluate(()=>window.attachment);
+ assert.equal(await page.evaluate(()=>getAskHistoryKey(askContext)),newKey);
+ assert.equal(await page.evaluate(()=>askCurrentFilesContext()),null);
  await page.evaluate(()=>handleAskLocalFiles([new File(['匿名'],'匿名.txt',{type:'text/plain'})]));assert.equal(await page.inputValue('#ask-input'),draft);
+ assert.equal(await page.evaluate(()=>askCurrentFilesContext().sessionId),'anonymous');
+ assert.equal(await page.evaluate(()=>tabState.tabs[0].data.freshStart),false);
  await page.evaluate(()=>{const button=document.createElement('button');button.id='ask-case-file-picker-confirm';document.body.append(button);});
  await page.evaluate(()=>confirmAskCaseFiles());assert.equal(await page.inputValue('#ask-input'),draft);
  await page.click('#new-chat');assert.equal(await page.inputValue('#ask-input'),draft);
@@ -57,7 +89,8 @@ function extract(name){
  // Editing while the previous send is saving must not erase the newer input.
  await page.click('#new-chat');const editingKey=await page.evaluate(()=>getAskHistoryKey(askContext));saveFault='hold';
  await page.fill('#ask-input','已提交的匿名问题');await page.click('#ask-send-btn');
- while(!releaseSave) await new Promise(resolve=>setTimeout(resolve,10));
+ for(let i=0;!releaseSave && !errors.length && i<500;i++) await new Promise(resolve=>setTimeout(resolve,10));
+ assert(releaseSave,errors.join('\n') || 'save request was not sent');
  await page.fill('#ask-input','保存期间继续编辑的草稿');await page.evaluate(()=>saveAskDraft(document.getElementById('ask-input')));releaseSave();
  await page.waitForFunction(k=>askConversationTasks.get(k)?.questionId,editingKey);assert.equal(await page.inputValue('#ask-input'),'保存期间继续编辑的草稿');
  await page.waitForTimeout(50);await fulfillAnswer(pending.get(editingKey),{answer:'完成'});await page.waitForFunction(()=>askConversationTasks.size===0);
@@ -75,20 +108,27 @@ function extract(name){
  await page.evaluate(()=>{askActiveHistoryKey='ask_history_a';renderAskHistory();});
  await page.fill('#ask-input','甲对话问题');await page.click('#ask-send-btn');await page.waitForFunction(()=>askConversationTasks.get('ask_history_a')?.questionId);
  await page.waitForTimeout(50);assert(pending.has('ask_history_a'));
+ const cost=(amount, currency='CNY')=>({amounts:{[currency]:amount},requests:1,prompt_tokens:100,completion_tokens:30,cached_prompt_tokens:0});
+ progress.set(pending.get('ask_history_a').id,{status:'running',events:[],task_cost:cost(.012)});
+ await page.waitForFunction(()=>document.querySelector('#ask-task-cost').textContent.includes('¥0.012'));
  await page.fill('#ask-input','甲未发送草稿');
  await page.click('#new-chat');const b=await page.evaluate(()=>getAskHistoryKey(askContext));assert.notEqual(b,'ask_history_a');assert(!(await page.isDisabled('#ask-send-btn')));
- assert.equal(await page.inputValue('#ask-input'),'甲未发送草稿');
+ assert.equal(await page.inputValue('#ask-input'),'甲未发送草稿');assert(await page.isHidden('#ask-task-cost'));
  await page.fill('#ask-input','乙对话问题');await page.click('#ask-send-btn');await page.waitForFunction(key=>askConversationTasks.get(key)?.questionId,b);
  await page.waitForTimeout(50);assert(pending.has(b));
  await page.evaluate(()=>openAskHistoryEntry(encodeURIComponent('ask_history_a')));
  assert.equal(await page.inputValue('#ask-input'),'');assert(await page.isDisabled('#ask-send-btn'));assert.equal(await page.locator('#ask-loading-msg').count(),1);
  // Complete B first while A remains selected: A's progress and draft must survive.
- await fulfillAnswer(pending.get(b),{answer:'乙独立答案',model_used:'fixture'});
+ await fulfillAnswer(pending.get(b),{answer:'乙独立答案',model_used:'fixture',task_cost:cost(.37,'USD')});
  await page.waitForFunction(key=>!askConversationTasks.has(key),b);
  assert(!(await page.textContent('#ask-chat-area')).includes('乙独立答案'));assert(await page.isDisabled('#ask-send-btn'));assert.equal(await page.locator('#ask-loading-msg').count(),1);
- await fulfillAnswer(pending.get('ask_history_a'),{answer:'甲独立答案',model_used:'fixture'});await page.waitForFunction(()=>askConversationTasks.size===0);
+ assert.match(await page.textContent('#ask-task-cost'),/¥0\.012/);
+ await fulfillAnswer(pending.get('ask_history_a'),{answer:'甲独立答案',model_used:'fixture',task_cost:cost(.0065)});await page.waitForFunction(()=>askConversationTasks.size===0);
  assert((await page.textContent('#ask-chat-area')).includes('甲独立答案'));assert.equal(await page.inputValue('#ask-input'),'');
  assert.equal(saved.get('ask_history_a').filter(r=>r.role==='ai').length,1);assert.equal(saved.get(b).filter(r=>r.role==='ai').length,1);
+ assert.match(await page.textContent('#ask-task-cost'),/¥0\.0065/);
+ await page.evaluate(k=>openAskHistoryEntry(encodeURIComponent(k)),b);
+ assert((await page.textContent('#ask-task-cost')).includes('$0.370'));
  // Two new requests; stop only C while D stays live.
  await page.click('#new-chat');const c=await page.evaluate(()=>getAskHistoryKey(askContext));await page.fill('#ask-input','丙问题');await page.click('#ask-send-btn');await page.waitForFunction(k=>askConversationTasks.get(k)?.questionId,c);
  await page.click('#new-chat');const d=await page.evaluate(()=>getAskHistoryKey(askContext));await page.fill('#ask-input','丁问题');await page.click('#ask-send-btn');await page.waitForFunction(k=>askConversationTasks.get(k)?.questionId,d);
@@ -108,10 +148,14 @@ function extract(name){
  await page.addScriptTag({content:bootstrap+names.map(extract).join('\n')});
  await page.evaluate(({records,revisions,key})=>{askHistoryCache=new Map(records);askHistoryVersions=new Map(revisions);askActiveHistoryKey=key;renderAskHistory();},{records:[...saved.entries()],revisions:[...versions.entries()],key:f});
  progress.set(pending.get(e).id,{status:'complete',result:{answer:'恢复甲答案',model_used:'fixture'},events:[]});
- progress.set(pending.get(f).id,{status:'complete',result:{answer:'恢复乙答案',model_used:'fixture'},events:[]});
+ progress.set(pending.get(f).id,{status:'complete',result:{answer:'恢复乙答案',model_used:'fixture',task_cost:cost(.024),
+   file_reading:{mode:'full',complete:false,discovered:157,opened:153,failed:4,skipped_pages:3},
+   warnings:['部分材料识读失败。']},events:[]});
  await page.evaluate(()=>recoverPendingAskTask());await page.waitForFunction(()=>askConversationTasks.size===0);
  assert.equal(await page.evaluate(()=>getAskHistoryKey(askContext)),f);
- assert(saved.get(e).some(r=>r.content==='恢复甲答案'));assert(saved.get(f).some(r=>r.content==='恢复乙答案'));
+ assert.match(await page.textContent('#ask-task-cost'),/¥0\.024/);
+ assert(saved.get(e).some(r=>r.content==='恢复甲答案'));
+ assert.match(saved.get(f).find(r=>r.role==='ai').content,/全卷审阅未覆盖全部材料.*调阅 153 份.*3 页未识读.*4 份处理失败[\s\S]*恢复乙答案[\s\S]*部分材料识读失败/);
  assert.equal(await page.evaluate(()=>loadPendingAskTasks().length),0);
  // A failed cancellation acknowledgement must not falsely claim that work stopped.
  await page.click('#new-chat');const g=await page.evaluate(()=>getAskHistoryKey(askContext));await page.fill('#ask-input','停止确认测试');await page.click('#ask-send-btn');await page.waitForFunction(k=>askConversationTasks.get(k)?.questionId,g);

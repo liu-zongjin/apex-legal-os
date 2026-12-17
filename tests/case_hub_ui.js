@@ -14,6 +14,7 @@ const names = [
   'askSourcesToContext', 'askEffectiveSources', 'askChipSources', 'toggleAskPublicWebSource',
   'toggleAskCombinedSource', 'setAskCombinedSources', 'getSelectedAskMcpSources', 'setSelectedAskMcpSources',
   'sourceModeForAskContext', 'askSourceModeFromSources', 'syncAskSourceModeFromSources', 'askCombinedSummary', 'saveAskDraft',
+  'askCaseReadMode', 'askCaseScopeLabel',
 ];
 const declarations = names.map(name => {
   const node = tree.body.find(node => node.type === 'FunctionDeclaration' && node.id.name === name);
@@ -157,11 +158,21 @@ const presetConstants = ['CASE_HUB_QUESTIONS', 'CASE_HUB_QUESTION_GROUPS', 'CASE
 
     await chooser.click();
     const ocr = library.getByRole('checkbox', { name: /OCR/ });
+    assert.equal(await ocr.isVisible(), false, 'a whole folder cannot use a blanket OCR grant');
+    await page.evaluate(() => {
+      askContext.files = { ...askContext.files, wholeCase:false, paths:['匿名.pdf'], files:[{path:'匿名.pdf'}] };
+      updateCaseHubOcrControl();
+    });
     assert.match(await ocr.evaluate(element => element.labels[0].textContent), /1 小时/);
     await ocr.check();
     assert(await page.evaluate(() => askContext.files.ocrConsentUntil > Date.now()));
     await ocr.uncheck();
     assert.equal(await page.evaluate(() => askContext.files.ocrConsentUntil), 0);
+    await page.evaluate(() => {
+      askContext.files = { ...askContext.files, wholeCase:true, paths:['__CASE_ROOT__'], files:[] };
+      updateCaseHubOcrControl();
+    });
+    assert.equal(await ocr.isVisible(), false);
     await library.getByRole('button', { name: '收起预置问题' }).click();
 
     await choose('preparation', 'knowledge-pack');

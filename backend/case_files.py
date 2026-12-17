@@ -19,6 +19,7 @@ import subprocess
 from .platform_files import run as run_desktop, has_picker, has_opener
 import tempfile
 import threading
+import unicodedata
 import uuid
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -33,7 +34,7 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
 from .case_automation import CASE_FOLDER_NAMES, case_folder_lock, case_work_product_names, get_case_folder_names, get_folder_binding
 from .ask_cancel import register_current_task
-from .ask_context import DEFER_COMPLETION as _ASK_DEFER_COMPLETION
+from .ask_context import DEFER_COMPLETION as _ASK_DEFER_COMPLETION, progress_error as _ask_progress_error
 from . import ask_intent
 from .skill_manager import load_skill_instruction
 from .ai_artifacts import INSTRUCTION as AI_ARTIFACT_INSTRUCTION, extract_artifacts, require_deliverable_answer, ensure_requested_document
@@ -47,6 +48,7 @@ SUPPORTED_AI_SUFFIXES = {
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
 TEMPORARY_NAMES = {".DS_Store"}
 PARSER_VERSION = "case-files-v3-complete"
+DOCX_PARSER_VERSION = "case-files-v4-word-symbols"
 MAX_AI_FILES = 100
 _PREVIEW_CACHE = Path(tempfile.gettempdir()) / "legal-kb-case-file-previews"
 _AI_ATTACHMENT_ROOT = Path(tempfile.gettempdir()) / "legal-kb-ai-attachments"
@@ -80,13 +82,27 @@ async def _run_in_thread(function: Callable[..., Any], *args: Any, **kwargs: Any
     return await loop.run_in_executor(None, functools.partial(function, *args, **kwargs))
 
 
-def _expand_ai_paths(root: Path, values: list[Any], *, limit: int = MAX_AI_FILES,
-                     output_name: str = CASE_FOLDER_NAMES['ai_answer'][0]) -> list[str]:
+def is_folder_scope(paths):
+    """Only the root sentinel or an explicit trailing slash opts into folder Q&A."""
+    return any(isinstance(path, str) and (path == '__CASE_ROOT__' or path.endswith('/'))
+               for path in paths or ())
+
+
+def _expand_ai_paths(root: Path, values: list[Any], *, limit: int | None = None,
+                     output_name: str = CASE_FOLDER_NAMES['ai_answer'][0], files_only: bool = False) -> list[str]:
     """Expand selected files/folders without following links or leaving the binding root."""
     whole_case = values == ["__CASE_ROOT__"]
+    if limit is None:
+        # Folder Q&A uses an inventory, never an attachment-count cutoff.
+        if is_folder_scope(values):
+            from .case_folder_materials import _manifest, selection
+            entries, unreadable, _ = _manifest(root, output_name, selection(root, output_name, values))
+            if unreadable:
+                raise HTTPException(409, '目录存在不可访问的项目，无法取得完整文件清单')
+            return [item.relative for item in entries.values()]
+        limit = MAX_AI_FILES
     if whole_case:
-        # Detect overflow rather than silently describing the first 100 files as
-        # the entire case. Normal explicit selections retain their old limit.
+        # Other workflows may require a caller-supplied hard batch limit.
         limit += 1
     results: list[str] = []
     seen: set[str] = set()
@@ -105,12 +121,16 @@ def _expand_ai_paths(root: Path, values: list[Any], *, limit: int = MAX_AI_FILES
             results.append(relative)
 
     for value in values:
+        if files_only and not isinstance(value, str):
+            raise HTTPException(400, '文件路径无效，请重新选择')
         candidate = root if whole_case else _resolve_inside(root, value, allow_root=False)
         if candidate.is_symlink():
             continue
         if candidate.is_file():
             add_file(candidate)
         elif candidate.is_dir():
+            if files_only:
+                raise HTTPException(400, '文件夹标记缺失，请重新选择文件夹')
             for current_text, directory_names, file_names in os.walk(candidate, followlinks=False):
                 current = Path(current_text)
                 directory_names[:] = [
@@ -130,7 +150,7 @@ def _expand_ai_paths(root: Path, values: list[Any], *, limit: int = MAX_AI_FILES
         if len(results) >= limit:
             break
     if whole_case and len(results) >= limit:
-        raise HTTPException(status_code=413, detail=f"案件文件超过 {MAX_AI_FILES} 个，请缩小范围后重试；未执行不完整的全文件夹检索")
+        raise HTTPException(status_code=413, detail=f"本次任务最多可处理 {limit - 1} 份材料，请缩小范围后重试")
     return results
 
 
@@ -610,6 +630,16 @@ def _directory_items(root: Path, directory: Path, show_hidden: bool) -> list[dic
     return items
 
 
+def _case_picker_items(items, output_name):
+    """Keep the file browser intact while marking invalid AI selections."""
+    excluded = {unicodedata.normalize('NFC', s).casefold() for s in case_work_product_names(output_name)}
+    for item in items:
+        item['ai_excluded'] = item['is_symlink'] or any(
+            part.startswith(('.', '~$')) or unicodedata.normalize('NFC', part).casefold() in excluded
+            for part in Path(item['path']).parts)
+    return items
+
+
 def _ensure_schema(get_db: Callable[[], Any]) -> None:
     with get_db() as conn:
         conn.executescript(
@@ -736,9 +766,22 @@ def _located_chunks(text: str) -> list[tuple[str, str]]:
     return result
 
 
+def _document_chunks(text: str, suffix: str) -> list[tuple[str, str]]:
+    text = _plain_text(text)
+    if suffix.lower() in {'.xls', '.xlsx', '.pdf'}:
+        return _located_chunks(text)
+    # Page-like headings in an editable document are user content.
+    return [(part, f'提取文本片段 {index}（未取得原件页码或段落位置）')
+            for index, part in enumerate(_chunks(text), 1)]
+
+
 def _fingerprint(path: Path) -> tuple[int, int]:
     stat = path.stat()
     return int(stat.st_size), int(stat.st_mtime_ns)
+
+
+def _parser_version(suffix: str) -> str:
+    return DOCX_PARSER_VERSION if suffix.lower() == ".docx" else PARSER_VERSION
 
 
 def _cached_index(get_db: Callable[[], Any], case_id: int, relative_path: str, path: Path) -> dict[str, Any] | None:
@@ -748,19 +791,24 @@ def _cached_index(get_db: Callable[[], Any], case_id: int, relative_path: str, p
             """SELECT * FROM case_manager_local_file_index
                WHERE case_id=? AND relative_path=? AND size_bytes=? AND mtime_ns=? AND parser_version=?
                  AND extraction_status='ready'""",
-            (case_id, relative_path, size, mtime_ns, PARSER_VERSION),
+            (case_id, relative_path, size, mtime_ns, _parser_version(path.suffix)),
         ).fetchone()
     return dict(row) if row else None
 
 
-def _store_index(get_db: Callable[[], Any], case_id: int, relative_path: str, path: Path, text: str) -> dict[str, Any]:
-    size, mtime_ns = _fingerprint(path)
+def _file_sha256(path: Path) -> str:
+    """Use the same streaming digest for index writes and checks on Python 3.8+."""
     digest_builder = hashlib.sha256()
     with path.open("rb") as handle:
         while block := handle.read(1024 * 1024):
             digest_builder.update(block)
-    digest = digest_builder.hexdigest()
-    pieces = _located_chunks(_plain_text(text))
+    return digest_builder.hexdigest()
+
+
+def _store_index(get_db: Callable[[], Any], case_id: int, relative_path: str, path: Path, text: str) -> dict[str, Any]:
+    size, mtime_ns = _fingerprint(path)
+    digest = _file_sha256(path)
+    pieces = _document_chunks(text, path.suffix)
     if not pieces:
         raise HTTPException(status_code=400, detail=f"文件内容为空或无法解析：{path.name}")
     with get_db() as conn:
@@ -773,7 +821,7 @@ def _store_index(get_db: Callable[[], Any], case_id: int, relative_path: str, pa
             conn.execute(
                 """UPDATE case_manager_local_file_index SET display_name=?,size_bytes=?,mtime_ns=?,sha256=?,
                    parser_version=?,extracted_text=?,extraction_status='ready',extraction_error='',updated_at=? WHERE id=?""",
-                (path.name, size, mtime_ns, digest, PARSER_VERSION, text, _now(), file_id),
+                (path.name, size, mtime_ns, digest, _parser_version(path.suffix), text, _now(), file_id),
             )
             conn.execute("DELETE FROM case_manager_local_file_chunks WHERE file_index_id=?", (file_id,))
         else:
@@ -781,7 +829,7 @@ def _store_index(get_db: Callable[[], Any], case_id: int, relative_path: str, pa
                 """INSERT INTO case_manager_local_file_index
                    (case_id,relative_path,display_name,size_bytes,mtime_ns,sha256,parser_version,extracted_text,updated_at)
                    VALUES (?,?,?,?,?,?,?,?,?)""",
-                (case_id, relative_path, path.name, size, mtime_ns, digest, PARSER_VERSION, text, _now()),
+                (case_id, relative_path, path.name, size, mtime_ns, digest, _parser_version(path.suffix), text, _now()),
             )
             file_id = int(cur.lastrowid)
         conn.executemany(
@@ -994,6 +1042,8 @@ FILE_EVIDENCE_RULES = (
 
 
 def _file_coverage(rows, selected, partial):
+    if rows and rows[0].get('folder_mode'):
+        return '【资料覆盖说明】本批仅列实际提供的证据。检索范围和未完成事项见系统说明，勿推断其余文件内容。'
     lines = ['【资料覆盖说明】' + ('已扫描全部提取文本，因预算限制按问题、文档结构和逐文件公平分配提供部分原文；未提供部分不等于原文件缺失。' if partial else '已提供全部提取文本。')]
     for path in dict.fromkeys(r['relative_path'] for r in rows):
         original = [r for r in rows if r['relative_path'] == path]
@@ -1007,10 +1057,56 @@ def _file_block(index, row):
     return f"[FILE:{index}] 《{row['display_name']}》来源：{row['relative_path']} · {row['locator']}\n{row['chunk_text']}"
 
 
+_FILE_MARKER = re.compile(r'\[FILE:(\d+)\]')
+
+
 def _referenced_file_indexes(answer, selected):
-    referenced = {int(value) for value in re.findall(r'\[FILE:(\d+)\]', answer or '')
-                  if 1 <= int(value) <= len(selected)}
-    return referenced
+    from .ask_combined import _marker_number
+    return {n for match in _FILE_MARKER.finditer(answer or '')
+            if 1 <= (n := _marker_number(match)) <= len(selected)}
+
+
+def _file_citation_cards(answer, selected, **scope):
+    from .ask_combined import file_claims, focus_word_citation
+    claims = file_claims(answer, _FILE_MARKER)
+    cards = []
+    for index in sorted(_referenced_file_indexes(answer, selected)):
+        row = selected[index - 1]
+        card = {
+            "id": f"file-{index}", "title": row["display_name"], "source": row["relative_path"],
+            "locator": row["locator"], "heading": row["locator"], "quote": row["chunk_text"][:600],
+            **scope,
+        }
+        if scope['source_type'] == 'local_file':
+            card.update(vision=bool(row.get('vision')), ocr=bool(row.get('ocr')))
+        if not (row.get('vision') or row.get('ocr') or row.get('chunk_index', 0) < 0):
+            focus_word_citation(card, row['chunk_text'], claims.get(index))
+        cards.append(card)
+    return cards
+
+
+def _audit_folder_answer(answer, selected, question):
+    from .ask_combined import _marker_number, citation_warnings
+    normalized = _FILE_MARKER.sub(r'【依据\1】', answer)
+    # Share the combined answer's narrow, literal checks. Never use a file
+    # name, locator or generated table result to substantiate a quoted amount.
+    evidence = [{'block': row['chunk_text'], 'ocr': row.get('ocr'), 'vision': row.get('vision'),
+                 'derived': row['chunk_index'] < 0 or row['locator'].startswith('文件名')}
+                for row in selected]
+    warnings = citation_warnings(normalized, evidence, question)
+    from .case_folder_focus import statement_focus
+    speaker, issue = statement_focus(question)
+    if speaker:
+        from .ask_combined import _statement_rank, guard_statement_answer, statement_warnings
+        for item, row in zip(evidence, selected):
+            item.update(kind='files', title=row.get('display_name', ''), source=row.get('relative_path', ''),
+                        locator=row['locator'], plain_text=row['chunk_text'])
+            item['statement_rank'] = _statement_rank(item, speaker, issue)
+        answer = guard_statement_answer(answer, evidence, speaker, issue, _FILE_MARKER, warnings)
+        cited = [evidence[i-1] for i in _referenced_file_indexes(answer, selected)]
+        warnings.extend(statement_warnings(evidence, cited))
+    clean = _FILE_MARKER.sub(lambda m: m.group() if 1 <= _marker_number(m) <= len(selected) else '', answer)
+    return clean, warnings
 
 
 def _file_task_plan():
@@ -1034,7 +1130,8 @@ def _file_question_messages(question, rows, selected, partial, skill_instruction
     ]
 
 
-async def _answer_complete_files(question, rows, model, skill_instruction, call_ai, external_text='', progress=None, visual_files=None, visual_repeat_text=False):
+async def _answer_complete_files(question, rows, model, skill_instruction, call_ai, external_text='', progress=None,
+                                 visual_files=None, visual_repeat_text=False, *, batch_warnings=None, merge=True):
     """Read every selected span. Large inputs are processed in ordered batches."""
     if visual_files:
         from .ai_capabilities import document_model
@@ -1056,21 +1153,47 @@ async def _answer_complete_files(question, rows, model, skill_instruction, call_
         for text in _chunks(row['chunk_text'], limit=max(100, min(3000, allowance // 4)), overlap=0):
             spans.append({**row, 'chunk_text': text, '_file_index': len(spans) + 1})
     batches, current = [], []
+    used = 0
     for row in spans:
-        trial = _file_question_messages(question, ordered, [*current, row], True, skill_instruction, external_text)
-        if current and _file_input_remaining(trial, model) < 0:
-            batches.append(current)
-            current = []
-        current.append(row)
-        if _file_input_remaining(_file_question_messages(question, ordered, current, True, skill_instruction, external_text), model) < 0:
-            raise HTTPException(413, '单个文件来源标识或任务指令过长，当前模型无法承载完整阅读，请切换容量更大的模型')
+        # The folder coverage preamble is fixed. Avoid rebuilding a growing
+        # multi-megabyte prompt once per span when reviewing a large case.
+        if row.get('folder_mode'):
+            cost = ai_context.tokens(_file_block(row['_file_index'], row)) + 2
+            if current and used + cost > allowance:
+                batches.append(current)
+                current, used = [], 0
+            if cost > allowance:
+                raise HTTPException(413, '材料路径或原文超出当前模型的分批容量')
+            current.append(row)
+            used += cost
+        else:
+            trial = _file_question_messages(question, ordered, [*current, row], True, skill_instruction, external_text)
+            if current and _file_input_remaining(trial, model) < 0:
+                batches.append(current)
+                current = []
+            current.append(row)
+            if _file_input_remaining(_file_question_messages(question, ordered, current, True, skill_instruction, external_text), model) < 0:
+                raise HTTPException(413, '单个文件来源标识或任务指令过长，当前模型无法承载完整阅读，请切换容量更大的模型')
     if current:
         batches.append(current)
     from .ai_input import SCOPE
     usage = (SCOPE.get() or {}).get('usage', {})
-    if usage and len(batches) + 1 > usage['limit'] - usage['model_requests']:
+    if usage and len(batches) + (1 if merge else 2) > usage['limit'] - usage['model_requests']:
         raise HTTPException(429, f'完整阅读预计需要 {len(batches)} 批，超过本次剩余请求预算；尚未开始模型阅读，请改用更大容量模型或分步处理')
     answers, actual = [], model
+    grounded = set()
+    def local_references(text, available):
+        from .ask_combined import _marker_number
+        def check(match):
+            if _marker_number(match) in available:
+                return match.group()
+            if batch_warnings is not None:
+                warning = '已排除跨批次或未出现在阅读记录中的引用编号，请核对相关结论。'
+                if warning not in batch_warnings:
+                    batch_warnings.append(warning)
+            return ''
+        return _FILE_MARKER.sub(check, text)
+
     for index, batch in enumerate(batches, 1):
         if progress:
             progress(f'正在完整阅读所选文件（第 {index}/{len(batches)} 批）')
@@ -1079,8 +1202,17 @@ async def _answer_complete_files(question, rows, model, skill_instruction, call_
                           '不要把本批未出现的内容说成整份文件没有，也不要重复提供检索建议替代实际分析。')
         answer, _, actual = await _maybe_await(call_ai(model, _file_question_messages(
             batch_question, ordered, batch, True, skill_instruction, external_text)))
+        if ordered[0].get('folder_mode'):
+            answer = local_references(answer or '', {row['_file_index'] for row in batch})
+            if not answer.strip():
+                raise HTTPException(502, f'第 {index} 批未返回可用阅读记录，未完成分批审阅。')
+            grounded.update(_referenced_file_indexes(answer, spans))
         answers.append(f'### 第 {index} 批阅读结果\n\n{answer}')
     notes = '\n\n'.join(answers)
+    if not merge:
+        # The combined route performs synthesis after recovering the original
+        # passages. A second model summary here can erase later references.
+        return notes, '', actual, spans, len(batches)
     synthesis = [
         {'role': 'system', 'content': skill_instruction + FILE_EVIDENCE_RULES +
          '已分批阅读全部选定原文。下方是逐批阅读结果；按用户任务统一整理，保留各批关键事实、数值、否定与来源编号。不得新增原文没有的事实或声称未读取材料。'},
@@ -1088,10 +1220,12 @@ async def _answer_complete_files(question, rows, model, skill_instruction, call_
     ]
     if _file_input_remaining(synthesis, model) >= 0:
         answer, _, actual = await _maybe_await(call_ai(model, synthesis))
+        if ordered[0].get('folder_mode'):
+            answer = local_references(answer or '', grounded)
     else:
         # All batches are delivered if even their analyses exceed one window;
         # do not silently replace them with a first/last-N-character summary.
-        answer = '所选文件已逐批完整读取。以下按原文顺序提供各批分析，尚未形成跨批次统一结论。\n\n' + notes
+        answer = '以下按原文顺序提供各批分析，尚未形成跨批次统一结论。\n\n' + notes
     return answer, '', actual, spans, len(batches)
 
 
@@ -1168,12 +1302,12 @@ async def prepare_ai_attachment_paths(
                 parsed = await _parse_ai_file(parse_file, stored, allow_cloud_ocr is True)
                 if parsed.get("needs_ocr"):
                     raise HTTPException(status_code=409, detail={"code": "OCR_CONSENT_REQUIRED", "files": [original_name]})
-                pieces = _located_chunks(_plain_text(str(parsed.get("content") or "")))
+                pieces = _document_chunks(str(parsed.get("content") or ""), suffix)
                 if not pieces:
                     raise HTTPException(status_code=400, detail=f"文件内容为空或无法解析：{original_name}")
             items.append({
                 "id": str(index), "name": original_name, "stored_name": stored.name,
-                "size": size, "parser_version": PARSER_VERSION, "vision": visual,
+                "size": size, "parser_version": _parser_version(suffix), "vision": visual,
                 "chunks": [{"chunk_index": chunk_index, "chunk_text": chunk, "locator": locator}
                            for chunk_index, (chunk, locator) in enumerate(pieces)],
             })
@@ -1261,16 +1395,16 @@ async def _repair_attachment_items(parse_file, session: Path, items: list[dict[s
         stored = session / str(item["stored_name"])
         if str(item['id']) in visual_ids:
             continue
-        if item.get('vision') or (stored.suffix.lower() == '.docx' and item.get('parser_version') != PARSER_VERSION):
+        if item.get('vision') or (stored.suffix.lower() == '.docx' and item.get('parser_version') != DOCX_PARSER_VERSION):
             parsed = await _parse_ai_file(parse_file, stored, False)
             if parsed.get('needs_ocr'):
                 raise HTTPException(409, '当前模型未提供图像输入能力，请切换视觉模型，或重新选择文件并授权文字识别')
-            pieces = _located_chunks(_plain_text(str(parsed.get('content') or '')))
+            pieces = _document_chunks(str(parsed.get('content') or ''), stored.suffix)
             if not pieces:
                 raise HTTPException(400, '原始 Word 文件未能完整提取，请重新选择文件')
             item['chunks'] = [{"chunk_index": index, "chunk_text": text, "locator": locator}
                               for index, (text, locator) in enumerate(pieces)]
-            item['parser_version'] = PARSER_VERSION
+            item['parser_version'] = _parser_version(stored.suffix)
     if manifest is not None:
         repaired = {str(item['id']): item for item in items}
         temporary = session / ('manifest-' + uuid.uuid4().hex + '.tmp')
@@ -1306,7 +1440,7 @@ async def _native_with_vision(rows, visual_files, question, *, strict=True):
 
 async def collect_ai_file_rows(get_db, parse_file, *, case_id=None, paths=None, session_id: str = '',
                                file_ids: str = '', allow_cloud_ocr: bool = False, model: str = '',
-                               question: str = ''):
+                               question: str = '', strict=False):
     """Chunk rows for selected case-folder files or an upload session.
 
     Shared by every entry that needs the same indexed spans, so the combined
@@ -1314,8 +1448,11 @@ async def collect_ai_file_rows(get_db, parse_file, *, case_id=None, paths=None, 
     """
     warnings: list[str] = []
     if case_id:
+        if is_folder_scope(paths):
+            raise HTTPException(400, '请通过案件检索入口提供整案问题')
         root = _bound_root(get_db, int(case_id))
-        normalized = _expand_ai_paths(root, list(paths or []), output_name=get_case_folder_names(get_db, root)['ai_answer'])
+        normalized = _expand_ai_paths(root, list(paths or []), files_only=True,
+                                      output_name=get_case_folder_names(get_db, root)['ai_answer'])
         if not normalized:
             raise HTTPException(status_code=400, detail="所选项目中没有支持 AI增强的文件")
         semaphore = asyncio.Semaphore(3)
@@ -1340,7 +1477,7 @@ async def collect_ai_file_rows(get_db, parse_file, *, case_id=None, paths=None, 
                     WHERE i.case_id=? AND i.relative_path IN ({placeholders}) ORDER BY i.display_name,c.chunk_index""",
                 (int(case_id), *normalized),
             ).fetchall() if row['relative_path'] not in visual_paths]
-        text_rows, images, missing = await _native_with_vision(rows, visual_files, question, strict=False)
+        text_rows, images, missing = await _native_with_vision(rows, visual_files, question, strict=strict)
         if missing:
             warnings.append("以下文件没有可读取的原文或视觉页面，本次未纳入：" + "、".join(missing))
         return text_rows, images, warnings
@@ -1379,6 +1516,7 @@ def register_case_file_routes(
     plan_intent: Callable[..., Any] | None = None,
     review_intent: Callable[..., Any] | None = None,
     needs_intent: Callable[[str], bool] | None = None,
+    folder_planner: Callable[..., Any] | None = None,
 ) -> None:
     if plan_intent is None or review_intent is None:
         # Standalone route registrations use the shared client; the application
@@ -1404,7 +1542,7 @@ def register_case_file_routes(
                 error = exc
             if error:
                 detail = getattr(error, "detail", None) or str(error) or "问答失败"
-                progress_event(request_id, "error", str(detail)[:180], status="error")
+                progress_event(request_id, "error", _ask_progress_error(detail), status="error")
         task.add_done_callback(completed)
 
     def require_action(request: Request) -> None:
@@ -1463,12 +1601,12 @@ def register_case_file_routes(
                     parsed = await _parse_ai_file(parse_file, stored, bool(allow_cloud_ocr))
                     if parsed.get("needs_ocr"):
                         raise HTTPException(status_code=409, detail={"code": "OCR_CONSENT_REQUIRED", "files": [original_name]})
-                    pieces = _located_chunks(_plain_text(str(parsed.get("content") or "")))
+                    pieces = _document_chunks(str(parsed.get("content") or ""), suffix)
                 if not pieces and not visual:
                     raise HTTPException(status_code=400, detail=f"文件内容为空或无法解析：{original_name}")
                 items.append({
                     "id": str(index), "name": original_name, "stored_name": stored.name,
-                    "size": size, "parser_version": PARSER_VERSION, "vision": visual,
+                    "size": size, "parser_version": _parser_version(suffix), "vision": visual,
                     "chunks": [{"chunk_index": chunk_index, "chunk_text": chunk, "locator": locator}
                                for chunk_index, (chunk, locator) in enumerate(pieces)],
                 })
@@ -1493,7 +1631,8 @@ def register_case_file_routes(
             token = ai_context.CURRENT.set(None)
             from . import ai_input
             completion_token = _ASK_DEFER_COMPLETION.set(True)
-            input_token = ai_input.SCOPE.set(ai_input.new_scope(str(form.get('question') or '')))
+            input_token = ai_input.SCOPE.set(ai_input.new_scope(str(form.get('question') or ''), track_resources=True,
+                track_cost=True, ocr_retry=form.get('case_ocr_grant')))
             ai_input.SCOPE.get()['reasoning_effort'] = reasoning_effort
             try:
                 if progress_event:
@@ -1539,7 +1678,11 @@ def register_case_file_routes(
                                 missed = [item['task'] for item in review['items'] if item['status'] != 'addressed']
                                 if missed:
                                     result['warnings'] = list(result.get('warnings') or []) + ['AI 逐项检查提示以下原话要点可能未充分回应：' + '；'.join(missed) + '；该检查不核验事实正确性']
-                    result['request_usage'] = dict(ai_input.SCOPE.get().get('usage', {}))
+                    result['request_usage'] = ai_input.request_usage()
+                    result['task_cost'] = ai_input.task_cost(ai_input.SCOPE.get()['meter'])
+                    resource_note = ai_input.resource_trace(result['request_usage'])
+                    if resource_note:
+                        result.setdefault('research_trace', []).append(resource_note)
                 if state is not None and isinstance(result,dict):
                     result['context_usage'] = state
                 if isinstance(result, dict) and store_ask_result:
@@ -1550,8 +1693,9 @@ def register_case_file_routes(
                     progress_event(request_id, 'cancelled', '任务已被用户停止', status='cancelled')
                 raise HTTPException(499, '任务已取消') from None
             except HTTPException as exc:
+                ai_input.mark_cost_retry(exc.detail, form.get('question') or '')
                 if progress_event:
-                    progress_event(request_id, 'error', str(exc.detail)[:180], status='error')
+                    progress_event(request_id, 'error', _ask_progress_error(exc.detail), status='error')
                 raise
             except Exception:
                 if progress_event:
@@ -1568,7 +1712,7 @@ def register_case_file_routes(
         text_rows, images, _missing = await _native_with_vision(rows, visual_files, question)
         return text_rows, images
 
-    async def finish_files(question, rows, visual_files, model, skill, extra, request_id):
+    async def finish_files(question, rows, visual_files, model, skill, extra, request_id, batch_warnings=None):
         from .ai_input import SCOPE
         reading = (SCOPE.get() or {}).get('visual_reading')
         if reading:
@@ -1581,12 +1725,15 @@ def register_case_file_routes(
             answer, reasoning, actual = await _maybe_await(call_ai(model, messages))
             return answer, reasoning, actual, reading[3], reading[4]
         return await _answer_complete_files(question, rows, model, skill, call_ai, extra,
-            lambda text: progress_event(request_id, 'reading', text) if progress_event else None, visual_files=visual_files)
+            lambda text: progress_event(request_id, 'reading', text) if progress_event else None,
+            visual_files=visual_files, batch_warnings=batch_warnings)
 
     async def file_research(question, rows, model, skill_instruction, form, request_id, visual_files=None):
         # The user's current request can authorize research even while the base
         # material is a local upload. File contents alone never enable networking.
         local_only = bool(re.search(r'(?:仅|只)(?:能|需|要)?(?:基于|依据|使用|分析|阅读)?(?:所选|这些|本地|该|本次)?(?:文件|材料|文档|原文)|不要(?:联网|外部检索)', question))
+        from .ask_combined import skip_network
+        local_only = local_only or skip_network(question)
         explicit_web = bool(re.search(r'全网|联网|互联网|上网|网上(?:查|检索|搜索)|外部(?:检索|查询)', question))
         explicit_law = explicit_web or bool(re.search(r'(?:检索|查找|寻找|找出|补充).{0,35}(?:类案|案例|裁判|法条|法规)', question))
         truthy = lambda key: str(form.get(key) or '').lower() in {'1', 'true', 'yes'}
@@ -1597,7 +1744,7 @@ def register_case_file_routes(
         def progress(text):
             if progress_event:
                 progress_event(request_id, 'file_research', text)
-        progress('正在完整阅读文件并提炼本次外部检索任务')
+        progress('正在根据所调阅材料提炼本次外部检索任务')
         planning_question = (f'用户当前要求：{question}\n为实际检索提炼任务说明：准确列出材料中的争点、需要补充的方向、'
                              '法院层级与地域筛选条件、已有案号（用于排重）。不回答实体问题，不给检索建议，'
                              '不要带入与公开检索无关的自然人、住址或私人案件信息。')
@@ -1617,7 +1764,7 @@ def register_case_file_routes(
                 from .ai_input import SCOPE
                 if SCOPE.get() is not None:
                     SCOPE.get()['visual_reading'] = reading
-        query = question + '\n依据所选文件完整阅读所得检索任务：\n' + brief
+        query = question + '\n依据已调阅材料所得检索任务：\n' + brief
         # Separate explicit issue headings so instruction words and existing case
         # numbers cannot dominate the search for every issue.
         issue_headings = [re.sub(r'^第[一二三四五六七八九十0-9]+类[\s：:、]*', '', h).strip()
@@ -1704,16 +1851,7 @@ def register_case_file_routes(
         extra, external_sources, warnings, research_trace = await file_research(question, rows, model, skill_instruction, form, request_id, visual_files)
         answer, reasoning, actual_model, selected_chunks, batch_count = await finish_files(
             question, rows, visual_files, model, skill_instruction, extra, request_id)
-        referenced = _referenced_file_indexes(answer, selected_chunks)
-        cited_sources = []
-        for index in sorted(referenced):
-            if 1 <= index <= len(selected_chunks):
-                row = selected_chunks[index - 1]
-                cited_sources.append({
-                    "id": f"file-{index}", "title": row["display_name"], "source": row["relative_path"],
-                    "locator": row["locator"], "heading": row["locator"], "quote": row["chunk_text"][:600],
-                    "source_type": "local_attachment", "session_id": session_id,
-                })
+        cited_sources = _file_citation_cards(answer, selected_chunks, source_type='local_attachment', session_id=session_id)
         file_sources = [{"id": f"file-{index}", "title": row["display_name"],
                          "source": row["relative_path"], "locator": row["locator"],
                          "source_type": "local_attachment", "session_id": session_id}
@@ -1767,7 +1905,7 @@ def register_case_file_routes(
                 "work_output_name": output_name,
                 "work_output_names": case_work_product_names(output_name),
                 "folder_finder_tags": _finder_tags_for_path(directory),
-                "items": _directory_items(root, directory, show_hidden),
+                "items": _case_picker_items(_directory_items(root, directory, show_hidden), output_name),
             }
 
     @app.post("/api/case-manager/cases/{case_id}/local-files/finder-tags")
@@ -1810,9 +1948,11 @@ def register_case_file_routes(
     @app.get("/api/case-manager/cases/{case_id}/local-files/search")
     def search_local_files(case_id: int, q: str, fuzzy: bool = False, show_hidden: bool = False, limit: int = 200):
         root = _bound_root(get_db, case_id)
+        output_name = get_case_folder_names(get_db, root)['ai_answer']
+        output = {'work_output_name': output_name, 'work_output_names': case_work_product_names(output_name)}
         query = str(q or "").strip().casefold()
         if not query:
-            return {"case_id": case_id, "query": "", "fuzzy": fuzzy, "items": [], "truncated": False}
+            return {"case_id": case_id, "query": "", "fuzzy": fuzzy, "items": [], "truncated": False, **output}
         safe_limit = max(1, min(int(limit or 200), 500))
         results: list[dict[str, Any]] = []
 
@@ -1868,7 +2008,8 @@ def register_case_file_routes(
         finder_tags = _finder_tag_metadata([root / item["path"] for item in visible_results])
         for item in visible_results:
             item["finder_tags"] = finder_tags.get(str(root / item["path"]), [])
-        return {"case_id": case_id, "query": q, "fuzzy": fuzzy, "items": visible_results, "truncated": truncated}
+        return {"case_id": case_id, "query": q, "fuzzy": fuzzy, **output,
+                "items": _case_picker_items(visible_results, output_name), "truncated": truncated}
 
     @app.get("/api/case-manager/cases/{case_id}/local-files/events")
     async def local_file_events(case_id: int):
@@ -1907,6 +2048,8 @@ def register_case_file_routes(
     async def preview_case_citation(case_id: int, request: Request):
         require_action(request)
         body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(422, '核对材料参数无效')
         target = _resolve_inside(_bound_root(get_db, case_id), body.get('path'), allow_root=False)
         if not target.is_file():
             raise HTTPException(404, '案件文件不可用')
@@ -1914,6 +2057,26 @@ def register_case_file_routes(
             return {'kind': 'file', 'name': target.name}
         if target.stat().st_size > 100 * 1024 * 1024:
             raise HTTPException(413, '文件过大，无法预览')
+        # The visualization client still requests the original block payload.
+        # For an AI citation, use the same Word renderer as workflow evidence.
+        if 'quote' in body:
+            from .case_source_preview import WordPreview
+            quote, claim = body['quote'], body.get('claim', '')
+            others = body.get('word_quotes', [])
+            if (not isinstance(quote, str) or len(quote) > 4000
+                    or not isinstance(claim, str) or len(claim) > 500
+                    or not isinstance(others, list) or len(others) > 5
+                    or any(not isinstance(q, str) or len(q) > 600 for q in others)):
+                raise HTTPException(422, 'Word 引文参数无效')
+            def locate():
+                from xml.etree.ElementTree import ParseError
+                from zipfile import BadZipFile
+                try:
+                    word = WordPreview(target, limit=5000)
+                except (OSError, ValueError, KeyError, BadZipFile, ParseError, RuntimeError) as exc:
+                    raise HTTPException(422, '无法读取 Word 原文，请打开原件核对') from exc
+                return word.ask_preview(quote, claim, body.get('citation_span_version'), others)
+            return {'kind': 'docx', 'name': target.name, **await _run_in_thread(locate)}
         from docx import Document
         def read_paragraphs():
             from itertools import islice
@@ -2439,7 +2602,16 @@ end run"""
         paths = body.get("paths") if isinstance(body.get("paths"), list) else []
         if not paths:
             raise HTTPException(status_code=400, detail="请至少选择一个文件或文件夹")
-        expanded = _expand_ai_paths(root, paths, output_name=get_case_folder_names(get_db, root)['ai_answer'])
+        if is_folder_scope(paths):
+            # Selecting a scope does not authorize reading any documents or pages.
+            from .case_folder_materials import selection
+            selected = await _run_in_thread(selection, root, get_case_folder_names(get_db, root)['ai_answer'], paths)
+            return {'ok': True, 'deferred': True, 'whole_case': selected is None,
+                    'paths': paths if selected is None else [name for name, _ in selected],
+                    'items': [], 'files': [],
+                    'truncated': False, 'consent_required': []}
+        expanded = _expand_ai_paths(root, paths, files_only=True,
+                                    output_name=get_case_folder_names(get_db, root)['ai_answer'])
         if not expanded:
             raise HTTPException(status_code=400, detail="所选项目中没有支持 AI增强的文件")
         semaphore = asyncio.Semaphore(3)
@@ -2484,51 +2656,46 @@ end run"""
             raise HTTPException(status_code=400, detail="所选文件参数无效") from exc
         if not isinstance(paths, list) or not paths:
             raise HTTPException(status_code=400, detail="请至少选择一个文件或文件夹")
-        root = _bound_root(get_db, case_id)
-        normalized = _expand_ai_paths(root, paths, output_name=get_case_folder_names(get_db, root)['ai_answer'])
-        if not normalized:
-            raise HTTPException(status_code=400, detail="所选项目中没有支持 AI增强的文件")
-        allow_cloud_ocr = bool(str(form.get("allow_cloud_ocr") or "").lower() in {"1", "true", "yes"})
-        semaphore = asyncio.Semaphore(3)
-
-        async def prepare_limited(relative_path: str) -> dict[str, Any]:
-            async with semaphore:
-                return await prepare_one(case_id, root, relative_path, allow_cloud_ocr, model)
-
-        prepared = await asyncio.gather(*(prepare_limited(path) for path in normalized))
-        consent_required = [result for result in prepared if result.get("needs_ocr")]
-        if consent_required:
-            raise HTTPException(status_code=409, detail={"code": "OCR_CONSENT_REQUIRED", "files": consent_required})
-        placeholders = ",".join("?" for _ in normalized)
-        visual_files = [{'name': item['name'], 'path': _resolve_inside(root, item['path'], allow_root=False), 'relative_path': item['path']}
-                        for item in prepared if item.get('vision')]
-        visual_paths = {item['relative_path'] for item in visual_files}
-        with get_db() as conn:
-            rows = [dict(row) for row in conn.execute(
-                f"""SELECT i.relative_path,i.display_name,c.chunk_index,c.chunk_text,c.locator
-                    FROM case_manager_local_file_index i JOIN case_manager_local_file_chunks c ON c.file_index_id=i.id
-                    WHERE i.case_id=? AND i.relative_path IN ({placeholders}) ORDER BY i.display_name,c.chunk_index""",
-                (case_id, *normalized),
-            ).fetchall() if row['relative_path'] not in visual_paths]
-        rows, visual_files = await native_first(rows, visual_files, question)
+        scope = {}
+        report_notes = []
+        if is_folder_scope(paths):
+            from .case_folder_agent import inventory_answer, retrieve
+            if form.get('case_read_mode', 'smart') == 'smart':
+                result = await inventory_answer(get_db, case_id, question, paths)
+                if result:
+                    if progress_event:
+                        progress_event(request_id, 'complete', '目录统计完成', status='complete')
+                    return result
+            scope = {'case_id': case_id, 'paths': paths, 'case_read_mode': form.get('case_read_mode'),
+                     'case_ocr_grant': form.get('case_ocr_grant'), 'planner': folder_planner}
+            budget = ai_context.model_budget(model) - 9000 - ai_context.tokens(question + skill_instruction)
+            rows, report_notes = await retrieve(
+                scope, question, model, get_db, parse_file, call_ai,
+                lambda text: progress_event(request_id, 'reading', text) if progress_event else None, budget)
+            visual_files = []
+            skill_instruction += "\n" + scope['instructions']
+        else:
+            rows, visual_files, report_notes = await collect_ai_file_rows(
+                get_db, parse_file, case_id=case_id, paths=paths, model=model, question=question, strict=True,
+                allow_cloud_ocr=str(form.get('allow_cloud_ocr') or '').lower() in {'1', 'true', 'yes'})
         external_text, external_sources, warnings, research_trace = await file_research(
             question, rows, model, skill_instruction, form, request_id, visual_files)
         answer, reasoning, actual_model, selected_chunks, batch_count = await finish_files(
-            question, rows, visual_files, model, skill_instruction, external_text, request_id)
-        file_sources = [{"id": f"file-{index}", "title": row["display_name"],
+            question, rows, visual_files, model, skill_instruction, external_text + scope.get('computations', ''),
+            request_id, batch_warnings=warnings)
+        if scope:
+            await _run_in_thread(scope['verify_sources'])
+        from .case_folder_focus import statement_focus
+        if scope or statement_focus(question)[0]:
+            checked, notes = _audit_folder_answer(answer, selected_chunks, question)
+            if checked != answer:
+                answer, reasoning = checked, ''
+            warnings.extend(notes)
+        file_sources = [{"id": f"file-{index}", "title": row["display_name"], "case_id": case_id,
                          "source": row["relative_path"], "locator": row["locator"], "source_type": "local_file"}
                         for index, row in enumerate(selected_chunks, 1)]
-        cited_sources: list[dict[str, Any]] = []
-        referenced_file_indexes = _referenced_file_indexes(answer, selected_chunks)
-        for index in sorted(referenced_file_indexes):
-            if not (1 <= index <= len(selected_chunks)):
-                continue
-            row = selected_chunks[index - 1]
-            cited_sources.append({
-                "id": f"file-{index}", "title": row["display_name"], "source": row["relative_path"],
-                "locator": row["locator"], "heading": row["locator"], "quote": row["chunk_text"][:600],
-                "source_type": "local_file", "case_id": case_id,
-            })
+        cited_sources = _file_citation_cards(answer, selected_chunks, source_type='local_file', case_id=case_id)
+        has_file_reference = bool(cited_sources)
         for source in external_sources:
             cited_sources.append({
                 **source,
@@ -2542,10 +2709,12 @@ end run"""
             "sources": file_sources + external_sources,
             "external_sources": external_sources,
             "cited_sources": cited_sources,
-            "warnings": warnings,
-            "file_reading": {"complete": True, "batches": batch_count, "spans": len(selected_chunks)},
-            "research_trace": ["完整读取并校验所选本地文件", f"已完整阅读全部提取文本，共 {batch_count} 批。"] + research_trace,
+            "warnings": report_notes + warnings,
+            "file_reading": {**scope.get('file_reading', {'complete': True}), "batches": batch_count, "spans": len(selected_chunks)},
+            "research_trace": scope.get('trace', ["完整读取并校验所选本地文件", f"已完整阅读全部提取文本，共 {batch_count} 批。"]) + research_trace,
         }
+        if scope and not has_file_reference:
+            result['warnings'].append('回答未标注可定位的文件引用，请核对调阅材料。')
         user_memory.capture_result(get_db, question, memory_state, result)
         if progress_event:
             progress_event(request_id, "complete", "问答完成", status="complete")

@@ -7,6 +7,9 @@ from xml.etree import ElementTree as ET
 import re
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+# This internal marker cannot occur in XML 1.0 text. A literal ☑ was already
+# visible in older extractions, while a Word symbol run was not.
+_SYMBOL_CHECK = '\x01'
 
 
 @dataclass(frozen=True)
@@ -15,6 +18,7 @@ class DocxTextBlock:
     location: str
     table: int = 0
     cells: tuple[str, ...] = ()
+    legacy_parts: tuple[str, ...] = ()
 
 
 def _paragraph_text(node):
@@ -22,6 +26,12 @@ def _paragraph_text(node):
     for child in node.iter():
         if child.tag == W + 't':
             parts.append(child.text or '')
+        elif (child.tag == W + 'sym'
+              and child.get(W + 'font', '').strip().casefold() == 'wingdings 2'
+              and child.get(W + 'char', '').upper() in {'0052', 'F052'}):
+            # Word stores this checked box as a symbol run (Wingdings 2, 0x52).
+            # The same code in an unrelated font need not be a check mark.
+            parts.append(_SYMBOL_CHECK)
         elif child.tag == W + 'tab':
             parts.append('\t')
         elif child.tag in (W + 'br', W + 'cr'):
@@ -76,7 +86,7 @@ def _body_blocks(body):
     yield from walk(body)
 
 
-def read_docx_blocks(path):
+def _raw_docx_blocks(path):
     with ZipFile(path) as archive:
         root = ET.fromstring(archive.read('word/document.xml'))
         body = root.find(W + 'body')
@@ -108,6 +118,20 @@ def read_docx_blocks(path):
                 if text.strip():
                     location = f'文档批注 {comment.get(W + "id", "")}'
                     yield DocxTextBlock(f'【{location}】\n{text}', location)
+
+
+def read_docx_blocks(path):
+    for block in _raw_docx_blocks(path):
+        if _SYMBOL_CHECK not in block.text:
+            yield block
+            continue
+        # Keep indices aligned for previews of older quotes. The zero-width
+        # placeholder is ignored by the citation index, never shown or saved.
+        yield DocxTextBlock(
+            block.text.replace(_SYMBOL_CHECK, '☑'), block.location, block.table,
+            tuple(cell.replace(_SYMBOL_CHECK, '☑') for cell in block.cells),
+            tuple(part.replace(_SYMBOL_CHECK, '\u200b') for part in (block.cells or (block.text,))),
+        )
 
 
 def read_docx(path):

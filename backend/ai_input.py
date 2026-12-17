@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import re
 import os
 import time
@@ -13,7 +14,7 @@ PARTIAL = ('【资料覆盖限制】以下仅为本次来源的部分原文；�
            '不得声称已穷尽全部资料，引用只限实际展示的完整字段或段落。\n')
 
 
-def new_scope(question, *, track_resources=False):
+def new_scope(question, *, track_resources=False, track_cost=False, ocr_retry=False):
     parent = SCOPE.get()
     try:
         limit = max(4, min(64, int(os.environ.get('STELLA_AI_MAX_FOREGROUND_REQUESTS', '24'))))
@@ -31,7 +32,30 @@ def new_scope(question, *, track_resources=False):
         }
     elif parent and 'resources' in parent:
         scope['resources'] = parent['resources']
+    if parent and 'meter' in parent:
+        scope['meter'] = parent['meter']
+    elif track_cost:
+        scope['meter'] = {'attempts': []}
+        if ocr_retry:
+            scope['meter']['ocr_retry'] = hashlib.sha256(str(question).encode()).hexdigest()
     return scope
+
+
+def mark_cost_retry(detail, question):
+    """Carry the paid first leg across one OCR challenge without keeping the grant."""
+    if isinstance(detail, dict) and detail.get('code') == 'CASE_OCR_CONSENT_REQUIRED':
+        SCOPE.get()['meter']['awaiting_ocr'] = hashlib.sha256(str(question).encode()).hexdigest()
+
+
+def task_cost(meter, *, cancelled=False):
+    """Snapshot only numeric counts and pricing metadata, never model messages."""
+    from . import ai_pricing
+    attempts = [row.copy() for row in meter['attempts']]
+    if cancelled:
+        for row in attempts:
+            if row['status'] == 'running':
+                row['status'] = 'failed'
+    return ai_pricing.estimate(attempts)
 
 
 def before_request():
@@ -49,44 +73,120 @@ def before_request():
 
 
 @contextmanager
-def measure_model_attempt():
-    """Time the provider await, including a cancelled or failed attempt."""
-    resources = (SCOPE.get() or {}).get('resources')
-    if resources is None:
-        yield
-        return
+def measure_model_attempt(model, messages):
+    """One record per outbound call, including parallel requests and retries."""
+    scope = SCOPE.get() or {}
+    resources = scope.get('resources')
+    meter = scope.get('meter')
+    attempt = None
+    if meter is not None:
+        from .ai_context import tokens
+        prompt, images = 0, False
+        for message in messages:
+            content = message.get('content', '')
+            prompt += 4
+            if isinstance(content, list):
+                for part in content:
+                    if part.get('type') in {'image_url', 'input_image'}:
+                        images = True  # Never tokenize an encoded image as text.
+                    else:
+                        prompt += tokens(part.get('text', ''))
+            else:
+                prompt += tokens(content)
+        attempt = dict(model=model, started_at=time.time(), status='running',
+                       prompt_tokens=prompt, completion_tokens=0, images=images)
+        meter['attempts'].append(attempt)
     started = time.monotonic()
-    resources['timed_model_attempts'] += 1
+    if resources is not None:
+        resources['timed_model_attempts'] += 1
     try:
-        yield
+        yield attempt
     finally:
-        resources['model_wait'] += time.monotonic() - started
+        if resources is not None:
+            resources['model_wait'] += time.monotonic() - started
+        if attempt is not None and attempt['status'] == 'running':
+            attempt['status'] = 'failed'
 
 
-def record_reported_usage(usage):
+def count_delta(attempt, text):
+    if attempt is not None and text:
+        from .ai_context import tokens
+        attempt['completion_tokens'] += tokens(text)
+
+
+def record_response(data, attempt, endpoint):
+    """Count usage even when later answer validation requires another call."""
+    if not isinstance(data, dict):
+        return
+    usage = data.get('usage')
+    record_reported_usage(usage, attempt, endpoint)
+    if attempt is None or attempt['status'] == 'reported':
+        return
+    choices = data.get('choices')
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        message = choices[0].get('message')
+        if isinstance(message, dict):
+            attempt['status'] = 'estimated'
+            if not isinstance(usage, dict) or not _token_count(usage.get('completion_tokens')):
+                # Re-count once as a whole to avoid SSE chunk-boundary bias.
+                attempt['completion_tokens'] = 0
+                for field in ('content', 'reasoning_content'):
+                    if isinstance(message.get(field), str):
+                        count_delta(attempt, message[field])
+
+
+def _token_count(value):
+    return type(value) is int and 0 <= value <= 2**53 - 1
+
+
+def record_reported_usage(usage, attempt=None, endpoint=''):
     """Aggregate a standardized report only when both token counters are present."""
     resources = (SCOPE.get() or {}).get('resources')
-    if resources is None or not isinstance(usage, dict):
+    if not isinstance(usage, dict):
         return
 
-    def token_count(value):
-        return type(value) is int and 0 <= value <= 2**53 - 1
+    # Only this gateway documents usage.cost as USD. A zero charge within
+    # a subscription is distinct from the corresponding published list price.
+    if (attempt is not None and attempt['model'].startswith('opencode:')
+            and endpoint.startswith('https://opencode.ai/')):
+        details = usage.get('opencode')
+        details = details if isinstance(details, dict) else {}
+        for key, value in (('provider_cost_usd', usage.get('cost')), ('list_cost_usd', details.get('list_cost'))):
+            if type(value) in (float, int) and 0 <= value <= 2**53 - 1:
+                attempt[key] = value
+        if details.get('billing_source') in ('free', 'balance', 'go', 'go-plus', 'byok'):
+            attempt['billing_source'] = details['billing_source']
+        if type(details.get('estimated')) is bool:
+            attempt['provider_estimated'] = details['estimated']
 
     prompt = usage.get('prompt_tokens')
     completion = usage.get('completion_tokens')
-    if not token_count(prompt) or not token_count(completion):
+    if attempt is not None:
+        if _token_count(prompt):
+            attempt.update(prompt_tokens=prompt, images=False)
+        if _token_count(completion):
+            attempt['completion_tokens'] = completion
+        if 'provider_cost_usd' in attempt:
+            attempt['status'] = 'estimated'  # Token counts can still be incomplete.
+    if not _token_count(prompt) or not _token_count(completion):
         return
-    resources['usage_reported_attempts'] += 1
-    resources['prompt_tokens'] += prompt
-    resources['completion_tokens'] += completion
+    if attempt is not None:
+        attempt['status'] = 'reported'
+    if resources is not None:
+        resources['usage_reported_attempts'] += 1
+        resources['prompt_tokens'] += prompt
+        resources['completion_tokens'] += completion
     details = usage.get('prompt_tokens_details')
     cache = [value for value in (
         details.get('cached_tokens') if isinstance(details, dict) else None,
         usage.get('prompt_cache_hit_tokens'),
     ) if value is not None]
-    if cache and all(token_count(value) and value <= prompt and value == cache[0] for value in cache):
-        resources['cache_reported_attempts'] += 1
-        resources['cached_prompt_tokens'] += cache[0]
+    if cache and all(_token_count(value) and value <= prompt and value == cache[0] for value in cache):
+        if attempt is not None:
+            attempt['cached_prompt_tokens'] = cache[0]
+        if resources is not None:
+            resources['cache_reported_attempts'] += 1
+            resources['cached_prompt_tokens'] += cache[0]
 
 
 def request_usage():

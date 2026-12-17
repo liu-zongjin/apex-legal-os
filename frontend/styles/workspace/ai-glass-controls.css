@@ -226,8 +226,8 @@ body.dark-mode .ask-panel .ask-panel-head-left .ask-history-btn.active {
   opacity: .8;
   transition: transform .2s cubic-bezier(.2, .8, .2, 1), opacity .16s ease;
 }
-.ask-file-picker-row:hover > .ask-tree-chevron { opacity: 1; }
-.ask-file-picker-row.expanded > .ask-tree-chevron { transform: rotate(0deg); }
+.ask-file-picker-row:hover .ask-tree-chevron { opacity: 1; }
+.ask-file-picker-row.expanded .ask-tree-chevron { transform: rotate(0deg); }
 .ask-tree-chevron.loading {
   background: none;
   opacity: 1;

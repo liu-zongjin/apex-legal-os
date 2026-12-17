@@ -74,6 +74,40 @@ const enforcement = project([{id:8,title:'执行事项',case_numbers:[
 ]}]);
 assert.equal(answer(enforcement, '执行事项 执行法官'), '示例甲');
 
+// 案件置顶按详情表的顺序展示，不能靠置顶推断案号或拆分同一条电话。
+const shared = {name:'审判员示例甲、书记员示例乙',phone:'020-00003001',pinned:true,order:1};
+const judge = {name:'示例丙法官',organization:'示例法院',phone:'020-00003002',pinned:true,order:0};
+const first = {number_type:'首次执行',case_no:'（2026）例执401号',court};
+const resumed = {number_type:'恢复执行',case_no:'（2026）例执恢402号',court};
+const pinned = {
+  id:9, title:'松屿工程', case_numbers:[first,resumed,one,two],
+  court_contact:page.serializeContactGroups({litigation:[shared], enforcement:[judge]}, 'court'),
+  party_contact:page.serializeContactGroups({client:[
+    {name:'示例委托人',phone:'020-00003003',pinned:true,order:2},
+    {name:'未置顶委托人',phone:'020-00003004'},
+  ]}, 'party'),
+};
+const saved = JSON.stringify(pinned);
+const withPins = project([pinned]);
+const view = (c, i) => Array.from(page.caseHomeDisplayContacts(c, c.numbers[i]), p => p.phone);
+assert.deepEqual(view(withPins[0],0),[judge.phone,shared.phone,'020-00003003']);
+assert.deepEqual(view(withPins[0],1),view(withPins[0],0));
+assert.equal(search(withPins, '02000003002').found.length,1);
+assert.equal(search(withPins, '未置顶委托人').found.length,0);
+assert.equal(answer(withPins, '401号 执行法官电话'),'');
+assert.equal(answer(withPins, '402号 电话'),'');
+assert.equal(JSON.stringify(pinned),saved);
+const assigned = project([{...pinned, case_numbers:[first,one], court_contact:page.serializeContactGroups({
+  litigation:[shared], enforcement:[{...judge,organization:court}],
+}, 'court')}]);
+assert.equal(answer(assigned, '401号 执行法官电话'),judge.phone);
+assert.equal(answer(assigned, '一审 法官电话'),'');
+assert.equal(answer(assigned, '一审 书记员电话'),'');
+assert.deepEqual(view(assigned[0],0),view(withPins[0],0));
+assert.equal(search(assigned, '02000003002').found[0].inds.length,1);
+const unpinned = project([{...pinned, court_contact:'',party_contact:''}]);
+assert.deepEqual(view(unpinned[0],0),[undefined,undefined]);
+
 const many = project([{id:2, title:'同级两案', case_numbers:[
   {...one, handler_contact:'法官：示例甲 电话：020-00001001，书记员：示例乙 电话：020-00001002'},
   {...one, case_no:'（2026）例民初102号', handler_contact:'法官示例丁 书记员示例戊 020-00001003'},

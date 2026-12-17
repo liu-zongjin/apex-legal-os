@@ -7,12 +7,20 @@ function chooseAskLocalFiles() {
 
 async function handleAskLocalFiles(fileList) {
   const files = Array.from(fileList || []);
-  if (!files.length || askPendingLocalFiles.length) return;
+  if (!files.length) return;
   if (askContext?.caseHub) return showToast('请从「案件文件」选择本案材料', 'warning');
   const historyKey = getAskHistoryKey(askContext);
+  if (askPendingLocalFiles.some(file => file.historyKey === historyKey)) {
+    return showToast('正在读取本地文件，请稍候再添加。', 'warning');
+  }
+  const originalTab = tabState.activeTabId;
   const model = document.getElementById('ask-model-select')?.value || DEFAULT_AI_ASK_MODEL;
-  const stillInConversation = () => getAskHistoryKey(askContext) === historyKey && !askContext?.caseHub;
-  askPendingLocalFiles = files.map((file, index) => ({id: String(index), name: file.name, size: file.size, pending: true}));
+  const stillInConversation = () => tabState.activeTabId === originalTab &&
+    getAskHistoryKey(askContext) === historyKey && !askContext?.caseHub;
+  // A different conversation can start a preparation while this one is waiting for OCR.
+  askPendingLocalFiles.push(...files.map((file, index) => ({
+    id: String(index), name: file.name, size: file.size, pending: true, historyKey,
+  })));
   renderAskSelectedFiles();
   try {
     const buildForm = allowOcr => {
@@ -39,17 +47,17 @@ async function handleAskLocalFiles(fileList) {
     if (!stillInConversation()) throw new Error('对话已切换，请回到原对话重新选择本地文件');
     const incomingFiles = {type: 'local_attachments', sessionId: data.session_id, files: data.files || []};
     if (!applyAskFilesContext(incomingFiles)) askContext = incomingFiles;
-    askPendingLocalFiles = [];
-    const tab = tabState.tabs.find(item => item.type === TAB_TYPES.AI_ASK);
-    if (tab) tab.data = {...(tab.data || {}), context: JSON.parse(JSON.stringify(askContext)), freshStart: true};
+    const tab = tabState.tabs.find(item => item.id === originalTab && item.type === TAB_TYPES.AI_ASK);
+    if (tab?.data) tab.data.freshStart = false;
     syncAskSourceModeFromSources();
     startFreshAskConversation();
-    _updateAskContextBar(); updateAskSourceModeUI(); renderAskSelectedFiles(); renderAskHistory();
+    _updateAskContextBar(); updateAskSourceModeUI(); renderAskHistory();
     showToast(`已选择 ${Number(askCurrentFilesContext()?.files?.length || 0)} 个本地文件`, 'success');
   } catch (error) {
-    askPendingLocalFiles = [];
-    renderAskSelectedFiles();
     if (error.message !== '已取消 OCR 识别') showToast(error.message || '本地文件准备失败', 'error');
+  } finally {
+    askPendingLocalFiles = askPendingLocalFiles.filter(file => file.historyKey !== historyKey);
+    renderAskSelectedFiles();
   }
 }
 
@@ -57,24 +65,46 @@ function renderAskSelectedFiles() {
   const container = document.getElementById('ask-selected-files');
   if (!container) return;
   const fileContext = askCurrentFilesContext();
-  const files = askPendingLocalFiles.length ? askPendingLocalFiles : (fileContext?.files || []);
-  container.hidden = !files.length && !fileContext?.wholeCase;
-  if (fileContext?.wholeCase) { container.innerHTML = '<span class="ask-selected-file"><span>整个绑定的案件文件夹（不含 Stella 办案成果）</span><button type="button" class="ask-selected-file-remove" aria-label="取消整个案件文件夹" onclick="removeAskSelectedFile(0)">×</button></span>'; document.getElementById('ask-panel')?.classList.add('has-selected-files'); return; }
-  container.innerHTML = files.map((file, index) => `<span class="ask-selected-file" title="点击右侧 × 可单独取消这个文件：${escapeHtml(file.path || file.name || '')}">
-    <span>${file.pending ? '正在读取… ' : ''}${escapeHtml(file.name || '文件')}</span>
-    ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消这个文件" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>`}
+  const historyKey = askPendingLocalFiles.length ? getAskHistoryKey(askContext) : '';
+  const pending = askPendingLocalFiles.filter(file => !file.historyKey || file.historyKey === historyKey);
+  const files = pending.length ? pending : (fileContext?.files || []);
+  const folderLabel = !pending.length && askCaseScopeLabel(fileContext);
+  const boundCase = !pending.length && fileContext?.type === 'case_files' && Number(fileContext.caseId) > 0;
+  const whole = folderLabel && fileContext.paths[0] === '__CASE_ROOT__';
+  container.hidden = !files.length && !boundCase;
+  document.getElementById('ask-panel')?.classList.toggle('has-selected-files', !container.hidden);
+  if (whole) {
+    container.innerHTML = `<span class="ask-selected-file">
+      <button type="button" id="ask-edit-case-files" class="ask-case-scope" title="选择子文件夹、文件或更改阅读方式" onclick="openAskCaseFilePicker()">${folderLabel} ▾</button>
+      <button type="button" class="ask-selected-file-remove" aria-label="取消整个案件文件夹" onclick="removeAskSelectedFile(0)">×</button>
+    </span>`;
+    return;
+  }
+  const shortcuts = boundCase ? `<span class="ask-selected-file ask-case-shortcuts">
+    <button type="button" class="ask-case-scope" id="ask-use-whole-case" title="直接切换到整个案件文件夹 · 智能检索，包含子文件夹，排除 Stella 办案成果" onclick="openAskCaseFilePicker({wholeCase:true})">切换到整案</button>
+    <button type="button" class="ask-case-scope" id="ask-edit-case-files" title="选择文件夹、文件或更改阅读方式" onclick="openAskCaseFilePicker()">${folderLabel || '选择材料'} ▾</button>
+  </span>` : '';
+  container.innerHTML = shortcuts + files.map((file, index) => `<span class="ask-selected-file" title="${escapeHtml(file.path || file.name || '')}">
+    ${file.is_directory ? '<span class="ask-tree-icon" aria-label="文件夹">' + renderFinderFolderIcon([]) + '</span>' : ''}
+    <span>${file.pending ? '正在读取… ' : ''}${escapeHtml(file.is_directory ? file.path.slice(0, -1) : file.name || '文件')}</span>
+    ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消选择" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>`}
   </span>`).join('');
-  document.getElementById('ask-panel')?.classList.toggle('has-selected-files', files.length > 0);
 }
 
 function removeAskSelectedFile(index) {
   const fileContext = askCurrentFilesContext();
   if (!fileContext) return;
-  if (fileContext.wholeCase) { fileContext.wholeCase = false; fileContext.files = []; fileContext.paths = []; }
+  const wasFolder = askCaseReadMode(fileContext);
   const files = [...(fileContext.files || [])];
   files.splice(index, 1);
   fileContext.files = files;
   if (fileContext.type === 'case_files') fileContext.paths = files.map(file => file.path);
+  if (wasFolder) {
+    fileContext.wholeCase = false;
+    fileContext.allowCloudOcr = false;
+    fileContext.ocrConsentUntil = 0;
+    if (!askCaseReadMode(fileContext)) delete fileContext.caseReadMode;
+  }
   if (askContext?.caseHub) {
     askContext = {...askContext, files: files.length ? fileContext : {...fileContext, allowCloudOcr: false, ocrConsentUntil: 0}};
   } else if (askContext?.type === 'combined') {
@@ -87,9 +117,9 @@ function removeAskSelectedFile(index) {
   } else if (!files.length) {
     askContext = null;
   }
-  const tab = tabState.tabs.find(item => item.type === TAB_TYPES.AI_ASK);
-  if (tab) tab.data = {...(tab.data || {}), context: askContext ? JSON.parse(JSON.stringify(askContext)) : null};
   syncAskSourceModeFromSources();
+  if (wasFolder) startFreshAskConversation();
+  else syncAskContextToActiveTab();
   _updateAskContextBar(); updateAskSourceModeUI(); renderAskSelectedFiles(); renderAskHistory();
 }
 
@@ -122,9 +152,21 @@ function ensureAskCaseFilePicker() {
       <input type="checkbox" id="ask-case-file-whole" aria-labelledby="ask-case-file-whole-label" aria-describedby="ask-case-file-whole-description" onchange="toggleAskCaseWholeFolder(this.checked)">
       <span><strong id="ask-case-file-whole-label">使用整个案件文件夹</strong><small id="ask-case-file-whole-description">包含子文件夹，排除 Stella 办案成果</small></span>
     </label>
+    <div id="ask-case-read-mode" hidden>
+      <div role="group" aria-label="案件文件阅读方式" aria-describedby="ask-case-read-hint">
+        <button type="button" data-case-read-mode="smart" onclick="setAskCaseReadMode('smart')">智能检索</button>
+        <button type="button" data-case-read-mode="full" onclick="setAskCaseReadMode('full')">全卷审阅</button>
+      </div>
+      <small id="ask-case-read-hint" role="status"></small>
+    </div>
     <div class="ask-case-file-picker-path" id="ask-case-file-picker-path" role="status" hidden>文件列表</div>
     <div class="ask-case-file-picker-list" id="ask-case-file-picker-list"></div>
-    <footer class="case-timeline-modal-footer" id="ask-case-file-picker-footer" hidden><span id="ask-case-file-picker-count" role="status">未选择文件</span><button type="button" class="case-timeline-btn" onclick="closeAskCaseFilePicker()">取消</button><button type="button" class="case-timeline-btn primary" id="ask-case-file-picker-confirm" onclick="confirmAskCaseFiles()" disabled>使用所选文件</button></footer>
+    <footer class="case-timeline-modal-footer" id="ask-case-file-picker-footer" hidden>
+      <span id="ask-case-file-picker-count" role="status">未选择文件</span>
+      <button type="button" id="ask-case-file-picker-clear" onclick="clearAskCaseSelection()">清空选择</button>
+      <button type="button" class="case-timeline-btn" onclick="closeAskCaseFilePicker()">取消</button>
+      <button type="button" class="case-timeline-btn primary" id="ask-case-file-picker-confirm" onclick="confirmAskCaseFiles()" disabled>使用所选文件</button>
+    </footer>
   </section>`;
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
@@ -148,8 +190,10 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   const inFiles = !!caseItem;
   const caseLocked = askCaseFilePickerState.caseLocked;
   const caseName = caseItem?.title || caseItem?.case_name || '当前案件';
-  document.getElementById('ask-case-file-picker-title').textContent = inFiles ? '选择案件文件' : '选择案件';
-  document.getElementById('ask-case-file-picker-step').hidden = caseLocked;
+  const quick = askCaseFilePickerState.quickWhole;
+  document.getElementById('ask-case-file-picker-title').textContent = quick ? '选择整个案件文件夹' : inFiles ? '选择案件文件' : '选择案件';
+  document.getElementById('ask-case-file-picker-step').hidden = caseLocked || quick;
+  document.getElementById('ask-case-file-picker-intro').textContent = quick ? '选择案件后直接启用智能检索，包含子文件夹，排除 Stella 办案成果' : '仅显示已绑定本地文件夹的在办案件';
   document.getElementById('ask-case-file-picker-step').textContent = `第 ${inFiles ? 2 : 1} 步，共 2 步`;
   document.getElementById('ask-case-file-picker-intro').hidden = inFiles;
   document.getElementById('ask-case-file-current').hidden = !inFiles;
@@ -159,6 +203,7 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   name.title = name.textContent;
   document.getElementById('ask-case-file-case-tags').replaceChildren();
   document.getElementById('ask-case-file-whole-row').hidden = !inFiles;
+  document.getElementById('ask-case-read-mode').hidden = !inFiles || !askCaseFilePickerState.wholeCase;
   const path = document.getElementById('ask-case-file-picker-path');
   path.hidden = !inFiles;
   path.textContent = '文件列表';
@@ -172,20 +217,32 @@ function updateAskCaseFilePickerStage(caseItem = null) {
   }
 }
 
-async function openAskCaseFilePicker() {
+async function openAskCaseFilePicker(options = {}) {
   const overlay = ensureAskCaseFilePicker();
+  const quickWhole = options.wholeCase === true;
+  if (quickWhole && askCaseFilePickerState?.preparation) return;
+  clearTimeout(askCaseFileSearchTimer);
   askCaseFilePickerOpener = document.activeElement;
   // 重新打开时保留已选文件，用户可以只勾掉其中几个，而不必全部重选。
   const current = askCurrentFilesContext();
-  const reuseCase = current?.type === 'case_files' ? Number(current.caseId) || 0 : 0;
-  const caseLocked = Boolean(askContext?.caseHub && reuseCase);
-  const preselected = new Map((reuseCase ? (current.files || []) : [])
-    .filter(file => file.path)
-    .map(file => [file.path, {path: file.path, name: file.name || file.path, ai_supported: true}]));
-  askCaseFilePickerState = {cases: [], caseItem: null, caseLocked, items: [], selected: preselected, wholeCase:!!(reuseCase && current?.wholeCase), searchResults: [], treeChildren: new Map(), treeExpanded: new Set(), treeLoading: new Set(), folderTags: new Map()};
-  overlay.classList.add('open');
+  const articleCase = askContext?.kb?.type === 'case_articles' ? Number(askContext.kb.caseId) : 0;
+  const reuseCase = articleCase || (current?.type === 'case_files' ? Number(current.caseId) || 0 : 0);
+  const caseLocked = Boolean((askContext?.caseHub || articleCase) && reuseCase);
+  const reuseSelection = current?.type === 'case_files' && reuseCase === Number(current.caseId);
+  const paths = reuseSelection ? current.paths || current.files?.map(file => file.path) || [] : [];
+  const wholeCase = quickWhole || (paths.length === 1 && paths[0] === '__CASE_ROOT__');
+  const preselected = new Map((wholeCase ? [] : paths).filter(Boolean).map(path => [path, {
+    path, name:path.replace(/\/$/, '').split('/').pop(), is_directory:path.endsWith('/'),
+  }]));
+  const mode = !quickWhole && reuseSelection && askCaseReadMode(current);
+  askCaseFilePickerState = {cases: [], caseItem: null, caseLocked, quickWhole, items: [], selected: preselected, wholeCase, caseReadMode:mode || 'smart', searchResults: [], treeChildren: new Map(), treeExpanded: new Set(), treeLoading: new Set(), folderTags: new Map()};
+  if (!quickWhole || !reuseCase) overlay.classList.add('open');
   if (reuseCase) {
-    askCaseFilePickerState.cases = [{id: reuseCase, title: current.caseTitle || '当前案件', folder_bound: true}];
+    askCaseFilePickerState.cases = [{id: reuseCase, title: reuseSelection && current.caseTitle || '当前案件', folder_bound: true}];
+    if (quickWhole) {
+      askCaseFilePickerState.caseItem = askCaseFilePickerState.cases[0];
+      return confirmAskCaseFiles();
+    }
     return selectAskCaseForFiles(reuseCase, {keepSelection: true});
   }
   return renderAskCaseChoices();
@@ -211,7 +268,12 @@ async function renderAskCaseChoices() {
       const rows = ApexCasePicker.flatten(await ApexCasePicker.load(query)).filter(item => item.folder_bound);
       return rows;
     }, onSelect: item => {
+      if (askCaseFilePickerState.preparation) return;
       askCaseFilePickerState.cases = [item];
+      if (askCaseFilePickerState.quickWhole) {
+        askCaseFilePickerState.caseItem = item;
+        return confirmAskCaseFiles();
+      }
       selectAskCaseForFiles(Number(item.id));
     } });
   const opened = picker.open(true);
@@ -228,7 +290,7 @@ async function selectAskCaseForFiles(caseId, options) {
   if (!item) return;
   const state = askCaseFilePickerState;
   state.caseItem = item;
-  if (!options?.keepSelection) { state.selected.clear(); state.wholeCase = false; }
+  if (!options?.keepSelection) { state.selected.clear(); state.wholeCase = false; state.caseReadMode = 'smart'; }
   updateAskCaseFilePickerStage(item);
   document.getElementById('ask-case-file-whole').checked = !!state.wholeCase;
   state.searchResults = [];
@@ -258,12 +320,6 @@ async function loadAskTreeChildren(path) {
     const items = data.items || [];
     state.treeChildren.set(path, items);
     state.folderTags.set(path, data.folder_finder_tags || []);
-    // A previously attached file may have moved or become unsupported since this picker was last opened.
-    const supported = new Set(items.filter(item => item.ai_supported).map(item => item.path));
-    for (const selectedPath of state.selected.keys()) {
-      const folder = selectedPath.slice(0, Math.max(0, selectedPath.lastIndexOf('/')));
-      if (folder === path && !supported.has(selectedPath)) state.selected.delete(selectedPath);
-    }
     if (!path) state.items = items;
     return items;
   } catch (error) {
@@ -291,24 +347,29 @@ function renderAskCaseFileTree() {
   updateAskCaseFilePickerCount();
 }
 
-function askTreeRow(item, depth) {
+function askTreeRow(item, depth, search = false) {
   const state = askCaseFilePickerState;
   const levelClass = `depth-${Math.min(depth, 6)}`;
   const indent = Math.min(depth, 8);
-  if (item.is_directory) {
-    const expanded = state.treeExpanded.has(item.path);
-    const loading = state.treeLoading.has(item.path);
-    const children = state.treeChildren.get(item.path);
-    const count = children ? `<small>${children.length} 项</small>` : '<small></small>';
-    const finderTags = renderFinderTagDots(item.finder_tags);
-    return `<button type="button" class="ask-file-picker-row folder ${levelClass} ${expanded ? 'expanded' : ''}" data-path="${escapeHtml(item.path)}" style="--depth:${indent}" title="${escapeHtml(item.name)}" aria-expanded="${expanded ? 'true' : 'false'}" onclick="toggleAskTreeFolder(this.dataset.path, event)">
-      <span class="ask-tree-chevron${loading ? ' loading' : ''}"></span><span class="ask-tree-icon">${renderFinderFolderIcon(item.finder_tags)}</span><span class="ask-tree-name">${escapeHtml(item.name)}</span><span class="ask-tree-tail">${finderTags}${count}</span>
-    </button>`;
-  }
-  const supported = !!item.ai_supported, checked = state.selected.has(item.path);
+  const path = escapeHtml(item.path);
+  const name = escapeHtml(item.name);
   const finderTags = renderFinderTagDots(item.finder_tags);
-  return `<label class="ask-file-picker-row file ${levelClass} ${checked ? 'selected' : ''} ${supported ? '' : 'disabled'}" data-path="${escapeHtml(item.path)}" style="--depth:${indent}" title="${escapeHtml(item.path)}">
-    <input type="checkbox" ${checked ? 'checked' : ''} ${supported ? '' : 'disabled'} onchange="toggleAskCaseFile(this.closest('label').dataset.path, this.checked)"><span class="ask-tree-icon"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span><span class="ask-tree-name">${escapeHtml(item.name)}</span><span class="ask-tree-tail">${finderTags}<small>${supported ? escapeHtml(item.kind || item.extension || '文件') : '暂不支持问答'}</small></span>
+  if (item.is_directory) {
+    const expanded = !search && state.treeExpanded.has(item.path);
+    const loading = !search && state.treeLoading.has(item.path);
+    const children = state.treeChildren.get(item.path);
+    const tail = item.ai_excluded ? '不纳入检索' : search ? path : children ? `${children.length} 项` : '';
+    const action = search ? 'locateAskTreeFolder(this.dataset.path)' : 'toggleAskTreeFolder(this.dataset.path, event)';
+    return `<div class="ask-file-picker-row folder ${levelClass} ${expanded ? 'expanded' : ''}" data-path="${path}" style="--depth:${indent}">
+      <input type="checkbox" aria-label="选择文件夹 ${path}" title="${item.ai_excluded ? '此目录不纳入检索' : '包含此文件夹及所有子文件夹'}" ${item.ai_excluded ? 'disabled data-unavailable' : ''} onchange="toggleAskCaseFile(this.parentElement.dataset.path, this.checked)">
+      <button type="button" class="ask-folder-open" data-path="${path}" title="${search ? '定位到 ' : ''}${path}" ${search ? '' : `aria-expanded="${expanded}"`} onclick="${action}">
+        <span class="ask-tree-chevron${loading ? ' loading' : ''}"></span><span class="ask-tree-icon">${renderFinderFolderIcon(item.finder_tags)}</span><span class="ask-tree-name">${name}</span><span class="ask-tree-tail">${finderTags}<small>${tail}</small></span>
+      </button>
+    </div>`;
+  }
+  const supported = !!item.ai_supported;
+  return `<label class="ask-file-picker-row file ${levelClass} ${supported ? '' : 'disabled'}" data-path="${path}" style="--depth:${indent}" title="${path}">
+    <input type="checkbox" ${supported ? '' : 'disabled data-unavailable'} ${item.ai_excluded ? 'data-excluded' : ''} onchange="toggleAskCaseFile(this.parentElement.dataset.path, this.checked)"><span class="ask-tree-icon"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span><span class="ask-tree-name">${name}</span><span class="ask-tree-tail">${finderTags}<small>${supported ? search ? path : escapeHtml(item.kind || item.extension || '文件') : '暂不支持问答'}</small></span>
   </label>`;
 }
 
@@ -339,24 +400,10 @@ async function toggleAskTreeFolder(path, event) {
 
 /** 搜索结果：按所在路径深度缩进展示，文件夹可定位回树。 */
 function renderAskCaseSearchResults(items) {
-  const state = askCaseFilePickerState;
   const list = document.getElementById('ask-case-file-picker-list');
   if (!list) return;
   document.getElementById('ask-case-file-picker-path').textContent = `搜索结果 · ${items.length} 项`;
-  const rows = items.map(item => {
-    const depth = Math.min(item.path.split('/').length - 1, 6);
-    if (item.is_directory) {
-      const finderTags = renderFinderTagDots(item.finder_tags);
-      return `<button type="button" class="ask-file-picker-row folder depth-${depth}" data-path="${escapeHtml(item.path)}" style="--depth:${Math.min(depth, 8)}" title="定位到 ${escapeHtml(item.path)}" onclick="locateAskTreeFolder(this.dataset.path)">
-        <span class="ask-tree-chevron"></span><span class="ask-tree-icon">${renderFinderFolderIcon(item.finder_tags)}</span><span class="ask-tree-name">${escapeHtml(item.name)}</span><span class="ask-tree-tail">${finderTags}<small>定位到文件夹</small></span>
-      </button>`;
-    }
-    const supported = !!item.ai_supported, checked = state.selected.has(item.path);
-    const finderTags = renderFinderTagDots(item.finder_tags);
-    return `<label class="ask-file-picker-row file depth-${depth} ${checked ? 'selected' : ''} ${supported ? '' : 'disabled'}" data-path="${escapeHtml(item.path)}" style="--depth:${Math.min(depth, 8)}" title="${escapeHtml(item.path)}">
-      <input type="checkbox" ${checked ? 'checked' : ''} ${supported ? '' : 'disabled'} onchange="toggleAskCaseFile(this.closest('label').dataset.path, this.checked)"><span class="ask-tree-icon"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></span><span class="ask-tree-name">${escapeHtml(item.name)}</span><span class="ask-tree-tail">${finderTags}<small>${supported ? escapeHtml(item.path) : '暂不支持问答'}</small></span>
-    </label>`;
-  }).join('');
+  const rows = items.map(item => askTreeRow(item, item.path.split('/').length - 1, true)).join('');
   list.innerHTML = rows || '<div class="article-case-link-empty" role="status">没有找到匹配项</div>';
   updateAskCaseFilePickerCount();
 }
@@ -403,23 +450,34 @@ function findAskTreeItem(path) {
 }
 
 function toggleAskCaseFile(path, checked) {
+  const state = askCaseFilePickerState;
   const item = findAskTreeItem(path);
-  if (checked && askCaseFilePickerState.wholeCase) { askCaseFilePickerState.wholeCase=false; document.getElementById('ask-case-file-whole').checked=false; }
-  if (checked && item) askCaseFilePickerState.selected.set(path, item); else askCaseFilePickerState.selected.delete(path);
-  document.querySelector(`#ask-case-file-picker-list label[data-path="${CSS.escape(path)}"]`)?.classList.toggle('selected', checked);
+  if (!item || state.preparation || (item.is_directory ? item.ai_excluded : !item.ai_supported)) return;
+  const key = item.is_directory ? path + '/' : path;
+  if (checked) {
+    state.wholeCase = false;
+    if (item.is_directory) {
+      for (const child of state.selected.keys()) {
+        if (child.startsWith(key)) state.selected.delete(child);
+      }
+    }
+    state.selected.set(key, item);
+  } else {
+    state.selected.delete(key);
+  }
   updateAskCaseFilePickerCount();
 }
 
 function toggleAskCaseWholeFolder(checked) {
   askCaseFilePickerState.wholeCase = checked;
-  if (checked) {
-    askCaseFilePickerState.selected.clear();
-    document.querySelectorAll('#ask-case-file-picker-list label.selected').forEach(row => {
-      row.classList.remove('selected');
-      row.querySelector('input').checked = false;
-    });
-  }
+  if (checked) askCaseFilePickerState.selected.clear();
   updateAskCaseFilePickerCount();
+}
+
+function clearAskCaseSelection() {
+  askCaseFilePickerState.selected.clear();
+  askCaseFilePickerState.caseReadMode = 'smart';
+  toggleAskCaseWholeFolder(false);
 }
 
 let askCaseFileSearchTimer = null;
@@ -455,26 +513,85 @@ function askCaseFilePickerBack() {
   renderAskCaseChoices(); updateAskCaseFilePickerCount();
 }
 
+function setAskCaseReadMode(mode) {
+  if (askCaseFilePickerState.preparation) return;
+  askCaseFilePickerState.caseReadMode = mode;
+  updateAskCaseFilePickerCount();
+}
+
 function updateAskCaseFilePickerCount() {
-  const {selected, wholeCase: whole, preparation} = askCaseFilePickerState;
-  const count = selected.size;
-  document.getElementById('ask-case-file-picker-count').textContent = whole ? '已选择整个案件文件夹' : count ? `已选择 ${count} 个文件` : '未选择文件';
+  const {selected, wholeCase: whole, caseReadMode, preparation, quickWhole} = askCaseFilePickerState;
+  const shortcut = document.getElementById('ask-use-whole-case');
+  if (shortcut) shortcut.disabled = !!preparation;
+  if (quickWhole) return;
+  const root = document.getElementById('ask-case-file-whole');
+  root.checked = !!whole;
+  root.disabled = !!preparation;
+  const parents = new Set();
+  let folders = 0;
+  for (const path of selected.keys()) {
+    if (path.endsWith('/')) folders++;
+    for (let i = path.indexOf('/'); i !== -1 && i < path.length - 1; i = path.indexOf('/', i + 1)) {
+      parents.add(path.slice(0, i));
+    }
+  }
+  // Reflect coverage using only visible rows. Never load a directory just to select it.
+  for (const row of document.querySelectorAll('#ask-case-file-picker-list .ask-file-picker-row[data-path]')) {
+    const box = row.querySelector('input');
+    const path = row.dataset.path;
+    const folder = row.classList.contains('folder');
+    const unavailable = box.hasAttribute('data-unavailable') || (folders > 0 && box.hasAttribute('data-excluded'));
+    let covered = false;
+    for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) {
+      if (selected.has(path.slice(0, i + 1))) { covered = true; break; }
+    }
+    box.checked = selected.has(folder ? path + '/' : path) || (covered && !unavailable);
+    box.indeterminate = folder && !box.checked && parents.has(path);
+    box.disabled = !!preparation || covered || (unavailable && !box.checked);
+    row.classList.toggle('selected', box.checked);
+    row.classList.toggle('covered', covered && box.checked);
+    if (covered && box.checked) row.title = '已包含在所选文件夹中，请先取消上级文件夹';
+    else if (folders && box.hasAttribute('data-excluded')) row.title = '办案成果不能与文件夹混选';
+    else row.title = path;
+  }
+  const modes = document.getElementById('ask-case-read-mode');
+  modes.hidden = !whole && !folders;
+  if (!modes.hidden) {
+    for (const option of modes.querySelectorAll('[data-case-read-mode]')) {
+      option.disabled = !!preparation;
+      option.setAttribute('aria-pressed', String(option.dataset.caseReadMode === caseReadMode));
+    }
+    document.getElementById('ask-case-read-hint').textContent = caseReadMode === 'full'
+      ? '仅审阅所选范围，材料将分批发送给所选模型，可能耗时较长并产生较高费用。'
+      : '将候选文件的相对路径和相关片段发送给所选模型，按需查阅。';
+  }
+  const singles = selected.size - folders;
+  const summary = [folders && `${folders} 个文件夹`, singles && `${singles} 个文件`].filter(Boolean).join('、');
+  const count = document.getElementById('ask-case-file-picker-count');
+  count.textContent = whole ? '已选择整个案件文件夹' : summary ? `已选择 ${summary}` : '未选择文件';
+  count.title = [...selected.keys()].join('\n');
+  document.getElementById('ask-case-file-picker-clear').disabled = !!preparation || (!whole && !selected.size);
   const button = document.getElementById('ask-case-file-picker-confirm');
-  button.disabled = !!preparation || (!whole && !count);
-  button.textContent = preparation ? '正在准备…' : '使用所选文件';
+  button.disabled = !!preparation || (!whole && !selected.size);
+  button.textContent = preparation ? '正在准备…' : folders || whole ? '使用所选范围' : '使用所选文件';
 }
 
 async function confirmAskCaseFiles() {
   const state = askCaseFilePickerState;
   const caseItem = state.caseItem;
   if (!caseItem || (!state.selected.size && !state.wholeCase) || state.preparation) return;
-  const preparation = {};
+  const preparation = {historyKey:getAskHistoryKey(askContext)};
   state.preparation = preparation;
   updateAskCaseFilePickerCount();
   const wholeCase = !!state.wholeCase;
   const paths = wholeCase ? ['__CASE_ROOT__'] : [...state.selected.keys()];
+  const deferred = wholeCase || paths.some(path => path.endsWith('/'));
   const selectedModel = document.getElementById('ask-model-select')?.value || DEFAULT_AI_ASK_MODEL;
-  const isCurrent = () => state === askCaseFilePickerState && state.caseItem === caseItem &&
+  const originalContext = askContext;
+  const originalTab = tabState.activeTabId;
+  const isCurrent = () => askContext === originalContext && tabState.activeTabId === originalTab &&
+    getAskHistoryKey(askContext) === preparation.historyKey &&
+    state === askCaseFilePickerState && state.caseItem === caseItem &&
     state.preparation === preparation && !!state.wholeCase === wholeCase &&
     (wholeCase || (paths.length === state.selected.size && paths.every(path => state.selected.has(path))));
   let cloudOcrConsent = false;
@@ -482,7 +599,7 @@ async function confirmAskCaseFiles() {
     let response = await fetch(`/api/case-manager/cases/${caseItem.id}/local-files/ai/prepare`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({paths, allow_cloud_ocr:false, model:selectedModel})});
     let data = await response.json();
     if (!isCurrent()) return;
-    if (data.consent_required?.length) {
+    if (!deferred && data.consent_required?.length) {
       if (!await confirmArticleTrashAction('需要云端 OCR', `以下文件需要发送到现有 OCR 服务识别：\n${data.consent_required.map(item => item.name).join('\n')}\n\n是否同意并继续？`, '同意并继续')) return;
       if (!isCurrent()) return;
       cloudOcrConsent = true;
@@ -491,16 +608,27 @@ async function confirmAskCaseFiles() {
     if (!isCurrent()) return;
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '文件准备失败');
     if (data.consent_required?.length) throw new Error('部分文件仍需要 OCR，请检查 OCR 服务后重试');
-    const files = data.files || [];
+    const scopePaths = new Set(Array.isArray(data.paths) ? data.paths : []);
+    if (deferred && !wholeCase && (!data.deferred || data.whole_case ||
+        scopePaths.size !== paths.length || paths.some(path => !scopePaths.has(path)))) {
+      throw new Error('所选目录范围已变更，请重新选择文件夹');
+    }
+    const files = wholeCase ? [] : deferred ? paths.map(path => ({
+      path, name:state.selected.get(path).name, is_directory:path.endsWith('/'),
+    })) : data.files || [];
     const readyPaths = files.map(file => file.path);
-    if (!wholeCase && (readyPaths.length !== paths.length || paths.some(path => !readyPaths.includes(path)))) {
+    if (!deferred && (readyPaths.length !== paths.length || paths.some(path => !readyPaths.includes(path)))) {
       throw new Error(data.truncated ? '所选文件超过处理上限，请减少文件后重试' : '部分所选文件已变更或无法读取，请缩小范围后重试');
     }
-    const incomingFiles = {type:'case_files', caseId:Number(caseItem.id), caseTitle:caseItem.title || caseItem.case_name || '当前案件', wholeCase, paths:wholeCase ? paths : readyPaths, files:wholeCase ? [] : files, includeAuthoritative:false, includePublicWeb:false, allowCloudOcr:cloudOcrConsent, ocrConsentUntil:cloudOcrConsent ? Date.now()+3600000 : 0};
+    const incomingFiles = {type:'case_files', caseId:Number(caseItem.id), caseTitle:caseItem.title || caseItem.case_name || '当前案件', wholeCase, paths:deferred ? paths : readyPaths, files, includeAuthoritative:false, includePublicWeb:false, allowCloudOcr:cloudOcrConsent, ocrConsentUntil:cloudOcrConsent ? Date.now()+3600000 : 0};
+    if (deferred) incomingFiles.caseReadMode = state.caseReadMode;
     if (!applyAskFilesContext(incomingFiles)) askContext = incomingFiles;
-    const tab = tabState.tabs.find(item => item.type === TAB_TYPES.AI_ASK); if (tab) tab.data = {...(tab.data || {}), context:JSON.parse(JSON.stringify(askContext)), freshStart:true};
+    // startFreshAskConversation persists this selection and key to the active tab now.
+    const tab = tabState.tabs.find(item => item.id === originalTab && item.type === TAB_TYPES.AI_ASK);
+    if (tab?.data) tab.data.freshStart = false;
     syncAskSourceModeFromSources(); startFreshAskConversation(); closeAskCaseFilePicker(); _updateAskContextBar(); updateAskSourceModeUI(); renderAskSelectedFiles(); renderAskHistory();
-    showToast(wholeCase ? '已选择整个案件文件夹' : `已选择 ${Number(askCurrentFilesContext()?.files?.length || 0)} 个案件文件`, 'success');
+    if (state.quickWhole) document.getElementById('ask-input')?.focus({preventScroll:true});
+    showToast(wholeCase ? '已选择整个案件文件夹' : deferred ? `已选择 ${askCaseScopeLabel(incomingFiles)}` : `已选择 ${files.length} 个案件文件`, 'success');
   } catch (error) {
     if (isCurrent()) showToast(error.message || '文件准备失败', 'error');
   } finally {

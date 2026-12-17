@@ -116,8 +116,8 @@ function caseHomeNumbers(item, parties) {
     if (used.has(n.label)) n.label += ' (' + (index + 1) + ')';
     used.add(n.label);
   });
-  caseHomeContacts(item, numbers, rows);
-  return numbers;
+  const pinnedContacts = caseHomeContacts(item, numbers, rows);
+  return { numbers, pinnedContacts };
 }
 
 const CASE_HOME_ROLE = /法官助理|法官团队|审判辅助人员|书记员|仲裁秘书|秘书|仲裁员|承办法官|经办法官|执行法官|法官|审判长|审判员|承办人|经办人/;
@@ -139,6 +139,7 @@ function caseHomeLegacyContacts(text, add) {
 }
 
 function caseHomeContacts(item, numbers, rows) {
+  const pinnedContacts = [];
   let unassigned = false;
   function attach(group, specific, category) {
     const name = String(group.name || '').trim();
@@ -157,25 +158,40 @@ function caseHomeContacts(item, numbers, rows) {
       const assigned = caseHomeNorm(n.court).replace(/人民法院$/, '法院');
       return assigned.endsWith(court) || court.endsWith(assigned);
     });
-    if (matches.length !== 1) { unassigned = true; return; }
+    if (matches.length !== 1) {
+      if (!group.pinned || specific) unassigned = true;
+      return;
+    }
     const n = matches[0];
-    const key = /书记员|秘书/.test(role) ? 'clerk'
+    // 一条记录同时列有审判人员和书记员时，不把电话认作其中一人的专线。
+    const titles = name + ' ' + position;
+    const mixed = /法官|审判员|审判长|仲裁员/.test(titles) && /书记员|秘书/.test(titles);
+    const key = mixed ? '' : /书记员|秘书/.test(role) ? 'clerk'
       : /助理|团队/.test(role) ? '' : /法官|审判员|审判长|仲裁员/.test(role) ? 'judge' : '';
-    const label = key ? n[key + 'Label'] : position || role;
+    const label = mixed ? '联系人' : key ? n[key + 'Label'] : position || role;
     if (!n.contacts.some(c => c.name === name && c.key === key && caseHomeNorm(c.phone) === caseHomeNorm(phone))) {
       n.contacts.push({ name, phone, label, key });
     }
+    return n.label;
   }
   function read(source, specific) {
     const text = String(source || '').trim();
-    if (!text) return;
-    if (!text.includes('【联系人组】') && !/【[^】]+】\s*(?:身份|姓名|承办人姓名|联系人|电话|部门职务)：/.test(text)) {
-      caseHomeLegacyContacts(text, group => attach(group, specific));
-      return;
-    }
-    const groups = parseContactGroups({ court_contact: text });
-    for (const category of ['litigation', 'enforcement', 'retrial']) {
-      for (const group of groups[category]) attach(group, specific, specific ? '' : category);
+    const party = specific ? '' : item.party_contact;
+    if (!text && !party) return;
+    const structured = text.includes('【联系人组】') || /【[^】]+】\s*(?:身份|姓名|承办人姓名|联系人|电话|部门职务)：/.test(text);
+    if (text && !structured) caseHomeLegacyContacts(text, group => attach(group, specific));
+    if (!structured && !party) return;
+    const groups = parseContactGroups({ court_contact: structured ? text : '', party_contact: party });
+    for (const {group, category, pinned} of contactRowsFromGroups(groups)) {
+      const judicial = ['litigation', 'enforcement', 'retrial'].includes(category.key);
+      const stageLabel = judicial ? attach(group, specific, specific ? '' : category.key) : '';
+      // 置顶属于整个案件，按详情表的跨分类排序保留。庭审、上诉记录只补充对应案号。
+      if (!specific && pinned && (group.name || group.phone || group.email || group.organization)) {
+        pinnedContacts.push({
+          name: group.name || group.organization, phone: group.phone, email: group.email,
+          stageLabel, label: stageLabel || contactCategoryShortLabel(category),
+        });
+      }
     }
   }
   rows.forEach((row, index) => read(row.handler_contact, numbers[index]));
@@ -196,6 +212,23 @@ function caseHomeContacts(item, numbers, rows) {
       n[phoneKey] = rows.length === 1 ? rows[0].phone : '';
     }
   }
+  return pinnedContacts;
+}
+
+function caseHomeDisplayContacts(c, n) {
+  const contacts = [...n.contacts];
+  if (!c.pinnedContacts.length) {
+    if (!contacts.some(p => p.key === 'judge')) contacts.unshift({key:'judge',label:n.judgeLabel});
+    if (!contacts.some(p => p.key === 'clerk')) contacts.push({key:'clerk',label:n.clerkLabel});
+    return contacts;
+  }
+  // 同一条联系方式在当前程序已登记时，沿用该程序的角色和复制语义，只显示一次。
+  const pins = c.pinnedContacts.map(pin => {
+    const index = contacts.findIndex(p => p.name === pin.name && caseHomeNorm(p.phone) === caseHomeNorm(pin.phone));
+    const current = index < 0 ? null : contacts.splice(index, 1)[0];
+    return { ...pin, ...current, pinned:true };
+  });
+  return [...pins, ...contacts];
 }
 
 function caseHomeRecords(snapshot = state.offlineSnapshot) {
@@ -218,13 +251,16 @@ function caseHomeRecords(snapshot = state.offlineSnapshot) {
       name: p.name.trim(), role: p.role?.trim() || (p.party_group === 'client' ? '委托人' : '其他当事人'),
       client: p.party_group === 'client',
     }));
-    const numbers = caseHomeNumbers(item, parties);
+    const { numbers, pinnedContacts } = caseHomeNumbers(item, parties);
     const search = [name, item.title, item.series_code, item.case_type, ...parties.map(p => p.name)].filter(Boolean).map(caseHomeNorm);
+    for (const pin of pinnedContacts) {
+      if (!pin.stageLabel) search.push(...[pin.name, pin.phone].filter(Boolean).map(caseHomeNorm));
+    }
     for (const n of numbers) {
       n.search = [n.stage, n.no, n.court, ...n.contacts.flatMap(c => [c.name, c.phone])].filter(Boolean).map(caseHomeNorm);
     }
     const rank = caseHomeRank(item, visits.get(id) || [], deliveries.get(id) || [], now);
-    result.push({ id, raw: item, name, numbers, search, ...rank });
+    result.push({ id, raw: item, name, numbers, pinnedContacts, search, ...rank });
     for (const child of item.series_children || []) add(child, item);
   }
   for (const item of snapshot?.cases?.active || []) add(item);
