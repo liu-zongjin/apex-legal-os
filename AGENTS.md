@@ -144,6 +144,12 @@ existing installers still send every minute. Track completion in
    with a field, business term, file path or rule ID. For example,
    `rules stage_selection_explicit` shows the scope, prior mistake, source and
    focused test. Check the current contract before reusing a past fix.
+   To narrow a shared file to a registered symbol or pytest node, use
+   `python3 scripts/apex_guard.py impact 'backend/case_workflows.py#save_plan'`
+   or pass a full `tests/file.py::Class::test_name`. Add `--tests-only` to
+   `rules` or `impact` for one deduplicated pytest command. Inspect the
+   selection and run it in the project virtual environment. An empty selection
+   returns a failure and prints no command.
 3. Use `python3 scripts/apex_guard.py preflight` when its impact or privacy checks
    are relevant, and before synchronizing public source. It is not mandatory for
    every local documentation or small feature edit.
@@ -194,6 +200,8 @@ existing installers still send every minute. Track completion in
   condition, expected behavior and counterexample in the capability's optional
   `rules` list. Reference registered `path#symbol` and Python test node IDs.
   `python3 scripts/apex_guard.py registry` checks these links without running tests.
+  Prefer Python definitions or mapping keys and JavaScript identifiers or
+  property keys. The JavaScript check is lexical and does not verify execution.
 - Cross-frame messages use namespaced `apex:*` event names and documented payloads.
 - The case-management client archive is the single source of truth for client
   choices. Document generators may adapt its records but must not maintain a

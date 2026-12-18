@@ -1290,7 +1290,8 @@
     const taskMarkup = (row, attribute, active) => {
       const draftName = (row.draft_source?.path || row.draft_path)?.split('/').pop();
       const label = draftName || jobName(row);
-      return `<div class="task-row"><span><strong>${esc(label)}</strong><small class="note">${esc(displayTime(row.created_at))} · ${row.sources.length} 份材料 · ${esc(workspaceJobStatus(row))}</small></span><button class="button small" type="button" ${attribute}="${esc(row.id)}" ${active?'aria-current="true"':''}>${active?'当前':'打开'}</button></div>`;
+      const reminders = Object.values(row.review_reminders || {}).filter(item => item.enabled).length;
+      return `<div class="task-row"><span><strong>${esc(label)}</strong><small class="note">${esc(displayTime(row.created_at))} · ${row.sources.length} 份材料 · ${esc(workspaceJobStatus(row))}${reminders ? ' · '+reminders+' 条提醒' : ''}</small></span><button class="button small" type="button" ${attribute}="${esc(row.id)}" ${active?'aria-current="true"':''}>${active?'当前':'打开'}</button></div>`;
     };
     if (state.kind === 'timeline') {
       $('tasks').innerHTML = state.tasks.map(row=>taskMarkup(row,'data-job',false)).join('') || '<p class="note">尚无办理记录。</p>';
@@ -1512,8 +1513,57 @@
       (filter === 'all' && rows.find(row => factGroup(row) === 'missing' && (!row.review_status || row.review_status === 'pending'))) ||
       rows[0];
   }
+  function reminderOn(row) {
+    return row._remind ?? (state.job.review_reminders?.[row.id]?.enabled === true);
+  }
+  function renderReminderChoice(row) {
+    if (!['amended','rejected'].includes(row.review_status) || row.statement_type !== 'fact' || !row.evidence?.length) return '';
+    if (state.job.results.filter(item => item.claim === row.claim).length !== 1)
+      return '<p class="note">原句重复，无法单独开启提醒。</p>';
+    const enabled = reminderOn(row);
+    const saved = state.job.review_reminders?.[row.id]?.enabled === true;
+    const hint = enabled ? (saved ? '在这里关闭并保存即可撤回。' : '保存复核后生效。')
+      : saved ? '保存后停止提醒。' : '';
+    return `<button class="button small" type="button" aria-pressed="${enabled}" aria-describedby="factReminderScope" data-remind>
+      ${enabled ? '✓ ' : ''}本案再次核对时提醒我</button>
+      <span class="note" id="factReminderScope">${hint}仅在原句、初核结论、所选材料版本和引文均相同时展示。</span>`;
+  }
+  function refreshReminderChoice(row) {
+    const holder = $('factReminderChoice');
+    holder.innerHTML = renderReminderChoice(row);
+    $('detail').querySelector('[data-fact-select][aria-current="true"] [data-reminder-state]').textContent = reminderOn(row) ? '提醒已选' : '';
+  }
+  async function showPreviousCorrection(button) {
+    const job = state.job, id = state.caseId, rowId = button.closest('[data-result]').dataset.result;
+    const output = $('factPreviousNote');
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(open));
+    output.hidden = !open;
+    output.textContent = open ? '正在核对材料版本和引文…' : '';
+    if (!open) return;
+    const loading = output.firstChild;
+    const current = () => state.job === job && state.caseId === id && loading.isConnected;
+    try {
+      const result = await api(`${base(id)}/${job.id}/review-reminder/${encodeURIComponent(rowId)}?revision=${job.revision}`, {cache:'no-store'});
+      if (!current()) return;
+      const previous = result.correction;
+      if (!previous) { output.textContent = result.reason; return; }
+      output.innerHTML = `<strong>${esc(factReviewLabels[previous.status])}</strong>
+        <span class="note">${esc(displayTime(previous.at))} · 第 ${esc(previous.revision)} 版 · 事项 ${esc(previous.item_id)}</span>
+        <p>${esc(previous.note)}</p><span class="note">原句、初核结论、材料版本和引文一致。仅供参考，请独立复核本次结果。</span>`;
+    } catch (error) {
+      if (current()) output.textContent = error.message;
+    }
+  }
   function renderFactReview(job) {
     const rows = job.results || [];
+    // The history already held by this view is a discovery hint only. Request
+    // the verified opinion only when the user opens the comparison.
+    const prior = new Set();
+    for (const task of state.tasks) {
+      if (task.kind !== 'fact_check' || task.case_id !== job.case_id || task.created_at >= job.created_at || !task.review_reminders) continue;
+      for (const old of task.results) if (task.review_reminders[old.id]?.enabled) prior.add(old.claim);
+    }
     if (job.id !== factView.id) factView = {id:job.id,filter:'all',selected:null};
     const counts = {all:rows.length,contradicted:0,missing:0,supported:0,other:0};
     for (const row of rows) counts[factGroup(row)]++;
@@ -1542,12 +1592,12 @@
           <div class="fact-filter" role="group" aria-label="筛选文书事项">${Object.entries(factFilters).map(([value,label])=>
             `<button class="button small" type="button" data-fact-filter="${value}" aria-pressed="${scope===value}">${label} <span>${counts[value]}</span></button>`).join('')}</div>
           <nav aria-label="文书事项" class="fact-rail">${visible.map(row=>`<button class="fact-rail-item" type="button" data-fact-select="${esc(row.id)}" aria-current="${row.id===active?.id?'true':'false'}">
-            <span class="fact-item-meta">${esc(row.document_locator || '事项 '+row.id)}</span>
+            <span class="fact-item-meta">${esc(row.document_locator || '事项 '+row.id)}<span data-reminder-state>${reminderOn(row)?'提醒已选':''}</span></span>
             <strong title="${esc(row.claim)}">${esc(row.claim)}</strong>
-            <span class="fact-item-meta"><span data-fact-tone="${factGroup(row)}">${esc(factState(row))}</span><span data-fact-reviewed>${row.review_status && row.review_status!=='pending'?'已复核':''}</span></span>
+            <span class="fact-item-meta"><span data-fact-tone="${factGroup(row)}">${esc(factState(row))}</span>${prior.has(row.claim)?'<span>曾有纠正</span>':''}<span data-fact-reviewed>${row.review_status && row.review_status!=='pending'?'已复核':''}</span></span>
           </button>`).join('') || '<p class="note fact-empty">这个范围没有文书事项。</p>'}</nav>
         </aside>
-        <div class="fact-reader">${active ? renderFactItem(active, position, visible.length, previous, next) : '<div class="fact-empty"><h3>没有匹配事项</h3><button class="button" type="button" data-fact-filter="all">查看全部事项</button></div>'}</div>
+        <div class="fact-reader">${active ? renderFactItem(active, position, visible.length, previous, next, prior.has(active.claim)) : '<div class="fact-empty"><h3>没有匹配事项</h3><button class="button" type="button" data-fact-filter="all">查看全部事项</button></div>'}</div>
       </div>
       <footer class="fact-save-area">
         <span class="note" id="factSaveState" role="status">${state.reviewDirty?'有未保存的复核意见':'当前成果第 '+job.revision+' 版'}</span>
@@ -1556,7 +1606,7 @@
       </footer>
     </section>`;
   }
-  function renderFactItem(row, position, total, previous, next) {
+  function renderFactItem(row, position, total, previous, next, hasPrevious) {
     const refs = row.evidence || [];
     const group = factGroup(row);
     const title = group === 'other' ? '事项说明' : '材料原文';
@@ -1578,10 +1628,14 @@
       </section>
       </div>
       <section class="fact-human-review">
-        <h3>人工复核</h3>
+        <div class="fact-review-title"><h3>人工复核</h3>
+          ${hasPrevious ? '<button class="button small" type="button" data-previous-correction aria-expanded="false" aria-controls="factPreviousNote">比对本案历史纠正</button>' : ''}
+        </div>
+        <div id="factPreviousNote" role="status" hidden></div>
         <div class="review-actions" role="group" aria-label="复核结论">${Object.entries(factReviewLabels).map(([value,label])=>
           `<button class="button small" type="button" data-review="${value}" aria-pressed="${(row.review_status || 'pending')===value}">${label}</button>`).join('')}</div>
         <label for="factNote">复核意见</label><textarea id="factNote" rows="2" maxlength="2000" data-note placeholder="记录需要改写的事实、待补的材料或判断依据">${esc(row.review_note)}</textarea>
+        <div id="factReminderChoice">${renderReminderChoice(row)}</div>
       </section>
       <nav class="fact-turn" aria-label="切换文书事项">
         <button class="button small" type="button" data-fact-select="${esc(previous?.id)}" ${previous?'':'disabled'}>上一项</button>
@@ -2236,7 +2290,16 @@
       state.reviewDirty = true;
       showTimelineDraftState();
     }
-    if (event.target.matches('[data-note]')) { state.reviewDirty = true; captureReviews(); showUnsavedFactReview(); }
+    if (event.target.matches('[data-note]')) {
+      state.reviewDirty = true;
+      captureReviews();
+      const row = state.job.results.find(result => result.id === factView.selected);
+      if (row._remind === undefined && reminderOn(row)) {
+        row._remind = false;
+        refreshReminderChoice(row);
+      }
+      showUnsavedFactReview();
+    }
   });
   function knowledgeSourceLocation(ref) {
     return ref.path === '本次粘贴文书' ? ref.locator : sourceLocation(ref);
@@ -2320,12 +2383,25 @@
       if (factControl.closest('.fact-turn')) $('detailPanel').scrollIntoView({block:'start',behavior:scrollBehavior()});
       return;
     }
+    const previous = event.target.closest('[data-previous-correction]');
+    if (previous && !state.busy) return showPreviousCorrection(previous);
+    if (event.target.closest('[data-remind]') && !state.busy) {
+      const row = state.job.results.find(item => item.id === factView.selected);
+      row._remind = !reminderOn(row);
+      refreshReminderChoice(row);
+      $('factReminderChoice').querySelector('button').focus({preventScroll:true});
+      state.reviewDirty = true;
+      showUnsavedFactReview();
+      return;
+    }
     const review = event.target.closest('[data-review]');
     if (review && state.job?.status === 'completed' && state.job.kind === 'fact_check') {
       const item = review.closest('[data-result]');
       const row = state.job.results.find(result => result.id === item.dataset.result);
       if (row.review_status === review.dataset.review) return;
       row.review_status = review.dataset.review;
+      row._remind = false;
+      refreshReminderChoice(row);
       item.querySelectorAll('[data-review]').forEach(button=>button.setAttribute('aria-pressed',String(button===review)));
       const count = state.job.results.filter(result=>result.review_status && result.review_status!=='pending').length;
       $('factReviewCount').textContent = `${count} / ${state.job.results.length} 项已复核`;
@@ -2362,7 +2438,7 @@
     }
     busy(true);action.disabled=true;
     try{let updated;
-      if(action.id==='saveReview'){updated=await send(`${base(id)}/${job.id}/review`,'PUT',{revision:job.revision,reviews:job.results.map(row=>({id:row.id,status:row.review_status,note:row.review_note}))});}
+      if(action.id==='saveReview'){updated=await send(`${base(id)}/${job.id}/review`,'PUT',{revision:job.revision,reviews:job.results.map(row=>({id:row.id,status:row.review_status,note:row.review_note,remind:row._remind}))});}
       else updated=await send(`${base(id)}/${job.id}/${action.id==='cancelJob'?'cancel':'resume'}`,'POST');
       if(state.caseId===id&&state.job?.id===job.id){state.job=updated;state.reviewDirty=false;renderDetail();await refresh();if(action.id==='saveReview')toast('已保存复核并更新成果版本');}
     } catch (error) {

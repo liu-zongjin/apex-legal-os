@@ -9,6 +9,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -118,7 +119,45 @@ def _test_nodes(path: str) -> set[str]:
     return nodes
 
 
-def _check_rules(item: dict, ids: set[str], test_nodes: dict) -> None:
+def _source_symbols(path: str) -> set[str]:
+    """Find implementation anchors without importing the app or running Node."""
+    text = (ROOT / path).read_text(encoding="utf-8")
+    if path.endswith(".js"):
+        # A lexical check for identifiers and quoted keys in the frontend source.
+        # A quote in a regex (for example an HTML escape pattern) must not
+        # open a string spanning the next several hundred lines of source.
+        token = re.compile(
+            r'//[^\n\r]*|/\*.*?\*/|`(?:\\.|[^`\\])*`|'
+            r'(?<=[(=:,])\s*/(?![/*])(?:\\.|[^/\\\r\n])+/[dgimsuy]*|'
+            r"""["']([\w$]+)["'](?=\s*[:\]])|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|([\w$]+)""", re.S)
+        return {field or name for field, name in token.findall(text) if field or name}
+    if not path.endswith(".py"):
+        return set(re.findall(r"\w+", text))
+
+    symbols = set()
+    for node in ast.walk(ast.parse(text, filename=path)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            symbols.add(node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            symbols.add(node.id)
+        elif isinstance(node, ast.keyword) and node.arg:
+            symbols.add(node.arg)
+        else:
+            # Only mapping keys count as literal field names.
+            if isinstance(node, ast.Dict):
+                keys = node.keys
+            elif isinstance(node, ast.Subscript):
+                keys = [node.slice.value if isinstance(node.slice, ast.Index) else node.slice]
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                  and node.func.attr in {"get", "pop", "setdefault"}):
+                keys = node.args[:1]
+            else:
+                continue
+            symbols.update(key.value for key in keys if isinstance(key, ast.Constant) and isinstance(key.value, str))
+    return symbols
+
+
+def _check_rules(item: dict, ids: set[str], test_nodes: dict, symbols: dict) -> None:
     rules = item.get("rules", [])
     if not isinstance(rules, list):
         raise GuardFailure(f"{item['id']}.rules 必须是数组。")
@@ -138,8 +177,14 @@ def _check_rules(item: dict, ids: set[str], test_nodes: dict) -> None:
         for anchor in rule["anchors"]:
             path, _, symbol = anchor.partition("#")
             if (path not in item["source"] + item["consumers"] or not symbol.isidentifier()
-                    or not (ROOT / path).is_file() or Path(path).suffix not in TEXT_SUFFIXES
-                    or not re.search(r"\b" + re.escape(symbol) + r"\b", (ROOT / path).read_text(encoding="utf-8"))):
+                    or not (ROOT / path).is_file() or Path(path).suffix not in TEXT_SUFFIXES):
+                raise GuardFailure(f"{key} 找不到登记的源码标识：{anchor}")
+            if path not in symbols:
+                try:
+                    symbols[path] = _source_symbols(path)
+                except (OSError, SyntaxError, UnicodeError) as exc:
+                    raise GuardFailure(f"{key} 无法解析源码 {path}：{exc}") from exc
+            if symbol not in symbols[path]:
                 raise GuardFailure(f"{key} 找不到登记的源码标识：{anchor}")
         for test in rule["tests"]:
             path, _, node = test.partition("::")
@@ -174,14 +219,18 @@ def registry_check() -> None:
                 missing.append(f"{capability_id}: {pattern}")
     if missing:
         raise GuardFailure("登记表引用不存在：\n  " + "\n  ".join(missing))
-    rule_ids, test_nodes = set(), {}
+    rule_ids, test_nodes, symbols = set(), {}, {}
     for item in capabilities:
-        _check_rules(item, rule_ids, test_nodes)
+        _check_rules(item, rule_ids, test_nodes, symbols)
     print(f"共享能力登记表：{len(capabilities)} 项，{len(rule_ids)} 条规则，结构有效")
 
 
+def _normalize_path(path: str) -> str:
+    return Path(str(path).replace("\\", "/")).as_posix()
+
+
 def matching_capabilities(paths: Iterable[str]) -> List[dict]:
-    normalized = {Path(path).as_posix() for path in paths}
+    normalized = {_normalize_path(path) for path in paths}
     if normalized:
         manifest = "frontend/source-bundles.json"
         bundles = json.loads((ROOT / manifest).read_text(encoding="utf-8"))
@@ -191,9 +240,18 @@ def matching_capabilities(paths: Iterable[str]) -> List[dict]:
     matches = []
     for item in load_registry()["capabilities"]:
         patterns = item["source"] + item["consumers"] + item.get("tests", [])
-        if any(fnmatch.fnmatch(path, pattern) for path in normalized for pattern in patterns):
+        if (any(fnmatch.fnmatch(path, pattern) for path in normalized for pattern in patterns)
+                or any(ref in normalized for rule in item.get("rules", [])
+                       for ref in rule["anchors"] + rule["tests"])):
             matches.append(item)
     return matches
+
+
+def _test_command(rules: Iterable[dict]) -> str:
+    nodes = dict.fromkeys(test for rule in rules for test in rule["tests"])
+    if not nodes:
+        raise GuardFailure("没有匹配的规则测试，请核对选择范围。")
+    return shlex.join(["python3", "-m", "pytest", "-q", "--", *nodes])
 
 
 def _print_rule(rule: dict) -> None:
@@ -201,43 +259,54 @@ def _print_rule(rule: dict) -> None:
     print("      要求：" + rule["requirement"])
     print("      易错点：" + rule["pitfall"])
     print("      代码：" + "、".join(rule["anchors"]))
-    print("      回归：python3 -m pytest -q " + " ".join(rule["tests"]))
+    print("      回归：" + _test_command([rule]))
 
 
-def rules_report(terms: Sequence[str]) -> None:
+def rules_report(terms: Sequence[str], *, tests_only: bool = False) -> None:
     """Look up the small set of reviewed rules independently of the working tree."""
-    queries = [Path(term.replace("\\", "/")).as_posix().casefold() for term in terms]
-    found = False
+    queries = [_normalize_path(term).casefold() for term in terms]
+    found = []
     for item in load_registry()["capabilities"]:
         for rule in item.get("rules", []):
             text = "\n".join([item["id"], rule["id"], rule["when"], rule["requirement"],
                               rule["pitfall"], *rule["anchors"], *rule["tests"]]).casefold()
             if all(query in text for query in queries):
-                print(f"[{item['id']}]")
-                _print_rule(rule)
-                found = True
-    if not found:
+                found.append(rule)
+                if not tests_only:
+                    print(f"[{item['id']}]")
+                    _print_rule(rule)
+    if tests_only:
+        print(_test_command(found))
+    elif not found:
         print("未匹配已登记的规则，请查阅相关实现和测试。")
 
 
-def impact_report(paths: Sequence[str], *, details: bool = False) -> None:
+def impact_report(paths: Sequence[str], *, details: bool = False, tests_only: bool = False) -> None:
     explicit_paths = bool(paths)
     paths = list(paths) or changed_files()
+    selected = {_normalize_path(path) for path in paths}
+    matches = matching_capabilities(selected)
+    linked = {}
+    for item in matches:
+        linked[item["id"]] = [
+            rule for rule in item.get("rules", [])
+            if any(ref in selected or re.split(r"#|::", ref, maxsplit=1)[0] in selected
+                   for ref in rule["anchors"] + rule["tests"])
+        ]
+    if tests_only:
+        print(_test_command(rule for rules in linked.values() for rule in rules))
+        return
     print("指定文件：" if explicit_paths else "已跟踪的变更文件（新文件可手动指定）：")
     if not paths:
         print("  （当前没有已跟踪的修改）")
     for path in paths:
         print(f"  - {path}")
-    matches = matching_capabilities(paths)
     print("文件关联的共享能力（候选，需根据实际改动判断）：")
     if not matches:
         print("  （未匹配登记项；仍需搜索符号和接口引用）")
-    selected = {Path(path).as_posix() for path in paths}
     for item in matches:
         print(f"  - {item['id']} [{item['kind']}]")
-        rules = [rule for rule in item.get("rules", [])
-                 if any(a.partition("#")[0] in selected for a in rule["anchors"])
-                 or any(t.partition("::")[0] in selected for t in rule["tests"])]
+        rules = linked[item["id"]]
         if details:
             for rule in rules:
                 _print_rule(rule)
@@ -370,10 +439,13 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("preflight")
     impact = sub.add_parser("impact")
-    impact.add_argument("--details", action="store_true", help="显示候选能力的消费方和检查")
-    impact.add_argument("paths", nargs="*")
+    output = impact.add_mutually_exclusive_group()
+    output.add_argument("--details", action="store_true", help="显示候选能力的消费方和检查")
+    impact.add_argument("paths", nargs="*", help="文件、path#symbol 或完整 pytest 节点，可指定多项")
     rules = sub.add_parser("rules", help="按业务词、标识、路径或测试查询规则与历史反例")
     rules.add_argument("terms", nargs="*", help="多个关键词须同时命中同一条规则，省略则列出全部")
+    for target in (output, rules):
+        target.add_argument("--tests-only", action="store_true", help="只输出去重的 pytest 命令，不执行测试")
     sub.add_parser("secrets")
     sub.add_parser("registry")
     sub.add_parser("api-check")
@@ -385,9 +457,9 @@ def main() -> int:
         if args.command == "preflight":
             registry_check(); private_research_check(); secret_check(); impact_report([])
         elif args.command == "impact":
-            impact_report(args.paths, details=args.details)
+            impact_report(args.paths, details=args.details, tests_only=args.tests_only)
         elif args.command == "rules":
-            rules_report(args.terms)
+            rules_report(args.terms, tests_only=args.tests_only)
         elif args.command == "secrets":
             secret_check()
         elif args.command == "registry":

@@ -61,6 +61,63 @@ class EvidenceSemanticsTests(unittest.TestCase):
         self.assertFalse(evidence_gap('乙已签收', ['通知书落款为3日。送达回证载明乙于6日签收。']))
         self.assertFalse(evidence_gap('尚无法确认送达时间', ['通知书落款为3日']))
 
+    def test_independent_evidence_must_concern_the_same_payment(self):
+        claim = '甲方已支付货款100万元'
+        contract = '合同约定甲方应支付货款100万元'
+        for passages in (
+            [contract, '流水显示甲方已支付货款10万元'],
+            [contract + '，甲方实际支付货款10万元。'],
+            ['原告主张甲方已支付100万元，但本院查明甲方已支付10万元。'],
+            [contract, '乙方已支付货款100万元'],
+            [contract, '乙方已向甲方支付100万元'],
+            [contract, '甲方已收款100万元'],
+            ['甲方尚未支付100万元。收款账户为乙方。'],
+        ):
+            with self.subTest(passages=passages):
+                self.assertTrue(evidence_gap(claim, passages))
+        for passages in (
+            [contract, '甲方已支付货款1,000,000.00元。'],
+            [contract, '甲方已支付１，０００，０００元。'],
+            [contract + '，甲方实际支付货款100万元。'],
+            [contract, '乙方已收款100万元。'],
+            [contract, '乙方已收到甲方汇入的100万元。'],
+            [contract, '乙方已收到100万元。'],
+            [contract, '乙方代为支付100万元。'],
+            [contract, '原告已支付100万元。'],
+            [contract, '甲方已支付10万元。甲方另支付90万元。'],
+            [contract, '甲方已支付10万元。银行流水显示甲方已汇款100万元。'],
+        ):
+            with self.subTest(passages=passages):
+                self.assertFalse(evidence_gap(claim, passages))
+        self.assertFalse(evidence_gap('甲方已合计支付100万元', [contract, '甲方已支付10万元。']))
+        self.assertTrue(evidence_gap('甲方已收到货款100万元', ['合同约定乙方应向甲方支付货款100万元。']))
+        self.assertTrue(evidence_gap(claim, ['约定支付10万元。']))
+
+    def test_service_date_must_match_the_receipt_not_the_document_date(self):
+        document = '裁定书落款为2024年1月1日'
+        receipt = '回证载明乙于2024年1月11日签收'
+        for separator in ('。', '，'):
+            with self.subTest(separator=separator):
+                quote = document + separator + receipt
+                self.assertTrue(evidence_gap('乙于2024年1月1日签收', [quote]))
+                self.assertFalse(evidence_gap('乙于2024-01-11签收', [quote]))
+                self.assertFalse(evidence_gap('乙已签收', [quote]))
+
+    def test_unproved_payment_is_not_an_affirmative_finding(self):
+        claim = '法院认定甲已支付货款'
+        denial = '本院认为，该凭证不足以证明甲已支付货款'
+        self.assertTrue(evidence_gap(claim, [quote_context('甲已支付货款', denial)]))
+        refusal = '本院对甲已支付货款的主张不予采信。'
+        self.assertTrue(evidence_gap(claim, [refusal]))
+        self.assertFalse(evidence_gap(refusal, [refusal]))
+        for text in ('本院查明甲已支付货款，但不足以证明乙已交货。',
+                     '该凭证并非不能证明甲已支付货款。',
+                     '该凭证不能证明甲已支付货款的性质。',
+                     '甲已支付货款，对乙主张的利息不予采信。',
+                     '书面收据不足以证明甲已支付货款，但本院另查明甲已支付货款。'):
+            with self.subTest(text=text):
+                self.assertFalse(evidence_gap(claim, [text]))
+
     def test_excerpt_uses_its_own_sentence_and_retains_other_occurrences(self):
         phrase = '甲已支付全部货款'
         claim = '法院认定' + phrase

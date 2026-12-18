@@ -68,6 +68,61 @@ class SemanticTests(unittest.TestCase):
         ):
             with self.subTest(user=user, holding=holding):
                 self.assertFalse(direction_gap(user, [holding], 'support'))
+
+    def test_reason_must_preserve_negation_conditions_and_rejection_in_context(self):
+        from backend.public_case_semantics import direction_gap
+        reason = '对仓储人的留置权请求应予支持'
+        for text in (
+            '本院认为，不能认定' + reason,
+            '本院认为，现有证据不足以证明“' + reason + '”。',
+            '本院认为，仅在合法占有时，' + reason,
+            '若能证明合法占有，' + reason,
+            '本院认为，' + reason + '的主张不能成立。',
+            '一审法院认为，' + reason + '，本院认为该认定错误。',
+            '上诉人提出“' + reason + '”，本院对此不予采纳。',
+        ):
+            for stance in ('support', 'oppose'):
+                with self.subTest(text=text, stance=stance):
+                    self.assertTrue(direction_gap(reason, [reason], stance, holding=text))
+        for quote, text in (
+            (reason, '一审法院认为，' + reason + '，本院予以确认。'),
+            (reason, '本院认为，' + reason + '。但其他请求不能成立。'),
+            (reason, '本院认为，不能认定合同无效。' + reason),
+            ('仅在合法占有时，' + reason, '本院认为，仅在合法占有时，' + reason),
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(direction_gap(reason, [quote], 'support', holding=text))
+
+    def test_current_holding_takes_precedence_over_reported_opinion(self):
+        from backend.public_case_semantics import direction_gap
+        for reported in ('一审法院认为，', '原告主张，'):
+            text = reported + '租赁合同无效。本院认为，租赁合同有效。'
+            with self.subTest(text=text):
+                self.assertFalse(direction_gap('租赁合同有效', [text], 'support', holding=text))
+                self.assertFalse(direction_gap('租赁合同无效', [text], 'oppose', holding=text))
+                self.assertTrue(direction_gap('租赁合同无效', [text], 'support', holding=text))
+        for text in ('原告主张，租赁合同有效，本院认为该主张不成立。',
+                     '一审法院认为，租赁合同有效。本院认为该认定错误。',
+                     '本院认为，租赁合同有效的主张不能成立。'):
+            with self.subTest(text=text):
+                self.assertTrue(direction_gap('租赁合同有效', [text], 'support', holding=text))
+                self.assertFalse(direction_gap('租赁合同有效', [text], 'limit', holding=text))
+                self.assertFalse(direction_gap('担保合同有效', [text], 'support', holding=text))
+
+    def test_repeated_fragment_cannot_point_a_report_at_a_negated_occurrence(self):
+        from backend.case_search_report import report_evidence
+        from backend.public_case_semantics import direction_gap
+        reason = '对仓储人的留置权请求应予支持'
+        full = '本院认为，' + reason
+        text = '不能认定' + reason + '。' + full + '。'
+        case = dict(case_number='（2024）示民终9号', source_kind='public_web', body_fetched=True, holding=text)
+        def report(quote):
+            return report_evidence(dict(case, semantic_assessment=dict(stance='support', quote=quote)))
+        self.assertTrue(direction_gap(reason, [reason], 'support', holding=text))
+        self.assertFalse(report(reason))
+        self.assertFalse(direction_gap(reason, [full], 'support', holding=text))
+        self.assertEqual(report(full)['report_case']['excerpt'], full + '。')
+
     def test_missing_or_contradicted_fact_blocks_support(self):
         for status in ('missing','contradicted'):
             item=self.item();item['fact_checks'][0]['status']=status

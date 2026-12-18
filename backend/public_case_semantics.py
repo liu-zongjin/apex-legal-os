@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 
+from .case_material_research import _REJECTION, _intact_quote
 from .evidence_semantics import court_reason_gap, evidence_gap, quote_context
 
 
@@ -17,7 +18,7 @@ _PREDICATES = (
 )
 
 
-def _propositions(text):
+def _propositions(text, *, court=False):
     text = re.sub(r'[\s“”「」《》*]', '', text)
     # Keep the explicit object. No inference from a bare word like “支持”,
     # references to the requested side, or the outcome of a different claim.
@@ -42,7 +43,26 @@ def _propositions(text):
                     subject = re.sub(r'的?(?:诉讼请求|请求|主张|诉请)$', '', subject)
                     if len(subject) < 2 or subject in ('原告','被告','上诉人','申请人','该项','上述','其他','全部'):
                         continue
-                yield kind, subject, not match[0].startswith(('不','无','未')) and '驳回' not in match[0]
+                if court and _REJECTION.match(sentence[match.end():].lstrip('，,')):
+                    # Rejecting an assertion alone need not prove its converse.
+                    yield kind, subject, None
+                else:
+                    yield kind, subject, not match[0].startswith(('不','无','未')) and '驳回' not in match[0]
+
+
+def _court_propositions(reason):
+    # A court may repeat another speaker's opinion and then decide the
+    # very same issue differently. Compare only its own explicit ruling.
+    reason = ''.join(reason.split())
+    ruling = re.search(r'本院(?:认为|认定|确认)', reason)
+    if ruling and ruling.start():
+        reported = reason[:ruling.start()]
+        if court_reason_gap(reported, reported):
+            reason = reason[ruling.start():]
+            if _REJECTION.match(reason):
+                for kind, subject, _ in _propositions(reported):
+                    yield kind, subject, None
+    yield from _propositions(reason, court=True)
 
 
 def direction_gap(question, reasons, stance, *, holding=''):
@@ -52,12 +72,19 @@ def direction_gap(question, reasons, stance, *, holding=''):
             gap = court_reason_gap(reason, holding)
             if gap:
                 return gap
+            if not _intact_quote(reason, holding):
+                return '裁判引文未能完整保留原文语境，请核对否定、条件及本审是否采纳。'
+    if stance not in ('support', 'oppose'):
+        return ''
     targets = set(_propositions(question))
     if len(targets) != 1:
         return ''
     kind, subject, positive = targets.pop()
-    comparisons = {sign for reason in reasons for relation, other, sign in _propositions(reason)
+    comparisons = {sign for reason in reasons for relation, other, sign in _court_propositions(reason)
                    if kind == relation and subject == other}
+    if comparisons == {None}:
+        return '引文中的观点未获本审采纳，请核对法院对所问命题的实际判断。'
+    comparisons.discard(None)
     if not comparisons:
         return ''
     if len(comparisons) > 1:
@@ -318,7 +345,6 @@ def apply_counter_review(assessments,value,holdings=None):
                         for k in ('point','difference'))):
             item.update(stance='analogy',point=review['point'].strip(),difference=review['difference'].strip())
         if item['stance'] == 'analogy':
-            from .case_material_research import _intact_quote
             holding = (holdings or {}).get(index, '')
             if disclaims_basis(item.get('difference')):
                 item.update(stance='related', reason='差异说明明确指出所问理由未被采纳。'+item['difference'])
@@ -331,7 +357,8 @@ def apply_counter_review(assessments,value,holdings=None):
                 item.update(stance='uncertain', reason='分论点括注超出本审说理，需另行核对')
                 continue
             if (verdict == 'analogous' and isinstance(quote, str) and 10 <= len(quote) <= 1400
-                    and _intact_quote(quote, holding) and _intact_quote(item['quote'], holding)):
+                    and _intact_quote(quote, holding) and _intact_quote(item['quote'], holding)
+                    and not court_reason_gap(quote, holding)):
                 item.update(quote=quote, counter_review={'verdict':verdict,'reason':str(review.get('reason',''))[:220]})
             else:
                 item.update(stance='uncertain', reason='分论点尚未通过独立原文复核')

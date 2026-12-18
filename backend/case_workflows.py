@@ -38,6 +38,7 @@ from .pdf_assembly import append_document, numbered_copy
 from .case_archive import _convert_word
 from .citation_locations import display_locator
 from .case_timeline_discovery import arbitration_party
+from .case_review import previous_correction, set_review_reminder
 from .evidence_semantics import evidence_gap, quote_context
 from . import ai_context, ai_input
 from .legal_knowledge import parse_model_json
@@ -924,6 +925,9 @@ class CaseWorkflowService:
                'message': '等待办理', 'steps': [], 'error': ''}
         if timeline_materials:
             job['timeline_materials'] = {'id': timeline['id'], 'paths': selected}
+        if kind == 'fact_check':
+            # Order repeated checks even when the next draft arrives in the same second.
+            job['created_at'] = dt.datetime.now(dt.timezone.utc).isoformat(timespec='microseconds')
         if kind in {'timeline', 'material_analysis'}:job['export_options']=export_options
         if kind == 'timeline':
             # Preserve creation ordering even if an older timeline is reviewed later.
@@ -2064,6 +2068,25 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         service.launch(root, job)
         return public_job(job)
 
+    @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/review-reminder/{item_id}')
+    def review_reminder(case_id: int, job_id: str, item_id: str, revision: int, response: Response):
+        response.headers['Cache-Control'] = 'no-store'
+        with service.lock, case_folder_lock:
+            root, job = service.load(case_id, job_id)
+            if job['kind'] != 'fact_check' or job['status'] != 'completed' or job['revision'] != revision:
+                raise HTTPException(409, '请重新打开已完成的事实核对记录')
+            row = next((item for item in job['results'] if item['id'] == item_id), None)
+            if not row:
+                raise HTTPException(404, '核对事项不存在')
+            result = previous_correction(job, row, service.list(case_id)['items'])
+            if 'correction' in result:
+                # On demand only. Re-read the selected versions, never the entire case folder.
+                for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
+                    service.source(root, item['path'], item['sha256'], job['created_at'])
+                if service.root(case_id) != root:
+                    raise HTTPException(409, '案件文件夹绑定已变化')
+            return result
+
     @app.put('/api/case-workflows/cases/{case_id}/tasks/{job_id}/review')
     async def review(case_id: int, job_id: str, request: Request):
         require_action(request)
@@ -2083,6 +2106,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 by_id = {str(row.get('id')): row for row in updates if isinstance(row, dict)}
                 if len(by_id) != len(updates) or set(by_id) != {row['id'] for row in job['results']}:
                     raise HTTPException(422, '主张编号不一致')
+                reviewed_at = stamp()
                 for row in job['results']:
                     update = by_id[row['id']]
                     status = update.get('status')
@@ -2091,6 +2115,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     note = plain(update.get('note', ''), 2000)
                     if status in {'rejected', 'amended'} and not note:
                         raise HTTPException(422, '否定或修改时请填写人工意见')
+                    set_review_reminder(job, row, update, status, note, reviewed_at)
                     row['review_status'], row['review_note'] = status, note
                 for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
                     service.source(root, item['path'], item['sha256'])
@@ -2103,7 +2128,12 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
                         service.source(root,item['path'],item['sha256'])
                     job['artifacts'] = [{'name': p.name, 'path': str(p.relative_to(service.directory(root, job_id))), 'sha256': digest(p)} for p in sorted(folder.iterdir())]
-                    job['versions'].append({'revision': job['revision'], 'artifacts': job['artifacts'], 'at': stamp()})
+                    version = {'revision': job['revision'], 'artifacts': job['artifacts'], 'at': stamp()}
+                    choices = {key: value['enabled'] for key, value in job.get('review_reminders', {}).items()
+                               if value['revision'] == job['revision']}
+                    if choices:
+                        version['reminder_changes'] = choices
+                    job['versions'].append(version)
                     service.save(root, job)
                 except Exception:
                     shutil.rmtree(folder, ignore_errors=True)

@@ -113,6 +113,9 @@ class CaseRetrieval(unittest.IsolatedAsyncioTestCase):
             (OPPOSITE, OPPOSITE, OPPOSITE, '反向裁判', False),
             (REASON, '一审法院认为，' + REASON, REASON, '直接支持', False),
             (REASON, '一审法院认为，' + REASON + '，本院予以维持', REASON, '直接支持', True),
+            (REASON, '一审法院认为，' + REASON + '，本院认为该认定错误', REASON, '直接支持', False),
+            (REASON, '仅在合法占有时，' + REASON, REASON, '直接支持', False),
+            (REASON, '本院认为，' + REASON + '。但其他请求不能成立', REASON, '直接支持', True),
         ):
             text = f'{label}。法院查明“{FACT}”，认为“{quote}”【依据2】'
             prep = AsyncMock(return_value=(json.dumps(dict(query=BASE, issues=[ISSUE])), '', 'model'))

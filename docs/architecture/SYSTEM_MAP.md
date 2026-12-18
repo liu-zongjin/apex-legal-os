@@ -10,6 +10,14 @@ check validates these references, while running the named tests checks the
 behavior. Entries describe reviewed project decisions. Keep client records
 and raw conversations out of them.
 
+For a specific implementation, use
+`python3 scripts/apex_guard.py impact --tests-only 'backend/case_workflows.py#save_review'`.
+The same selector accepts a full pytest node. `rules --tests-only` accepts
+business terms. Both commands print one deduplicated test command and fail
+on an empty selection. Python identifiers are checked against syntax trees.
+JavaScript identifiers are checked lexically. A valid link does not establish
+runtime coverage.
+
 `backend/evidence_semantics.py` checks the role of cited material locally.
 It can flag a specific gap but cannot certify that a fact is true. It does
 not fetch new evidence or save case knowledge. The following paths differ
@@ -32,6 +40,35 @@ in which evidence they can check.
   won. Unrecognized phrases and complex issues still require substantive
   review. Standalone conflicts stay pending. A judgment cited in a withdrawn
   combined comparison remains available for explicit comparison in reports.
+  Check the first occurrence used in the report for clipped negation, conditions
+  and corrections to quoted lower-court opinions. Distinguish the current
+  court's own ruling from its account of other positions.
+- Where an obligation or a document date leaves a gap, another event with a
+  different unambiguous amount, day or payment role cannot fill it. A total
+  across instalments or an ambiguous party mapping requires human review.
+
+### Opt-in reminders for fact reviews
+
+In the fact workbench, the lawyer can enable a reminder when rejecting the
+initial classification or requesting changes to a fact with a literal source.
+The original task keeps the note, evidence and conditions. The review PUT
+records the choice by row in `review_reminders` and its change in the immutable
+revision history. Saving from an older client preserves an unchanged choice
+and retires one whose opinion changed. Disabling a reminder preserves the
+original reviewed work product.
+
+The client indicates potential matches from loaded case history. On expansion
+only, GET `/api/case-workflows/cases/{case_id}/tasks/{job_id}/review-reminder/{item_id}`
+checks the current revision and the newest earlier reviewed task for that
+sentence within the ordinary 100-task history. A later review without consent
+or a withdrawal blocks fallback to earlier advice. A unique exact sentence,
+matching fact type, initial classification, selected paths and hashes, plus
+matching quotations and positions are required. The service verifies the
+current originals and case binding before returning an opinion. An expired
+match gives a reason without returning its note. Changing the rest of a
+draft can change meaning, so the reminder is read-only and never decides
+the new review. No separate store, global memory, automatic OCR, model
+request or report entry is created by this comparison.
 
 ## Shared file picker (2026-12-17)
 

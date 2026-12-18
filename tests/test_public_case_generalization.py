@@ -287,21 +287,25 @@ class OutputBoundariesTests(unittest.IsolatedAsyncioTestCase):
     async def test_direction_mismatch_survives_model_review_but_cannot_enter_support_report(self):
         question = '检索支持以下命题的裁判：对仓储人的留置权请求应予支持。'
         fact = '仓储人实际占有该货物'
-        reasons = ['对仓储人的留置权请求应予支持。', '对仓储人的留置权请求不予支持。']
+        reasons = ['对仓储人的留置权请求应予支持。', '对仓储人的留置权请求不予支持。',
+                   '不能认定对仓储人的留置权请求应予支持。']
         cases = [dict(title='仓储合同纠纷', case_number=f'（2024）示民终{i+1}号',
                       source_url=f'https://example.invalid/{i}', source='公开存档', holding=quote,
                       adjudicated_facts=fact, source_kind='public_web', body_fetched=True,
                       retrieved_by=[], remote_score=.5) for i, quote in enumerate(reasons)]
-        replies = [
-            {'groups':[['留置权']], 'queries':['仓储 留置权'],
-             'paths':[{'required_facts':[fact], 'queries':['仓储 留置权']}]},
-            {'cases':[dict(index=i, path_id='p0', quote=quote, stance='support', fact_checks=[
-                dict(fact_index=0, status='established', quote=fact, proof_kind='court_finding')
-            ]) for i, quote in enumerate(reasons)]},
-            {'reviews':[dict(index=i, verdict='supported') for i in range(2)]},
-        ]
-        async def model(*args, **kwargs):
-            return {'text':json.dumps(replies.pop(0), ensure_ascii=False)}, 'fixture'
+        async def model(_model, messages, **kwargs):
+            text = messages[1]['content']
+            data = {} if text == question else json.loads(text)
+            if 'evidence' in data:
+                reply = {'cases':[dict(index=r['index'], path_id='p0', quote=r['holding'].replace('不能认定', ''),
+                    stance='support', fact_checks=[dict(fact_index=0, status='established', quote=fact,
+                    proof_kind='court_finding')]) for r in data['evidence']]}
+            elif 'assessments' in data:
+                reply = {'reviews':[dict(index=r['index'], verdict='supported') for r in data['assessments']]}
+            else:
+                reply = {'groups':[['留置权']], 'queries':['仓储 留置权'],
+                         'paths':[{'required_facts':[fact], 'queries':['仓储 留置权']}]}
+            return {'text':json.dumps(reply, ensure_ascii=False)}, 'fixture'
         search = AsyncMock(return_value=dict(cases=cases, coverage={}, metrics={}, retrieval_runs=[], errors=[]))
         with patch('backend.public_case_answer.search_cases_structured', search):
             value = await answer_public_cases(question, 'fixture', None, None, resolve=AsyncMock(return_value=question),
@@ -310,6 +314,8 @@ class OutputBoundariesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(value['case_research']['coverage']['counts']['support'], 1)
         self.assertIn('方向', value['case_research']['pending_cases'][0]['reason'])
         self.assertEqual(value['case_research']['pending_cases'][0]['case_number'], '（2024）示民终2号')
+        self.assertEqual(value['case_research']['pending_cases'][1]['case_number'], '（2024）示民终3号')
+        self.assertIn('否定', value['case_research']['pending_cases'][1]['reason'])
 
     async def test_same_result_wrong_instrument_and_opposite_stay_out_of_support_report(self):
         question='检索支持以下观点的案例：仅有《验收书》不足以确认货物交付。'
@@ -350,6 +356,14 @@ class OutputBoundariesTests(unittest.IsolatedAsyncioTestCase):
         for verdict in ['opposes','supported']:
             result=apply_counter_review({0:dict(row)},{'reviews':[dict(review,verdict=verdict)]},{0:quote})
             self.assertEqual(result[0]['stance'],'related')
+
+    def test_independent_review_cannot_reuse_a_lower_court_opinion_as_a_subpoint(self):
+        from backend.public_case_semantics import apply_counter_review
+        quote = '仅凭签收单不足以证明货物已经交付'
+        row = dict(stance='analogy', quote=quote, point=quote, difference='未查明有无约定交付期限。')
+        review = {'reviews':[dict(index=0, verdict='analogous', quote=quote)]}
+        self.assertEqual(apply_counter_review({0:dict(row)}, review, {0:'一审认为，' + quote})[0]['stance'], 'uncertain')
+        self.assertEqual(apply_counter_review({0:dict(row)}, review, {0:'本院认为，' + quote})[0]['stance'], 'analogy')
 
     def test_a_supported_quote_does_not_establish_the_models_parenthetical_inference(self):
         from backend.public_case_semantics import apply_counter_review

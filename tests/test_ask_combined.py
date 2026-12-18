@@ -551,6 +551,19 @@ class AnswerFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('【依据2】。甲已支付货款【依据3】。合同约定甲应支付货款【依据2】。', result['answer'])
         self.assertEqual([s['quote'] for s in result['cited_sources']], [clerk, contract, rows[2]['chunk_text']])
 
+    def test_one_passage_can_contain_both_promised_and_paid_amounts(self):
+        from backend.case_files import _audit_folder_answer
+        body = '合同约定甲方应支付货款100万元。银行流水显示甲方已支付货款10万元。'
+        answer = '甲方已支付货款100万元【依据1】。甲方实际支付货款10万元【依据1】。'
+        warnings = []
+        checked = ask_combined.guard_file_answer(answer, [dict(kind='files', file_span=body)], warnings)
+        self.assertTrue(warnings)
+        self.assertTrue(checked.startswith('待核实'))
+        self.assertTrue(checked.endswith('【依据1】。甲方实际支付货款10万元【依据1】。'))
+        local = dict(chunk_index=0, locator='原文', chunk_text=body)
+        self.assertEqual(_audit_folder_answer(answer.replace('【依据1】', '[FILE:1]'), [local]),
+                         (checked.replace('【依据1】', '[FILE:1]'), warnings))
+
     def test_no_file_fact_withdrawal_for_mixed_ambiguous_or_nonliteral_material(self):
         from backend.case_files import _audit_folder_answer
         item = dict(kind='files', file_span='合同约定甲应支付货款。')

@@ -1104,6 +1104,104 @@ class WorkflowTests(unittest.TestCase):
                 wb=load_workbook(path);self.assertEqual(wb.active.max_row,3);wb.close()
             if path.suffix=='.docx':self.assertIn('事实核对',Document(path).paragraphs[0].text)
 
+    def review_first(self, job, **changes):
+        rows = [dict(id=row['id'], status=row['review_status'], note=row['review_note']) for row in job['results']]
+        rows[0].update(changes)
+        return self.client.put(f"/api/case-workflows/cases/1/tasks/{job['id']}/review",
+                               json={'revision': job['revision'], 'reviews': rows})
+
+    def test_fact_reminder_needs_consent_and_never_becomes_evidence_or_a_model_input(self):
+        old = self.fact()
+        note = '请核对发票，不可仅凭价款推断实付。'
+        old = self.review_first(old, status='rejected', note=note).json()
+        self.assertNotIn('review_reminders', old)
+        with patch.object(self.service, 'call_ai', wraps=self.service.call_ai) as model:
+            current = self.done(self.create({'kind':'fact_check','paths':['合同.txt'],
+                                             'draft':'新增前言。价款10000元。'}).json())
+            self.assertEqual(model.await_count, 1)
+            self.assertNotIn(note, str(model.call_args))
+        base = f"/api/case-workflows/cases/1/tasks/{current['id']}"
+        url = base + '/review-reminder/2?revision=1'
+        self.assertNotIn('correction', self.client.get(url).json())
+        old = self.review_first(old, remind=True).json()
+        self.assertEqual(old['versions'][-1]['reminder_changes'], {'1':True})
+        with patch.object(self.service, 'source', wraps=self.service.source) as read:
+            response = self.client.get(url)
+            self.assertEqual(read.call_count, 1)
+        self.assertEqual(response.headers['cache-control'], 'no-store')
+        hint = response.json()['correction']
+        self.assertEqual((hint['note'], hint['status'], hint['task_id'], hint['item_id'], hint['revision']),
+                         (note, 'rejected', old['id'], '1', 3))
+        self.assertEqual(self.client.get(url.replace('/cases/1/', '/cases/2/')).status_code, 404)
+        self.assertEqual(self.client.get(url.replace('revision=1','revision=0')).status_code, 409)
+        self.assertNotIn('correction', self.client.get(url.replace('reminder/2', 'reminder/1')).json())
+        self.assertEqual(self.client.get(base).json(), current)
+        self.assertEqual(current['results'][1]['review_status'], 'pending')
+        self.assertNotIn(note, str(current))
+        report = next(item for item in current['artifacts'] if item['name'].endswith('.md'))
+        self.assertNotIn(note, (self.service.directory(self.root, current['id']) / report['path']).read_text())
+        with patch.object(self.service, 'call_ai', wraps=self.service.call_ai) as model:
+            later = self.fact()
+            self.assertEqual(model.await_count, 1)
+            self.assertNotIn(note, str(model.call_args))
+            self.assertNotIn(note, str(later))
+
+    def test_fact_reminder_withdrawal_and_newer_review_block_earlier_corrections(self):
+        first = self.review_first(self.fact(), status='rejected', note='更早的纠正', remind=True).json()
+        old = self.review_first(self.fact(), status='amended', note='新意见', remind=True).json()
+        job = self.fact()
+        url = f"/api/case-workflows/cases/1/tasks/{job['id']}/review-reminder/1?revision=1"
+        self.assertEqual(self.client.get(url).json()['correction']['task_id'], old['id'])
+        # A legacy client saving a different item may not revoke this choice.
+        old = self.review_first(old).json()
+        self.assertEqual(self.client.get(url).json()['correction']['revision'], 2)
+        off = self.review_first(old, remind=False).json()
+        self.assertEqual(off['versions'][-1]['reminder_changes'], {'1':False})
+        self.assertFalse(off['review_reminders']['1']['enabled'])
+        self.assertNotIn('correction', self.client.get(url).json())
+        self.assertEqual(self.review_first(old, remind=True).status_code, 409)
+        active = self.review_first(off, remind=True).json()
+        self.assertIn('correction', self.client.get(url).json())
+        changed = self.review_first(active, note='旧客户端修改内容').json()
+        self.assertFalse(changed['review_reminders']['1']['enabled'])
+        self.assertNotIn('correction', self.client.get(url).json())
+        self.assertEqual(first['results'][0]['review_note'], '更早的纠正')
+
+    def test_fact_reminder_rechecks_versions_and_rejects_changed_context(self):
+        job = self.fact()
+        for changes in ({'status':'confirmed','note':'初核无误','remind':True},
+                        {'status':'amended','note':'改写','remind':'true'},
+                        {'status':'rejected','note':'','remind':True}):
+            self.assertEqual(self.review_first(job, **changes).status_code, 422)
+        old = self.review_first(job, status='amended', note='活动提醒', remind=True).json()
+        current = self.fact()
+        from backend.case_review import previous_correction
+        import copy
+        for change in ('quote','locator','statement_type','status','case_id','sources','duplicate','evidence'):
+            with self.subTest(change=change):
+                newer = copy.deepcopy(current)
+                row = newer['results'][0]
+                if change in ('quote','locator'):
+                    row['evidence'][0][change] = '另一段原文'
+                elif change == 'case_id':
+                    newer['case_id'] = 2
+                elif change == 'sources':
+                    newer['sources'].append({'path':'新材料.txt','sha256':'other'})
+                elif change == 'duplicate':
+                    newer['results'].append(row)
+                elif change == 'evidence':
+                    row['evidence'] = []
+                else:
+                    row[change] = 'legal' if change == 'statement_type' else 'contradicted'
+                self.assertNotIn('correction', previous_correction(newer, row, [old]))
+        url = f"/api/case-workflows/cases/1/tasks/{current['id']}/review-reminder/1?revision=1"
+        (self.root / '合同.txt').write_text('合同约定价款10000元。新增变更条款。')
+        self.assertEqual(self.client.get(url).status_code, 409)
+        newer = self.fact()
+        result = self.client.get(url.replace(current['id'], newer['id'])).json()
+        self.assertIn('材料', result['reason'])
+        self.assertNotIn('活动提醒', str(result))
+
     def test_hallucinated_quote_is_never_support(self):
         row=validate_classification({'id':'1','claim':'主张'}, {'status':'supported','evidence':[{'source_id':'1','quote':'原文中没有这一句'}]}, [{'id':'1','text':'合同价款10000元。','path':'a','sha256':'h','locator':'第1页','chunk_index':0}])
         self.assertEqual(row['status'],'not_found');self.assertEqual(row['evidence'],[])

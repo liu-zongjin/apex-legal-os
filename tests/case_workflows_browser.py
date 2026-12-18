@@ -15,6 +15,63 @@ from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 
 
+def check_fact_reminders(browser, base, output):
+    """A lawyer opts in once. A later review can compare but stays independent."""
+    page = browser.new_page(viewport={'width':1120, 'height':860}, reduced_motion='reduce')
+    page.set_default_timeout(6000)
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    url = base + '/api/case-workflows/cases/1/tasks'
+
+    def fresh_review():
+        response = page.request.post(url, data={'kind':'fact_check','paths':['03_草稿.txt'],'draft':'价款为10000元。'})
+        assert response.ok, response.text()
+        task_id = response.json()['id']
+        page.goto(base + '/case-workflows?mode=fact&case_id=1')
+        page.locator(f'[data-workspace-job="{task_id}"][aria-current=true]').wait_for(state='attached')
+        page.locator('#saveReview').wait_for()
+        return task_id
+
+    origin = fresh_review()
+    assert not page.locator('[data-remind]').count()
+    page.locator('[data-review=rejected]').click()
+    note = '请核对付款凭证，<b>价款</b>不能证明已支付。'
+    page.locator('#factNote').fill(note)
+    choice = page.locator('[data-remind]')
+    assert choice.get_attribute('aria-pressed') == 'false'
+    choice.press('Space')
+    assert choice.get_attribute('aria-pressed') == 'true'
+    page.locator('#saveReview').click()
+    page.get_by_text('当前成果第 2 版', exact=True).wait_for()
+    assert choice.get_attribute('aria-pressed') == 'true'
+    fresh_review()
+    compare = page.locator('[data-previous-correction]')
+    compare.click()
+    previous = page.locator('#factPreviousNote')
+    previous.get_by_text(note, exact=True).wait_for()
+    assert not previous.locator('b').count()
+    assert page.locator('#factNote').input_value() == ''
+    assert page.locator('[data-review=pending]').get_attribute('aria-pressed') == 'true'
+    assert page.locator('#saveReview').is_disabled()
+    page.locator('.fact-human-review').screenshot(path=str(output/'历史纠正.png'))
+    page.set_viewport_size({'width':680, 'height':810})
+    page.evaluate("window.postMessage({type:'theme',dark:true},location.origin)")
+    page.wait_for_function("document.documentElement.classList.contains('dark-mode')")
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.locator('.fact-human-review').screenshot(path=str(output/'历史纠正-窄屏.png'))
+    compare.click()
+    assert previous.is_hidden()
+    page.locator('#workspaceHistory > summary').click()
+    page.locator(f'[data-workspace-job="{origin}"]').click()
+    choice.click()
+    page.locator('#saveReview').click()
+    page.get_by_text('当前成果第 3 版', exact=True).wait_for()
+    fresh_review()
+    assert not compare.count()
+    assert not errors, errors
+    page.close()
+
+
 def run(output):
     output.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='stella-workflow-browser-') as tmp:
@@ -614,6 +671,7 @@ def run(output):
                 assert page.evaluate('window.archiveAssignment.itemCode')=='evidence'
                 assert page.evaluate('window.archiveAssignment.paths')==['01_合同.pdf']
                 assert not errors,errors
+                check_fact_reminders(browser, base, output)
                 browser.close()
             (output/'browser-result.json').write_text(json.dumps({'passed':True,'console_errors':errors,'fixture_model':True,'scenarios':['真实文件选择','事实初核','人工复核及版本','原文打开','定稿文书与证据关联','AI摘要建议','合并与拆分','选页边界','草稿保存及刷新恢复','证据顺序调整','PDF和Office导出','1440和1024明暗页面','时间轴逐字出处及修订保存','时间轴补录与刷新恢复','六种时间轴导出','三种导出样式及实际预览','隐藏依据后保存与刷新恢复']},ensure_ascii=False,indent=2))
             print('Browser workflow scenarios passed; screenshots and artifacts:',output)

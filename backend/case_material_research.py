@@ -264,31 +264,43 @@ def material_shortlist(cases, selected, limit, plan):
 
 _FIRM_LABEL = re.compile(r'直接支持|限制或反向|反向案例|反向裁判|直接反对')
 _QUOTE = re.compile(r'“([^“”\n]{6,600})”')
-_NEGATED = re.compile(r'(?:不(?:应当|能|予|得|宜|再|应)?|未(?:能|曾|予)?|无(?:法)?|并非|没有|不能认定|除非|仅在)$')
+_NEGATED = re.compile(
+    r'(?:不(?:应当|能|予|得|宜|再|应)?|未(?:能|曾|予)?|无(?:法)?|并非|没有|除非|仅在|'
+    r'(?:不能|不应|不予|未能|无法|不足以?|尚难|没有证据)(?:据此)?(?:认定|证明|确认|推定))$')
+_CONDITION = re.compile(r'(?:仅在|只有在|除非|如果|假如|倘若|若(?!干))[^，,。；！？]{1,60}[，,](?:本院认为[，,]?)?$')
+_REJECTION = re.compile(
+    r'(?:的(?:主张|观点|意见|理由|抗辩|认定)[，,]?)?(?:本院(?:认为|对此)?[，,]?)?'
+    r'(?:(?:该|此|上述)(?:主张|观点|意见|理由|认定))?'
+    r'(?:不成立|不能成立|不予(?:支持|采纳|认可|采信|确认)|并无依据|有误|错误|不当|予以纠正)')
 
 
-def _intact_quote(quote, source):
-    from .public_case_semantics import _contains_quote
-    if '〔有段落省略〕' in quote or not _contains_quote(quote, source):
-        return False
+def _intact_quote(quote, source, *, fact=False):
+    # Both the review context and the report use the first occurrence. A
+    # later, less qualified occurrence must not validate a different excerpt.
     text = ''.join(source.split())
     needle = ''.join(quote.split())
-    if len(needle) < 6:
+    pos = text.find(needle)
+    if pos < 0 or len(needle) < 6 or '〔有段落省略〕' in needle:
         return False
-    for match in re.finditer(re.escape(needle), text):
-        start = max(text.rfind(stop, 0, match.start()) for stop in '。！？；') + 1
-        if _PLEADING.search(text[start:start + 40]):
-            continue
-        before = text[max(0, match.start() - 8):match.start()]
-        after = text[match.end():match.end() + 12].lstrip('，,。；')
-        if _NEGATED.search(before) or re.match(r'但|除外|不成立|不予支持|不能成立|不予采纳|并无依据', after):
-            continue
-        return True
-    return False
+    start = max(text.rfind(stop, 0, pos) for stop in '。！？；') + 1
+    if _PLEADING.search(text[start:start + 40]) and (fact or not re.search(r'本院(?:认为|认定|予以|不予)', needle)):
+        return False
+    before = text[max(start, pos - 80):pos].rstrip('“「')
+    end = pos + len(needle)
+    tail = text[end:end + 48].lstrip('”」')
+    after = tail.lstrip('，,。；')
+    if _NEGATED.search(before) or _CONDITION.search(before) or _REJECTION.match(after):
+        return False
+    # A new sentence expressly about other claims does not qualify this ruling.
+    if after.startswith('但'):
+        separate = needle.endswith(('。', '；')) or tail.startswith(('。', '；'))
+        return separate and bool(re.match(r'但是?(?:对于?)?(?:其他|其余|另行提出的)(?:诉讼请求|请求|诉请)', after))
+    return not after.startswith('除外')
 
 
 def _verified_reasons(line, case):
     from .public_case_discovery import _docket_key
+    from .public_case_semantics import _contains_quote
     from .public_case_web import _CASE_NUMBER_RE
     number = (case.get('case_metadata') or {}).get('case_number')
     if not number or any(_docket_key(n) != _docket_key(number) for n in _CASE_NUMBER_RE.findall(line)):
@@ -301,8 +313,9 @@ def _verified_reasons(line, case):
     quotes = list(dict.fromkeys(_QUOTE.findall(line)))
     if not 2 <= len(quotes) <= 6:
         return ()
-    fact_quotes = {q for q in quotes if _intact_quote(q, facts)}
-    reason_quotes = {q for q in quotes if _intact_quote(q, holding)}
+    fact_quotes = {q for q in quotes if _intact_quote(q, facts, fact=True)}
+    # The shared direction check inspects the boundaries of each court quote.
+    reason_quotes = {q for q in quotes if _contains_quote(q, holding)}
     if fact_quotes and len(fact_quotes | reason_quotes) == len(quotes):
         return tuple(q for q in quotes if q in reason_quotes)
     return ()

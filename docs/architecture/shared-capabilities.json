@@ -1236,6 +1236,23 @@
       "id": "ai-provider-routing",
       "rules": [
         {
+          "id": "judgment-quote-context",
+          "when": "独立或组合类案检索将裁判原文作为裁判理由或分论点依据",
+          "requirement": "保留否定词、适用条件和本审对原审意见的取舍。按报告定位处核对重复片段，不能用后一次出现的语境解释前一次的引文。",
+          "pitfall": "截去“不能认定”即可颠倒原意。摘引完整裁判后，下一句另行讨论其他请求，不应因此撤回正确摘引。",
+          "anchors": [
+            "backend/case_material_research.py#_intact_quote",
+            "backend/public_case_semantics.py#direction_gap",
+            "backend/public_case_semantics.py#apply_counter_review"
+          ],
+          "tests": [
+            "tests/test_public_case_semantics.py::SemanticTests::test_reason_must_preserve_negation_conditions_and_rejection_in_context",
+            "tests/test_public_case_semantics.py::SemanticTests::test_current_holding_takes_precedence_over_reported_opinion",
+            "tests/test_public_case_semantics.py::SemanticTests::test_repeated_fragment_cannot_point_a_report_at_a_negated_occurrence",
+            "tests/test_public_case_generalization.py::OutputBoundariesTests::test_independent_review_cannot_reuse_a_lower_court_opinion_as_a_subpoint"
+          ]
+        },
+        {
           "id": "judgment-proof-scope",
           "when": "独立类案检索逐项核对必要事实和本审裁判方向",
           "requirement": "按用户原话比对命题。必要事实须有对应原文，核对陈述主体、实际履行和审级。复核后仍发现明确方向冲突的裁判留待核对，不计入支持数或选入报告。",
@@ -1626,6 +1643,24 @@
       "id": "case-workflow-delivery",
       "rules": [
         {
+          "id": "case-review-reminder",
+          "when": "本案文书事实核对中，律师希望下次复核看到曾经的纠正意见",
+          "requirement": "逐条主动开启。仅在本案后续任务的唯一原句、初核结论、材料版本、引文与位置一致且原件核验通过时按需展示。保留复核版本和撤回记录，不带入新结论、报告或模型输入。",
+          "pitfall": "同名文件可能已被替换，两个案件也可能绑定同一目录。后一次复核未授权、修改或撤回时不得退回更早意见。",
+          "anchors": [
+            "backend/case_review.py#set_review_reminder",
+            "backend/case_review.py#previous_correction",
+            "backend/case_workflows.py#review_reminder",
+            "backend/case_workflows.py#save_review",
+            "frontend/case-workflows.js#showPreviousCorrection"
+          ],
+          "tests": [
+            "tests/test_case_workflows.py::WorkflowTests::test_fact_reminder_needs_consent_and_never_becomes_evidence_or_a_model_input",
+            "tests/test_case_workflows.py::WorkflowTests::test_fact_reminder_withdrawal_and_newer_review_block_earlier_corrections",
+            "tests/test_case_workflows.py::WorkflowTests::test_fact_reminder_rechecks_versions_and_rejects_changed_context"
+          ]
+        },
+        {
           "id": "fact-evidence-scope",
           "when": "事实核查拟将草稿中的事实标为有依据",
           "requirement": "逐字核验后检查原句条件和独立引文。明确错配时保留引句和定位，降为依据待核，尊重人工复核。",
@@ -1659,6 +1694,7 @@
       "kind": "service",
       "source": [
         "backend/evidence_semantics.py",
+        "backend/case_review.py",
         "backend/case_workflows.py",
         "backend/case_source_preview.py",
         "backend/citation_preview_cache.py",
@@ -1688,6 +1724,8 @@
       "data_source": [
         "runtime bound case folder/<work products>/过程文件/<task_id>/task.json",
         "GET/POST /api/case-workflows/cases/{case_id}/tasks",
+        "GET /api/case-workflows/cases/{case_id}/tasks/{job_id}/review-reminder/{item_id}",
+        "PUT /api/case-workflows/cases/{case_id}/tasks/{job_id}/review",
         "POST /api/case-workflows/cases/{case_id}/timeline-classify",
         "PUT /api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline",
         "POST /api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-export-files",
@@ -2580,6 +2618,24 @@
     {
       "id": "multi-source-ask",
       "rules": [
+        {
+          "id": "same-event-evidence",
+          "when": "案件问答或事实核查用其他材料补证单笔付款、签收或送达",
+          "requirement": "在原有依据仅为约定、落款、单方陈述或明确未获采信时，核对另一记录的金额、日期和明确的收付款主体。允许金额单位换算，不自动推算分笔合计。",
+          "pitfall": "约定付100万元，另有付款10万元，不能认定已付100万元。回证的实际签收日期也不能证明文书在落款当天送达。",
+          "anchors": [
+            "backend/evidence_semantics.py#_event_details",
+            "backend/evidence_semantics.py#_different_event",
+            "backend/evidence_semantics.py#evidence_gap",
+            "backend/ask_combined.py#guard_file_answer"
+          ],
+          "tests": [
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_independent_evidence_must_concern_the_same_payment",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_service_date_must_match_the_receipt_not_the_document_date",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_unproved_payment_is_not_an_affirmative_finding",
+            "tests/test_ask_combined.py::AnswerFlowTests::test_one_passage_can_contain_both_promised_and_paid_amounts"
+          ]
+        },
         {
           "id": "judgment-direction",
           "when": "组合问答比对案件文件和类案的支持方向",

@@ -168,6 +168,21 @@
 .fact-human-review .review-actions { margin: var(--apex-space-2) 0 var(--apex-space-3); }
 .fact-human-review label { margin-bottom: var(--apex-space-1); }
 .fact-human-review textarea { display: block; }
+.fact-review-title, #factReminderChoice, #factPreviousNote:not([hidden]) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--apex-space-2);
+  overflow-wrap: anywhere;
+}
+.fact-review-title { justify-content: space-between; }
+#factReminderChoice:not(:empty) { margin-top: var(--apex-space-2); }
+#factReminderChoice .note { flex: 1 1 230px; }
+#factReminderChoice [aria-pressed=true], .fact-review-title [aria-expanded=true] {
+  background: var(--workflow-picked); color: var(--workflow-accent); border-color: var(--workflow-accent);
+}
+#factPreviousNote:not([hidden]) {
+  margin: var(--apex-space-2) 0; padding: var(--apex-space-3);
+  background: var(--apex-surface-muted); border-radius: var(--apex-radius-md); font-size: 13px;
+}
+#factPreviousNote p { width: 100%; margin: 0; white-space: pre-wrap; font-size: 14px; }
 .fact-turn, .fact-save-area {
   display: flex; align-items: center; justify-content: space-between; gap: var(--apex-space-2);
   padding: var(--apex-space-2) var(--apex-space-4);
