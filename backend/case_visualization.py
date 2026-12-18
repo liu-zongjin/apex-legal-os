@@ -1317,7 +1317,7 @@ def _open_regular_read(path):
     raise OSError('not a regular file')
 
 
-def _copy_verified_source(path, version, destination):
+def _copy_verified_source(path, version, destination, *, digest=None):
     with _open_regular_read(path) as source:
         metadata = os.fstat(source.fileno())
         if _stat_version(metadata) != version:
@@ -1329,6 +1329,8 @@ def _copy_verified_source(path, version, destination):
                 if not block:
                     break
                 target.write(block)
+                if digest is not None:
+                    digest.update(block)
                 remaining -= len(block)
         if remaining or source.read(1) or _stat_version(os.fstat(source.fileno())) != version or _fingerprint(path) != version:
             raise HTTPException(409, '材料在复制期间发生变化，本次未使用')

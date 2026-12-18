@@ -6,6 +6,10 @@ window.getAiContextLocation = () => {
   const cases = new Set(records.map(r => Number(r.caseLink?.caseId || 0)).filter(Boolean));
   const focusedCase = Number(askContext?.caseId || 0);
   if (focusedCase > 0) cases.add(focusedCase);
+  if (askContext?.type === 'combined' && askContext.kinds?.includes('files')
+      && askContext.files?.type === 'case_files' && Number(askContext.files.caseId) > 0) {
+    cases.add(Number(askContext.files.caseId));
+  }
   const caseId = cases.size === 1 ? [...cases][0] : 0;
   return {historyKey:key, caseId, usage:[...records].reverse().find(r => r.contextUsage)?.contextUsage || null};
 };

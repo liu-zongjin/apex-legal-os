@@ -28,7 +28,7 @@
   <link rel="stylesheet" href="/static/work-sidebar.css?v=20261217nav1" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=2026121301" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
-  <link rel="stylesheet" href="/static/user-memory.css?v=2026121301" />
+  <link rel="stylesheet" href="/static/user-memory.css?v=2026121801" />
   <script src="/static/brand-logo.js?v=2026100401"></script>
   <!-- 侧边栏品牌区关键布局随页面下发，避免原生 WebView 沿用旧 CSS。 -->
   <style id="sidebar-brand-critical">
@@ -3641,9 +3641,9 @@
   <link rel="stylesheet" href="/static/workbuddy-settings.css?v=20261215settings">
   <script defer src="/static/workbuddy-settings.js?v=5"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=558f0ea41dd5881e"></script>
+  <script src="/static/app-bootstrap.js?v=1fee72847d2924a5"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
-  <script src="/static/user-memory.js?v=5"></script>
+  <script src="/static/user-memory.js?v=6"></script>
   <script src="/static/sidebar-directory.js?v=20261215taxonomy2"></script>
   <script defer src="/static/vendor/gsap-3.12.7.min.js"></script>
   <script defer src="/static/work-sidebar.js?v=20261217nav1"></script>
@@ -3663,7 +3663,7 @@
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=559', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=560', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

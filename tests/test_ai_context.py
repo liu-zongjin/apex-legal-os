@@ -381,6 +381,99 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
             finally:ctx.CURRENT.reset(token)
         self.assertEqual(self.client.put('/api/ai-context',params={'history_key':key},json={'version':version,'excluded':[]}).status_code,409)
 
+    async def test_inactive_preference_does_not_return_via_receipt_or_summary(self):
+        first = 'ask_history_receipt'
+        preference = '我希望案例报告的标题统一用蓝色'
+        original = await self.save(first, '记住：' + preference)
+        ident = memory.save(self.db, preference, 'chat', provenance=(first, original))
+        reply = await self.save(first, '已保存到长期记忆：' + preference, answer=True)
+        self.records[first][-1]['contextUsage'] = {'message_id': original, 'history_key': first}
+        question = '案例报告的标题怎么排版？'
+        here = await self.save(first, question)
+        with self.db() as c:
+            c.execute("UPDATE ai_context_conversations SET summary=?,summary_ids=? WHERE history_key=?",
+                      (preference, json.dumps([reply]), first))
+        other = 'ask_history_receipt_next'
+        mid = await self.save(other, question)
+        self.assertIn(preference, ctx.instruction(self.prepare(other, mid, question)))
+        result = self.client.put(f'/api/user-memory/{ident}/status', json={'version':1, 'status':'inactive'})
+        self.assertEqual(result.status_code, 200)
+        for key, current in [(first, here), (other, mid)]:
+            self.assertNotIn(preference, ctx.instruction(self.prepare(key, current, question)))
+        with self.db() as c:
+            self.assertIn(preference, c.execute('SELECT content FROM ai_ask_messages WHERE id=?', (reply,)).fetchone()[0])
+        memory.remove(self.db, ident)
+        self.assertNotIn(preference, ctx.instruction(self.prepare(other, mid, question)))
+
+    async def test_same_case_explicit_selection_never_borrows_other_contract(self):
+        previous = 'ask_history_first_contract'
+        scope = lambda path: {'type':'case_files','caseId':901,'paths':[path]}
+        q = '仅依据所选文件核对乙合同付款日期'
+        def save(key, text, path):
+            self.clock += 10
+            records = self.records.setdefault(key, [])
+            mid = key + str(len(records))
+            records.append(dict(id=mid, role='user', content=text, contextEligible=True, ts=self.clock))
+            self.main.save_ai_ask_history(self.main.AIAskHistoryPayload(history_key=key, context=scope(path), records=records))
+            return mid
+        for i, text in enumerate(['甲合同付款日期为3月1日', '甲合同付款日期更正为3月8日']):
+            mid = save(previous, text, '甲.txt')
+            with self.db() as c:
+                self.assertTrue(ctx.put_candidate(c,text,'case',901,previous,mid,'甲合同付款日期',0,correction=bool(i)))
+        memory.save(self.db, '我希望回答付款日期用年月日格式')
+        key = 'ask_history_second_contract'
+        mid = save(key, q, '甲.txt')
+        checked = ctx.prepare(self.db, key, mid, q, 'fixture-model', True, 901, paths='["乙.txt"]')
+        self.assertNotIn('甲合同', ctx.instruction(checked))
+        self.assertIn('年月日格式', ctx.instruction(checked))
+        q2 = '结合我的更正，甲合同付款日期是哪天？'
+        mid = save(key, q2, '甲.txt')
+        current = ctx.instruction(self.prepare(key, mid, q2))
+        self.assertIn('3月8日', current)
+        self.assertNotIn('3月1日', current)
+        save(previous, '另一个问题', '乙.txt')
+        mid = save(key, '请核对付款日期', '乙.txt')
+        self.assertNotIn('甲合同', ctx.instruction(self.prepare(key, mid, '请核对付款日期')))
+
+    async def test_excluding_a_memory_also_excludes_its_source_and_paired_reply(self):
+        key = 'ask_history_exclude_orig'
+        text = '合同价款按月分期支付'
+        source = await self.save(key, text, 901)
+        ident = memory.save(self.db, text, 'chat', kind='case', case_id=901, provenance=(key, source))
+        await self.save(key, '已保存到长期记忆：' + text, 901, answer=True)
+        self.records[key][-1]['contextUsage'] = {'message_id':source}
+        await self.save(key,'其他信息',901)
+        second = 'ask_history_exclude_mem'
+        mid = await self.save(second,'合同价款如何支付',901)
+        with self.db() as c:
+            c.execute('UPDATE ai_context_conversations SET excluded_json=? WHERE history_key=?',
+                      (json.dumps(['memory:'+str(ident)]), second))
+        self.assertNotIn(text,ctx.instruction(self.prepare(second,mid,'合同价款如何支付')))
+
+    async def test_same_subject_is_independent_across_contracts_and_instalments(self):
+        key = 'ask_history_installments'
+        values = ['甲合同第一期付款日期为3月1日','甲合同第二期付款日期为4月1日',
+                  '乙合同第一期付款日期为3月9日','甲合同第一期付款日期更正为3月8日']
+        for i, text in enumerate(values):
+            mid = await self.save(key, text, 901)
+            with self.db() as conn:
+                ctx.put_candidate(conn,text,'case',901,key,mid,'付款日期',0,correction=i==3)
+        active = {m['content'] for m in memory.snapshot(self.db)['items'] if m['status']=='active'}
+        self.assertEqual(active, set(values[1:]))
+        q = '甲合同第一期的付款日期呢？'
+        mid = await self.save(key,q,901)
+        prompt = ctx.instruction(self.prepare(key,mid,q))
+        self.assertIn('3月8日',prompt)
+        for text in values[:3]:
+            self.assertNotIn(text,prompt)
+
+    async def test_only_originals_also_constrain_legacy_case_requests(self):
+        memory.save(self.db,'甲合同付款日期为3月1日',kind='case',case_id=901)
+        memory.save(self.db,'我希望回答付款日期时使用年月日格式')
+        state = memory.request_state(self.db,question='仅看乙合同付款日期',case_id=901)
+        self.assertNotIn('甲合同',memory.instruction(state))
+        self.assertIn('年月日格式',memory.instruction(state))
+
     async def test_deleted_memory_source_cannot_return_with_shorter_excerpt(self):
         with self.db() as c:ctx.put_candidate(c,'我希望你先给结论再列依据','personal',0,'ask_history_source','u1','回答方式',0)
         item=memory.snapshot(self.db)['items'][0];memory.remove(self.db,item['id'])

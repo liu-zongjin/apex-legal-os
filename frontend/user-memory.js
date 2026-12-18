@@ -100,9 +100,10 @@
       row.append(heading,content);
       if (long) { const expand=button(expanded.has(item.id) ? '收起全文' : '展开全文','expand',item.id); expand.className='memory-expand';expand.setAttribute('aria-expanded',String(expanded.has(item.id)));row.append(expand); }
       const meta=document.createElement('small');
-      meta.textContent=(({manual:'手动保存',chat:'从对话保存',auto:'自动提炼'})[item.source] || '已保存')+' · '+(item.updated_at || '').slice(0,16)+(item.source_deleted ? ' · 原对话已删除' : '')+(item.kind==='case' && filter==='pending' ? ' · 当前案件' : '');
+      meta.textContent=(({manual:'手动保存',chat:'从对话保存',auto:'自动提炼',citation:'引文纠正'})[item.source] || '已保存')+' · '+(item.updated_at || '').slice(0,16)+(item.source_deleted ? ' · 原对话已删除' : '')+(item.kind==='case' && filter==='pending' ? ' · 当前案件' : '');
       const actions=document.createElement('div');actions.className='user-memory-actions';
-      actions.append(button('编辑','edit',item.id),button(item.status==='active' ? '停用' : item.status==='inactive' ? '启用' : '确认使用','status',item.id));
+      if (item.source!=='citation') actions.append(button('编辑','edit',item.id));
+      actions.append(button(item.status==='active' ? '停用' : item.status==='inactive' ? '启用' : '确认使用','status',item.id));
       if (item.source_key && item.source_message_id && !item.source_deleted) actions.append(button('查看来源','source',item.id));
       actions.append(button('变更记录','versions',item.id),button('删除','delete',item.id));
       actions.lastChild.className='user-memory-danger'; row.append(meta,actions);el('memory-list').append(row);
@@ -198,7 +199,7 @@
     if(a==='back' || a==='cancel-edit')return leave(()=>{view='list';render();});
     if(a==='refresh')return load('已刷新。');
     if(a==='add' && !stale)return edit();
-    if(a==='edit' && item)return edit(item);
+    if(a==='edit' && item && item.source!=='citation')return edit(item);
     if(a==='expand' && item){if(expanded.has(item.id))expanded.delete(item.id);else expanded.add(item.id);render();panel.querySelector(`[data-action=expand][data-id="${item.id}"]`)?.focus();}
     if(a==='status' && item)mutate(()=>request('/'+item.id+'/status','PUT',{status:item.status==='active' ? 'inactive' : 'active',version:item.version}),'记忆状态已更新。');
     if(a==='source' && item){close();window.openAiContextSource?.(item.source_key,item.source_message_id);}

@@ -13,6 +13,10 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
+from . import ai_citation_reviews
+from .ai_context_scope import allow_case_background, material_only, no_history, request_scope, same_selection
+from .evidence_semantics import event_scope_values
+
 CURRENT = contextvars.ContextVar('stella_ai_context', default=None)
 CALL_AI = None
 RUNNING = set()
@@ -205,6 +209,12 @@ def start_save(conn, key, context, records, expected_version):
     conn.execute('INSERT OR IGNORE INTO ai_context_conversations(history_key) VALUES(?)', (key,))
     scope = json.dumps(context, ensure_ascii=False, sort_keys=True)
     if row and (row['case_id'] != cid or row['scope_json'] != scope):
+        # Freeze the original selection on the first scope change. Older messages
+        # must never acquire the new file selection when a conversation is saved.
+        conn.execute("""UPDATE ai_context_messages SET usage_json=json_set(
+            CASE WHEN json_type(usage_json)='object' THEN usage_json ELSE '{}' END,
+            '$._origin_scope',json(?)) WHERE history_key=? AND json_type(usage_json,'$._origin_scope') IS NULL""",
+            (row['scope_json'], key))
         conn.execute("UPDATE ai_context_conversations SET summary='',summary_ids='[]',summary_manual=0,summary_version=summary_version+1 WHERE history_key=?", (key,))
         conn.execute("UPDATE ai_context_jobs SET state='cancelled' WHERE history_key=? AND state IN ('pending','running')", (key,))
     conn.execute('UPDATE ai_context_conversations SET version=version+1,history_version=history_version+1,case_id=?,scope_json=? WHERE history_key=?', (cid, scope, key))
@@ -219,7 +229,12 @@ def sync_message(conn, key, record, case_id, existed):
     digest = hashlib.sha256(str(record.get('content') or '').encode()).hexdigest()
     started = conn.execute('SELECT started_ms FROM ai_context_meta WHERE id=1').fetchone()[0]
     eligible = old['eligible'] if old else int(not existed and record.get('contextEligible') is True and int(record.get('ts') or 0) >= started)
-    usage = record.get('contextUsage') or {}
+    usage = dict(record['contextUsage']) if isinstance(record.get('contextUsage'), dict) else {}
+    usage.pop('_origin_scope', None)
+    if old:
+        saved = json.loads(old['usage_json']) or {}
+        if '_origin_scope' in saved:
+            usage['_origin_scope'] = saved['_origin_scope']
     # Like context counters, per-answer cost is display metadata only. Keep it
     # out of the message text used for summarisation, exports and future prompts.
     if record.get('role') == 'ai' and isinstance(record.get('taskCost'), dict):
@@ -316,7 +331,7 @@ def matching_memories(items, question, excluded=()):
     identity = bool(IDENTITY_QUESTION.search(question))
     ranked = []
     for item in items:
-        if item['status'] != 'active' or f"memory:{item['id']}" in excluded:
+        if item['status'] != 'active' or item.get('source') == 'citation' or f"memory:{item['id']}" in excluded:
             continue
         terms = query & (keywords(item['content'] + '\n' + item['subject']) - COMMON_MEMORY_TERMS)
         identity_match = identity and item['kind'] == 'personal' and bool(
@@ -352,7 +367,93 @@ MEMORY_DERIVED_SQL = """
 """
 
 
-def prepare(get_db, key, mid, question, model, enabled=True, expected_case=None):
+# Keep parent identifiers, never entire historical prompt copies, in the candidate list.
+_ORIGIN_SQL = """x.history_key,json_extract(x.usage_json,'$.message_id') AS parent,
+    json_extract(x.usage_json,'$._origin_scope') AS origin,
+    json_type(x.usage_json,'$._origin_scope') IS NOT NULL AS frozen,
+    (SELECT json_group_array(json_extract(j.value,'$.id')) FROM json_each(x.usage_json,'$.items') j
+     WHERE j.type='object' AND json_extract(j.value,'$.type') IN ('recent','recall')) AS references_json"""
+
+
+def _blocked_sources(conn, cid, messages, excluded=(), memories=()):
+    """A saved user statement and its acknowledgement have the same origin."""
+    blocked = {item[8:] for item in excluded if item.startswith('message:')}
+    for item in memories:
+        if item['source_message_id'] and (item['status'] != 'active' or f"memory:{item['id']}" in excluded):
+            blocked.add(item['source_message_id'])
+    if conn.execute('SELECT 1 FROM memory_suppressions LIMIT 1').fetchone():
+        origins = {}
+        for m in messages:
+            for mid in (m['id'], m.get('parent')):
+                if not isinstance(mid, str) or not mid:
+                    continue
+                source = '@source:' + m['history_key'] + ':' + mid
+                origins[fingerprint(source)] = mid
+                if cid > 0:
+                    origins[fingerprint(source,'case',cid)] = mid
+        keys = list(origins)
+        for start in range(0, len(keys), 400):
+            batch = keys[start:start+400]
+            sql = 'SELECT fingerprint FROM memory_suppressions WHERE fingerprint IN (' + ','.join('?' * len(batch)) + ')'
+            blocked.update(origins[r[0]] for r in conn.execute(sql, batch))
+    if cid > 0:
+        blocked.update(r[0] for r in conn.execute("""SELECT source_message_id FROM user_memories
+            WHERE case_id=? AND status='active' AND CASE WHEN source='citation' THEN json_extract(attribution,'$.repeat') END""",
+            (cid,)))
+    blocked.update(m['id'] for m in messages if isinstance(m.get('parent'), str) and m['parent'] in blocked)
+    if blocked:
+        # Do not silently reintroduce a withdrawn statement via an answer which used it.
+        blocked.update([m['id'] for m in messages if m.get('references_json') and
+                        any(isinstance(ref,str) and ref in blocked for ref in json.loads(m['references_json']))])
+    return blocked
+
+
+def _source_scope(row):
+    return json.loads((row['origin'] if row['frozen'] else row['scope_json']) or 'null')
+
+
+def _memory_sources(conn, memories):
+    ids = [item['source_message_id'] for item in memories if item['kind']=='case' and item['source_message_id']]
+    if not ids:
+        return {}
+    return {(m['history_key'], m['id']): _source_scope(m) for m in asdicts(conn.execute(f"""
+        SELECT x.message_id AS id, {_ORIGIN_SQL}, c.scope_json FROM ai_context_messages x
+        JOIN ai_context_conversations c ON c.history_key=x.history_key
+        WHERE x.message_id IN (SELECT value FROM json_each(?)) AND c.deleted=0
+        AND x.case_id=c.case_id AND x.no_memory=0""", (json.dumps(ids),)))}
+
+
+def applicable_memories(conn, memories, scope, question, excluded=()):
+    candidates = [m for m in memories if m['status']=='active' and m['source'] != 'citation'
+                  and f"message:{m['source_message_id']}" not in excluded]
+    sources = _memory_sources(conn, candidates)
+    allowed = []
+    for m in candidates:
+        if m['kind']=='personal':
+            # Older manual entries may contain a case statement in the personal list.
+            if CASE_MARKERS.search(m['content']) and (material_only(question) or
+                    not allow_case_background(scope,None,question,m['content'])):
+                continue
+        elif not allow_case_background(scope,sources.get((m['source_key'],m['source_message_id'])),question,m['content']):
+            continue
+        allowed.append(m)
+    return allowed
+
+
+def same_subject_scope(conn, current, others):
+    """A topic such as 'payment date' can belong to several different obligations."""
+    if current['kind'] != 'case' or not others:
+        return others
+    origins = _memory_sources(conn, [current, *others])
+    def identity(m):
+        return origins.get((m['source_key'],m['source_message_id']))
+    wanted = event_scope_values(current['content'])
+    return [m for m in others if event_scope_values(m['content']) == wanted
+            and same_selection(identity(current), identity(m))]
+
+
+def prepare(get_db, key, mid, question, model, enabled=True, expected_case=None, *,
+            paths=None, session_id=None, file_ids=None):
     if not key:
         return None
     conn = get_db()
@@ -372,30 +473,51 @@ def prepare(get_db, key, mid, question, model, enabled=True, expected_case=None)
         if tokens(question) > input_limit-OUTPUT_RESERVE:
             raise HTTPException(413,'当前问题超过安全输入预算，请缩短问题或分批提供材料')
         settings = conn.execute('SELECT enabled,auto_save FROM user_memory_settings WHERE id=1').fetchone()
-        enabled = bool(enabled not in (False, 'false') and settings[0] and not current['no_memory'])
+        enabled = bool(enabled not in (False, 'false') and settings[0] and not current['no_memory']
+                       and not no_history(question))
         excluded = set(json.loads(row['excluded_json']))
-        memories = asdicts(conn.execute("SELECT * FROM user_memories WHERE status='active' AND (kind='personal' OR (kind='case' AND case_id=? AND case_id>0))",(row['case_id'],))) if enabled else []
+        saved_scope = json.loads(row['scope_json'])
+        current_scope = request_scope(saved_scope, paths=paths, session_id=session_id, file_ids=file_ids)
         history_case = row['case_id']
-        recent = asdicts(conn.execute(f'''SELECT m.id,m.role,m.content,m.created_at_ms,x.no_memory,{MEMORY_DERIVED_SQL} AS memory_derived FROM ai_ask_messages m
+        memories = asdicts(conn.execute("""SELECT * FROM user_memories WHERE source<>'citation'
+            AND (kind='personal' OR (kind='case' AND case_id=? AND case_id>0))""",(history_case,))) if enabled else []
+        same_candidates = asdicts(conn.execute(f"""SELECT m.id,m.role,m.content,m.created_at_ms,x.no_memory,
+            {_ORIGIN_SQL},{MEMORY_DERIVED_SQL} AS memory_derived FROM ai_ask_messages m
             JOIN ai_context_messages x ON x.message_id=m.id WHERE x.history_key=? AND x.eligible=1
             AND (x.case_id=? OR ?<0) AND m.id<>? AND (m.created_at_ms<? OR (m.created_at_ms=? AND m.id<?))
-            ORDER BY m.created_at_ms DESC,m.id DESC LIMIT 80''',(key,history_case,history_case,mid,current['created_at_ms'],current['created_at_ms'],mid)))
-        recent.reverse()
-        recent = [m for m in recent if f"message:{m['id']}" not in excluded]
-        same_candidates = asdicts(conn.execute(f'''SELECT m.id,m.role,m.content,m.created_at_ms,x.no_memory,{MEMORY_DERIVED_SQL} AS memory_derived FROM ai_ask_messages m
-            JOIN ai_context_messages x ON x.message_id=m.id WHERE x.history_key=? AND x.eligible=1
-            AND (x.case_id=? OR ?<0) AND m.created_at_ms<? ORDER BY m.created_at_ms DESC LIMIT 1000''',(key,history_case,history_case,current['created_at_ms'])))
-        matches = sorted((m for m in same_candidates if f"message:{m['id']}" not in excluded and relevance(question,m['content'])>=2),key=lambda m:-relevance(question,m['content']))[:3]
-        recalled = []
-        if enabled and row['recall_enabled'] and row['case_id'] >= 0:
-            candidates = asdicts(conn.execute(f'''SELECT m.id,m.role,m.content,x.history_key FROM ai_ask_messages m
-                JOIN ai_context_messages x ON x.message_id=m.id
+            ORDER BY m.created_at_ms DESC,m.id DESC LIMIT 1000""",
+            (key,history_case,history_case,mid,current['created_at_ms'],current['created_at_ms'],mid)))
+        candidates = []
+        if enabled and row['recall_enabled'] and history_case >= 0:
+            candidates = asdicts(conn.execute(f"""SELECT m.id,m.role,m.content,{_ORIGIN_SQL},c.scope_json
+                FROM ai_ask_messages m JOIN ai_context_messages x ON x.message_id=m.id
                 JOIN ai_context_conversations c ON c.history_key=x.history_key
                 WHERE x.eligible=1 AND x.no_memory=0 AND x.case_id=? AND c.case_id=? AND c.deleted=0
-                AND x.history_key<>? AND NOT {MEMORY_DERIVED_SQL} ORDER BY m.created_at_ms DESC LIMIT 500''',(row['case_id'],row['case_id'],key)))
-            recalled = sorted((m for m in candidates if f"message:{m['id']}" not in excluded and relevance(question,m['content']) >= 2),key=lambda m:-relevance(question,m['content']))[:5]
-        summary = row['summary'] if row['summary'] and 'summary' not in excluded else ''
-        if any(f'message:{mid}' in excluded for mid in json.loads(row['summary_ids'])):
+                AND x.history_key<>? AND NOT {MEMORY_DERIVED_SQL} ORDER BY m.created_at_ms DESC LIMIT 500""",
+                (history_case,history_case,key)))
+        blocked = _blocked_sources(conn, history_case, same_candidates + candidates, excluded, memories)
+        strict = material_only(question)
+        specific_event = bool(event_scope_values(question))
+        summary_ids = set(json.loads(row['summary_ids']))
+        for m in same_candidates:
+            # Keep ordinary follow-ups, including questions with no-memory set.
+            # A narrower explicit selection must also constrain earlier turns.
+            origin = json.loads(m['origin'] or 'null') if m['frozen'] else saved_scope
+            if (strict or specific_event or not same_selection(current_scope, origin)) and not allow_case_background(
+                    current_scope, origin, question, m['content']):
+                blocked.add(m['id'])
+        blocked.update(m['id'] for m in same_candidates if isinstance(m.get('parent'),str) and m['parent'] in blocked)
+        recent = [m for m in reversed(same_candidates[:80]) if m['id'] not in blocked]
+        def top(rows, limit):
+            return sorted((m for m in rows if m['id'] not in blocked and relevance(question,m['content'])>=2),
+                          key=lambda m:-relevance(question,m['content']))[:limit]
+        matches = top(same_candidates, 3)
+        recalled = top((m for m in candidates if relevance(question,m['content'])>=2
+                        and allow_case_background(current_scope,_source_scope(m),question,m['content'])), 5)
+        memories = applicable_memories(conn, memories, current_scope, question, excluded)
+        summary = row['summary'] if 'summary' not in excluded else ''
+        if (summary_ids & blocked or strict or not same_selection(current_scope, saved_scope)
+                or (specific_event and not allow_case_background(current_scope,saved_scope,question,summary))):
             summary = ''
         # Summary is source-scoped and may never bring excluded/no-memory content across conversations.
         budget = min(16000, input_limit-OUTPUT_RESERVE-tokens(question)-2000)
@@ -427,13 +549,13 @@ def prepare(get_db, key, mid, question, model, enabled=True, expected_case=None)
         used.sort(key=lambda item:(0,positions.get(item.get('id'),(0,''))) if item['type']=='recent' else (1,(0,'')))
         for m in recalled:
             take('recall',{'id':m['id'],'role':m['role'],'history_key':m['history_key']},m['content'])
-        derives_from_memory = (any(i['type']=='memory' for i in used) or
+        derives_from_memory = (any(i['type'] in ('memory','recall') for i in used) or
             any(m['id'] in selected_recent and m['memory_derived'] for m in [*same_candidates,*recent]))
         return {'history_key':key,'message_id':mid,'case_id':row['case_id'],'model':model,
                 'memory_derived':derives_from_memory,
                 'enabled':enabled,'items':used,'private_context':bool(current['no_memory'] or any(i.get('no_memory') for i in used if i['type']=='recent')),'summary_version':row['summary_version'],
                 'budget':input_limit,'output_reserve':OUTPUT_RESERVE,
-                'recall_enabled':bool(row['recall_enabled']), 'scope':json.loads(row['scope_json']),
+                'recall_enabled':bool(row['recall_enabled']), 'scope':current_scope,
                 'omitted_recent': max(0,len(recent)-sum(i['type']=='recent' for i in used))}
     finally:
         conn.close()
@@ -507,6 +629,7 @@ def put_candidate(conn, content, kind, cid, source_key, mid, subject, revision, 
         elif not re.search(r'我(?:喜欢|偏好|希望)|回答|回复|称呼',content) or re.search(r'本案|原告|被告|债务|万元|诉讼请求|合同',content):
             return
     previous = asdicts(conn.execute("SELECT * FROM user_memories WHERE kind=? AND case_id=? AND subject=? AND status='active'",(kind,cid,subject))) if subject else []
+    previous = same_subject_scope(conn, dict(kind=kind,content=content,source_key=source_key,source_message_id=mid), previous)
     status = 'pending' if previous and not correction else 'active'
     if previous:
         for item in previous:
@@ -514,7 +637,8 @@ def put_candidate(conn, content, kind, cid, source_key, mid, subject, revision, 
             if correction:
                 suppress(conn,item['content'],kind,cid)
                 suppress_source(conn,item)
-        conn.execute("UPDATE user_memories SET status=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE kind=? AND case_id=? AND subject=? AND status='active'",('inactive' if correction else 'conflict',kind,cid,subject))
+            conn.execute("UPDATE user_memories SET status=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                         ('inactive' if correction else 'conflict',item['id']))
     conn.execute('''INSERT INTO user_memories(content,source,kind,case_id,status,source_key,source_message_id,subject)
         VALUES(?,'auto',?,?,?,?,?,?)''',(content,kind,cid,status,source_key,mid,subject))
     return True
@@ -540,9 +664,14 @@ async def process_jobs(get_db):
                 settings = one(conn,'SELECT * FROM user_memory_settings WHERE id=1')
                 if settings['revision']!=job['memory_revision']:
                     conn.execute("UPDATE ai_context_jobs SET state='cancelled' WHERE id=?",(job['id'],)); conn.commit(); continue
-                messages = asdicts(conn.execute(f'''SELECT m.id,m.role,m.content,x.no_memory,x.case_id,x.content_hash FROM ai_ask_messages m
+                messages = asdicts(conn.execute(f'''SELECT m.id,m.role,m.content,x.no_memory,x.case_id,x.content_hash,
+                    {_ORIGIN_SQL} FROM ai_ask_messages m
                     JOIN ai_context_messages x ON x.message_id=m.id WHERE x.history_key=? AND x.eligible=1 AND x.case_id=?
                     AND NOT {MEMORY_DERIVED_SQL} ORDER BY m.created_at_ms,m.id''',(job['history_key'],c['case_id'])))
+                blocked = _blocked_sources(conn, c['case_id'], messages, json.loads(c['excluded_json']))
+                if blocked.intersection(json.loads(c['summary_ids'])) and not c['summary_manual']:
+                    c['summary'], c['summary_ids'] = '', '[]'
+                messages = [m for m in messages if m['id'] not in blocked and not m['frozen']]
                 original = next((m for m in messages if m['id']==job['message_id'] and not m['no_memory']),None)
                 if not original:
                     conn.execute("UPDATE ai_context_jobs SET state='cancelled' WHERE id=?",(job['id'],)); conn.commit(); continue
@@ -663,6 +792,10 @@ class ContextUpdate(BaseModel):
 
 def create_router(get_db):
     router = APIRouter(tags=['ai-context'])
+
+    @router.post('/api/ai-context/citation-review')
+    def review(payload: ai_citation_reviews.CitationReview):
+        return ai_citation_reviews.save(get_db, payload)
 
     @router.get('/api/ai-context')
     def inspect(history_key: str, response: Response):

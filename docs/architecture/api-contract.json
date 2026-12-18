@@ -163,6 +163,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/ai-context/citation-review",
+      "source": "backend/ai_context.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/ai-context/rebuild",
       "source": "backend/ai_context.py"
     },

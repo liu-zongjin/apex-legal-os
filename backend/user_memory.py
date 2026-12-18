@@ -35,7 +35,7 @@ def snapshot(get_db, case_id=None, include_items=True):
         if case_id is not None:
             ai_context.validate_case(conn, case_id)
         row = conn.execute('SELECT enabled,auto_save,revision FROM user_memory_settings WHERE id=1').fetchone()
-        where = " WHERE status='active' AND (kind='personal' OR (kind='case' AND case_id=? AND case_id>0))" if case_id is not None else ''
+        where = " WHERE source<>'citation' AND status='active' AND (kind='personal' OR (kind='case' AND case_id=? AND case_id>0))" if case_id is not None else ''
         items = ai_context.asdicts(conn.execute('SELECT * FROM user_memories'+where+" ORDER BY CASE kind WHEN 'personal' THEN 0 ELSE 1 END,id DESC LIMIT 1100",(case_id,) if case_id is not None else ())) if include_items and (case_id is None or row[0]) else []
         return {'enabled': bool(row[0]), 'auto_save': bool(row[1]), 'revision': row[2], 'items': items}
     finally:
@@ -65,6 +65,8 @@ def save(get_db, content, source='manual', memory_id=None, expected_revision=Non
             raise HTTPException(404, '记忆不存在')
         kind, cid = (target['kind'],target['case_id']) if target else (kind,case_id if kind=='case' else 0)
         ai_context.validate_case(conn, cid)
+        if target and target['source'] == 'citation':
+            raise HTTPException(409, '引文纠正与原件绑定，请从原回答重新标注')
         if target and version is not None and target['version'] != version:
             raise HTTPException(409,'记忆已更新，请刷新后重试')
         if target and target['content'] == content:
@@ -129,8 +131,9 @@ def remove(get_db, memory_id=None, version=None, revision=None, require_enabled=
         for item in ai_context.asdicts(conn.execute('SELECT * FROM user_memories' + (' WHERE id=?' if memory_id is not None else ''), (memory_id,) if memory_id is not None else ())):
             if version is not None and item['version'] != version:
                 raise HTTPException(409, '记忆已更新，请刷新后再删除')
-            ai_context.suppress(conn,item['content'],item['kind'],item['case_id'])
-            ai_context.suppress_source(conn,item)
+            if item['source'] != 'citation':
+                ai_context.suppress(conn,item['content'],item['kind'],item['case_id'])
+                ai_context.suppress_source(conn,item)
             conn.execute('DELETE FROM memory_versions WHERE memory_id=?', (item['id'],))
         cursor = conn.execute('DELETE FROM user_memories' + (' WHERE id=?' if memory_id is not None else ''),
                               (memory_id,) if memory_id is not None else ())
@@ -144,15 +147,18 @@ def remove(get_db, memory_id=None, version=None, revision=None, require_enabled=
         conn.close()
 
 
-def request_state(get_db, enabled=True, *, question='', case_id=0):
+def request_state(get_db, enabled=True, *, question='', case_id=0, paths=None):
     managed = ai_context.CURRENT.get()
     cid = managed['case_id'] if managed else case_id
-    allowed = enabled not in (False, 'false') and (managed is None or managed['enabled'])
+    allowed = enabled not in (False, 'false') and (managed['enabled'] if managed else not ai_context.no_history(question))
     state = snapshot(get_db, case_id=cid, include_items=allowed)
     state['case_id'] = cid
     if not allowed:
         state.update(enabled=False, auto_save=False)
     if managed is None:
+        if state['items']:
+            with get_db() as conn:
+                state['items'] = ai_context.applicable_memories(conn, state['items'], ai_context.request_scope(None,paths), question)
         state['prompt_items'] = ai_context.memory_context(state['items'], question)
     return state
 
@@ -378,11 +384,11 @@ def create_router(get_db):
             if payload.status == 'active':
                 ai_context.validate_case(conn, item['case_id'])
             ai_context.record_memory_version(conn, item)
-            if payload.status=='inactive':
+            if payload.status=='inactive' and item['source'] != 'citation':
                 ai_context.suppress_source(conn,item)
             if payload.status=='active' and item['subject']:
                 others = ai_context.asdicts(conn.execute("SELECT * FROM user_memories WHERE id<>? AND kind=? AND case_id=? AND subject=? AND status<>'inactive'",(memory_id,item['kind'],item['case_id'],item['subject'])))
-                for other in others:
+                for other in ai_context.same_subject_scope(conn,item,others):
                     ai_context.record_memory_version(conn, other)
                     ai_context.suppress_source(conn,other)
                     conn.execute("UPDATE user_memories SET status='inactive',version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?",(other['id'],))

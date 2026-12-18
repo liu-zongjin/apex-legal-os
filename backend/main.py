@@ -4375,6 +4375,9 @@ def get_ai_ask_history():
             item['contextEligible'] = bool(meta and meta['eligible'])
             item['noMemory'] = bool(meta and meta['no_memory'])
             item['contextUsage'] = json.loads(meta['usage_json']) if meta else None
+            if isinstance(item['contextUsage'], dict):
+                item['contextUsage'].pop('_origin_scope', None)
+                item['contextUsage'] = item['contextUsage'] or None
             if isinstance(item['contextUsage'], dict) and 'task_cost' in item['contextUsage']:
                 item['taskCost'] = item['contextUsage'].pop('task_cost')
                 item['contextUsage'] = item['contextUsage'] or None
@@ -5540,10 +5543,11 @@ def _cancellable_ask_endpoint(func):
                            or (ask_mode == 'combined' and kwargs.get('focus_case_id')) else None)
             managed = ai_context.prepare(get_db,kwargs.get('history_key'),kwargs.get('current_message_id'),
                 kwargs.get('question',''),kwargs.get('model',''),kwargs.get('memory_enabled',True),
-                memory_case)
+                memory_case, paths=kwargs.get('paths'), session_id=kwargs.get('session_id'), file_ids=kwargs.get('file_ids'))
             ai_context.CURRENT.set(managed)
             memory_state = user_memory.request_state(get_db, kwargs.get("memory_enabled", True),
-                                                     question=kwargs.get('question', ''), case_id=memory_case or 0)
+                                                     question=kwargs.get('question', ''), case_id=memory_case or 0,
+                                                     paths=kwargs.get('paths'))
             user_memory.CURRENT.set(memory_state)
             question = kwargs.get("question", "")
             if not isinstance(question, str):

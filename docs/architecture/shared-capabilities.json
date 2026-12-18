@@ -1439,6 +1439,40 @@
       "id": "user-long-term-memory",
       "rules": [
         {
+          "id": "scoped-context-recall",
+          "when": "AI 增强更正、停用或排除同案背景，或用户限定材料范围",
+          "requirement": "依据来源消息、文件选区与明确的合同、期次核对适用范围，保留相关个人偏好。",
+          "pitfall": "只排除记忆条目，用户原话、保存回执和由此生成的摘要仍可能带入旧事实。",
+          "anchors": [
+            "backend/ai_context.py#prepare",
+            "backend/ai_context.py#_blocked_sources",
+            "backend/ai_context_scope.py#allow_case_background",
+            "backend/ai_context.py#same_subject_scope"
+          ],
+          "tests": [
+            "tests/test_ai_context.py::ContextTests::test_inactive_preference_does_not_return_via_receipt_or_summary",
+            "tests/test_ai_context.py::ContextTests::test_same_case_explicit_selection_never_borrows_other_contract",
+            "tests/test_ai_context.py::ContextTests::test_same_subject_is_independent_across_contracts_and_instalments",
+            "tests/test_ai_context_benchmark.py::ContextBenchmarkTests::test_offline_context_and_evidence_across_ask_routes"
+          ]
+        },
+        {
+          "id": "citation-review-scope",
+          "when": "用户在案件文件引用卡保存纠正",
+          "requirement": "默认仅标注本条，主动授权后复核同案同版本同位置的原文，只提供预设核对类型。",
+          "pitfall": "仅按文件名复用旧意见会混用同名替换件。旧回复被删除或引文被替换时须阻止复用。",
+          "anchors": [
+            "backend/ai_citation_reviews.py#save",
+            "backend/ai_citation_reviews.py#attach_checks",
+            "frontend/app-source/ai-answer-rendering.js#appendAskCitationReview"
+          ],
+          "tests": [
+            "tests/test_ai_citation_reviews.py::CitationReviews::test_same_original_rechecked_across_routes_with_only_predefined_hint",
+            "tests/test_ai_citation_reviews.py::CitationReviews::test_version_change_and_deleted_source_do_not_reactivate",
+            "tests/test_ai_citation_reviews.py::CitationReviews::test_notes_require_a_saved_authorized_citation_and_explicit_repeat"
+          ]
+        },
+        {
           "id": "private-context",
           "when": "本次不记忆的对话内容用于后续回答",
           "requirement": "保留当前对话上下文。排除私密轮次的长期记忆提炼和跨对话召回，使用该上下文的回答也须保留 no_memory 标记。",
@@ -1464,11 +1498,20 @@
         "frontend/user-memory.js",
         "frontend/user-memory.css",
         "backend/ai_context.py",
+        "backend/ai_context_scope.py",
+        "backend/ai_citation_reviews.py",
+        "backend/evidence_semantics.py",
+        "backend/ask_combined.py",
+        "backend/case_folder_materials.py",
+        "backend/case_visualization.py",
+        "frontend/app-source/ai-answer-rendering.js",
+        "frontend/app-source/ai-context-and-stream.js",
         "backend/ask_context.py",
         "backend/skill_manager.py"
       ],
       "data_source": [
         "GET/POST/DELETE /api/user-memory",
+        "POST /api/ai-context/citation-review",
         "PUT /api/user-memory/settings",
         "PUT/DELETE /api/user-memory/{memory_id}",
         "PUT /api/user-memory/{memory_id}/status",
@@ -1488,11 +1531,16 @@
         "tests/test_case_ai.py",
         "tests/user_memory_ui.js",
         "tests/test_ai_context.py",
+        "tests/test_ai_context_scope.py",
+        "tests/test_ai_citation_reviews.py",
+        "tests/ask_case_citation_preview_ui.js",
+        "tests/benchmark_ai_context.py",
+        "tests/test_ai_context_benchmark.py",
         "tests/test_skill_prompt_budget.py",
         "tests/ai_context_ui.js",
         "tests/ai_parallel_chats_ui.js"
       ],
-      "compatibility": "Migration 21 adds scoped personal/case memories, immutable provenance, revisions and suppression tombstones, post-upgrade message eligibility, persistent bounded background jobs and per-conversation summaries/exclusions. Stable message upserts and optimistic save versions preserve existing history contracts. history_key/current_message_id and context_usage are additive across workspace/file routes; legacy conversation_context remains supported. No historical mining/backfill. Per-turn no-memory blocks durable capture and cross-chat recall permanently for those messages while retaining same-chat context. Case isolation requires an existing explicit ID; mixed-case sessions stay noncase and do not borrow case memories. Summaries/history are background data, never legal evidence. Conservative configurable UTF-8 token upper-bound budgets reject oversized prompts explicitly. Deletion/disable/version guards prevent in-flight writes resurrecting old data. Offline shell assets are versioned together. Audit migration 22 separates history optimistic revisions from context settings, propagates no-memory through derived responses, repairs eligible old taint chains and persists per-job capture consent. Summary-only jobs work with auto-capture disabled. Claim generations protect running rebuilds; rebuild retries failed plus latest work instead of re-mining all completed turns. Visible request state projects a conversation-keyed task map (four concurrent generations), with per-task cancellation, stable answer ownership, bounded multi-marker recovery and conversation drafts. Memory/context sheets use shared glass tokens, a scrollable reading area and persistent actions. Selected personal Skills load only their complete core file (48 KB bound), never their installation tree; basic identity/memory/greeting questions skip irrelevant task instructions. Official deepseek-flash and deepseek-v4-pro use an 800,000 estimated-token ceiling with reserved headroom; unknown/gateway models retain 24,000 and explicit deployment overrides remain authoritative. Persisted Skill IDs are validated before send and selected state remains visible while the list loads; oversized mandatory Skill instructions return an actionable 413 before the provider call. Live-message deletion and regeneration are blocked during that conversation generation; failed/stopped answers remain ineligible for memory. Terminal stream errors are stored with their real cause, while actual connection losses use progress recovery. Cancellation requires a successful JSON acknowledgement rather than HTTP 200 alone. Same-conversation message exclusions also suppress derived summaries containing those messages. Background work skips empty memory/summary calls for ordinary short work requests while retaining explicit preferences and actual summary backlogs. Management now pins the opened case scope, offers searchable paginated categories/counts, separate settings/editor/history views, complete collapsible text, bounded abortable requests and stale-response fencing. Additive optional revision/version checks protect settings and deletion; deletion erases the item history, missing-item versions return 404, and conflict activation audits related state changes. Manual entries accept 4000 complete characters; automatic extraction remains limited to 500. No existing memory is rewritten or split. Recent-message exclusions are editable in the context inspector. Managed and legacy requests gate and deduplicate active memories by relevance before injection. Case memory requires an available case, and existing messages retain their original scope when the conversation changes cases. Memory-derived AI answers are excluded from new automatic summaries and cross-conversation recall. List responses recover invalidated pages and memory reads are uncached. Chat commands create provenance atomically. Automatic capture advances the list revision without invalidating queued consent at that revision. Migration 29 records status in future change snapshots and leaves earlier status unknown. Shell 387 refreshes the workspace and case shell assets."
+      "compatibility": "Migration 21 adds scoped personal/case memories, immutable provenance, revisions and suppression tombstones, post-upgrade message eligibility, persistent bounded background jobs and per-conversation summaries/exclusions. Stable message upserts and optimistic save versions preserve existing history contracts. history_key/current_message_id and context_usage are additive across workspace/file routes; legacy conversation_context remains supported. No historical mining/backfill. Per-turn no-memory blocks durable capture and cross-chat recall permanently for those messages while retaining same-chat context. Case isolation requires an existing explicit ID; mixed-case sessions stay noncase and do not borrow case memories. Summaries/history are background data, never legal evidence. Conservative configurable UTF-8 token upper-bound budgets reject oversized prompts explicitly. Deletion/disable/version guards prevent in-flight writes resurrecting old data. Offline shell assets are versioned together. Audit migration 22 separates history optimistic revisions from context settings, propagates no-memory through derived responses, repairs eligible old taint chains and persists per-job capture consent. Summary-only jobs work with auto-capture disabled. Claim generations protect running rebuilds; rebuild retries failed plus latest work instead of re-mining all completed turns. Visible request state projects a conversation-keyed task map (four concurrent generations), with per-task cancellation, stable answer ownership, bounded multi-marker recovery and conversation drafts. Memory/context sheets use shared glass tokens, a scrollable reading area and persistent actions. Selected personal Skills load only their complete core file (48 KB bound), never their installation tree; basic identity/memory/greeting questions skip irrelevant task instructions. Official deepseek-flash and deepseek-v4-pro use an 800,000 estimated-token ceiling with reserved headroom; unknown/gateway models retain 24,000 and explicit deployment overrides remain authoritative. Persisted Skill IDs are validated before send and selected state remains visible while the list loads; oversized mandatory Skill instructions return an actionable 413 before the provider call. Live-message deletion and regeneration are blocked during that conversation generation; failed/stopped answers remain ineligible for memory. Terminal stream errors are stored with their real cause, while actual connection losses use progress recovery. Cancellation requires a successful JSON acknowledgement rather than HTTP 200 alone. Same-conversation message exclusions also suppress derived summaries containing those messages. Background work skips empty memory/summary calls for ordinary short work requests while retaining explicit preferences and actual summary backlogs. Management now pins the opened case scope, offers searchable paginated categories/counts, separate settings/editor/history views, complete collapsible text, bounded abortable requests and stale-response fencing. Additive optional revision/version checks protect settings and deletion; deletion erases the item history, missing-item versions return 404, and conflict activation audits related state changes. Manual entries accept 4000 complete characters; automatic extraction remains limited to 500. No existing memory is rewritten or split. Recent-message exclusions are editable in the context inspector. Managed and legacy requests gate and deduplicate active memories by relevance before injection. Case memory requires an available case, and existing messages retain their original scope when the conversation changes cases. Memory-derived AI answers are excluded from new automatic summaries and cross-conversation recall. List responses recover invalidated pages and memory reads are uncached. Chat commands create provenance atomically. Automatic capture advances the list revision without invalidating queued consent at that revision. Migration 29 records status in future change snapshots and leaves earlier status unknown. Shell 387 refreshes the workspace and case shell assets. File selections, linked messages and explicit events constrain background before planning. Local citation annotations require opt-in and an identical original for predefined repeat checks."
     },
     {
       "id": "private-mac-preview",
@@ -2659,15 +2707,19 @@
         {
           "id": "same-event-evidence",
           "when": "案件问答或事实核查用其他材料补证单笔付款、签收或送达",
-          "requirement": "在原有依据仅为约定、落款、单方陈述或明确未获采信时，核对另一记录的金额、日期和明确的收付款主体。允许金额单位换算，不自动推算分笔合计。",
+          "requirement": "区分约定、陈述、法院认定和实际履行。另一记录应与明确的合同、期次、金额、日期及收付款方向相符。允许单位换算，不自动推算分笔合计。",
           "pitfall": "约定付100万元，另有付款10万元，不能认定已付100万元。回证的实际签收日期也不能证明文书在落款当天送达。",
           "anchors": [
+            "backend/evidence_semantics.py#event_scope_values",
+            "backend/evidence_semantics.py#evidence_roles",
             "backend/evidence_semantics.py#_event_details",
             "backend/evidence_semantics.py#_different_event",
             "backend/evidence_semantics.py#evidence_gap",
             "backend/ask_combined.py#guard_file_answer"
           ],
           "tests": [
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_roles_are_local_descriptions_not_a_decision_on_truth",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_same_amount_does_not_identify_a_contract_or_installment",
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_independent_evidence_must_concern_the_same_payment",
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_service_date_must_match_the_receipt_not_the_document_date",
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_unproved_payment_is_not_an_affirmative_finding",

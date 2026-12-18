@@ -34509,6 +34509,80 @@ function setAskCitationsExpanded(citedEl, expanded) {
   return animation.finished.catch(() => {});
 }
 
+// Keep the form outside the source button. Never use the active conversation as its destination.
+function appendAskCitationReview(parent, record, citation) {
+  const historyKey = record.contextUsage.history_key;
+  const panel = document.createElement('div');
+  panel.className = 'ask-citation-review';
+  panel.innerHTML = '<button type="button" aria-expanded="false">纠正依据</button>';
+  parent.appendChild(panel);
+  const toggle = panel.firstElementChild;
+  toggle.onclick = () => {
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? '收起纠正' : '纠正依据';
+    const existing = panel.querySelector('form');
+    if (existing) { existing.hidden = !open; return; }
+    const form = document.createElement('form');
+    form.noValidate = true;
+    form.innerHTML = `
+      <fieldset><legend>需要核对的内容</legend>
+        <div class="ask-review-reasons">
+          <label><input type="radio" name="reason" value="obligation">约定与实际履行</label>
+          <label><input type="radio" name="reason" value="speaker">当事人陈述与法院认定</label>
+          <label><input type="radio" name="reason" value="date">落款与送达</label>
+          <label><input type="radio" name="reason" value="event">合同或期次不符</label>
+          <label><input type="radio" name="reason" value="other" checked>其他</label>
+        </div>
+        <label>纠正意见（必填，最多 300 字）<textarea name="note" rows="3" maxlength="300" required></textarea></label>
+        <label class="user-memory-request-toggle"><input type="checkbox" name="repeat">本案再次使用同一原文时核对</label>
+        <div>默认仅标注本条。意见保存在本机「案件背景」，不会发给模型。开启后，原文一致时仅向模型提供核对类型。</div>
+        <div class="user-memory-actions"><button type="submit" class="btn-primary" disabled>保存纠正</button></div>
+      </fieldset><div role="status" aria-live="polite"></div>`;
+    panel.appendChild(form);
+    const fields = form.querySelector('fieldset');
+    const status = form.querySelector('[role="status"]');
+    const save = form.querySelector('button[type="submit"]');
+    const note = form.elements.note;
+    note.oninput = () => { save.disabled = !note.value.trim() || Array.from(note.value).length > 300; };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (fields.disabled || save.disabled) return;
+      const repeat = form.elements.repeat.checked;
+      const body = JSON.stringify({history_key:historyKey, message_id:record.id, review_key:citation.review_key,
+        reason:form.elements.reason.value, note:note.value.trim(), repeat});
+      toggle.disabled = fields.disabled = true;
+      status.textContent = '正在保存…';
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        await askHistorySaveQueues.get(historyKey);
+        if (!panel.isConnected || getAskHistoryKey(askContext) !== historyKey) {
+          status.textContent = '对话已切换，请回到原回答再保存。';
+          return;
+        }
+        const response = await fetch('/api/ai-context/citation-review', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body, signal:controller.signal
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          status.textContent = typeof data.detail === 'string' ? data.detail : '未保存纠正，请核对后重试。';
+          return;
+        }
+        if (!data.id || !data.version) throw new Error();
+        status.textContent = (repeat ? '已保存，本案再次使用同一原文时会核对。' : '已保存，仅标注本条。')
+          + '可在「长期记忆」的「案件背景」中停用或删除。';
+        panel.replaceChildren(status);
+      } catch {
+        status.textContent = '未能确认保存结果，请先在「长期记忆」的「案件背景」中查看。';
+      } finally {
+        clearTimeout(timer);
+        toggle.disabled = fields.disabled = false;
+      }
+    };
+  };
+}
+
 /** 渲染单条消息（含删除按钮） */
 function _renderOneMessage(chatArea, record) {
   const { id, role, content, sources, citedSources, askContext: ctx, reasoning, isReasoningModel } = record;
@@ -34701,6 +34775,19 @@ function _renderOneMessage(chatArea, record) {
         excerptLine.textContent = citeText;
         card.appendChild(excerptLine);
       }
+      if (Array.isArray(cs.evidence_roles) && cs.evidence_roles.length) {
+        const roles = document.createElement('div');
+        roles.className = 'ask-citation-roles';
+        roles.textContent = '原文线索 · ' + cs.evidence_roles.join('、');
+        roles.title = '仅提示引文中的表述类型，仍需核对事实。';
+        card.appendChild(roles);
+      }
+      if (cs.review_check) {
+        const check = document.createElement('div');
+        check.className = 'ask-citation-check';
+        check.textContent = '核对提示 · ' + cs.review_check;
+        card.appendChild(check);
+      }
       if (cs.source_type === 'case_database' && cs.case_links?.length) {
         const links = document.createElement('div');
         links.className = 'ask-case-citation-links';
@@ -34750,7 +34837,12 @@ function _renderOneMessage(chatArea, record) {
       card.title = caseFile ? '打开案件原件核对引用' : wikiSource ? '在 Stella 查看文书并定位卡片节选' : cs.url ? '点击打开原网页' : cs.source_type === 'case_database' ? '查看案件或一张网资料' : cs.char_start !== null && cs.char_start !== undefined
         ? '点击精确跳转到文章对应段落'
         : '点击打开文章并定位原文';
-      (citedIdx === 0 ? citedEl : more).appendChild(card);
+      const parent = citedIdx === 0 ? citedEl : more;
+      parent.appendChild(card);
+      if (cs.review_key && record.id && record.contextUsage?.history_key && record.contextUsage.enabled
+          && !record.contextUsage.private_context && !record.noMemory) {
+        appendAskCitationReview(parent, record, cs);
+      }
     });
     if (cited.length > 1) citedEl.appendChild(more);
     contentContainer.appendChild(citedEl);
@@ -39940,6 +40032,10 @@ window.getAiContextLocation = () => {
   const cases = new Set(records.map(r => Number(r.caseLink?.caseId || 0)).filter(Boolean));
   const focusedCase = Number(askContext?.caseId || 0);
   if (focusedCase > 0) cases.add(focusedCase);
+  if (askContext?.type === 'combined' && askContext.kinds?.includes('files')
+      && askContext.files?.type === 'case_files' && Number(askContext.files.caseId) > 0) {
+    cases.add(Number(askContext.files.caseId));
+  }
   const caseId = cases.size === 1 ? [...cases][0] : 0;
   return {historyKey:key, caseId, usage:[...records].reverse().find(r => r.contextUsage)?.contextUsage || null};
 };

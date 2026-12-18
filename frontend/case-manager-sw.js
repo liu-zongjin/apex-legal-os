@@ -1,4 +1,4 @@
-const SHELL_VERSION = '559';
+const SHELL_VERSION = '560';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -24,9 +24,9 @@ const SHELL_URLS = [
   '/static/dot-grid-loader.css?v=2',
   '/static/dot-grid-loader.js?v=3',
   '/static/case-intake-applying.css?v=2',
-  '/static/case-manager.css?v=559&rev=51fb584c3017a2ca',
+  '/static/case-manager.css?v=560&rev=51fb584c3017a2ca',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=559&rev=05df74b3accb1e3e',
+  '/static/case-manager.js?v=560&rev=2cfe7d04ee2c281e',
   '/static/case-intake.js?v=18&rev=11e19160572f57d1',
   '/static/apex-downloads.js?v=20261217caseqa2',
   '/static/apex-downloads.js?v=2026101903',
@@ -90,7 +90,7 @@ const HOME_RESOURCES = [
   '/static/apex-design-tokens.css?v=2026121301',
   '/static/apex-feature-loader.js?v=bbec17ec26ff16e6',
   '/static/ask-reasoning-slider.js?v=20261217depth1',
-  '/static/app-bootstrap.js?v=558f0ea41dd5881e',
+  '/static/app-bootstrap.js?v=1fee72847d2924a5',
   '/static/search-shortcut.js?v=2',
   '/static/work-sidebar.css?v=20261217nav1',
   '/static/work-sidebar.js?v=20261217nav1',
@@ -155,8 +155,8 @@ const HOME_RESOURCES = [
   '/static/style.min.css?v=dd9756280fc7fec8',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',
-  '/static/user-memory.js?v=5',
-  '/static/user-memory.css?v=2026121301',
+  '/static/user-memory.js?v=6',
+  '/static/user-memory.css?v=2026121801',
   '/static/sidebar-directory.js?v=20261215taxonomy2',
   '/static/apex-performance.js?v=20261212articlereader',
   '/static/stella-brand.png?v=2026100701',

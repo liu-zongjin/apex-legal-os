@@ -3,10 +3,94 @@ const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwri
 const source=['ai-answer-rendering','ai-conversations','ai-panel-and-case-presets','statistics-navigation-and-shared-ui']
  .map(name=>fs.readFileSync(`frontend/app-source/${name}.js`,'utf8')).join('\n');
 const tree=acorn.parse(source,{ecmaVersion:'latest'});
-const names=['openAskCaseCitationPreview','syncAskConversationView','closeCaseHubPresetPicker'];
+const names=['openAskCaseCitationPreview','syncAskConversationView','closeCaseHubPresetPicker','appendAskCitationReview'];
 names.push('_renderOneMessage','getAskArtifactPresentation','normaliseCaseDatabaseCitation','renderAskMarkdown',
   'getWikiCaseSource','getAskCitationClaim','openAskCitationSource','escapeHtml','setAskCitationsExpanded');
 const code=names.map(name=>{const node=tree.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);assert(node);return source.slice(node.start,node.end)}).join('\n');
+async function checkCitationReview(page) {
+ await page.route(/^https?:/, route=>route.abort());
+ await page.addStyleTag({content:fs.readFileSync('frontend/style.css','utf8').replace(/@import[^;]+;/g,'')});
+ await page.addStyleTag({path:'frontend/user-memory.css'});
+ await page.addScriptTag({content:'const askHistorySaveQueues=new Map();'});
+ await page.evaluate(()=>{
+   document.body.innerHTML='<section class="ask-panel open fullscreen" id="ask-panel"><div class="ask-chat-area" id="ask-chat-area"></div></section>';
+   window.reviewRecord={id:'reply-1',role:'ai',content:'合同约定了付款期限【依据1】。',noMemory:false,
+     contextUsage:{enabled:true,history_key:'key',private_context:false,items:[]},
+     citedSources:[{source_type:'local_file',case_id:3,id:'file-1',source:'材料/'+'匿名补充协议'.repeat(15)+'.docx',
+       review_key:'a'.repeat(64),evidence_roles:['合同约定'],quote:'甲方应在交货后三日内付款。',
+       review_check:'请核对凭证 <img>。'}]};
+   window.requests=[];
+   window.fetch=async (url,options)=>{
+     const body=JSON.parse(options.body);
+     requests.push({url,method:options.method,body});
+     if (url.endsWith('/citation-preview')) return Response.json({kind:'docx',paragraphs:[{number:1,text:body.quote}]});
+     if (window.rejectReview) return Response.json({detail:'原回答、案件或引文已变化，请重新打开回答核对'},{status:409});
+     return Response.json({id:7,version:1});
+   };
+   _renderOneMessage(document.getElementById('ask-chat-area'),{...reviewRecord,noMemory:true});
+ });
+ assert.equal(await page.locator('.ask-citation-review button').count(),0);
+ const panel=page.locator('.ask-citation-review');
+ const card=page.locator('.ask-cited-card');
+ const note=panel.locator('textarea[name=note]');
+ const repeat=panel.locator('input[name=repeat]');
+ const submit=panel.locator('button[type=submit]');
+ const status=panel.locator('[role=status]');
+ const draft='这段是付款义务，请核对实际流水。';
+ for (const dark of [false,true]) {
+   await page.setViewportSize({width:375,height:740});
+   await page.evaluate(dark=>{
+     document.body.classList.toggle('dark-mode',dark);
+     document.documentElement.dataset.theme=dark?'dark':'light';
+     const area=document.getElementById('ask-chat-area');
+     area.replaceChildren();
+     requests.length=0;
+     window.rejectReview=dark;
+     _renderOneMessage(area,reviewRecord);
+   },dark);
+   assert.match(await card.locator('.ask-citation-roles').innerText(),/合同约定/);
+   assert.match(await card.locator('.ask-citation-check').innerText(),/核对凭证 <img>/);
+   assert.equal(await card.locator('img').count(),0);
+   await card.press('Enter');
+   await page.locator('dialog .match').waitFor();
+   await page.locator('dialog [data-close]').click();
+   await page.locator('dialog').waitFor({state:'detached'});
+   assert.equal(await page.evaluate(()=>requests[0].body.path===reviewRecord.citedSources[0].source),true);
+   await panel.locator(':scope > button').press('Enter');
+   assert.equal(await page.locator('dialog').count(),0);
+   assert.equal(await repeat.isChecked(),false);
+   assert(await submit.isDisabled());
+   assert.equal(await note.getAttribute('maxlength'),'300');
+   await panel.locator('input[name=reason][value=obligation]').check();
+   await note.fill(draft);
+   if (dark) await repeat.check();
+   for (const width of [960,375]) {
+     await page.setViewportSize({width,height:740});
+     const overflow=await page.evaluate(()=>[...document.querySelectorAll('#ask-chat-area,.ask-cited-card,.ask-citation-review,.ask-citation-review form')]
+       .filter(el=>el.clientWidth<1 || el.scrollWidth>el.clientWidth+1)
+       .map(el=>[el.className,el.scrollWidth,el.clientWidth]));
+     assert.deepEqual(overflow,[], 'citation review overflow at '+width+'px: '+JSON.stringify(overflow));
+   }
+   await page.evaluate(()=>askHistorySaveQueues.set('key',new Promise(resolve=>{window.historySaved=resolve;})));
+   await submit.click();
+   assert(await submit.isDisabled());
+   assert.equal(await page.evaluate(()=>requests.length),1,'wait for the original answer to be saved');
+   await page.evaluate(()=>{historySaved();askHistorySaveQueues.delete('key');});
+   if (dark) {
+     await status.filter({hasText:'引文已变化'}).waitFor();
+     assert.equal(await note.inputValue(),draft);
+     assert(await repeat.isChecked());
+     await page.evaluate(()=>{window.rejectReview=false;});
+     await submit.click();
+   }
+   await status.filter({hasText:'已保存'}).waitFor();
+   assert.match(await status.innerText(),dark?/再次使用同一原文时会核对/:/仅标注本条/);
+   assert.match(await status.innerText(),/案件背景/);
+   const payload={url:'/api/ai-context/citation-review',method:'POST',
+     body:{history_key:'key',message_id:'reply-1',review_key:'a'.repeat(64),reason:'obligation',note:draft,repeat:dark}};
+   assert.deepEqual(await page.evaluate(()=>requests.slice(1)),dark?[payload,payload]:[payload]);
+ }
+}
 (async()=>{
  const browser=process.env.STELLA_TEST_WEBKIT_PATH
    ? await webkit.launch({headless:true,executablePath:process.env.STELLA_TEST_WEBKIT_PATH})
@@ -175,7 +259,9 @@ const code=names.map(name=>{const node=tree.body.find(n=>n.type==='FunctionDecla
    await openAskCaseCitationPreview(1,{source:'合同.pdf',locator:'第 1 页',quote:'合同约定付款。'});
  });
  assert.match(await preview.locator('[data-note]').innerText(),/已在文字层定位引用片段/);
- console.log('case citation preview and preset collapse passed');
+ await dismiss();
+ await checkCitationReview(page);
+ console.log('case citation preview, correction and preset collapse passed');
  } finally {
    await browser.close();
  }

@@ -328,7 +328,7 @@ async def file_evidence(question, model, file_scope, budget, get_db, parse_file,
             "locator": row.get("locator") or "",
             "case_id": file_scope.get("case_id"),
             "session_id": file_scope.get("session_id") or "",
-            "file_span": span,
+            "file_span": span, "sha256": row.get("sha256"), "unverified_text": row.get("unverified_text"),
             "excerpt": span[:400], "vision": bool(row.get("vision")), "ocr": bool(row.get("ocr")),
             "derived": derived_file_row(row),
             "block": (f"《{row.get('display_name') or '所选文件'}》"
@@ -409,7 +409,8 @@ def statement_warnings(items, cited):
 def build_messages(question, items, skill_instruction=""):
     blocks = []
     for index, item in enumerate(items, 1):
-        blocks.append(f"【依据{index}｜{SOURCE_LABELS[item['kind']]}】\n{item['block']}")
+        check = f"\n【本案引文复核，非证据】{item['review_check']}" if item.get('review_check') else ''
+        blocks.append(f"【依据{index}｜{SOURCE_LABELS[item['kind']]}】{check}\n{item['block']}")
     materials = "\n\n---\n\n".join(blocks)
     system = (skill_instruction + "\n\n" if skill_instruction else "") + COMBINED_RULES
     user = (f"以下是本次提供的材料，共 {len(items)} 条：\n\n{materials}\n\n"
@@ -1270,6 +1271,9 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
         for item in items:
             item['statement_rank'] = _statement_rank(item, speaker, issue)
         items.sort(key=lambda item: item['statement_rank'], reverse=True)
+    from . import ai_citation_reviews
+    if 'files' in wanted and file_scope and file_scope.get('case_id'):
+        ai_citation_reviews.attach_checks(get_db, file_scope['case_id'], [item for item in items if item['kind']=='files'])
     # Keep every explicitly selected file and each available source when fitting the prompt.
     if task_understanding and task_understanding.get('status') == 'ready':
         answer_question += '\n逐项核对以下原话要求。仍须覆盖本轮其余明确要求：\n' + '\n'.join(task_understanding['tasks'])
@@ -1332,6 +1336,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
                 card['report_case'] = item['report_case']
             if item['kind'] == 'files' and not (item.get('vision') or item.get('ocr') or item.get('derived')):
                 focus_word_citation(card, item.get('file_span'), claims.get(index))
+                ai_citation_reviews.decorate(card, item, item.get('file_span'))
     kinds = sorted({item["kind"] for item in cited})
     trace = [
         f"本次使用{len(wanted)}个数据源：" + "、".join(SOURCE_LABELS[name] for name in wanted),

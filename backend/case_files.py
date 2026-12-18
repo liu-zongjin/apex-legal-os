@@ -38,7 +38,7 @@ from .ask_context import DEFER_COMPLETION as _ASK_DEFER_COMPLETION, progress_err
 from . import ask_intent
 from .skill_manager import load_skill_instruction
 from .ai_artifacts import INSTRUCTION as AI_ARTIFACT_INSTRUCTION, extract_artifacts, require_deliverable_answer, ensure_requested_document
-from . import user_memory, ai_context
+from . import user_memory, ai_context, ai_citation_reviews
 
 
 SUPPORTED_AI_SUFFIXES = {
@@ -789,9 +789,9 @@ def _cached_index(get_db: Callable[[], Any], case_id: int, relative_path: str, p
     with get_db() as conn:
         row = conn.execute(
             """SELECT * FROM case_manager_local_file_index
-               WHERE case_id=? AND relative_path=? AND size_bytes=? AND mtime_ns=? AND parser_version=?
+               WHERE case_id=? AND relative_path=? AND size_bytes=? AND mtime_ns=? AND parser_version IN (?,?,?)
                  AND extraction_status='ready'""",
-            (case_id, relative_path, size, mtime_ns, _parser_version(path.suffix)),
+            (case_id, relative_path, size, mtime_ns, _parser_version(path.suffix), PARSER_VERSION+'-native', PARSER_VERSION+'-ocr'),
         ).fetchone()
     return dict(row) if row else None
 
@@ -805,7 +805,11 @@ def _file_sha256(path: Path) -> str:
     return digest_builder.hexdigest()
 
 
-def _store_index(get_db: Callable[[], Any], case_id: int, relative_path: str, path: Path, text: str) -> dict[str, Any]:
+def _store_index(get_db: Callable[[], Any], case_id: int, relative_path: str, path: Path, text: str, *,
+                 ocr_used=None) -> dict[str, Any]:
+    version = _parser_version(path.suffix)
+    if ocr_used is not None and path.suffix.lower() in IMAGE_SUFFIXES | {'.pdf'}:
+        version += '-ocr' if ocr_used else '-native'
     size, mtime_ns = _fingerprint(path)
     digest = _file_sha256(path)
     pieces = _document_chunks(text, path.suffix)
@@ -821,7 +825,7 @@ def _store_index(get_db: Callable[[], Any], case_id: int, relative_path: str, pa
             conn.execute(
                 """UPDATE case_manager_local_file_index SET display_name=?,size_bytes=?,mtime_ns=?,sha256=?,
                    parser_version=?,extracted_text=?,extraction_status='ready',extraction_error='',updated_at=? WHERE id=?""",
-                (path.name, size, mtime_ns, digest, _parser_version(path.suffix), text, _now(), file_id),
+                (path.name, size, mtime_ns, digest, version, text, _now(), file_id),
             )
             conn.execute("DELETE FROM case_manager_local_file_chunks WHERE file_index_id=?", (file_id,))
         else:
@@ -829,7 +833,7 @@ def _store_index(get_db: Callable[[], Any], case_id: int, relative_path: str, pa
                 """INSERT INTO case_manager_local_file_index
                    (case_id,relative_path,display_name,size_bytes,mtime_ns,sha256,parser_version,extracted_text,updated_at)
                    VALUES (?,?,?,?,?,?,?,?,?)""",
-                (case_id, relative_path, path.name, size, mtime_ns, digest, _parser_version(path.suffix), text, _now()),
+                (case_id, relative_path, path.name, size, mtime_ns, digest, version, text, _now()),
             )
             file_id = int(cur.lastrowid)
         conn.executemany(
@@ -1054,7 +1058,8 @@ def _file_coverage(rows, selected, partial):
 
 
 def _file_block(index, row):
-    return f"[FILE:{index}] 《{row['display_name']}》来源：{row['relative_path']} · {row['locator']}\n{row['chunk_text']}"
+    check = f"\n【本案引文复核，非证据】{row['review_check']}" if row.get('review_check') else ''
+    return f"[FILE:{index}] 《{row['display_name']}》来源：{row['relative_path']} · {row['locator']}{check}\n{row['chunk_text']}"
 
 
 _FILE_MARKER = re.compile(r'\[FILE:(\d+)\]')
@@ -1081,6 +1086,7 @@ def _file_citation_cards(answer, selected, **scope):
             card.update(vision=bool(row.get('vision')), ocr=bool(row.get('ocr')))
         if not (row.get('vision') or row.get('ocr') or row.get('chunk_index', 0) < 0):
             focus_word_citation(card, row['chunk_text'], claims.get(index))
+            ai_citation_reviews.decorate(card, row, row['chunk_text'])
         cards.append(card)
     return cards
 
@@ -1156,7 +1162,11 @@ async def _answer_complete_files(question, rows, model, skill_instruction, call_
     spans = []
     for row in ordered:
         for text in _chunks(row['chunk_text'], limit=max(100, min(3000, allowance // 4)), overlap=0):
-            spans.append({**row, 'chunk_text': text, '_file_index': len(spans) + 1})
+            part = {**row, 'chunk_text': text, '_file_index': len(spans) + 1}
+            if part.get('_review_quote','') not in text:
+                part.pop('review_check', None)
+                part.pop('_review_quote', None)
+            spans.append(part)
     batches, current = [], []
     used = 0
     for row in spans:
@@ -1381,13 +1391,18 @@ async def prepare_case_file(get_db, parse_file, case_id: int, root: Path, relati
     if path.suffix.lower() in VISUAL_SUFFIXES and await resolve_image_input(model):
         return {"path": relative_path, "name": path.name, "ready": True, "vision": True}
     cached = _cached_index(get_db, case_id, relative_path, path)
+    if cached and ai_context.CURRENT.get() and ai_context.CURRENT.get()['enabled']:
+        with get_db() as conn:
+            review = ai_citation_reviews.needs_verification(conn,case_id,relative_path)
+        if review and cached['sha256'] != await _run_in_thread(_file_sha256, path):
+            cached = None
     if cached:
         return {"path": relative_path, "name": path.name, "ready": True, "cached": True}
     parsed = await _parse_ai_file(parse_file, path, allow_cloud_ocr)
     if parsed.get("needs_ocr"):
         return {"path": relative_path, "name": path.name, "ready": False, "needs_ocr": True}
     text = parsed.get("content") or ""
-    _store_index(get_db, case_id, relative_path, path, text)
+    _store_index(get_db, case_id, relative_path, path, text, ocr_used=bool(parsed.get('ocr_used')))
     return {"path": relative_path, "name": path.name, "ready": True, "cached": False, "ocr_used": bool(parsed.get("ocr_used"))}
 
 
@@ -1477,14 +1492,27 @@ async def collect_ai_file_rows(get_db, parse_file, *, case_id=None, paths=None, 
         placeholders = ",".join("?" for _ in normalized)
         with get_db() as conn:
             rows = [dict(row) for row in conn.execute(
-                f"""SELECT i.relative_path,i.display_name,c.chunk_index,c.chunk_text,c.locator
+                f"""SELECT i.relative_path,i.display_name,i.sha256,i.parser_version,c.chunk_index,c.chunk_text,c.locator
                     FROM case_manager_local_file_index i JOIN case_manager_local_file_chunks c ON c.file_index_id=i.id
                     WHERE i.case_id=? AND i.relative_path IN ({placeholders}) ORDER BY i.display_name,c.chunk_index""",
                 (int(case_id), *normalized),
             ).fetchall() if row['relative_path'] not in visual_paths]
+        for row in rows:
+            version = row.pop('parser_version')
+            if Path(row['relative_path']).suffix.lower() in IMAGE_SUFFIXES | {'.pdf'}:
+                # Legacy indexes did not distinguish OCR from native PDF text.
+                row['ocr'] = version.endswith('-ocr')
+                row['unverified_text'] = not version.endswith('-native')
         text_rows, images, missing = await _native_with_vision(rows, visual_files, question, strict=strict)
         if missing:
             warnings.append("以下文件没有可读取的原文或视觉页面，本次未纳入：" + "、".join(missing))
+        if visual_files and (ai_context.CURRENT.get() or {}).get('enabled'):
+            for item in visual_files:
+                native = [row for row in text_rows if row['relative_path']==item['relative_path']]
+                if native:
+                    digest = await _run_in_thread(_file_sha256, item['path'])
+                    for row in native:
+                        row['sha256'] = digest
         return text_rows, images, warnings
     session = _attachment_session(session_id)
     manifest = _attachment_manifest(session)
@@ -1646,7 +1674,8 @@ def register_case_file_routes(
                     progress_event(request_id, 'received', '已接收问题，正在准备任务')
                 state = ai_context.prepare(get_db,form.get('history_key'),form.get('current_message_id'),
                     str(form.get('question') or ''),_selected_model(form.get('model')),
-                    form.get('memory_enabled') != 'false',kwargs.get('case_id'))
+                    form.get('memory_enabled') != 'false',kwargs.get('case_id'), paths=form.get('paths'),
+                    session_id=form.get('session_id'), file_ids=form.get('file_ids'))
                 ai_context.CURRENT.set(state)
                 # Only question and permitted conversational context are sent to
                 # planning; selected file contents remain in the file workflow.
@@ -2653,7 +2682,8 @@ end run"""
         model = _selected_model(form.get("model"))
         if not question:
             raise HTTPException(status_code=400, detail="问题不能为空")
-        memory_state = user_memory.request_state(get_db, str(form.get("memory_enabled") or "true"), question=question, case_id=case_id)
+        memory_state = user_memory.request_state(get_db, str(form.get("memory_enabled") or "true"),
+                                                question=question, case_id=case_id, paths=form.get('paths'))
         memory_reply = user_memory.command(get_db, question, memory_state)
         if memory_reply is not None:
             result = user_memory.reply_result(memory_reply)
@@ -2689,6 +2719,7 @@ end run"""
             rows, visual_files, report_notes = await collect_ai_file_rows(
                 get_db, parse_file, case_id=case_id, paths=paths, model=model, question=question, strict=True,
                 allow_cloud_ocr=str(form.get('allow_cloud_ocr') or '').lower() in {'1', 'true', 'yes'})
+        ai_citation_reviews.attach_checks(get_db, case_id, rows)
         external_text, external_sources, warnings, research_trace = await file_research(
             question, rows, model, skill_instruction, form, request_id, visual_files)
         answer, reasoning, actual_model, selected_chunks, batch_count = await finish_files(

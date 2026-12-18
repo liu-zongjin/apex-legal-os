@@ -144,9 +144,11 @@ def _copy(root, item, destination):
     path = root / item.relative
     if path.resolve(strict=True) != path or not stat.S_ISREG(path.lstat().st_mode):
         raise HTTPException(409, '案件文件已替换，请重新检索')
-    _copy_verified_source(path, item.version, destination)
+    digest = hashlib.sha256()
+    _copy_verified_source(path, item.version, destination, digest=digest)
     # Existing index freshness checks use the original size and mtime.
     os.utime(destination, ns=(item.version[2], item.version[2]))
+    return digest.hexdigest()
 
 
 def _check_office(path):
@@ -209,6 +211,7 @@ class Materials:
         self._text_samples = self._head_samples = None
         self._last_lookup = None
         self.name_refs = set()
+        self.digests = {}
 
     def consume(self):
         if not self.grant or self.grant == 'declined':
@@ -302,7 +305,7 @@ class Materials:
         if not self.full and self.copied_bytes + size > 768 * MiB:
             raise ValueError('已达本次按需读取字节额度')
         target = Path(folder) / item.name
-        _copy(self.root, item, target)
+        self.digests[item.number] = _copy(self.root, item, target)
         self.copied_bytes += size
         (self.probed if probe else self.opened).add(item.number)
         return target
@@ -632,6 +635,8 @@ class Materials:
                 else:
                     rows = await self.document(item, path)
                 await cf._run_in_thread(self.verify, item)
+                for row in rows:
+                    row['sha256'] = self.digests.get(n)
         except HTTPException as exc:
             if exc.status_code in (409, 429, 499) or (self.full and exc.status_code == 413):
                 raise

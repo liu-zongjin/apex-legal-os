@@ -5,6 +5,107 @@ from backend.evidence_semantics import court_reason_gap, evidence_gap, quote_con
 
 
 class EvidenceSemanticsTests(unittest.TestCase):
+    def test_roles_are_local_descriptions_not_a_decision_on_truth(self):
+        from backend.evidence_semantics import evidence_roles
+        for text, expected in (
+            ('原告诉称，甲已付款。', ['当事人陈述']),
+            ('原告请求法院判令被告支付货款。', ['当事人陈述']),
+            ('被告辩称一审法院认定甲已付款。', ['当事人陈述']),
+            ('被告辩称“法院认定甲已付款”。', ['当事人陈述']),
+            ('双方已约定甲应于下月实际支付货款。', ['合同约定']),
+            ('本院查明，甲方已支付货款。', ['法院认定', '实际履行']),
+            ('本院认为，此份收据不足以证明甲已付款。', ['法院认定']),
+            ('法院判令甲于十日内支付货款。', ['法院认定']),
+            ('银行流水显示甲已转账10万元。', ['实际履行']),
+            ('甲方已交货。', ['实际履行']),
+            ('甲方未实际付款。', []),
+            ('是否已支付货款？', []),
+            ('证明目的：甲已付款。', []),
+            ('甲方付款期限已经届满。', []),
+            ('甲方已就付款问题提出质疑。', []),
+            ('甲方已签署支付协议。', []),
+            ('付款凭证显示甲未实际付款。', []),
+            ('实际付款日期栏为空。', []),
+            ('如甲方已履行付款义务，乙方应交货。', []),
+            ('银行流水.pdf', []),
+            ('合同约定甲应支付货款，流水显示甲已支付货款。', ['合同约定', '实际履行']),
+            ('原告诉称甲已付款。本院查明甲尚未支付。', ['当事人陈述', '法院认定']),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(evidence_roles(text), expected)
+
+    def test_transaction_is_not_itself_a_ruling_or_an_agreement(self):
+        transfer = '银行流水显示甲已支付货款10万元。'
+        term = '合同约定甲应当支付货款10万元。'
+        for claim, proof in (('法院认定甲已支付货款10万元', '法院认定甲已支付货款10万元。'),
+                             ('合同约定甲应当支付货款10万元', term)):
+            with self.subTest(claim=claim):
+                self.assertTrue(evidence_gap(claim, [transfer]))
+                self.assertFalse(evidence_gap(claim, [transfer, proof]))
+        self.assertFalse(evidence_gap('甲已支付货款10万元', [transfer]))
+        self.assertFalse(evidence_gap('银行流水显示甲已支付货款10万元', [transfer]))
+        self.assertTrue(evidence_gap('法院认定甲已付款', ['原告诉称法院认定甲已付款。']))
+        for quote in ('本院认为，无法认定甲已付款。', '该凭证未能证实甲已付款。', '付款凭证显示甲未实际付款。'):
+            with self.subTest(quote=quote):
+                self.assertTrue(evidence_gap('甲已付款', [quote]))
+
+    def test_multiple_explicit_details_must_belong_to_one_event(self):
+        claim = '甲合同第二期货款10万元已支付'
+        for source in (
+            '甲合同约定第二期应支付货款10万元，银行流水显示，甲合同第一期货款10万元已支付。',
+            '被告辩称，甲合同第二期货款10万元已支付，但本院查明，乙合同第二期货款10万元已支付。',
+            '甲合同第一期货款10万元已支付，乙合同第二期货款10万元已支付。',
+            '甲合同第二期货款仅已支付1万元，乙合同第二期货款10万元已支付。',
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(evidence_gap(claim, [source]))
+                self.assertFalse(evidence_gap(claim, [source, '银行流水显示，甲合同第2期货款10万元已支付。']))
+        claim = '甲方已向乙方支付10万元'
+        term = '合同约定甲方应向乙方支付10万元。'
+        for proof in ('甲方已向丙方支付10万元', '丙方已收到10万元'):
+            with self.subTest(proof=proof):
+                self.assertTrue(evidence_gap(claim, [term, proof]))
+        for proof in ('甲方已向乙方支付10万元', '乙方已收到10万元', '原告已收到10万元', '丙方代乙方收款10万元'):
+            with self.subTest(proof=proof):
+                self.assertFalse(evidence_gap(claim, [term, proof]))
+
+    def test_explicit_contract_and_installment_scope(self):
+        from backend.evidence_semantics import event_scope, event_scope_conflict, event_scope_values
+        first = event_scope('甲合同（合同编号：HT-01）的第二期货款')
+        self.assertEqual(first, {'contract_label':'甲', 'contract_id':'HT-01', 'installment':'2'})
+        self.assertEqual(first, event_scope('甲合同，合同号为ｈｔ－０１， 第 ２ 期'))
+        self.assertEqual(event_scope_conflict(first, event_scope('乙合同第二期')), 'contract_label')
+        self.assertEqual(event_scope_conflict(first, event_scope('合同编号 HT-02 第二期')), 'contract_id')
+        self.assertEqual(event_scope_conflict(first, event_scope('甲合同第十二期')), 'installment')
+        self.assertEqual(event_scope_conflict(first, event_scope('甲合同的另一笔款项')), '')
+        self.assertEqual(event_scope('本合同甲方签字，乙方分期付款。'), {})
+        self.assertEqual(event_scope('按照该合同甲已付款。'), {})
+        self.assertEqual(event_scope('甲合同第二期、乙合同第二期'), {'installment':'2'})
+        self.assertEqual(event_scope_values('合同A第1期，B合同第二期和第2期'), {
+            'contract_label':{'A','B'}, 'installment':{'1','2'}})
+        self.assertNotIn('installment', event_scope('第一至第三期'))
+        self.assertEqual(event_scope('合同编号HT-A、HT-B'), {})
+        self.assertEqual(event_scope_values('合同编号HT-A、HT-B'), {'contract_id':{'HT-A','HT-B'}})
+
+    def test_same_amount_does_not_identify_a_contract_or_installment(self):
+        claim = '甲合同第二期货款10万元已支付'
+        for proof, field in (
+            ('乙合同第二期货款10万元已支付。', '合同'),
+            ('甲合同第一期货款10万元已支付。', '期次'),
+        ):
+            for premises in ([], ['甲合同约定第二期应支付货款10万元。']):
+                with self.subTest(proof=proof, premises=premises):
+                    self.assertIn(field, evidence_gap(claim, [*premises, proof]))
+                    self.assertFalse(evidence_gap(claim, [*premises, proof, '甲合同第2期已支付100000元。']))
+        self.assertIn('合同编号', evidence_gap('合同编号HT-01项下已支付10万元',
+                                         ['银行流水显示合同编号HT-02项下已支付10万元']))
+        self.assertIn('合同', evidence_gap('甲合同约定应当支付10万元', ['乙合同约定应当支付10万元']))
+        self.assertIn('合同', evidence_gap('甲合同项下货物已交付', ['乙合同项下货物已交付']))
+        for proof in ('甲合同第2期已支付10万元', '乙方已支付10万元', '甲合同第二期、第三期已支付',
+                      '甲合同、乙合同第二期均已支付'):
+            with self.subTest(proof=proof):
+                self.assertFalse(evidence_gap(claim, [proof]))
+
     def test_reported_and_original_findings_have_different_scope(self):
         for claim, excerpt in (
             ('法院查明甲已支付货款', '被告辩称甲已支付货款'),

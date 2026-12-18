@@ -1,5 +1,35 @@
 # APEX System Map
 
+## AI enhancement context and citation reviews (2026-12-18)
+
+AI enhancement owns context preparation for ordinary questions, file Q&A
+and the combined route used by the case hub. The actual request selection
+constrains optional history before planning and generation. File paths,
+subtrees and attachment sessions are compared without filesystem access.
+Message origins are frozen when a conversation changes scope. Explicit
+contract and instalment references disambiguate remembered statements,
+including same-subject corrections. Source exclusions cover the original
+message, linked receipts and dependent summaries. Historical records remain
+readable. Format preferences may survive material-only questions.
+
+Native case citations can carry evidence roles and an opaque review key.
+POST `/api/ai-context/citation-review` resolves the saved message and
+citation server-side. Reviews reuse case-scoped user_memories with source
+`citation`, existing status, version, source link and deletion controls.
+They are excluded from ordinary memory prompts. By default reviews are
+local annotations. Opt-in follow-up checks require a live source answer,
+the same case, relative path, file digest, locator and a unique occurrence
+of the cited text in an already selected span. Only a predefined check is
+sent. Free-text notes never enter the model or the local evidence text.
+Ambiguous or changed material, OCR, visual content and derived results
+cannot activate a review. The check grants no extra tools or file access.
+
+Run `python3 tests/benchmark_ai_context.py --json` with the project
+environment. Compare matching suite versions, routes and scenarios.
+The offline benchmark separates prompt contents, deterministic checks on
+fixed model answers, original citation attribution, text parses and calls.
+It does not measure live model quality or billed costs.
+
 ## Project rules and evidence checks (2026-12-18)
 
 AI enhancement is the common question entry. Case-hub questions use its
