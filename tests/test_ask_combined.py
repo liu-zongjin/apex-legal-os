@@ -529,6 +529,48 @@ class StatementFlowTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AnswerFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_cited_original_controls_each_fact_before_renumbering(self):
+        from backend import case_files
+        clerk = '通知书落款日期为2024年3月1日。'
+        contract = '合同约定甲应支付货款。'
+        rows = [dict(display_name=name, relative_path=name, chunk_index=0, locator='原文', chunk_text=body)
+                for name, body in [('A.txt', contract), ('B-已送达.txt', clerk), ('C.txt', '甲已支付货款。')]]
+        reply = ('- **通知书已于2024年3月1日送达**。【依据2】\r\n'
+                 '甲已支付货款【依据1】。甲已支付货款【依据3】。合同约定甲应支付货款【依据1】。')
+        call = AsyncMock(return_value=(reply, '含错误推断', 'fixture'))
+        with patch.object(case_files, 'collect_ai_file_rows', AsyncMock(return_value=(rows, [], []))):
+            result = await ask_combined.answer_combined(
+                '核对通知书送达和付款情况', 'fixture', {'files'}, get_db=_Connection, call_ai=call,
+                parse_file=None, file_scope={'case_id': 9, 'paths': [r['relative_path'] for r in rows]},
+                search_articles=Mock(), load_fada_items=Mock(), national_law_context=None)
+        call.assert_awaited_once()
+        self.assertFalse(result['reasoning'])
+        self.assertEqual(result['answer'].count('待核实'), 2)
+        self.assertTrue(result['answer'].startswith('- 待核实'))
+        self.assertIn('【依据1】\r\n待核实', result['answer'])
+        self.assertIn('【依据2】。甲已支付货款【依据3】。合同约定甲应支付货款【依据2】。', result['answer'])
+        self.assertEqual([s['quote'] for s in result['cited_sources']], [clerk, contract, rows[2]['chunk_text']])
+
+    def test_no_file_fact_withdrawal_for_mixed_ambiguous_or_nonliteral_material(self):
+        from backend.case_files import _audit_folder_answer
+        item = dict(kind='files', file_span='合同约定甲应支付货款。')
+        claim = '甲已支付货款【依据1】'
+        for message, source in (
+            (claim + '【依据2】。', item), (claim + '，另有相反证据。', item),
+            (claim + '？', item), ('无法确认' + claim, item),
+            ('~~~\n' + claim + '\n~~~', item), ('| 付款 | ' + claim + ' |', item),
+            (claim, dict(item, vision=True)), (claim, dict(item, ocr=True)),
+            (claim, dict(item, derived=True)), (claim, dict(item, kind='knowledge')),
+            (claim, dict(item, file_span=item['file_span'] + '甲已支付货款。')),
+        ):
+            with self.subTest(message=message, source=source):
+                warnings = []
+                clean = ask_combined.guard_file_answer(message, [source, {'kind': 'publicweb'}], warnings)
+                self.assertEqual((clean, warnings), (message, []))
+        row = dict(chunk_index=0, locator='原文', chunk_text=item['file_span'])
+        mixed = '甲已支付货款。[FILE:1][WEB:2]'
+        self.assertEqual(_audit_folder_answer(mixed, [row]), (mixed, []))
+
     async def test_word_citations_focus_on_the_claim_even_beyond_the_saved_prefix(self):
         from backend import case_files
         field = '11. 标的总额\t85,600元'

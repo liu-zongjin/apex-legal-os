@@ -1,5 +1,38 @@
 # APEX System Map
 
+## Project rules and evidence checks (2026-12-18)
+
+Run `python3 scripts/apex_guard.py rules 类案 方向` from the repository to
+find the conditions, counterexamples, implementation symbols and focused
+regression tests for a rule. Terms are matched together within one rule.
+`impact` lists rules attached directly to the selected files. The registry
+check validates these references, while running the named tests checks the
+behavior. Entries describe reviewed project decisions. Keep client records
+and raw conversations out of them.
+
+`backend/evidence_semantics.py` checks the role of cited material locally.
+It can flag a specific gap but cannot certify that a fact is true. It does
+not fetch new evidence or save case knowledge. The following paths differ
+in which evidence they can check.
+
+- Direct file, folder, attachment and combined answers check an unambiguous
+  single citation at the end of a sentence against the referenced original
+  chunk. A clear mismatch replaces the assertion with a review note, keeps
+  the reference and clears the old reasoning. Tables, code blocks, multiple
+  references, derived rows and marked OCR or vision rows are skipped.
+- A draft fact provisionally marked supported is checked against its literal
+  quotations in context. Reporting a party's position, promising performance
+  or dating a document can leave a claim unproved. A flagged row retains
+  its citations and enters the existing inference and lawyer review path.
+  Previously saved reviews are unchanged.
+- Standalone case research checks proposed facts against their quoted
+  contexts before independent review. Both research paths compare the
+  original question with the cited court reasoning for a single explicit
+  proposition about the same object. They do not infer direction from who
+  won. Unrecognized phrases and complex issues still require substantive
+  review. Standalone conflicts stay pending. A judgment cited in a withdrawn
+  combined comparison remains available for explicit comparison in reports.
+
 ## Shared file picker (2026-12-17)
 
 `frontend/apex-file-picker.js` and its stylesheet provide the row renderer,

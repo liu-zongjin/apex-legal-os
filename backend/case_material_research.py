@@ -19,6 +19,8 @@ COMPARISON = (
     '交代与本案相同和不同之处。区分主张、法院查明和法院说理，核对否定、例外及限制条件。'
     '同时检视不利裁判。用户限定方向时按其要求展示。没有充分依据就写明缺口，不得补造反例。'
     '每个判断独占一行，分别标明“直接支持”“限制或反向”“仅类比”或“待核实”。'
+    '方向须相对于用户提出的具体命题。先核对本审采纳的事实条件和决定性理由。'
+    '用户主张不应支持某项请求时，本审基于同一理由驳回该请求可能是同向裁判。'
     '前两类须在同一行分别用中文双引号逐字引用同一裁判的查明事实和裁判理由，各至少六字，保留否定和条件，并紧跟该案【依据N】。'
     '数据库摘要、当事人陈述、目录和检索词只能作线索。'
 )
@@ -285,29 +287,33 @@ def _intact_quote(quote, source):
     return False
 
 
-def _same_judgment(line, case):
+def _verified_reasons(line, case):
     from .public_case_discovery import _docket_key
     from .public_case_web import _CASE_NUMBER_RE
     number = (case.get('case_metadata') or {}).get('case_number')
     if not number or any(_docket_key(n) != _docket_key(number) for n in _CASE_NUMBER_RE.findall(line)):
-        return False
+        return ()
     evidence = case.get('court_evidence') or {}
     facts = evidence.get('裁判查明段节选', '')
     holding = evidence.get('裁判理由节选', '')
     if not facts or not holding:
-        return False
+        return ()
     quotes = list(dict.fromkeys(_QUOTE.findall(line)))
     if not 2 <= len(quotes) <= 6:
-        return False
+        return ()
     fact_quotes = {q for q in quotes if _intact_quote(q, facts)}
     reason_quotes = {q for q in quotes if _intact_quote(q, holding)}
-    return bool(fact_quotes and reason_quotes and len(fact_quotes | reason_quotes) == len(quotes))
+    if fact_quotes and len(fact_quotes | reason_quotes) == len(quotes):
+        return tuple(q for q in quotes if q in reason_quotes)
+    return ()
 
 
-def verify_comparisons(answer, items, marker, number_of, warnings):
+def verify_comparisons(answer, items, marker, number_of, warnings, *, question=''):
     """Check explicit direction labels, not free-form legal reasoning or uncited headings."""
+    from .public_case_semantics import direction_gap
     checked = []
     withdrawn = 0
+    mismatches = 0
     for line in answer.splitlines():
         plain = _QUOTE.sub('', line)
         label = _FIRM_LABEL.search(plain)
@@ -327,14 +333,34 @@ def verify_comparisons(answer, items, marker, number_of, warnings):
                 and not re.search(r'类案|判例|裁判|案例|另案|判决', plain)):
             checked.append(line)
             continue
-        if (len(judgments) == 1 and all(1 <= i <= len(items) for i in references)
-                and _same_judgment(line, items[judgments[0] - 1])):
-            checked.append(line)
-            continue
         citations = ''.join(f'【依据{i}】' for i in judgments)
-        checked.append('待核实。未在同一裁判的查明事实和裁判理由中核实引文，暂不判断支持方向。' + citations)
-        withdrawn += 1
+        reasons = ()
+        if len(judgments) == 1 and all(1 <= i <= len(items) for i in references):
+            reasons = _verified_reasons(line, items[judgments[0] - 1])
+        if reasons:
+            # A limited ruling can point in the same direction. Check only
+            # unqualified assertions of support or opposition.
+            stance = {'直接支持': 'support', '限制或反向': 'limit'}.get(label[0], 'oppose')
+            holding = items[judgments[0] - 1]['court_evidence']['裁判理由节选']
+            gap = direction_gap(question, reasons, stance, holding=holding)
+            if not gap:
+                checked.append(line)
+                continue
+            mismatches += 1
+        else:
+            gap = '未在同一裁判的查明事实和裁判理由中核实引文，暂不判断支持方向。'
+            withdrawn += 1
+        checked.append('待核实。' + gap + citations)
+        # Keep the link to the judgment, but don't preselect it for a report
+        # after withdrawing the very comparison that cited it.
+        for index in judgments:
+            source = items[index - 1]
+            if source.get('report_case'):
+                source['report_case'] = dict(source['report_case'], stance='related')
     if withdrawn:
         warnings.append(f'有 {withdrawn} 处类案方向判断未通过同案原文核对，已改为待核实。')
+    if mismatches:
+        warnings.append(f'有 {mismatches} 处类案引文与所标支持方向未能对应，已改为待核实。')
+    if withdrawn or mismatches:
         return '\n'.join(checked)
     return answer

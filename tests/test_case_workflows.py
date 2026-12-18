@@ -1108,6 +1108,56 @@ class WorkflowTests(unittest.TestCase):
         row=validate_classification({'id':'1','claim':'主张'}, {'status':'supported','evidence':[{'source_id':'1','quote':'原文中没有这一句'}]}, [{'id':'1','text':'合同价款10000元。','path':'a','sha256':'h','locator':'第1页','chunk_index':0}])
         self.assertEqual(row['status'],'not_found');self.assertEqual(row['evidence'],[])
 
+    def test_fact_support_respects_qualified_sources_and_independent_evidence(self):
+        def check(claim, passages, status='supported'):
+            sources = [{'id': str(i), 'text': text, 'path': f'{i}.pdf', 'sha256': 'h',
+                        'locator': '第 1 页', 'chunk_index': 0} for i, (text, _) in enumerate(passages)]
+            evidence = [{'source_id': str(i), 'quote': quote} for i, (_, quote) in enumerate(passages)]
+            return validate_classification({'id': '1', 'claim': claim}, {
+                'status': status, 'statement_type': 'fact', 'reason': '模型原判断', 'evidence': evidence,
+            }, sources)
+
+        allegation = ('原告诉称，甲已支付货款。', '甲已支付货款')
+        finding = ('本院查明，甲已支付货款。', '本院查明，甲已支付货款')
+        claim = '法院查明甲已支付货款。'
+        signature = '通知书落款日期为2024年3月1日。'
+        for assertion, quote in ((claim, allegation), ('通知书已于2024年3月1日送达。', (signature, signature))):
+            with self.subTest(assertion=assertion):
+                row = check(assertion, [quote])
+                self.assertEqual(row['status'], 'inference')
+                self.assertTrue(row['reason'])
+                self.assertNotIn('模型原判断', row['reason'])
+                self.assertEqual(row['evidence'][0]['quote'], quote[1])
+        self.assertEqual(check(claim, [allegation, finding])['status'], 'supported')
+        self.assertEqual(check('原告诉称甲已支付货款。', [allegation])['status'], 'supported')
+        self.assertEqual(check(signature, [(signature, signature)])['status'], 'supported')
+        self.assertEqual(check('甲未支付货款。', [finding], 'contradicted')['status'], 'contradicted')
+
+    def test_fact_review_preserves_quote_when_evidence_only_shows_a_promise(self):
+        source = '合同约定甲应支付货款。'
+        (self.root / '合同.txt').write_text(source)
+        job = self.done(self.create({'kind': 'fact_check', 'paths': ['合同.txt'],
+                                     'draft': '甲已支付货款。合同约定甲应支付货款。'}).json())
+        self.assertEqual(job['status'], 'completed', job)
+        row, agreement = job['results']
+        self.assertEqual(agreement['status'], 'supported')
+        self.assertEqual(row['status'], 'inference')
+        self.assertEqual(row['review_status'], 'pending')
+        self.assertEqual(row['evidence'][0]['quote'], source)
+        self.assertNotIn('匿名测试结果', row['reason'])
+        prefix = f'/api/case-workflows/cases/1/tasks/{job["id"]}'
+        saved = self.client.put(prefix + '/review', json={'revision': job['revision'], 'reviews': [
+            {'id': row['id'], 'status': 'amended', 'note': '待补付款凭证'},
+            {'id': agreement['id'], 'status': 'confirmed', 'note': ''},
+        ]})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        reviewed = saved.json()
+        self.assertEqual(reviewed['results'][0]['status'], 'inference')
+        report = next(item for item in reviewed['artifacts'] if item['name'] == '事实核对报告.md')
+        content = (self.service.directory(self.root, job['id']) / report['path']).read_text()
+        for expected in ('推断／待核', source, row['reason'], '待补付款凭证'):
+            self.assertIn(expected, content)
+
     def test_review_export_does_not_block_async_service_requests(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event

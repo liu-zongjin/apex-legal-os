@@ -140,6 +140,10 @@ existing installers still send every minute. Track completion in
 2. Search consumers of the behavior, component, field, route, or event actually
    changed. A file-level match in `apex_guard.py impact` is a candidate, not proof
    that every capability in that file is affected or requires its entire suite.
+   For a registered rule, run `python3 scripts/apex_guard.py rules <term>`
+   with a field, business term, file path or rule ID. For example,
+   `rules stage_selection_explicit` shows the scope, prior mistake, source and
+   focused test. Check the current contract before reusing a past fix.
 3. Use `python3 scripts/apex_guard.py preflight` when its impact or privacy checks
    are relevant, and before synchronizing public source. It is not mandatory for
    every local documentation or small feature edit.
@@ -186,6 +190,10 @@ existing installers still send every minute. Track completion in
 - When shared behavior changes, consider its actual consumers and run the relevant
   registered tests. Update the registry only if its recorded sources, consumers,
   tests, or compatibility contract need to change.
+- For a recurring mistake with a verified regression test, keep the applicable
+  condition, expected behavior and counterexample in the capability's optional
+  `rules` list. Reference registered `path#symbol` and Python test node IDs.
+  `python3 scripts/apex_guard.py registry` checks these links without running tests.
 - Cross-frame messages use namespaced `apex:*` event names and documented payloads.
 - The case-management client archive is the single source of truth for client
   choices. Document generators may adapt its records but must not maintain a

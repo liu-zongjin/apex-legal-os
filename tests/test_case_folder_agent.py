@@ -73,6 +73,34 @@ class FolderAsk(unittest.TestCase):
                     page.insert_text((10, 30), caption)
             doc.save(path)
 
+    def test_direct_file_claims_preserve_citation_and_do_not_turn_an_allegation_into_a_finding(self):
+        name, quote = '情况说明.txt', '原告诉称，甲已支付货款。'
+        (self.root / name).write_text(quote, encoding='utf8')
+        with patch.object(case_files, '_AI_ATTACHMENT_ROOT', self.base / 'sessions'):
+            prepared = self.client.post('/api/ai-ask/local-files/prepare',
+                                        files=[('files', (name, quote.encode(), 'text/plain'))])
+            self.assertEqual(prepared.status_code, 200, prepared.text)
+            for url, scope in (
+                (self.url + 'ask', {'paths': '["__CASE_ROOT__"]'}),
+                (self.url + 'ask', {'paths': json.dumps([name])}),
+                ('/api/ai-ask/local-files/ask', {'session_id': prepared.json()['session_id']}),
+            ):
+                with self.subTest(scope=scope):
+                    self.call.reset_mock()
+                    self.call.return_value = ('法院查明甲已支付货款。[FILE:1]', '不可靠的推断', 'deepseek-flash')
+                    result = self.client.post(url, data={**scope, 'model': 'deepseek-flash',
+                        'memory_enabled': 'false', 'question': '甲的货款支付情况如何？'})
+                    self.assertEqual(result.status_code, 200, result.text)
+                    self.call.assert_awaited_once()
+                    body = result.json()
+                    self.assertNotIn('法院查明', body['answer'])
+                    self.assertIn('待核实', body['answer'])
+                    self.assertIn('当事人', body['answer'])
+                    self.assertIn('[FILE:1]', body['answer'])
+                    self.assertEqual(body['cited_sources'][0]['quote'], quote)
+                    self.assertTrue(any('已撤回' in warning for warning in body['warnings']))
+                    self.assertFalse(body['reasoning'])
+
     def test_case_lookup_uses_statement_without_filename_in_both_entry_points(self):
         facts = '仓储人仍实际占有货物，双方就留置权的成立发生争议。'
         for index in range(120):

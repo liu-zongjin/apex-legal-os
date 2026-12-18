@@ -3,6 +3,70 @@ from __future__ import annotations
 import json
 import re
 
+from .evidence_semantics import court_reason_gap, evidence_gap, quote_context
+
+
+# Only compare explicit propositions about the same subject. A denial can be
+# precisely what the user is trying to establish. Never turn a word match
+# into a positive assessment or use the disposition to supply the reason.
+_PREDICATES = (
+    ('请求', re.compile(r'不(?:应当|应|予以|予|能)?支持|(?:应当|应予|应|予以)支持|(?:应当|应予|应)?驳回')),
+    ('成立', re.compile(r'(?:不能|不|未)?成立')),
+    ('效力', re.compile(r'无效|有效')),
+    ('证明', re.compile(r'(?:不足以?|足以|不能|无法)证明')),
+)
+
+
+def _propositions(text):
+    text = re.sub(r'[\s“”「」《》*]', '', text)
+    # Keep the explicit object. No inference from a bare word like “支持”,
+    # references to the requested side, or the outcome of a different claim.
+    for sentence in re.split(r'[。；！？：:;]', text):
+        for kind, pattern in _PREDICATES:
+            for match in pattern.finditer(sentence):
+                left = sentence[max(0, match.start()-120):match.start()].rstrip('，,')
+                if re.search(r'(?:是否|能否|并非|[不未无]|不得|不能认定|不应认定|不构成)$', left):
+                    continue
+                left = re.sub(r'[，,]?(?:本院|法院)$', '', left)
+                left = re.split(r'[，,]|本院认为|本院认定|以下观点|以下命题|(?:检索|查找|找)(?:支持)?|是否支持', left)[-1]
+                right = re.split(r'[，,]', sentence[match.end():match.end()+120])[0]
+                right = re.sub(r'的(?:裁判|案例|类案|判例|判决)$', '', right)
+                if kind == '证明':
+                    # The evidence and the fact to be proved both matter.
+                    if not left or not right:
+                        continue
+                    subject = (left, right)
+                else:
+                    subject = left or (right if kind == '请求' else '')
+                    subject = re.sub(r'^(?:对于|针对|关于|对)', '', subject)
+                    subject = re.sub(r'的?(?:诉讼请求|请求|主张|诉请)$', '', subject)
+                    if len(subject) < 2 or subject in ('原告','被告','上诉人','申请人','该项','上述','其他','全部'):
+                        continue
+                yield kind, subject, not match[0].startswith(('不','无','未')) and '驳回' not in match[0]
+
+
+def direction_gap(question, reasons, stance, *, holding=''):
+    """One explicit target and one comparable ruling, never a win/loss guess."""
+    if holding:
+        for reason in reasons:
+            gap = court_reason_gap(reason, holding)
+            if gap:
+                return gap
+    targets = set(_propositions(question))
+    if len(targets) != 1:
+        return ''
+    kind, subject, positive = targets.pop()
+    comparisons = {sign for reason in reasons for relation, other, sign in _propositions(reason)
+                   if kind == relation and subject == other}
+    if not comparisons:
+        return ''
+    if len(comparisons) > 1:
+        return '所引裁判理由对同一事项有不同表述，请核对各自的适用条件。'
+    same = comparisons.pop() == positive
+    if (stance == 'support' and not same) or (stance == 'oppose' and same):
+        return '所标方向与裁判理由对所问命题的表述不符，请核对适用条件。'
+    return ''
+
 
 def json_value(text):
     match = re.search(r'\{', text)
@@ -156,9 +220,13 @@ def validate_assessments(value, evidence, paths, *, allowed_indices=None):
             if not isinstance(check,dict): continue
             fid=check.get('fact_index'); fq=check.get('quote',''); status=check.get('status')
             if type(fid) is not int or not 0<=fid<len(path['required_facts']) or not isinstance(fq,str):continue
-            # Facts must occur in supplied text; pleadings alone must be marked missing by assessor.
-            if not 5<=len(fq)<=1200 or '�' in fq or not any(_contains_quote(fq,originals.get(k,'')) for k in ('facts','holding','holding_conclusion')):continue
+            # A literal fragment can omit the reporting party or a condition.
+            if not 5<=len(fq)<=1200 or '�' in fq:continue
             if status not in ('established','missing','contradicted'):continue
+            matched = [originals[k] for k in ('facts','holding','holding_conclusion')
+                       if _contains_quote(fq, originals.get(k,''))]
+            if not matched:
+                continue
             kinds=path.get('fact_kinds',[])
             required_kind=kinds[fid] if len(kinds)>fid else 'unspecified'
             proof_kind=check.get('proof_kind','unknown')
@@ -171,6 +239,10 @@ def validate_assessments(value, evidence, paths, *, allowed_indices=None):
                 status='missing'
             if status=='established' and (proof_kind not in ('court_finding','contract_option','legal_fiction') or
                 (required_kind=='actual' and proof_kind in ('contract_option','legal_fiction'))):status='missing'
+            if status == 'established':
+                contexts = (quote_context(fq, original) for original in matched)
+                if evidence_gap(path['required_facts'][fid], contexts):
+                    status = 'missing'
             checks.append({'fact_index':fid,'status':status,'quote':fq,'proof_kind':proof_kind})
         requested = stance
         if stance in ('support','oppose') and not complete_fact_checks(checks, path['required_facts']):

@@ -1085,13 +1085,17 @@ def _file_citation_cards(answer, selected, **scope):
     return cards
 
 
-def _audit_folder_answer(answer, selected, question):
-    from .ask_combined import _marker_number, citation_warnings
+def _audit_folder_answer(answer, selected, question=None):
+    from .ask_combined import _marker_number, citation_warnings, derived_file_row, guard_file_answer
+    if question is None:
+        # Explicit files and uploads need only the cited original chunks.
+        warnings = []
+        return guard_file_answer(answer, selected, warnings, file_marker=_FILE_MARKER), warnings
     normalized = _FILE_MARKER.sub(r'【依据\1】', answer)
     # Share the combined answer's narrow, literal checks. Never use a file
     # name, locator or generated table result to substantiate a quoted amount.
     evidence = [{'block': row['chunk_text'], 'ocr': row.get('ocr'), 'vision': row.get('vision'),
-                 'derived': row['chunk_index'] < 0 or row['locator'].startswith('文件名')}
+                 'derived': derived_file_row(row)}
                 for row in selected]
     warnings = citation_warnings(normalized, evidence, question)
     from .case_folder_focus import statement_focus
@@ -1105,6 +1109,7 @@ def _audit_folder_answer(answer, selected, question):
         answer = guard_statement_answer(answer, evidence, speaker, issue, _FILE_MARKER, warnings)
         cited = [evidence[i-1] for i in _referenced_file_indexes(answer, selected)]
         warnings.extend(statement_warnings(evidence, cited))
+    answer = guard_file_answer(answer, selected, warnings, file_marker=_FILE_MARKER)
     clean = _FILE_MARKER.sub(lambda m: m.group() if 1 <= _marker_number(m) <= len(selected) else '', answer)
     return clean, warnings
 
@@ -1853,6 +1858,10 @@ def register_case_file_routes(
         extra, external_sources, warnings, research_trace = await file_research(question, rows, model, skill_instruction, form, request_id, visual_files)
         answer, reasoning, actual_model, selected_chunks, batch_count = await finish_files(
             question, rows, visual_files, model, skill_instruction, extra, request_id)
+        checked, notes = _audit_folder_answer(answer, selected_chunks)
+        if checked != answer:
+            answer, reasoning = checked, ''
+        warnings.extend(notes)
         cited_sources = _file_citation_cards(answer, selected_chunks, source_type='local_attachment', session_id=session_id)
         file_sources = [{"id": f"file-{index}", "title": row["display_name"],
                          "source": row["relative_path"], "locator": row["locator"],
@@ -2688,11 +2697,11 @@ end run"""
         if scope:
             await _run_in_thread(scope['verify_sources'])
         from .case_folder_focus import statement_focus
-        if scope or statement_focus(question)[0]:
-            checked, notes = _audit_folder_answer(answer, selected_chunks, question)
-            if checked != answer:
-                answer, reasoning = checked, ''
-            warnings.extend(notes)
+        audit_question = question if scope or statement_focus(question)[0] else None
+        checked, notes = _audit_folder_answer(answer, selected_chunks, audit_question)
+        if checked != answer:
+            answer, reasoning = checked, ''
+        warnings.extend(notes)
         file_sources = [{"id": f"file-{index}", "title": row["display_name"], "case_id": case_id,
                          "source": row["relative_path"], "locator": row["locator"], "source_type": "local_file"}
                         for index, row in enumerate(selected_chunks, 1)]

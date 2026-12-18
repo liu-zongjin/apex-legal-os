@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import fnmatch
 import json
 import os
@@ -102,6 +103,57 @@ def load_registry() -> dict:
         raise GuardFailure(f"共享能力登记表无法读取：{exc}") from exc
 
 
+def _test_nodes(path: str) -> set[str]:
+    """Check Python test references without importing applications or running tests."""
+    module = ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=path)
+    nodes = set()
+    for item in module.body:
+        if isinstance(item, ast.ClassDef):
+            prefix, members = item.name + "::", item.body
+        else:
+            prefix, members = "", [item]
+        for member in members:
+            if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and member.name.startswith("test_"):
+                nodes.add(prefix + member.name)
+    return nodes
+
+
+def _check_rules(item: dict, ids: set[str], test_nodes: dict) -> None:
+    rules = item.get("rules", [])
+    if not isinstance(rules, list):
+        raise GuardFailure(f"{item['id']}.rules 必须是数组。")
+    for rule in rules:
+        key = rule.get("id") if isinstance(rule, dict) else None
+        if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", key) or key in ids:
+            raise GuardFailure(f"{item['id']} 规则 id 无效或重复：{key!r}")
+        ids.add(key)
+        for field in ("when", "requirement", "pitfall"):
+            if not isinstance(rule.get(field), str) or not rule[field].strip():
+                raise GuardFailure(f"{key}.{field} 须为非空说明。")
+        for field in ("anchors", "tests"):
+            links = rule.get(field)
+            if (not isinstance(links, list) or not links or not all(isinstance(v, str) for v in links)
+                    or len(set(links)) != len(links)):
+                raise GuardFailure(f"{key}.{field} 需要不重复的引用。")
+        for anchor in rule["anchors"]:
+            path, _, symbol = anchor.partition("#")
+            if (path not in item["source"] + item["consumers"] or not symbol.isidentifier()
+                    or not (ROOT / path).is_file() or Path(path).suffix not in TEXT_SUFFIXES
+                    or not re.search(r"\b" + re.escape(symbol) + r"\b", (ROOT / path).read_text(encoding="utf-8"))):
+                raise GuardFailure(f"{key} 找不到登记的源码标识：{anchor}")
+        for test in rule["tests"]:
+            path, _, node = test.partition("::")
+            if path not in item["tests"] or not path.endswith(".py"):
+                raise GuardFailure(f"{key} 测试未登记：{test}")
+            if path not in test_nodes:
+                try:
+                    test_nodes[path] = _test_nodes(path)
+                except (OSError, SyntaxError, UnicodeError) as exc:
+                    raise GuardFailure(f"{key} 无法解析测试 {path}：{exc}") from exc
+            if node not in test_nodes[path]:
+                raise GuardFailure(f"{key} 找不到测试：{test}")
+
+
 def registry_check() -> None:
     payload = load_registry()
     capabilities = payload.get("capabilities")
@@ -122,7 +174,10 @@ def registry_check() -> None:
                 missing.append(f"{capability_id}: {pattern}")
     if missing:
         raise GuardFailure("登记表引用不存在：\n  " + "\n  ".join(missing))
-    print(f"共享能力登记表：{len(capabilities)} 项，结构有效")
+    rule_ids, test_nodes = set(), {}
+    for item in capabilities:
+        _check_rules(item, rule_ids, test_nodes)
+    print(f"共享能力登记表：{len(capabilities)} 项，{len(rule_ids)} 条规则，结构有效")
 
 
 def matching_capabilities(paths: Iterable[str]) -> List[dict]:
@@ -141,6 +196,30 @@ def matching_capabilities(paths: Iterable[str]) -> List[dict]:
     return matches
 
 
+def _print_rule(rule: dict) -> None:
+    print(f"    {rule['id']} · {rule['when']}")
+    print("      要求：" + rule["requirement"])
+    print("      易错点：" + rule["pitfall"])
+    print("      代码：" + "、".join(rule["anchors"]))
+    print("      回归：python3 -m pytest -q " + " ".join(rule["tests"]))
+
+
+def rules_report(terms: Sequence[str]) -> None:
+    """Look up the small set of reviewed rules independently of the working tree."""
+    queries = [Path(term.replace("\\", "/")).as_posix().casefold() for term in terms]
+    found = False
+    for item in load_registry()["capabilities"]:
+        for rule in item.get("rules", []):
+            text = "\n".join([item["id"], rule["id"], rule["when"], rule["requirement"],
+                              rule["pitfall"], *rule["anchors"], *rule["tests"]]).casefold()
+            if all(query in text for query in queries):
+                print(f"[{item['id']}]")
+                _print_rule(rule)
+                found = True
+    if not found:
+        print("未匹配已登记的规则，请查阅相关实现和测试。")
+
+
 def impact_report(paths: Sequence[str], *, details: bool = False) -> None:
     explicit_paths = bool(paths)
     paths = list(paths) or changed_files()
@@ -153,11 +232,19 @@ def impact_report(paths: Sequence[str], *, details: bool = False) -> None:
     print("文件关联的共享能力（候选，需根据实际改动判断）：")
     if not matches:
         print("  （未匹配登记项；仍需搜索符号和接口引用）")
+    selected = {Path(path).as_posix() for path in paths}
     for item in matches:
         print(f"  - {item['id']} [{item['kind']}]")
+        rules = [rule for rule in item.get("rules", [])
+                 if any(a.partition("#")[0] in selected for a in rule["anchors"])
+                 or any(t.partition("::")[0] in selected for t in rule["tests"])]
         if details:
+            for rule in rules:
+                _print_rule(rule)
             print("    消费方：" + ", ".join(item["consumers"]))
             print("    检查：" + ", ".join(item["tests"]))
+        elif rules:
+            print("    规则（用 rules <id> 查看）：" + "、".join(rule["id"] for rule in rules))
     if matches and not details:
         print("  使用 impact --details 查看候选消费方和检查；按实际改动和风险选择验证。")
 
@@ -254,6 +341,7 @@ def unit_tests(extended: bool) -> None:
             sys.executable, "-m", "unittest",
             # registry_check already validates unique IDs and referenced paths.
             "tests.test_shared_capabilities.SharedCapabilityRegistryTests.test_shared_capabilities_document_compatibility",
+            "tests.test_shared_capabilities.RuleLookupTests",
             "tests.test_public_source_boundary",
             "tests.test_client_picker_contract",
             "tests.test_database_migrations",
@@ -284,6 +372,8 @@ def main() -> int:
     impact = sub.add_parser("impact")
     impact.add_argument("--details", action="store_true", help="显示候选能力的消费方和检查")
     impact.add_argument("paths", nargs="*")
+    rules = sub.add_parser("rules", help="按业务词、标识、路径或测试查询规则与历史反例")
+    rules.add_argument("terms", nargs="*", help="多个关键词须同时命中同一条规则，省略则列出全部")
     sub.add_parser("secrets")
     sub.add_parser("registry")
     sub.add_parser("api-check")
@@ -296,6 +386,8 @@ def main() -> int:
             registry_check(); private_research_check(); secret_check(); impact_report([])
         elif args.command == "impact":
             impact_report(args.paths, details=args.details)
+        elif args.command == "rules":
+            rules_report(args.terms)
         elif args.command == "secrets":
             secret_check()
         elif args.command == "registry":

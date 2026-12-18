@@ -313,6 +313,47 @@
     },
     {
       "id": "case-material-intake",
+      "rules": [
+        {
+          "id": "case-stage-empty",
+          "when": "新建案件时当前阶段留空",
+          "requirement": "新表单显式提交 stage_selection_explicit=true 时保留空值。旧客户端未传此标志且未提供当前阶段时，沿用案号列表中最后一个非空的性质。",
+          "pitfall": "若一律从历史案号的 number_type 回填 current_stage，已结束的程序就会成为当前阶段。见 8fdf88f0。",
+          "anchors": [
+            "frontend/case-manager/case-detail-fields.js#stage_selection_explicit",
+            "backend/case_manager.py#stage_selection_explicit"
+          ],
+          "tests": [
+            "tests/test_case_stage_catalog.py::CaseStageCatalogTests::test_custom_stage_survives_case_save_and_blank_does_not_inherit_a_historical_number"
+          ]
+        },
+        {
+          "id": "intake-case-numbers",
+          "when": "案件材料识别出多个案号，或旧模型将多个案号合并返回",
+          "requirement": "每个案号单独生成一行 case_numbers，分别核对性质和受理机构。无法确认归属的机构留空。",
+          "pitfall": "旧版 case_no 中可能混有多个案号。直接写入第一行会丢失案号与机构的对应关系。见 f5e58cd7。",
+          "anchors": [
+            "backend/case_intake.py#_split_case_numbers"
+          ],
+          "tests": [
+            "tests/test_case_intake.py::IntakeTests::test_multiple_recognized_case_numbers_are_returned_as_separate_entries",
+            "tests/test_case_intake.py::IntakeTests::test_legacy_combined_case_number_value_is_split_into_separate_entries"
+          ]
+        },
+        {
+          "id": "intake-current-cause",
+          "when": "案件材料识别案由，起诉状提及基础合同纠纷和执行异议",
+          "requirement": "自动纠正 case_type 前须在同一份起诉状中核实当事人身份、本案诉请和执行异议裁定与本诉的联系。",
+          "pitfall": "曾将事实与理由中记载的在先案件案由当成本案案由。修复见 bf6fbcdf。",
+          "anchors": [
+            "backend/case_intake.py#_current_execution_objection"
+          ],
+          "tests": [
+            "tests/test_case_intake.py::IntakeTests::test_prior_contract_cause_does_not_replace_current_objection_suit",
+            "tests/test_case_intake.py::IntakeTests::test_current_execution_objection_requires_capacities_relief_and_linked_suit"
+          ]
+        }
+      ],
       "kind": "service",
       "source": [
         "backend/case_intake.py",
@@ -320,6 +361,7 @@
         "backend/cause_catalog.py",
         "backend/case_manager.py",
         "frontend/case-intake.js",
+        "frontend/case-manager/case-detail-fields.js",
         "frontend/case-manager.css",
         "frontend/case-manager.js"
       ],
@@ -815,6 +857,22 @@
     },
     {
       "id": "attachment-preview",
+      "rules": [
+        {
+          "id": "attachment-read-only",
+          "when": "邮件附件或一张网送达文书预览与翻页",
+          "requirement": "预览与账号和附件绑定。邮件用 BODY.PEEK 读取，送达文书保持原签收和未读状态。",
+          "pitfall": "复用下载、归档或标记已读的操作会产生副作用。切换账号后旧预览凭据应失效。见 292bb1cd。",
+          "anchors": [
+            "backend/qq_mail_mcp.py#read_attachment",
+            "backend/court_online_service.py#preview_attachment"
+          ],
+          "tests": [
+            "tests/test_qq_mail_mcp.py::MailAttachmentPreviewTests::test_named_root_pdf_pages_reuse_scoped_preview_without_saving_or_marking_read",
+            "tests/test_court_online_service.py::CourtOnlineServiceTests::test_delivery_preview_pages_do_not_download_archive_or_mark_read"
+          ]
+        }
+      ],
       "kind": "component",
       "source": [
         "frontend/apex-attachment-preview.js",
@@ -1176,8 +1234,27 @@
     },
     {
       "id": "ai-provider-routing",
+      "rules": [
+        {
+          "id": "judgment-proof-scope",
+          "when": "独立类案检索逐项核对必要事实和本审裁判方向",
+          "requirement": "按用户原话比对命题。必要事实须有对应原文，核对陈述主体、实际履行和审级。复核后仍发现明确方向冲突的裁判留待核对，不计入支持数或选入报告。",
+          "pitfall": "截去“原告诉称”后逐字引用也可能通过字面匹配。两次模型判断一致也可能与法院说理相反。",
+          "anchors": [
+            "backend/public_case_semantics.py#validate_assessments",
+            "backend/public_case_semantics.py#direction_gap",
+            "backend/public_case_answer.py#answer_public_cases",
+            "backend/evidence_semantics.py#court_reason_gap"
+          ],
+          "tests": [
+            "tests/test_public_case_semantics.py::SemanticTests::test_verbatim_party_or_contract_quote_does_not_establish_performance",
+            "tests/test_public_case_generalization.py::OutputBoundariesTests::test_direction_mismatch_survives_model_review_but_cannot_enter_support_report"
+          ]
+        }
+      ],
       "kind": "service",
       "source": [
+        "backend/evidence_semantics.py",
         "backend/ai_config.py",
         "backend/ai_catalog.py",
         "backend/ai_pricing.py",
@@ -1250,6 +1327,7 @@
         "fada-wang/fada_wang_search.html"
       ],
       "tests": [
+        "tests/test_evidence_semantics.py",
         "tests/test_ai_responses.py",
         "tests/test_ai_messages.py",
         "tests/test_ai_generate_content.py",
@@ -1342,6 +1420,22 @@
     },
     {
       "id": "user-long-term-memory",
+      "rules": [
+        {
+          "id": "private-context",
+          "when": "本次不记忆的对话内容用于后续回答",
+          "requirement": "保留当前对话上下文。排除私密轮次的长期记忆提炼和跨对话召回，使用该上下文的回答也须保留 no_memory 标记。",
+          "pitfall": "只排除用户原话，后续回答仍可把私密内容带入其他会话。修复见 7f514d53。",
+          "anchors": [
+            "backend/ai_context.py#private_context",
+            "backend/ai_context.py#sync_message"
+          ],
+          "tests": [
+            "tests/test_ai_context.py::ContextTests::test_no_memory_keeps_current_context_but_never_cross_recall_or_jobs",
+            "tests/test_ai_context.py::ContextTests::test_private_context_taints_derived_answer_and_never_cross_recalls"
+          ]
+        }
+      ],
       "kind": "service",
       "source": [
         "backend/user_memory.py",
@@ -1530,8 +1624,41 @@
     },
     {
       "id": "case-workflow-delivery",
+      "rules": [
+        {
+          "id": "fact-evidence-scope",
+          "when": "事实核查拟将草稿中的事实标为有依据",
+          "requirement": "逐字核验后检查原句条件和独立引文。明确错配时保留引句和定位，降为依据待核，尊重人工复核。",
+          "pitfall": "当事人主张可能未获法院采纳，合同约定不证明实际履行，落款日期不证明送达日期。已有独立证据时不得因另一引文是主张而一并撤回。",
+          "anchors": [
+            "backend/case_workflows.py#validate_classification",
+            "backend/evidence_semantics.py#quote_context",
+            "backend/evidence_semantics.py#evidence_gap"
+          ],
+          "tests": [
+            "tests/test_case_workflows.py::WorkflowTests::test_fact_support_respects_qualified_sources_and_independent_evidence",
+            "tests/test_case_workflows.py::WorkflowTests::test_fact_review_preserves_quote_when_evidence_only_shows_a_promise",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_obligation_negation_and_occurrence_are_distinct",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_actual_delivery_cannot_be_inferred_from_signature_or_deeming"
+          ]
+        },
+        {
+          "id": "review-original-recheck",
+          "when": "事实核对或证据编排保存复核结果并导出",
+          "requirement": "生成文件后、发布新版本前再次核对案件目录绑定和原件哈希。发现变化须拒绝发布并保留旧版本。",
+          "pitfall": "只在导出前核对，无法发现生成期间被替换的原件。修复见 482c1e36。",
+          "anchors": [
+            "backend/case_workflows.py#save_review",
+            "backend/case_workflows.py#save_plan"
+          ],
+          "tests": [
+            "tests/test_case_workflows.py::WorkflowTests::test_fact_and_plan_export_rechecks_originals_before_publication"
+          ]
+        }
+      ],
       "kind": "service",
       "source": [
+        "backend/evidence_semantics.py",
         "backend/case_workflows.py",
         "backend/case_source_preview.py",
         "backend/citation_preview_cache.py",
@@ -1583,6 +1710,7 @@
         "frontend/agent-tasks.js"
       ],
       "tests": [
+        "tests/test_evidence_semantics.py",
         "tests/test_case_workflows.py",
         "tests/test_case_archive.py",
         "tests/case_workflows_browser.py",
@@ -2451,8 +2579,83 @@
     },
     {
       "id": "multi-source-ask",
+      "rules": [
+        {
+          "id": "judgment-direction",
+          "when": "组合问答比对案件文件和类案的支持方向",
+          "requirement": "先确认事实和理由引文出自同一裁判，再将本审理由与用户原话中的单一明确命题核对。方向冲突时保留引用并标为待核实，报告只供对照。",
+          "pitfall": "“不予支持”可以直接支持用户主张驳回的命题。检索词、输赢或引文匹配均无法单独确定方向。",
+          "anchors": [
+            "backend/ask_combined.py#answer_combined",
+            "backend/case_material_research.py#verify_comparisons",
+            "backend/public_case_semantics.py#direction_gap"
+          ],
+          "tests": [
+            "tests/test_case_material_research.py::CaseRetrieval::test_direction_is_relative_to_the_original_proposition",
+            "tests/test_public_case_semantics.py::SemanticTests::test_polarity_checks_require_the_same_object_and_a_single_proposition"
+          ]
+        },
+        {
+          "id": "file-evidence-scope",
+          "when": "整案、单件、临时附件或组合案件问答中，事实句指向一处明确的本地原文",
+          "requirement": "在引用重排前按该条原文核对陈述归属、履行、送达和审级。明确错配时保留引用，撤回归纳和相关推理。",
+          "pitfall": "其他位置的证据不能替代当前引用。多引、表格、代码、标记为视觉识读或 OCR 的片段和派生结果不做此项自动判断。",
+          "anchors": [
+            "backend/ask_combined.py#guard_file_answer",
+            "backend/case_files.py#_audit_folder_answer",
+            "backend/evidence_semantics.py#evidence_gap"
+          ],
+          "tests": [
+            "tests/test_case_folder_agent.py::FolderAsk::test_direct_file_claims_preserve_citation_and_do_not_turn_an_allegation_into_a_finding",
+            "tests/test_ask_combined.py::AnswerFlowTests::test_only_the_cited_original_controls_each_fact_before_renumbering",
+            "tests/test_ask_combined.py::AnswerFlowTests::test_no_file_fact_withdrawal_for_mixed_ambiguous_or_nonliteral_material"
+          ]
+        },
+        {
+          "id": "folder-selection-scope",
+          "when": "文件问答指定案件子目录或单个文件",
+          "requirement": "只有单独选择 __CASE_ROOT__ 才允许整案检索。逐项检查 paths，目录须以斜杠结尾，失效或为空的选区应提示重新选择。",
+          "pitfall": "路径消失、文件变成同名目录或目录为空时，回退到根目录会读到未选材料。见 37156526。",
+          "anchors": [
+            "backend/case_folder_materials.py#selection",
+            "backend/case_files.py#is_folder_scope"
+          ],
+          "tests": [
+            "tests/test_case_folder_agent.py::FolderAsk::test_subfolder_missing_or_invalid_selection_never_falls_back_to_case_root"
+          ]
+        },
+        {
+          "id": "citation-amount-field",
+          "when": "组合问答核对表格中的明确金额引用",
+          "requirement": "在唯一所引材料的原文 file_span 中定位相同字段，统一单位后核对。字段有多个可能值时保留歧义。",
+          "pitfall": "文件名或另一个字段出现同一金额，不能证明所引字段也是该金额。见 37156526。",
+          "anchors": [
+            "backend/ask_combined.py#citation_warnings",
+            "backend/ask_combined.py#file_span"
+          ],
+          "tests": [
+            "tests/test_ask_combined.py::CitationTests::test_table_amount_is_checked_against_its_own_field_not_a_filename_or_another_row"
+          ]
+        },
+        {
+          "id": "statement-attribution",
+          "when": "文件问答或组合问答询问特定当事人的陈述",
+          "requirement": "在引用重新编号前核对发言人、事项和否定语义。明确归属错误时撤回归纳并保留出处。",
+          "pitfall": "他方的转述、反驳、收件人姓名和证据清单的证明目的都可能包含所问主体。见 37156526。",
+          "anchors": [
+            "backend/ask_combined.py#guard_statement_answer",
+            "backend/case_folder_focus.py#statement_gap",
+            "backend/case_files.py#_audit_folder_answer"
+          ],
+          "tests": [
+            "tests/test_ask_combined.py::StatementFlowTests::test_false_attribution_is_withdrawn_in_both_routes_without_another_model_call"
+          ]
+        }
+      ],
       "kind": "service",
       "source": [
+        "backend/evidence_semantics.py",
+        "backend/public_case_semantics.py",
         "backend/ask_citations.py",
         "backend/ask_combined.py",
         "backend/case_material_research.py",
@@ -2497,6 +2700,8 @@
         "frontend/style.css"
       ],
       "tests": [
+        "tests/test_evidence_semantics.py",
+        "tests/test_public_case_semantics.py",
         "tests/test_ai_intent_evidence.py",
         "tests/test_ask_combined.py",
         "tests/test_case_material_research.py",

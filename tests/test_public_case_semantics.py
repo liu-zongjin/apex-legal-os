@@ -30,6 +30,44 @@ class SemanticTests(unittest.TestCase):
     def test_paraphrased_facts_need_not_all_appear_in_holding_quote(self):
         value=validate_assessments({'cases':[self.item()]},self.evidence,self.paths)
         self.assertEqual(value[0]['stance'],'support')
+
+    def test_verbatim_party_or_contract_quote_does_not_establish_performance(self):
+        phrase = '甲已支付全部货款'
+        for context, quote, expected in (
+            ('原告主张，' + phrase, phrase, 'related'),
+            ('协议约定甲应支付全部货款', '甲应支付全部货款', 'related'),
+            ('本院查明，' + phrase, phrase, 'support'),
+        ):
+            with self.subTest(context=context):
+                item = self.item()
+                item['fact_checks'] = [dict(item['fact_checks'][0], quote=quote)]
+                path = dict(self.paths[0], required_facts=[phrase], fact_kinds=['actual'])
+                source = dict(self.evidence[0], facts=context)
+                result = validate_assessments({'cases':[item]}, [source], [path])[0]
+                self.assertEqual(result['stance'], expected)
+                self.assertEqual(result['fact_checks'][0]['quote'], quote)
+
+    def test_polarity_checks_require_the_same_object_and_a_single_proposition(self):
+        from backend.public_case_semantics import direction_gap
+        for user, holding in (
+            ('查找“仓储人的留置权请求应当支持”的判例', '仓储人的留置权请求，本院不予支持。'),
+            ('应驳回仓储人的留置权请求', '本院认为，对仓储人的留置权请求应予支持。'),
+            ('检索支持以下命题：租赁合同有效', '本院认为，租赁合同无效。'),
+            ('留置权不成立', '本院认为留置权成立'),
+            ('收据足以证明付款', '收据不足以证明付款'),
+        ):
+            with self.subTest(user=user, holding=holding):
+                self.assertTrue(direction_gap(user, [holding], 'support'))
+                self.assertFalse(direction_gap(user, [holding], 'oppose'))
+        for user, holding in (
+            ('租赁合同是否有效', '租赁合同无效'),
+            ('租赁合同有效', '担保合同无效'),
+            ('租赁合同有效或担保合同无效', '担保合同有效'),
+            ('收据足以证明付款', '发票不足以证明付款'),
+            ('仓储人的留置权请求应予支持', '对违约金请求不予支持'),
+        ):
+            with self.subTest(user=user, holding=holding):
+                self.assertFalse(direction_gap(user, [holding], 'support'))
     def test_missing_or_contradicted_fact_blocks_support(self):
         for status in ('missing','contradicted'):
             item=self.item();item['fact_checks'][0]['status']=status

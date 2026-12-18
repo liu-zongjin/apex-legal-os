@@ -99,6 +99,47 @@ class CasePlans(unittest.TestCase):
 
 
 class CaseRetrieval(unittest.IsolatedAsyncioTestCase):
+    async def test_direction_is_relative_to_the_original_proposition(self):
+        item = dict(kind='files', title='附件', block=ORIGINAL, file_span=ORIGINAL, source='材料.txt')
+        # The retrieval query is identical for both propositions. Only the
+        # original question determines which judicial reason supports it.
+        for target, holding, quote, label, keep in (
+            (REASON, REASON, REASON, '直接支持', True),
+            (REASON, OPPOSITE, REASON, '直接支持', False),
+            (REASON, OPPOSITE, OPPOSITE, '限制或反向', True),
+            (REASON, OPPOSITE, OPPOSITE, '直接支持', False),
+            (OPPOSITE, OPPOSITE, OPPOSITE, '直接支持', True),
+            (OPPOSITE, REASON, REASON, '直接支持', False),
+            (OPPOSITE, OPPOSITE, OPPOSITE, '反向裁判', False),
+            (REASON, '一审法院认为，' + REASON, REASON, '直接支持', False),
+            (REASON, '一审法院认为，' + REASON + '，本院予以维持', REASON, '直接支持', True),
+        ):
+            text = f'{label}。法院查明“{FACT}”，认为“{quote}”【依据2】'
+            prep = AsyncMock(return_value=(json.dumps(dict(query=BASE, issues=[ISSUE])), '', 'model'))
+            answer = AsyncMock(return_value=(text, '原判断', 'model'))
+            question = f'结合文件检索类案，判断该案是否直接支持以下命题：{target}。'
+            with self.subTest(target=target, text=text), \
+                 patch.object(combined, 'file_evidence', return_value=([item], [])), \
+                 patch('backend.case_research.search_cases_structured',
+                       return_value={'cases': [judgment(1, holding)]}):
+                result = await combined.answer_combined(
+                    BASE, 'model', {'files', 'publicweb'}, get_db=None, parse_file=None,
+                    call_ai=answer, original_question=question, prepare_research=prep,
+                    search_articles=None, load_fada_items=None, national_law_context=None)
+                answer.assert_awaited_once()
+                if keep:
+                    self.assertEqual(result['answer'], text.replace('依据2', '依据1'))
+                else:
+                    self.assertIn('待核实', result['answer'])
+                    self.assertNotIn(label, result['answer'])
+                    self.assertEqual(result['reasoning'], '')
+                    self.assertTrue(result['warnings'])
+                self.assertIn('【依据1】', result['answer'])
+                self.assertEqual(result['cited_sources'][0]['case_number'], judgment(1)['case_number'])
+                from backend.case_search_report import report_draft
+                draft = report_draft({'question':question, 'sources':result['cited_sources']})
+                self.assertEqual(draft['cases'][0]['stance'], '' if keep else 'related')
+
     async def test_public_query_falls_back_without_sending_unverified_file_text(self):
         item = dict(kind='files', title='附件', block=ORIGINAL, file_span=ORIGINAL, source='材料.txt')
         for generated in ('留置权 https://example.org/doc', '留置权 13312345678', '无关人物 私人案情'):

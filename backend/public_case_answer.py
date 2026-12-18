@@ -253,7 +253,7 @@ async def answer_public_cases(question, model, history, request_id, *, resolve, 
                     assessments[index]=dict(assessments[index],stance='uncertain',reason='本轮独立复核名额未覆盖，保留待核验')
             if len(review_order)>18:warnings.append('本轮部分候选尚未完成独立复核，未计为直接支持。')
             direct={i:direct[i] for i in review_order[:18]}
-            from .public_case_semantics import REVIEW_PROMPT,apply_counter_review,review_context
+            from .public_case_semantics import REVIEW_PROMPT,apply_counter_review,review_context,direction_gap
             progress(request_id,'generating','正在独立复核必要条件、命题强弱与反例')
             reviews=[];review_semaphore=asyncio.Semaphore(2)
             async def review_batch(batch):
@@ -278,6 +278,11 @@ async def answer_public_cases(question, model, history, request_id, *, resolve, 
             assessments.update(apply_counter_review(direct, {'reviews': reviews}, holdings))
             for i in direct:
                 a=assessments[i]
+                if a['stance'] in ('support', 'oppose'):
+                    gap = direction_gap(question, [a['quote']], a['stance'], holding=holdings[i])
+                    if gap:
+                        a.update(stance='uncertain', reason=gap)
+                        warnings.append(gap)
                 if instruments and a['stance'] in ('support','analogy','oppose') and not instrument_matches(
                         instruments,a['quote'] + '\n' + '\n'.join(f['quote'] for f in a.get('fact_checks', [])
                                                          if a['stance'] != 'analogy' and f['status']=='established')):

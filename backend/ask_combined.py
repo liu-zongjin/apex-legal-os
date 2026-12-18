@@ -281,6 +281,10 @@ def fada_evidence(question, scope, budget, progress=None, *, load_fada_items, pl
     return items, notes
 
 
+def derived_file_row(row):
+    return row.get('chunk_index', 0) < 0 or str(row.get('locator', '')).startswith('文件名')
+
+
 async def file_evidence(question, model, file_scope, budget, get_db, parse_file, progress=None, call_ai=None):
     """Selected file spans, using the indexed-span selection of the file routes."""
     from . import case_files
@@ -326,7 +330,7 @@ async def file_evidence(question, model, file_scope, budget, get_db, parse_file,
             "session_id": file_scope.get("session_id") or "",
             "file_span": span,
             "excerpt": span[:400], "vision": bool(row.get("vision")), "ocr": bool(row.get("ocr")),
-            "derived": row.get('chunk_index', 0) < 0 or str(row.get('locator', '')).startswith('文件名'),
+            "derived": derived_file_row(row),
             "block": (f"《{row.get('display_name') or '所选文件'}》"
                       f"来源：{row.get('relative_path') or ''} · {row.get('locator') or ''}\n"
                       f"{span}"),
@@ -414,7 +418,8 @@ def build_messages(question, items, skill_instruction=""):
 
 
 MARKER = re.compile(r"【依据(\d+)】")
-_CITED_SENTENCE = re.compile(r"[^。！？；\r\n]+(?:[。！？；][ \t]*(?:【依据\d+】[ \t]*)+)?")
+_SOURCE_MARKER = re.compile(r"【依据\d+】|\[(?:FILE|WEB|REF):\d+\]")
+_CITED_SENTENCE = re.compile(rf"[^。！？；\r\n]+(?:[。！？；][ \t]*(?:(?:{_SOURCE_MARKER.pattern})[ \t]*)+)?")
 _CASE_COMPARISON = re.compile(r"参照|参见|援引|转引|提及|比较|对照|对比|区分|类比|区别|另案|相同|不同|未查到|未检得|未找到|假设|示例")
 _SOURCE_ATTRIBUTION = re.compile(
     r"(?:原文|所引材料|材料|合同|协议|判决书|裁定书|裁判文书|起诉状|答辩状|付款凭证)"
@@ -539,10 +544,13 @@ def _literal_key(value):
     return ("date", bounds["sort_start"]) if bounds["date_precision"] == "day" else None
 
 
-def _directly_cited_claims(answer, items):
-    """Yield only statements with one unambiguous marker at the sentence end."""
+def _directly_cited_claims(answer, items, marker=MARKER):
+    """Yield the text before one terminal citation, its source number and its position."""
     fence = ""
-    for line in answer.splitlines():
+    offset = 0
+    for line in answer.splitlines(keepends=True):
+        line_start = offset
+        offset += len(line)
         content = line.lstrip()
         if fence:
             if content.startswith(fence):
@@ -554,14 +562,45 @@ def _directly_cited_claims(answer, items):
         if content.startswith("|"):
             continue
         for match in _CITED_SENTENCE.finditer(line):
-            sentence = match.group().strip()
-            markers = list(MARKER.finditer(sentence))
-            if len(markers) != 1 or markers[0].end() != len(sentence):
+            sentence = match.group().rstrip()
+            ref = marker.search(sentence)
+            if (not ref or ref.end() != len(sentence) or _SOURCE_MARKER.search(sentence, 0, ref.start())
+                    or line.startswith('？', match.end())):
                 continue
-            number = _marker_number(markers[0])
+            number = _marker_number(ref)
             if 1 <= number <= len(items):
-                claim = sentence[:markers[0].start()].strip(" *。！？；")
-                yield claim, number
+                yield sentence[:ref.start()], number, line_start + match.start()
+
+
+def guard_file_answer(answer, items, warnings, *, file_marker=None):
+    """Check a single file span before renumbering. Keep its citation for review."""
+    from .evidence_semantics import evidence_gap
+
+    parts, cursor = [], 0
+    for text, number, start in _directly_cited_claims(answer, items, file_marker or MARKER):
+        item = items[number - 1]
+        if item.get('vision') or item.get('ocr'):
+            continue
+        if file_marker is None:
+            span = item.get('file_span') if item.get('kind') == 'files' and not item.get('derived') else None
+        else:
+            # Direct requests can have thousands of original chunks. Inspect only the cited ones.
+            span = item.get('chunk_text') if not derived_file_row(item) else None
+        if not span:
+            continue
+        prefix = re.match(r'[ \t]*(?:(?:[-+*]|\d+[.、])[ \t]+)?', text)[0]
+        claim = text[len(prefix):].rstrip(' \t。！；')
+        if not claim or claim.startswith(('#', '>')) or re.search(r'[？?|`]', claim):
+            continue
+        gap = evidence_gap(claim.replace('**', ''), [span])
+        if gap:
+            left = start + len(prefix)
+            parts.extend((answer[cursor:left], '待核实。' + gap.rstrip('。')))
+            cursor = left + len(claim)
+    if not parts:
+        return answer
+    warnings.append('已撤回所引文件片段不足以证实的归纳，请按保留的引用核对原件。')
+    return ''.join(parts) + answer[cursor:]
 
 
 def citation_warnings(answer, items, question):
@@ -595,7 +634,8 @@ def citation_warnings(answer, items, question):
     conflicts = {}
     field_matches = {}
     question_values = None
-    for statement, number in _directly_cited_claims(answer, items):
+    for raw, number, _ in _directly_cited_claims(answer, items):
+        statement = raw.strip(" *。！？；")
         item = items[number - 1]
         if item.get("vision") or item.get("ocr") or item.get("derived"):
             continue  # The source text itself still requires visual verification.
@@ -1262,11 +1302,16 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
         raise HTTPException(status_code=502, detail="AI 未返回回答正文")
     warnings.extend(citation_warnings(answer, items, original_question or question))
     if case_lookup:
-        checked = material.verify_comparisons(answer, items, MARKER, _marker_number, warnings)
+        checked = material.verify_comparisons(answer, items, MARKER, _marker_number, warnings,
+                                              question=original_question)
         if checked != answer:
             answer, reasoning = checked, ''
     if speaker:
         checked = guard_statement_answer(answer, items, speaker, issue, MARKER, warnings)
+        if checked != answer:
+            answer, reasoning = checked, ''
+    if 'files' in wanted:
+        checked = guard_file_answer(answer, items, warnings)
         if checked != answer:
             answer, reasoning = checked, ''
     clean, cited, matched = map_citations(answer, items)

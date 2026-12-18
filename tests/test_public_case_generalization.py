@@ -284,6 +284,33 @@ class ArticleLeadsTests(unittest.TestCase):
 
 
 class OutputBoundariesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direction_mismatch_survives_model_review_but_cannot_enter_support_report(self):
+        question = '检索支持以下命题的裁判：对仓储人的留置权请求应予支持。'
+        fact = '仓储人实际占有该货物'
+        reasons = ['对仓储人的留置权请求应予支持。', '对仓储人的留置权请求不予支持。']
+        cases = [dict(title='仓储合同纠纷', case_number=f'（2024）示民终{i+1}号',
+                      source_url=f'https://example.invalid/{i}', source='公开存档', holding=quote,
+                      adjudicated_facts=fact, source_kind='public_web', body_fetched=True,
+                      retrieved_by=[], remote_score=.5) for i, quote in enumerate(reasons)]
+        replies = [
+            {'groups':[['留置权']], 'queries':['仓储 留置权'],
+             'paths':[{'required_facts':[fact], 'queries':['仓储 留置权']}]},
+            {'cases':[dict(index=i, path_id='p0', quote=quote, stance='support', fact_checks=[
+                dict(fact_index=0, status='established', quote=fact, proof_kind='court_finding')
+            ]) for i, quote in enumerate(reasons)]},
+            {'reviews':[dict(index=i, verdict='supported') for i in range(2)]},
+        ]
+        async def model(*args, **kwargs):
+            return {'text':json.dumps(replies.pop(0), ensure_ascii=False)}, 'fixture'
+        search = AsyncMock(return_value=dict(cases=cases, coverage={}, metrics={}, retrieval_runs=[], errors=[]))
+        with patch('backend.public_case_answer.search_cases_structured', search):
+            value = await answer_public_cases(question, 'fixture', None, None, resolve=AsyncMock(return_value=question),
+                call_plan=model, extract=lambda d:(d['text'],'',''), call_answer=AsyncMock(), progress=lambda *a,**kw:None)
+        self.assertEqual([s['report_case']['number'] for s in value['external_sources']], ['（2024）示民终1号'])
+        self.assertEqual(value['case_research']['coverage']['counts']['support'], 1)
+        self.assertIn('方向', value['case_research']['pending_cases'][0]['reason'])
+        self.assertEqual(value['case_research']['pending_cases'][0]['case_number'], '（2024）示民终2号')
+
     async def test_same_result_wrong_instrument_and_opposite_stay_out_of_support_report(self):
         question='检索支持以下观点的案例：仅有《验收书》不足以确认货物交付。'
         quotes=['本院认为，仅凭签收单不足以确认买方已收到全部货物。','本院认为，仅凭验收书不足以确认全部货物已经交付。',
