@@ -453,7 +453,7 @@ function updateAskReasoningUI() {
   if (picker.hidden) return closeAskReasoningMenu();
   const effort = askReasoningForModel(model, options);
   const button = document.getElementById('ask-reasoning-btn');
-  button.title = askSourceMode === 'public_web_cases' && !askContext
+  button.title = askSourceMode === 'public_web_cases' && askContext?.type !== 'combined'
     ? '调节案例检索中的问题分析与案例核验思考深度' : '调节当前模型的思考深度';
   button.setAttribute('aria-label', '思考深度，' + ASK_REASONING_LABELS[effort]);
   document.getElementById('ask-reasoning-label').textContent = ASK_REASONING_LABELS[effort];
@@ -586,7 +586,7 @@ function askPresetScope(preset) {
     }
     return null;
   }
-  if (!Array.isArray(preset.sources) && preset.source_mode === 'public_web_cases' && !askContext) return null;
+  if (!Array.isArray(preset.sources) && preset.source_mode === 'public_web_cases' && (!askContext || askContext.type === 'public_web_cases')) return {type:'public_web_cases'};
 
   // Legacy presets recorded only the mode. Keep their current local scopes.
   const kinds = Array.isArray(preset.sources) ? new Set(preset.sources) :

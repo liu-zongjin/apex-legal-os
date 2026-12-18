@@ -204,7 +204,7 @@ def hybrid_shortlist(cases,limit):
     return selected
 
 
-def balance_case_issues(cases, shortlist, limit, issue_groups):
+def balance_case_issues(cases, shortlist, limit, issue_groups, *, preferred=None):
     """Reserve bounded shortlist places using source text already in memory."""
     groups = [tuple(dict.fromkeys(term for term in group if isinstance(term, str) and term))[:3]
               for group in issue_groups[:3]]
@@ -216,6 +216,8 @@ def balance_case_issues(cases, shortlist, limit, issue_groups):
     selected_ids = {id(case) for case in selected}
 
     def matches(case, group):
+        if preferred and preferred.get(group):
+            return id(case) in preferred[group]
         # Allegations and results-page snippets do not earn a shortlist place.
         facts = str(case.get('adjudicated_facts') or '')
         holding = str(case.get('holding') or '')

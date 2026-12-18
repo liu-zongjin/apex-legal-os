@@ -73,6 +73,34 @@ class FolderAsk(unittest.TestCase):
                     page.insert_text((10, 30), caption)
             doc.save(path)
 
+    def test_case_lookup_uses_statement_without_filename_in_both_entry_points(self):
+        facts = '仓储人仍实际占有货物，双方就留置权的成立发生争议。'
+        for index in range(120):
+            (self.root / f'附件{index}.txt').write_text('其他材料', encoding='utf8')
+        (self.root / '情况说明.txt').write_text(facts, encoding='utf8')
+        outline = {'query': '仓储合同 实际占有 留置权', 'issues': [
+            {'quote': facts, 'terms': ['实际占有', '留置权', '无此原文'],
+             'reason': '留置权 合法占有', 'counter': '留置权 丧失占有'}]}
+        self.call.return_value = ('所选原件【依据1】。', '', 'deepseek-flash')
+        for hub in ('false', 'true'):
+            with self.subTest(hub=hub), patch.object(main, '_call_ai_with_fallback', return_value=(
+                    {'choices': [{'message': {'content': json.dumps(outline)}, 'finish_reason': 'stop'}]},
+                    'deepseek-flash')) as prepare, patch('backend.case_research.search_cases_structured',
+                                                        return_value={'cases': [], 'errors': []}) as search:
+                response = self.combined_request(question='请结合本案材料检索支持原告观点的类案。',
+                                                 sources='files,publicweb', case_hub=hub)
+                self.assertEqual(response.status_code, 200, response.text[:200])
+                reading = response.json()['file_reading']
+                self.assertEqual((reading['discovered'], reading['opened']), (121, 1))
+                self.assertEqual(reading['vision_pages'] + reading['ocr_pages'], 0)
+                prepare.assert_awaited_once()
+                self.assertIn(facts, prepare.await_args.args[1][-1]['content'])
+                self.assertNotIn('情况说明.txt', prepare.await_args.args[1][-1]['content'])
+                search.assert_awaited_once()
+                self.assertEqual(search.await_args.args[0], outline['query'] + '\n检索目标：支持原告观点')
+                self.assertEqual(search.await_args.kwargs['rank_issue_groups'], [('实际占有', '留置权')])
+                self.assertEqual(len(search.await_args.kwargs['query_plan']['queries']), 3)
+
     def test_party_account_survives_pleading_copies_and_reaches_combined_prompt(self):
         # An unlabelled two-page statement after a large run of matching titles.
         for index in range(105):

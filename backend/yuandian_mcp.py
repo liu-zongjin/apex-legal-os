@@ -551,6 +551,8 @@ def _detail_rows(raw: str) -> List[Dict[str, Any]]:
 
 
 async def _verify_case_detail(row: Dict[str, Any], terms: List[str]) -> Dict[str, Any]:
+    from .public_case_discovery import _docket_key
+    number = _docket_key(str(row.get("ah") or ""))
     detail = None
     error = ""
     try:
@@ -563,11 +565,14 @@ async def _verify_case_detail(row: Dict[str, Any], terms: List[str]) -> Dict[str
             },
         )
         candidates = _detail_rows(raw)
-        detail = next((item for item in candidates if item.get("ah") == row.get("ah")), None)
+        detail = next((item for item in candidates if number and _docket_key(str(item.get("ah") or "")) == number), None)
         detail = detail or (candidates[0] if candidates else None)
     except Exception as exc:  # 单案详情失败不应使整批检索报废
         error = str(exc)
 
+    if detail and number and detail.get("ah") and _docket_key(str(detail["ah"])) != number:
+        detail = None
+        error = "详情案号与检索命中不一致"
     merged = {**row, **(detail or {})}
     verified = bool(detail)
     analysis = merged.get("fxgc") or ""
@@ -586,6 +591,9 @@ async def _verify_case_detail(row: Dict[str, Any], terms: List[str]) -> Dict[str
     score, matched = _case_relevance(merged, terms)
     merged.update({
         "_detail_verified": verified,
+        "_matched_detail_text": bool(detail and number and _docket_key(str(detail.get("ah") or "")) == number
+                                     and (detail.get("fxgc") if analysis else
+                                          row.get("_source_kind") == "ptal" and detail.get("content"))),
         "_detail_error": error,
         "_evidence_type": evidence_type,
         "_evidence": evidence,
@@ -634,6 +642,7 @@ def _compact_case_result(rows: list, max_cases: int = 10, constraints: Dict[str,
             "案例标识": row.get("scid") or "",
             "原文链接": row.get("url") or "",
             "详情核验状态": "已调用详情接口核验" if row.get("_detail_verified") else "仅检索命中，详情未核验",
+            "同案详情原文": bool(row.get("_matched_detail_text")),
             "证据类型": row.get("_evidence_type") or "检索命中摘要",
             "裁判依据片段": row.get("_evidence") or "",
             "判决结果": _extract_evidence(row.get("pjjg") or "", [], 500),

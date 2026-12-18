@@ -37,8 +37,9 @@ const server=http.createServer((req,res)=>{
 });
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
 const useWebKit=process.env.STELLA_QA_WEBKIT==='1';
-const browser=await (useWebKit?webkit:chromium).launch(useWebKit?{headless:true,timeout:30000,executablePath:process.env.STELLA_TEST_WEBKIT_PATH}:{headless:true,executablePath:process.env.STELLA_CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
-const desktopReview=process.env.STELLA_QA_DESKTOP_DISPLAY==='1';
+const publicCases=process.env.STELLA_QA_PUBLIC_CASES==='1';
+const browser=await (useWebKit?webkit:chromium).launch(useWebKit?{headless:true,timeout:30000,executablePath:process.env.STELLA_TEST_WEBKIT_PATH}:publicCases?{headless:true}:{headless:true,executablePath:process.env.STELLA_CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+const desktopReview=publicCases||process.env.STELLA_QA_DESKTOP_DISPLAY==='1';
 const context=await browser.newContext({viewport:desktopReview?{width:1440,height:900}:{width:390,height:phoneHeight},...(desktopReview?{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15 LegalKB-NativeShell'}:{}),hasTouch:process.env.STELLA_QA_TOUCH==='1',reducedMotion:'reduce'});
 if(!desktopReview)await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));
 await context.addInitScript(()=>{
@@ -55,7 +56,8 @@ if(desktopReview){
  await context.addCookies([{name:'fixture_session',value:'yes',url:origin}]);
  await page.goto(origin+'/?native-shell=1');
  await page.waitForFunction(()=>appStartupComplete&&typeof openAskPanel==='function');
- await require('./desktop_display_review_ui')(page,useWebKit?'webkit':'chromium');
+ if(publicCases)await require('./ask_case_report_ui')(page,useWebKit?'webkit':'chromium');
+ else await require('./desktop_display_review_ui')(page,useWebKit?'webkit':'chromium');
  if(process.env.STELLA_QA_DISPLAY==='1')await require('./display_layout_review_ui')(page,useWebKit?'webkit':'chromium');
  assert.deepEqual(errors,[]);await browser.close();server.close();return;
 }

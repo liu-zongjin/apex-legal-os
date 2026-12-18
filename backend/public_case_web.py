@@ -101,7 +101,7 @@ _CASE_NUMBER_RE = re.compile(
 )
 _DATE_CATEGORY_RE = re.compile(r"Category:(\d{4})年(\d{1,2})月(\d{1,2})日")
 _COURT_RE = re.compile(r"([\u4e00-\u9fa5]{2,15}?人民法院)")
-_HOLDING_START = "本院认为"
+_HOLDING_RE = re.compile(r"本院(?:经(?:审查|审理|再审|复议|审理后|审查后)|审查|再审|二审)?认为")
 _FACT_START = "本院查明"
 
 
@@ -353,7 +353,7 @@ def _infer_court(title: str, params: Dict[str, str], body: str) -> str:
         return params["court"].strip()
     if "最高人民法院" in title:
         return "最高人民法院"
-    head = body[:1500] if _HOLDING_START not in body else body.split(_HOLDING_START, 1)[0][:1500]
+    head = _HOLDING_RE.split(body[:1500], 1)[0]
     match = _COURT_RE.search(head)
     return match.group(1) if match else ""
 
@@ -369,9 +369,17 @@ def _authority_type(court: str) -> str:
 
 
 def _holding(body: str, limit: int = 100000) -> str:
-    if _HOLDING_START not in body:
+    markers = [m for m in _HOLDING_RE.finditer(body) if body[max(0,m.start()-1):m.start()] not in ('“','「','"')]
+    if not markers:
         return ""
-    tail = body.rsplit(_HOLDING_START, 1)[1]
+    start = markers[-1]
+    for marker in reversed(markers[:-1]):
+        if re.search(r'判决如下|裁定如下|原审法院认为|一审法院认为|一审判决|上诉称|辩称', body[marker.end():start.start()]):
+            break
+        if marker.group() != '本院认为':
+            start = marker
+            break
+    tail = body[start.end():]
     tail = tail.split("判决如下", 1)[0].split("裁定如下", 1)[0]
     return re.sub(r"\s+", "", tail)[:limit]
 
@@ -383,18 +391,21 @@ def judgment_disposition(body):
 
 def adjudicated_facts(body, terms=()):
     """Never silently promote a party's pleading into established facts."""
-    match=re.search(r'本院(?:经审理|一审|二审|再审)?查明|经审理查明|(?:一审|二审|再审)(?:法院)?查明|一审法院认定的?事实|本院确认如下事实|本院认定如下(?:案件)?事实|本院经审理认定',body)
+    # “一审查明错误” inside the appeal is a challenge, not a fact section.
+    match=re.search(r'(?:本院(?:经?审理|一审|二审|再审)?查明|经审理查明|(?:一审|二审|再审)(?:法院)?查明|'
+                    r'一审法院认定的?事实)(?:案件事实|事实)?(?:如下)?(?=[，,:：。\s])|'
+                    r'本院确认如下事实|本院认定如下(?:案件)?事实|本院经审理认定',body)
     if not match:return ""
     text=body[match.start():]
-    text=re.split(r'本院认为|一审法院认为',text,maxsplit=1)[0]
+    text=re.split(_HOLDING_RE.pattern + r'|一审法院认为',text,maxsplit=1)[0]
     return text[:100000]
 
 
 def _factual_summary(body: str, limit: int = 320) -> str:
     if _FACT_START in body:
-        summary = body.split(_FACT_START, 1)[1].split(_HOLDING_START, 1)[0]
+        summary = _HOLDING_RE.split(body.split(_FACT_START, 1)[1], 1)[0]
     else:
-        summary = body.split(_HOLDING_START, 1)[0]
+        summary = _HOLDING_RE.split(body, 1)[0]
     return re.sub(r"\s+", "", summary)[-limit:] if summary else ""
 
 
@@ -420,15 +431,21 @@ def _cache_path() -> Path:
 
 def _cache_key(plan: Dict[str, Any], limit: int) -> str:
     payload = {
-        "version": 11,
+        "version": 14,
+        "followed_dockets": plan.get('followed_dockets', []),
+        "indexed_follow_up": bool(plan.get('indexed_follow_up')),
         "queries": plan.get("queries", []),
         "paths": plan.get("research_paths", []),
+        "evidence_queries": plan.get("evidence_queries", []),
+        "authority_queries": plan.get("authority_queries", []),
         "context_terms": plan.get("context_terms", []),
         "core": str(plan.get("core_issue") or ""),
         "terms": [str(term) for term in (plan.get("essential_terms") or [])],
         "groups": [list(group) for group in (plan.get("required_term_groups") or [])],
         "limit": int(limit),
     }
+    if plan.get('counter_query') and not plan.get('indexed_follow_up'):
+        payload['counter'] = plan['counter_query']
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -591,6 +608,8 @@ def _titles_store(query: str, limit: int, hits: List[Dict[str, Any]]) -> None:
 def build_wikisource_queries(plan: Dict[str, Any]) -> List[Dict[str, str]]:
     """在有限检索预算内保留各路径的争点和独立检索角度。"""
     core = str(plan.get("core_issue") or plan.get("original_query") or "").strip()
+    if plan.get('material_issues'):
+        return plan['queries'][:3]
     if plan.get("research_paths"):
         from .public_case_planning import recall_query_family
         routes=[]
@@ -618,6 +637,21 @@ def build_wikisource_queries(plan: Dict[str, Any]) -> List[Dict[str, str]]:
                     if key not in seen:
                         seen.add(key)
                         routes.append({'id':path['id']+f'_{index}', 'viewpoint':'neutral', 'query':query})
+        if len(families) == 1 and plan.get('evidence_queries'):
+            supplements = [{'id': f'evidence_{i}', 'viewpoint':'neutral', 'query':query}
+                           for i,query in enumerate(plan['evidence_queries']) if query not in seen]
+            routes = routes[:1] + supplements[:1] + routes[1:2] + supplements[1:] + routes[2:]
+        if len(families) == 1 and plan.get('authority_queries'):
+            angles = plan['authority_queries']
+            if plan.get('indexed_follow_up'):
+                angles = angles[1:] or angles
+            extra = [{'id':f'authority_{i}','viewpoint':'neutral','query':q} for i,q in enumerate(angles)
+                     if not any(item['query']==q for item in routes[:2])]
+            routes = routes[:2] + extra + routes[2:]
+        counter = plan.get('counter_query')
+        if counter and not plan.get('indexed_follow_up') and all(r['query'] != counter for r in routes[:4]):
+            # Preserve at least the first angle for every path (three max).
+            routes = routes[:3] + [{'id': 'counter', 'viewpoint': 'neutral', 'query': counter}]
         return routes[:4]
     groups = [group for group in (plan.get("required_term_groups") or []) if group]
     essential = [term for term in (plan.get("essential_terms") or []) if _compact(term)]
@@ -692,13 +726,14 @@ def parse_judgment_page(
         "title": title,
         "case_number": case_number,
         "court": court,
+        "cause": params.get("案由", ""),
         **_judgment_date_fields(wikitext, params),
         "source": SOURCE_LABEL,
         "authority_type": _authority_type(court),
         "citation_value": "",
         "rule_quality": "",
         "factual_summary": _factual_summary(body),
-        "facts_text": evidence_excerpt(body.split(_HOLDING_START, 1)[0], list(required_terms), 10000),
+        "facts_text": evidence_excerpt(_HOLDING_RE.split(body, 1)[0], list(required_terms), 10000),
         "adjudicated_facts": adjudicated_facts(body, required_terms),
         "matched_excerpt": excerpt,
         "holding": _holding(body),
@@ -899,8 +934,8 @@ def _page_cache_load(titles: List[str]) -> Dict[str, str]:
     return found
 
 
-def cached_source_record(title: str):
-    """Return a readable view beside the unchanged cached source, even if stale."""
+def cached_page(title: str):
+    """An explicit preview may read older text without using it for fresh search."""
     connection = _cache_connection()
     if connection is None:
         return None
@@ -910,6 +945,12 @@ def cached_source_record(title: str):
         ).fetchone()
     finally:
         connection.close()
+    return row
+
+
+def cached_source_record(title: str):
+    """Return a readable view beside the unchanged cached source, even if stale."""
+    row = cached_page(title)
     if not row:
         return None
     source = row["wikitext"]

@@ -394,6 +394,11 @@ function appendRecoveredAskAnswer(task, data) {
     if (readingTop !== null) area.scrollTop = readingTop;
     renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
   }
+  if (data.case_search_offer && task.context?.type === 'public_web_cases' && !task.cancelled) {
+    return saving.then(() => {
+      setTimeout(() => offerAskCaseSupplement(record.id, data.case_search_offer, key), 0);
+    });
+  }
   return saving;
 }
 

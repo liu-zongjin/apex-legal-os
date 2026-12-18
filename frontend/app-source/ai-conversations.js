@@ -21,6 +21,7 @@ function getStableAskHistoryHash(value) {
 
 function getAskBaseHistoryKey(ctx) {
   if (!ctx) return 'ask_history_global';
+  if (ctx.type === 'public_web_cases') return 'ask_history_public_web_cases';
   // Keep existing file and root history keys. New directory scopes are order-independent.
   const directoryKey = files => files.type === 'case_files' && files.paths?.some(path => String(path).endsWith('/'))
     ? JSON.stringify([files.caseReadMode === 'full' ? 'full' : 'smart', [...new Set(files.paths)].sort()]) : '';
@@ -63,6 +64,7 @@ function getAskHistoryKey(ctx) {
 }
 
 function activateAskHistoryKey(key, ctx) {
+  if (askActiveHistoryKey !== key) askCaseChoice = null;
   askActiveHistoryKey = key || '';
   askActiveHistoryBaseKey = getAskBaseHistoryKey(ctx);
 }
@@ -255,6 +257,7 @@ function getAskHistoryIndexes(filterText = '') {
 
 function getAskScopeLabel(ctx) {
   if (!ctx) return '全部知识';
+  if (ctx.type === 'public_web_cases') return '类案检索';
   if (ctx.type === 'fada') return `法答网 · ${ctx.title || '全部答问'}`;
   if (ctx.type === 'case_database') return ctx.caseId ? `案件 AI 管理 · ${ctx.caseTitle || '聚焦案件'}` : '案件 AI 管理';
   if (ctx.type === 'direct_ai') return '直接问 AI';
@@ -322,7 +325,7 @@ const askHistoryFilters = {
 const askHistoryTimeOptions = { '': '全部时间', today: '今天', week: '近 7 天', month: '近 30 天', custom: '自定义时段' };
 const askHistoryTypeOptions = {
   enhance: { '': '全部类型', global: '知识库问答', article: '文章问答', direct_ai: '直接问 AI',
-    case_files: '案件文件', local_attachments: '本地文件', fada: '法答网' },
+    case_files: '案件文件', local_attachments: '本地文件', fada: '法答网', public_web_cases: '类案检索' },
   caseAI: { '': '全部类型', case_database: '全部案件问答', focused: '聚焦案件问答' },
 };
 

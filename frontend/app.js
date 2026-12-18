@@ -30612,6 +30612,7 @@ function handleFadaAiMessage(event) {
 window.addEventListener('message', handleFadaAiMessage);
 
 function sourceModeForAskContext(context) {
+  if (context?.type === 'public_web_cases') return 'public_web_cases';
   if (context?.type === 'fada') return 'fada';
   if (context?.type === 'case_database') return 'case_database';
   if (context?.type === 'combined') return (context.kinds || []).includes('publicweb') ? 'public_web_cases' : 'local_only';
@@ -30801,7 +30802,7 @@ function askEffectiveSources() {
   }
   const state = {kinds: new Set(), kb: null, fada: null, files: null};
   const type = askContext?.type;
-  if (!type && askSourceMode === 'public_web_cases') {
+  if (type === 'public_web_cases' || (!type && askSourceMode === 'public_web_cases')) {
     state.kinds.add('publicweb');
   } else if (!type || ASK_KB_SCOPE_TYPES.has(type)) {
     state.kinds.add('knowledge');
@@ -31666,14 +31667,24 @@ function updateAskSourceModeUI() {
   const isDirectAi = askSourceMode.startsWith('direct_ai');
   const isAutoMcp = !isMcpOnly && askSourceMode === 'hybrid';
   const isPublicWeb = !isMcpOnly && askSourceMode === 'public_web_cases';
+  const standaloneCases = isPublicWeb && !isCombined;
+  const editCaseSources = document.getElementById('ask-case-sources-change');
+  if (editCaseSources) editCaseSources.hidden = !standaloneCases;
+  const shortcut = document.getElementById('ask-public-cases-btn');
+  if (shortcut) {
+    shortcut.hidden = isCaseDatabase;
+    shortcut.setAttribute('aria-pressed', String(standaloneCases));
+    shortcut.title = standaloneCases ? '退出类案检索' : '选择互联网公开信息、专业法律数据库 MCP 或两者兼选';
+  }
   document.getElementById('ask-panel')?.classList.toggle('case-ai-mode', isCaseDatabase);
   updateCaseAiShortcutToolbar();
   updateCaseAiFocusBar();
   const title = document.getElementById('ask-panel-title');
-  if (title) title.textContent = isCaseDatabase ? '案件 AI 管理' : isCombined ? 'AI增强 · 组合' : isFada ? '法答网 AI增强' : 'AI增强';
+  if (title) title.textContent = isCaseDatabase ? '案件 AI 管理' : standaloneCases ? 'AI增强 · 类案检索' : isCombined ? 'AI增强 · 组合' : isFada ? '法答网 AI增强' : 'AI增强';
   ['ask-capability-map-btn', 'ask-skill-btn', 'ask-local-files-btn', 'ask-case-files-btn', 'ask-whole-case-btn'].forEach(id => {
     const element = document.getElementById(id);
-    if (element) { element.hidden = isCaseDatabase; element.style.display = isCaseDatabase ? 'none' : ''; }
+    const hidden = isCaseDatabase || (standaloneCases && id === 'ask-skill-btn');
+    if (element) { element.hidden = hidden; element.style.display = hidden ? 'none' : ''; }
   });
   const localFilesButton = document.getElementById('ask-local-files-btn');
   if (localFilesButton) {
@@ -31681,7 +31692,9 @@ function updateAskSourceModeUI() {
     localFilesButton.title = askContext?.caseHub ? '本案研究仅使用已绑定的案件文件' : '选择电脑中的文件';
   }
   const input = document.getElementById('ask-input');
-  if (input) input.placeholder = isCaseDatabase ? '查询全部案件、当事人、开庭、待办、费用或一张网信息…' : '输入您的问题，例如：合同违约的赔偿标准是什么？';
+  if (input) input.placeholder = isCaseDatabase ? '查询全部案件、当事人、开庭、待办、费用或一张网信息…'
+    : standaloneCases ? '输入法律争议，例如合同解除后，违约金条款是否仍然适用？'
+    : '输入您的问题，例如：合同违约的赔偿标准是什么？';
   if (button) {
     button.classList.toggle('active', isMcpOnly);
     button.dataset.mode = askSourceMode;
@@ -31692,7 +31705,7 @@ function updateAskSourceModeUI() {
       : isAutoMcp
       ? '自动选择 MCP：本地知识库 + AI 按问题挑选相关 MCP'
       : isPublicWeb
-      ? '已勾选网络公开裁判文书案例检索'
+      ? standaloneCases ? askCaseChannelLabel() : '已勾选网络公开裁判文书案例检索'
       : '不勾选任何 MCP 时只使用下方所选数据源（默认本地知识库）';
   }
   const mcpLabel = document.getElementById('ask-mcp-source-btn-label');
@@ -31707,7 +31720,7 @@ function updateAskSourceModeUI() {
       : isDirectAi ? (askSourceMode === 'direct_ai_web' ? '直接问 AI：联网搜索公开网页，由所选模型回答' : '直接问 AI：使用模型自身知识回答')
       : isCaseFiles ? `基于${askCaseScopeLabel(askContext) || ` ${Number(askContext.files?.length || 0)} 个${askContext.type === 'local_attachments' ? '本地' : '案件'}文件`}${askContext.includeAuthoritative ? '、权威法律来源' : ''}${askContext.includePublicWeb ? '及一般互联网' : ''}回答`
       : isAutoMcp ? '综合问答：本地知识库 + AI 按问题自动挑选相关 MCP（法答网与文件不参与）'
-      : isPublicWeb ? '仅检索网络公开裁判文书'
+      : isPublicWeb ? askCaseChannelLabel()
       : '仅基于本地知识库回答，不调用任何 MCP';
   }
   const chips = isCaseDatabase ? new Set() : askChipSources();
@@ -31869,7 +31882,7 @@ function updateAskSkillUI() {
 }
 
 function applyAskSkillMcpLinkage(notify) {
-  if (['case_database', 'fada'].includes(askContext?.type)) return;
+  if (['case_database', 'fada', 'public_web_cases'].includes(askContext?.type)) return;
   if (!notify && askContext?.kb?.type === 'case_articles') return;
   if (askSkillId !== ASK_SKILL_QUARK_DRIVE_ID) return;
   if (askSourceMode === 'mcp:quark_drive') return;
@@ -31957,6 +31970,9 @@ function toggleAskWorkspaceMenu(name) {
   closeAskPresetMenu();
   closeAskSkillMenu();
   closeAskReasoningMenu();
+  if (name === 'sources' && askSourceMode === 'public_web_cases' && askContext?.type !== 'combined') {
+    return changeAskCaseSources();
+  }
   menu.hidden = false;
   button.setAttribute('aria-expanded', 'true');
   positionAskPopupMenu(button, menu, {above:name !== 'options', align:name === 'options' ? 'right' : 'left'});
@@ -32699,6 +32715,7 @@ function getStableAskHistoryHash(value) {
 
 function getAskBaseHistoryKey(ctx) {
   if (!ctx) return 'ask_history_global';
+  if (ctx.type === 'public_web_cases') return 'ask_history_public_web_cases';
   // Keep existing file and root history keys. New directory scopes are order-independent.
   const directoryKey = files => files.type === 'case_files' && files.paths?.some(path => String(path).endsWith('/'))
     ? JSON.stringify([files.caseReadMode === 'full' ? 'full' : 'smart', [...new Set(files.paths)].sort()]) : '';
@@ -32741,6 +32758,7 @@ function getAskHistoryKey(ctx) {
 }
 
 function activateAskHistoryKey(key, ctx) {
+  if (askActiveHistoryKey !== key) askCaseChoice = null;
   askActiveHistoryKey = key || '';
   askActiveHistoryBaseKey = getAskBaseHistoryKey(ctx);
 }
@@ -32933,6 +32951,7 @@ function getAskHistoryIndexes(filterText = '') {
 
 function getAskScopeLabel(ctx) {
   if (!ctx) return '全部知识';
+  if (ctx.type === 'public_web_cases') return '类案检索';
   if (ctx.type === 'fada') return `法答网 · ${ctx.title || '全部答问'}`;
   if (ctx.type === 'case_database') return ctx.caseId ? `案件 AI 管理 · ${ctx.caseTitle || '聚焦案件'}` : '案件 AI 管理';
   if (ctx.type === 'direct_ai') return '直接问 AI';
@@ -33000,7 +33019,7 @@ const askHistoryFilters = {
 const askHistoryTimeOptions = { '': '全部时间', today: '今天', week: '近 7 天', month: '近 30 天', custom: '自定义时段' };
 const askHistoryTypeOptions = {
   enhance: { '': '全部类型', global: '知识库问答', article: '文章问答', direct_ai: '直接问 AI',
-    case_files: '案件文件', local_attachments: '本地文件', fada: '法答网' },
+    case_files: '案件文件', local_attachments: '本地文件', fada: '法答网', public_web_cases: '类案检索' },
   caseAI: { '': '全部类型', case_database: '全部案件问答', focused: '聚焦案件问答' },
 };
 
@@ -34369,7 +34388,9 @@ function currentAskWelcomeText() {
   try { userName = localStorage.getItem('greeting_username') || '新用户'; } catch (e) {}
   userName = escapeHtml(userName);
   let welcomeText = `${_getTimeGreeting()}${userName}，我可以为你做什么？`;
-  if (askContext?.caseHub) {
+  if (askContext?.type === 'public_web_cases') {
+    welcomeText = '输入法律争议即可按所选来源检索，无需选择案件或文件。核对裁判原文后，可生成标准版、紧凑版或专题版 Word 报告。';
+  } else if (askContext?.caseHub) {
     welcomeText = '可以直接围绕本案提问，也可以从预置问题开始。回答会标注来源，方便回到原文核对。';
   } else if (askContext?.type === 'combined') {
     welcomeText = `${userName}，当前同时基于 ${escapeHtml(askCombinedSummary(askContext))} 回答。同一争点上不同来源的说法会并列标注并注明出处，点击回答依据可回到原文。`;
@@ -34431,7 +34452,12 @@ function renderAskHistory() {
           <img class="ask-welcome-logo" id="ask-welcome-brand-logo" alt="" aria-hidden="true" />
         </div>
         <p>${welcomeText}</p>
-        ${askContext?.type === 'case_database' ? renderCaseAiShortcuts() : askContext?.caseHub ? '' : `
+        ${askContext?.type === 'case_database' ? renderCaseAiShortcuts() : askContext?.type === 'public_web_cases' ? `
+        <div class="ask-suggestion-grid">
+          <button type="button" onclick="useAskSuggestion('请对照支持与反向裁判，说明认定标准有何区别。')">对照正反裁判</button>
+          <button type="button" onclick="useAskSuggestion('请优先查找最高人民法院和高级人民法院的裁判。')">优先检索高层级法院</button>
+          <button type="button" onclick="useAskSuggestion('请检索近三年作出的相关裁判，逐案列明案号和关键理由。')">限定近三年</button>
+        </div>` : askContext?.caseHub ? '' : `
         <div class="ask-suggestion-grid">
           <button type="button" onclick="useAskSuggestion('请总结当前知识范围内的核心法律规则，并列出主要依据。')">总结核心规则</button>
           <button type="button" onclick="useAskSuggestion('请梳理当前问题可能涉及的法律依据、司法解释和裁判要点。')">梳理法律依据</button>
@@ -34529,18 +34555,53 @@ function _renderOneMessage(chatArea, record) {
   if (role === 'ai') {
     const actions = document.createElement('div');
     actions.className = 'ask-msg-actions';
-    const addAction = (label, run, className = '') => {
+    const addAction = (label, run, className = '', parent = actions) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = className;
       button.textContent = label;
       button.addEventListener('click', () => run(button));
-      actions.appendChild(button);
+      parent.appendChild(button);
     };
+    const judgments = (citedSources?.length ? citedSources : sources) || [];
+    const savedCases = ctx?.type === 'public_web_cases' && judgments.some(item => item?.source_type === 'public_case');
+    if (savedCases) {
+      bubble.querySelectorAll('button[data-wiki-url],a[href]').forEach(link => {
+        if (link.textContent.trim() !== '查看原文') return;
+        const url = link.dataset.wikiUrl || link.getAttribute('href');
+        const position = judgments.findIndex(item => item?.source_type === 'public_case' && item.url === url);
+        if (position < 0) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn-secondary';
+        button.textContent = '查看原文';
+        button.onclick = () => openSavedPublicCase(record, position, button);
+        link.replaceWith(button);
+      });
+    }
+    if (judgments.some(item => item?.report_case) || (savedCases && content.includes('法院说理：\n> ') && content.includes('[查看原文]('))) {
+      const createReport = button => openAskCaseReport(record, button);
+      if (content.length > 900) {
+        const header = document.createElement('div');
+        header.className = 'ask-msg-actions ask-report-heading';
+        addAction('生成检索报告', createReport, 'ask-report-action', header);
+        header.append('可选取本次检索的裁判原文');
+        contentContainer.insertBefore(header, bubble);
+      }
+      addAction('生成检索报告', createReport, 'ask-report-action');
+    } else if (ctx?.type === 'public_web_cases' && record.contextEligible !== false) {
+      const notice = document.createElement('div');
+      notice.className = 'ask-report-note';
+      notice.textContent = '本次没有通过报告核验的引文。检索与核验记录可查看已查来源和待核线索。';
+      contentContainer.appendChild(notice);
+    }
     addAction('复制回答', button => copyAskAnswer(id, button));
     addAction('导出 MD', button => exportAskAnswer(id, 'md', button));
     addAction('导出 Word', button => openAskWordExportModal(id, button));
     addAction('重新生成', () => regenerateAskAnswer(id));
+    if (ctx?.type === 'public_web_cases' && record.contextEligible !== false) {
+      addAction('MCP 补查', () => offerAskCaseSupplement(id));
+    }
     const caseId = Number(record.caseLink?.caseId || 0);
     if (caseId) {
       addAction(`已关联 · ${record.caseLink.caseTitle || '案件'}`, () => openCaseResearchForCase(caseId, 'qa'), 'ask-case-linked');
@@ -34663,6 +34724,7 @@ function _renderOneMessage(chatArea, record) {
         card.appendChild(links);
       }
       card.onclick = () => {
+        if (ctx?.type === 'public_web_cases' && source.source_type === 'public_case') return openSavedPublicCase(record, citedIdx, card);
         if (cs.source_type === 'case_database' && cs.case_links?.length > 1) { card.querySelector('.ask-case-citation-links button')?.focus(); return; }
         // Older cards may only have the beginning of a long span. Pass the
         // associated statement as a location hint, never as a saved quotation.
@@ -34675,7 +34737,7 @@ function _renderOneMessage(chatArea, record) {
         openAskCitationSource(cs, ref ? getAskCitationClaim(ref) : null);
       };
       const wikiSource = getWikiCaseSource(cs.url || (cs.source_type === 'public_web' ? cs.source : ''));
-      if (wikiSource || caseFile) {
+      if (wikiSource || caseFile || source.source_type === 'public_case') {
         card.tabIndex = 0;
         card.setAttribute('role', 'button');
         card.onkeydown = event => {
@@ -34700,8 +34762,9 @@ function _renderOneMessage(chatArea, record) {
     sourcesEl.className = 'ask-sources';
     additionalSources.forEach(s => {
       const localFile = s.source_type === 'local_file' || s.source_type === 'local_attachment';
-      const tag = document.createElement(localFile ? 'button' : 'span');
-      if (localFile) tag.type = 'button';
+      const publicCase = ctx?.type === 'public_web_cases' && s.source_type === 'public_case' && !cited.length;
+      const tag = document.createElement(localFile || publicCase ? 'button' : 'span');
+      if (localFile || publicCase) tag.type = 'button';
       tag.className = 'ask-source-tag';
       tag.title = localFile ? [s.source_type === 'local_file' ? s.source : s.title, s.locator].filter(Boolean).join(' · ')
         : s.search_provider ? `${s.title} · ${s.search_provider}` : s.title;
@@ -34709,6 +34772,8 @@ function _renderOneMessage(chatArea, record) {
         ? '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M5.2 8.2 3.9 9.5a2.3 2.3 0 0 0 3.2 3.2l1.3-1.3M10.8 7.8l1.3-1.3a2.3 2.3 0 0 0-3.2-3.2L7.6 4.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
         : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>') + ' ' + escapeHtml(s.title) + (s.search_provider ? ' · ' + escapeHtml(s.search_provider) : '');
       tag.onclick = () => {
+        if (publicCase) return openSavedPublicCase(record, sources.indexOf(s), tag);
+        if (s.source_type === 'case_mcp' && !s.url) return showToast('请凭案号在对应数据库核对原文', 'info');
         if (s.url) {
           openAskWebSource(s.url);
           return;
@@ -35348,8 +35413,14 @@ function findWikiCasePassages(paragraphs, excerpt, claim) {
   return withSections('wording', best.size <= 3 ? [...best.values()] : []);
 }
 
-async function openWikiCasePreview(source, excerpt = '', claim = null) {
-  const previousFocus = document.activeElement;
+function openSavedPublicCase(record, position, trigger) {
+  const source = (record.citedSources?.length ? record.citedSources : record.sources)?.[position];
+  if (source?.source_type !== 'public_case' || !/^https?:\/\//i.test(source.url)) return;
+  const route = '/api/ai-ask/messages/' + encodeURIComponent(record.id) + '/case-source/' + position;
+  return openWikiCasePreview(source, source.excerpt || source.report_case?.excerpt || '', null, route, trigger);
+}
+
+async function openWikiCasePreview(source, excerpt = '', claim = null, savedRoute = '', previousFocus = document.activeElement) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay open ask-wiki-preview-overlay';
   const panel = document.createElement('div');
@@ -35372,14 +35443,14 @@ async function openWikiCasePreview(source, excerpt = '', claim = null) {
   body.setAttribute('aria-label', '文书正文');
   const note = document.createElement('p');
   note.setAttribute('role', 'status');
-  note.textContent = '正在读取本机缓存…';
+  note.textContent = savedRoute ? '正在读取本机正文，缺失时回查公开来源…' : '正在读取本机缓存…';
   const meta = document.createElement('span');
   meta.className = 'ask-wiki-preview-meta';
   const link = document.createElement('a');
   link.href = source.url;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
-  link.textContent = '打开维基文库原站';
+  link.textContent = savedRoute ? '打开原站 ↗' : '打开维基文库原站';
   const next = document.createElement('button');
   next.className = 'btn-secondary';
   next.type = 'button';
@@ -35408,20 +35479,38 @@ async function openWikiCasePreview(source, excerpt = '', claim = null) {
   excerptBody.textContent = excerpt;
   savedExcerpt.append(excerptLabel, excerptBody);
   savedExcerpt.hidden = !excerpt;
-  const dismiss = () => { document.removeEventListener('keydown', onKey); overlay.remove(); previousFocus?.focus(); };
-  const onKey = event => { if (event.key === 'Escape') dismiss(); };
+  const dismiss = () => { overlay.remove(); previousFocus?.focus({preventScroll:true}); };
+  overlay.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      event.preventDefault();
+      dismiss();
+    }
+    if (event.key !== 'Tab') return;
+    const last = savedExcerpt.isConnected && !savedExcerpt.hidden ? excerptLabel : body;
+    if (event.shiftKey && event.target === close) { event.preventDefault(); last.focus(); }
+    if (!event.shiftKey && event.target === last) { event.preventDefault(); close.focus(); }
+  });
   close.addEventListener('click', dismiss);
   overlay.addEventListener('click', event => { if (event.target === overlay) dismiss(); });
-  document.addEventListener('keydown', onKey);
   header.append(heading, close, meta);
   panel.append(header, previewStatus, body);
   overlay.append(panel); document.body.append(overlay); close.focus();
   try {
-    const response = await fetch('/api/public-case/cached-source?title=' + encodeURIComponent(source.title), {credentials:'same-origin'});
+    const response = savedRoute
+      ? await fetch(savedRoute, {method:'POST', credentials:'same-origin'})
+      : await fetch('/api/public-case/cached-source?title=' + encodeURIComponent(source.title), {credentials:'same-origin'});
     if (!response.ok) throw new Error(response.status === 404 ? '本机没有缓存这篇文书的全文。' : '暂时无法读取本机缓存。');
     const data = await response.json();
     if (!overlay.isConnected) return;
-    meta.textContent = [data.case_number, data.court, data.judgment_date || data.year, '公开存档'].filter(Boolean).join(' · ');
+    if (savedRoute && data.excerpt) {
+      excerpt = data.excerpt;
+      excerptBody.textContent = excerpt;
+      savedExcerpt.hidden = false;
+    }
+    const provenance = data.excerpt_only ? '仅有已保存引文' : data.indexed_copy ? '公开索引留存正文 · 原站待核' : '公开存档';
+    meta.textContent = [data.case_number, data.court, data.judgment_date || data.year, provenance].filter(Boolean).join(' · ');
+    if (data.excerpt_only) throw new Error('暂未取得与案号、引文相符的正文，下方仅列回答保存的片段。');
     if (data.cached_at) meta.title = '本机缓存时间 ' + new Date(data.cached_at).toLocaleString();
     const paragraphs = String(data.body_text || data.source_text || '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
     const {kind, matches, decisionClaim} = findWikiCasePassages(paragraphs, excerpt, claim);
@@ -36076,6 +36165,75 @@ async function selectCaseHubQuestion(id) {
   input.focus({preventScroll: true});
 }
 
+// Keep the return target out of the public search request, history and saved presets.
+let askPublicCasesReturn = null;
+
+async function toggleAskPublicCases() {
+  if (askContext?.type === 'case_database') return;
+  if (askIsLoading) return showToast('请等待当前回答完成后再切换检索模式', 'warning');
+  const before = askContext;
+  const key = getAskHistoryKey(before);
+  try { await ensureAskHistoryLoaded(); }
+  catch (_) { return showToast('问答历史加载失败，请稍后再试。', 'warning'); }
+  if (before !== askContext || key !== getAskHistoryKey(askContext) || askIsLoading) return;
+  const input = document.getElementById('ask-input');
+  closeCaseHubPresetPicker();
+  if (askSourceMode === 'public_web_cases' && before?.type !== 'combined') {
+    askCaseChoice = null;
+    const previous = askPublicCasesReturn?.publicKey === key ? askPublicCasesReturn : null;
+    askPublicCasesReturn = null;
+    askContext = previous?.context || null;
+    askSourceMode = previous?.mode || 'local_only';
+    askLocalSourceMemory = previous?.local || null;
+    askHistorySelections.enhance = previous?.section || 'temporary';
+    if (previous && (askHistoryCache.has(previous.key) || previous.emptyAt)) {
+      if (!askHistoryCache.get(key)?.length) {
+        askHistoryCache.delete(key);
+        askEmptyConversationCreatedAt.delete(key);
+      }
+      if (!askHistoryCache.has(previous.key)) {
+        askHistoryCache.set(previous.key, []);
+        askEmptyConversationCreatedAt.set(previous.key, previous.emptyAt);
+      }
+      activateAskHistoryKey(previous.key, askContext);
+    } else {
+      startFreshAskConversation();
+    }
+    if (previous?.draft && !input.value.trim()) {
+      input.value = previous.draft.text;
+      input.dataset.caseHubPreset = previous.draft.preset;
+      input.dataset.caseHubCaseId = previous.draft.caseId;
+    }
+  } else {
+    const choice = await chooseAskCaseSources();
+    if (!choice || before !== askContext || key !== getAskHistoryKey(askContext) || askIsLoading) return;
+    const preset = getCaseHubDraftPreset(input);
+    const generated = preset && caseHubPresetSide(input) === '被告'
+      ? preset.question.replace(CASE_HUB_SIDE_PATTERN, phrase => phrase.replace('原告', '被告'))
+      : preset?.question;
+    const draft = input.value === generated
+      ? {text:input.value, preset:input.dataset.caseHubPreset, caseId:input.dataset.caseHubCaseId} : null;
+    askPublicCasesReturn = {
+      context:cloneAskContext(before), mode:askSourceMode, local:askLocalSourceMemory,
+      key, emptyAt:askEmptyConversationCreatedAt.get(key), section:askHistorySelections.enhance, draft,
+    };
+    if (draft) input.value = '';
+    delete input.dataset.caseHubPreset;
+    delete input.dataset.caseHubCaseId;
+    askLocalSourceMemory = null;
+    askContext = {type:'public_web_cases'};
+    askSourceMode = 'public_web_cases';
+    askHistorySelections.enhance = 'temporary';
+    startFreshAskConversation();
+    askPublicCasesReturn.publicKey = getAskHistoryKey(askContext);
+    askCaseChoice = {...choice, key:askPublicCasesReturn.publicKey, ready:true};
+  }
+  saveAskDraft(input);
+  refreshAskSourceScope();
+  autoResizeAskInput(input);
+  input.focus({preventScroll:true});
+}
+
 function openAskPanel(opts) {
   restoreAskDraft();
   const isFreshOpen = !(opts && opts.noFresh);
@@ -36134,6 +36292,7 @@ function openAskPanel(opts) {
 }
 
 function closeAskPanel() {
+  askCaseChoice = null;
   closeAskReasoningMenu();
   ASK_WORKSPACE_MENUS.forEach(name => closeAskWorkspaceMenu(name));
   const panel = document.getElementById('ask-panel');
@@ -36615,7 +36774,7 @@ function renderAskArtifacts(container, record) {
   }
 }
 
-async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_standard', artifactIndex = null, destination = 'other') {
+async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_standard', artifactIndex = null, destination = 'other', caseReport = null) {
   const originalText = buttonEl?.textContent || '';
   if (buttonEl) {
     buttonEl.disabled = true;
@@ -36637,11 +36796,15 @@ async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_stan
     const exportParams = new URLSearchParams({ format });
     if (Number.isInteger(artifactIndex)) exportParams.set('artifact_index', artifactIndex);
     if (format === 'docx') exportParams.set('layout', layout);
-    let response = await ApexDownloads.fetch(`/api/ai-ask/messages/${encodeURIComponent(messageId)}/export?${exportParams.toString()}`, {}, {case_id:caseId});
+    const route = `/api/ai-ask/messages/${encodeURIComponent(messageId)}/`
+      + (caseReport ? 'case-report' : 'export?' + exportParams.toString());
+    const options = caseReport ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(caseReport)} : {};
+    const download = () => ApexDownloads.fetch(route, options, {case_id:caseId});
+    let response = await download();
     // 极少数情况下数据库连接刚恢复，立即重试一次即可读取刚保存的记录。
     if (response.status === 404) {
       await saveAskHistory(history);
-      response = await ApexDownloads.fetch(`/api/ai-ask/messages/${encodeURIComponent(messageId)}/export?${exportParams.toString()}`, {}, {case_id:caseId});
+      response = await download();
     }
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
@@ -36652,7 +36815,7 @@ async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_stan
       if (!caseId) throw new Error('当前回答未关联案件，请选择其他保存位置');
       const saved = await ApexDownloads.saveBlobToCase(blob, caseId);
       showToast(`已保存到案件文件夹：${saved.destination}`, 'success');
-      return;
+      return true;
     }
     const disposition = response.headers.get('Content-Disposition') || '';
     const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
@@ -36666,14 +36829,465 @@ async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_stan
     link.remove();
     URL.revokeObjectURL(url);
     showToast(`已导出 ${format === 'docx' ? 'Word' : format.toUpperCase()} 文件`, 'success');
+    return true;
   } catch (error) {
     showToast(error.message || '导出失败', 'error');
+    return false;
   } finally {
     if (buttonEl) {
       buttonEl.disabled = false;
       buttonEl.textContent = originalText;
     }
   }
+}
+/** A report is an explicit, editable export of one saved answer, never a new search. */
+async function openAskCaseReport(record, trigger) {
+  if (document.getElementById('ask-case-report')) return;
+  const history = loadAskHistory().slice();
+  const route = '/api/ai-ask/messages/' + encodeURIComponent(record.id) + '/case-report';
+  trigger.disabled = true;
+  try {
+    await saveAskHistory(history);
+    const response = await fetch(route, {cache:'no-store'});
+    const draft = await response.json();
+    if (!response.ok) throw new Error(draft.detail || '无法整理检索结果');
+    if (!loadAskHistory().some(item => item.id === record.id) || document.getElementById('ask-case-report')) return;
+    showAskCaseReport(draft, record, trigger, route);
+  } catch (error) {
+    showToast(error.message || '读取检索结果失败', 'error');
+  } finally {
+    trigger.disabled = false;
+  }
+}
+
+function bindAskCaseDialogKeys(modal, content, close) {
+  modal.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); close(); }
+    if (event.key !== 'Tab') return;
+    const controls = [...content.querySelectorAll('button,input,textarea,summary,a')].filter(el => !el.disabled && el.getClientRects().length);
+    const first = controls[0], last = controls[controls.length-1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  });
+}
+
+function showAskCaseReport(draft, record, trigger, route) {
+  const options = [
+    ['standard', '标准版', '裁判观点与本案比较，首案另页'],
+    ['compact', '紧凑版', '聚焦争点，观点与首案同页'],
+    ['topic', '专题版', '双行标题，分段归纳多项争议'],
+  ];
+  const modal = document.createElement('div');
+  modal.id = 'ask-case-report';
+  modal.className = 'ask-word-export-modal';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-labelledby', 'ask-report-title');
+  modal.innerHTML = `
+    <form class="ask-word-export-dialog" novalidate>
+      <div class="ask-word-export-header">
+        <h3 id="ask-report-title">生成案例检索报告</h3>
+        <button type="button" class="ask-word-export-close" aria-label="关闭">×</button>
+      </div>
+      <div class="ask-report-content">
+        <div class="ask-report-profiles" role="group" aria-label="报告版式">
+          ${options.map(([id, title, note]) => `<button type="button" data-profile="${id}"><strong>${title}</strong><span>${note}</span></button>`).join('')}
+        </div>
+        <label>检索争点<input name="issue" maxlength="64" placeholder="填写简明的争点，用作报告名称"></label>
+        <details class="ask-report-cover">
+          <summary>封面信息 <span>可选填当事人、案号和提交人</span></summary>
+          <label>本案信息<textarea name="cover" maxlength="230" rows="3" placeholder="每行填写一项，可留空"></textarea></label>
+          <div class="ask-report-fields">
+            <label>提交人<input name="submitter" maxlength="80" placeholder="留空则不署名"></label>
+            <label>落款日期<input name="date" maxlength="10" placeholder="YYYY-MM-DD"></label>
+          </div>
+          <p>封面页眉使用设置中的律所标识，未上传时留空。</p>
+        </details>
+        <div class="ask-report-heading"><strong>入选裁判</strong><span role="status"></span></div>
+        <div class="ask-report-cases"></div>
+        <div class="ask-report-heading"><strong>报告导语</strong>
+          <button type="button" class="ask-report-summarize">AI 归纳</button>
+        </div>
+        <p>直接导出不调用模型。「AI 归纳」会将争点和所选裁判摘录发送给原回答模型，重写导语和要旨，可能产生费用。</p>
+        <label>裁判观点<textarea name="opinion" maxlength="2400" rows="3"></textarea></label>
+        <label class="ask-report-reference">对本案的参考价值<textarea name="reference" maxlength="2400" rows="3" placeholder="可补充本案相同点、差异及适用条件，留空则省略此项"></textarea></label>
+        <p class="ask-report-feedback" role="alert"></p>
+      </div>
+      <div class="ask-word-export-footer">
+        <span>Word 核对稿 · 请核实裁判原文、效力及后续程序</span>
+        <div><button type="button" class="ask-word-export-cancel">取消</button><button type="submit" class="ask-word-export-confirm">生成 Word</button></div>
+      </div>
+    </form>`;
+  const form = modal.querySelector('form');
+  const field = name => form.elements.namedItem(name);
+  const status = form.querySelector('[role=status]');
+  const feedback = form.querySelector('[role=alert]');
+  const submit = form.querySelector('[type=submit]');
+  const summarize = form.querySelector('.ask-report-summarize');
+  const fields = [['title','案名'], ['court','审理法院'], ['date','裁判日期'], ['cause','案由'], ['stage','审判程序'], ['digest','裁判要旨']];
+  for (const name of ['issue','cover','date']) field(name).value = draft[name] || '';
+  let profile = draft.profile;
+  const choose = value => {
+    profile = value;
+    form.querySelectorAll('[data-profile]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.profile === value)));
+    form.querySelector('.ask-report-reference').hidden = value === 'compact';
+  };
+  form.querySelectorAll('[data-profile]').forEach(btn => { btn.onclick = () => choose(btn.dataset.profile); });
+  choose(profile);
+
+  const isComparison = item => ['different','related'].includes(item.stance);
+  const addRow = item => {
+    const row = document.createElement('div');
+    row.className = 'ask-report-row';
+    row.innerHTML = `<button type="button" aria-pressed="true" class="ask-report-include" aria-label="纳入报告">✓</button>
+      <details><summary><strong></strong><span></span></summary>
+        <div class="ask-report-fields">${fields.map(([key, label]) =>
+          `<label>${label}${key === 'digest' ? '<textarea rows="3" maxlength="2000"></textarea>' : '<input maxlength="240">'}</label>`).join('')}</div>
+        <p>裁判文书原文摘录</p><blockquote></blockquote>
+      </details>`;
+    const check = row.querySelector('button');
+    check.setAttribute('aria-label', '纳入报告 ' + item.number);
+    if (isComparison(item)) check.setAttribute('aria-pressed', 'false');
+    const heading = row.querySelector('summary strong');
+    heading.textContent = item.number;
+    const body = row.querySelector('blockquote');
+    const pos = item.excerpt.indexOf(item.focus);
+    const focus = document.createElement('strong');
+    focus.textContent = item.focus;
+    body.append(item.excerpt.slice(0, pos), focus, item.excerpt.slice(pos + item.focus.length));
+    if (/^https?:\/\//i.test(item.url || '')) {
+      const source = (record.citedSources?.length ? record.citedSources : record.sources)?.[item.source_position];
+      if (source?.source_type === 'public_case' && source.url === item.url) {
+        const preview = document.createElement('button');
+        preview.type = 'button';
+        preview.className = 'btn-secondary';
+        preview.textContent = '在 Stella 核对原文';
+        preview.onclick = () => openSavedPublicCase(record, item.source_position, preview);
+        row.querySelector('details').append(preview, ' ');
+      }
+      const link = document.createElement('a');
+      link.href = item.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = '打开原站 ↗';
+      row.querySelector('details').append(link);
+    }
+    const inputs = {};
+    row.querySelectorAll('input,textarea').forEach((input, i) => {
+      const key = fields[i][0];
+      inputs[key] = input;
+      input.value = item[key] || '';
+      input.placeholder = key === 'date' ? 'YYYY-MM-DD' : '待核实';
+      input.addEventListener('input', () => refresh(false));
+    });
+    check.onclick = () => {
+      check.setAttribute('aria-pressed', String(check.getAttribute('aria-pressed') !== 'true'));
+      refresh(true);
+    };
+    form.querySelector('.ask-report-cases').append(row);
+    return {item, row, inputs, check, included:() => check.getAttribute('aria-pressed') === 'true'};
+  };
+  const rows = draft.cases.map(addRow);
+  let pending = draft.unavailable?.length || 0;
+  for (const item of draft.unavailable || []) {
+    const row = document.createElement('div');
+    row.className = 'ask-report-row';
+    const note = document.createElement('span');
+    note.textContent = item.number + ' · ' + item.reason;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn-secondary';
+    retry.textContent = '补读原文';
+    retry.onclick = async () => {
+      retry.disabled = true;
+      note.textContent = item.number + ' · 正在回查公开来源…';
+      try {
+        const response = await fetch(route.replace(/case-report$/, 'case-source/' + item.position), {method:'POST', credentials:'same-origin'});
+        if (!response.ok || (await response.json()).excerpt_only) throw new Error('未取得与案号和引文相符的正文');
+        const updated = await fetch(route, {credentials:'same-origin'});
+        const restored = updated.ok && (await updated.json()).cases.find(c => c.source_position === item.position);
+        if (!restored) throw new Error('仍缺少可独立核对的裁判理由');
+        const entry = addRow(restored);
+        row.replaceWith(entry.row);
+        rows.push(entry);
+        rows.sort((a,b) => a.item.source_position - b.item.source_position);
+        pending--;
+        refresh(false);
+        entry.check.focus();
+      } catch (error) {
+        note.textContent = item.number + ' · ' + error.message;
+        retry.disabled = false;
+      }
+    };
+    row.append(note, retry);
+    form.querySelector('.ask-report-cases').append(row);
+  }
+  let automatic = true;
+  field('opinion').oninput = () => { automatic = false; };
+  function refresh(selectionChanged) {
+    const selected = rows.filter(row => row.included());
+    let incomplete = 0;
+    for (const {row, inputs, item, included} of rows) {
+      const missing = fields.filter(([key]) => !inputs[key].value.trim());
+      if (included() && missing.length) incomplete++;
+      const note = row.querySelector('summary span');
+      const stance = ({oppose:'限制或反向 · ', analogy:'分论点支持 · ', different:'文书对象有别，仅作对照 · ', related:'仅作对照 · '})[item.stance] || '';
+      const source = item.database_excerpt ? '专业库详情节选，全文待核 · '
+        : item.indexed_copy ? '索引留存正文，原站待核 · ' : '';
+      note.textContent = stance + source + (missing.length ? '待核实 ' + missing.map(([,name]) => name).join('、') : inputs.title.value);
+    }
+    status.textContent = `已选 ${selected.length} / ${rows.length + pending} 份` + (pending ? ` · ${pending} 份待补读` : '') + (incomplete ? ` · ${incomplete} 份有待核实字段` : '');
+    submit.disabled = summarize.disabled = !selected.length;
+    if (automatic) {
+      const keyCases = [...new Set([selected.find(row => !isComparison(row.item)), selected.find(row => row.item.stance === 'oppose')])].filter(Boolean);
+      field('opinion').value = selected.length && !keyCases.length ? '以下裁判仅供对照，不据此得出支持结论。' : keyCases.map(({inputs}) => inputs.digest.value.trim()).join(' ');
+    } else if (selectionChanged) {
+      feedback.textContent = '入选裁判已变化，请核对导语或重新归纳。';
+    }
+  }
+  refresh(false);
+
+  const collect = () => ({
+    profile, issue:field('issue').value.trim(), cover:field('cover').value, date:field('date').value,
+    submitter:field('submitter').value.trim(), opinion:field('opinion').value.trim(),
+    reference: profile === 'compact' ? '' : field('reference').value.trim(),
+    cases:rows.filter(row => row.included()).map(({item,inputs}) => ({
+      number:item.number, ...Object.fromEntries(fields.map(([name]) => [name,inputs[name].value.trim()])),
+    })),
+  });
+  let busy = false;
+  function close() {
+    if (busy) return;
+    modal.remove();
+    if (trigger.isConnected) trigger.focus({preventScroll:true});
+  }
+  form.querySelector('.ask-word-export-close').onclick = form.querySelector('.ask-word-export-cancel').onclick = close;
+  bindAskCaseDialogKeys(modal, form, close);
+  function lock(value) {
+    busy = value;
+    form.setAttribute('aria-busy', String(value));
+    form.querySelector('.ask-report-content').inert = value;
+    submit.disabled = value;
+  }
+  summarize.onclick = async () => {
+    const payload = collect();
+    if (!payload.issue) { field('issue').focus(); return; }
+    if (busy || !payload.cases.length) return;
+    lock(true);
+    feedback.textContent = '正在根据所选裁判归纳，原文和案号保持不变…';
+    try {
+      const res = await fetch(route + '/summarize', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({issue:payload.issue, profile, cases:payload.cases.map(({number}) => ({number}))})});
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || '归纳失败，请保留现有草稿。');
+      field('opinion').value = data.opinion;
+      if (profile !== 'compact') field('reference').value = data.reference;
+      rows.filter(row => row.included()).forEach(({inputs}, i) => { inputs.digest.value = data.digests[i]; });
+      automatic = false;
+      feedback.textContent = '已更新导语与要旨，请对照各案原文核实。';
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      lock(false);
+      summarize.focus({preventScroll:true});
+    }
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (busy) return;
+    const payload = collect();
+    if (!payload.issue || !payload.opinion) {
+      feedback.textContent = '请填写检索争点和裁判观点。';
+      field(!payload.issue ? 'issue' : 'opinion').focus();
+      return;
+    }
+    lock(true);
+    let saved = false;
+    try {
+      saved = await exportAskAnswer(record.id, 'docx', submit, 'legal_standard', null, 'other', payload);
+    } finally {
+      lock(false);
+    }
+    if (saved) close();
+  };
+  document.body.append(modal);
+  modal.classList.add('open');
+  form.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+}
+
+// A source preference can be displayed again, but a paid confirmation is
+// consumed on dispatch and never stored in history, presets or resumable tasks.
+let askCaseChoice = null;
+
+function currentAskCaseChoice() {
+  return askCaseChoice?.key === getAskHistoryKey(askContext) ? askCaseChoice : null;
+}
+
+function askCaseChannelLabel(choice = currentAskCaseChoice()) {
+  if (!choice || choice.channel === 'public') return '仅检索网络公开裁判文书';
+  return (choice.channel === 'both' ? '互联网公开信息 + ' : '') +
+    '专业法律数据库 MCP（' + choice.names.join('、') + '）';
+}
+
+async function chooseAskCaseSources({prior, supplement, question} = {}) {
+  if (document.getElementById('ask-case-sources')) return null;
+  const trigger = document.activeElement;
+  const overlay = document.createElement('div');
+  overlay.className = 'ask-word-export-modal ask-case-channel-backdrop open';
+  const dialog = document.createElement('div');
+  dialog.className = 'ask-word-export-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.id = 'ask-case-sources';
+  dialog.setAttribute('aria-labelledby', 'ask-case-source-title');
+  dialog.setAttribute('aria-describedby', 'ask-case-source-intro ask-case-cost');
+  dialog.innerHTML = '<h2 id="ask-case-source-title"></h2><p id="ask-case-source-intro"></p>' +
+    '<div class="ask-case-channel-options" role="group" aria-label="本次检索来源">' +
+      '<button type="button" data-channel="public">互联网公开信息</button>' +
+      '<button type="button" data-channel="mcp">专业法律数据库 MCP</button>' +
+      '<button type="button" data-channel="both">两者兼选</button>' +
+    '</div><section><div class="ask-case-db-heading"><strong>选择案例库</strong>' +
+      '<button type="button" data-all>全选可用库</button></div>' +
+      '<div class="ask-case-databases"></div><p role="status"></p>' +
+      '<div class="ask-case-db-links"><button type="button" data-settings>去配置 MCP</button>' +
+      '<button type="button" data-reload>重新检查配置</button></div></section>' +
+    '<p id="ask-case-cost"></p><footer><button type="button" class="btn-secondary" data-cancel></button>' +
+      '<button type="button" class="btn-primary" data-confirm></button></footer>';
+  const find = selector => dialog.querySelector(selector);
+  const choices = dialog.querySelectorAll('[data-channel]');
+  const confirm = find('[data-confirm]');
+  const list = find('.ask-case-databases');
+  const status = find('[role=status]');
+  const all = find('[data-all]');
+  const reload = find('[data-reload]');
+  const cost = find('#ask-case-cost');
+  let channel = supplement ? 'mcp' : prior?.channel || 'public';
+  find('h2').textContent = supplement ? '是否使用专业法律数据库补查？' : '选择类案检索来源';
+  find('#ask-case-source-intro').textContent = supplement
+    ? supplement + ' 保留原回答，仅用所选案例库补查同一问题。'
+    : '本次选择仅用于类案检索，可在发送前更改。';
+  if (question) {
+    const preview = document.createElement('p');
+    preview.className = 'ask-case-source-question';
+    preview.textContent = question;
+    find('#ask-case-source-intro').after(preview);
+  }
+  if (supplement) find('.ask-case-channel-options').remove();
+  find('[data-cancel]').textContent = supplement ? '暂不补查' : '取消';
+  const active = () => [...list.querySelectorAll('input:checked:not(:disabled)')];
+  const available = () => [...list.querySelectorAll('input:not(:disabled)')];
+  function render() {
+    const paid = channel !== 'public';
+    choices.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.channel === channel)));
+    find('section').hidden = !paid;
+    all.disabled = !available().length;
+    all.textContent = active().length && active().length === available().length ? '取消全选' : '全选可用库';
+    cost.textContent = paid
+      ? '检索问题将发送至所选数据库，会消耗对应第三方积分。检索和读取详情可能分多次扣分，具体以各平台计费为准。仅授权本次。'
+      : '仅查公开裁判文书，不消耗专业数据库积分。结果不足时会先询问你是否补查。';
+    cost.classList.toggle('paid', paid);
+    confirm.disabled = paid && !active().length;
+    confirm.textContent = !paid ? '使用公开信息' : supplement ? '同意消耗积分并补查' : '同意本次使用积分';
+  }
+  async function checkConfig() {
+    const previous = list.children.length ? active().map(el => el.value) : prior?.providers || [];
+    list.replaceChildren();
+    reload.disabled = true;
+    status.textContent = '正在检查本机配置…';
+    render();
+    try {
+      const response = await fetch('/api/ai-ask/case-sources', {cache:'no-store'});
+      if (!response.ok) throw new Error();
+      const {sources} = await response.json();
+      if (!Array.isArray(sources) || !sources.length) throw new Error();
+      for (const source of sources) {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.disabled = !source.usable;
+        box.value = source.id;
+        box.dataset.name = source.name;
+        box.checked = source.usable && previous.includes(source.id);
+        label.append(box, document.createTextNode(source.name));
+        if (box.disabled) {
+          const badge = document.createElement('small');
+          badge.textContent = !source.configured ? '未配置' : !source.allowed ? '策略未启用' : '不可用';
+          label.append(badge);
+        }
+        list.append(label);
+      }
+      if (!previous.length && available().length) available()[0].checked = true;
+      status.textContent = !available().length ? '暂无可用案例库。请先配置 MCP 并在问答策略中启用。'
+        : sources.some(item => !item.configured) ? '未配置的案例库需先完成配置才能启用。' : '';
+    } catch (_) {
+      list.replaceChildren();
+      status.textContent = '无法读取配置，请重新检查。未调用任何数据库。';
+    } finally {
+      reload.disabled = false;
+      render();
+    }
+  }
+  let checked = false;
+  function refresh() {
+    render();
+    if (!checked && channel !== 'public') { checked = true; checkConfig(); }
+  }
+  choices.forEach(btn => btn.onclick = () => { channel = btn.dataset.channel; refresh(); });
+  list.onchange = render;
+  all.onclick = () => {
+    const select = active().length !== available().length;
+    available().forEach(box => { box.checked = select; });
+    render();
+  };
+  reload.onclick = checkConfig;
+  overlay.append(dialog);
+  document.body.append(overlay);
+  return new Promise(resolve => {
+    const finish = value => {
+      overlay.remove();
+      if (trigger?.isConnected) trigger.focus?.({preventScroll:true});
+      resolve(value);
+    };
+    find('[data-cancel]').onclick = () => finish(null);
+    find('[data-settings]').onclick = () => {
+      finish(null);
+      if (!document.getElementById('ask-panel')?.classList.contains('ask-tabbed')) closeAskPanel();
+      openMcpManagerTab();
+    };
+    bindAskCaseDialogKeys(overlay, dialog, () => finish(null));
+    overlay.onclick = event => { if (event.target === overlay) finish(null); };
+    confirm.onclick = () => {
+      const boxes = channel === 'public' ? [] : active();
+      if (!boxes.length && channel !== 'public') return;
+      finish({channel, providers:boxes.map(box => box.value), names:boxes.map(box => box.dataset.name)});
+    };
+    refresh();
+    (supplement ? find('[data-cancel]') : find('[aria-pressed=true]')).focus();
+  });
+}
+
+async function changeAskCaseSources() {
+  if (askIsLoading) return showToast('请等待当前回答完成后再切换来源', 'warning');
+  const key = getAskHistoryKey(askContext);
+  const choice = await chooseAskCaseSources({prior:currentAskCaseChoice()});
+  if (!choice || askIsLoading || getAskHistoryKey(askContext) !== key || askSourceMode !== 'public_web_cases') return;
+  askCaseChoice = {...choice, key, ready:true};
+  updateAskSourceModeUI();
+}
+
+async function offerAskCaseSupplement(id, reason = '', key = getAskHistoryKey(askContext)) {
+  const isCurrent = () => askContext?.type === 'public_web_cases' && askSourceMode === 'public_web_cases'
+    && getAskHistoryKey(askContext) === key && !askConversationTasks.has(key)
+    && document.querySelector('#ask-panel.open:not([aria-hidden=true])')?.getClientRects().length;
+  if (!isCurrent()) return;
+  const history = loadAskHistory();
+  const pos = history.findIndex(row => row.id === id && row.role === 'ai');
+  if (pos < 1 || (reason && pos !== history.length - 1)) return;
+  const question = history.slice(0, pos).reverse().find(row => row.role === 'user')?.content;
+  if (!question) return;
+  const choice = await chooseAskCaseSources({supplement:reason || '可继续查找同一争议的裁判。', question});
+  if (!choice || !isCurrent() || !loadAskHistory().some(row => row.id === id)) return;
+  await sendAskQuestion({key, question, choice});
 }
 
 // ── 文章内问答模式 ──────────────────────────────
@@ -37415,6 +38029,11 @@ function appendRecoveredAskAnswer(task, data) {
     if (readingTop !== null) area.scrollTop = readingTop;
     renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
   }
+  if (data.case_search_offer && task.context?.type === 'public_web_cases' && !task.cancelled) {
+    return saving.then(() => {
+      setTimeout(() => offerAskCaseSupplement(record.id, data.case_search_offer, key), 0);
+    });
+  }
   return saving;
 }
 
@@ -37903,7 +38522,7 @@ function updateAskReasoningUI() {
   if (picker.hidden) return closeAskReasoningMenu();
   const effort = askReasoningForModel(model, options);
   const button = document.getElementById('ask-reasoning-btn');
-  button.title = askSourceMode === 'public_web_cases' && !askContext
+  button.title = askSourceMode === 'public_web_cases' && askContext?.type !== 'combined'
     ? '调节案例检索中的问题分析与案例核验思考深度' : '调节当前模型的思考深度';
   button.setAttribute('aria-label', '思考深度，' + ASK_REASONING_LABELS[effort]);
   document.getElementById('ask-reasoning-label').textContent = ASK_REASONING_LABELS[effort];
@@ -38036,7 +38655,7 @@ function askPresetScope(preset) {
     }
     return null;
   }
-  if (!Array.isArray(preset.sources) && preset.source_mode === 'public_web_cases' && !askContext) return null;
+  if (!Array.isArray(preset.sources) && preset.source_mode === 'public_web_cases' && (!askContext || askContext.type === 'public_web_cases')) return {type:'public_web_cases'};
 
   // Legacy presets recorded only the mode. Keep their current local scopes.
   const kinds = Array.isArray(preset.sources) ? new Set(preset.sources) :
@@ -38226,15 +38845,17 @@ async function fetchAskWithCaseConsent(url, options, isCurrent, task = null) {
   return fetch(url, options);
 }
 
-async function sendAskQuestion() {
+async function sendAskQuestion(supplement = null) {
   const input = document.getElementById('ask-input');
   const originalInput = input?.value || '';
-  const question = originalInput.trim();
+  const question = supplement?.question || originalInput.trim();
   if (!question) return;
   const originalContext = askContext;
   const requestContext = cloneAskContext(askContext);
   const requestKinds = requestContext?.type === 'combined' ? requestContext.kinds || [] : [];
   const requestHistoryKey = getAskHistoryKey(requestContext);
+  const standalone = askSourceMode === 'public_web_cases' && requestContext?.type !== 'combined';
+  if (supplement && (!standalone || supplement.key !== requestHistoryKey)) return;
   if (askConversationTasks.has(requestHistoryKey)) return;
   const preparingFiles = () => askCaseFilePickerState.preparation?.historyKey === requestHistoryKey ||
     askPendingLocalFiles.some(file => file.historyKey === requestHistoryKey);
@@ -38255,7 +38876,7 @@ async function sendAskQuestion() {
   const selectedModel = modelSelect?.value || DEFAULT_AI_ASK_MODEL;
   const reasoningEffort = askReasoningForModel(selectedModel);
   const noMemory = !!document.getElementById('memory-temporary')?.checked;
-  const requestSkillId = askSkillId;
+  const requestSkillId = requestContext?.type === 'public_web_cases' ? '' : askSkillId;
   const requestSourceMode = requestContext?.type === 'case_database' ? 'case_database' : askSourceMode;
   const requestMcpSources = getSelectedAskMcpSources();
   const unavailableMcpSources = getUnavailableSelectedAskMcpSources();
@@ -38354,6 +38975,20 @@ async function sendAskQuestion() {
   }
   await ensureAskHistoryLoaded();
   if (!sameDraft() || (folderMode && !sameFolder()) || askConversationTasks.has(requestHistoryKey)) return;
+  let caseChoice = null;
+  if (standalone) {
+    const prior = currentAskCaseChoice();
+    caseChoice = supplement?.choice || prior;
+    if (!supplement && (!prior || (prior.channel !== 'public' && !prior.ready))) {
+      caseChoice = await chooseAskCaseSources({prior, question});
+    }
+    if (!caseChoice || !sameDraft() || askConversationTasks.has(requestHistoryKey)
+        || askSourceMode !== 'public_web_cases' || originalContext !== askContext) return;
+    if (!supplement) {
+      askCaseChoice = {...caseChoice, key:requestHistoryKey, ready:false};
+      updateAskSourceModeUI();
+    }
+  }
   if (askConversationTasks.size>=4) return showToast('最多同时生成 4 个回答，请稍候再发送。','warning');
   const progressRequestId = `ask_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -38395,7 +39030,7 @@ async function sendAskQuestion() {
       : requestContext?.type === 'fada' ? '（正在检索所选法答网答问并核对原文…）' : requestSourceMode === 'case_database' ? (Number(requestContext?.caseId) > 0 ? '（正在查询所选案件与已关联的一张网资料…）' : '（正在查询全部案件与一张网资料…）') : requestSourceMode.startsWith('direct_ai') ? '（AI 正在回答…）' : requestSourceMode === 'local_only'
       ? '（正在仅基于本地知识库检索…）'
       : requestSourceMode === 'public_web_cases'
-      ? '（正在检索网络公开裁判文书案例数据库并核对案号…）'
+      ? '（正在检索' + (caseChoice?.providers.length ? askCaseChannelLabel(caseChoice) : '网络公开裁判文书') + '并核对案号…）'
       : selectedMcpLabels.length
       ? `（正在从 ${selectedMcpLabels.join('、')} MCP 检索…）`
       : requestSourceMode === 'aluris_only'
@@ -38412,6 +39047,11 @@ async function sendAskQuestion() {
     formData.append('model', selectedModel);
     if (reasoningEffort) formData.append('reasoning_effort', reasoningEffort);
     formData.append('source_mode', requestContext?.type === 'combined' ? 'combined' : requestSourceMode);
+    if (caseChoice?.providers.length) {
+      formData.append('case_channel', caseChoice.channel);
+      formData.append('case_mcp_sources', caseChoice.providers.join(','));
+      formData.append('case_mcp_consent', 'true');
+    }
     formData.append('memory_enabled', questionRecord.noMemory ? 'false' : 'true');
     if (requestSourceMode === 'case_database' && Number(requestContext?.caseId) > 0) {
       formData.append('focus_case_id', String(Number(requestContext.caseId)));
@@ -38507,7 +39147,7 @@ async function sendAskQuestion() {
       ? fetchAskWithCaseConsent(apiUrl, options, () => sameFolder() && askConversationTasks.get(requestHistoryKey) === task, task)
       : fetch(streamed ? '/api/ask-stream' : apiUrl, options);
     task.dispatched=true;
-    if (sameDraft()) {
+    if (!supplement && sameDraft()) {
       input.value = '';
       autoResizeAskInput(input);
       saveAskDraft(input);
@@ -38554,11 +39194,14 @@ async function sendAskQuestion() {
     const reasoning = trace || null;
     const isReasoningModel = data.is_reasoning_model || false;
     if (data.memory_saved?.length) showToast('已更新长期记忆，可在“长期记忆”面板查看', 'success');
-    await appendAskMessage('ai', askAnswerWithCoverage(data), sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
+    const savedAnswer = await appendAskMessage('ai', askAnswerWithCoverage(data), sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
     const finalSave = askHistorySaveQueues.get(requestHistoryKey);
     if (finalSave) await finalSave;
     clearPendingAskTask(progressRequestId);
-    if (requestSourceMode.includes('yuandian') || selectedMcpLabels.length) {
+    if (caseChoice?.channel === 'public' && savedAnswer && data.case_search_offer && !task.cancelled) {
+      setTimeout(() => offerAskCaseSupplement(savedAnswer.id, data.case_search_offer, requestHistoryKey), 0);
+    }
+    if (requestSourceMode.includes('yuandian') || selectedMcpLabels.length || caseChoice?.providers.includes('yuandian_case')) {
       refreshAskYuandianBalance(true);
     }
 

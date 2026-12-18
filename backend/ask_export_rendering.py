@@ -220,6 +220,21 @@ def clean_answer_for_word(answer: str) -> str:
     return value.strip()
 
 
+def add_firm_header_logo(header, logo):
+    """Use only the configured firm mark, with the same bounds on every Word export."""
+    from io import BytesIO
+    from PIL import Image
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+    from docx.shared import Cm, Pt
+
+    with Image.open(BytesIO(logo)) as image:
+        width_cm = min(10.0, 1.2 * image.width / max(1, image.height))
+    header.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    header.paragraph_format.first_line_indent = Pt(0)
+    header.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+    header.add_run().add_picture(BytesIO(logo), width=Cm(width_cm))
+
+
 def render_docx(
     data: dict,
     layout: str,
@@ -303,12 +318,7 @@ def render_docx(
     header.text = "" if artifact_only or answer_only else (data.get("header_title") or "法律操作系统 · AI增强导出")
     header.alignment = WD_ALIGN_PARAGRAPH.CENTER if answer_only else WD_ALIGN_PARAGRAPH.RIGHT
     if answer_only and logo:
-        from PIL import Image
-        image = Image.open(BytesIO(logo))
-        width_cm = min(10.0, 1.2 * image.width / max(1, image.height))
-        header.paragraph_format.first_line_indent = Pt(0)
-        header.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
-        header.add_run().add_picture(BytesIO(logo), width=Cm(width_cm))
+        add_firm_header_logo(header, logo)
     for run in header.runs:
         set_font(run, 9, (110, 110, 110), font_name=preset["body_font"])
     footer = section.footer.paragraphs[0]

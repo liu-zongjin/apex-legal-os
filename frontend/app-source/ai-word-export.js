@@ -349,7 +349,7 @@ function renderAskArtifacts(container, record) {
   }
 }
 
-async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_standard', artifactIndex = null, destination = 'other') {
+async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_standard', artifactIndex = null, destination = 'other', caseReport = null) {
   const originalText = buttonEl?.textContent || '';
   if (buttonEl) {
     buttonEl.disabled = true;
@@ -371,11 +371,15 @@ async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_stan
     const exportParams = new URLSearchParams({ format });
     if (Number.isInteger(artifactIndex)) exportParams.set('artifact_index', artifactIndex);
     if (format === 'docx') exportParams.set('layout', layout);
-    let response = await ApexDownloads.fetch(`/api/ai-ask/messages/${encodeURIComponent(messageId)}/export?${exportParams.toString()}`, {}, {case_id:caseId});
+    const route = `/api/ai-ask/messages/${encodeURIComponent(messageId)}/`
+      + (caseReport ? 'case-report' : 'export?' + exportParams.toString());
+    const options = caseReport ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(caseReport)} : {};
+    const download = () => ApexDownloads.fetch(route, options, {case_id:caseId});
+    let response = await download();
     // 极少数情况下数据库连接刚恢复，立即重试一次即可读取刚保存的记录。
     if (response.status === 404) {
       await saveAskHistory(history);
-      response = await ApexDownloads.fetch(`/api/ai-ask/messages/${encodeURIComponent(messageId)}/export?${exportParams.toString()}`, {}, {case_id:caseId});
+      response = await download();
     }
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
@@ -386,7 +390,7 @@ async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_stan
       if (!caseId) throw new Error('当前回答未关联案件，请选择其他保存位置');
       const saved = await ApexDownloads.saveBlobToCase(blob, caseId);
       showToast(`已保存到案件文件夹：${saved.destination}`, 'success');
-      return;
+      return true;
     }
     const disposition = response.headers.get('Content-Disposition') || '';
     const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
@@ -400,8 +404,10 @@ async function exportAskAnswer(messageId, format, buttonEl, layout = 'legal_stan
     link.remove();
     URL.revokeObjectURL(url);
     showToast(`已导出 ${format === 'docx' ? 'Word' : format.toUpperCase()} 文件`, 'success');
+    return true;
   } catch (error) {
     showToast(error.message || '导出失败', 'error');
+    return false;
   } finally {
     if (buttonEl) {
       buttonEl.disabled = false;

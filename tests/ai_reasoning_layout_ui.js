@@ -34,7 +34,7 @@ const { chromium, webkit } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'pl
             files.innerHTML = '<span class="ask-selected-file"><span>示例长文件名称_20261117.pdf</span><button type="button" aria-label="移除文件">×</button></span>';
           }
           const rect = selector => element(selector).getBoundingClientRect().toJSON();
-          const controls = ['#ask-sources-btn', '#ask-files-btn', '#ask-preset-btn', '#ask-skill-btn', '#ask-task-cost', '#ask-reasoning-btn', '#ask-send-btn'];
+          const controls = ['#ask-sources-btn', '#ask-files-btn', '#ask-public-cases-btn', '#ask-preset-btn', '#ask-skill-btn', '#ask-task-cost', '#ask-reasoning-btn', '#ask-send-btn'];
           return {
             preset: attached ? rect('.ask-research-trigger') : null,
             card: rect('.ask-composer-card'), input: rect('#ask-input'), actions: rect('.ask-file-actions'),

@@ -24,6 +24,7 @@ from io import BytesIO
 from urllib.parse import urljoin, quote, urlparse, unquote
 from pathlib import Path
 from typing import Optional, List, Dict, Any
+from typing_extensions import Annotated
 import asyncio
 import importlib
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -4768,6 +4769,55 @@ def _generate_ai_ask_export_docx(data: dict, layout: str = "legal_standard", *, 
     return render_ask_export_docx(data, layout, resolve_layout=_resolve_word_export_layout, logo=logo)
 
 
+@app.post("/api/ai-ask/messages/{message_id}/case-source/{position}")
+async def preview_public_case_source(message_id: str, position: int):
+    from .public_case_sources import preview_source
+    try:
+        return await preview_source(_load_ai_ask_export(message_id), position)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/ai-ask/messages/{message_id}/case-report")
+def prepare_case_report(message_id: str):
+    from .case_search_report import report_draft
+    try:
+        return report_draft(_load_ai_ask_export(message_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/ai-ask/messages/{message_id}/case-report/summarize")
+async def summarize_case_report(message_id: str, payload: dict = Body(...)):
+    from .case_search_report import summarize_report
+    data = _load_ai_ask_export(message_id)
+    model = ai_config_module.request_model_id(data["model"])
+    if not model or model not in ALLOWED_MODELS:
+        raise HTTPException(status_code=422, detail="原回答的模型已不可用，仍可编辑和导出报告。")
+    try:
+        return await summarize_report(data, payload, model=model, call=_call_ai_with_fallback, extract=_extract_ai_choice)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/ai-ask/messages/{message_id}/case-report")
+def export_case_report(message_id: str, payload: dict = Body(...)):
+    from .appearance import get_appearance, logo_stream
+    from .case_search_report import render_report
+
+    data = _load_ai_ask_export(message_id)
+    stream = logo_stream(get_appearance(get_db))
+    try:
+        content = render_report(data, payload, stream.getvalue() if stream else None)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    issue = re.sub(r'[\x00-\x1f\\/:*?"<>|]+', "_", payload["issue"]).strip(" ._")[:48]
+    filename = f"案例检索报告（{issue}·核对稿）.docx"
+    return Response(content=content, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+                             "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
 @app.get("/api/ai-ask/messages/{message_id}/export")
 def export_ai_ask_message(
     message_id: str,
@@ -5508,9 +5558,13 @@ def _cancellable_ask_endpoint(func):
                 # validating source mode. Other ask routes share the same bounded
                 # advisory analysis, without granting additional data sources.
                 source_mode = kwargs.get('source_mode', '')
-                combined_material_plan = (combined and kwargs.get('case_hub')
-                                          and (bool(set((kwargs.get('sources') or '').split(',')) - {'files', ''})
-                                               or bool(kwargs.get('case_mcp_sources'))))
+                combined_material_plan = False
+                if combined:
+                    from .ask_combined import skip_network
+                    kinds = set((kwargs.get('sources') or '').split(',')) - {''}
+                    combined_material_plan = bool(
+                        kwargs.get('case_hub') and (kinds - {'files'} or kwargs.get('case_mcp_sources'))
+                        or {'files', 'publicweb'} <= kinds and not skip_network(question))
                 shared_plan = ask_intent.numbered_task_plan(question) if combined else None
                 needs_shared_plan = (not shared_plan and not combined_material_plan and (func.__name__ != 'ask_question' or
                                      source_mode in {'direct_ai', 'direct_ai_web', 'case_database'}))
@@ -6604,6 +6658,13 @@ async def _ask_direct_ai(question: str, model: str, conversation_context: Option
     return result
 
 
+@app.get("/api/ai-ask/case-sources")
+def standalone_case_sources():
+    from .case_search_channels import case_source_options
+    routing = ai_strategy_snapshot(get_db)["config"]["routing"]
+    return {"sources": case_source_options(routing["allowed_sources"])}
+
+
 @app.post("/api/ask")
 @_cancellable_ask_endpoint
 async def ask_question(
@@ -6620,6 +6681,9 @@ async def ask_question(
     history_key: Optional[str] = Form(None),
     current_message_id: Optional[str] = Form(None),
     reasoning_effort: Optional[str] = Form(None),
+    case_channel: Annotated[str, Form()] = "public",
+    case_mcp_sources: Annotated[str, Form()] = "",
+    case_mcp_consent: Annotated[bool, Form()] = False,
 ):
     """AI增强接口：基于知识库内容回答用户问题
 
@@ -6633,6 +6697,13 @@ async def ask_question(
         model = DEFAULT_AI_MODEL
 
     question = question.strip()
+    database_options = {}
+    if case_channel != "public" or case_mcp_sources or case_mcp_consent:
+        if source_mode != "public_web_cases" or case_channel not in ("mcp", "both"):
+            raise HTTPException(400, "类案检索来源与本次授权不匹配。")
+        from .case_search_channels import confirmed_databases
+        providers = confirmed_databases(case_mcp_sources, case_mcp_consent, standalone_case_sources()["sources"])
+        database_options = dict(case_providers=providers, include_public=case_channel == "both")
     if source_mode == "case_database":
         from .case_ai import answer_case_database
         async def memory_aware_case_call(selected_model, messages, **options):
@@ -6666,7 +6737,7 @@ async def ask_question(
         return await answer_public_cases(question, model, conversation_context, request_id,
             resolve=_resolve_follow_up_question, call_plan=public_case_model_call,
             extract=_extract_ai_choice, call_answer=_call_ai_answer_with_continuation,
-            progress=_ask_progress_event, reasoning_effort=reasoning_effort or '')
+            progress=_ask_progress_event, reasoning_effort=reasoning_effort or '', **database_options)
     if source_mode in {"direct_ai", "direct_ai_web"}:
         return await _ask_direct_ai(question, model, conversation_context, skill_id, request_id, source_mode)
     follow_up_context = _normalise_ask_conversation_context(conversation_context)

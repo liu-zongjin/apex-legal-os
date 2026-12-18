@@ -665,6 +665,44 @@ panel reads the selected case directly.
 
 ## Multi-source AI ask (2026-11-27)
 
+The AI workspace shortcut opens a separate `public_web_cases` conversation
+under `ask_history_public_web_cases`. The source picker defaults to public
+judgments. It can request named case databases alone or alongside public
+search. `GET /api/ai-ask/case-sources` returns local readiness and routing
+policy without network probes or credentials. `/api/ask` checks the selected
+`case_channel`, named `case_mcp_sources` and explicit `case_mcp_consent` on
+each paid request. A second public round cannot repeat database calls.
+Missing direct coverage can prompt a separate opt-in database follow-up.
+Consent is never stored in conversation history, pending tasks or presets.
+Summaries stay leads. Matched detail passages require the same quotation
+and stance review as public judgments. The previous conversation, selected documents
+and unedited case preset stay in memory for returning to the original scope.
+The case hub's document requirement and combined-source picker remain unchanged.
+
+Standalone public results and cited public judgments in combined answers may
+carry a bounded `report_case` on an existing source card. It contains a
+continuous passage from the retrieved judicial reasoning and the matching
+docket. `GET /api/ai-ask/messages/{message_id}/case-report` prepares an editable
+draft using saved cards. POST renders a Word review copy with the selected
+native template and the current firm logo, if configured, on the cover only.
+Both paths are local. Only an explicit POST to the same route's `/summarize`
+suffix sends the issue and selected excerpts to the saved model for prose.
+It checks each supporting quotation against the corresponding excerpt. The
+export reloads each saved source. For standalone public answers, an older
+source lacking report metadata is eligible only after its exact title and URL
+locate a unique saved citation and its docket and continuous holding match a
+separately parsed cached document. The draft returns source positions and
+unavailable rows. Comparisons are opt-in and remain labelled in the document.
+Ordinary Word export stays available. No schema migration.
+
+`POST /api/ai-ask/messages/{message_id}/case-source/{position}` reads a saved
+public source by position. The local public page cache keeps selected page
+text separate from chat, keyed by URL, docket and page or index origin.
+On a miss, only the explicit preview or recovery action can revisit a
+recognized archive. An index copy requires a complete signed document.
+Mismatches never replace the quotation. With no matching text, the preview
+shows a labelled excerpt only. Report preparation and export do not fetch.
+
 One ask turn may now draw on knowledge articles, Fada Wang entries and local
 or case files at the same time. The source checklist also covers public cases
 and internet search. Individual local sources keep their existing endpoints.
@@ -724,6 +762,22 @@ qualifications and distinguish findings, reasoning, dispositions, and allegation
 Explicit full-day judgment-date bounds use source dates. Candidates whose dates
 cannot be verified stay in the search leads. The archive preserves partial date
 precision and continues to use existing cached results.
+
+When files and public judgments are both selected, ordinary combined ask and
+case hub share one material outline in place of separate intent planning.
+The outline samples original spans across files without path headers.
+Only case hub can add its explicit professional adapters or use case timeline
+clues. Other ordinary search sources keep the original query.
+`case_material_research.py` validates issue terms against original excerpts or
+the question and screens proposed short search phrases. Public discovery uses
+up to three initial general queries and reserves one for missing reasoning or
+contrast within the existing document and time limits. Discovery hints do not
+establish stance. Only eligible judgments can earn shortlist slots. Combined
+answers check explicit direction labels against quotations from the same
+judgment's displayed findings and reasoning before citation renumbering.
+Standalone public search can use an existing first-round slot for a contrary
+angle without adding a proof path. Original constraints and opt-outs still apply.
+
 Combined ask adds request-local model attempts, reported token totals, missing
 report counts, and timing to `request_usage`. The existing research trace shows
 aggregate numbers in history and export without a separate metrics store.
@@ -1163,7 +1217,8 @@ search links and snippets supply recall when Google is unavailable. All fetched
 leads are ranked before three lookups, and lookup links are ranked before four
 body reads. A proxy-only public DNS check for fixed search hosts handles poisoned local DNS without
 allowing private destinations; legacy public-web callers keep their validation. At most two
-partial matches show their remaining proof gaps; pending reviews and actual exclusions
+partial matches in open questions show their remaining proof gaps. Directional
+requests keep partial and opposite matches in the trace. Pending reviews and actual exclusions
 are separate. Missing model rows are disclosed, and an unavailable review is never
 a negative legal finding. This adds no provider, database migration or UI entry point.
 
@@ -2851,7 +2906,19 @@ The case transport reads the configured system web proxy (without changing it), 
 
 ### Multi-path semantic case research (2026-11-02)
 
-Public-only research builds up to three independent fact paths, interleaves their queries, and semantically reviews up to sixteen full-text candidates across at most two retrieval rounds within one time budget. Literal keyword matching ranks rather than pre-rejects paraphrased judgments in this explicitly enabled path; other case-source flows retain their existing gates. Grounded fact checks and a separate court holding quote are required for direct-support labels. Missing paths trigger query reformulation and literal case-number backtracking; generated unknown identifiers cannot be introduced as leads. Findings sort by semantic relationship, with no more than two partially related cards. Source fields remain program-derived. Cache keys include actual query families and fact paths so refinement cannot silently reuse stale first-round results.
+For the classification of a named instrument, discovery retains the article,
+alternate instrument names and final legal effect as independent search terms.
+These are query angles, not alternative fact paths. A matching instrument
+must be grounded in the court text. A narrower conclusion needs an independent
+review of a continuous passage, its scope and its difference from the claim.
+The reporting counts reflect displayed cases. Reviewed counts retain excluded
+and contrary cases for audit.
+
+Public-only research builds up to three independent fact paths. It interleaves queries for each path and individual evidentiary issues. The two retrieval rounds share one deadline, with a shortlist of up to 24 documents per round and up to 32 in the merged pool. Shorter batches keep long conjunctions within the selected reasoning budget. Single-path follow-ups reuse completed assessments only for unchanged evidence. Cited regulations are removed before inferring court scope. Explicit filters remain in force. Cache keys include the query families, paths and follow-up state.
+
+Direct support requires grounded proof of every necessary fact and a quote from the deciding court. An analogy requires a narrower point, an explicit difference and an independent review against the same holding. Analogies leave the path open for further search. At most two partially related cards appear. Public compilations can supply docket leads for one-hop lookup. They remain outside case counts and report evidence.
+
+Standalone public search can read a separate index page-text field for recognized archives when the original page could not be verified. A document must have a caption, its own docket, party roles, holding, disposition, a dated judicial signature and clerk. Snippets and capped responses are ineligible. A fetched original takes priority. Index provenance remains visible in the answer, case selector and Word draft. Neither source establishes finality.
 
 ### Generic public candidate retrieval (2026-11-02)
 

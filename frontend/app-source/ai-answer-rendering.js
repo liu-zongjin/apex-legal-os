@@ -7,7 +7,9 @@ function currentAskWelcomeText() {
   try { userName = localStorage.getItem('greeting_username') || '新用户'; } catch (e) {}
   userName = escapeHtml(userName);
   let welcomeText = `${_getTimeGreeting()}${userName}，我可以为你做什么？`;
-  if (askContext?.caseHub) {
+  if (askContext?.type === 'public_web_cases') {
+    welcomeText = '输入法律争议即可按所选来源检索，无需选择案件或文件。核对裁判原文后，可生成标准版、紧凑版或专题版 Word 报告。';
+  } else if (askContext?.caseHub) {
     welcomeText = '可以直接围绕本案提问，也可以从预置问题开始。回答会标注来源，方便回到原文核对。';
   } else if (askContext?.type === 'combined') {
     welcomeText = `${userName}，当前同时基于 ${escapeHtml(askCombinedSummary(askContext))} 回答。同一争点上不同来源的说法会并列标注并注明出处，点击回答依据可回到原文。`;
@@ -69,7 +71,12 @@ function renderAskHistory() {
           <img class="ask-welcome-logo" id="ask-welcome-brand-logo" alt="" aria-hidden="true" />
         </div>
         <p>${welcomeText}</p>
-        ${askContext?.type === 'case_database' ? renderCaseAiShortcuts() : askContext?.caseHub ? '' : `
+        ${askContext?.type === 'case_database' ? renderCaseAiShortcuts() : askContext?.type === 'public_web_cases' ? `
+        <div class="ask-suggestion-grid">
+          <button type="button" onclick="useAskSuggestion('请对照支持与反向裁判，说明认定标准有何区别。')">对照正反裁判</button>
+          <button type="button" onclick="useAskSuggestion('请优先查找最高人民法院和高级人民法院的裁判。')">优先检索高层级法院</button>
+          <button type="button" onclick="useAskSuggestion('请检索近三年作出的相关裁判，逐案列明案号和关键理由。')">限定近三年</button>
+        </div>` : askContext?.caseHub ? '' : `
         <div class="ask-suggestion-grid">
           <button type="button" onclick="useAskSuggestion('请总结当前知识范围内的核心法律规则，并列出主要依据。')">总结核心规则</button>
           <button type="button" onclick="useAskSuggestion('请梳理当前问题可能涉及的法律依据、司法解释和裁判要点。')">梳理法律依据</button>
@@ -167,18 +174,53 @@ function _renderOneMessage(chatArea, record) {
   if (role === 'ai') {
     const actions = document.createElement('div');
     actions.className = 'ask-msg-actions';
-    const addAction = (label, run, className = '') => {
+    const addAction = (label, run, className = '', parent = actions) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = className;
       button.textContent = label;
       button.addEventListener('click', () => run(button));
-      actions.appendChild(button);
+      parent.appendChild(button);
     };
+    const judgments = (citedSources?.length ? citedSources : sources) || [];
+    const savedCases = ctx?.type === 'public_web_cases' && judgments.some(item => item?.source_type === 'public_case');
+    if (savedCases) {
+      bubble.querySelectorAll('button[data-wiki-url],a[href]').forEach(link => {
+        if (link.textContent.trim() !== '查看原文') return;
+        const url = link.dataset.wikiUrl || link.getAttribute('href');
+        const position = judgments.findIndex(item => item?.source_type === 'public_case' && item.url === url);
+        if (position < 0) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn-secondary';
+        button.textContent = '查看原文';
+        button.onclick = () => openSavedPublicCase(record, position, button);
+        link.replaceWith(button);
+      });
+    }
+    if (judgments.some(item => item?.report_case) || (savedCases && content.includes('法院说理：\n> ') && content.includes('[查看原文]('))) {
+      const createReport = button => openAskCaseReport(record, button);
+      if (content.length > 900) {
+        const header = document.createElement('div');
+        header.className = 'ask-msg-actions ask-report-heading';
+        addAction('生成检索报告', createReport, 'ask-report-action', header);
+        header.append('可选取本次检索的裁判原文');
+        contentContainer.insertBefore(header, bubble);
+      }
+      addAction('生成检索报告', createReport, 'ask-report-action');
+    } else if (ctx?.type === 'public_web_cases' && record.contextEligible !== false) {
+      const notice = document.createElement('div');
+      notice.className = 'ask-report-note';
+      notice.textContent = '本次没有通过报告核验的引文。检索与核验记录可查看已查来源和待核线索。';
+      contentContainer.appendChild(notice);
+    }
     addAction('复制回答', button => copyAskAnswer(id, button));
     addAction('导出 MD', button => exportAskAnswer(id, 'md', button));
     addAction('导出 Word', button => openAskWordExportModal(id, button));
     addAction('重新生成', () => regenerateAskAnswer(id));
+    if (ctx?.type === 'public_web_cases' && record.contextEligible !== false) {
+      addAction('MCP 补查', () => offerAskCaseSupplement(id));
+    }
     const caseId = Number(record.caseLink?.caseId || 0);
     if (caseId) {
       addAction(`已关联 · ${record.caseLink.caseTitle || '案件'}`, () => openCaseResearchForCase(caseId, 'qa'), 'ask-case-linked');
@@ -301,6 +343,7 @@ function _renderOneMessage(chatArea, record) {
         card.appendChild(links);
       }
       card.onclick = () => {
+        if (ctx?.type === 'public_web_cases' && source.source_type === 'public_case') return openSavedPublicCase(record, citedIdx, card);
         if (cs.source_type === 'case_database' && cs.case_links?.length > 1) { card.querySelector('.ask-case-citation-links button')?.focus(); return; }
         // Older cards may only have the beginning of a long span. Pass the
         // associated statement as a location hint, never as a saved quotation.
@@ -313,7 +356,7 @@ function _renderOneMessage(chatArea, record) {
         openAskCitationSource(cs, ref ? getAskCitationClaim(ref) : null);
       };
       const wikiSource = getWikiCaseSource(cs.url || (cs.source_type === 'public_web' ? cs.source : ''));
-      if (wikiSource || caseFile) {
+      if (wikiSource || caseFile || source.source_type === 'public_case') {
         card.tabIndex = 0;
         card.setAttribute('role', 'button');
         card.onkeydown = event => {
@@ -338,8 +381,9 @@ function _renderOneMessage(chatArea, record) {
     sourcesEl.className = 'ask-sources';
     additionalSources.forEach(s => {
       const localFile = s.source_type === 'local_file' || s.source_type === 'local_attachment';
-      const tag = document.createElement(localFile ? 'button' : 'span');
-      if (localFile) tag.type = 'button';
+      const publicCase = ctx?.type === 'public_web_cases' && s.source_type === 'public_case' && !cited.length;
+      const tag = document.createElement(localFile || publicCase ? 'button' : 'span');
+      if (localFile || publicCase) tag.type = 'button';
       tag.className = 'ask-source-tag';
       tag.title = localFile ? [s.source_type === 'local_file' ? s.source : s.title, s.locator].filter(Boolean).join(' · ')
         : s.search_provider ? `${s.title} · ${s.search_provider}` : s.title;
@@ -347,6 +391,8 @@ function _renderOneMessage(chatArea, record) {
         ? '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M5.2 8.2 3.9 9.5a2.3 2.3 0 0 0 3.2 3.2l1.3-1.3M10.8 7.8l1.3-1.3a2.3 2.3 0 0 0-3.2-3.2L7.6 4.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
         : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M9 1.8H4.5A1.5 1.5 0 0 0 3 3.3v9.4a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 12.7V5.8z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.8v4h4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>') + ' ' + escapeHtml(s.title) + (s.search_provider ? ' · ' + escapeHtml(s.search_provider) : '');
       tag.onclick = () => {
+        if (publicCase) return openSavedPublicCase(record, sources.indexOf(s), tag);
+        if (s.source_type === 'case_mcp' && !s.url) return showToast('请凭案号在对应数据库核对原文', 'info');
         if (s.url) {
           openAskWebSource(s.url);
           return;
@@ -986,8 +1032,14 @@ function findWikiCasePassages(paragraphs, excerpt, claim) {
   return withSections('wording', best.size <= 3 ? [...best.values()] : []);
 }
 
-async function openWikiCasePreview(source, excerpt = '', claim = null) {
-  const previousFocus = document.activeElement;
+function openSavedPublicCase(record, position, trigger) {
+  const source = (record.citedSources?.length ? record.citedSources : record.sources)?.[position];
+  if (source?.source_type !== 'public_case' || !/^https?:\/\//i.test(source.url)) return;
+  const route = '/api/ai-ask/messages/' + encodeURIComponent(record.id) + '/case-source/' + position;
+  return openWikiCasePreview(source, source.excerpt || source.report_case?.excerpt || '', null, route, trigger);
+}
+
+async function openWikiCasePreview(source, excerpt = '', claim = null, savedRoute = '', previousFocus = document.activeElement) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay open ask-wiki-preview-overlay';
   const panel = document.createElement('div');
@@ -1010,14 +1062,14 @@ async function openWikiCasePreview(source, excerpt = '', claim = null) {
   body.setAttribute('aria-label', '文书正文');
   const note = document.createElement('p');
   note.setAttribute('role', 'status');
-  note.textContent = '正在读取本机缓存…';
+  note.textContent = savedRoute ? '正在读取本机正文，缺失时回查公开来源…' : '正在读取本机缓存…';
   const meta = document.createElement('span');
   meta.className = 'ask-wiki-preview-meta';
   const link = document.createElement('a');
   link.href = source.url;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
-  link.textContent = '打开维基文库原站';
+  link.textContent = savedRoute ? '打开原站 ↗' : '打开维基文库原站';
   const next = document.createElement('button');
   next.className = 'btn-secondary';
   next.type = 'button';
@@ -1046,20 +1098,38 @@ async function openWikiCasePreview(source, excerpt = '', claim = null) {
   excerptBody.textContent = excerpt;
   savedExcerpt.append(excerptLabel, excerptBody);
   savedExcerpt.hidden = !excerpt;
-  const dismiss = () => { document.removeEventListener('keydown', onKey); overlay.remove(); previousFocus?.focus(); };
-  const onKey = event => { if (event.key === 'Escape') dismiss(); };
+  const dismiss = () => { overlay.remove(); previousFocus?.focus({preventScroll:true}); };
+  overlay.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      event.preventDefault();
+      dismiss();
+    }
+    if (event.key !== 'Tab') return;
+    const last = savedExcerpt.isConnected && !savedExcerpt.hidden ? excerptLabel : body;
+    if (event.shiftKey && event.target === close) { event.preventDefault(); last.focus(); }
+    if (!event.shiftKey && event.target === last) { event.preventDefault(); close.focus(); }
+  });
   close.addEventListener('click', dismiss);
   overlay.addEventListener('click', event => { if (event.target === overlay) dismiss(); });
-  document.addEventListener('keydown', onKey);
   header.append(heading, close, meta);
   panel.append(header, previewStatus, body);
   overlay.append(panel); document.body.append(overlay); close.focus();
   try {
-    const response = await fetch('/api/public-case/cached-source?title=' + encodeURIComponent(source.title), {credentials:'same-origin'});
+    const response = savedRoute
+      ? await fetch(savedRoute, {method:'POST', credentials:'same-origin'})
+      : await fetch('/api/public-case/cached-source?title=' + encodeURIComponent(source.title), {credentials:'same-origin'});
     if (!response.ok) throw new Error(response.status === 404 ? '本机没有缓存这篇文书的全文。' : '暂时无法读取本机缓存。');
     const data = await response.json();
     if (!overlay.isConnected) return;
-    meta.textContent = [data.case_number, data.court, data.judgment_date || data.year, '公开存档'].filter(Boolean).join(' · ');
+    if (savedRoute && data.excerpt) {
+      excerpt = data.excerpt;
+      excerptBody.textContent = excerpt;
+      savedExcerpt.hidden = false;
+    }
+    const provenance = data.excerpt_only ? '仅有已保存引文' : data.indexed_copy ? '公开索引留存正文 · 原站待核' : '公开存档';
+    meta.textContent = [data.case_number, data.court, data.judgment_date || data.year, provenance].filter(Boolean).join(' · ');
+    if (data.excerpt_only) throw new Error('暂未取得与案号、引文相符的正文，下方仅列回答保存的片段。');
     if (data.cached_at) meta.title = '本机缓存时间 ' + new Date(data.cached_at).toLocaleString();
     const paragraphs = String(data.body_text || data.source_text || '').split(/\r?\n/).map(text => text.trim()).filter(Boolean);
     const {kind, matches, decisionClaim} = findWikiCasePassages(paragraphs, excerpt, claim);

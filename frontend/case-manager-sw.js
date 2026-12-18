@@ -1,4 +1,4 @@
-const SHELL_VERSION = '555';
+const SHELL_VERSION = '559';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -24,9 +24,9 @@ const SHELL_URLS = [
   '/static/dot-grid-loader.css?v=2',
   '/static/dot-grid-loader.js?v=3',
   '/static/case-intake-applying.css?v=2',
-  '/static/case-manager.css?v=555&rev=51fb584c3017a2ca',
+  '/static/case-manager.css?v=559&rev=51fb584c3017a2ca',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=555&rev=0df2f75a2765b089',
+  '/static/case-manager.js?v=559&rev=05df74b3accb1e3e',
   '/static/case-intake.js?v=18&rev=11e19160572f57d1',
   '/static/apex-downloads.js?v=20261217caseqa2',
   '/static/apex-downloads.js?v=2026101903',
@@ -88,9 +88,9 @@ const HOME_RESOURCES = [
   '/static/apex-appearance.js?v=20261203contract-review',
   '/static/apex-appearance.css?v=2026102003',
   '/static/apex-design-tokens.css?v=2026121301',
-  '/static/apex-feature-loader.js?v=20261217nav1',
+  '/static/apex-feature-loader.js?v=bbec17ec26ff16e6',
   '/static/ask-reasoning-slider.js?v=20261217depth1',
-  '/static/app-bootstrap.js?v=a3f9757e833900b8',
+  '/static/app-bootstrap.js?v=558f0ea41dd5881e',
   '/static/search-shortcut.js?v=2',
   '/static/work-sidebar.css?v=20261217nav1',
   '/static/work-sidebar.js?v=20261217nav1',
@@ -151,8 +151,8 @@ const HOME_RESOURCES = [
   '/static/native-overlay-stability.js?v=2026121401',
   '/static/article-tables.js?v=2026102801',
   '/static/article-tables.css?v=2026102801',
-  '/static/app-ai-lazy.js?v=20261217nav1',
-  '/static/style.min.css?v=c1fe087780de1725',
+  '/static/app-ai-lazy.js?v=c2c86fd22356a978',
+  '/static/style.min.css?v=dd9756280fc7fec8',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',
   '/static/user-memory.js?v=5',

@@ -130,6 +130,7 @@
     "app-source/ai-answer-rendering.js",
     "app-source/ai-panel-and-case-presets.js",
     "app-source/ai-word-export.js",
+    "app-source/ai-case-report.js",
     "app-source/ai-composer-and-case-links.js",
     "app-source/ai-message-progress.js",
     "app-source/ai-models-and-presets.js",

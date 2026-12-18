@@ -431,6 +431,75 @@ async function selectCaseHubQuestion(id) {
   input.focus({preventScroll: true});
 }
 
+// Keep the return target out of the public search request, history and saved presets.
+let askPublicCasesReturn = null;
+
+async function toggleAskPublicCases() {
+  if (askContext?.type === 'case_database') return;
+  if (askIsLoading) return showToast('请等待当前回答完成后再切换检索模式', 'warning');
+  const before = askContext;
+  const key = getAskHistoryKey(before);
+  try { await ensureAskHistoryLoaded(); }
+  catch (_) { return showToast('问答历史加载失败，请稍后再试。', 'warning'); }
+  if (before !== askContext || key !== getAskHistoryKey(askContext) || askIsLoading) return;
+  const input = document.getElementById('ask-input');
+  closeCaseHubPresetPicker();
+  if (askSourceMode === 'public_web_cases' && before?.type !== 'combined') {
+    askCaseChoice = null;
+    const previous = askPublicCasesReturn?.publicKey === key ? askPublicCasesReturn : null;
+    askPublicCasesReturn = null;
+    askContext = previous?.context || null;
+    askSourceMode = previous?.mode || 'local_only';
+    askLocalSourceMemory = previous?.local || null;
+    askHistorySelections.enhance = previous?.section || 'temporary';
+    if (previous && (askHistoryCache.has(previous.key) || previous.emptyAt)) {
+      if (!askHistoryCache.get(key)?.length) {
+        askHistoryCache.delete(key);
+        askEmptyConversationCreatedAt.delete(key);
+      }
+      if (!askHistoryCache.has(previous.key)) {
+        askHistoryCache.set(previous.key, []);
+        askEmptyConversationCreatedAt.set(previous.key, previous.emptyAt);
+      }
+      activateAskHistoryKey(previous.key, askContext);
+    } else {
+      startFreshAskConversation();
+    }
+    if (previous?.draft && !input.value.trim()) {
+      input.value = previous.draft.text;
+      input.dataset.caseHubPreset = previous.draft.preset;
+      input.dataset.caseHubCaseId = previous.draft.caseId;
+    }
+  } else {
+    const choice = await chooseAskCaseSources();
+    if (!choice || before !== askContext || key !== getAskHistoryKey(askContext) || askIsLoading) return;
+    const preset = getCaseHubDraftPreset(input);
+    const generated = preset && caseHubPresetSide(input) === '被告'
+      ? preset.question.replace(CASE_HUB_SIDE_PATTERN, phrase => phrase.replace('原告', '被告'))
+      : preset?.question;
+    const draft = input.value === generated
+      ? {text:input.value, preset:input.dataset.caseHubPreset, caseId:input.dataset.caseHubCaseId} : null;
+    askPublicCasesReturn = {
+      context:cloneAskContext(before), mode:askSourceMode, local:askLocalSourceMemory,
+      key, emptyAt:askEmptyConversationCreatedAt.get(key), section:askHistorySelections.enhance, draft,
+    };
+    if (draft) input.value = '';
+    delete input.dataset.caseHubPreset;
+    delete input.dataset.caseHubCaseId;
+    askLocalSourceMemory = null;
+    askContext = {type:'public_web_cases'};
+    askSourceMode = 'public_web_cases';
+    askHistorySelections.enhance = 'temporary';
+    startFreshAskConversation();
+    askPublicCasesReturn.publicKey = getAskHistoryKey(askContext);
+    askCaseChoice = {...choice, key:askPublicCasesReturn.publicKey, ready:true};
+  }
+  saveAskDraft(input);
+  refreshAskSourceScope();
+  autoResizeAskInput(input);
+  input.focus({preventScroll:true});
+}
+
 function openAskPanel(opts) {
   restoreAskDraft();
   const isFreshOpen = !(opts && opts.noFresh);
@@ -489,6 +558,7 @@ function openAskPanel(opts) {
 }
 
 function closeAskPanel() {
+  askCaseChoice = null;
   closeAskReasoningMenu();
   ASK_WORKSPACE_MENUS.forEach(name => closeAskWorkspaceMenu(name));
   const panel = document.getElementById('ask-panel');

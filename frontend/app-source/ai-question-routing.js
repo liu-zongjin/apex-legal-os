@@ -39,15 +39,17 @@ async function fetchAskWithCaseConsent(url, options, isCurrent, task = null) {
   return fetch(url, options);
 }
 
-async function sendAskQuestion() {
+async function sendAskQuestion(supplement = null) {
   const input = document.getElementById('ask-input');
   const originalInput = input?.value || '';
-  const question = originalInput.trim();
+  const question = supplement?.question || originalInput.trim();
   if (!question) return;
   const originalContext = askContext;
   const requestContext = cloneAskContext(askContext);
   const requestKinds = requestContext?.type === 'combined' ? requestContext.kinds || [] : [];
   const requestHistoryKey = getAskHistoryKey(requestContext);
+  const standalone = askSourceMode === 'public_web_cases' && requestContext?.type !== 'combined';
+  if (supplement && (!standalone || supplement.key !== requestHistoryKey)) return;
   if (askConversationTasks.has(requestHistoryKey)) return;
   const preparingFiles = () => askCaseFilePickerState.preparation?.historyKey === requestHistoryKey ||
     askPendingLocalFiles.some(file => file.historyKey === requestHistoryKey);
@@ -68,7 +70,7 @@ async function sendAskQuestion() {
   const selectedModel = modelSelect?.value || DEFAULT_AI_ASK_MODEL;
   const reasoningEffort = askReasoningForModel(selectedModel);
   const noMemory = !!document.getElementById('memory-temporary')?.checked;
-  const requestSkillId = askSkillId;
+  const requestSkillId = requestContext?.type === 'public_web_cases' ? '' : askSkillId;
   const requestSourceMode = requestContext?.type === 'case_database' ? 'case_database' : askSourceMode;
   const requestMcpSources = getSelectedAskMcpSources();
   const unavailableMcpSources = getUnavailableSelectedAskMcpSources();
@@ -167,6 +169,20 @@ async function sendAskQuestion() {
   }
   await ensureAskHistoryLoaded();
   if (!sameDraft() || (folderMode && !sameFolder()) || askConversationTasks.has(requestHistoryKey)) return;
+  let caseChoice = null;
+  if (standalone) {
+    const prior = currentAskCaseChoice();
+    caseChoice = supplement?.choice || prior;
+    if (!supplement && (!prior || (prior.channel !== 'public' && !prior.ready))) {
+      caseChoice = await chooseAskCaseSources({prior, question});
+    }
+    if (!caseChoice || !sameDraft() || askConversationTasks.has(requestHistoryKey)
+        || askSourceMode !== 'public_web_cases' || originalContext !== askContext) return;
+    if (!supplement) {
+      askCaseChoice = {...caseChoice, key:requestHistoryKey, ready:false};
+      updateAskSourceModeUI();
+    }
+  }
   if (askConversationTasks.size>=4) return showToast('最多同时生成 4 个回答，请稍候再发送。','warning');
   const progressRequestId = `ask_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -208,7 +224,7 @@ async function sendAskQuestion() {
       : requestContext?.type === 'fada' ? '（正在检索所选法答网答问并核对原文…）' : requestSourceMode === 'case_database' ? (Number(requestContext?.caseId) > 0 ? '（正在查询所选案件与已关联的一张网资料…）' : '（正在查询全部案件与一张网资料…）') : requestSourceMode.startsWith('direct_ai') ? '（AI 正在回答…）' : requestSourceMode === 'local_only'
       ? '（正在仅基于本地知识库检索…）'
       : requestSourceMode === 'public_web_cases'
-      ? '（正在检索网络公开裁判文书案例数据库并核对案号…）'
+      ? '（正在检索' + (caseChoice?.providers.length ? askCaseChannelLabel(caseChoice) : '网络公开裁判文书') + '并核对案号…）'
       : selectedMcpLabels.length
       ? `（正在从 ${selectedMcpLabels.join('、')} MCP 检索…）`
       : requestSourceMode === 'aluris_only'
@@ -225,6 +241,11 @@ async function sendAskQuestion() {
     formData.append('model', selectedModel);
     if (reasoningEffort) formData.append('reasoning_effort', reasoningEffort);
     formData.append('source_mode', requestContext?.type === 'combined' ? 'combined' : requestSourceMode);
+    if (caseChoice?.providers.length) {
+      formData.append('case_channel', caseChoice.channel);
+      formData.append('case_mcp_sources', caseChoice.providers.join(','));
+      formData.append('case_mcp_consent', 'true');
+    }
     formData.append('memory_enabled', questionRecord.noMemory ? 'false' : 'true');
     if (requestSourceMode === 'case_database' && Number(requestContext?.caseId) > 0) {
       formData.append('focus_case_id', String(Number(requestContext.caseId)));
@@ -320,7 +341,7 @@ async function sendAskQuestion() {
       ? fetchAskWithCaseConsent(apiUrl, options, () => sameFolder() && askConversationTasks.get(requestHistoryKey) === task, task)
       : fetch(streamed ? '/api/ask-stream' : apiUrl, options);
     task.dispatched=true;
-    if (sameDraft()) {
+    if (!supplement && sameDraft()) {
       input.value = '';
       autoResizeAskInput(input);
       saveAskDraft(input);
@@ -367,11 +388,14 @@ async function sendAskQuestion() {
     const reasoning = trace || null;
     const isReasoningModel = data.is_reasoning_model || false;
     if (data.memory_saved?.length) showToast('已更新长期记忆，可在“长期记忆”面板查看', 'success');
-    await appendAskMessage('ai', askAnswerWithCoverage(data), sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
+    const savedAnswer = await appendAskMessage('ai', askAnswerWithCoverage(data), sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
     const finalSave = askHistorySaveQueues.get(requestHistoryKey);
     if (finalSave) await finalSave;
     clearPendingAskTask(progressRequestId);
-    if (requestSourceMode.includes('yuandian') || selectedMcpLabels.length) {
+    if (caseChoice?.channel === 'public' && savedAnswer && data.case_search_offer && !task.cancelled) {
+      setTimeout(() => offerAskCaseSupplement(savedAnswer.id, data.case_search_offer, requestHistoryKey), 0);
+    }
+    if (requestSourceMode.includes('yuandian') || selectedMcpLabels.length || caseChoice?.providers.includes('yuandian_case')) {
       refreshAskYuandianBalance(true);
     }
 

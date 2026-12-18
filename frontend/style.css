@@ -38596,6 +38596,7 @@ body.dark-mode .ask-panel .ask-search-menu .ask-skill-menu-item { color:var(--te
   min-width: 0;
 }
 .ask-panel .ask-composer-toolbar {
+  container: ask-toolbar / inline-size;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -38654,6 +38655,17 @@ body.dark-mode .ask-panel .ask-search-menu .ask-skill-menu-item { color:var(--te
 }
 .ask-panel .ask-composer-toolbar .ask-send-btn { position: static !important; flex: none; transform: none; }
 .ask-panel .ask-composer-toolbar .ask-skill-btn-label { max-width: min(13ch, 35vw); }
+/* Fit the five tools in narrow panes. Below 320px, allow two full-size rows. */
+@container ask-toolbar (min-width: 320px) and (max-width: 420px) {
+  #ask-panel .ask-composer-toolbar .ask-file-actions { gap: 0; }
+  #ask-panel .ask-composer-toolbar .ask-file-action {
+    padding-inline: var(--apex-space-1);
+    gap: var(--apex-space-1);
+  }
+}
+@container ask-toolbar (max-width: 342px) {
+  .ask-public-cases-icon { display: none; }
+}
 @media (max-width: 600px) {
   .ask-panel > #ask-panel-hint { flex-wrap: wrap; gap: var(--apex-space-1) var(--apex-space-2); }
   .ask-panel .ask-scope-summary { flex-basis: 100%; }
@@ -38707,6 +38719,91 @@ body.dark-mode .ask-panel .ask-search-menu .ask-skill-menu-item { color:var(--te
   box-shadow: none;
 }
 #ask-panel .ask-scope-label { color: var(--ask-ink); }
+#ask-panel .ask-msg-actions:has(.ask-report-action) { flex-wrap: wrap; align-items: center; }
+#ask-panel .ask-msg-actions:has(.ask-report-action) button { flex: none; white-space: nowrap; }
+#ask-panel .ask-msg-actions .ask-report-action,
+#ask-case-report .ask-report-summarize {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  font-weight: 600;
+}
+#ask-panel .ask-report-note { margin-top: var(--apex-space-3); font-size: 13px; color: var(--ask-ink-soft); }
+#ask-panel .ask-msg-actions.ask-report-heading { margin: 0 0 var(--apex-space-3); font-size: 13px; color: var(--ask-ink-soft); }
+#ask-case-report .ask-word-export-dialog { width: min(750px, 100%); }
+#ask-case-report .ask-report-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--apex-space-3);
+  padding: var(--apex-space-4) var(--apex-space-6);
+  font-size: 14px;
+}
+#ask-case-report .ask-report-profiles,
+#ask-case-report .ask-report-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--apex-space-2); }
+#ask-case-report .ask-report-fields { grid-template-columns: repeat(2,minmax(0,1fr)); margin-top: var(--apex-space-3); }
+#ask-case-report .ask-report-row label:first-child,
+#ask-case-report .ask-report-row label:last-child { grid-column: 1/-1; }
+#ask-case-report [data-profile],
+#ask-case-report .ask-report-include,
+#ask-case-report .ask-report-summarize {
+  border: 1px solid var(--border);
+  color: var(--text);
+  background: var(--bg-card);
+  border-radius: var(--apex-radius-md);
+  text-align: start;
+  padding: var(--apex-space-3);
+  font: inherit;
+  cursor: pointer;
+}
+#ask-case-report [data-profile]:is(:hover,[aria-pressed="true"]) {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  border-color: var(--kb-theme-primary);
+}
+#ask-case-report :is(button,summary,input,textarea,a):focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 2px; }
+#ask-case-report :disabled { opacity: .55; cursor: default; }
+#ask-case-report :is(.ask-report-content span,p) { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin: 0; }
+#ask-case-report [data-profile] span { display: block; margin-top: var(--apex-space-1); }
+#ask-case-report label:not([hidden]) { display: grid; gap: var(--apex-space-1); font-size: 13px; font-weight: 600; min-width: 0; }
+#ask-case-report :is(input,textarea) {
+  box-sizing: border-box;
+  padding: var(--apex-space-2) var(--apex-space-3);
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--apex-radius-md);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  min-width: 0;
+  width: 100%;
+  resize: vertical;
+}
+#ask-case-report .ask-report-heading,
+#ask-case-report .ask-report-row { display: flex; align-items: center; justify-content: space-between; gap: var(--apex-space-2); }
+#ask-case-report .ask-report-heading { margin-top: var(--apex-space-1); }
+#ask-case-report .ask-report-summarize { padding: 6px var(--apex-space-3); font-size: 13px; color: var(--kb-theme-ink); background: var(--kb-theme-soft); }
+#ask-case-report .ask-report-cases { border: 1px solid var(--border); border-radius: var(--apex-radius-lg); }
+#ask-case-report .ask-report-row { align-items: flex-start; padding: var(--apex-space-3); }
+#ask-case-report .ask-report-row + .ask-report-row { border-top: 1px solid var(--border); }
+#ask-case-report .ask-report-include { flex: none; height: 22px; width: 22px; text-align: center; padding: 0; border-radius: var(--apex-radius-sm); color: transparent; }
+#ask-case-report .ask-report-include[aria-pressed="true"] { background: var(--kb-theme-primary); border-color: var(--kb-theme-primary); color: white; }
+#ask-case-report details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#ask-case-report summary { cursor: pointer; line-height: 22px; }
+#ask-case-report .ask-report-content summary span { margin-left: var(--apex-space-2); }
+#ask-case-report details p, #ask-case-report .ask-report-cover > label { margin-top: var(--apex-space-3); }
+#ask-case-report blockquote { margin: var(--apex-space-2) 0; line-height: 1.7; }
+#ask-case-report blockquote strong { text-decoration: underline; }
+#ask-case-report a { color: var(--kb-theme-ink); }
+#ask-case-report .ask-report-feedback:empty { display: none; }
+#ask-case-report .ask-report-feedback { color: var(--kb-theme-ink); font-size: 14px; }
+@media (max-width: 600px) {
+  #ask-case-report { padding: var(--apex-space-2); }
+  #ask-case-report .ask-report-content { padding-inline: var(--apex-space-3); }
+  #ask-case-report .ask-report-profiles { grid-template-columns: 1fr; }
+  #ask-case-report [data-profile] { padding-block: var(--apex-space-2); }
+  #ask-case-report [data-profile] span { display: inline; margin-left: var(--apex-space-2); }
+  #ask-case-report .ask-word-export-footer { padding: var(--apex-space-3); gap: var(--apex-space-2); }
+}
 #ask-panel :is(#ask-source-mode-text, .ask-article-context-exit) { color: var(--ask-ink-soft); }
 #ask-panel .ask-history-tabs {
   gap: 2px;
@@ -38826,10 +38923,13 @@ body.dark-mode .ask-panel .ask-search-menu .ask-skill-menu-item { color:var(--te
 #ask-panel .ask-composer-card .ask-input { color: var(--ask-ink); }
 #ask-panel .ask-composer-card .ask-input::placeholder { color: var(--apex-text-secondary); opacity: 1; }
 #ask-panel .ask-composer-toolbar .ask-file-action { color: var(--ask-ink-soft); border-radius: var(--apex-radius-md); }
-#ask-panel .ask-composer-toolbar .ask-file-action:is(.active, :hover, [aria-expanded="true"]) {
+#ask-panel .ask-composer-toolbar .ask-file-action:is(.active, :hover, [aria-expanded="true"], [aria-pressed="true"]) {
   color: var(--kb-theme-ink);
   background: var(--kb-theme-soft);
 }
+#ask-panel #ask-public-cases-btn[hidden],
+#ask-public-cases-btn[aria-pressed="true"] .ask-public-cases-icon,
+#ask-public-cases-btn[aria-pressed="false"] .ask-public-cases-exit { display: none; }
 #ask-panel .ask-selected-file {
   background: var(--apex-surface-muted);
   border-color: var(--ask-line);
@@ -38864,6 +38964,69 @@ body.dark-mode .ask-panel .ask-search-menu .ask-skill-menu-item { color:var(--te
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+
+/* Explicit scope and per-search database consent. */
+#ask-case-sources-change[hidden], #ask-case-sources [hidden] { display: none; }
+.ask-word-export-modal.ask-case-channel-backdrop { padding: var(--apex-space-3); }
+#ask-case-sources {
+  --case-accent: var(--kb-theme-primary);
+  width: min(540px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: 24px;
+  font-size: 14px;
+  overscroll-behavior: contain;
+}
+body.dark-mode #ask-case-sources { --case-accent: var(--kb-theme-ink); }
+#ask-case-sources h2 { font-size: 18px; line-height: 1.45; margin: 0; }
+#ask-case-sources p { margin: 8px 0 0; font-size: 13px; line-height: 1.65; color: var(--text-secondary); }
+#ask-case-sources p:empty { display: none; }
+#ask-case-sources :is(.ask-case-source-question, #ask-case-cost.paid) {
+  border-radius: var(--apex-radius-md); padding: 10px 12px; background: var(--bg-soft);
+}
+#ask-case-sources .ask-case-source-question { max-height: 88px; overflow: auto; overflow-wrap: anywhere; color: var(--text); }
+#ask-case-sources #ask-case-cost.paid { background: var(--kb-theme-soft); color: var(--case-accent); margin-top: 16px; }
+#ask-case-sources .ask-case-channel-options { display: grid; grid-template-columns: 1.2fr 1.5fr 1fr; gap: 8px; margin: 20px 0 12px; }
+#ask-case-sources [data-channel], #ask-case-sources label {
+  font: inherit; font-size: 13px; color: var(--text); background: var(--bg-card);
+  padding: 12px 6px; cursor: pointer; border-radius: var(--apex-radius-md);
+  border: 1px solid var(--border);
+}
+#ask-case-sources [aria-pressed=true], #ask-case-sources label:has(:checked) {
+  border-color: var(--case-accent); background: var(--kb-theme-soft); color: var(--case-accent);
+}
+#ask-case-sources [data-channel]:hover { border-color: var(--kb-theme-primary); }
+#ask-case-sources :focus-visible { outline: 2px solid var(--case-accent); outline-offset: 2px; }
+#ask-case-sources section { margin-top: 20px; }
+#ask-case-sources :is(.ask-case-db-heading, .ask-case-db-links, footer) {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+#ask-case-sources .ask-case-db-heading { justify-content: space-between; }
+#ask-case-sources .ask-case-db-links { margin-top: 8px; }
+#ask-case-sources section button {
+  border: none; background: transparent; font: inherit; color: var(--case-accent);
+  font-size: 13px; cursor: pointer; padding: 3px 0;
+}
+#ask-case-sources .ask-case-databases { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin-top: 10px; }
+#ask-case-sources label { display: flex; gap: 6px; align-items: center; padding: 10px; }
+#ask-case-sources input {
+  appearance: none; margin: 0; width: 16px; height: 16px; border-radius: var(--apex-radius-sm);
+  border: 1px solid var(--border); display: grid; place-items: center; cursor: inherit;
+}
+#ask-case-sources input:checked { background: var(--kb-theme-primary); border-color: transparent; }
+#ask-case-sources input:checked::before {
+  content: ''; width: 5px; height: 9px; border: solid white; border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+#ask-case-sources label:has(:disabled) { color: var(--text-secondary); cursor: default; background: var(--bg-soft); }
+#ask-case-sources small { margin-left: auto; }
+#ask-case-sources button:disabled { opacity: .5; cursor: default; }
+#ask-case-sources footer { justify-content: flex-end; margin-top: 20px; }
+@media (max-width: 520px) {
+  #ask-case-sources { padding: 16px; }
+  #ask-case-sources :is(.ask-case-channel-options, .ask-case-databases) { grid-template-columns: 1fr; gap: 6px; }
+  #ask-case-sources [data-channel] { padding: 9px; }
+  #ask-case-sources footer { gap: 8px; }
 }
 
 /* Case research preset library and draft controls. */

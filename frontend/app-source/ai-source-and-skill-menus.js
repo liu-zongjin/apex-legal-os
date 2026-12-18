@@ -65,7 +65,7 @@ function updateAskSkillUI() {
 }
 
 function applyAskSkillMcpLinkage(notify) {
-  if (['case_database', 'fada'].includes(askContext?.type)) return;
+  if (['case_database', 'fada', 'public_web_cases'].includes(askContext?.type)) return;
   if (!notify && askContext?.kb?.type === 'case_articles') return;
   if (askSkillId !== ASK_SKILL_QUARK_DRIVE_ID) return;
   if (askSourceMode === 'mcp:quark_drive') return;
@@ -153,6 +153,9 @@ function toggleAskWorkspaceMenu(name) {
   closeAskPresetMenu();
   closeAskSkillMenu();
   closeAskReasoningMenu();
+  if (name === 'sources' && askSourceMode === 'public_web_cases' && askContext?.type !== 'combined') {
+    return changeAskCaseSources();
+  }
   menu.hidden = false;
   button.setAttribute('aria-expanded', 'true');
   positionAskPopupMenu(button, menu, {above:name !== 'options', align:name === 'options' ? 'right' : 'left'});

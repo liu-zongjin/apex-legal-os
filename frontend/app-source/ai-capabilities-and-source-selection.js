@@ -662,14 +662,24 @@ function updateAskSourceModeUI() {
   const isDirectAi = askSourceMode.startsWith('direct_ai');
   const isAutoMcp = !isMcpOnly && askSourceMode === 'hybrid';
   const isPublicWeb = !isMcpOnly && askSourceMode === 'public_web_cases';
+  const standaloneCases = isPublicWeb && !isCombined;
+  const editCaseSources = document.getElementById('ask-case-sources-change');
+  if (editCaseSources) editCaseSources.hidden = !standaloneCases;
+  const shortcut = document.getElementById('ask-public-cases-btn');
+  if (shortcut) {
+    shortcut.hidden = isCaseDatabase;
+    shortcut.setAttribute('aria-pressed', String(standaloneCases));
+    shortcut.title = standaloneCases ? '退出类案检索' : '选择互联网公开信息、专业法律数据库 MCP 或两者兼选';
+  }
   document.getElementById('ask-panel')?.classList.toggle('case-ai-mode', isCaseDatabase);
   updateCaseAiShortcutToolbar();
   updateCaseAiFocusBar();
   const title = document.getElementById('ask-panel-title');
-  if (title) title.textContent = isCaseDatabase ? '案件 AI 管理' : isCombined ? 'AI增强 · 组合' : isFada ? '法答网 AI增强' : 'AI增强';
+  if (title) title.textContent = isCaseDatabase ? '案件 AI 管理' : standaloneCases ? 'AI增强 · 类案检索' : isCombined ? 'AI增强 · 组合' : isFada ? '法答网 AI增强' : 'AI增强';
   ['ask-capability-map-btn', 'ask-skill-btn', 'ask-local-files-btn', 'ask-case-files-btn', 'ask-whole-case-btn'].forEach(id => {
     const element = document.getElementById(id);
-    if (element) { element.hidden = isCaseDatabase; element.style.display = isCaseDatabase ? 'none' : ''; }
+    const hidden = isCaseDatabase || (standaloneCases && id === 'ask-skill-btn');
+    if (element) { element.hidden = hidden; element.style.display = hidden ? 'none' : ''; }
   });
   const localFilesButton = document.getElementById('ask-local-files-btn');
   if (localFilesButton) {
@@ -677,7 +687,9 @@ function updateAskSourceModeUI() {
     localFilesButton.title = askContext?.caseHub ? '本案研究仅使用已绑定的案件文件' : '选择电脑中的文件';
   }
   const input = document.getElementById('ask-input');
-  if (input) input.placeholder = isCaseDatabase ? '查询全部案件、当事人、开庭、待办、费用或一张网信息…' : '输入您的问题，例如：合同违约的赔偿标准是什么？';
+  if (input) input.placeholder = isCaseDatabase ? '查询全部案件、当事人、开庭、待办、费用或一张网信息…'
+    : standaloneCases ? '输入法律争议，例如合同解除后，违约金条款是否仍然适用？'
+    : '输入您的问题，例如：合同违约的赔偿标准是什么？';
   if (button) {
     button.classList.toggle('active', isMcpOnly);
     button.dataset.mode = askSourceMode;
@@ -688,7 +700,7 @@ function updateAskSourceModeUI() {
       : isAutoMcp
       ? '自动选择 MCP：本地知识库 + AI 按问题挑选相关 MCP'
       : isPublicWeb
-      ? '已勾选网络公开裁判文书案例检索'
+      ? standaloneCases ? askCaseChannelLabel() : '已勾选网络公开裁判文书案例检索'
       : '不勾选任何 MCP 时只使用下方所选数据源（默认本地知识库）';
   }
   const mcpLabel = document.getElementById('ask-mcp-source-btn-label');
@@ -703,7 +715,7 @@ function updateAskSourceModeUI() {
       : isDirectAi ? (askSourceMode === 'direct_ai_web' ? '直接问 AI：联网搜索公开网页，由所选模型回答' : '直接问 AI：使用模型自身知识回答')
       : isCaseFiles ? `基于${askCaseScopeLabel(askContext) || ` ${Number(askContext.files?.length || 0)} 个${askContext.type === 'local_attachments' ? '本地' : '案件'}文件`}${askContext.includeAuthoritative ? '、权威法律来源' : ''}${askContext.includePublicWeb ? '及一般互联网' : ''}回答`
       : isAutoMcp ? '综合问答：本地知识库 + AI 按问题自动挑选相关 MCP（法答网与文件不参与）'
-      : isPublicWeb ? '仅检索网络公开裁判文书'
+      : isPublicWeb ? askCaseChannelLabel()
       : '仅基于本地知识库回答，不调用任何 MCP';
   }
   const chips = isCaseDatabase ? new Set() : askChipSources();

@@ -154,6 +154,8 @@ class IterativeResearchTests(unittest.IsolatedAsyncioTestCase):
             value=await answer_public_cases(question,'fixture',None,None,resolve=AsyncMock(return_value=question),call_plan=model,extract=lambda d:(d['text'],'',''),call_answer=AsyncMock(),progress=lambda *a,**k:None)
         self.assertEqual(search.await_count,2)
         self.assertEqual(value['case_research']['coverage']['counts']['support'],1)
+        self.assertEqual(value['external_sources'][0]['report_case']['excerpt'], second)
+        self.assertEqual(value['external_sources'][0]['report_case']['number'], '（2024）示民初2号')
         self.assertNotEqual(search.await_args_list[0].kwargs['query_plan']['research_paths'],search.await_args_list[1].kwargs['query_plan']['research_paths'])
 
 

@@ -11,6 +11,70 @@ from backend.public_case_answer import answer_public_cases
 
 
 class QueryDiversityTests(unittest.TestCase):
+    def test_instrument_statute_and_final_effect_have_distinct_queries(self):
+        from backend.public_case_planning import authority_queries, instrument_terms, instrument_matches, support_request
+        question = ('检索支持以下观点的案例。判断《验收书》应审查《样品核验办法》第十六条规定的全部事项，'
+                    '仅记录箱数且约定限期复验，不属于有效的质量合格凭证。')
+        terms = instrument_terms(question,['工程验收书','回执单','交货单'])
+        self.assertTrue(instrument_matches(terms,'案涉《工程验收协议书》'))
+        self.assertFalse(instrument_matches(terms,'回执单和交货单'))
+        self.assertNotIn('调解协议书',instrument_terms('《验收协议书》是否有效',['调解协议书']))
+        self.assertFalse(instrument_terms('比较《验收书》与《回执单》'))
+        self.assertTrue(support_request(question))
+        self.assertFalse(support_request(question+'也需要反例'))
+        angles = authority_queries(question,{'application_queries':['工程验收书 核验项目','验收书 付款条件']},terms)
+        self.assertEqual(angles[:2], ['验收书 样品核验办法 第十六条','验收书 质量合格凭证'])
+        self.assertIn('验收书 付款条件',angles)
+        paths = research_paths(question,{'paths':[{'required_facts':['仅记录箱数'],'queries':['验收书 箱数']}]})
+        queries = build_wikisource_queries(dict(research_paths=paths,authority_queries=angles))
+        self.assertIn(angles[0],[q['query'] for q in queries])
+        self.assertEqual(paths[0]['required_facts'],['仅记录箱数'])
+
+    def test_disputing_lower_court_facts_is_not_a_finding_or_proof_of_deadline(self):
+        from backend.public_case_web import adjudicated_facts
+        from backend.public_case_semantics import validate_assessments
+        for opening in ['一审法院认定事实错误。','一审查明错误两处。']:
+            facts=adjudicated_facts('上诉人称，'+opening+'协议约定三日内复验。一审法院认定事实：约定将来另行复验。一审法院认为，履行完毕。')
+            self.assertEqual(facts,'一审法院认定事实：约定将来另行复验。')
+        holding='本院认为，双方未就交付达成最终合意。'
+        paths=research_paths('约定限期复验')
+        for phrase,expected in [('约定将来另行复验','related'),('约定三�内复验','related'),('约定三日内复验','support')]:
+            item=dict(index=0,path_id='p0',stance='support',quote=holding,
+                      fact_checks=[dict(fact_index=0,quote=phrase,status='established',proof_kind='court_finding')])
+            checked = validate_assessments({'cases':[item]},[dict(holding=holding,facts=phrase)],paths)
+            self.assertEqual(checked[0]['stance'],expected)
+
+    def test_citing_a_norm_does_not_select_its_issuing_court(self):
+        from backend.public_case_planning import generic_case_plan
+        from backend.case_research import _explicit_scope_constraints
+        for citation in ('《最高人民法院关于适用〈中华人民共和国民法典〉有关担保制度的解释》',
+                         '最高人民法院关于审理买卖合同纠纷案件适用法律问题的解释第二条',
+                         '《广东省高级人民法院关于审理合同纠纷的意见》'):
+            q = '检索适用' + citation + '的案例'
+            self.assertFalse(generic_case_plan(q)['search_constraints']['present'])
+            self.assertFalse(_explicit_scope_constraints('仅查适用' + citation + '的案例'))
+            scope = generic_case_plan('仅查广东中院，' + q)['search_constraints']
+            self.assertEqual(scope['court_levels'], ['intermediate'])
+            self.assertEqual(scope['strict_regions'], ['广东'])
+            self.assertEqual(_explicit_scope_constraints('只查最高人民法院二审，'+q)['procedures'],['second'])
+
+    def test_component_queries_preserve_long_conjunctive_facts_and_avoid_dockets(self):
+        from backend.public_case_planning import evidence_queries
+        question = '仅凭签收单，未验收、未付款、未入库，是否能证明货物交付'
+        facts = ['签收单','未验收','未付款','未入库']
+        raw = {'paths':[{'queries':['买卖合同 签收单 验收 付款'], 'required_facts':facts,
+                        'discovery_queries':['签收单 交付 举证']}],
+               'evidence_queries':['仅凭 签收单 交付', 'https://example.org 签收单',
+                                   '未入库 （2024）示民初123号', '验收 交付']}
+        queries = evidence_queries(raw, question, [['交付'],['签收单']])
+        self.assertEqual(queries[:2], ['仅凭 签收单 交付','验收 交付'])
+        paths = research_paths(question,raw)
+        routes = build_wikisource_queries({'research_paths':paths, 'evidence_queries':queries})
+        self.assertEqual(paths[0]['required_facts'], facts)
+        self.assertIn(queries[0],[r['query'] for r in routes])
+        self.assertFalse(any('http' in r['query'] or '号' in r['query'] for r in routes))
+        self.assertLessEqual(len(routes),4)
+
     def test_each_branch_preserves_the_obstacle_and_its_own_court_reasoning_query(self):
         question = '检索超过约定期限或法定期限仍可解除的合同纠纷'
         paths = research_paths(question, {'paths': [
@@ -88,6 +152,60 @@ class QueryDiversityTests(unittest.TestCase):
 
 
 class SearchPageTests(unittest.TestCase):
+    def test_only_complete_signed_archive_text_can_replace_an_unreachable_page(self):
+        from backend.public_case_discovery import _parse_document, parse_page
+        title = '甲与乙买卖合同纠纷再审审查民事裁定书'
+        url = 'https://www.chinalawyer.co/blog/anonymous'
+        body = ('某省高级人民法院\n（2024）示民申1号\n再审申请人甲。被申请人乙。' +
+                '甲申请再审称，货物已经交付。'*20 +
+                '本院经审查认为，仅凭对账单无法证明货物已实际交付。关于原审判决“本院认为”一节，处理正确。'
+                '裁定如下：驳回甲的再审申请。审判长 王某 二〇二四年五月十日 书记员 李某')
+        case = _parse_document(title, url, body, [], indexed=True)
+        self.assertTrue(case['indexed_copy'])
+        self.assertIn('仅凭对账单无法证明',case['holding'])
+        self.assertNotIn('申请再审称',case['holding'])
+        self.assertEqual(case['judgment_date'],'2024-05-10')
+        self.assertIn('索引',case['source'])
+        page = '<h1>'+title+'</h1><div class="post-block">'+body+'</div>'
+        online = parse_page(title,url,page,[],require_caption=True)
+        self.assertFalse(online['indexed_copy'])
+        self.assertEqual(online['case_number'],case['case_number'])
+        for incomplete in (body.split('审判长')[0], body.replace('书记员',''), body.replace('申请人甲','[…]'),
+                           body.replace('本院经审查认为','再审申请人认为'), body.replace('某省高级人民法院','')):
+            self.assertIsNone(_parse_document(title,url,incomplete,[],indexed=True))
+        self.assertIsNone(_parse_document(title,'https://m.thepaper.cn/example',body,[],indexed=True))
+        self.assertIsNone(_parse_document(title,url,body.replace('高级人民法院','高级人民法院民事裁定书')*2,[],indexed=True))
+        self.assertIsNone(_parse_document(title,url,body+'\n'+body,[],indexed=True))
+        self.assertIsNone(_parse_document('（2024）示民申2号'+title,url,body,[],indexed=True))
+        self.assertIsNone(_parse_document(title,url,body.replace('称，','称，[truncated]'),[],indexed=True))
+
+    def test_page_text_is_never_inferred_from_highlights_or_a_capped_response(self):
+        from backend.public_case_indexes import _rows
+        doc = {'title':'匿名判决','url':'https://zh.wikisource.org/example','highlights':['正文'],'summary':'正文'}
+        rows = _rows([doc,dict(doc,text='a'*700),dict(doc,text='b'*800)],'url','text',page_chars=800)
+        self.assertEqual([r[3] for r in rows],['','a'*700,''])
+        self.assertEqual(len(rows[1][2]),650)
+        self.assertEqual(len(_rows([doc],'url','text')[0]),3)
+
+    def test_live_source_supersedes_an_index_copy_even_with_lower_remote_score(self):
+        from backend.case_research import deduplicate_cases
+        copy = dict(case_number='（2024）示民终7号',body_fetched=True,indexed_copy=True,
+                    holding='索引内容',retrieved_by=['index'],remote_score=1)
+        live = dict(case_number='(2024)示民终7号',body_fetched=True,holding='原站内容',
+                    retrieved_by=['direct'], remote_score=.1)
+        for order in ([copy,live],[live,copy]):
+            case, = deduplicate_cases(order)
+            self.assertEqual(case['holding'],'原站内容')
+            self.assertFalse(case.get('indexed_copy'))
+            self.assertEqual(case['retrieved_by'],['direct','index'])
+
+    def test_middle_of_long_decision_survives_without_making_a_spliced_quote(self):
+        from backend.public_case_semantics import evidence_cases
+        holding = '其他事项。'*1400+'仅凭单据不足认定，交付事实没有得到证明。'+'双方另有争议。'*1000
+        evidence = evidence_cases([dict(title='匿名裁定',holding=holding)],[],[['交付'],['单据']])
+        self.assertIn('交付事实没有得到证明',evidence[0]['holding'])
+        self.assertNotIn('中段省略',evidence[0]['_quote_sources']['holding'])
+
     def test_reasoning_query_surfaces_a_decision_that_uses_different_words(self):
         found = [
             ('期限届满 解除权消灭 约定期间 驳回解除合同', 'https://example.org/denial'),
@@ -123,6 +241,24 @@ class SearchPageTests(unittest.TestCase):
 
 
 class ArticleLeadsTests(unittest.TestCase):
+    def test_focused_digest_late_in_compilation_outranks_nearby_decisions(self):
+        from backend.public_case_discovery import rank_citations
+        url = 'https://m.thepaper.cn/fixture'
+        html = '<article>' + ''.join(
+            f'<p>案例{i}：《甲与乙担保合同纠纷民事判决书》【（2024）示民终{i}号】</p>'
+            '<p>法院认为，债权已超过诉讼时效，债务人已经提出抗辩，故本案不能支持当事人的请求。</p>'
+            for i in range(1,9))
+        html += ('<p>9. 仅凭通知不能证明送达。</p><p>案例9：《甲与乙担保合同纠纷民事裁定书》【（2024）示民申9号】</p>'
+                 '<p>最高法院认为，仅凭通知不能证明送达。债权人未能举证证明保证人在期限内收到该通知。</p></article>')
+        plan = {'core_issue':'仅凭通知不能证明送达，依照《最高人民法院关于担保合同的解释》',
+                'evidence_queries':['仅凭 通知 送达']}
+        leads = article_case_leads(html,url,limit=12)
+        self.assertNotIn('仅凭通知',leads[-2]['context'])
+        first = rank_citations(leads,plan)[0]
+        self.assertTrue(first['digest'])
+        self.assertEqual(first['case_number'],'（2024）示民申9号')
+        self.assertNotIn('诉讼时效',first['context'])
+
     def test_links_are_assigned_to_the_named_docket_in_a_multi_case_page(self):
         html = '''<article>（2024）示民初1号、（2024）示民初2号。
         <a href="https://cn.govopendata.com/anonymous/">（2024）示民初2号判决书全文</a>
@@ -148,6 +284,142 @@ class ArticleLeadsTests(unittest.TestCase):
 
 
 class OutputBoundariesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_result_wrong_instrument_and_opposite_stay_out_of_support_report(self):
+        question='检索支持以下观点的案例：仅有《验收书》不足以确认货物交付。'
+        quotes=['本院认为，仅凭签收单不足以确认买方已收到全部货物。','本院认为，仅凭验收书不足以确认全部货物已经交付。',
+                '本院认为，验收书已列明品名，足以证明货物交付。']
+        cases=[dict(title='买卖合同纠纷案',case_number=f'（2024）示民终{i+1}号',source_url=f'https://example.invalid/{i}',
+                    source='公开存档',holding=quote,adjudicated_facts='',source_kind='public_web',
+                    body_fetched=True,retrieved_by=[],remote_score=.5) for i,quote in enumerate(quotes)]
+        plan={'groups':[['交付'],['验收书']],'queries':['验收书 交付'],
+              'paths':[{'required_facts':['验收书'],'queries':['验收书 交付']}]}
+        replies=[plan,{'cases':[dict(index=i,path_id='p0',quote=quotes[i],stance=stance,
+                  fact_checks=[dict(fact_index=0,status='established',quote=quotes[i],proof_kind='court_finding')])
+                  for i,stance in [(1,'support'),(2,'oppose')]]},
+                 {'reviews':[dict(index=i,verdict='supported') for i in (1,2)]}]
+        async def model(*a,**kw):
+            if len(replies)==2:
+                self.assertEqual([v['index'] for v in json.loads(a[1][1]['content'])['evidence']],[1,2])
+            return {'text':json.dumps(replies.pop(0),ensure_ascii=False)},'fixture'
+        search=AsyncMock(return_value=dict(cases=cases,coverage={},metrics={},retrieval_runs=[],errors=[]))
+        with patch('backend.public_case_answer.search_cases_structured',search):
+            value=await answer_public_cases(question,'fixture',None,None,resolve=AsyncMock(return_value=question),
+                call_plan=model,extract=lambda d:(d['text'],'',''),call_answer=AsyncMock(),progress=lambda *a,**kw:None)
+        self.assertEqual([s['report_case']['number'] for s in value['external_sources']],['（2024）示民终2号'])
+        self.assertNotIn('示民终1号',value['answer'])
+        self.assertNotIn('示民终3号',value['answer'])
+        self.assertEqual(value['case_research']['coverage']['reviewed_counts']['oppose'],1)
+
+    def test_independent_review_can_rescue_only_a_subpoint_of_an_incomplete_claim(self):
+        from backend.public_case_semantics import apply_counter_review
+        quote='本院认为，验收书未列品名，无法单独证明交货。'
+        review=dict(index=0,verdict='analogous',quote=quote,point='验收书未列品名时证明力不足。',difference='未查明是否约定限期复验。')
+        row=dict(stance='related',incomplete_claim='support',quote=quote)
+        result=apply_counter_review({0:dict(row)},{'reviews':[review]},{0:quote})
+        self.assertEqual(result[0]['stance'],'analogy')
+        unsupported=dict(review,difference='本案未以验收书欠缺品名或缺少复验为认定依据。')
+        result=apply_counter_review({0:dict(row)},{'reviews':[unsupported]},{0:quote})
+        self.assertEqual(result[0]['stance'],'related')
+        for verdict in ['opposes','supported']:
+            result=apply_counter_review({0:dict(row)},{'reviews':[dict(review,verdict=verdict)]},{0:quote})
+            self.assertEqual(result[0]['stance'],'related')
+
+    def test_a_supported_quote_does_not_establish_the_models_parenthetical_inference(self):
+        from backend.public_case_semantics import apply_counter_review
+        quote='未办理验收手续，与其称已经验收的陈述不符。'
+        item=dict(stance='analogy',point='未办理验收手续（未实际交付）使验收受到质疑。',quote=quote)
+        review={'reviews':[{'index':0,'verdict':'analogous','quote':quote}]}
+        result=apply_counter_review({0:item},review,{0:quote})
+        self.assertEqual(result[0]['stance'],'uncertain')
+
+    async def test_complex_issue_reviews_two_at_a_time_and_ranks_by_actual_holding(self):
+        q='仅凭签收单且未验收、未入库、未开票不能证明交付'
+        plan={'groups':[['交付'],['签收单']], 'queries':['交付 签收单'], 'evidence_queries':['仅凭 签收单 交付'],
+              'paths':[{'required_facts':['签收单','未验收','未入库','未开票'],'queries':['交付 签收单']}]}
+        quotes=['付款时间不能单独证明交付时间。','未开具发票不能单独证明是否已交付。','仅凭签收单不足以证明货物已经交付。']
+        cases=[dict(title='匿名买卖合同纠纷案',case_number=f'（2024）示民终{i+1}号',source_url=f'https://example.org/{i}',
+                    source='公开存档',holding=quote,holding_conclusion=quote,source_kind='public_web',
+                    body_fetched=True,retrieved_by=[],remote_score=.5) for i,quote in enumerate(quotes)]
+        batches=[]
+        async def model(_,messages,**kwargs):
+            text=messages[-1]['content']
+            data={} if text==q else json.loads(text)
+            if 'evidence' in data:
+                batches.append(data['evidence'])
+                value={'cases':[dict(index=r['index'],path_id='p0',stance='analogy',quote=r['holding'],
+                                     point=r['holding'],difference='未讨论签收单以外所有交付要件。') for r in data['evidence']]}
+            elif 'assessments' in data:
+                value={'reviews':[dict(index=r['index'],quote=r['quote'],verdict='analogous') for r in data['assessments']]}
+            else:
+                value=plan if text==q else {}
+            return json.dumps(value,ensure_ascii=False),'fixture'
+        search=AsyncMock(side_effect=[dict(cases=cases,coverage={},metrics={},retrieval_runs=[],errors=[]) for _ in range(2)])
+        with patch('backend.public_case_answer.search_cases_structured',search):
+            value=await answer_public_cases(q,'fixture',None,None,resolve=AsyncMock(return_value=q),
+                call_plan=model,extract=lambda d:(d,'','stop'),call_answer=AsyncMock(),
+                progress=lambda *a,**kw:None,reasoning_effort='low')
+        self.assertEqual(sorted(map(len,batches)),[1,2])
+        self.assertTrue(all('holding_conclusion' not in r for b in batches for r in b))
+        self.assertEqual(value['case_research']['cases'][0]['case_number'],'（2024）示民终3号')
+        self.assertEqual(value['case_research']['coverage']['counts']['analogy'],3)
+        self.assertIn('3 件分论点', value['case_search_offer'])
+
+    async def test_compilation_link_does_not_enter_counts_reports_or_limited_scope(self):
+        q='检索支持仅凭通知不能证明送达的裁判'
+        run={'lead_case_number':'（2024）示民申7号','lead_source_url':'https://m.thepaper.cn/fixture','lead_digest':True}
+        for limited in (True, False):
+            search=AsyncMock(return_value=dict(cases=[],coverage={'constraint_eligible':limited},metrics={},
+                                               retrieval_runs=[run],errors=[]))
+            with patch('backend.public_case_answer.search_cases_structured',search):
+                value=await answer_public_cases(q,'fixture',None,None,resolve=AsyncMock(return_value=q),
+                    call_plan=AsyncMock(return_value=({},'fixture')),extract=lambda d:('{}','',''),
+                    call_answer=AsyncMock(),progress=lambda *a,**kw:None)
+            self.assertEqual('示民申7号' in value['answer'],not limited)
+            self.assertEqual(value['external_sources'],[])
+            self.assertEqual(value['case_research']['coverage']['counts']['support'],0)
+            self.assertEqual(value['case_research']['coverage']['counts']['analogy'],0)
+
+    async def test_verified_component_survives_followup_without_becoming_full_support(self):
+        question = '仅凭签收单且没有验收记录不能证明交付，找支持案例'
+        quote = '仅凭签收单，尚不足以证明卖方完成交付。'
+        case = dict(title='买卖合同纠纷案', case_number='（2024）示民终9号',source_url='https://example.org/9',
+                    source='公开存档',holding=quote,adjudicated_facts='',source_kind='public_web',
+                    body_fetched=True, retrieved_by=[],remote_score=.5)
+        plan={'groups':[['交付'],['签收单']], 'queries':['签收单 交付'],
+              'paths':[{'required_facts':['签收单','未验收'],'queries':['签收单 交付']}]}
+        assessment={'index':0,'path_id':'p0','stance':'analogy','point':'签收单不能单独证明交付。','quote':quote,
+                    'difference':'此案未查明是否验收。','fact_checks':[]}
+        replies=[plan, {'cases':[assessment]}, {'reviews':[{'index':0,'verdict':'analogous','quote':quote}]},
+                 {'paths':[{'id':'p0','queries':['送货凭证 交货']}]}]
+        async def model(*a,**kw):return {'text':json.dumps(replies.pop(0),ensure_ascii=False)},'fixture'
+        lead={'lead_case_number':'（2024）示民初8号','lead_source_url':'https://example.org/8'}
+        search=AsyncMock(side_effect=[dict(cases=[dict(case)],coverage={},metrics={},retrieval_runs=[lead],errors=[])
+                                      for _ in range(2)])
+        with patch('backend.public_case_answer.search_cases_structured',search):
+            value=await answer_public_cases(question,'fixture',None,None,resolve=AsyncMock(return_value=question),
+                call_plan=model,extract=lambda d:(d['text'],'',''),call_answer=AsyncMock(),progress=lambda *a,**kw:None)
+        self.assertEqual(search.await_count,2)
+        self.assertEqual(search.await_args.kwargs['query_plan']['followed_dockets'],['2024示民初8号'])
+        self.assertEqual(value['case_research']['coverage']['counts']['support'],0)
+        self.assertEqual(value['case_research']['coverage']['counts']['analogy'],1)
+        self.assertEqual(value['case_research']['coverage']['covered_paths'],[])
+        self.assertIn(assessment['difference'],value['answer'])
+        self.assertNotIn('示民初8号',value['answer'])
+        self.assertEqual(value['external_sources'][0]['report_case']['stance'],'analogy')
+        self.assertEqual(replies,[])
+
+    def test_analogy_cannot_bypass_review_or_use_an_invented_quote(self):
+        from backend.public_case_semantics import apply_counter_review
+        from backend.case_search_report import report_evidence
+        quote='签收单不能单独证明货物已经交付。'
+        item=dict(stance='analogy',quote=quote,point='签收单不能单独证明交付。',difference='未明确能否验收。')
+        case = dict(case_number='（2024）示民终9号',source_kind='public_web',body_fetched=True,holding=quote)
+        self.assertEqual(report_evidence(dict(case,semantic_assessment=item)),{})
+        for review in ([],[{'index':0,'verdict':'supported'}],[{'index':0,'verdict':'analogous','quote':'与法院说理完全不符的虚构文字。'}]):
+            checked=apply_counter_review({0:dict(item)},{'reviews':review},{0:quote})
+            self.assertEqual(checked[0]['stance'],'uncertain')
+            self.assertEqual(report_evidence(dict(case,semantic_assessment=checked[0])),{})
+
     async def test_missing_assessment_is_retried_before_finishing(self):
         court='本院认为，已经通知保证人，应承担保证责任。'
         case=dict(title='匿名保证纠纷判决',case_number='（2024）示民初8号',source_url='https://example.org/8',source='公开存档',holding=court,adjudicated_facts='',source_kind='public_web',retrieved_by=[],remote_score=.5)
@@ -162,6 +434,7 @@ class OutputBoundariesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(search.await_count,1)
         self.assertEqual(replies,[])
         self.assertEqual(value['case_research']['coverage']['counts']['support'],1)
+        self.assertFalse(value['case_search_offer'])
         self.assertEqual(value['case_research']['pending_cases'],[])
         self.assertEqual(len(value['case_research']['source_leads']),1)
         self.assertNotIn('示民初99',value['answer'])
@@ -188,6 +461,28 @@ class OutputBoundariesTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LeadFollowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_indexed_body_requires_a_complete_copy_and_loses_to_live_page(self):
+        import httpx
+        archive='https://zh.wikisource.org/wiki/example'
+        title='甲与乙保证合同纠纷民事判决书'
+        page=('某市中级人民法院 民事判决书（2024）示民终7号\n上诉人甲。被上诉人乙。'
+              + '经审理查明，原告已于上月提交申请。'*20
+              + '本院认为，仅凭通知不足证明已送达保证人。判决如下：驳回上诉。'
+                '审判长 王某 二〇二四年五月十日 书记员 李某')
+        plan={'core_issue':'通知是否送达保证人','indexed_web_discovery':True,'semantic_review':True,
+              'research_paths':[{'id':'p0','queries':['保证 通知 送达'],'required_facts':['已通知']}]}
+        for live in (True,False):
+            async def get(url, **options):
+                content = '<main>'+page+'</main>' if url==archive and live else '<rss><channel/></rss>'
+                return httpx.Response(200,text=content,headers={'content-type':'text/html'},request=httpx.Request('GET',url))
+            with patch('backend.public_case_transport.CaseRoutes.public_get',side_effect=get),patch(
+                'backend.public_case_indexes.search_exa',AsyncMock(return_value=[(title,archive,page[:80],page)])
+            ):
+                results=await discover_cases(plan)
+            case, = results['cases']
+            self.assertEqual(case['indexed_copy'],not live)
+            self.assertIn('仅凭通知不足证明',case['holding'])
+
     async def test_index_discovers_links_without_accepting_search_text_as_evidence(self):
         import httpx
         archive = 'https://wenshu.nlaw.org/Civil/anonymous.html'

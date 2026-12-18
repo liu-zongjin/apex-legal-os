@@ -98,8 +98,9 @@ def _essential_terms(core_issue: str) -> List[str]:
 
 
 def _explicit_scope_constraints(question: str) -> Dict[str, Any]:
+    from .public_case_planning import scope_text
     scope_clauses = [
-        clause for prefix, clause in _SCOPE_LIMIT.findall(question)
+        clause for prefix, clause in _SCOPE_LIMIT.findall(scope_text(question))
         # “只要” also introduces factual conditions. Require a case/court
         # object when treating it as a source restriction.
         if prefix != "只要" or clause.strip().endswith(
@@ -370,6 +371,10 @@ def _dedupe_key(case: Dict[str, Any]) -> str:
 
 
 def deduplicate_cases(cases: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def priority(row):
+        return (row.get("body_fetched") is True, row.get("source_kind") != "case_mcp",
+                not row.get("indexed_copy"), row.get("remote_score", 0))
+
     merged: Dict[str, Dict[str, Any]] = {}
     for case in cases:
         key = _dedupe_key(case)
@@ -378,8 +383,10 @@ def deduplicate_cases(cases: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
             continue
         current = merged[key]
         current["retrieved_by"] = sorted(set(current["retrieved_by"] + case["retrieved_by"]))
-        if (case.get("body_fetched") is True and current.get("body_fetched") is not True) or (case.get("body_fetched") == current.get("body_fetched") and case.get("remote_score", 0) > current.get("remote_score", 0)):
+        if priority(case) > priority(current):
             preserved_queries = current["retrieved_by"]
+            if (current.get("indexed_copy") and not case.get("indexed_copy")) or current.get("source_kind") == "case_mcp":
+                current.clear()
             current.update(case)
             current["retrieved_by"] = preserved_queries
     return list(merged.values())
@@ -611,6 +618,7 @@ async def search_cases_structured(
     query_plan: Dict[str, Any] | None = None,
     constraint_question: str | None = None,
     rank_issue_groups: Sequence[Sequence[str]] | None = None,
+    case_providers: Sequence[str] = (),
 ) -> Dict[str, Any]:
     """执行多路召回，返回兼容 Markdown 和结构化案例。
 
@@ -623,7 +631,8 @@ async def search_cases_structured(
     from .public_case_discovery import _docket_key, supplied_document_urls
     from .public_case_planning import generic_case_plan
 
-    normalized = _normalize_case_sources(sources)
+    # Only an explicitly authorized database search can omit the usual sources.
+    normalized = () if case_providers and not sources else _normalize_case_sources(sources)
     scope_question = str(query if constraint_question is None else constraint_question).strip()
     docket = _docket_lookup(scope_question, _CASE_NUMBER_RE, allow_request_words=constraint_question is not None)
     if docket and constraint_question is not None:
@@ -655,7 +664,7 @@ async def search_cases_structured(
         constraints["judgment_date"] = date_scope
     plan = dict(plan, search_constraints=constraints)
     hard_scope = bool(explicit_constraints or (
-        unchanged_query and plan.get("semantic_review") and "wikisource" in normalized
+        unchanged_query and plan.get("semantic_review") and ("wikisource" in normalized or case_providers)
         and (constraints.get("court_levels") or constraints.get("strict_regions"))
     ))
     per_query_k = max(2, min(int(top_k or 6), 6))
@@ -677,18 +686,32 @@ async def search_cases_structured(
                 "query": item["query"], "result_count": len(query_cases)
             })
             parsed.extend(query_cases)
-    if "wikisource" in normalized:
+    async def public_search():
         from .public_case_web import PublicCaseError, search_public_cases
 
         try:
-            public_result = await search_public_cases(plan, limit=10 if plan.get("semantic_review") else per_query_k + 1)
+            public_plan = dict(plan, source_budget=min(52, plan.get("source_budget", 60))) if case_providers else plan
+            request = search_public_cases(public_plan, limit=10 if plan.get("semantic_review") else per_query_k + 1)
+            # Leave time before the outer 65-second research deadline to merge
+            # any database results already paid for, even if the web stalls.
+            return await asyncio.wait_for(request, 58) if case_providers else await request
+        except asyncio.TimeoutError:
+            return {"cases": [], "retrieval_runs": [], "errors": [
+                {"source": "wikisource", "message": "公开检索超时，保留其他来源结果"}
+            ]}
         except (PublicCaseError, ValueError) as exc:
-            public_result = {"cases": [], "retrieval_runs": [], "errors": [
+            return {"cases": [], "retrieval_runs": [], "errors": [
                 {"source": "wikisource", "message": str(exc)}
             ]}
-        retrieval_runs.extend(public_result["retrieval_runs"])
-        errors.extend(public_result["errors"])
-        for case in public_result["cases"]:
+
+    jobs = [public_search()] if "wikisource" in normalized else []
+    if case_providers:
+        from .case_search_channels import search_case_databases
+        jobs.append(search_case_databases(query, case_providers))
+    for batch in await asyncio.gather(*jobs):
+        retrieval_runs.extend(batch["retrieval_runs"])
+        errors.extend(batch["errors"])
+        for case in batch["cases"]:
             case["viewpoint"] = "neutral"  # General support/deny wording cannot determine stance on the user proposition.
             parsed.append(case)
     if "yuandian" in normalized and yuandian_enabled():
@@ -748,10 +771,12 @@ async def search_cases_structured(
         docket_number = _docket_key(docket.group(0))
         scoped = [case for case in scoped if _docket_key(str(case.get("case_number") or "")) == docket_number]
         leads = [case for case in leads if _docket_key(str(case.get("case_number") or "")) == docket_number]
+    database_leads = [c for c in scoped if c.get("source_kind") == "case_mcp" and not c.get("body_fetched")]
+    scoped = [c for c in scoped if c.get("source_kind") != "case_mcp" or c.get("body_fetched")]
     # 弱相关结果不进入最终卡片；若全弱则返回空数组，避免用一般案例填充争点。
     allowed_matches = {"direct"} if plan.get("strict_issue_match") else {"direct", "related"}
     eligible = [case for case in scoped if case["issue_match"] in allowed_matches]
-    if plan.get("semantic_review") and "wikisource" in normalized:
+    if plan.get("semantic_review") and ("wikisource" in normalized or case_providers):
         # Lexical scores rank candidates; only grounded semantic assessment can
         # establish a match. Never discard a paraphrased judgment before review.
         eligible = [c for c in scoped if c.get("body_fetched") and c.get("case_number") and c.get("holding")]
@@ -772,7 +797,12 @@ async def search_cases_structured(
     if rank_issue_groups and not docket and "wikisource" in normalized and selected:
         from .case_hybrid import balance_case_issues
 
-        selected = balance_case_issues(eligible, selected, limit, rank_issue_groups)
+        if plan.get('material_issues'):
+            from .case_material_research import material_shortlist
+            selected = await asyncio.get_running_loop().run_in_executor(
+                None, material_shortlist, eligible, selected, limit, plan)
+        else:
+            selected = balance_case_issues(eligible, selected, limit, rank_issue_groups)
     related_fallback = False
     if not selected and "wikisource" in normalized and not plan.get("strict_issue_match") and not docket:
         # 公开存档按标题命中，召回面窄于权威库；严格争点筛选若全军覆没，
@@ -784,10 +814,24 @@ async def search_cases_structured(
             selected = related_candidates
             related_fallback = True
     if verify_sources and selected:
-        pending = [case for case in selected if not _is_public_archive(case) and case.get("source_kind") != "public_web"]
+        pending = [case for case in selected if not _is_public_archive(case) and case.get("source_kind") not in {"public_web", "case_mcp"}]
         verified = await asyncio.gather(*(verify_case_source(case) for case in pending)) if pending else []
         by_identity = {id(case): verification for case, verification in zip(pending, verified)}
         for case in selected:
+            if case.get("source_kind") == "case_mcp":
+                case["verification"] = {
+                    "authority_status": "secondary", "link_status": "not_checked",
+                    "identifier_match": True, "holding_match": True, "status": "partial",
+                    "notes": ["已取得同案详情说理节选，未独立核对原站和生效状态"],
+                }
+                continue
+            if case.get("indexed_copy"):
+                case["verification"] = {
+                    "authority_status": "secondary", "link_status": "indexed_copy",
+                    "identifier_match": True, "holding_match": True, "status": "partial",
+                    "notes": ["仅核对公开索引留存的带落款正文，未复核原站及生效状态"],
+                }
+                continue
             case["verification"] = by_identity.get(id(case)) or (_archive_verification(case) if _is_public_archive(case) else {
                 "authority_status": "official" if _is_official_url(case.get("source_url", "")) else "secondary",
                 "link_status": "fetched_during_search", "identifier_match": True, "holding_match": True,
@@ -808,7 +852,7 @@ async def search_cases_structured(
         counts[case["viewpoint"]] = counts.get(case["viewpoint"], 0) + 1
     coverage = {
         "counts": counts,
-        "sources_used": list(normalized),
+        "sources_used": [*normalized, *case_providers],
         "retrieval_sources": sorted({r.get("source", "unknown") for r in retrieval_runs}),
         "missing_viewpoints": [label for key, label in (("support", "支持"), ("oppose", "反对")) if counts.get(key, 0) == 0],
         "candidate_count": len(ranked),
@@ -862,6 +906,7 @@ async def search_cases_structured(
     return {
         "candidate_audit": [{"case_number":c.get("case_number",""),"title":c.get("title",""),"selected":any(c is item for item in selected),"path_scores":c.get("retrieval_scores",{}).get("paths",{})} for c in ranked[:64]] if plan.get("semantic_review") else [],
         "hybrid_retrieval": hybrid_diagnostics,
+        "database_leads": database_leads,
         "leads": [
             {"title": c.get("title"), "source_url": c.get("source_url"), "body_fetched": c.get("body_fetched"),
              "reason": c.get("lead_reason", "unverified_body"), "constraint_notes": c.get("constraint_notes", [])}

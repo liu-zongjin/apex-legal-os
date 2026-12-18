@@ -72,6 +72,11 @@
       "source": "backend/main.py"
     },
     {
+      "method": "GET",
+      "path": "/api/ai-ask/case-sources",
+      "source": "backend/main.py"
+    },
+    {
       "method": "DELETE",
       "path": "/api/ai-ask/history",
       "source": "backend/main.py"
@@ -105,6 +110,26 @@
       "method": "POST",
       "path": "/api/ai-ask/local-files/prepare",
       "source": "backend/case_files.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ai-ask/messages/{message_id}/case-report",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ai-ask/messages/{message_id}/case-report",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ai-ask/messages/{message_id}/case-report/summarize",
+      "source": "backend/main.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ai-ask/messages/{message_id}/case-source/{position}",
+      "source": "backend/main.py"
     },
     {
       "method": "GET",

@@ -154,6 +154,7 @@ function handleFadaAiMessage(event) {
 window.addEventListener('message', handleFadaAiMessage);
 
 function sourceModeForAskContext(context) {
+  if (context?.type === 'public_web_cases') return 'public_web_cases';
   if (context?.type === 'fada') return 'fada';
   if (context?.type === 'case_database') return 'case_database';
   if (context?.type === 'combined') return (context.kinds || []).includes('publicweb') ? 'public_web_cases' : 'local_only';
@@ -343,7 +344,7 @@ function askEffectiveSources() {
   }
   const state = {kinds: new Set(), kb: null, fada: null, files: null};
   const type = askContext?.type;
-  if (!type && askSourceMode === 'public_web_cases') {
+  if (type === 'public_web_cases' || (!type && askSourceMode === 'public_web_cases')) {
     state.kinds.add('publicweb');
   } else if (!type || ASK_KB_SCOPE_TYPES.has(type)) {
     state.kinds.add('knowledge');

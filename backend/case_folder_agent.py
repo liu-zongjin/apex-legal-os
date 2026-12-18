@@ -135,7 +135,8 @@ def _rank(m, terms, query='', offset=0, names_only=False, focus=None):
             if query and not score:
                 continue
             key = (-score, not DISCOVERY.search(name), n)
-            if focus and score and (form := STATEMENT_FORM.search(item.name)):
+            if (focus and score or m.case_research and not query and not names_only) and (
+                    form := STATEMENT_FORM.search(item.name)):
                 role = form[0]
                 representatives[role] = min(key, representatives.get(role, key))
                 if _preferred_original(item):
@@ -153,6 +154,23 @@ def _rank(m, terms, query='', offset=0, names_only=False, focus=None):
 
 def _first_sources(m, ranked, focus):
     candidates = [n for n, score in ranked if score]
+    if m.case_research and not focus:
+        # A broad request for similar decisions may name no facts. Use the
+        # same three slots for different originals, even among duplicate briefs.
+        seeds, roles = [], set()
+        preferred = [entry for entry in ranked if _preferred_original(m.entries[entry[0]])]
+        for n, score in [*ranked[:1], *preferred[:1], *ranked]:
+            item = m.entries[n]
+            form = STATEMENT_FORM.search(item.name) or DISCOVERY.search(item.name)
+            if (not score and not form) or _indirect(item):
+                continue
+            role = form[0] if form else '其他'
+            if role not in roles:
+                seeds.append(n)
+                roles.add(role)
+                if len(seeds) >= 3:
+                    break
+        return list(dict.fromkeys(seeds + candidates))[:3]
     if not focus:
         return candidates[:3]
     # Different formats, versions and copies of one title should not take
@@ -628,6 +646,7 @@ async def retrieve(scope, question, model, db, parse_file, call_ai, progress, bu
     m.planner = scope.get('planner') or call_ai
     m.original_question = scope.get('original_question') or question
     m.case_hub = scope.get('case_hub', False)
+    m.case_research = scope.get('case_research', False)
     if scope.get('original_question'):
         # Follow-up resolution can vary between the initial request and OCR confirmation.
         import hashlib
