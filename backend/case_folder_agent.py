@@ -335,8 +335,8 @@ def _requested(m, number):
     return type(number) is int and number in m.visible
 
 
-def _evidence(m, rows, terms, budget):
-    # No per-file minimum: files here are candidates, unlike explicit attachments.
+def _ranked_originals(rows, terms):
+    """Keep one leading span per document before filling from the same source."""
     ordered = _local_rows(rows, terms, len(rows))
     # Give competing originals (e.g. the signed amendment and the long main
     # agreement) a chance before spending the entire window on one document.
@@ -346,6 +346,29 @@ def _evidence(m, rows, terms, budget):
             rest.append(row)
         else:
             first[row['relative_path']] = row
+    return first, rest
+
+
+def fact_candidates(sources, claim):
+    """Use the agent's passage ranking within the workbench's pinned inputs only."""
+    terms = _terms(claim)
+    rows = [{'relative_path': item['path'], 'chunk_index': item['chunk_index'],
+             'chunk_text': item['text'], 'source': item} for item in sources]
+    first, rest = _ranked_originals(rows, terms)
+    # An unrelated file should not displace a relevant second passage.
+    # Keep the original numbered snapshots for literal citation validation.
+    ordered = [*first.values(), *rest]
+    matched, other = [], []
+    for row in ordered:
+        (matched if _score(row['chunk_text'], terms) else other).append(row['source'])
+        if len(matched) == 6:
+            break
+    return (matched + other)[:6]
+
+
+def _evidence(m, rows, terms, budget):
+    # No per-file minimum: files here are candidates, unlike explicit attachments.
+    first, rest = _ranked_originals(rows, terms)
     selected = []
     shortened = False
     for row in [*first.values(), *rest]:

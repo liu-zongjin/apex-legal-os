@@ -1643,6 +1643,22 @@
       "id": "case-workflow-delivery",
       "rules": [
         {
+          "id": "shared-case-passage-ranking",
+          "when": "AI 增强整案问答和案件中台文书事实核对从多份文件选择原文",
+          "requirement": "共享片段评分和不同来源优先排序。中台只从已选材料快照中取候选，保留原始编号，每条主张最多六段，逐字核验引用。",
+          "pitfall": "同一文书反复陈述主张会挤掉独立凭证。无关文件不得挤占相关片段的位置，选择范围不能自行扩展到案件根目录。",
+          "anchors": [
+            "backend/case_folder_agent.py#_ranked_originals",
+            "backend/case_folder_agent.py#fact_candidates",
+            "backend/case_folder_agent.py#_evidence",
+            "backend/case_workflows.py#fact_check"
+          ],
+          "tests": [
+            "tests/test_case_workflows.py::WorkflowTests::test_fact_candidates_share_agent_ranking_without_expanding_scope",
+            "tests/test_case_folder_agent.py::FolderAsk::test_body_search_finds_clue_even_if_filename_matches_another_source"
+          ]
+        },
+        {
           "id": "case-review-reminder",
           "when": "本案文书事实核对中，律师希望下次复核看到曾经的纠正意见",
           "requirement": "逐条主动开启。仅在本案后续任务的唯一原句、初核结论、材料版本、引文与位置一致且原件核验通过时按需展示。保留复核版本和撤回记录，不带入新结论、报告或模型输入。",
@@ -1695,6 +1711,7 @@
       "source": [
         "backend/evidence_semantics.py",
         "backend/case_review.py",
+        "backend/case_folder_agent.py",
         "backend/case_workflows.py",
         "backend/case_source_preview.py",
         "backend/citation_preview_cache.py",
@@ -1750,6 +1767,7 @@
       "tests": [
         "tests/test_evidence_semantics.py",
         "tests/test_case_workflows.py",
+        "tests/test_case_folder_agent.py",
         "tests/test_case_archive.py",
         "tests/case_workflows_browser.py",
         "tests/test_case_knowledge.py",
@@ -2089,10 +2107,30 @@
     },
     {
       "id": "material-task-coordination",
+      "rules": [
+        {
+          "id": "shared-material-evidence",
+          "when": "案件中台材料分析生成陈述、继续已有任务或重新导出未完成的成果",
+          "requirement": "与 AI 增强共用引文语义核验。待复核陈述有明确证据缺口时保留定位，标题和正文改为待核。恢复时按固定原文再核，不重复调用模型。",
+          "pitfall": "摘录与合同逐字相符，仍可能把约定误当成实际付款。只改正文会让原有错误标题留在报告和页面中。",
+          "anchors": [
+            "backend/material_analysis.py#validate_items",
+            "backend/material_analysis.py#_check_statement",
+            "backend/material_analysis.py#analyze",
+            "backend/evidence_semantics.py#evidence_gap"
+          ],
+          "tests": [
+            "tests/test_material_analysis.py::MaterialAnalysisCitationTests::test_statement_gap_keeps_literal_source_and_releases_no_false_claim",
+            "tests/test_material_analysis.py::MaterialAnalysisCitationTests::test_attributed_or_independently_supported_statement_stays_intact",
+            "tests/test_material_analysis.py::MaterialAnalysisResumeTests::test_resume_rechecks_saved_statement_without_calling_model"
+          ]
+        }
+      ],
       "kind": "service",
       "source": [
         "backend/agent_tasks.py",
         "backend/agent_policy.py",
+        "backend/evidence_semantics.py",
         "backend/material_analysis.py",
         "backend/migrations.py",
         "frontend/agent-tasks.js",

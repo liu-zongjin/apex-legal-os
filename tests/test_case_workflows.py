@@ -87,6 +87,34 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.text)
         return self.done(response.json())
 
+    def test_fact_candidates_share_agent_ranking_without_expanding_scope(self):
+        claim = '甲方已支付货款100万元。'
+        repeating = '原告主张' + claim * 5
+        (self.root/'主张.txt').write_text('\n'.join(f'【第 {i} 页】\n{repeating}' for i in range(1, 9)))
+        receipt = '银行流水载明甲方已向乙方支付货款100万元。'
+        (self.root/'流水.txt').write_text(receipt)
+        (self.root/'未选回单.txt').write_text(claim)
+        (self.root/'其他.txt').write_text('收件地址变更记录。')
+        observed = []
+
+        async def model(model, messages):
+            data = json.loads(messages[-1]['content'])
+            observed.append(data['sources'])
+            found = next((item for item in data['sources'] if item['text'] == receipt), None)
+            refs = [{'source_id':found['id'], 'quote':receipt}] if found else []
+            return json.dumps({'results':[{'id':'1','status':'supported','evidence':refs}]}), '', model
+
+        with patch.object(self.service, 'call_ai', side_effect=model):
+            job = self.done(self.create({'kind':'fact_check','paths':['主张.txt','流水.txt','其他.txt'],
+                                         'draft':claim}).json())
+        self.assertEqual(job['status'], 'completed', job.get('error'))
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(len(observed[0]), 6)
+        self.assertEqual({item['path'] for item in observed[0]}, {'主张.txt', '流水.txt'})
+        self.assertEqual(job['results'][0]['status'], 'supported')
+        self.assertEqual(job['results'][0]['evidence'][0]['quote'], receipt)
+        self.assertEqual(job['results'][0]['evidence'][0]['path'], '流水.txt')
+
     def test_fact_check_reuses_verified_native_timeline_material_and_detects_changes(self):
         path = self.root / '匿名证据.pdf'
         pdf(path)

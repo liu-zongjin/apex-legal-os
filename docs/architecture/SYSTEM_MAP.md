@@ -2,6 +2,16 @@
 
 ## Project rules and evidence checks (2026-12-18)
 
+AI enhancement is the common question entry. Case-hub questions use its
+combined route and folder tools. Explicit fact checks also reuse the agent's
+term extraction, passage scoring and source diversity in
+`case_folder_agent.fact_candidates`, restricted to the workflow's already
+verified snapshots and six passages per claim. Durable task orchestration,
+original file IDs, the user's selection and OCR consent stay with the
+workflow. Material analysis checks pending statements against the same
+evidence rules before checkpointing or resuming an unfinished export.
+Prior deliveries remain unchanged.
+
 Run `python3 scripts/apex_guard.py rules 类案 方向` from the repository to
 find the conditions, counterexamples, implementation symbols and focused
 regression tests for a rule. Terms are matched together within one rule.

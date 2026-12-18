@@ -6,7 +6,9 @@ import re
 
 from fastapi import HTTPException
 
-VERSION = 2
+from .evidence_semantics import evidence_gap, quote_context
+
+VERSION = 3
 MAX_REPAIR_ATTEMPTS = 1
 
 
@@ -62,6 +64,32 @@ def literal_quote(text, quote):
     return text[start:end], start, end, 'layout_aligned'
 
 
+def _check_statement(item, catalog):
+    """Apply the same evidence limits to new and resumed material statements."""
+    if item['type'] != 'statement' or item.get('review_status', 'pending') != 'pending':
+        return item
+    contexts = []
+    for ref in item['evidence']:
+        source = catalog.get(ref['id'])
+        if (not source or any(ref.get(key) != source[key] for key in ('path', 'sha256', 'locator', 'chunk_index'))
+                or ref['quote'] not in source['text']
+                or ('quote_start' in ref and source['text'][ref['quote_start']:ref['quote_end']] != ref['quote'])):
+            raise HTTPException(409, '材料分析进度中的引文与固定原文不一致，请重新分析')
+        contexts.append(quote_context(ref['quote'], source['text']))
+    title, analysis = item['title'], item['analysis']
+    if re.search(r'[？?]', title + analysis):
+        return item
+    # A title may name the speaker of the analysis or vice versa. Avoid
+    # counting the same amount twice when a headline repeats the finding.
+    statement = analysis if title in analysis else title if analysis in title else title + '。' + analysis
+    gap = evidence_gap(statement, contexts)
+    if not gap:
+        return item
+    # Keep exact source references. No generated field should restate the
+    # unsupported conclusion in the workbench or any of the three exports.
+    return dict(item, type='gap', title='材料依据待核', analysis=gap, follow_up='请核对所引原文并补充独立依据。')
+
+
 def validate_items(data, sources):
     from .case_workflows import plain
     if not isinstance(data, dict) or set(data) != {'items'} or not isinstance(data['items'], list) or len(data['items']) > 12:
@@ -96,8 +124,8 @@ def validate_items(data, sources):
             quote, start, end, match = aligned
             checked.append({**{k: source[k] for k in ('id', 'path', 'sha256', 'locator', 'chunk_index')},
                             'quote': quote, 'quote_start': start, 'quote_end': end, 'match': match})
-        output.append({'title': title, 'type': kind, 'analysis': analysis, 'evidence': checked,
-                       'follow_up': follow_up, 'review_status': 'pending'})
+        output.append(_check_statement({'title': title, 'type': kind, 'analysis': analysis, 'evidence': checked,
+                                        'follow_up': follow_up, 'review_status': 'pending'}, catalog))
     return output
 
 
@@ -105,7 +133,9 @@ async def analyze(service, root, job, folder):
     """Checkpoint each batch; no additional copies or summary-model pass."""
     sources = await service.read_sources(root, job)
     done = set(job.get('analysis_batches', []))
-    items = list(job.get('analysis_items', []))
+    catalog = {row['id']: row for row in sources}
+    items = [_check_statement(item, catalog) for item in job.get('analysis_items', [])]
+    job.update(analysis_items=items, analysis_version=VERSION)
     batches = [sources[i:i + 4] for i in range(0, len(sources), 4)]
     for index, batch in enumerate(batches):
         if index in done:

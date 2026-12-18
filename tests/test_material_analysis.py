@@ -1,6 +1,8 @@
+import json
 import unittest
 import tempfile
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 from backend.material_analysis import InvalidAnalysis, build_artifacts, literal_quote, source_passages, validate_items
 
@@ -16,6 +18,40 @@ def proposal(reference):
 
 
 class MaterialAnalysisCitationTests(unittest.TestCase):
+    def test_statement_gap_keeps_literal_source_and_releases_no_false_claim(self):
+        claim = '甲方已支付货款100元'
+        for row, ref in (
+            (source('合同约定甲方应支付货款100元。'), {'source_id':'1', 'passage_id':'1:1'}),
+            (source('原告诉称，甲方已支付货款100元。'), {'source_id':'1', 'quote':claim}),
+        ):
+            for body in (claim, '详见引文。'):
+                with self.subTest(ref=ref, body=body):
+                    data = proposal(ref)
+                    data['items'][0].update(type='statement', title=claim, analysis=body, follow_up=claim)
+                    item = validate_items(data, [row])[0]
+                    self.assertEqual((item['type'], item['review_status']), ('gap', 'pending'))
+                    self.assertNotIn(claim, item['title'] + item['analysis'] + item['follow_up'])
+                    evidence = item['evidence'][0]
+                    self.assertEqual(evidence['sha256'], row['sha256'])
+                    self.assertEqual(evidence['quote'], row['text'][evidence['quote_start']:evidence['quote_end']])
+
+    def test_attributed_or_independently_supported_statement_stays_intact(self):
+        rows = [source('合同约定甲方应支付货款100元。'), source('银行流水显示甲方已支付货款100元。', '2')]
+        claim = '甲方已支付货款100元'
+        for kind, text, count in (
+            ('statement', '原告诉称' + claim, 1),
+            ('statement', claim + '是否属实仍待核。', 1),
+            ('issue', claim, 1),
+            ('statement', claim, 2),
+        ):
+            with self.subTest(text=text, kind=kind):
+                data = proposal({'source_id':'1', 'passage_id':'1:1'})
+                data['items'][0].update(type=kind, title='货款', analysis=text)
+                if count == 2:
+                    data['items'][0]['evidence'].append({'source_id':'2', 'passage_id':'2:1'})
+                item = validate_items(data, rows)[0]
+                self.assertEqual((item['type'], item['analysis'], len(item['evidence'])), (kind, text, count))
+
     def test_passage_selection_uses_unchanged_original_pdf_text(self):
         row = source('甲方主张：截至\n2026 年 1 月 1 日，\n乙方尚未支付 10000 元。')
         passage = source_passages(row)[0]
@@ -91,3 +127,32 @@ class MaterialAnalysisCitationTests(unittest.TestCase):
             from docx import Document
             paragraphs = '\n'.join(p.text for p in Document(folder / '材料分析草稿.docx').paragraphs)
             self.assertEqual(paragraphs.count(row['text']), 1)
+
+
+class MaterialAnalysisResumeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_resume_rechecks_saved_statement_without_calling_model(self):
+        from docx import Document
+        from backend.material_analysis import analyze, VERSION
+        row = source('合同约定甲方应支付货款100元。')
+        saved = validate_items(proposal({'source_id':'1', 'passage_id':'1:1'}), [row])[0]
+        claim = '甲方已支付货款100元'
+        saved.update(type='statement', title=claim, analysis=claim, follow_up=claim)
+        job = dict(analysis_goal='核对付款', sources=[row], coverage={'chunks':1}, analysis_batches=[0],
+                   analysis_complete=True, analysis_version=2, analysis_items=[saved])
+        async def write(_job, writer, *args):
+            writer(*args)
+        service = Mock(read_sources=AsyncMock(return_value=[row]), call_ai=AsyncMock(), write_artifacts=write)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            await analyze(service, folder, job, folder)
+            service.call_ai.assert_not_awaited()
+            self.assertEqual(saved['type'], 'statement')
+            self.assertEqual(job['analysis_version'], VERSION)
+            self.assertEqual(job['analysis_items'][0]['type'], 'gap')
+            audit = (folder / '材料分析来源.json').read_text()
+            self.assertEqual(json.loads(audit)['analysis_items'][0]['evidence'], saved['evidence'])
+            doc = Document(folder / '材料分析草稿.docx')
+            for content in (audit, (folder / '材料分析草稿.md').read_text(), '\n'.join(p.text for p in doc.paragraphs)):
+                self.assertIn('材料依据待核', content)
+                self.assertIn(row['text'], content)
+                self.assertNotIn(claim, content)
