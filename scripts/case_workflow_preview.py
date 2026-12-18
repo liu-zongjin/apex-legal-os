@@ -166,6 +166,11 @@ def create_preview_app(runtime=None, *, vision=False):
     app=FastAPI();app.state.preview_temp=temporary;app.state.preview_root=root
     async def fixture_vision(_model):
         return vision
+    # Keep the offline model selected through document_model and the task's model check.
+    from backend import ai_config
+    fixture_models = patch.object(ai_config, 'ALLOWED_MODELS', ai_config.ALLOWED_MODELS | {'fixture-model'})
+    app.router.add_event_handler('startup', fixture_models.start)
+    app.router.add_event_handler('shutdown', fixture_models.stop)
     vision_patch = patch('backend.ai_capabilities.resolve_image_input', fixture_vision)
     app.router.add_event_handler('startup', vision_patch.start)
     app.router.add_event_handler('shutdown', vision_patch.stop)
