@@ -26,12 +26,10 @@
   backdrop-filter: saturate(85%) blur(4px);
 }
 @media (max-width: 900px) {
-  /* mobile-layout 强制嵌入式抽屉铺满页面，浮层改为在宿主导航上方居中。 */
+  /* 普通抽屉铺满页面，日程浮层在可用视口内居中。 */
   body.embedded-host #drawer.show.detail-mode:has(> .drawer-body > .calendar-event-view) {
-    --event-footer: calc(66px + env(safe-area-inset-bottom, 0px));
-    bottom: var(--event-footer) !important;
     height: fit-content !important;
-    max-height: calc(100dvh - var(--event-footer) - 2 * var(--event-inset)) !important;
+    max-height: calc(100dvh - 2 * var(--event-inset)) !important;
     padding-bottom: 0;
   }
 }

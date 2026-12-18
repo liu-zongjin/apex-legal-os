@@ -1186,14 +1186,20 @@ html.native-shell #settings-modal-overlay .settings-section.active {
 }
 @media (max-width:760px) {
   .tab-article-detail .tab-article-meta:has(.article-metadata-bar) { padding-block:var(--apex-space-1); }
-  :is(.tab-article-meta, #detail-meta) .article-metadata-bar { gap:var(--apex-space-1); }
+  /* 手机上让标签和来源分别占一行，展开标签时仍可操作来源和编辑按钮。 */
+  :is(.tab-article-meta, #detail-meta) .article-metadata-bar {
+    grid-template-columns:minmax(0,1fr);
+    gap:var(--apex-space-1);
+  }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance {
-    display:grid;
-    grid-template-columns:minmax(0,1fr) auto;
-    align-items:center;
-    justify-items:start;
-    gap:1px;
-    padding-left:var(--apex-space-1);
+    flex-wrap:nowrap;
+    padding-left:0;
+    border-left:0;
+  }
+  :is(.tab-article-meta, #detail-meta) .article-reader-provenance:has(.author + .author) {
+    flex-wrap:wrap;
+    max-height:16vh;
+    overflow-y:auto;
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance > .meta-tag {
     padding-block:1px;
@@ -1204,29 +1210,25 @@ html.native-shell #settings-modal-overlay .settings-section.active {
     text-overflow:ellipsis;
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance > .meta-tag.author {
-    width:100%;
-    max-width:100%;
-    grid-column:1/-1;
+    max-width:42%;
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance .meta-tag.date {
-    grid-area:2 / 1;
+    margin-inline-start:auto;
     padding:0;
     border:none;
     background:none;
-    font-size:10px;
     letter-spacing:normal;
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance .article-meta-edit-btn {
-    grid-area:2 / 2;
-    padding:0;
-    width:26px;
-    min-width:26px;
-    justify-self:end;
+    padding:0 !important;
+    justify-content:center;
+    min-width:var(--apex-close-hit);
+    min-height:var(--apex-close-hit);
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance > :is(.meta-link,.meta-localpath) {
-    grid-area:1 / 2;
-    width:3em;
-    justify-self:end;
+    flex:0 1 auto;
+    max-width:28%;
+    padding-inline:var(--apex-space-1);
   }
 }
 :is(.tab-article-meta, #detail-meta) .article-reader-provenance > :is(.meta-link, .meta-localpath) {

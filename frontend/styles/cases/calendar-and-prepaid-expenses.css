@@ -311,6 +311,7 @@
         padding: 12px 10px calc(88px + env(safe-area-inset-bottom));
         background: var(--bg);
       }
+      body.embedded-host .mobile-calendar-list { padding-bottom: var(--apex-space-3); }
       .mobile-calendar-day {
         display: grid;
         gap: 7px;
@@ -596,10 +597,12 @@
       .prepaid-sync-strip { margin: 0 10px 8px; align-items: flex-start; }
       .prepaid-sync-copy { align-items: flex-start; flex-wrap: wrap; }
       .prepaid-sync-actions .btn span { display: none; }
-      .prepaid-toolbar { padding: 10px; align-items: flex-start; }
-      .prepaid-filters { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
-      .prepaid-filters .prepaid-search { width: 100%; grid-column: 1 / -1; }
-      .prepaid-date { width: 100%; }
+      .prepaid-page { height: auto; min-height: 100%; }
+      .prepaid-list { flex: none; overflow: visible; }
+      .prepaid-toolbar { padding: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .prepaid-filters { display: contents; }
+      .prepaid-filters .input, .prepaid-filters select { width: 100%; min-width: 0; }
+      .prepaid-filters .prepaid-search { grid-column: 1 / -1; }
       .prepaid-list .table-x-scroll { display: none; }
       .prepaid-mobile-list { display: grid; gap: 8px; padding-top: 10px; }
       .prepaid-mobile-card { padding: 13px; border: 1px solid var(--border); border-radius: 13px; background: var(--panel); }

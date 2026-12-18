@@ -4422,10 +4422,13 @@ function renderTabs() {
 function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
   if (!tabs.length) return '';
   const active = tabs.some(tab => tab.id === tabState.activeTabId) ? 'active' : '';
+  const title = kind === 'case-manager'
+    ? `<span class="tab-title"><span class="case-tab-label">${config.label}</span><span class="case-home-hint">点击进入案管系统首页</span></span>`
+    : `<span class="tab-title" title="${config.label}">${config.label}</span>`;
   return `
     <div class="tab-item workspace-tab-group ${kind}-tab-group ${active}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="${config.label}，共 ${tabs.length} ${config.unit}" tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
       <span class="tab-icon">${config.icon}</span>
-      <span class="tab-title" title="${config.label}">${config.label}</span>
+      ${title}
       <span class="article-tab-count workspace-tab-count" aria-hidden="true">${tabs.length}</span>
       <svg class="article-tab-chevron workspace-tab-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </div>
@@ -12560,7 +12563,7 @@ function refreshNavCounts() {
 const HOME_REMINDER_REFRESH_MS = 30000;
 const HOME_REMINDER_OFFLINE_SNAPSHOT_KEY = 'legal_kb_home_reminder_snapshot_v1';
 let homeReminderRefreshTimer = null;
-let homeReminderLoading = false;
+let homeReminderRequest = null;
 let homeReminderItems = [];
 let homeReminderVersion = '';
 let homeReminderPopupOpen = false;
@@ -12673,7 +12676,7 @@ function handleHomeReminderTabKey(event) {
 }
 
 function homeReminderTime(item) {
-  const prefix = item.type === HOME_PRESERVATION_RENEWALS ? '到期 ' : '';
+  const prefix = item.type === HOME_PRESERVATION_RENEWALS ? '到期 ' : item.type === 'autoDeliveries' ? '归档 ' : '';
   return `<time>${prefix}${escapeHtml(formatHomeReminderTime(item.due_at))}</time>`;
 }
 
@@ -12698,6 +12701,11 @@ function renderHomeReminderRow(item, index, overview) {
   } else if (automated) {
     const result = hearing ? '已自动添加开庭' : summary || `已归档 ${Number(item.file_count)} 份文书`;
     summary = [item.source_label, result, hearing && summary].filter(Boolean).join(' · ');
+    if (item.delivery_files?.length) {
+      const names = item.delivery_files;
+      const more = item.file_count > names.length ? ` 等 ${item.file_count} 份` : '';
+      files = `<p class="kb-reminder-file">${ARTICLE_META_FILE_ICON}<span>${escapeHtml(names.join('、') + more)}</span></p>`;
+    }
     if (hearing || canOpenHomeDeliveryFolder(homeReminderOffline)) {
       actions = `<button type="button" class="is-primary" data-reminder-detail="${index}">${hearing ? '查看开庭' : '打开文件夹'}</button>`;
     }
@@ -12729,7 +12737,7 @@ function bindHomeReminderDetails(host) {
     button.disabled = true;
     try {
       await apiFetch(`/api/case-manager/judicial-automation/notices/${button.dataset.reminderNoticeDismiss}/dismiss`, { method: 'POST' });
-      await loadHomeReminderCenter();
+      await loadHomeReminderCenter({ afterDismiss: true });
       if (homeReminderPopupOpen && document.activeElement === document.body) focusHomeReminderTab();
     } catch (error) {
       showToast(error.message || '提醒状态更新失败', 'error');
@@ -12755,9 +12763,6 @@ function canOpenHomeDeliveryFolder(offline) {
 
 function renderHomeReminderGroup(type, entries, overview) {
   const { label, icon } = HOME_REMINDER_TABS[type];
-  if (type === 'judicialMessages' || type === 'mail') {
-    entries.sort((left, right) => (Date.parse(right.item.due_at) || 0) - (Date.parse(left.item.due_at) || 0));
-  }
   if (overview) {
     const { item, index } = entries[0];
     const extra = entries.length - 1;
@@ -12777,6 +12782,7 @@ function renderHomeReminderGroup(type, entries, overview) {
   const renewal = type === HOME_PRESERVATION_RENEWALS;
   const showAll = !HOME_AUTOMATION_TYPES.includes(type) && (!renewal || entries.length > 1);
   return `<section class="kb-reminder-popup-group" aria-label="${label}">
+    ${type === 'mail' ? '<p class="kb-reminder-file">每个收件箱取最近 50 封未读邮件，仅显示主题含中文的邮件。</p>' : ''}
     ${rows.map(({ item, index }) => renderHomeReminderRow(item, index, false)).join('')}
     ${pages > 1 ? `<div class="kb-reminder-paging">
       <button type="button" data-reminder-page="${homeReminderPage - 1}" ${homeReminderPage ? '' : 'disabled'}>上一页</button>
@@ -12838,7 +12844,7 @@ function saveHomeReminderOfflineSnapshot(data) {
   if (!Array.isArray(data?.items)) return;
   try {
     localStorage.setItem(HOME_REMINDER_OFFLINE_SNAPSHOT_KEY, JSON.stringify({
-      items: data.items.filter(item => item.type !== 'mail'),
+      items: data.items.filter(item => item.type !== 'mail').map(({ delivery_files, ...item }) => item),
       counts: { ...data.counts, mails: 0 },
       saved_at: new Date().toISOString(),
     }));
@@ -12950,6 +12956,7 @@ function updateHomeReminderAutoScroll() {
 }
 
 function applyHomeReminderPayload(data, { mailStatus = '', saveSnapshot = true } = {}) {
+  if (!mailStatus && data.mail_errors?.length) mailStatus = '邮件未完全更新';
   if (data.version && data.version === homeReminderVersion) {
     setHomeReminderStatus({ mailStatus });
     return;
@@ -12959,10 +12966,12 @@ function applyHomeReminderPayload(data, { mailStatus = '', saveSnapshot = true }
   if (saveSnapshot) saveHomeReminderOfflineSnapshot(data);
 }
 
-async function loadHomeReminderCenter() {
-  if (homeReminderLoading || !$('reminder-center-list')) return;
-  homeReminderLoading = true;
+async function loadHomeReminderCenter({ afterDismiss = false } = {}) {
+  if (!$('reminder-center-list') || (homeReminderRequest && !afterDismiss)) return;
+  // A pending mail stream still carries the pre-dismissal local preview.
+  homeReminderRequest?.abort();
   const controller = new AbortController();
+  homeReminderRequest = controller;
   const timeout = setTimeout(() => controller.abort(), apiTimeoutFor('GET', false, false));
   let preview;
   try {
@@ -12973,10 +12982,12 @@ async function loadHomeReminderCenter() {
     if (!response.ok) throw new Error('无法读取提醒');
     noteServerSuccess();
     if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
-      applyHomeReminderPayload(await response.json());
+      const data = await response.json();
+      if (homeReminderRequest === controller) applyHomeReminderPayload(data);
       return;
     }
     for await (const event of readNdjson(response)) {
+      if (homeReminderRequest !== controller) return;
       if (event.local) {
         preview = event.local;
         applyHomeReminderPayload(preview, { mailStatus: '邮件更新中' });
@@ -12985,6 +12996,7 @@ async function loadHomeReminderCenter() {
           ...preview,
           items: preview.items.filter(item => item.type !== 'mail').concat(event.mail),
           counts: { ...preview.counts, mails: event.mail.length },
+          mail_errors: event.mail_errors,
           version: event.version,
         }, { mailStatus: event.mail_pending ? '邮件待更新' : '', saveSnapshot: false });
         return;
@@ -12992,6 +13004,7 @@ async function loadHomeReminderCenter() {
     }
     throw new Error('邮件提醒更新未完成');
   } catch (e) {
+    if (homeReminderRequest !== controller) return;
     const list = $('reminder-center-list');
     const snapshot = readHomeReminderOfflineSnapshot();
     if (preview) {
@@ -13005,7 +13018,7 @@ async function loadHomeReminderCenter() {
     }
   } finally {
     clearTimeout(timeout);
-    homeReminderLoading = false;
+    if (homeReminderRequest === controller) homeReminderRequest = null;
   }
 }
 
@@ -18844,9 +18857,6 @@ function applyHomeOfflineLayout() {
   const mobileOffline = serverConnectionOnline === false && isMobileHomeLayout();
   const mainPage = $('tab-page-main');
   if (mainPage) mainPage.classList.toggle('home-offline-mode', mobileOffline);
-  document.querySelectorAll('#tab-page-main .kb-home-hero, #tab-page-main .kb-home-overview').forEach(card => {
-    card.hidden = mobileOffline;
-  });
   const recommendationPanel = $('home-recommend-panel');
   if (recommendationPanel) recommendationPanel.hidden = mobileOffline;
   document.querySelectorAll('#tab-page-main #home-recommend-toggle, #tab-page-main [onclick="openRecommendationsTab()"]')
@@ -21050,7 +21060,8 @@ function openSubmitModal() {
   if (!$('submit-modal').classList.contains('open')) submitReturnFocus = document.activeElement;
   $('submit-modal').classList.add('open');
   if (urlImportInProgress) {
-    $('tab-url').focus({ preventScroll: true });
+    const target = $('submit-progress').hidden ? $('tab-url') : $('submit-progress').querySelector('button');
+    target.focus({ preventScroll: true });
     return;
   }
   const resumeResult = submitResultTabId && submitResultTabId === tabState.activeTabId;
@@ -21361,21 +21372,24 @@ async function submitUrl() {
       showToast('链接已保存到待上传知识队列');
       return;
     }
-    showProgress('url', '正在提交网页链接…');
     const progress = $('submit-progress');
-    progress.classList.add('url-import-glow');
+    $('submit-result').hidden = true;
+    progress.hidden = false;
     const glow = startSummaryGenerationGlow(progress, '正在提交网页链接…', null);
-    const res = await requestUrlImport(url, glow.setStatus).finally(async () => {
-      await glow.finish();
-      progress.classList.remove('url-import-glow');
-    });
+    if ($('submit-modal').classList.contains('open')) {
+      progress.querySelector('button').focus({ preventScroll: true });
+    }
+    const res = await requestUrlImport(url, glow.setStatus).finally(() => glow.finish());
 
     const open = collectedArticleButton(res.id);
+    if (!res.duplicate && res.success === false) throw new Error(res.message || '网页收录失败');
+    if (!$('submit-modal').classList.contains('open')) {
+      showToast(res.duplicate ? '该网页已在知识库中' : '网页已收录到知识库');
+    }
     if (res.duplicate && !open) {
       showResult('url', false, `<strong>${escapeHtml(res.message || '该内容已在知识库中')}</strong>`);
       return;
     }
-    if (!res.duplicate && res.success === false) throw new Error(res.message || '网页收录失败');
     const meta = res.duplicate ? '' : [
       (res.domains || []).join('、') || '综合法律',
       res.ai_summary_pending ? 'AI 摘要已安排在后台生成' : res.ai_summary ? 'AI 摘要' : '',
@@ -21414,10 +21428,14 @@ async function submitUrl() {
       ? '超过 2 分钟未收到收录结果，请检查知识库和链接状态'
       : (e.message || '请稍后重试');
     showResult('url', false, `<strong>收录失败</strong><br>${escapeHtml(message)}`);
+    if (!$('submit-modal').classList.contains('open')) showToast(`网页收录失败：${message}`, 'error');
   } finally {
     urlImportInProgress = false;
     $('btn-submit-url').disabled = false;
     $('btn-close-url-import').textContent = '取消';
+    if ($('submit-modal').classList.contains('open') && $('submit-progress').contains(document.activeElement)) {
+      ($('submit-result').querySelector('button') || $('url-input')).focus({ preventScroll: true });
+    }
   }
 }
 

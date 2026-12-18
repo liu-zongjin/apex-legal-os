@@ -711,6 +711,11 @@
       .drawer:has(> .drawer-body > .case-detail-view) .drawer-foot .case-detail-icon { display: none; }
       .drawer .drawer-foot:has(.case-detail-shortcuts) > .btn { min-width: 0; padding-inline: var(--apex-space-3); }
     }
+    @media (max-width: 360px) {
+      /* 让详情操作和关闭按钮同排，避免换行后被提示消息遮挡。 */
+      .drawer .drawer-foot .btn.case-detail-shortcut { padding-inline: var(--apex-space-1); }
+      .drawer .drawer-foot:has(.case-detail-shortcuts) > .btn { padding-inline: var(--apex-space-2); }
+    }
     @media (prefers-reduced-transparency: reduce) {
       .drawer.detail-mode:has(> .drawer-body > .case-detail-view) {
         --case-card: var(--panel);

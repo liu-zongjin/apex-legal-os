@@ -574,6 +574,8 @@ async function openSeriesWorkspace(id, tab) {
   if(ticket!==state.seriesWorkspaceLoadCounter)return;
   if (!await canLeaveSeriesPublicEditor() || ticket !== state.seriesWorkspaceLoadCounter) return;
   discardSeriesPublicEditor();
+  // 通过案件 ID 直达系列案时，撤掉同一案件的详情占位层，保留子案详情。
+  if (state.editing?.restoring && state.editing.item.id === id) closeEditor();
   closeSeriesSide();
   cancelSeriesTableClipboard();
   showSeriesWorkspace();

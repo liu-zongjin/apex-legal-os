@@ -168,6 +168,7 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         }
         self.case = {'cah': self.facts['basis_number'], 'cajbh': 'case-1', 'nfydm': 'court-1', 'cfydmTranslateText': '示例人民法院', 'cajbs': 'case-code'}
         self.cases = [self.case]
+        self.basis_options = [{'text': '民商', 'value': '1501_11400101-1'}]
         self.issuers = [{'text': '广东省示例市中级人民法院', 'value': 'court-2'}]
         self.official_case = None
         self.official_case_number = '（2026）粤01民终2号'
@@ -210,7 +211,7 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         if '/pz/fy/ajlx/' in path:
             return [{'value': EXECUTION_CASE_TYPE}]
         if path.endswith('/layy/listMz'):
-            return [{'text': '民商', 'value': '1501_11400101-1'}]
+            return self.basis_options
         if path.endswith('/layy/code'):
             self.assertEqual(method, 'GET')
             return {'dllx': self.agent_types, 'sfzjlx': self.document_types,
@@ -426,6 +427,44 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         self.run_writer()
         self.assertEqual(self.detail['zxyjs'][0]['sqzxbdje'], '1234.50')
         self.assertEqual(self.detail['zxyjs'][0]['sqzxbdzl'], '1501_100279-1')
+
+    def test_domestic_arbitration_writes_only_arbitration_fields_and_verifies_issuer(self):
+        number = '（2025）穗仲案字第0017号'
+        issuer = '广州仲裁委员会'
+        self.facts.update(basis_type='仲裁', basis_type_inferred=True, basis_number='',
+                          basis_document_number=number, basis_issuer=issuer)
+        self.basis_options.append({'text': '国内仲裁', 'value': '1501_11400101-77'})
+        result = self.run_writer()
+        self.assertEqual(result['phase'], 'complete')
+        self.assertFalse(any(p.endswith(('/ysajlist', '/layy/ysxx')) or '/ajxx/' in p for _, p in self.calls))
+        self.assertFalse(self.detail['layy'].get('ysajah'))
+        basis, = self.detail['zxyjs']
+        self.assertEqual((basis['zxyjmc'], basis['zxyjlb'], basis['jbjgMc'], basis['jbjg'], basis['zxyjAh']),
+                         ('国内仲裁', '1501_11400101-77', issuer, '', number))
+        self.assertEqual(basis['zxyjzw'], self.facts['execution_reason'])
+        review = execution_official_check(self.facts, self.materials, result, self.detail)
+        self.assertFalse(any('执行依据' in warning or '执行理由' in warning for warning in review['field_warnings']))
+        self.run_writer(result)
+        self.assertEqual(self.creates, 1)
+        self.detail['zxyjs'][0]['jbjgMc'] = '北京仲裁委员会'
+        with self.assertRaisesRegex(HTTPException, '官网执行依据与本地信息不一致'):
+            self.run_writer(result)
+
+    def test_domestic_arbitration_stops_before_creation_on_missing_or_inconsistent_fields(self):
+        self.facts.update(basis_type='国内仲裁', basis_number='')
+        for issuer, number in (('', '（2025）穗仲案字第0017号'), ('广州仲裁委员会', ''),
+                               ('广州仲裁委员会', '（2025）粤01民初1号'),
+                               ('香港国际仲裁中心', '（2025）仲字第12号'),
+                               ('示例市劳动人事争议仲裁委员会', '（2025）劳人仲字第12号')):
+            with self.subTest(issuer=issuer, number=number):
+                self.facts.update(basis_issuer=issuer, basis_document_number=number)
+                with self.assertRaises(HTTPException):
+                    self.run_writer()
+                self.assertFalse(self.calls)
+        self.facts.update(basis_issuer='广州仲裁委员会', basis_document_number='（2025）穗仲案字第0017号')
+        with self.assertRaisesRegex(HTTPException, '国内仲裁.*未能唯一匹配'):
+            self.run_writer()
+        self.assertEqual(self.creates, 0)
 
     def test_preflight_does_not_infer_civil_basis_from_unrelated_original_case(self):
         self.facts['basis_number'] = '（2025）粤0101民初1234号'

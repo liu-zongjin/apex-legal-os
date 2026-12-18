@@ -259,6 +259,22 @@ def run():
         assert civil_nav_style == filing_section_button_style(page)
         assert civil_nav_style[:2] == ['rgba(0, 0, 0, 0)', '0px']
         assert page.locator('#execRepresentationMode').input_value() == 'lawyer_agent'
+        page.evaluate("""() => {
+            Object.assign(job.facts, {basis_type:'国内仲裁',basis_issuer:'广州仲裁委员会',
+                basis_document_number:'（2025）穗仲案字第0017号',execution_reason:'示例裁决。\\n尚未履行。\\n现申请执行。',
+                execution_reason_source:{document:'01 强制执行申请书.pdf',read_method:'local_ocr'}});
+            render();
+        }""")
+        assert page.locator('#execBasisType').input_value() == '国内仲裁'
+        assert page.locator('#execBasisNumber').input_value() == ''
+        assert page.locator('#execReason').input_value() == '示例裁决。\n尚未履行。\n现申请执行。'
+        assert '本机 OCR' in page.locator('#execReasonSource').inner_text()
+        assert page.evaluate('executionFacts().basis_document_number') == '（2025）穗仲案字第0017号'
+        page.evaluate("""() => {
+            for(const key of ['basis_type','basis_issuer','basis_document_number','execution_reason','execution_reason_source']){
+                delete job.facts[key];
+            }
+        }""")
         page.evaluate("() => { job.facts.execution_reason_legacy_draft='升级前保存的示例理由。'; render(); }")
         assert page.locator('#execReason').input_value() == ''
         assert page.locator('#legacyExecutionReason textarea').is_hidden()

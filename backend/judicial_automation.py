@@ -104,6 +104,33 @@ def record_delivery_notice(conn, *, source, source_id, case_id, file_count):
         (source, source_id, case_id, file_count, dt.datetime.now().isoformat(timespec="microseconds")))
 
 
+def _home_delivery_files(conn):
+    # Local file metadata survives removal of the original portal record.
+    rows = conn.execute("""
+        SELECT n.id AS notice_id, f.id AS file_id, f.relative_path
+        FROM case_manager_judicial_automation_notices n
+        JOIN case_manager_files f ON f.case_id=n.case_id AND f.category='court_document'
+        WHERE n.dismissed=0 AND n.kind='delivery' AND n.source='court_online'
+          AND f.source_type='court_online_attachment'
+          AND CASE WHEN json_valid(f.metadata_json) THEN
+              json_extract(f.metadata_json,'$.automatic')=1
+              AND json_extract(f.metadata_json,'$.court_online_record_id')=n.source_id END
+        UNION ALL
+        SELECT DISTINCT n.id, f.id, f.relative_path
+        FROM case_manager_judicial_automation_notices n
+        JOIN case_manager_message_documents d ON d.message_id=n.source_id AND d.case_id=n.case_id
+        JOIN case_manager_files f ON f.id=d.file_id AND f.case_id=n.case_id
+        WHERE n.dismissed=0 AND n.kind='delivery' AND n.source='judicial_sms' AND d.status='archived'
+        ORDER BY notice_id, file_id
+    """)
+    files = {}
+    for row in rows:
+        names = files.setdefault(row["notice_id"], [])
+        if len(names) < 3:
+            names.append(Path(row["relative_path"].replace("\\", "/")).name)
+    return files
+
+
 def home_notices(conn):
     from .case_automation import COURT_DOCUMENT_SUBDIR
 
@@ -116,7 +143,9 @@ def home_notices(conn):
             LEFT JOIN case_manager_folder_bindings b ON b.case_id=n.case_id
             WHERE n.dismissed=0 AND n.kind=? AND COALESCE(c.source_status,'active')='active'
               AND (n.kind='delivery' OR h.id IS NOT NULL)
-            ORDER BY n.updated_at DESC,n.id DESC LIMIT 20""", (kind,)).fetchall()
+            ORDER BY n.updated_at DESC,n.id DESC""", (kind,)).fetchall()
+        if kind == "delivery" and rows:
+            files = _home_delivery_files(conn)
         for row in rows:
             item = {"id": row["id"], "title": row["title"], "source_label": SOURCE_LABELS[row["source"]],
                     "updated_at": row["updated_at"]}
@@ -131,6 +160,7 @@ def home_notices(conn):
                 count = row["file_count"]
                 folder = folder or COURT_DOCUMENT_SUBDIR
                 item.update(type="autoDeliveries", label="自动归档文书", file_count=count,
+                            delivery_files=files.get(row["id"], []),
                             summary=f"已保存 {count} 份文书至 {folder}", due_at=row["updated_at"],
                             target={"kind": "deliveryFolder", "notice_id": row["id"]})
             items.append(item)

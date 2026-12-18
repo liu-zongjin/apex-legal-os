@@ -688,6 +688,10 @@ body.dark-mode .tab-article-detail .case-record-preview :is(
 }
 @media (max-width:760px) {
   .tab-article-detail .case-record-preview { font-size:15px; }
+  .tab-article-detail .case-record-preview > :is(h1,h2,p.body-heading,p.body-document-title):first-child {
+    margin-block:0 var(--apex-space-3);
+    overflow-wrap:anywhere;
+  }
 }
 :is(.tab-article-detail .case-record-preview, .case-record-preview, .detail-body, .case-record-content .body-editor) .body-web-import p {
   margin: 0 0 .85em;

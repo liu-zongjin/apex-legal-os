@@ -1012,20 +1012,6 @@ body.density-compact .article-card-list .card-list-content {
     display: none !important;
   }
 
-  #tab-page-main > .topbar .toggle-label {
-    width: 38px !important;
-    height: 22px !important;
-  }
-
-  #tab-page-main > .topbar .toggle-slider::after {
-    width: 18px !important;
-    height: 18px !important;
-  }
-
-  #tab-page-main > .topbar .toggle-label input:checked + .toggle-slider::after {
-    transform: translateX(16px) !important;
-  }
-
   #tab-page-main > .topbar .topbar-right {
     grid-column: 1 / -1 !important;
     grid-row: 2 !important;

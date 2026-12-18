@@ -243,6 +243,57 @@ body.dark-mode #submit-modal-card {
   margin: var(--apex-space-4) 0 0;
   border-radius: var(--apex-radius-lg); overflow-wrap: anywhere;
 }
+/* The URL progress view occupies the entire work area, including the footer. */
+#submit-progress:not([hidden]) ~ :is(.submit-body, .modal-actions) { display: none; }
+#submit-modal-card #submit-progress {
+  grid-area: 1 / 1 / -1 / -1; position: relative; isolation: isolate; overflow: hidden;
+  flex-direction: column; justify-content: center; gap: var(--apex-space-2);
+  margin: 0; padding: var(--submit-pad); border-radius: 0;
+  background: var(--bg-card); text-align: center; color: var(--text);
+}
+#submit-progress .submit-art {
+  margin-bottom: var(--apex-space-2);
+}
+.url-import-hint {
+  order: 1; margin: 0; font-size: 14px; text-wrap: balance;
+  color: color-mix(in srgb, var(--text-secondary) 72%, var(--text));
+}
+#submit-progress .modal-actions { order: 2; margin-top: var(--apex-space-4); }
+#submit-progress .summary-generation-glow,
+#submit-progress .summary-glow-status { position: static; z-index: auto; overflow: visible; }
+#submit-progress .summary-glow-status {
+  color: inherit; font-size: clamp(16px, 2.5vw, 21px); font-weight: 600; line-height: 1.45;
+}
+#submit-progress .summary-glow-spinner, #submit-progress .summary-glow-old { display: none; }
+#submit-progress .summary-glow-text { color: inherit; background: none; animation: none; text-wrap: balance; }
+#submit-progress .summary-glow-veil {
+  z-index: -1; inset: -16%;
+  background:
+    radial-gradient(ellipse at 50% 48%, var(--bg-card) 8%, transparent 54%),
+    radial-gradient(ellipse at 12% 72%, #ffa888, transparent 49%),
+    radial-gradient(ellipse at 83% 83%, #ee94cb, transparent 53%),
+    radial-gradient(ellipse at 94% 30%, #b5a2fb, transparent 52%),
+    radial-gradient(ellipse at 15% 16%, #ffd3db, transparent 48%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #submit-progress .submit-art { animation: url-import-float 3s ease-in-out infinite alternate; }
+  #submit-progress .summary-glow-veil { animation: url-import-drift 6s ease-in-out infinite alternate; }
+}
+#submit-progress .is-visible .summary-glow-veil { opacity: .52; }
+#submit-progress .summary-glow-canvas { z-index: -1; }
+#submit-progress .is-visible .summary-glow-canvas { opacity: .38; }
+#submit-progress .is-finishing .summary-glow-canvas { transform: none; }
+body.dark-mode #submit-progress .is-visible .summary-glow-veil { opacity: .24; }
+body.dark-mode #submit-progress .is-visible .summary-glow-canvas { opacity: .22; }
+@keyframes url-import-drift {
+  from { transform: translate(-6%, 3%) rotate(-6deg); }
+  to { transform: translate(6%, -3%) rotate(6deg); }
+}
+@keyframes url-import-float {
+  from { transform: translateY(3px) rotate(-2deg); }
+  to { transform: translateY(-5px) rotate(2deg); }
+}
+
 #submit-modal-card .submit-result.success {
   background: var(--bg-soft); border: 1px solid var(--border); color: var(--text);
 }

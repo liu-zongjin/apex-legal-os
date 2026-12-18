@@ -681,6 +681,10 @@ body.dark-mode .detail-body :is(
   .tab-article-detail .tab-article-toolbar .detail-search-bar { width:100%; }
   .tab-article-detail .tab-article-meta { padding-inline:var(--apex-space-3); }
   .tab-article-detail .tab-article-body-text { padding:var(--apex-space-4) var(--apex-space-4) var(--apex-space-6); font-size:15px; }
+  .tab-article-detail .tab-article-body-text > :is(h1,h2,p.body-heading,p.body-document-title):first-child {
+    margin-block:0 var(--apex-space-3);
+    overflow-wrap:anywhere;
+  }
   .tab-article-detail .tab-article-notes { display:none; }
   .tab-article-detail .tab-article-notes.reader-overlay-open {
     display:flex;
@@ -708,6 +712,7 @@ body.dark-mode .detail-body :is(
   .tab-article-detail .tab-article-notes .notes-list { padding:var(--apex-space-2); margin-bottom:0; }
 }
 @media (max-width:370px) {
+  .tab-article-detail .tab-article-toolbar-right { gap:var(--apex-space-1); }
   .tab-article-detail .tab-article-toolbar .detail-search-bar { padding-inline:var(--apex-space-1); }
   .tab-article-detail .tab-article-toolbar .detail-search-icon { display:none; }
   .article-reading-action:not(.reader-sidebar-toggle) svg,

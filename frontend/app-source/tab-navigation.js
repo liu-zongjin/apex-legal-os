@@ -156,10 +156,13 @@ function renderTabs() {
 function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
   if (!tabs.length) return '';
   const active = tabs.some(tab => tab.id === tabState.activeTabId) ? 'active' : '';
+  const title = kind === 'case-manager'
+    ? `<span class="tab-title"><span class="case-tab-label">${config.label}</span><span class="case-home-hint">点击进入案管系统首页</span></span>`
+    : `<span class="tab-title" title="${config.label}">${config.label}</span>`;
   return `
     <div class="tab-item workspace-tab-group ${kind}-tab-group ${active}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="${config.label}，共 ${tabs.length} ${config.unit}" tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
       <span class="tab-icon">${config.icon}</span>
-      <span class="tab-title" title="${config.label}">${config.label}</span>
+      ${title}
       <span class="article-tab-count workspace-tab-count" aria-hidden="true">${tabs.length}</span>
       <svg class="article-tab-chevron workspace-tab-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </div>

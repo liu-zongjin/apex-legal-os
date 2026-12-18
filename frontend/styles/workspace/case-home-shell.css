@@ -1,5 +1,35 @@
 /* 点击图标或标题直达首页。窄屏用数字展开页面列表，保留独立触控范围。 */
 #tab-bar-tabs .case-manager-tab-group { cursor: pointer !important; }
+.case-home-hint { display: none; }
+@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
+  /* 先淡出再淡入，保留图标的点击范围和箭头位置。 */
+  .case-manager-tab-group :is(.tab-icon, .workspace-tab-count, .case-tab-label, .case-home-hint) {
+    transition: opacity var(--apex-duration-fast) ease-out, visibility var(--apex-duration-fast);
+  }
+  .case-manager-tab-group .case-home-hint {
+    position: absolute;
+    inset: 0 var(--apex-space-5) 0 0;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+  }
+  .case-manager-tab-group :is(.tab-icon, .workspace-tab-count, .case-tab-label),
+  body:not(:has(.tab-page.active.case-home-page)) .case-manager-tab-group:hover .case-home-hint {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: calc(var(--apex-duration-fast) / 2);
+  }
+  body:not(:has(.tab-page.active.case-home-page)) .case-manager-tab-group:hover :is(.tab-icon, .workspace-tab-count, .case-tab-label) {
+    opacity: 0;
+    transition-delay: 0s;
+  }
+  body:not(:has(.tab-page.active.case-home-page)) .case-manager-tab-group:hover .case-tab-label {
+    visibility: hidden;
+  }
+}
 @media (max-width: 760px) {
   #tab-bar-tabs .case-manager-tab-group .workspace-tab-count {
     position: relative;
@@ -76,6 +106,10 @@ body:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-
 body:has(.tab-page[data-tab-type="case_manager"].active) :is(#tab-content-area,.tab-page[data-tab-type="case_manager"].active,[data-tab-type="case_manager"] .tab-iframe) {
   background: transparent !important;
 }
+/* iframe 与案件页的配色模式不一致时，浏览器会在透明区域填充不透明底色。 */
+body.dark-mode .tab-page[data-tab-type="case_manager"] .tab-iframe {
+  color-scheme: dark;
+}
 @media (min-width: 769px) {
   body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar { padding-top: 4px; height: 41px; }
 }
@@ -86,6 +120,6 @@ body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) :is(#tab-bar 
   background: #30343dcc !important; color: var(--apex-text); border-color: #ffffff0e !important;
 }
 body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button { color: var(--apex-text-secondary); }
-body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button[data-work-action="home"] {
-  background: #ffffff19 !important; color: var(--kb-theme-ink);
+body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button:is(:hover,.active,.is-active,[data-work-action="home"]) {
+  background: var(--apex-glass-border) !important; color: var(--kb-theme-ink);
 }

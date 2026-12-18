@@ -59,7 +59,7 @@ function showCaseDetailRestoreShell(caseId, seriesId = 0) {
   resetCaseResearchWorkspace();
   setSeriesChildDetailOverlay(Number(seriesId || 0) > 0);
   state.editing = {
-    tab: 'cases', item: { id: Number(caseId || 0), title: '正在恢复案件详情…' }, mode: 'detail',
+    tab: 'cases', item: { id: Number(caseId || 0), title: '正在恢复案件详情…' }, mode: 'detail', restoring: true,
     inlineSection: '', isNew: false, caseNumbersExpanded: false,
     seriesDetailMappingSeriesId: Number(seriesId || 0),
   };

@@ -306,6 +306,22 @@ body.dark-mode .ask-panel .ask-preset-menu { background:#192230; border-color:#3
   .ask-panel.fullscreen.history-open .ask-file-actions { max-width:calc(100% - 84px) !important; }
 }
 
+@media (max-width:760px) {
+  #ask-panel .ask-panel-tools { flex-wrap:nowrap; margin-inline-start:auto; }
+  #ask-panel #ask-model-picker-btn { max-width:min(100%, 200px, 44vw); }
+  /* 手机上历史列表占满标题栏下方。模型、余额换行时随标题栏一起下移。 */
+  #ask-panel.history-open > .ask-history-sidebar {
+    position:relative;
+    inset:auto;
+    flex:1 1 0;
+    min-height:0;
+    width:100%;
+  }
+  #ask-panel.history-open > :is(.ask-panel-hint, .ask-model-hint-reasoner, .ask-chat-area,
+    .ask-input-area, .ask-shortcut-hint, .case-ai-focus-bar, .case-ai-shortcut-drawer) {
+    display:none !important;
+  }
+}
 /* History material: a single frosted backdrop, with highlight and tint on
    controls supplied by paint only. Keep list geometry and hit areas intact. */
 .ask-panel .ask-history-sidebar {

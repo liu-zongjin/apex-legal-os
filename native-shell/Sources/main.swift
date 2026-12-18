@@ -512,6 +512,7 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
     private var selectionContextGeneration = 0
     private var backendTimer: Timer?
     private var isWaitingForBackend = false
+    private var pendingMenuTarget: String?
     private var frontendMonitors: [DirectoryMonitor] = []
     private var frontendReloadWork: DispatchWorkItem?
     private var frontendPath: String?
@@ -682,9 +683,11 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
         backendTimer?.invalidate()
     }
 
-    func showWindow() {
+    func showWindow(enterFullScreen: Bool = true) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        guard enterFullScreen else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self = self, !self.window.styleMask.contains(.fullScreen) else { return }
             self.window.toggleFullScreen(nil)
@@ -746,6 +749,46 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
         showWindow()
         let value = recordID ?? 0
         webView.evaluateJavaScript("window.openCourtOnlineService && window.openCourtOnlineService(\(value))")
+    }
+
+    func openMenuTarget(_ target: String) {
+        showWindow(enterFullScreen: false)
+        pendingMenuTarget = target
+        if !webView.isLoading { dispatchMenuTarget() }
+    }
+
+    private func dispatchMenuTarget() {
+        guard let target = pendingMenuTarget, let url = webView.url,
+              url.path == "/", let origin = biometricOrigin(url) else { return }
+        pendingMenuTarget = nil
+        // Reuse the workspace's allowlisted destinations without navigating away from open drafts.
+        webView.callAsyncJavaScript("""
+            if (location.origin !== origin || location.pathname !== '/') return;
+            async function openDestination() {
+                try {
+                    if (target === 'case-home') return activateCaseHome();
+                    if (target === 'case-lookup') return openCaseHomeLookup();
+                    if (target === 'manual') return openUserManualFromSettings();
+                    const links = await import(location.origin + '/static/user-manual-links.js?v=2026121501');
+                    await links.openManualTarget(window, target);
+                } catch (error) {
+                    console.warn('Stella 菜单跳转失败', target, error);
+                    showToast('暂时无法打开该功能，请检查本机服务后重试。', 'warning');
+                }
+            }
+            if (typeof appStartupComplete !== 'undefined' && appStartupComplete) {
+                await openDestination();
+            } else {
+                window.removeEventListener('apex:app-ready', window.stellaMenuOnReady);
+                window.stellaMenuOnReady = openDestination;
+                window.addEventListener('apex:app-ready', openDestination, { once: true });
+            }
+            """, arguments: ["target": target, "origin": origin], in: nil, in: .page) { result in
+                if case .failure(let error) = result {
+                    NSLog("Stella menu: %@", error.localizedDescription)
+                    NSSound.beep()
+                }
+            }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -909,6 +952,7 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
             isWaitingForBackend = false
             backendTimer?.invalidate()
             backendTimer = nil
+            dispatchMenuTarget()
         }
     }
 
@@ -1807,20 +1851,142 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return false
     }
 
+    private func statusBrandImage() -> NSImage? {
+        // Pixel bounds of the final letter and its orbit in the bundled 1254 × 1254 wordmark.
+        guard let url = Bundle.main.url(forResource: "StellaBrand", withExtension: "png"),
+              let source = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let letter = source.cropping(to: CGRect(x: 823, y: 567, width: 315, height: 212)) else { return nil }
+        let height: CGFloat = 17
+        let image = NSImage(cgImage: letter, size: NSSize(width: height * CGFloat(letter.width) / CGFloat(letter.height), height: height))
+        image.isTemplate = true
+        image.accessibilityDescription = "Stella"
+        return image
+    }
+
     private func buildStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "briefcase", accessibilityDescription: "Stella")
+        if let image = statusBrandImage() { item.button?.image = image }
+        else { item.button?.title = "Stella" }
+        item.button?.toolTip = "Stella"
         let menu = NSMenu()
-        menu.addItem(withTitle: "显示 Stella", action: #selector(showAPEX), keyEquivalent: "")
-        menu.addItem(withTitle: "打开法院在线服务", action: #selector(openCourtOnline), keyEquivalent: "")
+
+        func add(_ title: String, _ symbol: String, _ target: String, to parent: NSMenu) {
+            let entry = parent.addItem(withTitle: title, action: #selector(openDestination(_:)), keyEquivalent: "")
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            entry.target = self
+            entry.representedObject = target
+        }
+        func group(_ title: String, _ symbol: String) -> NSMenu {
+            let entry = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            let submenu = NSMenu(title: title)
+            entry.submenu = submenu
+            return submenu
+        }
+
+        let show = menu.addItem(withTitle: "显示 Stella", action: #selector(showAPEX), keyEquivalent: "")
+        show.target = self
+        show.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
+        add("页面总览", "square.grid.2x2", "pages", to: menu)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "退出 Stella", action: #selector(quitAPEX), keyEquivalent: "q")
+        add("案件速查", "magnifyingglass", "case-lookup", to: menu)
+        add("法院在线服务 · 一张网", "building.columns", "court_online_service", to: menu)
+        add("AI 增强", "sparkles", "ai.ask", to: menu)
+        add("搜索知识库", "books.vertical", "search", to: menu)
+        add("电子邮箱", "envelope", "qq_mail", to: menu)
+        menu.addItem(.separator())
+
+        let cases = group("案件与日程", "folder")
+        add("案件首页", "house", "case-home", to: cases)
+        add("新建案件…", "plus.rectangle", "case.new", to: cases)
+        add("新建系列案件…", "rectangle.stack.badge.plus", "case.series", to: cases)
+        add("委托人管理", "person.2", "case.clients", to: cases)
+        add("对方管理", "person.crop.square", "case.opponents", to: cases)
+        cases.addItem(.separator())
+        add("案件日历", "calendar", "case.caseCalendar", to: cases)
+        add("待办事项", "checklist", "case.todos", to: cases)
+        add("开庭提醒", "bell", "case.hearings", to: cases)
+        add("财产保全", "lock.shield", "case.preservations", to: cases)
+        add("上诉与异议期", "clock", "case.appeals", to: cases)
+        add("案件统计", "chart.bar", "case-stats", to: cases)
+
+        let court = group("法院与立案", "building.columns")
+        add("法院通讯录", "person.crop.rectangle", "court_directory", to: court)
+        add("自动化立案", "doc.badge.plus", "automated_filing", to: court)
+        add("司法短信", "message", "case.judicialMessages", to: court)
+        court.addItem(.separator())
+        add("一张网待办", "checkmark.circle", "court.todo", to: court)
+        add("法院消息", "bubble.left", "court.message", to: court)
+        add("电子送达", "envelope.open", "court.delivery", to: court)
+        add("我的案件", "folder", "court.cases", to: court)
+        add("立案预约", "calendar.badge.plus", "court.layy", to: court)
+        add("开庭扫描", "viewfinder", "court.hearings", to: court)
+        add("在线阅卷", "book", "court.readings", to: court)
+        add("卷宗下载进度", "arrow.down.circle", "court_downloads", to: court)
+
+        let workflows = group("案件中台与归档", "rectangle.3.group")
+        add("案件中台", "square.grid.2x2", "case_workflows", to: workflows)
+        add("案件时间轴", "timeline.selection", "flow.timeline", to: workflows)
+        add("诉讼可视化", "point.3.connected.trianglepath.dotted", "flow.visualization", to: workflows)
+        add("材料分析", "doc.text.magnifyingglass", "flow.tasks", to: workflows)
+        add("案件关联知识", "link", "flow.knowledge", to: workflows)
+        add("核对文书事实", "checkmark.seal", "flow.fact", to: workflows)
+        add("按文书编排证据", "list.number", "flow.evidence", to: workflows)
+        add("案件研究", "text.magnifyingglass", "flow.research", to: workflows)
+        workflows.addItem(.separator())
+        add("案卷归档", "archivebox", "case_archive", to: workflows)
+
+        let research = group("知识与检索", "book")
+        add("全部知识", "books.vertical", "all_knowledge", to: research)
+        add("添加知识…", "plus.circle", "add_knowledge", to: research)
+        add("我的笔记", "note.text", "notes", to: research)
+        add("最近阅读", "clock", "recent_workspace", to: research)
+        add("今日推荐", "star", "recommendations", to: research)
+        research.addItem(.separator())
+        add("法律法规", "book.closed", "laws", to: research)
+        add("法答网", "questionmark.circle", "fada", to: research)
+        add("法律知识中心", "building.columns", "center", to: research)
+        add("探索", "safari", "explore", to: research)
+        add("案件 AI 管理", "folder.badge.person.crop", "case_ai", to: research)
+        add("AI 对话历史", "bubble.left.and.bubble.right", "ai.history", to: research)
+
+        let documents = group("文书与计算", "doc.text")
+        add("所函", "doc", "suohan", to: documents)
+        add("授权委托书", "signature", "power_attorney", to: documents)
+        add("法定代表人证明书", "person.text.rectangle", "rep_identity", to: documents)
+        add("文书合集", "doc.on.doc", "document_bundle", to: documents)
+        add("业务审批表", "list.clipboard", "business_approval", to: documents)
+        add("快速报批", "checkmark.circle", "quick_approval", to: documents)
+        documents.addItem(.separator())
+        add("利息计算", "percent", "calc.interest", to: documents)
+        add("诉讼仲裁费计算", "plus.slash.minus", "calc.fee", to: documents)
+        add("风险代理律师费计算", "function", "calc.risk", to: documents)
+
+        let office = group("办公工具", "tray.2")
+        add("下载中心", "arrow.down.circle", "download_center", to: office)
+        add("扫描件收件箱", "scanner", "scanner_inbox", to: office)
+        add("会议录音", "waveform", "recording", to: office)
+        add("会议室预订", "calendar", "mingsi_meeting", to: office)
+        add("发票中心", "doc.plaintext", "invoice_center", to: office)
+        add("团队费用管理", "creditcard", "team_expenses", to: office)
+
+        menu.addItem(.separator())
+        add("设置…", "gearshape", "settings", to: menu)
+        add("使用说明书", "questionmark.circle", "manual", to: menu)
+        ApplicationUpdates.shared.addMenuItem(to: menu)
+        menu.items.last?.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
+        menu.addItem(.separator())
+        let quit = menu.addItem(withTitle: "退出 Stella", action: #selector(quitAPEX), keyEquivalent: "q")
+        quit.target = self
+        quit.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
         item.menu = menu
         statusItem = item
     }
 
-    @objc private func showAPEX() { controller?.showWindow() }
-    @objc private func openCourtOnline() { controller?.openCourtOnlineService() }
+    @objc private func showAPEX() { controller?.showWindow(enterFullScreen: false) }
+    @objc private func openDestination(_ sender: NSMenuItem) {
+        if let target = sender.representedObject as? String { controller?.openMenuTarget(target) }
+    }
     @objc private func quitAPEX() { NSApp.terminate(nil) }
 
     private func activeUndoManager() -> UndoManager? {

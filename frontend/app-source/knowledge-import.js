@@ -11,7 +11,8 @@ function openSubmitModal() {
   if (!$('submit-modal').classList.contains('open')) submitReturnFocus = document.activeElement;
   $('submit-modal').classList.add('open');
   if (urlImportInProgress) {
-    $('tab-url').focus({ preventScroll: true });
+    const target = $('submit-progress').hidden ? $('tab-url') : $('submit-progress').querySelector('button');
+    target.focus({ preventScroll: true });
     return;
   }
   const resumeResult = submitResultTabId && submitResultTabId === tabState.activeTabId;
@@ -322,21 +323,24 @@ async function submitUrl() {
       showToast('链接已保存到待上传知识队列');
       return;
     }
-    showProgress('url', '正在提交网页链接…');
     const progress = $('submit-progress');
-    progress.classList.add('url-import-glow');
+    $('submit-result').hidden = true;
+    progress.hidden = false;
     const glow = startSummaryGenerationGlow(progress, '正在提交网页链接…', null);
-    const res = await requestUrlImport(url, glow.setStatus).finally(async () => {
-      await glow.finish();
-      progress.classList.remove('url-import-glow');
-    });
+    if ($('submit-modal').classList.contains('open')) {
+      progress.querySelector('button').focus({ preventScroll: true });
+    }
+    const res = await requestUrlImport(url, glow.setStatus).finally(() => glow.finish());
 
     const open = collectedArticleButton(res.id);
+    if (!res.duplicate && res.success === false) throw new Error(res.message || '网页收录失败');
+    if (!$('submit-modal').classList.contains('open')) {
+      showToast(res.duplicate ? '该网页已在知识库中' : '网页已收录到知识库');
+    }
     if (res.duplicate && !open) {
       showResult('url', false, `<strong>${escapeHtml(res.message || '该内容已在知识库中')}</strong>`);
       return;
     }
-    if (!res.duplicate && res.success === false) throw new Error(res.message || '网页收录失败');
     const meta = res.duplicate ? '' : [
       (res.domains || []).join('、') || '综合法律',
       res.ai_summary_pending ? 'AI 摘要已安排在后台生成' : res.ai_summary ? 'AI 摘要' : '',
@@ -375,10 +379,14 @@ async function submitUrl() {
       ? '超过 2 分钟未收到收录结果，请检查知识库和链接状态'
       : (e.message || '请稍后重试');
     showResult('url', false, `<strong>收录失败</strong><br>${escapeHtml(message)}`);
+    if (!$('submit-modal').classList.contains('open')) showToast(`网页收录失败：${message}`, 'error');
   } finally {
     urlImportInProgress = false;
     $('btn-submit-url').disabled = false;
     $('btn-close-url-import').textContent = '取消';
+    if ($('submit-modal').classList.contains('open') && $('submit-progress').contains(document.activeElement)) {
+      ($('submit-result').querySelector('button') || $('url-input')).focus({ preventScroll: true });
+    }
   }
 }
 

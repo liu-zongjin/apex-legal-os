@@ -1,0 +1,13 @@
+/* 文书工具共用单栏表单，避免输入框和预览内容撑宽整个页面。 */
+.page-wrapper { padding: var(--apex-space-3); }
+.header, .form-card, .preview-card { padding: var(--apex-space-4); }
+.main-content, .form-grid, .form-grid-client, .client-info-section {
+  grid-template-columns: minmax(0, 1fr);
+}
+.form-card-head, .preview-header { flex-wrap: wrap; }
+.form-input, .input-wrapper { min-width: 0; }
+.preview-document {
+  padding: var(--apex-space-4) var(--apex-space-3);
+  overflow-wrap: anywhere;
+}
+.preview-document .doc-logo img { max-width: 100%; }

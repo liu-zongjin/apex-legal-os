@@ -80,10 +80,6 @@
       .jm-bulk-float { width: max-content; max-width: 100%; white-space: nowrap; }
     }
     @media (max-width: 760px) {
-      /* 选中短信后让批量操作与分页一同避开宿主底栏。 */
-      body.embedded-host .jm-list-wrap:has(.jm-bulk-float.is-visible) {
-        margin-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
-      }
       .jm-bulk-float { padding-inline: var(--apex-space-2); gap: var(--apex-space-1); }
       .jm-bulk-float .btn { padding-inline: var(--apex-space-2); }
     }

@@ -63,7 +63,6 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
 .case-home button.cardrow { position: relative; padding: 6px 11px; flex: 1 0 62px; min-height: 62px; display: flex; width: 100%; text-align: left; align-items: center; justify-content: space-between; gap: 12px; border-radius: 9px; line-height: 1.45; }
 .case-home .cardrow.act+.cardrow::before { opacity: 0; }
 .case-home .cardrow.act { background: #f9efed; color: #8c3029; }
-.case-home .cardrow:hover:not(.act) { background: #f6f6f8; }
 .case-home .cardrow .descr { flex: 1; min-width: 0; }
 .case-home .cardrow .descr b { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14.5px; font-weight: 590; }
 .case-home .cardrow small { display: flex; gap: 7px; margin-top: 4px; align-items: center; color: #72727c; overflow: hidden; text-overflow: ellipsis; }
@@ -73,29 +72,16 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
 .case-home .stage.s2 { color: #1d7569; background: #e9f6f1; }
 .case-home .stage.s3 { color: #996118; background: #fff5e6; }
 .case-home .stage.s4 { color: #49505b; background: #f0f1f4; }
-.case-home .details { padding: 0 19px; overflow: auto; scrollbar-width: thin; }
-.case-home .details .head { padding: 0; gap: 14px; min-height: 56px; }
 .case-home .details h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.case-home .details .view { margin-left: auto; color: #5e606c; font-size: 13px; }
 .case-home .chooser { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-radius: 8px; background: #f0f0f3; padding: 3px; flex-shrink: 0; }
 .case-home .chooser button { padding: 3px 11px; border-radius: 6px; font-size: 12.5px; font-weight: 500; color: #656570; }
 .case-home .chooser .active { color: var(--j); background: #fff; box-shadow: 0 1px 4px #14162714; font-weight: 600; }
-.case-home .vdetails { display: flex; flex-direction: column; flex: 1; }
-.case-home .info { gap: 12px; flex: 1; min-height: 38px; }
-.case-home .field { flex: 1; gap: 12px; min-height: 33px; }
 .case-home label { color: #73737d; font-size: 13px; min-width: 61px; font-weight: 440; margin: 0; flex-shrink: 0; }
 .case-home .val { font-size: 14.5px; font-weight: 510; letter-spacing: .012em; overflow-wrap: anywhere; }
-.case-home .facts,.case-home .people,.case-home .contacts { display: flex; flex-direction: column; padding: 10px 0; }
-.case-home .facts { flex: 2; }
-.case-home .people { flex: 3; border-top: 1px solid #e9e9ed; border-bottom: 1px solid #e9e9ed; }
-.case-home .contacts { flex: 2; padding-bottom: 12px; }
-.case-home .contacts .val { min-width: 73px; }
 .case-home .client { color: #1e7268; background: #e8f5f2; font-size: 11.5px; line-height: 18px; padding: 1px 7px; }
 .case-home .copy { font-size: 13px; color: #898a94; width: 26px; height: 26px; flex: none; border-radius: 6px; }
 .case-home .copy:hover { background: #f7edeb; }
 .case-home .phone { display: flex; align-items: center; gap: 10px; font-size: 14.5px; letter-spacing: .03em; font-weight: 520; }
-.case-home .info .backnote { font-size: 12px; color: #777982; display: inline-flex; align-items: center; gap: 5px; margin-left: auto; }
-.case-home .info .backnote:hover { color: var(--j); }
 .case-home .hit { box-shadow: 0 0 0 5px #fff4d9; color: #7c4113; background: #fff4d9; border-radius: 3px; }
 .case-home .rowhit { background: #fff8eb; box-shadow: -8px 0 #fff8eb,8px 0 #fff8eb; border-radius: 5px; }
 .case-home .major { font-size: 13px; color: var(--j); border: 1px solid #e5beb8; background: #fffbfb; padding: 5px 11px; border-radius: 8px; }
@@ -118,16 +104,11 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
 }
 @media(max-width:1170px){
   .case-home .tips span:first-child { display: none; }
-  .case-home .info label { min-width: 54px; }
-  .case-home .field,html.case-home-active .info { gap: 8px; }
-  .case-home .details { padding: 0 14px; }
   .case-home .cardrow .descr b { font-size: 14px; }
 }
 @media(max-width:1020px){
   .case-home .tips { display: none; }
   .case-home .panelx .head { flex-wrap: wrap; padding: 9px 12px; }
-  .case-home .details .head { padding: 10px 0; }
-  .case-home .details h2 { font-size: 15px; }
   .case-home .bottom { grid-template-columns: 1.15fr 1fr; }
 }
 @media(max-width:900px){
@@ -137,22 +118,12 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
   html.case-workspace .topbar .top-actions { display: none; }
   .case-home { padding: 6px 9px 16px; }
   .case-home .group,.case-home .bottom { display: flex; flex-direction: column; flex: none; max-height: none; }
-  .case-home .group .details { min-height: 397px; order: -1; }
   .case-home .casebucket { max-height: 355px; }
   .case-home .panelx .head { flex-shrink: 0; }
   .case-home .quick { max-width: none; }
 }
 @media(max-width:545px){
   .case-home .finder h2,.case-home .quick kbd { display: none; }
-  .case-home .info { flex-wrap: wrap; gap: 4px; }
-  .case-home .contacts .info { display: grid; grid-template-columns: 54px auto 1fr 28px; gap: 4px; }
-  .case-home .contacts .val { min-width: 0; }
-  .case-home .info .backnote { display: none; }
-  .case-home .val,.case-home .phone,.case-home .contacts .val { font-size: 13px; }
-  .case-home .phone { gap: 4px; }
-  .case-home .phone svg { display: none; }
-  .case-home .details .head { gap: 6px; }
-  .case-home .details h2 { width: 100%; white-space: normal; }
   .case-home .head .fl { gap: 5px; }
   .case-home .cardrow small { font-size: 11.5px; }
   .case-home .feed { margin: 0 10px; gap: 7px; padding: 6px 0; }
@@ -160,9 +131,6 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
   .case-home .feed small { font-size: 11px; }
   .case-home .feed .symbol { display: none; }
   .case-home button.action { padding: 0 6px; }
-  .case-home .group .details { min-height: 380px; }
-  .case-home .field { flex-wrap: wrap; }
-  .case-home .info label { min-width: 44px; }
 }
 .case-home .bottom { grid-template-columns: 1.18fr .87fr 1fr; flex: 1 0 254px; }
 .case-home .casebucket { min-height: 0; }
@@ -194,13 +162,8 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
 .case-home .head .count { color: var(--m); font-weight: 400; font-size: 13px; }
 .case-home .group { height: 0; min-height: 382px; }
 .case-home .group .panelx { min-height: 0; }
-.case-home .group .panelx.details { overflow: auto; }
-.case-home .group .people,.case-home .contacts,.case-home .facts { flex-shrink: 0; flex-basis: auto; }
 .case-home .bottom .panelx { min-height: 240px; }
-.case-home .info .phone { color: #34353b; }
-.case-home .field .copy { margin-left: -5px; }
 .case-home .info .phone.hit,.case-home .field .val.hit { color: #8b3d0f; }
-.case-home .info .phone .copy { margin-left: -4px; }
 .case-home .inbox .feed .des { flex: 1; }
 .case-home .pale { font-weight: 500; color: #646671; }
 .case-home .finder .tiny { font-size: 13px; }
@@ -222,18 +185,14 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
 @media(max-width:1060px){
   .case-home .bottom { grid-template-columns: 1fr 1fr; flex: none; }
   .case-home .net { grid-column: span 2; }
-  .case-home .details h2 { font-size: 14.5px; }
   .case-home .quick input { font-size: 13px; }
   .case-home .group { flex: none; height: 416px; }
-  .case-home .field .val { font-size: 13.5px; }
   .case-home .shortcuts { justify-content: space-around; }
 }
 @media(max-width:900px){
   .case-home .group { height: auto; min-height: 0; }
   .case-home .bottom .panelx,.case-home .group .panelx { flex: none; }
-  .case-home .group .panelx.details { min-height: 373px; }
   .case-home .group .panelx .head { padding: 8px 10px; }
-  .case-home .group .panelx.details .head { padding: 8px 0; }
   .case-home .group .panelx .casebucket { max-height: 340px; }
 }
 @media(max-width:520px){
@@ -242,10 +201,6 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
   .case-home .panelx .cardrow .descr b { font-size: 13px; }
   .case-home .liner .hub { font-size: 11px; }
   .case-home button.hub { padding: 4px; }
-  .case-home .info .val { font-size: 12.5px; }
-  .case-home .info .field { gap: 6px; }
-  .case-home .info .phone { font-size: 12px; }
-  .case-home .contacts .info { display: flex; flex-wrap: wrap; }
   .case-home .quick input { font-size: 16px; }
 }
 .case-home #echo { margin: 17px 10px 0; padding: 0; min-width: 0; }
@@ -262,12 +217,10 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
 @media(min-width:1061px) and (max-height:830px){
   .case-home { gap: 11px; padding-top: 5px; padding-bottom: 14px; }
   .case-home .group { min-height: 340px; flex: 1.55 0 340px; }
-  .case-home .group .head,.case-home .group .details .head { min-height: 46px; }
+  .case-home .group .head { min-height: 46px; }
   .case-home .liner { min-height: 54px; flex-basis: 54px; }
   .case-home .liner button.cardrow { padding-top: 4px; padding-bottom: 4px; }
   .case-home .cardrow small { margin-top: 2px; }
-  .case-home .info { min-height: 32px; }
-  .case-home .facts,.case-home .people,.case-home .contacts { padding: 7px 0; }
   .case-home .bottom,.case-home .bottom .panelx { min-height: 220px; }
   .case-home .bottom { flex: 1 0 220px; }
   .case-home .bottom .head { min-height: 45px; }
@@ -292,7 +245,7 @@ html.case-workspace .topbar nav#tabs.tabs button.tab { display: inline-flex; ali
 html.case-workspace .topbar #tabs.tabs button::before { display: none!important; }
 html.case-workspace .topbar nav#tabs.tabs .tab.active,html.case-workspace .topbar nav#tabs.tabs button:hover { color: var(--wine); font-weight: 590; }
 html.case-workspace .topbar nav#tabs.tabs .tab.active { background: transparent; }
-html.case-workspace .topbar nav#tabs.tabs .tab:not(.active):hover { background: #ffffff50!important; }
+html.case-workspace .topbar nav#tabs.tabs .tab:not(.active):hover { background: var(--case-nav-hover, #ffffff50)!important; }
 html.case-workspace .topbar #tabs .tab .tab-count { font-size: 11.5px; font-weight: 510; line-height: 19px; opacity: .88; color: inherit; background: transparent; margin: 0; letter-spacing: 0; }
 html.case-workspace .topbar nav#tabs.tabs.glass-ready::after { border-radius: 20px!important; background: var(--silk)!important; box-shadow: var(--shine)!important; border: none!important; }
 html.case-workspace .topbar .top-actions { margin-left: auto; gap: 11px; }
@@ -303,7 +256,7 @@ html.case-workspace .topbar .syncTray :is(button.offline-status,button.top-refre
 html.case-workspace .topbar .syncTray button.offline-status::before,html.case-workspace .topbar .syncTray button.offline-status::after { display: none!important; }
 html.case-workspace .topbar .syncTray .offline-status svg { color: #14806b; }
 html.case-workspace .topbar .syncTray button.top-refresh-btn { order: 2; width: 36px!important; padding: 0; }
-html.case-workspace .topbar .syncTray button:is(.offline-status,.top-refresh-btn):hover { background: #d5d9e35c!important; }
+html.case-workspace .topbar .syncTray button:is(.offline-status,.top-refresh-btn):hover { background: var(--case-nav-hover, #d5d9e35c)!important; }
 html.case-workspace .topbar .syncTray button:active,.case-home button:active { scale: .973; }
 .topbar .busyq svg { animation: spinQu .64s var(--apex-ease) infinite; }
 @keyframes spinQu{
@@ -358,44 +311,49 @@ html.case-workspace .topbar #topAddCaret svg { width: 12px; height: 12px; }
 #caseHome .miniFolder>span { position: absolute; top: 5px; left: 2px; right: 2px; height: 60%; border-radius: 3px; background: #fffffff2; transform: rotate(-2deg); box-shadow: 0 -1px 0 #ffffff88; }
 #caseHome .miniFolder:after { content: ""; position: absolute; inset: 7px 0 0; border-radius: 4px 4px 5px 5px; background: linear-gradient(160deg,color-mix(in srgb,var(--f) 59%,white),var(--f)); border: 1px solid #ffffff31; box-shadow: inset 0 1px 0 #ffffff4a,inset 0 -1px 0 #1b31550a,0 -1px 2px #34334410; }
 #caseHome .group>.panelx.details { padding: 0 clamp(18px,2vw,35px); background: linear-gradient(118deg,#ffffff6b,transparent 65%); }
-#caseHome .details .head { min-height: 73px; gap: 17px; padding: 3px 0 0; }
-#caseHome .details .head h2 { font-size: clamp(17px,1.47vw,23px); line-height: 1.4; font-weight: 655; letter-spacing: .008em; }
-#caseHome .details .head button.view,#caseHome .info .backnote { gap: 4px; font-weight: 500; }
 #caseHome :is(.head,.info,.participants) button:not(.active):hover,#caseHome .head button.nm:hover { color: var(--j); }
 #caseHome .chooser,#caseHome #ranges { display: flex; align-items: center; flex-wrap: nowrap; gap: 0; background: #787e901c; border-radius: 20px; padding: 3px; box-shadow: inset 0 .5px 1px #1c233508; }
 #caseHome .chooser button,#caseHome #ranges button { font-size: 12px; border-radius: 18px; line-height: 23px; padding: 0 13px; letter-spacing: .012em; font-weight: 500; color: #676c78; }
 #caseHome .chooser button.active,#caseHome #ranges button[aria-pressed=true] { color: #252731; font-weight: 570; background: linear-gradient(170deg,#fff,#ffffffeb); box-shadow: 0 .5px 1.5px #1c23351c,0 1.5px 4px #1c23350c; }
 #caseHome .chooser button.active { color: var(--wine); }
-#caseHome .vdetails { min-height: min-content; }
-#caseHome .facts,#caseHome .contacts { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); column-gap: 5%; }
-#caseHome .facts { padding: 0 0 12px; align-items: center; flex: 1.08 0 84px; }
-#caseHome .info { min-height: 34px; gap: 10px; }
-#caseHome .info label { font-size: 13px; font-weight: 430; color: var(--secondaryInk); }
-#caseHome .facts .info { position: relative; align-items: flex-start; flex-direction: column; gap: 5px; }
-#caseHome .facts .field { gap: 13px; min-height: 26px; }
-#caseHome .facts .val { font-size: 15.5px; font-weight: 550; line-height: 1.4; letter-spacing: .01em; }
-#caseHome .facts .info:first-child .val { margin-left: -.54em; font-variant-numeric: tabular-nums; letter-spacing: .002em; }
-#caseHome .facts .backnote { position: absolute; right: 0; top: 0; color: #476d9b; font-size: 12.5px; display: inline-flex; }
-#caseHome .people { padding: 12px 0 14px; flex: 2.4 0 166px; border-color: var(--hair); border-width: .75px; }
-#caseHome .participants { display: flex; gap: 10px; justify-content: space-between; align-items: center; flex: 1; min-height: 33px; }
-#caseHome .participants b { font-size: 15px; font-weight: 620; }
-#caseHome .participants .backnote { color: var(--secondaryInk); gap: 5px; }
-#caseHome .people .info label { min-width: 68px; }
-#caseHome .people .info { gap: 9px; }
-#caseHome .people .val { font-size: 14.5px; font-weight: 480; letter-spacing: .012em; }
+#caseHome .details .head { flex: none; padding: 0; gap: var(--apex-space-4); flex-wrap: nowrap; }
+#caseHome .details .head h2 {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  white-space: normal; overflow-wrap: anywhere; font-size: clamp(17px, 2.6cqw, 21px); line-height: 1.4; font-weight: 650;
+}
+#caseHome .case-actions { display: flex; flex: none; gap: var(--apex-space-4); }
+#caseHome .details :is(.view,.backnote) { min-height: 26px; gap: var(--apex-space-1); font-weight: 500; border-radius: var(--apex-radius-sm); }
+#caseHome .details .view { min-width: var(--apex-close-hit); min-height: var(--apex-close-hit); }
+#caseHome .details .view svg { color: inherit; }
+#caseHome .details .view[data-act="folder"] svg, #caseHome .facts .backnote { color: var(--kb-theme-ink); }
+#caseHome .details .view:hover { background: var(--kb-theme-soft); box-shadow: 0 0 0 var(--apex-space-1) var(--kb-theme-soft); }
+#caseHome .facts, #caseHome .contacts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 5%; }
+#caseHome .info label { min-width: 0; font-size: 13px; font-weight: 430; color: var(--secondaryInk); }
+#caseHome .facts .info { flex-direction: column; align-items: stretch; gap: var(--apex-space-1); }
+#caseHome .fact-label, #caseHome .participants { display: flex; align-items: center; gap: var(--apex-space-2); min-height: 30px; }
+#caseHome .fact-label .stage { flex: 0 1 auto; }
+#caseHome .facts .backnote { margin-left: auto; }
+#caseHome .facts .field { gap: var(--apex-space-2); min-height: 26px; }
+#caseHome .facts .val { font-size: 15px; font-weight: 560; line-height: 1.4; letter-spacing: .01em; }
+#caseHome .facts .full-width-number { margin-left: -.54em; padding-left: .54em; text-indent: -.54em; letter-spacing: 0; }
+#caseHome .participants { justify-content: space-between; }
+#caseHome .participants h3 { font-size: 15px; font-weight: 620; }
+#caseHome .participants small { margin-left: var(--apex-space-1); }
+#caseHome .people .info label { width: clamp(54px, 8cqw, 80px); overflow-wrap: anywhere; }
+#caseHome .people .info { gap: var(--apex-space-2); }
+#caseHome .people .val { font-size: 14.5px; font-weight: 480; }
 #caseHome .people .client { padding: 1px 7px; background: #eaf6f2; border-radius: 6px; color: #207262; }
 #caseHome .copy { width: 26px; height: 26px; color: #888e9f; border-radius: 8px; transition: color .18s,background .18s; cursor: pointer; }
 #caseHome .copy:hover { color: var(--j); background: #a6383010; }
-#caseHome .contacts { flex: 1.21 0 88px; padding: 13px 0 15px; align-items: center; }
-#caseHome .contacts .contactBlock { gap: 13px; align-items: center; display: flex; min-width: 0; }
+#caseHome .contactBlock { gap: var(--apex-space-3); }
+#caseHome .contacts .pers { min-width: 0; }
+#caseHome .whoRow { display: flex; gap: var(--apex-space-2); align-items: baseline; }
+#caseHome .contacts .val { font-size: 14.5px; font-weight: 570; }
+#caseHome .contacts label { max-width: 48%; font-size: 12.5px; }
+#caseHome .contacts .phone { gap: var(--apex-space-1); font-size: 14px; color: #414957; font-weight: 490; letter-spacing: .018em; }
 #caseHome .contactBlock .portrait { display: grid; place-content: center; flex-shrink: 0; width: 43px; height: 43px; border-radius: 50%; background: linear-gradient(148deg,#a2bde0,#5a7da8); color: white; font-size: 18px; font-weight: 510; text-shadow: 0 1px 1px #0001; box-shadow: inset 0 1px 1px #fff7,inset 0 -1px 1px #22385a11,0 2px 6px -3px #446b9e47; }
 #caseHome .contactBlock.clerk .portrait { background: linear-gradient(148deg,#acbebc,#548981); }
-#caseHome .whoRow { display: flex; gap: 9px; align-items: baseline; }
-#caseHome .contacts .val { min-width: 0; font-size: 15px; font-weight: 570; }
-#caseHome .contacts label { min-width: 0; font-size: 12.5px; }
-#caseHome .contacts .phone { margin-top: 3px; font-size: 14px; color: #414957; font-weight: 490; letter-spacing: .018em; white-space: nowrap; gap: 7px; }
 #caseHome .contacts .phone svg { color: #5f6c7d; }
-#caseHome .contacts .copy { align-self: flex-end; margin: 0 0 -3px -7px; }
 #caseHome .info.rowhit { box-shadow: 0 0 0 8px #fff5e4; background: #fff5e4; border-radius: 9px; }
 #caseHome .hit { background: #ffedca; box-shadow: 0 0 0 3px #ffedca; border-radius: 5px; }
 #caseHome #echo { margin: 12px 14px 0; }
@@ -457,8 +415,6 @@ html.case-workspace .topbar #topAddCaret svg { width: 12px; height: 12px; }
   html.case-workspace { --pane: #fff; --capsule: #fff; }
 }
 #caseHome .net { grid-column: auto; }
-#caseHome .panelx.details .head { flex-wrap: nowrap; }
-#caseHome .panelx.details .head .view { flex: none; }
 #caseHome .cardrow .descr { display: block; }
 html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
 @media(max-height:830px) and (min-width:901px){
@@ -472,14 +428,9 @@ html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
   #caseHome .finder .quick { height: 35px; }
   #caseHome .panelx:not(.details)>.head { min-height: 45px; padding: 0 17px; }
   #caseHome .bottom>.panelx>.head { min-height: 47px; padding: 1px 0 0; }
-  #caseHome .group>.panelx.details>.head { min-height: 59px; gap: 12px; }
   #caseHome .casebucket { padding: 0 8px 7px; }
   #caseHome .casebucket .liner { min-height: 52px; flex-basis: 52px; }
   #caseHome .cardrow .descr small { margin-top: 2px; }
-  #caseHome .facts { padding: 0 0 7px; flex-basis: 67px; }
-  #caseHome .people { padding: 7px 0 9px; flex-basis: 145px; }
-  #caseHome .people .info,#caseHome .participants { min-height: 31px; }
-  #caseHome .contacts { padding: 10px 0; flex-basis: 76px; }
   #caseHome .aglist .dated { min-height: 46px; }
   #caseHome .whenbody { gap: 0; }
   #caseHome .net .shortcuts { min-height: 46px; padding-bottom: 3px; }
@@ -491,7 +442,6 @@ html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
   #caseHome .aglist .dated { gap: 10px; }
   #caseHome .aglist .when { width: 56px; }
   #caseHome #ranges button { padding-inline: 9px; }
-  #caseHome .facts .val { font-size: 14.5px; }
   html.case-workspace .topbar nav#tabs.tabs button.tab { padding: 0 10px; }
 }
 @media(max-width:1100px){
@@ -506,14 +456,6 @@ html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
   #caseHome .inbox .feed button.action,#caseHome .net .head button.filing { padding-inline: 8px; }
   #caseHome .net .shortcuts button { font-size: 12px; }
   #caseHome .net .shortcuts button svg { display: none; }
-  #caseHome .group .details .head { gap: 9px; }
-  #caseHome .group .details h2 { font-size: 16.5px; }
-  #caseHome .contacts .contactBlock { gap: 8px; }
-  #caseHome .contactBlock .portrait { width: 38px; height: 38px; font-size: 16px; }
-  #caseHome .facts,#caseHome .contacts { column-gap: 3%; grid-template-columns: minmax(0,1.04fr) minmax(0,1fr); }
-  #caseHome .contacts .val,#caseHome .facts .val { font-size: 14px; }
-  #caseHome .facts .field { gap: 8px; }
-  #caseHome .contacts .phone { font-size: 13px; }
   #caseHome .cardrow .descr b { font-size: 13.5px; }
   #caseHome .cardrow .descr small { font-size: 11.5px; }
   #caseHome .liner .hub { padding: 5px 6px; font-size: 11.5px; }
@@ -536,7 +478,6 @@ html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
   #caseHome .inbox .feed .des small { white-space: normal; margin-top: 1px; line-height: 1.32; }
   #caseHome .bottom .feed { min-height: 59px; }
   #caseHome .quick input { font-size: 12.5px; }
-  #caseHome .chooser button { padding-inline: 10px; }
   #caseHome .aglist .when { width: 51px; }
   #caseHome .aglist .when small { font-size: 11px; }
   #caseHome .finder { padding-inline: 12px; }
@@ -557,7 +498,7 @@ html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
   #caseHome .group { gap: 0; overflow: hidden; }
   #caseHome .group>.panelx:first-child { border-right: 0; border-bottom: 1px solid var(--hair); }
   #caseHome .group>.panelx { flex: none; height: auto; }
-  #caseHome .group>.panelx.details { min-height: 389px; order: 0; padding: 0 16px; }
+  #caseHome .group>.panelx.details { padding: 0 var(--apex-space-4); }
   #caseHome .group .panelx .casebucket { flex: auto; height: auto; max-height: 320px; }
   #caseHome .group .panelx .casebucket .liner { flex: 0 0 58px; }
   #caseHome .finder { padding: 12px 12px 0; }
@@ -570,11 +511,7 @@ html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
   #caseHome .aglist { max-height: 222px; flex: auto; }
   #caseHome .aglist .dated { min-height: 53px; }
   #caseHome .aglist .when { width: 61px; }
-  #caseHome .group .details .head { min-height: 56px; }
   #caseHome .bottom .net,#caseHome .bottom .sched { min-height: 251px; }
-  #caseHome .people { padding: 8px 0 10px; }
-  #caseHome .facts { flex-basis: 72px; }
-  #caseHome .contacts { flex-basis: 80px; }
 }
 @media(max-width:610px){
   html.case-workspace .shell>.topbar { min-height: 51px!important; padding: 6px 10px 5px!important; gap: 6px; }
@@ -586,24 +523,10 @@ html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
   #caseHome { padding-inline: 9px; }
   #caseHome .bottom>.panelx,#caseHome .group { border-radius: 17px; }
   #caseHome .bottom>.panelx { padding-inline: 13px; }
-  #caseHome .group .details .head { flex-wrap: wrap; gap: 8px; padding: 16px 0; }
-  #caseHome .group .details .head h2 { white-space: normal; width: 100%; font-size: 17px; }
-  #caseHome .facts,#caseHome .contacts { display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
-  #caseHome .facts .field { gap: 14px; flex-wrap: nowrap; }
-  #caseHome .group .info { flex-wrap: nowrap; }
-  #caseHome .facts .info { gap: 1px; }
-  #caseHome .people .info { gap: 6px; min-height: 38px; }
-  #caseHome .people .info label { min-width: 39px; font-size: 12px; }
-  #caseHome .people .info .val { font-size: 13px; }
-  #caseHome .people .client { font-size: 11px; padding: 0 5px; }
-  #caseHome .contacts .contactBlock { gap: 13px; }
-  #caseHome .contacts .contactBlock .phone svg { display: inline; }
-  #caseHome .group>.panelx.details { min-height: 0; }
   #caseHome .finder .quick input { font-size: 14px; }
   #caseHome .liner button.cardrow { gap: 8px; padding-left: 4px; }
   #caseHome .cardrow .descr b { font-size: 13px; }
   #caseHome .liner .hub { gap: 1px; margin-right: 1px; font-size: 11.5px; }
-  #caseHome .group .details .head .chooser button { font-size: 13px; }
   #caseHome .inbox .feed button.action { font-size: 12px; }
   #caseHome .bottom .head h2,#caseHome .bottom .head .nm { font-size: 16px; }
   #caseHome .bottom>.panelx>.head { min-height: 52px; }
@@ -653,19 +576,11 @@ html.case-workspace .topbar .syncTray button.busyq svg { color: #167968; transfo
   #caseHome .bottom .head .nm { gap: 4px; }
   #caseHome .casebucket .liner { flex-grow: 0; flex-basis: 58px; }
 }
-@media (max-width: 760px) {
-  body.embedded-host #caseHome {
-    padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
-    scroll-padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
-  }
-}
 @media(max-width:360px){
   #caseHome #ranges button { padding-inline: 5px; }
   #caseHome .bottom .head .nm { font-size: 14.5px; }
   #caseHome .net .shortcuts button svg { display: none; }
   #caseHome .whenbody em { display: block; margin: 1px 0; }
-  #caseHome .people .info { gap: 4px; }
-  #caseHome .people .info label { min-width: 32px; }
 }
 @media(min-width:901px) and (max-height:735px){
   #caseHome { padding-block: 1px 10px; gap: 10px; }
@@ -674,8 +589,6 @@ html.case-workspace .topbar .syncTray button.busyq svg { color: #167968; transfo
   #caseHome .bottom>.panelx { padding-bottom: 5px; }
   #caseHome .group { flex-basis: 355px; min-height: 355px; }
   #caseHome .casebucket .liner { min-height: 50px; flex-basis: 50px; }
-  #caseHome .group>.panelx.details>.head { min-height: 55px; }
-  #caseHome .contacts { flex-basis: 69px; }
 }
 @media(prefers-reduced-motion:no-preference){
   #caseHome #caseHomePanel[open] { animation: softStart .19s var(--apex-ease); }
@@ -704,65 +617,20 @@ html.case-workspace .topbar .syncTray button.busyq svg { color: #167968; transfo
 #caseHome #caseHomePanel[open] .aglist .dated:hover { color: var(--wine); }
 
 /* 短标签直接切换，较长的组合用单行选择器和就地展开的程序菜单。 */
-#caseHome .details .head { flex-shrink: 0; }
-#caseHome .chooser { max-width: 52%; flex-wrap: nowrap; }
 #caseHome .chooser button { flex: none; }
-#caseHome .group .head > .stage, #caseHome .cardrow .descr .stage {
+#caseHome .cardrow .descr .stage {
   display: inline-block; vertical-align: -1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%;
 }
 #caseHome .hp-switch {
-  flex: none; max-width: 41%; height: 31px; gap: 9px; padding: 0 12px; border-radius: 17px;
+  min-width: 0; height: 28px; gap: var(--apex-space-2); padding: 0 var(--apex-space-3); border-radius: 17px;
   color: var(--wine); background: var(--kb-theme-soft, #ac403510);
   font-size: 13px; font-weight: 570; box-shadow: inset 0 0 0 1px var(--hair);
 }
 #caseHome .hp-switch:is(:hover,[aria-expanded=true]) { box-shadow: var(--shine); background: var(--silk); }
 #caseHome .hp-switch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#caseHome .hp-switch small { color: var(--secondaryInk); font-size: 12px; border-left: 1px solid var(--hair); padding-left: 9px; }
+#caseHome .hp-switch small { color: var(--secondaryInk); font-size: 12px; }
 #caseHome .hp-switch svg { transform: rotate(90deg); transition: transform .16s var(--apex-ease); }
 #caseHome .hp-switch[aria-expanded=true] svg { transform: rotate(-90deg); }
-#caseHome .group .details .head:has(.hp-switch) h2 {
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal;
-  overflow-wrap: anywhere; line-height: 1.35; font-size: clamp(16px,1.27vw,20px);
-}
-@media (min-width:611px) {
-  #caseHome .vdetails:has(.people > :nth-child(5)) .facts { flex-basis: 64px; padding-bottom: 6px; }
-  #caseHome .vdetails:has(.people > :nth-child(5)) .people { padding-block: 6px; }
-  #caseHome .vdetails:has(.people > :nth-child(5)) :is(.participants,.people .info) { min-height: 30px; }
-  #caseHome .vdetails:has(.people > :nth-child(5)) .contacts { flex-basis: 71px; padding-block: 10px; }
-}
-@media (max-width:610px) {
-  #caseHome .hp-switch { max-width: calc(100% - 88px); }
-}
-@media (max-width: 660px) {
-  #caseHome .chooser { max-width: 100%; }
-  #caseHome .group .details .head:has(.chooser) { flex-wrap: wrap; }
-  #caseHome .group .details .head:has(.chooser) h2 { width: 100%; }
-}
-@media (max-width: 380px) {
-  #caseHome .group .details .head .chooser button { padding-inline: 7px; font-size: 12px; }
-}
-@media (min-width: 901px) {
-  /* 名单特别长时，只滚动名单，保留上下两端的案号和经办人。 */
-  #caseHome .vdetails:has(.people > :nth-child(6)) { min-height: 0; }
-  #caseHome .vdetails .people:has(> :nth-child(6)) {
-    flex-shrink: 1; min-height: 116px; overflow-y: auto; scrollbar-width: thin;
-  }
-  #caseHome .vdetails .people:has(> :nth-child(6)) .info { flex-basis: auto; }
-}
-#caseHome .details .head h2 { flex: 0 1 auto; }
-#caseHome .contacts { row-gap: 16px; }
-#caseHome .contacts .pers { min-width: 0; }
-#caseHome .contacts .phone, #caseHome .whoRow { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
-#caseHome .contacts .phone span { min-width: 0; }
-#caseHome .people .info, #caseHome .contacts .info { flex-shrink: 0; }
-#caseHome .people .info label { max-width: 30%; overflow-wrap: anywhere; }
-#caseHome .people .info .val { min-width: 0; }
-#caseHome .people .info { padding-block: 2px; }
-#caseHome .facts .field { max-width: 100%; }
-
-#caseHome .facts .info:first-child .val { margin-left: 0; }
-#caseHome .facts .info:first-child .val.full-width-number { margin-left: -.54em; }
-#caseHome .unassigned { margin-bottom: 12px; }
 #caseHome .home-blank, #caseHome .home-error { text-align: center; padding: 16px; color: var(--secondaryInk); font-size: 13px; }
 #caseHome .home-error { color: var(--wine); padding: 5px; }
 #caseHome .home-blank { margin: auto; }
@@ -776,6 +644,7 @@ html.case-workspace .topbar .syncTray button.offline-status:not(.ready) svg path
 html.case-workspace .topbar #topAddMenu .add-action-split { background: linear-gradient(180deg, color-mix(in srgb, var(--kb-theme-primary) 77%, white), var(--kb-theme-primary)); }
 html.case-workspace.dark-mode:not(.embedded-host) { background: #191c24 !important; }
 html.case-workspace.dark-mode {
+  --case-nav-hover: var(--apex-glass-border);
   --primaryInk: #f2f3f6; --secondaryInk: #b9bfcb; --hair: #f8fbff1a; --pane: #262a32f5;
   --silk: linear-gradient(145deg,#494e5a,#3c414d); --capsule: #3a3e48;
   --shine: inset 0 1px 0 #ffffff1f, 0 1px 5px #0003;
@@ -792,6 +661,14 @@ html.case-workspace.dark-mode {
 .dark-mode #caseHome .head svg, .dark-mode #caseHome #ranges button, .dark-mode #caseHome .chooser button,
 .dark-mode #caseHome .net .shortcuts button svg, .dark-mode #caseHome .copy, .dark-mode #caseHome .liner .hub,
 .dark-mode #caseHome .info .backnote, .dark-mode #caseHome .quick input::placeholder { color: var(--secondaryInk); }
+.dark-mode #caseHome :is(.empty,.ghost,.contacts .phone svg,.cardrow small span) { color: var(--m); }
+.dark-mode #caseHome .ghost:hover { color: var(--j); }
+.dark-mode #caseHome .major { background: var(--kb-theme-soft); border-color: var(--hair); }
+.dark-mode #caseHome .major:hover { background: var(--capsule); }
+.dark-mode #caseHome :is(.inbox .head .chip,.net .feed .stamp,.bottom .symbol,.whenbody em) { color: var(--danger); background: var(--danger-bg); }
+.dark-mode #caseHome :is(.fact-label > .stage,.ansname .pill,.bottom .symbol.blue) { color: #97bffa; background: #4785cd1a; }
+.dark-mode #caseHome :is(.people .client,.net .feed .stamp.ok,.bottom .symbol.green) { color: var(--success); background: var(--success-bg); }
+.dark-mode #caseHome .bottom .symbol { box-shadow: none; }
 .dark-mode #caseHome .finder .quick, .dark-mode #caseHome kbd, .dark-mode #caseHome .net .shortcuts button, .dark-mode #caseHome .inbox .feed button.action {
   background: #393f4a; color: var(--primaryInk); border-color: var(--hair); box-shadow: none;
 }

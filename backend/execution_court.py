@@ -393,7 +393,19 @@ def build_execution_basis_updates(facts: dict[str, Any], draft: dict[str, Any],
     expected_number = _text(facts.get("basis_document_number")) or _text(facts.get("basis_number"))
     issuer = _text(facts.get("basis_issuer"))
     original = {"layyId": draft_id, "fyId": court_id, "ysfyid": "", "ysajbh": "", "ysfymc": ""}
-    if linked_case is not None:
+    code, label = resolve_basis_category(facts.get("basis_type", ""), official_options)
+    if label == "国内仲裁":
+        from .execution_filing import arbitration_basis_issues
+
+        issues = arbitration_basis_issues(facts)
+        if issues:
+            raise HTTPException(422, {"message": issues[0]["message"], "issues": issues})
+        # The portal's original-case picker is restricted to these court categories.
+        if linked_case or code.rsplit("-", 1)[-1] in {"1", "2", "3", "4", "10"}:
+            raise HTTPException(422, "官网仲裁类别与原审案件选项冲突，请核对")
+        number = _text(facts["basis_document_number"])
+        issuer_id, issuer_name = "", issuer
+    elif linked_case is not None:
         number = _text(linked_case.get("cah"))
         issuer_id = _text(linked_case.get("nfydm"))
         issuer_name = _text(linked_case.get("cfydmTranslateText"))
@@ -411,8 +423,7 @@ def build_execution_basis_updates(facts: dict[str, Any], draft: dict[str, Any],
             raise HTTPException(422, "请核对执行依据文书对应的作出执行依据单位")
         number = _manual_case_number(expected_number)
         issuer_id, issuer_name = manual_issuer
-    original["ysajah"] = number
-    code, label = resolve_basis_category(facts.get("basis_type", ""), official_options)
+    original["ysajah"] = "" if label == "国内仲裁" else number
     basis = {"layyId": draft_id, "fyId": court_id, "zxyjlb": code, "zxyjmc": label,
              "zxyjAh": number, "jbjg": issuer_id, "jbjgMc": issuer_name}
     return original, basis
@@ -828,7 +839,10 @@ def _matches_execution_basis(record: Any, expected: dict[str, Any]) -> bool:
     return (isinstance(record, dict)
             and _text(record.get("zxyjlb")) == _text(expected["zxyjlb"])
             and _case_number(record.get("zxyjAh")) == _case_number(expected["zxyjAh"])
-            and _text(record.get("jbjg")) == _text(expected["jbjg"]))
+            and _text(record.get("jbjg")) == _text(expected["jbjg"])
+            and (expected["zxyjmc"] != "国内仲裁" or (
+                _text(record.get("zxyjmc")) == expected["zxyjmc"]
+                and _case_number(record.get("jbjgMc")) == _case_number(expected["jbjgMc"]))))
 
 
 def _matches_original_case(layy: dict[str, Any], original: dict[str, Any]) -> bool:
@@ -899,7 +913,8 @@ def execution_official_check(facts: dict[str, Any], materials: list[dict[str, An
             warnings.append("执行依据文书文号与本地不一致")
         if _text(basis.get("zxyjmc")) != _text(facts.get("basis_type")):
             warnings.append("执行依据类别与本地不一致")
-        if _text(facts.get("basis_issuer")) and _normalise_court_name(basis.get("jbjgMc")) != _normalise_court_name(facts["basis_issuer"]):
+        issuer_key = _case_number if facts.get("basis_type") == "国内仲裁" else _normalise_court_name
+        if _text(facts.get("basis_issuer")) and issuer_key(basis.get("jbjgMc")) != issuer_key(facts["basis_issuer"]):
             warnings.append("作出执行依据单位与本地不一致")
         target, target_issues = _execution_target_values(facts)
         for target_issue in target_issues:
@@ -1618,7 +1633,7 @@ async def _write_execution_payment_account(facts: dict[str, Any], state: dict[st
 async def _resolve_execution_court(facts: dict[str, Any], api) -> dict[str, Any]:
     from .automated_filing import _filing_tree_nodes, _normalise_court_name
 
-    court_name, number = _text(facts.get("court_name")), _text(facts.get("basis_number"))
+    court_name = _text(facts.get("court_name"))
     tree = await api("GET", "/yzw-zxfw-lafw/api/v3/pz/court/tree/all")
     requested = _normalise_court_name(court_name)
     matches = {_text(x.get("value")) for x in _filing_tree_nodes(tree)
@@ -1632,6 +1647,32 @@ async def _resolve_execution_court(facts: dict[str, Any], api) -> dict[str, Any]
             or not isinstance(types, list) or not any(isinstance(x, dict) and x.get("value") == EXECUTION_CASE_TYPE for x in types)):
         raise HTTPException(422, "官网未确认该法院支持申请执行")
     options = await api("GET", "/yzw-zxfw-lafw/api/v3/layy/listMz")
+    case = manual_issuer = None
+    if facts.get("basis_type") == "国内仲裁":
+        if _text(court["sfId"]) == "110000" and isinstance(options, list):
+            options = [item for item in options if isinstance(item, dict) and item.get("value") != "1501_11400101-6"]
+    else:
+        case, manual_issuer = await _resolve_execution_case(facts, court, api)
+    original, basis = build_execution_basis_updates(
+        facts, {"id": "lookup", "fyid": court_id, "ajlx": EXECUTION_CASE_TYPE},
+        options, case, manual_issuer=manual_issuer,
+    )
+    original.pop("layyId")
+    basis.pop("layyId")
+    template = await api("GET", "/yzw-zxfw-lafw/api/v3/pz/layymb/" + court_id + "/" + EXECUTION_CASE_TYPE)
+    slots = template.get("sscl") if isinstance(template, dict) else None
+    slot_names = [_text(x['name']) for x in slots or []
+                  if isinstance(x, dict) and _text(x.get('name')) and _text(x.get('sfxs')) in {"", "1"}]
+    return {"court_id": court_id, "province_id": _text(court["sfId"]), "city": _text(court.get("cs")),
+            "original": original, "basis": basis, "slots": slot_names,
+            "company_phone_fields": _execution_company_phone_fields(template),
+            "agent_address_field": _execution_agent_address_field(template)}
+
+
+async def _resolve_execution_case(facts: dict[str, Any], court: dict[str, Any], api):
+    from .automated_filing import _filing_tree_nodes, _normalise_court_name
+
+    court_id, number = _text(court["id"]), _text(facts.get("basis_number"))
     cases = await api("POST", "/yzw-zxfw-ajfw/api/v1/ysajlist", {
         "sfsx": 1, "ajlb": "1501_000001-0300;1501_000001-1300;", "sfid": _text(court["sfId"]),
     })
@@ -1673,20 +1714,7 @@ async def _resolve_execution_court(facts: dict[str, Any], api) -> dict[str, Any]
                 raise HTTPException(422, "官网显示执行依据案号尚未结案，请核对")
             if not _text(official_case.get("dsxrq")) and _text(official_case.get("cajlb")) != "1501_000001-1300":
                 raise HTTPException(422, "官网尚未确认执行依据案号生效，请核对")
-    template = await api("GET", "/yzw-zxfw-lafw/api/v3/pz/layymb/" + court_id + "/" + EXECUTION_CASE_TYPE)
-    slots = template.get("sscl") if isinstance(template, dict) else None
-    slot_names = [_text(x['name']) for x in slots or []
-                  if isinstance(x, dict) and _text(x.get('name')) and _text(x.get('sfxs')) in {"", "1"}]
-    original, basis = build_execution_basis_updates(
-        facts, {"id": "lookup", "fyid": court_id, "ajlx": EXECUTION_CASE_TYPE},
-        options, case, manual_issuer=manual_issuer,
-    )
-    original.pop("layyId")
-    basis.pop("layyId")
-    return {"court_id": court_id, "province_id": _text(court["sfId"]), "city": _text(court.get("cs")),
-            "original": original, "basis": basis, "slots": slot_names,
-            "company_phone_fields": _execution_company_phone_fields(template),
-            "agent_address_field": _execution_agent_address_field(template)}
+    return case, manual_issuer
 
 
 def _execution_agent_type_matches(record: dict[str, Any], code: str) -> bool:
@@ -1744,17 +1772,14 @@ def _execution_agent_field_mismatches(record: dict[str, Any], payload: dict[str,
 
 def execution_draft_facts(facts: dict[str, Any]) -> dict[str, Any]:
     """Resolve field defaults for current and previously saved tasks."""
-    from .execution_filing import infer_execution_basis_type, normalize_execution_basis_type
+    from .execution_filing import projected_execution_basis_type
 
     facts = dict(facts)
-    category = normalize_execution_basis_type(facts.get("basis_type"))
+    category = projected_execution_basis_type(facts)
     if category:
-        facts["basis_type"] = category
-    else:
-        category = infer_execution_basis_type(facts)
-        if category:
-            facts["basis_type"] = category
+        if not _text(facts.get("basis_type")):
             facts["basis_type_inferred"] = True
+        facts["basis_type"] = category
     agents = facts.get("agents")
     if _text(facts.get("representation_mode")) in {"", "unknown"} and isinstance(agents, list) and any(
             isinstance(agent, dict) and _text(agent.get("name")) for agent in agents):
@@ -1774,7 +1799,7 @@ def execution_preflight(facts: dict[str, Any], materials: list[dict[str, Any]], 
                         agent_address_default="") -> list[dict[str, Any]]:
     """Report actionable blockers before allocating or mutating an official draft."""
     from .automated_filing import _gender_from_id_number, _validate_agent_certificates
-    from .execution_filing import execution_basis_number_category
+    from .execution_filing import arbitration_basis_issues, execution_basis_number_category
 
     facts = execution_draft_facts(facts)
     issues = []
@@ -1790,11 +1815,13 @@ def execution_preflight(facts: dict[str, Any], materials: list[dict[str, Any]], 
     number_category = execution_basis_number_category(facts)
     if facts.get("basis_type_conflict"):
         issue("basis_type", "材料中的执行依据类别不一致，请核对本次申请所依据的生效文书")
+    elif category == "国内仲裁":
+        issues.extend(arbitration_basis_issues(facts))
     elif (category and category != "民商") or (number_category and number_category != "民商"):
         issue("basis_type", "该执行依据类别暂不支持自动写入，可在官网办理")
     elif not category and not facts.get("basis_document_number_unresolved"):
         issue("basis_type", "未能从现有材料确定执行依据类别，请核对本次申请所依据的文书")
-    if not (_text(facts.get("basis_number")) or _text(facts.get("basis_document_number"))):
+    if category != "国内仲裁" and not (_text(facts.get("basis_number")) or _text(facts.get("basis_document_number"))):
         issue("basis_number", "请补充原审案号或执行依据文书文号")
     if facts.get("basis_document_number_unresolved"):
         issue("basis_document_number", "未能从材料核实执行依据文书文号，请核对本次申请所依据的生效文书")
@@ -1915,7 +1942,7 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
     if draft_id and resolution.get("key") == resolution_key:
         await mark("resume", "正在核对原官网草稿，继续未完成的步骤")
     else:
-        await mark("court", "正在核对法院和原审案件")
+        await mark("court", "正在核对法院和执行依据")
         resolution = {**await _resolve_execution_court(facts, api), "key": resolution_key}
     court_id = resolution["court_id"]
     if state.get("court_id") and state["court_id"] != court_id:
@@ -1999,6 +2026,8 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
     planned_names.update((EXECUTION_PROPERTY_SLOT, name) for name in property_names)
     original = {**resolution["original"], "layyId": draft_id}
     basis = {**resolution["basis"], "layyId": draft_id}
+    if basis["zxyjmc"] == "国内仲裁" and any(_text(layy.get(key)) for key in ("ysajbh", "ysajah", "ysfyid", "ysfymc", "ysajAjbs")):
+        raise HTTPException(409, "官网草稿已关联原审案件，不能直接改为国内仲裁，请先核对")
     if ((_text(layy.get("ysajbh")) and _text(layy.get("ysajbh")) != original["ysajbh"])
             or (_text(layy.get("ysajah")) and _case_number(layy.get("ysajah")) != _case_number(original["ysajah"]))):
         raise HTTPException(409, "官网草稿已有其他案号，请先核对")

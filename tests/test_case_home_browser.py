@@ -62,7 +62,8 @@ class CaseHomeBrowser(unittest.TestCase):
             return route.abort()
         path = url.path
         if path.startswith("/api/"):
-            if path in {API + x for x in ("dashboard","events","cases","todos","hearings","preservations","appeals",
+            series_read = route.request.method == "GET" and path.startswith(API + "series/")
+            if series_read or path in {API + x for x in ("dashboard","events","cases","todos","hearings","preservations","appeals",
                                                         "offline-snapshot","judicial-messages")}:
                 response = self.client.get(path + "?" + url.query)
                 return route.fulfill(status=response.status_code, json=response.json())
@@ -127,6 +128,80 @@ class CaseHomeBrowser(unittest.TestCase):
 
         frame.locator("#caseHome .cardrow").first.wait_for()
         return page, frame, errors, shot
+
+    def test_series_header_continues_case_background(self):
+        from io import BytesIO
+        from PIL import Image
+
+        series = self.client.post(API + "series", json={
+            "title": "示例买卖合同系列案", "children": [{"display_name": "示例子案"}],
+        }).json()
+        page, frame, errors, shot = self.open_home()
+        page.evaluate("id => openCaseManagerTab({caseId:id})", series["id"])
+        loc = frame.locator
+        loc('.series-view-tab[aria-current]').wait_for()
+        self.assertFalse(loc("#drawerMask").is_visible())
+        loc('[data-series-workspace-tab="children"]').click()
+        loc('.series-table-wrap').wait_for()
+        # Compare adjacent rows across the iframe boundary, clear of the tab shadow and buttons.
+        box = page.locator(".tab-page.active iframe.tab-iframe").bounding_box()
+        for mode in ("light", "dark"):
+            page.emulate_media(color_scheme=mode)
+            loc("html.dark-mode" if mode == "dark" else "html:not(.dark-mode)").wait_for()
+            strip = page.screenshot(scale="css", clip={
+                "x": box["x"] + 8, "y": box["y"] - 1, "width": 4, "height": 2,
+            })
+            pixels = Image.open(BytesIO(strip)).convert("RGB")
+            for x in range(pixels.width):
+                before, after = pixels.getpixel((x, 0)), pixels.getpixel((x, 1))
+                self.assertLessEqual(max(abs(a-b) for a, b in zip(before, after)), 3, (mode, before, after))
+            shot("series-header-" + mode)
+        page.set_viewport_size({"width": 900, "height": 780})
+        self.assertFalse(loc("#tabs").is_visible())
+        loc('.series-back-link').click()
+        loc('#tabs [data-tab="cases"]').wait_for()
+        self.assertFalse(loc("#drawer").is_visible())
+        self.assertEqual(errors, [])
+
+    def test_dark_home_contrast(self):
+        page, frame, errors, shot = self.open_home()
+        search = frame.locator("#searchQ")
+        page.emulate_media(color_scheme="dark")
+        frame.locator("html.dark-mode").wait_for()
+
+        def check_text(target):
+            # Composite translucent surfaces in paint order before measuring the text.
+            contrast = target.evaluate("""el => {
+                const ctx = document.createElement('canvas').getContext('2d');
+                const paint = color => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); };
+                const layers = [];
+                for (let n = el; n; n = n.parentElement) layers.push(getComputedStyle(n).backgroundColor);
+                layers.reverse().forEach(paint);
+                const luminance = () => {
+                    const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, v => {
+                        v /= 255;
+                        return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+                    });
+                    return .2126*r + .7152*g + .0722*b;
+                };
+                const bg = luminance();
+                paint(getComputedStyle(el).color);
+                const fg = luminance();
+                return (Math.max(fg,bg) + .05) / (Math.min(fg,bg) + .05);
+            }""")
+            self.assertGreaterEqual(contrast, 4.5, str(target))
+
+        row = frame.locator("#bucket .liner:not(.chosen) .cardrow").first
+        row.hover()
+        check_text(row.locator("b"))
+        check_text(row.locator("small"))
+        shot("dark-hover")
+        search.fill("松屿 书记员电话")
+        check_text(frame.locator("#echo .major").first)
+        search.fill("无匹配示例案件")
+        check_text(frame.locator("#bucket .empty"))
+        check_text(frame.locator("#bucket .empty .ghost"))
+        self.assertEqual(errors, [])
 
     def test_home_layout_full_storage(self):
         page, frame, errors, _ = self.open_home()
@@ -376,6 +451,95 @@ class CaseHomeBrowser(unittest.TestCase):
         self.assertAlmostEqual(int(split.get_attribute("aria-valuenow")),61,delta=1)
         check_fit()
         self.assertFalse(errors,errors)
+
+    def test_home_case_folder(self):
+        page, frame, errors, _ = self.open_home()
+        opened = []
+
+        def open_folder(route):
+            opened.append((route.request.method, urlsplit(route.request.url).path))
+            if len(opened) == 1:
+                return route.fulfill(json={"ok": True})
+            return route.fulfill(status=409, json={"detail": "请先为案件绑定本地文件夹"})
+
+        page.route("**/api/case-manager/cases/*/folder-binding/open", open_folder)
+        loc = frame.locator
+        folder = loc("#dataView").get_by_role("button", name="打开本地案件文件夹")
+        loc('#dataView [data-act="stage"][data-ref="1"]').click()
+        with page.expect_response("**/folder-binding/open"):
+            folder.click()
+        self.assertFalse(loc("#drawer.show").is_visible())
+        loc("#searchQ").fill("白榆")
+        folder.press("Enter")
+        loc("#toast.show").filter(has_text="请先为案件绑定本地文件夹").wait_for()
+        loc("#caseHome").evaluate("()=>{noteCaseServerFailure(true); enterOfflineMode()}")
+        folder.click()
+        loc("#toast.show").filter(has_text="连接本地服务").wait_for()
+        self.assertEqual(opened, [("POST", f"{API}cases/{cid}/folder-binding/open") for cid in self.ids[:2]])
+        self.assertFalse(errors, errors)
+
+    def test_home_summary_whole_rows(self):
+        page, frame, errors, shot = self.open_home()
+        loc = frame.locator
+        card = loc("#dataView")
+        card.evaluate("""() => {
+            const item = {
+                id: 999, title: '示例建设工程施工合同纠纷'.repeat(8),
+                parties: Array.from({length: 12}, (_,i) => ({role: i ? '被告' : '原告',
+                    name: '示例建设工程有限公司'.repeat(i ? 1 : 6) + i, party_group: i ? 'other' : 'client'})),
+                case_numbers: Array.from({length: 10}, (_,i) => ({number_type:'恢复执行',
+                    case_no:'（2026）例01执恢' + (3000+i) + '号', court:'示例市明湖区人民法院',
+                    handler_contact:'法官示例甲 020-00001234'})),
+                court_contact: serializeContactGroups({litigation: Array.from({length: 4}, (_,i) =>
+                    ({name:'示例联系人' + i, phone:'020-0000300' + i, pinned:true, order:i}))}, 'court')
+            };
+            caseHomeReceiveSnapshot({cases:{active:[item]}});
+        }""")
+
+        def check_rows():
+            problems = card.evaluate("""el => {
+                const result = [];
+                const bounds = el.getBoundingClientRect();
+                let bottom = bounds.top;
+                for (const sel of ['.head','.facts','.people','.contact-section']) {
+                    const box = el.querySelector(sel).getBoundingClientRect();
+                    if (box.top < bottom - 1 || box.bottom > bounds.bottom + 1) result.push([sel, box.top, box.bottom]);
+                    bottom = box.bottom;
+                }
+                for (const sel of ['.people','.contacts']) {
+                    const list = el.querySelector(sel);
+                    const box = list.getBoundingClientRect();
+                    const rows = Array.from(list.querySelectorAll('.info'), row => row.getBoundingClientRect());
+                    if (box.height < rows[0].height - 1) result.push([sel, 'empty']);
+                    for (const r of rows) {
+                        const visible = Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top);
+                        if (visible > 1 && visible < r.height - 1) result.push([sel, visible, r.height]);
+                    }
+                }
+                if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) result.push('card overflow');
+                return result;
+            }""")
+            self.assertEqual(problems, [], card.bounding_box())
+
+        split = loc(".home-split")
+        for key in ["Home", "ArrowDown", "ArrowDown", "ArrowDown", "End"]:
+            split.press(key)
+            check_rows()
+        group = loc("#caseHome .group")
+        for height in [304, 340, 386, 410, 474]:
+            group.evaluate("(el,h)=>el.style.flex='0 0 '+h+'px'", height)
+            check_rows()
+        group.evaluate("el=>el.style.removeProperty('flex')")
+        for sel in [".people", ".contacts"]:
+            card.locator(sel + " .info").last.scroll_into_view_if_needed()
+            self.assertGreater(card.locator(sel).evaluate("el=>el.scrollTop"), 0)
+        card.evaluate("()=>caseHomeShow(true)")
+        check_rows()
+        page.set_viewport_size({"width":390,"height":844})
+        split.press("Home")
+        check_rows()
+        shot("short-summary")
+        self.assertFalse(errors, errors)
 
     def test_case_home(self):
         page, frame, errors, shot = self.open_home()

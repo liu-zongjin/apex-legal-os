@@ -9757,14 +9757,6 @@ body.dark-mode mark.detail-search-mark.detail-search-active {
   color: var(--text-secondary);
 }
 
-.submit-progress.url-import-glow {
-  position: relative;
-  isolation: isolate;
-  min-height: 100px;
-}
-.url-import-glow > :is(.progress-spinner, #progress-text) { visibility: hidden; }
-.url-import-glow .summary-glow-status { padding-inline: 16px; font-size: 13px; }
-
 .progress-spinner {
   width: 18px; height: 18px;
   border: 2.5px solid var(--border);
@@ -19996,20 +19988,6 @@ body.density-compact .article-card-list .card-list-content {
     display: none !important;
   }
 
-  #tab-page-main > .topbar .toggle-label {
-    width: 38px !important;
-    height: 22px !important;
-  }
-
-  #tab-page-main > .topbar .toggle-slider::after {
-    width: 18px !important;
-    height: 18px !important;
-  }
-
-  #tab-page-main > .topbar .toggle-label input:checked + .toggle-slider::after {
-    transform: translateX(16px) !important;
-  }
-
   #tab-page-main > .topbar .topbar-right {
     grid-column: 1 / -1 !important;
     grid-row: 2 !important;
@@ -24591,8 +24569,9 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
 
   #tab-page-main > .topbar .topbar-right {
     display: grid !important;
-    grid-template-columns: minmax(0,1fr) 88px 42px 42px !important;
-    gap: 8px !important;
+    /* 探索、添加知识、密度、主题和排序共用第二行。 */
+    grid-template-columns: 42px minmax(0, 1fr) 64px repeat(2, 42px) !important;
+    gap: var(--apex-space-2) !important;
   }
 
   #tab-page-main > .topbar .btn-primary {
@@ -24607,7 +24586,7 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
   }
 
   #tab-page-main > .topbar .density-menu,
-  #tab-page-main > .topbar .density-trigger { width: 88px !important; }
+  #tab-page-main > .topbar .density-trigger { width: 100% !important; }
 
   #tab-page-main > .topbar .density-trigger,
   #tab-page-main > .topbar .topbar-right > .btn-icon {
@@ -24619,6 +24598,10 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
   }
 
   #tab-page-main > .topbar .topbar-right > .btn-icon { width: 42px !important; }
+
+  @media (max-width: 350px) {
+    #tab-page-main > .topbar .topbar-right { gap: var(--apex-space-1) !important; }
+  }
 
   #tab-page-main > .topbar > .quick-tools-panel {
     grid-template-columns: 42px minmax(0,1fr) !important;
@@ -24811,14 +24794,14 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
 /* ══════════════════════════════════════════════
    移动端全屏导航与底部安全区（最终覆盖）
    - 侧边栏采用整屏抽屉，避免桌面端 240px 宽度残留
-   - 底部标签栏延伸并包住 iOS 安全区，不再露出灰色空白带
+   - 浮动标签栏和页面共用同一段底部安全距离
 ══════════════════════════════════════════════ */
 @media (max-width: 760px) {
   :root {
     --mobile-tabbar-content-height: 58px;
     --mobile-tabbar-safe-height: env(safe-area-inset-bottom, 0px);
     --mobile-tabbar-total-height: calc(
-      var(--mobile-tabbar-content-height) + var(--mobile-tabbar-safe-height)
+      var(--mobile-tabbar-content-height) + max(8px, var(--mobile-tabbar-safe-height))
     );
   }
 }
@@ -24917,10 +24900,10 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
   body.sidebar-collapsed .tab-bar {
     left: 10px !important;
     right: 10px !important;
-    bottom: max(8px, env(safe-area-inset-bottom, 0px)) !important;
+    bottom: max(8px, var(--mobile-tabbar-safe-height)) !important;
     width: auto !important;
-    height: 58px !important;
-    min-height: 58px !important;
+    height: var(--mobile-tabbar-content-height) !important;
+    min-height: var(--mobile-tabbar-content-height) !important;
     padding: 8px !important;
     border: 1px solid rgba(219, 224, 233, .72) !important;
     border-radius: 19px !important;
@@ -24932,8 +24915,20 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
 
   .tab-content-area,
   body.sidebar-collapsed .tab-content-area {
-    /* 内容铺到屏幕底部，由悬浮导航覆盖其上，不再保留灰色占位层。 */
+    /* 阅读器和问答面板在各自的滚动区预留底栏空间。 */
     bottom: 0 !important;
+  }
+
+  /* 让嵌入页面的视口整体避开底栏，包括其内部的固定工具栏、弹窗和抽屉。 */
+  #tab-content-area:has(> #tab-page-main.active, > .tab-page.active .tab-iframe) {
+    bottom: var(--mobile-tabbar-total-height) !important;
+  }
+
+  #ask-panel:not(.open, .fullscreen, .ask-tabbed) { box-shadow: none; }
+
+  #tab-bar-tabs {
+    gap: 0 !important;
+    scroll-snap-type: x mandatory !important;
   }
 
   body.dark-mode .tab-bar,
@@ -24941,6 +24936,21 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
     border-color: rgba(71, 85, 105, .62) !important;
     background: rgba(20, 27, 38, .70) !important;
     box-shadow: 0 12px 36px rgba(0, 0, 0, .30) !important;
+  }
+}
+
+@media (max-width: 430px) {
+  #tab-bar {
+    gap: var(--apex-space-1) !important;
+    padding-inline: var(--apex-space-1) !important;
+  }
+  #tab-bar .tab-bar-actions {
+    gap: var(--apex-space-1) !important;
+    padding-left: var(--apex-space-1) !important;
+  }
+  #tab-bar .tab-bar-action-btn {
+    width: 34px !important;
+    min-width: 34px !important;
   }
 }
 
@@ -25493,7 +25503,7 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
   }
 }
 
-/* 移动端列表末页：分页器停在悬浮导航上方，内容区仍铺到屏幕底部。 */
+/* 移动端列表末页：分页器停在悬浮导航上方。 */
 @media (max-width: 760px) {
   #tab-page-main .floating-pagination {
     width: calc(100vw - 24px) !important;
@@ -25552,21 +25562,11 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
     text-align: center;
   }
 
-  #tab-page-main::after {
-    content: '';
-    width: 100%;
-    height: calc(82px + env(safe-area-inset-bottom, 0px));
-    min-height: calc(82px + env(safe-area-inset-bottom, 0px));
-    display: block;
-    flex: 0 0 calc(82px + env(safe-area-inset-bottom, 0px));
-    pointer-events: none;
-  }
-
   /* 将悬浮导航的安全距离留给整个阅读区，正文和笔记不再重复加高。 */
   .tab-page.active > .tab-article-detail {
     box-sizing: border-box;
     height: 100%;
-    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--mobile-tabbar-total-height) + var(--apex-space-2));
   }
 }
 /* 法律知识层：文章详情关联卡片 */
@@ -26250,12 +26250,15 @@ body.dark-mode .workspace-tab-close-all-btn:focus-visible {
   .tab-bar-tabs > .workspace-tab-group,
   body.main-tab-active .tab-bar-tabs > .workspace-tab-group,
   body.main-tab-active .tab-bar-tabs > .workspace-tab-group.active {
-    flex: 0 0 58px !important;
-    width: 58px !important;
-    min-width: 58px !important;
-    max-width: 58px !important;
+    flex: 0 0 calc(100% / var(--mobile-tab-slots, 1)) !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    margin-inline: 0;
+    scroll-snap-align: start;
+    transition-property: background-color, box-shadow, color, transform !important;
     height: 40px !important;
-    padding: 0 6px !important;
+    padding: 0 var(--apex-space-1) !important;
     gap: 4px !important;
     justify-content: center !important;
     overflow: hidden !important;
@@ -26268,7 +26271,7 @@ body.dark-mode .workspace-tab-close-all-btn:focus-visible {
   body.main-tab-active .tab-bar-tabs > .article-tab-group .tab-title,
   body .tab-bar-tabs > .workspace-tab-group .tab-title,
   body.main-tab-active .tab-bar-tabs > .workspace-tab-group .tab-title,
-  .article-tab-group .article-tab-chevron,
+  .tab-bar-tabs > .article-tab-group .article-tab-chevron,
   .workspace-tab-group .workspace-tab-chevron {
     display: none !important;
   }
@@ -26286,7 +26289,7 @@ body.dark-mode .workspace-tab-close-all-btn:focus-visible {
     position: fixed !important;
     right: auto !important;
     top: auto !important;
-    max-height: calc(100dvh - var(--mobile-tabbar-height, 56px) - 24px) !important;
+    max-height: calc(100dvh - var(--mobile-tabbar-total-height) - 24px) !important;
     padding: 8px !important;
     border-radius: 14px !important;
     box-shadow: 0 -14px 38px rgba(15, 23, 42, .20) !important;
@@ -26294,7 +26297,7 @@ body.dark-mode .workspace-tab-close-all-btn:focus-visible {
   }
 
   .article-tab-menu-list {
-    max-height: calc(100dvh - var(--mobile-tabbar-height, 56px) - 82px) !important;
+    max-height: calc(100dvh - var(--mobile-tabbar-total-height) - 82px) !important;
     overflow-y: auto !important;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
@@ -31235,6 +31238,10 @@ body.dark-mode .detail-body :is(
   .tab-article-detail .tab-article-toolbar .detail-search-bar { width:100%; }
   .tab-article-detail .tab-article-meta { padding-inline:var(--apex-space-3); }
   .tab-article-detail .tab-article-body-text { padding:var(--apex-space-4) var(--apex-space-4) var(--apex-space-6); font-size:15px; }
+  .tab-article-detail .tab-article-body-text > :is(h1,h2,p.body-heading,p.body-document-title):first-child {
+    margin-block:0 var(--apex-space-3);
+    overflow-wrap:anywhere;
+  }
   .tab-article-detail .tab-article-notes { display:none; }
   .tab-article-detail .tab-article-notes.reader-overlay-open {
     display:flex;
@@ -31262,6 +31269,7 @@ body.dark-mode .detail-body :is(
   .tab-article-detail .tab-article-notes .notes-list { padding:var(--apex-space-2); margin-bottom:0; }
 }
 @media (max-width:370px) {
+  .tab-article-detail .tab-article-toolbar-right { gap:var(--apex-space-1); }
   .tab-article-detail .tab-article-toolbar .detail-search-bar { padding-inline:var(--apex-space-1); }
   .tab-article-detail .tab-article-toolbar .detail-search-icon { display:none; }
   .article-reading-action:not(.reader-sidebar-toggle) svg,
@@ -31754,6 +31762,57 @@ body.dark-mode #submit-modal-card {
   margin: var(--apex-space-4) 0 0;
   border-radius: var(--apex-radius-lg); overflow-wrap: anywhere;
 }
+/* The URL progress view occupies the entire work area, including the footer. */
+#submit-progress:not([hidden]) ~ :is(.submit-body, .modal-actions) { display: none; }
+#submit-modal-card #submit-progress {
+  grid-area: 1 / 1 / -1 / -1; position: relative; isolation: isolate; overflow: hidden;
+  flex-direction: column; justify-content: center; gap: var(--apex-space-2);
+  margin: 0; padding: var(--submit-pad); border-radius: 0;
+  background: var(--bg-card); text-align: center; color: var(--text);
+}
+#submit-progress .submit-art {
+  margin-bottom: var(--apex-space-2);
+}
+.url-import-hint {
+  order: 1; margin: 0; font-size: 14px; text-wrap: balance;
+  color: color-mix(in srgb, var(--text-secondary) 72%, var(--text));
+}
+#submit-progress .modal-actions { order: 2; margin-top: var(--apex-space-4); }
+#submit-progress .summary-generation-glow,
+#submit-progress .summary-glow-status { position: static; z-index: auto; overflow: visible; }
+#submit-progress .summary-glow-status {
+  color: inherit; font-size: clamp(16px, 2.5vw, 21px); font-weight: 600; line-height: 1.45;
+}
+#submit-progress .summary-glow-spinner, #submit-progress .summary-glow-old { display: none; }
+#submit-progress .summary-glow-text { color: inherit; background: none; animation: none; text-wrap: balance; }
+#submit-progress .summary-glow-veil {
+  z-index: -1; inset: -16%;
+  background:
+    radial-gradient(ellipse at 50% 48%, var(--bg-card) 8%, transparent 54%),
+    radial-gradient(ellipse at 12% 72%, #ffa888, transparent 49%),
+    radial-gradient(ellipse at 83% 83%, #ee94cb, transparent 53%),
+    radial-gradient(ellipse at 94% 30%, #b5a2fb, transparent 52%),
+    radial-gradient(ellipse at 15% 16%, #ffd3db, transparent 48%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #submit-progress .submit-art { animation: url-import-float 3s ease-in-out infinite alternate; }
+  #submit-progress .summary-glow-veil { animation: url-import-drift 6s ease-in-out infinite alternate; }
+}
+#submit-progress .is-visible .summary-glow-veil { opacity: .52; }
+#submit-progress .summary-glow-canvas { z-index: -1; }
+#submit-progress .is-visible .summary-glow-canvas { opacity: .38; }
+#submit-progress .is-finishing .summary-glow-canvas { transform: none; }
+body.dark-mode #submit-progress .is-visible .summary-glow-veil { opacity: .24; }
+body.dark-mode #submit-progress .is-visible .summary-glow-canvas { opacity: .22; }
+@keyframes url-import-drift {
+  from { transform: translate(-6%, 3%) rotate(-6deg); }
+  to { transform: translate(6%, -3%) rotate(6deg); }
+}
+@keyframes url-import-float {
+  from { transform: translateY(3px) rotate(-2deg); }
+  to { transform: translateY(-5px) rotate(2deg); }
+}
+
 #submit-modal-card .submit-result.success {
   background: var(--bg-soft); border: 1px solid var(--border); color: var(--text);
 }
@@ -33613,9 +33672,17 @@ body.dark-mode .kb-reminder-time { color: #94a3b8; }
 
 @media (max-width: 760px) {
   #tab-page-main .kb-home-grid { display: block; }
+  /* 离线时只隐藏外层，两个概览各自的 hidden 仍由工作台切换控制。 */
+  #tab-page-main.home-offline-mode :is(.kb-home-hero, .kb-home-side) { display: none !important; }
   #tab-page-main .kb-reminder-center,
-  #tab-page-main .kb-home-side { border-top: 1px solid #e3e7ed; border-left: 0; }
-  #tab-page-main .kb-reminder-center { padding: 14px 15px; }
+  #tab-page-main .kb-home-side {
+    margin-top: var(--apex-space-3);
+    border: 1px solid var(--apex-border-subtle);
+    border-radius: 17px;
+  }
+  #tab-page-main .kb-home-side .kb-home-overview { border-radius: inherit; }
+  #tab-page-main .kb-reminder-center { min-height: 0; }
+  #tab-page-main .kb-home-overview-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .kb-reminder-copy small { display: none; }
 }
 
@@ -34024,6 +34091,17 @@ body.dark-mode #tab-page-main .kb-reminder-item.is-automation {
 @media (max-width: 1180px) {
   #tab-page-main .kb-reminder-center,
   #tab-page-main .kb-home-side .kb-home-overview { padding: 14px 17px; }
+}
+
+@media (max-width: 760px) {
+  #tab-page-main .kb-home-overview-grid > div {
+    padding-inline: var(--apex-space-1);
+    text-align: center;
+  }
+  #tab-page-main .kb-home-overview-grid strong {
+    font-size: clamp(16px, 4.8vw, 19px);
+    overflow-wrap: anywhere;
+  }
 }
 
 /* 宽屏首页首行固定在主工作区高度内，不能向下挤占工具栏区域。 */
@@ -36271,14 +36349,20 @@ html.native-shell #settings-modal-overlay .settings-section.active {
 }
 @media (max-width:760px) {
   .tab-article-detail .tab-article-meta:has(.article-metadata-bar) { padding-block:var(--apex-space-1); }
-  :is(.tab-article-meta, #detail-meta) .article-metadata-bar { gap:var(--apex-space-1); }
+  /* 手机上让标签和来源分别占一行，展开标签时仍可操作来源和编辑按钮。 */
+  :is(.tab-article-meta, #detail-meta) .article-metadata-bar {
+    grid-template-columns:minmax(0,1fr);
+    gap:var(--apex-space-1);
+  }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance {
-    display:grid;
-    grid-template-columns:minmax(0,1fr) auto;
-    align-items:center;
-    justify-items:start;
-    gap:1px;
-    padding-left:var(--apex-space-1);
+    flex-wrap:nowrap;
+    padding-left:0;
+    border-left:0;
+  }
+  :is(.tab-article-meta, #detail-meta) .article-reader-provenance:has(.author + .author) {
+    flex-wrap:wrap;
+    max-height:16vh;
+    overflow-y:auto;
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance > .meta-tag {
     padding-block:1px;
@@ -36289,29 +36373,25 @@ html.native-shell #settings-modal-overlay .settings-section.active {
     text-overflow:ellipsis;
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance > .meta-tag.author {
-    width:100%;
-    max-width:100%;
-    grid-column:1/-1;
+    max-width:42%;
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance .meta-tag.date {
-    grid-area:2 / 1;
+    margin-inline-start:auto;
     padding:0;
     border:none;
     background:none;
-    font-size:10px;
     letter-spacing:normal;
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance .article-meta-edit-btn {
-    grid-area:2 / 2;
-    padding:0;
-    width:26px;
-    min-width:26px;
-    justify-self:end;
+    padding:0 !important;
+    justify-content:center;
+    min-width:var(--apex-close-hit);
+    min-height:var(--apex-close-hit);
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance > :is(.meta-link,.meta-localpath) {
-    grid-area:1 / 2;
-    width:3em;
-    justify-self:end;
+    flex:0 1 auto;
+    max-width:28%;
+    padding-inline:var(--apex-space-1);
   }
 }
 :is(.tab-article-meta, #detail-meta) .article-reader-provenance > :is(.meta-link, .meta-localpath) {
@@ -37173,6 +37253,11 @@ body.dark-mode #tab-page-main > .topbar .search-input {
 }
 @media (max-width: 760px) {
   #tab-page-main > .topbar .search-bar { grid-template-columns: minmax(0, 1fr) auto !important; }
+  #tab-page-main > .topbar .search-input-wrap {
+    padding-inline: var(--apex-space-2) !important;
+    gap: var(--apex-space-1);
+  }
+  #tab-page-main > .topbar .search-input { font-size: 16px !important; text-overflow: ellipsis; }
   /* Keep the open menu above the second row of actions. */
   #tab-page-main > .topbar .search-bar:focus-within { position: relative; z-index: 10; }
   #tab-page-main > .topbar .fuzzy-toggle { padding: 0 8px; }
@@ -37943,6 +38028,22 @@ body.dark-mode .ask-panel .ask-preset-menu { background:#192230; border-color:#3
   .ask-panel.fullscreen.history-open .ask-file-actions { max-width:calc(100% - 84px) !important; }
 }
 
+@media (max-width:760px) {
+  #ask-panel .ask-panel-tools { flex-wrap:nowrap; margin-inline-start:auto; }
+  #ask-panel #ask-model-picker-btn { max-width:min(100%, 200px, 44vw); }
+  /* 手机上历史列表占满标题栏下方。模型、余额换行时随标题栏一起下移。 */
+  #ask-panel.history-open > .ask-history-sidebar {
+    position:relative;
+    inset:auto;
+    flex:1 1 0;
+    min-height:0;
+    width:100%;
+  }
+  #ask-panel.history-open > :is(.ask-panel-hint, .ask-model-hint-reasoner, .ask-chat-area,
+    .ask-input-area, .ask-shortcut-hint, .case-ai-focus-bar, .case-ai-shortcut-drawer) {
+    display:none !important;
+  }
+}
 /* History material: a single frosted backdrop, with highlight and tint on
    controls supplied by paint only. Keep list geometry and hit areas intact. */
 .ask-panel .ask-history-sidebar {
@@ -39978,6 +40079,36 @@ body.dark-mode .mn-cover {
 .settings-choices [role="option"].highlight { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
 /* 点击图标或标题直达首页。窄屏用数字展开页面列表，保留独立触控范围。 */
 #tab-bar-tabs .case-manager-tab-group { cursor: pointer !important; }
+.case-home-hint { display: none; }
+@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
+  /* 先淡出再淡入，保留图标的点击范围和箭头位置。 */
+  .case-manager-tab-group :is(.tab-icon, .workspace-tab-count, .case-tab-label, .case-home-hint) {
+    transition: opacity var(--apex-duration-fast) ease-out, visibility var(--apex-duration-fast);
+  }
+  .case-manager-tab-group .case-home-hint {
+    position: absolute;
+    inset: 0 var(--apex-space-5) 0 0;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+  }
+  .case-manager-tab-group :is(.tab-icon, .workspace-tab-count, .case-tab-label),
+  body:not(:has(.tab-page.active.case-home-page)) .case-manager-tab-group:hover .case-home-hint {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: calc(var(--apex-duration-fast) / 2);
+  }
+  body:not(:has(.tab-page.active.case-home-page)) .case-manager-tab-group:hover :is(.tab-icon, .workspace-tab-count, .case-tab-label) {
+    opacity: 0;
+    transition-delay: 0s;
+  }
+  body:not(:has(.tab-page.active.case-home-page)) .case-manager-tab-group:hover .case-tab-label {
+    visibility: hidden;
+  }
+}
 @media (max-width: 760px) {
   #tab-bar-tabs .case-manager-tab-group .workspace-tab-count {
     position: relative;
@@ -40054,6 +40185,10 @@ body:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-
 body:has(.tab-page[data-tab-type="case_manager"].active) :is(#tab-content-area,.tab-page[data-tab-type="case_manager"].active,[data-tab-type="case_manager"] .tab-iframe) {
   background: transparent !important;
 }
+/* iframe 与案件页的配色模式不一致时，浏览器会在透明区域填充不透明底色。 */
+body.dark-mode .tab-page[data-tab-type="case_manager"] .tab-iframe {
+  color-scheme: dark;
+}
 @media (min-width: 769px) {
   body:has(.tab-page[data-tab-type="case_manager"].active) .tab-bar { padding-top: 4px; height: 41px; }
 }
@@ -40064,6 +40199,6 @@ body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) :is(#tab-bar 
   background: #30343dcc !important; color: var(--apex-text); border-color: #ffffff0e !important;
 }
 body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button { color: var(--apex-text-secondary); }
-body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button[data-work-action="home"] {
-  background: #ffffff19 !important; color: var(--kb-theme-ink);
+body.dark-mode:has(.tab-page[data-tab-type="case_manager"].active) #sidebar .work-sidebar-button:is(:hover,.active,.is-active,[data-work-action="home"]) {
+  background: var(--apex-glass-border) !important; color: var(--kb-theme-ink);
 }

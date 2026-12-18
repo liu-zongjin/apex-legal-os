@@ -86,7 +86,6 @@
     @media (max-width: 900px) {
       #caseResearchFloatHost.show { pointer-events: auto; background: var(--bg); }
       .case-research-workspace { right: var(--apex-space-2); width: auto; }
-      body.embedded-host #caseResearchFloatHost { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); }
     }
     .case-research-workspace-body {
       flex: 1 1 auto; min-height: 0; padding: var(--apex-space-3);

@@ -11744,6 +11744,8 @@ async function openSeriesWorkspace(id, tab) {
   if(ticket!==state.seriesWorkspaceLoadCounter)return;
   if (!await canLeaveSeriesPublicEditor() || ticket !== state.seriesWorkspaceLoadCounter) return;
   discardSeriesPublicEditor();
+  // 通过案件 ID 直达系列案时，撤掉同一案件的详情占位层，保留子案详情。
+  if (state.editing?.restoring && state.editing.item.id === id) closeEditor();
   closeSeriesSide();
   cancelSeriesTableClipboard();
   showSeriesWorkspace();
@@ -16690,7 +16692,7 @@ function showCaseDetailRestoreShell(caseId, seriesId = 0) {
   resetCaseResearchWorkspace();
   setSeriesChildDetailOverlay(Number(seriesId || 0) > 0);
   state.editing = {
-    tab: 'cases', item: { id: Number(caseId || 0), title: '正在恢复案件详情…' }, mode: 'detail',
+    tab: 'cases', item: { id: Number(caseId || 0), title: '正在恢复案件详情…' }, mode: 'detail', restoring: true,
     inlineSection: '', isNew: false, caseNumbersExpanded: false,
     seriesDetailMappingSeriesId: Number(seriesId || 0),
   };
@@ -20012,11 +20014,14 @@ function caseHomeContact(person, f) {
   const avatar = Array.from(name || label || '—')[0];
   const pin = pinned ? `<span class="contact-pin-mark" role="img" aria-label="已置顶" title="已置顶">${contactPinIcon()}</span>` : '';
   const value = phone || email;
+  const copy = caseHomeCopyBtn(value, (pinned && name ? name : label) + (phone ? '电话' : '邮箱'));
+  const address = value ? caseHomeIcon(phone ? 'phone' : 'mail', 13) +
+    `<span title="${esc(value)}" class="${match && f.key === phoneKey ? 'hit':''}">${esc(value)}</span>` : '暂无电话';
   return `<div class="info contactBlock ${key || ''}${match ? ' rowhit' : ''}">
     <span class="portrait" aria-hidden="true">${esc(avatar)}</span>
-    <div class="pers"><div class="whoRow"><span class="val">${esc(name || (pinned ? '未命名' : '未登记'))}</span><label>${pin}${esc(label)}</label></div>
-    <span class="phone">${value ? caseHomeIcon(phone ? 'phone' : 'mail',13)+`<span class="${match && f.key === phoneKey ? 'hit':''}">${esc(value)}</span>` : '暂无电话'}</span></div>
-    ${caseHomeCopyBtn(value,(pinned && name ? name : label) + (phone ? '电话' : '邮箱'))}</div>`;
+    <div class="pers"><div class="whoRow"><span class="val" title="${esc(name || '')}">${esc(name || (pinned ? '未命名' : '未登记'))}</span>
+      <label title="${esc(label)}">${pin}${esc(label)}</label></div>
+    <div class="phone">${address}${copy}</div></div></div>`;
 }
 function caseHomeStageSelector(c, n, proc) {
   const list = c.numbers;
@@ -20220,7 +20225,8 @@ function caseHomeProcedures(trigger, focus = false) {
 function caseHomeShow(keep = false) {
   const h = caseHome, match = h.found[h.index], f = h.f, details = $('dataView');
   const hint = $('instruction');
-  const top = keep ? details.scrollTop : 0;
+  const partyTop = keep ? details.querySelector('.people')?.scrollTop : 0;
+  const contactTop = keep ? details.querySelector('.contacts')?.scrollTop : 0;
   $('bucket').querySelectorAll('.liner').forEach((r,i) => {
     r.classList.toggle('chosen', i === h.index);
     const row = r.querySelector('.cardrow');
@@ -20247,25 +20253,37 @@ function caseHomeShow(keep = false) {
   const stage = !h.confirmedNumber && inds.length > 1;
   if (!choose && !stage) h.copy = caseHomeValue(n, f);
   hint.innerHTML = choose ? '请选择案件' : stage ? '请选择办理程序' : h.copy ? `<kbd>↵</kbd>复制${esc(f.word || '案号')}` : '请核对案件详情';
-  const tabs = caseHomeStageSelector(c,n,h.proc);
-  const field = (label, key) => `<div class="info"><label>${esc(label)}</label><div class="field">
-    <span class="val${f.key===key?' hit':''}${key==='no' && n.no.startsWith('（')?' full-width-number':''}">${esc(n[key] || '未登记')}</span>${caseHomeCopyBtn(n[key],label)}</div>
-    ${key === 'court' && !n.arbitration && n.no ? caseHomeBtn('一张网 · 本案'+caseHomeIcon('jump',13),'onlineCase',c.id,'backnote') : ''}</div>`;
+  const field = (label, key, action) => `<div class="info">
+    <div class="fact-label"><label>${esc(label)}</label>${action}</div>
+    <div class="field"><span title="${esc(n[key])}" class="val${f.key===key?' hit':''}${key==='no' && n.no.startsWith('（')?' full-width-number':''}">${esc(n[key] || '未登记')}</span>
+      ${caseHomeCopyBtn(n[key],label)}</div></div>`;
+  const courtLink = !n.arbitration && n.no ? caseHomeBtn('一张网 · 本案'+caseHomeIcon('jump',13),'onlineCase',c.id,'backnote') : '';
   const people = caseHomeValue(n,{key:'parties',word:''});
   const partyRows = n.parties.map(p => {
     const hit = f.key === 'parties' || (f.key === 'party' && (f.word === '委托人' ? p.client : f.word === p.role));
-    return `<div class="info"><label>${esc(p.role)}</label><span class="val${hit?' hit':''}">${esc(p.name)}</span>
+    return `<div class="info"><label title="${esc(p.role)}">${esc(p.role)}</label><span title="${esc(p.name)}" class="val${hit?' hit':''}">${esc(p.name)}</span>
       ${p.client && p.role !== '委托人' ? '<span class="client">委托人</span>' : ''}${caseHomeCopyBtn(p.name,p.role)}</div>`;
   });
   const contacts = caseHomeDisplayContacts(c, n);
-  details.innerHTML = `<div class="head"><h2 title="${esc(c.name)}">${esc(c.name)}</h2>${tabs}
-      ${caseHomeBtn('案件详情'+caseHomeIcon('jump',14),'detail',c.id,'view')}</div>
-    <div class="vdetails"><div class="facts">${field('案号','no')}${field(n.courtLabel,'court')}</div>
-    <div class="people"><div class="participants"><b>当事人</b>${people ? caseHomeBtn(caseHomeIcon('copy',14)+'复制全部','copy',people,'backnote','复制全部当事人') : ''}</div>
-      ${partyRows.join('') || '<small>暂无登记的当事人</small>'}</div>
-    <div class="contacts">${contacts.map(p=>caseHomeContact(p,f)).join('')}</div>
-    ${n.unassigned ? caseHomeBtn('另有联系方式待核对 · 查看案件详情','detail',c.id,'ghost unassigned') : ''}</div>`;
-  details.scrollTop = top;
+  const registered = contacts.filter(p => p.name || p.phone || p.email).length;
+  const folder = Number(c.id) > 0 ? caseHomeBtn(caseHomeIcon('folder',16)+'<span>案件文件夹</span>','folder',c.id,'view','打开本地案件文件夹') : '';
+  details.innerHTML = `<div class="head"><h2 title="${esc(c.name)}">${esc(c.name)}</h2>
+      <div class="case-actions">${folder}${caseHomeBtn('案件详情'+caseHomeIcon('jump',14),'detail',c.id,'view','查看案件详情')}</div></div>
+    <div class="vdetails">
+      <div class="facts">${field('案号','no',caseHomeStageSelector(c,n,h.proc))}${field(n.courtLabel,'court',courtLink)}</div>
+      <section class="party-section">
+        <div class="participants"><h3>当事人 <small>${partyRows.length}</small></h3>
+          ${people ? caseHomeBtn(caseHomeIcon('copy',14)+'复制全部','copy',people,'backnote','复制全部当事人') : ''}</div>
+        <div class="party-space"><div class="people">${partyRows.join('') || '<small>暂无登记的当事人</small>'}</div></div>
+      </section>
+      <section class="contact-section">
+        <div class="participants"><h3>联系人${registered ? ` <small>${registered}</small>` : ''}</h3>
+          ${n.unassigned ? caseHomeBtn('另有联系方式待核对'+caseHomeIcon('jump',13),'detail',c.id,'backnote unassigned','另有联系方式待核对，查看案件详情') : ''}</div>
+        <div class="contacts">${contacts.map(p=>caseHomeContact(p,f)).join('')}</div>
+      </section>
+    </div>`;
+  if (partyTop) details.querySelector('.people').scrollTop = partyTop;
+  if (contactTop) details.querySelector('.contacts').scrollTop = contactTop;
   caseHomeBindStages(details.querySelector('.hp-switch'), c, keep);
   if (h.query.trim() && h.found.length === 1) {
     const opts = ['案号', n.arbitration?'仲裁机构':'法院', '当事人', n.arbitration?'仲裁员电话':'法官电话', n.arbitration?'秘书电话':'书记员电话'];
@@ -20407,6 +20425,9 @@ async function caseHomeAction(event) {
         return;
       }
       case 'detail': return await openDetail('cases', k);
+      case 'folder':
+        if (state.offlineMode) return toast('连接本地服务后可打开案件文件夹');
+        return await openCaseFolder(k);
       case 'hub': {
         const row = h.records.find(c => c.id === ref);
         if (!row) return;

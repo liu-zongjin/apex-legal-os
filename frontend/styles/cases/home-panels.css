@@ -182,12 +182,6 @@
   #caseHomePanel::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 @media (max-width: 800px) {
-  body.embedded-host #caseHomeStages { --hp-bottom: 78px; }
-  body.embedded-host #caseHome #caseHomePanel[open] {
-    --hp-footer: calc(66px + env(safe-area-inset-bottom, 0px));
-    bottom: var(--hp-footer);
-    max-height: calc(100dvh - var(--hp-footer) - 26px);
-  }
   #caseHome #caseHomePanel[open] { width: calc(100vw - 26px); max-height: calc(100dvh - 32px); border-radius: 18px; }
   #caseHomePanel .hp-head { gap: 10px; padding-block: 14px; flex-wrap: wrap; }
   #caseHomePanel .hp-emblem { width: 34px; height: 34px; }

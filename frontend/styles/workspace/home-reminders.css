@@ -215,9 +215,17 @@ body.dark-mode .kb-reminder-time { color: #94a3b8; }
 
 @media (max-width: 760px) {
   #tab-page-main .kb-home-grid { display: block; }
+  /* 离线时只隐藏外层，两个概览各自的 hidden 仍由工作台切换控制。 */
+  #tab-page-main.home-offline-mode :is(.kb-home-hero, .kb-home-side) { display: none !important; }
   #tab-page-main .kb-reminder-center,
-  #tab-page-main .kb-home-side { border-top: 1px solid #e3e7ed; border-left: 0; }
-  #tab-page-main .kb-reminder-center { padding: 14px 15px; }
+  #tab-page-main .kb-home-side {
+    margin-top: var(--apex-space-3);
+    border: 1px solid var(--apex-border-subtle);
+    border-radius: 17px;
+  }
+  #tab-page-main .kb-home-side .kb-home-overview { border-radius: inherit; }
+  #tab-page-main .kb-reminder-center { min-height: 0; }
+  #tab-page-main .kb-home-overview-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .kb-reminder-copy small { display: none; }
 }
 
@@ -626,6 +634,17 @@ body.dark-mode #tab-page-main .kb-reminder-item.is-automation {
 @media (max-width: 1180px) {
   #tab-page-main .kb-reminder-center,
   #tab-page-main .kb-home-side .kb-home-overview { padding: 14px 17px; }
+}
+
+@media (max-width: 760px) {
+  #tab-page-main .kb-home-overview-grid > div {
+    padding-inline: var(--apex-space-1);
+    text-align: center;
+  }
+  #tab-page-main .kb-home-overview-grid strong {
+    font-size: clamp(16px, 4.8vw, 19px);
+    overflow-wrap: anywhere;
+  }
 }
 
 /* 宽屏首页首行固定在主工作区高度内，不能向下挤占工具栏区域。 */

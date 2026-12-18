@@ -10071,9 +10071,10 @@ def _build_home_local_reminders(today=None):
         )
         for item_type, label, due_field, detail_field, query in reminder_queries:
             rows = conn.execute(query, (start_text, end_text)).fetchall()
+            if item_type == "preservations":
+                rows = [row for row in rows if row["id"] not in renewal_ids]
             counts[item_type] = len(rows)
-            items.extend(_home_reminder_item(row, item_type, due_field, label, detail_field) for row in rows
-                         if item_type != "preservations" or row["id"] not in renewal_ids)
+            items.extend(_home_reminder_item(row, item_type, due_field, label, detail_field) for row in rows)
 
         auto_notices = home_judicial_automation_notices(conn)
         for notice_type in ("autoHearings", "autoDeliveries"):
@@ -10086,7 +10087,7 @@ def _build_home_local_reminders(today=None):
                 SELECT id,institution,category,received_at,raw_body
                 FROM case_manager_judicial_messages
                 WHERE COALESCE(is_deleted,0)=0 AND COALESCE(is_new,0)=1
-                ORDER BY datetime(received_at) DESC,id DESC LIMIT 20
+                ORDER BY datetime(received_at) DESC,id DESC
             """).fetchall()
         except sqlite3.OperationalError:
             sms_rows = []
@@ -10160,7 +10161,12 @@ def _order_home_reminders(items, end_date):
             return (-2, datetime.date.min, 0)
         if item.get("target", {}).get("kind") == "case" and item.get("type") != "judicialMessages":
             return (0, date or end_date, 0)
-        return (1, datetime.date.max, -int(item.get("id") or 0) if str(item.get("id") or "").isdigit() else 0)
+        # Inbox UIDs are scoped to one account. SMS imports can arrive out of order.
+        try:
+            received = datetime.datetime.fromisoformat(item.get("due_at") or "")
+        except ValueError:
+            return (1, 0, 0)
+        return (1, -received.toordinal(), -(received.hour * 3600 + received.minute * 60 + received.second))
 
     return sorted(items, key=sort_key)
 

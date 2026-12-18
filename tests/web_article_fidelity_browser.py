@@ -697,7 +697,21 @@ def verify_url_import_progress(page):
     status.wait_for()
     page.wait_for_function("window.urlImportRequests === 1")
     assert status.inner_text() == "正在提交网页链接…"
-    page.evaluate("submitUrl(); closeSubmitModal(); openSubmitModal();")
+    progress = page.locator("#submit-progress")
+    background = progress.get_by_role("button", name="在后台继续")
+    assert "关闭此窗口" in progress.inner_text()
+    assert not page.locator("#url-input").is_visible()
+    assert progress.evaluate("""el => {
+        const panel = el.parentElement.getBoundingClientRect();
+        const canvas = el.querySelector('canvas').getBoundingClientRect();
+        return Math.abs(panel.width - canvas.width) <= 1 && Math.abs(panel.height - canvas.height) <= 1
+            && !el.getAnimations({subtree: true}).some(a => a.effect.getTiming().iterations === Infinity);
+    }""")
+    page.evaluate("submitUrl()")
+    background.click()
+    assert not page.locator("#submit-modal").is_visible()
+    page.evaluate("emitImport({phase:'web'}); openSubmitModal()")
+    page.get_by_text("正在读取网页并提取正文…", exact=True).wait_for()
     assert page.evaluate("window.urlImportRequests") == 1
     for phase, expected in [
         ("wechat", "正在读取公众号页面并提取正文…"),
@@ -712,7 +726,22 @@ def verify_url_import_progress(page):
     result = page.locator("#submit-result")
     result.get_by_text("收录成功", exact=False).wait_for()
     assert "AI 摘要已安排在后台生成" in result.inner_text()
-    assert page.locator("#submit-progress .summary-generation-glow").count() == 0
+    assert progress.locator(".summary-generation-glow").count() == 0
+    assert page.locator("#url-input").is_visible()
+    assert page.locator("#url-input").evaluate("el => el === document.activeElement")
+
+    for event, notice in [
+        ({"result": {"success": True, "title": "后台收录"}}, "网页已收录到知识库"),
+        ({"error": "无法读取正文"}, "网页收录失败：无法读取正文"),
+    ]:
+        page.evaluate("openSubmitModal()")
+        page.locator("#url-input").fill("https://example.com/background")
+        page.locator("#btn-submit-url").click()
+        background.click()
+        page.evaluate("event => emitImport(event, true)", event)
+        page.locator("#toast-container").get_by_text(notice, exact=True).wait_for()
+        assert not page.locator("#submit-modal").is_visible()
+        assert progress.locator(".summary-generation-glow").count() == 0
 
 
 def run(browser, screenshots, baseline, baseline_frontend):

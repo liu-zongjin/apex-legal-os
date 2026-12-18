@@ -1203,8 +1203,9 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
 
   #tab-page-main > .topbar .topbar-right {
     display: grid !important;
-    grid-template-columns: minmax(0,1fr) 88px 42px 42px !important;
-    gap: 8px !important;
+    /* 探索、添加知识、密度、主题和排序共用第二行。 */
+    grid-template-columns: 42px minmax(0, 1fr) 64px repeat(2, 42px) !important;
+    gap: var(--apex-space-2) !important;
   }
 
   #tab-page-main > .topbar .btn-primary {
@@ -1219,7 +1220,7 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
   }
 
   #tab-page-main > .topbar .density-menu,
-  #tab-page-main > .topbar .density-trigger { width: 88px !important; }
+  #tab-page-main > .topbar .density-trigger { width: 100% !important; }
 
   #tab-page-main > .topbar .density-trigger,
   #tab-page-main > .topbar .topbar-right > .btn-icon {
@@ -1231,6 +1232,10 @@ body:not(.dark-mode) .sidebar-greeting-bar::after {
   }
 
   #tab-page-main > .topbar .topbar-right > .btn-icon { width: 42px !important; }
+
+  @media (max-width: 350px) {
+    #tab-page-main > .topbar .topbar-right { gap: var(--apex-space-1) !important; }
+  }
 
   #tab-page-main > .topbar > .quick-tools-panel {
     grid-template-columns: 42px minmax(0,1fr) !important;

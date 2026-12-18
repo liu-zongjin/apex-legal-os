@@ -31,6 +31,8 @@ class JudicialAutomationTests(unittest.TestCase):
             conn.executescript("""CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT,source_status TEXT);
                 CREATE TABLE case_manager_hearings(id INTEGER PRIMARY KEY,case_id INTEGER,hearing_at TEXT,location TEXT);
                 CREATE TABLE case_manager_folder_bindings(case_id INTEGER PRIMARY KEY,subdirs_json TEXT);
+                CREATE TABLE case_manager_files(id INTEGER PRIMARY KEY,case_id,category,relative_path,source_type,metadata_json);
+                CREATE TABLE case_manager_message_documents(message_id,case_id,file_id,status);
                 CREATE TABLE app_preferences(preference_key TEXT PRIMARY KEY,value_json TEXT,updated_at TEXT);
                 INSERT INTO case_manager_cases VALUES(6,'示例案件','active');
                 INSERT INTO case_manager_hearings VALUES(10,6,'2027-01-15 09:15','第一法庭');""")
@@ -87,6 +89,62 @@ class JudicialAutomationTests(unittest.TestCase):
         with self.get_db() as conn:
             self.assertFalse(automation.automation_enabled(conn, "court_hearings"))
             self.assertTrue(automation.automation_enabled(conn, "court_deliveries"))
+
+    def test_home_includes_later_pages_and_distinguishes_same_case_archives(self):
+        from backend import main
+        from tests.case_manager_fixture import case_manager_client
+
+        client, get_db = case_manager_client(self.root / "home.db")
+        self.addCleanup(client.close)
+        with get_db() as conn:
+            conn.execute("""INSERT INTO case_manager_cases(id,title,created_at,updated_at)
+                            VALUES(1,'示例案件','now','now')""")
+            for i in range(1, 24):
+                automation.record_delivery_notice(conn, source="court_online", source_id=i, case_id=1, file_count=1)
+                conn.execute("""INSERT INTO case_manager_judicial_messages
+                    (id,fingerprint,received_at,is_new,is_deleted,category,created_at,updated_at)
+                    VALUES(?,?,?,1,?,'通知','now','now')""",
+                    (i, str(i), f"2026-01-{24-i:02} 10:00:00", i == 23))
+            conn.execute("UPDATE case_manager_judicial_automation_notices SET updated_at='2026-02-01T13:50:00'")
+            conn.execute("""INSERT INTO case_manager_files
+                (case_id,category,relative_path,absolute_path,sha256,source_type,metadata_json,created_at)
+                VALUES (1,'court_document','归档/通知.pdf','/private/通知.pdf','a','court_online_attachment',
+                        '{"automatic":true,"court_online_record_id":23}','now'),
+                       (1,'court_document','归档/传票.pdf','/private/传票.pdf','b','court_online_attachment',
+                        '{"automatic":true,"court_online_record_id":22}','now'),
+                       (1,'court_document','归档/手动.pdf','/private/手动.pdf','c','court_online_attachment',
+                        '{"automatic":false,"court_online_record_id":23}','now')""")
+        with patch.object(main, "get_db", get_db), patch.dict(main._HOME_REMINDER_CACHE, clear=True):
+            local = main._home_reminder_local()
+            payload = main._home_reminder_response(local, {"items": [
+                {"id": "900", "type": "mail", "due_at": "2026-01-01 10:00"},
+                {"id": "1", "type": "mail", "due_at": "2026-01-01 15:00"},
+            ], "errors": []})
+            self.assertEqual(payload["counts"]["autoDeliveries"], 23)
+            self.assertEqual(payload["counts"]["judicial_messages"], 22)
+            deliveries = [r for r in payload["items"] if r["type"] == "autoDeliveries"]
+            self.assertEqual([r["delivery_files"] for r in deliveries[:2]], [["通知.pdf"], ["传票.pdf"]])
+            self.assertEqual([r["id"] for r in payload["items"] if r["type"] == "judicialMessages"], list(range(1, 23)))
+            self.assertEqual([r["id"] for r in payload["items"] if r["type"] == "mail"], ["1", "900"])
+            with get_db() as conn:
+                conn.execute("UPDATE case_manager_judicial_automation_notices SET dismissed=1 WHERE id=?",
+                             (deliveries[-1]["id"],))
+            self.assertEqual(main._home_reminder_local()["counts"]["autoDeliveries"], 22)
+
+    def test_sms_archive_lists_distinct_files_for_the_matching_case(self):
+        with self.get_db() as conn:
+            automation.record_delivery_notice(conn, source="judicial_sms", source_id=9, case_id=6, file_count=4)
+            conn.executescript("""
+                INSERT INTO case_manager_files(id,case_id,relative_path) VALUES
+                    (1,7,'其他/戊.pdf'), (2,6,'归档/甲.pdf'), (3,6,'归档/乙.pdf'),
+                    (4,6,'归档/丙.pdf'), (5,6,'归档/丁.pdf');
+                INSERT INTO case_manager_message_documents VALUES
+                    (9,7,1,'archived'), (9,6,2,'archived'), (9,6,2,'archived'),
+                    (9,6,3,'archived'), (9,6,4,'archived'), (9,6,5,'archived');
+            """)
+            delivery, = automation.home_notices(conn)
+            self.assertEqual(delivery["delivery_files"], ["甲.pdf", "乙.pdf", "丙.pdf"])
+            self.assertEqual(delivery["file_count"], 4)
 
     def test_notices_report_only_new_work_and_open_the_bound_delivery_folder(self):
         def record(count):

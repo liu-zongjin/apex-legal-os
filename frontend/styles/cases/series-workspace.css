@@ -12,6 +12,11 @@
       font:14px/1.45 var(--apex-font-sans);
     }
     .series-workspace.show { display:flex; }
+    /* 内嵌系列案与外层标签栏共用背景。保留底层列表的布局，窄屏导航也需单独隐藏。 */
+    html.case-workspace.embedded-host .series-workspace { background:transparent; }
+    html.case-workspace.embedded-host body:has(> .series-workspace.show) :is(.shell, #tabs) {
+      visibility:hidden;
+    }
     .series-workspace .series-icon { flex:none; vertical-align:middle; }
     .series-workspace :is(button,summary,input,textarea,[tabindex]:not([tabindex="-1"])):focus-visible {
       outline:2px solid var(--series-workspace-accent); outline-offset:-2px;

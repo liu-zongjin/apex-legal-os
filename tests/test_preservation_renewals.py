@@ -236,5 +236,6 @@ class PreservationRenewalTests(unittest.TestCase):
             self.assertNotEqual(before, main._home_reminder_local_signature())
             payload = main._build_home_local_reminders()
         self.assertEqual(payload["counts"]["preservation_renewals"], 1)
+        self.assertEqual(payload["counts"]["preservations"], 0)
         self.assertEqual([(item["type"], item["id"]) for item in payload["items"]],
                          [("preservationRenewals", item_id)])

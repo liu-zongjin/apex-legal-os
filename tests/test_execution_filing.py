@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from backend.execution_filing import (_execution_hk_document_evidence, _merge_recognized_basis_type, _merge_recognized_payment, _payment_account_from_values,
+from backend.execution_filing import (_execution_hk_document_evidence, _execution_reason_section, _merge_recognized_basis_type, _merge_recognized_payment, _payment_account_from_values,
                                       _payment_account_values, _scanned_identity_category,
                                       _verified_payment_provenance, _verify_recognized_basis_numbers, ai_prompt, classify_material,
                                       execution_is_payment_account_source, extract_facts,
@@ -270,6 +270,74 @@ class ExecutionFilingTest(unittest.TestCase):
         merge_execution_basis_type(facts, {"basis_type": "执行异议"})
         self.assertNotIn("basis_type_conflict", facts)
 
+    def test_domestic_arbitration_uses_effective_award_and_issuer(self):
+        number = "（2025）穗仲案字第0017号"
+        award = {"name": "裁决书.pdf", "category": "enforcement_basis",
+                 "text": "广 州 仲 裁 委 员 会\nArbitration Commission\n仲 裁 裁 决 书\n（2025）穗仲案字第 0017 号"}
+        other = {"name": "另案.pdf", "category": "enforcement_basis",
+                 "text": "示例人民法院\n民事判决书\n（2024）粤01民初8号"}
+        facts, sources, notes = {"basis_document_number": number}, {}, []
+        _merge_recognized_basis_type(facts, [other, award], sources, notes)
+        self.assertEqual(facts["basis_type"], "国内仲裁")
+        self.assertEqual(facts["basis_issuer"], "广州仲裁委员会")
+        self.assertEqual(sources["basis_type"]["document"], award["name"])
+        self.assertIn("仲 裁 委 员 会", sources["basis_type"]["excerpt"])
+        self.assertFalse(notes)
+        facts = {"basis_document_number": "（2024）粤01民初8号"}
+        _merge_recognized_basis_type(facts, [other, award], {}, [])
+        self.assertEqual(facts["basis_type"], "民商")
+        self.assertNotIn("basis_issuer", facts)
+
+    def test_recovers_only_a_unique_award_number_from_the_heading(self):
+        text = "广州仲裁委员会\n裁 决 书\n仲裁案号：（2025）穗仲案字第0017号"
+        doc = {"name": "扫描.pdf", "category": classify_material("扫描.pdf", text), "text": text}
+        self.assertEqual(doc["category"], "enforcement_basis")
+        proposed = {"basis_number": "（2025）穗仲案字第0017号"}
+        _verify_recognized_basis_numbers(proposed, {}, [doc], [])
+        self.assertNotIn("basis_number", proposed)
+        self.assertEqual(proposed["basis_document_number"], "（2025）穗仲案字第0017号")
+        another = {**doc, "text": text.replace("0017", "0018")}
+        ambiguous = {}
+        _verify_recognized_basis_numbers(ambiguous, {}, [doc, another], [])
+        self.assertNotIn("basis_document_number", ambiguous)
+        conflicting = {"basis_document_number": proposed["basis_document_number"], "basis_issuer": "北京仲裁委员会"}
+        _merge_recognized_basis_type(conflicting, [doc], {}, [])
+        self.assertTrue(conflicting["basis_type_conflict"])
+        self.assertNotIn("basis_type", conflicting)
+
+    def test_domestic_arbitration_labels_and_conservative_legacy_inference(self):
+        from backend.execution_court import execution_draft_facts
+        facts = {}
+        _merge_recognized_basis_type(facts, [{"category": "execution_application",
+                                              "text": "执行依据类别：国内仲裁"}], {}, [])
+        self.assertEqual(facts["basis_type"], "国内仲裁")
+        old = {"basis_document_number": "（２０２５） 佛仲字第 ００１８ 号", "basis_issuer": "佛 ⼭ 仲裁委员会",
+               "basis_type": "仲裁", "basis_type_inferred": True}
+        self.assertEqual(execution_draft_facts(old)["basis_type"], "国内仲裁")
+        self.assertEqual(old["basis_type"], "仲裁")
+        for change in ({"basis_type_inferred": False}, {"basis_type_conflict": True},
+                       {"basis_document_number_unresolved": True}, {"basis_issuer": "香港国际仲裁中心"},
+                       {"basis_issuer": "示例市劳动人事争议仲裁委员会"}, {"basis_issuer": ""},
+                       {"basis_document_number": "（2025）粤01民初123号"}):
+            with self.subTest(change=change):
+                self.assertNotEqual(execution_draft_facts({**old, **change})["basis_type"], "国内仲裁")
+        merge_execution_basis_type(old, {"basis_type": "国内仲裁"})
+        self.assertTrue(old["basis_type_inferred"])
+        merge_execution_basis_type(old, {"basis_type": "国内仲裁", "basis_issuer": "香港国际仲裁中心"})
+        self.assertNotIn("basis_type", old)
+
+    def test_execution_reason_heading_formats_and_footer_boundaries(self):
+        body = "所列款项未履行。\n\n申请执行人请求依法执行。"
+        for heading, closing in (("## **事实与理由：**", "\n**此 致**"),
+                                 ("【事实及理由】", "\n此\n致"),
+                                 ("二、事 实 与\n理 由：", " 此致示例市人民法院"),
+                                 ("**事实与理由**：", "\n申请执行人（盖章）"),
+                                 ("事\u00a0实\u3000和\u3000理\u200b由:", "\n此 致\n示例法院")):
+            with self.subTest(heading=heading):
+                text = f"请求事项：给付。\n{heading}\n{body}{closing}\n［无法辨认］"
+                self.assertEqual(_execution_reason_section(text)[0], body)
+        for text in ("请另见事实与理由：不应采纳。", "事实与理由：甲。\n事实与理由：乙。", "事实与理由：\n此致"):
+            self.assertFalse(_execution_reason_section(text)[0])
     def test_basis_projection_is_not_a_manual_choice_and_expires_when_number_changes(self):
         facts = {"basis_number": "（2025）粤01民初12号"}
         merge_execution_basis_type(facts, {"basis_type": "民商"})

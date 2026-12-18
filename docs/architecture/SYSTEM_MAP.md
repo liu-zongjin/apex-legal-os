@@ -339,7 +339,8 @@ resolved model. Other readable text pages retain native extraction. During
 processing, version-bound previews expose grounded application and basis fields
 without overwriting reviewed input or persisting provisional values. Reviewed
 execution drafts can be written through an isolated one-click workflow for a
-single applicant, lawyer representation and a civil/commercial basis.
+single applicant, lawyer representation and either a civil/commercial court
+document or a domestic arbitration award or settlement.
 The writer can generate the service-address confirmation using the account's
 saved address and signature. A read-only post-write review verifies the exact
 draft under the original account and reports discrepancies before the lawyer
@@ -392,6 +393,12 @@ corresponding amount, conduct, property-rights, movable and immovable fields.
 Stella extracts the complete facts-and-reasons section from the selected
 application, records its source, and verifies the full reason in the official
 draft after the other draft operations. Two successive reads must match.
+Recognition separates a formatted or split heading from the text and stops
+before the salutation or signature. For one unchanged application PDF with a
+completed reading but no located section, recognition and detail recovery can
+retry locally within the eight-page OCR limit. Recovery requires both section
+boundaries and readable text. The form identifies local OCR and preserves
+manual edits. Opening an old task does not save or send its contents.
 If the exact portal template reappears on the same editable basis, the writer
 can restore the reason once, preserving the latest request and target fields.
 The desktop wizard may regenerate the visible text when loading parties even
@@ -405,7 +412,14 @@ The public frontend invokes `PATCH /api/v3/layy/ysxx` and
 `PATCH /api/v3/zxyj` to save parts of that basis. A labelled, unsubmitted test
 draft was used to verify creation, basis, party and agent writes, and material
 uploads with read-back; synthetic parties and attachments were then removed.
-The execution-only writer keeps the reviewed original case number locally and
+For domestic arbitration, the execution writer matches the current portal's
+exact category and uses the institution name and document number directly,
+leaving court identifiers and the original case blank. It verifies the issuer
+name as well as the category and number on read-back. A generic award title
+alone cannot establish a domestic basis. The existing arbitration catalog
+corroborates the issuing institution. Legacy inferred categories can be refined
+with an identified mainland institution and a matching type of document number.
+For court judgments, the execution writer keeps the reviewed original case number locally and
 uses the reviewed effective document number for the portal's linked case and
 basis fields. Recognition infers the category from the selected effective
 document's heading or attributable case number, and rejects ungrounded new
@@ -1745,6 +1759,10 @@ worker registration, but must never remove either user-data store.
 
 Legacy top-level case entries enter the existing main tab host at /?workspace=cases
 and reuse its mobile floating navigation. Case iframes are never redirected.
+At widths up to 760px the main workspace reserves the floating bar and bottom
+safe area outside the home page and embedded tab viewports. Embedded pages
+use the available viewport for lists, drawers and dialogs. The article reader
+and AI panel manage their own bottom controls.
 The worker prepares the main
 page and its required assets from public data-free /app-shell and static assets.
 Installation requires a complete main shell even in a fresh standalone store.

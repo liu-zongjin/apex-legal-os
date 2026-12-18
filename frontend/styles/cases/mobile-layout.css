@@ -84,8 +84,8 @@
         font-size: 16px !important;
       }
       .mobile-filter-due {
-        flex: 0 0 42px;
-        width: 42px;
+        flex: 0 0 64px;
+        width: 64px;
         padding: 0 4px !important;
       }
       .mobile-filter-edit {
@@ -540,7 +540,7 @@
         max-height: 88px;
       }
 
-      /* 嵌入知识库时让内容继续铺到屏幕底部，只有浮层操作区避开宿主导航。 */
+      /* 宿主已在 iframe 外留出底栏空间，列表和浮层可用满当前视口。 */
       body.embedded-host .shell {
         height: 100dvh !important;
         max-height: 100dvh !important;
@@ -555,19 +555,10 @@
         max-height: 100% !important;
         min-height: 0 !important;
       }
-      body.embedded-host .drawer-mask,
-      body.embedded-host .drawer,
-      body.embedded-host .client-manager,
-      body.embedded-host .option-manager,
-      body.embedded-host .complete-dialog-mask,
-      body.embedded-host .mobile-record-action-mask {
-        bottom: calc(66px + env(safe-area-inset-bottom, 0px)) !important;
-      }
       body.embedded-host .drawer {
         bottom: 0 !important;
         height: 100dvh !important;
         max-height: 100dvh !important;
-        padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
         box-sizing: border-box;
         background: var(--panel);
       }
@@ -577,15 +568,5 @@
       body.embedded-host .drawer-foot {
         min-height: 56px;
         padding: 10px 12px !important;
-      }
-      body.embedded-host .table-wrap {
-        scroll-padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
-      }
-      body.embedded-host .mobile-record-list {
-        padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
-      }
-      body.embedded-host .agenda-list {
-        padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
-        scroll-padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
       }
     }

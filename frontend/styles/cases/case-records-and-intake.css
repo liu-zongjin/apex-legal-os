@@ -183,7 +183,6 @@ body.case-memo-modal-open .drawer, body.case-memo-modal-open .case-research-work
 }
 @media (max-width: 900px) {
   .drawer .drawer-head h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  body.embedded-host .toast { bottom: calc(144px + env(safe-area-inset-bottom, 0px)); }
 }
 
 /* Quiet glass chrome around an uninterrupted writing surface. */

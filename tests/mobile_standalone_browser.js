@@ -122,11 +122,20 @@ for(const width of (process.env.STELLA_QA_WIDTH?[Number(process.env.STELLA_QA_WI
    if(tab==='cases') {
     // Check the new-case actions as well as an existing long-title case.
     await frame.evaluate(()=>openDetail('cases',1));await page.waitForTimeout(350);
-    const detail=await frame.locator('#drawer').evaluate(n=>[...n.querySelectorAll('button')].filter(e=>{const r=e.getBoundingClientRect();return r.width&&(r.left<0||r.right>innerWidth+2)}).map(e=>e.textContent));
+    // The section strip intentionally scrolls. Check its bounds and reach the last section.
+    const detail=await frame.locator('#drawer').evaluate(n=>[...n.querySelectorAll('button, #caseDetailNav')].filter(e=>{
+      const r=e.getBoundingClientRect();
+      const nav=e.parentElement.closest('#caseDetailNav');
+      if(nav && ['auto','scroll'].includes(getComputedStyle(nav).overflowX)) return false;
+      return r.width&&(r.left<0||r.right>innerWidth+2);
+    }).map(e=>e.textContent));
     assert.deepEqual(detail,[],JSON.stringify({width,detail}));
+    const lastSection=frame.locator('#caseDetailNav button:visible').last();
+    await lastSection.click();
+    assert.equal(await lastSection.getAttribute('aria-current'),'location');
     assert(await frame.locator('#drawerTitle').evaluate(n=>n.getBoundingClientRect().height<60),'long title must leave room for content');
     await frame.evaluate(()=>toast('离线缓存已更新'));
-    assert(await frame.locator('#toast').evaluate(n=>n.getBoundingClientRect().bottom<innerHeight-122),'toast must clear floating navigation');
+    assert(await frame.locator('#toast').evaluate(n=>n.getBoundingClientRect().bottom<=document.getElementById('drawerFoot').getBoundingClientRect().top),'toast must clear drawer actions');
     if(process.env.STELLA_MOBILE_QA_OUTPUT){await frame.locator('#drawer').screenshot({path:path.join(process.env.STELLA_MOBILE_QA_OUTPUT,`${useWebKit?'webkit':'chrome'}-case-${width}-${dark?'dark':'light'}.png`)});}
    }
 

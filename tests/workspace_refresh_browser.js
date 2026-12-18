@@ -70,10 +70,12 @@ async function serve(route) {
     if (name === courtApi + '/records') json = { items: [delivery], total: 70 };
     if (name === courtApi + '/readings') json = { items: [], total: 3 };
     if (name === '/api/server-status') json = { status: 'running' };
+    if (name === '/api/personal-center/security/status') json = { protected: true, password_set: true };
     if (name.endsWith('/session-status')) json = { server_reachable: true, authenticated: true };
     return route.fulfill({ json });
   }
-  const pages = new Set(['/case-workflows', '/case-manager', '/qq-mail', '/invoice-center', '/power-attorney-generator']);
+  const pages = new Set(['/case-workflows', '/case-manager', '/qq-mail', '/invoice-center', '/personal-center',
+    '/power-attorney-generator', '/suohan-generator', '/document-bundle-generator']);
   const relative = name === '/' ? 'index.html' : pages.has(name) ? name.slice(1) + '.html' :
     name.startsWith('/static/') ? name.slice('/static/'.length) : '';
   const file = path.resolve(root, relative);
@@ -332,9 +334,11 @@ async function checkCaseHomeNavigation(page) {
   const current = () => page.evaluate(() => tabState.activeTabId);
   const home = () => frame.locator('#caseHome').waitFor();
   const count = () => page.evaluate(() => tabState.tabs.filter(t => t.type === TAB_TYPES.CASE_MANAGER).length);
+  const title = group.locator('.tab-title');
   const choosePage = async id => {
     await page.mouse.move(10, 600);
     await group.hover();
+    assert.equal(await title.innerText(), '案件系统', 'hovering on the case home keeps the ordinary label');
     await menu.locator(`[data-workspace-tab-id="${id}"]`).click();
     assert.equal(await current(), id);
   };
@@ -362,16 +366,33 @@ async function checkCaseHomeNavigation(page) {
   await frame.locator('#tabs [data-tab="cases"]').click();
   const search = frame.locator('.jm-search-field [data-apex-page-search]');
   await search.fill('匿名');
+  const arrow = group.locator('.workspace-tab-chevron');
+  const arrowCenter = () => arrow.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return rect.x + rect.width / 2;
+  });
+  const beforeHover = await arrowCenter();
+  assert.equal(await title.innerText(), '案件系统');
   await group.hover();
   await menu.waitFor();
+  assert.equal(await title.innerText(), '点击进入案管系统首页');
+  assert.ok(Math.abs(await arrowCenter() - beforeHover) < 1, 'hover must keep the menu arrow in place');
+  const heading = menu.locator('.workspace-tab-menu-heading');
+  await heading.hover();
+  assert.equal(await title.innerText(), '案件系统');
+  assert.equal(await heading.textContent(), '案件系统 1');
   assert.equal(await current(), listId);
-  await group.locator('.tab-title').click();
+  await title.click();
   await home();
   const firstHome = await current();
   assert.notEqual(firstHome, listId);
   assert.equal(await menu.count(), 0, 'rerendering under the pointer must not reopen the menu');
+  assert.equal(await title.innerText(), '案件系统');
   await choosePage(listId);
   assert.equal(await search.inputValue(), '匿名');
+  await group.hover();
+  assert.equal(await title.innerText(), '点击进入案管系统首页', 'a background home must not suppress the hint');
+  await page.mouse.move(10, 600);
   await frame.locator('#tabs [data-tab="cases"]').press('Meta+1');
   await page.waitForFunction(id => tabState.activeTabId === id, firstHome);
   assert.equal(await count(), 2);
@@ -428,6 +449,74 @@ async function checkCaseHomeTouch(page) {
   await group.locator('.workspace-tab-count').tap();
   await page.locator('#case-manager-tab-floating-menu.open').waitFor();
   assert.equal(await page.evaluate(() => tabState.activeTabId), listId);
+}
+
+async function checkMobileWorkspaceLayout(page) {
+  await page.goto(origin + '/');
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--mobile-tabbar-safe-height', '34px');
+    applyServerConnectionState(false, true);
+    applyServerConnectionState(true, true);
+  });
+  const aboveNavigation = async locator => {
+    await locator.waitFor();
+    const bar = await page.locator('#tab-bar').boundingBox();
+    const box = await locator.boundingBox();
+    assert(box.y + box.height <= bar.y + 1, 'bottom navigation covers ' + locator);
+  };
+  await aboveNavigation(page.locator('#tab-page-main'));
+  assert.equal(await page.locator('.kb-home-overview:visible').count(), 1);
+  const controls = await page.locator('#tab-page-main .topbar-right > *:visible').evaluateAll(nodes =>
+    nodes.map(n => n.getBoundingClientRect().toJSON()).sort((a, b) => a.x - b.x));
+  assert.equal(controls.length, 5);
+  assert(controls.every((r, i) => r.y === controls[0].y && (!i || r.left >= controls[i-1].right - 1)));
+
+  const frame = page.locator('.tab-page.active iframe');
+  await page.evaluate(() => openCaseManagerTab({ initialTab: 'cases' }));
+  await aboveNavigation(frame);
+  await page.evaluate(() => openArticleInTab(42, '合同审查要点'));
+  const articleMeta = page.locator('.tab-page.active .tab-article-meta');
+  const source = await articleMeta.locator('.article-reader-provenance').boundingBox();
+  const tags = await articleMeta.locator('.article-tag-row').boundingBox();
+  assert(source.y >= tags.y + tags.height - 1, 'source and labels need separate rows');
+  await aboveNavigation(page.locator('.tab-page.active .article-reading-actions'));
+  await page.evaluate(() => {
+    syncArticleTabFloatingMenu(Array.from({ length: 18 }, (_, i) => ({ id: 'test-' + i, title: '示例文章 ' + i })));
+    showArticleTabMenu();
+  });
+  const menu = page.locator('#article-tab-floating-menu.open');
+  await aboveNavigation(menu);
+  assert((await menu.boundingBox()).y >= 0, 'long tab list clips its header above the screen');
+  await page.evaluate(() => hideArticleTabMenu());
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  const embedded = page.frameLocator('.tab-page.active iframe');
+  for (const type of ['POWER_ATTORNEY', 'SUOHAN', 'DOCUMENT_BUNDLE', 'PERSONAL_CENTER']) {
+    await page.evaluate(type => openTab(TAB_TYPES[type], '匿名测试', { caseId: 901 }), type);
+    await aboveNavigation(frame);
+    const card = embedded.locator(type === 'PERSONAL_CENTER' ? '.gate-card' : '.form-card');
+    await card.waitFor();
+    assert(await card.evaluate(e => e.getBoundingClientRect().right <= innerWidth && e.scrollWidth <= e.clientWidth + 1),
+      type + ' form overflows on narrow screens');
+  }
+  await page.evaluate(() => openQqMailTab());
+  const mail = page.frameLocator('.tab-page.active .qq-mail-frame');
+  await mail.locator('#compose-btn').tap();
+  for (const width of [320, 393]) {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 793 });
+    await page.waitForFunction(() => {
+      const strip = document.getElementById('tab-bar-tabs').getBoundingClientRect();
+      const active = document.querySelector('#tab-bar-tabs .tab-item.active')?.getBoundingClientRect();
+      return active?.width > 0 && active.left >= strip.left - 1 && active.right <= strip.right + 1;
+    });
+    await aboveNavigation(frame);
+    for (const selector of ['#compose-draft', '#compose-send']) {
+      const button = mail.locator(selector);
+      await aboveNavigation(button);
+      await button.tap({ trial: true });
+    }
+  }
 }
 
 async function checkLaunchStorage(browser) {
@@ -561,8 +650,8 @@ async function checkLaunchStorage(browser) {
   for (const [name, engine, options] of browsers) {
     const browser = await engine.launch(options);
     try {
-      for (const check of [checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkLaunchWorkspace]) {
-        const hasTouch = check === checkCaseHomeTouch;
+      for (const check of [checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkMobileWorkspaceLayout, checkLaunchWorkspace]) {
+        const hasTouch = check === checkCaseHomeTouch || check === checkMobileWorkspaceLayout;
         const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1280, height: 800 };
         const startup = await browser.newContext({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce' });
         await startup.addInitScript(() => {

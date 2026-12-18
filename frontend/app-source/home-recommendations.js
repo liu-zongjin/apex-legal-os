@@ -26,9 +26,6 @@ function applyHomeOfflineLayout() {
   const mobileOffline = serverConnectionOnline === false && isMobileHomeLayout();
   const mainPage = $('tab-page-main');
   if (mainPage) mainPage.classList.toggle('home-offline-mode', mobileOffline);
-  document.querySelectorAll('#tab-page-main .kb-home-hero, #tab-page-main .kb-home-overview').forEach(card => {
-    card.hidden = mobileOffline;
-  });
   const recommendationPanel = $('home-recommend-panel');
   if (recommendationPanel) recommendationPanel.hidden = mobileOffline;
   document.querySelectorAll('#tab-page-main #home-recommend-toggle, #tab-page-main [onclick="openRecommendationsTab()"]')

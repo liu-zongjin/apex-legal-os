@@ -2,14 +2,14 @@
 /* ══════════════════════════════════════════════
    移动端全屏导航与底部安全区（最终覆盖）
    - 侧边栏采用整屏抽屉，避免桌面端 240px 宽度残留
-   - 底部标签栏延伸并包住 iOS 安全区，不再露出灰色空白带
+   - 浮动标签栏和页面共用同一段底部安全距离
 ══════════════════════════════════════════════ */
 @media (max-width: 760px) {
   :root {
     --mobile-tabbar-content-height: 58px;
     --mobile-tabbar-safe-height: env(safe-area-inset-bottom, 0px);
     --mobile-tabbar-total-height: calc(
-      var(--mobile-tabbar-content-height) + var(--mobile-tabbar-safe-height)
+      var(--mobile-tabbar-content-height) + max(8px, var(--mobile-tabbar-safe-height))
     );
   }
 }
@@ -108,10 +108,10 @@
   body.sidebar-collapsed .tab-bar {
     left: 10px !important;
     right: 10px !important;
-    bottom: max(8px, env(safe-area-inset-bottom, 0px)) !important;
+    bottom: max(8px, var(--mobile-tabbar-safe-height)) !important;
     width: auto !important;
-    height: 58px !important;
-    min-height: 58px !important;
+    height: var(--mobile-tabbar-content-height) !important;
+    min-height: var(--mobile-tabbar-content-height) !important;
     padding: 8px !important;
     border: 1px solid rgba(219, 224, 233, .72) !important;
     border-radius: 19px !important;
@@ -123,8 +123,20 @@
 
   .tab-content-area,
   body.sidebar-collapsed .tab-content-area {
-    /* 内容铺到屏幕底部，由悬浮导航覆盖其上，不再保留灰色占位层。 */
+    /* 阅读器和问答面板在各自的滚动区预留底栏空间。 */
     bottom: 0 !important;
+  }
+
+  /* 让嵌入页面的视口整体避开底栏，包括其内部的固定工具栏、弹窗和抽屉。 */
+  #tab-content-area:has(> #tab-page-main.active, > .tab-page.active .tab-iframe) {
+    bottom: var(--mobile-tabbar-total-height) !important;
+  }
+
+  #ask-panel:not(.open, .fullscreen, .ask-tabbed) { box-shadow: none; }
+
+  #tab-bar-tabs {
+    gap: 0 !important;
+    scroll-snap-type: x mandatory !important;
   }
 
   body.dark-mode .tab-bar,
@@ -132,6 +144,21 @@
     border-color: rgba(71, 85, 105, .62) !important;
     background: rgba(20, 27, 38, .70) !important;
     box-shadow: 0 12px 36px rgba(0, 0, 0, .30) !important;
+  }
+}
+
+@media (max-width: 430px) {
+  #tab-bar {
+    gap: var(--apex-space-1) !important;
+    padding-inline: var(--apex-space-1) !important;
+  }
+  #tab-bar .tab-bar-actions {
+    gap: var(--apex-space-1) !important;
+    padding-left: var(--apex-space-1) !important;
+  }
+  #tab-bar .tab-bar-action-btn {
+    width: 34px !important;
+    min-width: 34px !important;
   }
 }
 
@@ -684,7 +711,7 @@
   }
 }
 
-/* 移动端列表末页：分页器停在悬浮导航上方，内容区仍铺到屏幕底部。 */
+/* 移动端列表末页：分页器停在悬浮导航上方。 */
 @media (max-width: 760px) {
   #tab-page-main .floating-pagination {
     width: calc(100vw - 24px) !important;
@@ -743,21 +770,11 @@
     text-align: center;
   }
 
-  #tab-page-main::after {
-    content: '';
-    width: 100%;
-    height: calc(82px + env(safe-area-inset-bottom, 0px));
-    min-height: calc(82px + env(safe-area-inset-bottom, 0px));
-    display: block;
-    flex: 0 0 calc(82px + env(safe-area-inset-bottom, 0px));
-    pointer-events: none;
-  }
-
   /* 将悬浮导航的安全距离留给整个阅读区，正文和笔记不再重复加高。 */
   .tab-page.active > .tab-article-detail {
     box-sizing: border-box;
     height: 100%;
-    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--mobile-tabbar-total-height) + var(--apex-space-2));
   }
 }
 /* 法律知识层：文章详情关联卡片 */
@@ -1441,12 +1458,15 @@ body.dark-mode .workspace-tab-close-all-btn:focus-visible {
   .tab-bar-tabs > .workspace-tab-group,
   body.main-tab-active .tab-bar-tabs > .workspace-tab-group,
   body.main-tab-active .tab-bar-tabs > .workspace-tab-group.active {
-    flex: 0 0 58px !important;
-    width: 58px !important;
-    min-width: 58px !important;
-    max-width: 58px !important;
+    flex: 0 0 calc(100% / var(--mobile-tab-slots, 1)) !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    margin-inline: 0;
+    scroll-snap-align: start;
+    transition-property: background-color, box-shadow, color, transform !important;
     height: 40px !important;
-    padding: 0 6px !important;
+    padding: 0 var(--apex-space-1) !important;
     gap: 4px !important;
     justify-content: center !important;
     overflow: hidden !important;
@@ -1459,7 +1479,7 @@ body.dark-mode .workspace-tab-close-all-btn:focus-visible {
   body.main-tab-active .tab-bar-tabs > .article-tab-group .tab-title,
   body .tab-bar-tabs > .workspace-tab-group .tab-title,
   body.main-tab-active .tab-bar-tabs > .workspace-tab-group .tab-title,
-  .article-tab-group .article-tab-chevron,
+  .tab-bar-tabs > .article-tab-group .article-tab-chevron,
   .workspace-tab-group .workspace-tab-chevron {
     display: none !important;
   }
@@ -1477,7 +1497,7 @@ body.dark-mode .workspace-tab-close-all-btn:focus-visible {
     position: fixed !important;
     right: auto !important;
     top: auto !important;
-    max-height: calc(100dvh - var(--mobile-tabbar-height, 56px) - 24px) !important;
+    max-height: calc(100dvh - var(--mobile-tabbar-total-height) - 24px) !important;
     padding: 8px !important;
     border-radius: 14px !important;
     box-shadow: 0 -14px 38px rgba(15, 23, 42, .20) !important;
@@ -1485,7 +1505,7 @@ body.dark-mode .workspace-tab-close-all-btn:focus-visible {
   }
 
   .article-tab-menu-list {
-    max-height: calc(100dvh - var(--mobile-tabbar-height, 56px) - 82px) !important;
+    max-height: calc(100dvh - var(--mobile-tabbar-total-height) - 82px) !important;
     overflow-y: auto !important;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;

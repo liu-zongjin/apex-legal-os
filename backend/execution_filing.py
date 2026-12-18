@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 import unicodedata
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -571,7 +573,7 @@ def _is_property_clue_document(text: str) -> bool:
 _MATERIAL_HEADERS = {
     "execution_application": r"(?:民事)?(?:强制)?(?:执行申请书|申请执行书)",
     "effectiveness_proof": r"(?:法律文书|裁判文书|民事判决书)?生效(?:证明书?|证书|确认书)",
-    "enforcement_basis": r"(?:民事)?(?:判决书|裁定书|调解书|支付令)|仲裁(?:裁决书|调解书)",
+    "enforcement_basis": r"(?:民事)?(?:判决书|裁定书|调解书|支付令)|(?:国内)?仲裁(?:裁决书|调解书)",
     "authority": r"(?:民事|执行|诉讼)?授权委托书",
     "service_address": r"(?:当事人|诉讼|执行)?送达地址确认书",
     "agent_identity": r"(?:委托)?(?:诉讼)?(?:代理人|经办人)身份证明(?:书|材料)?",
@@ -629,6 +631,8 @@ def classify_material(filename: str, text: str = "") -> str:
         return "property_clues"
     if any(word in name for word in ("判决书", "裁定书", "调解书", "支付令", "仲裁裁决书", "执行依据")):
         return "enforcement_basis"
+    if "裁决书" in titles and any(is_domestic_arbitration_issuer(line) for line in titles):
+        return "enforcement_basis"
     if _fee_account_document(name, text):
         return "payment_account_source"
     if "收款账户确认书" in name and Path(name).suffix.lower() in {".pdf", ".doc", ".docx"} and not any(
@@ -685,6 +689,39 @@ def read_material(path: Path) -> dict[str, str]:
 _BASIS_CASE_NUMBER = re.compile(
     r"\([0-9]{4}\)(?:最高法|[\u4e00-\u9fff])[0-9]{0,4}(?P<kind>[\u4e00-\u9fff]{1,5})[0-9]+(?:[-—][0-9]+)?号"
 )
+_ARBITRAL_NUMBER = re.compile(r"(?:\(\d{4}\)|\[\d{4}\]|〔\d{4}〕)[\u4e00-\u9fff]{0,12}仲[\u4e00-\u9fff]{0,8}\d+(?:[-—]\d+)?号")
+_OTHER_ARBITRATION = re.compile(r"劳动|人事争议|劳人仲|农村土地|香港|澳门|台湾|境外|外国|涉外")
+
+
+@lru_cache(maxsize=1)
+def _mainland_arbitration_institutions() -> frozenset[str]:
+    """Use the same source-dated institutions as the tribunal picker, not short search aliases."""
+    path = Path(__file__).resolve().parent.parent / "frontend" / "apex-tribunal-arbitration.json"
+    return frozenset(
+        _basis_case_number(name)
+        for row in json.loads(path.read_text(encoding="utf-8"))["items"]
+        if not _OTHER_ARBITRATION.search(row["province"])
+        for name in [row["name"], *row.get("aliases", [])] if "仲裁" in name
+    )
+
+
+def is_domestic_arbitration_issuer(value: Any) -> bool:
+    issuer = _basis_case_number(value)
+    return bool(issuer and issuer in _mainland_arbitration_institutions())
+
+
+def arbitration_basis_issues(facts: dict[str, Any]) -> list[dict[str, str]]:
+    """Allow a reviewed full name outside our partial catalog, but never a conflicting court or specialized basis."""
+    issuer = _basis_case_number(facts.get("basis_issuer"))
+    document = _basis_case_number(facts.get("basis_document_number"))
+    issues = []
+    if not re.search(r".+仲裁.+", issuer) or _OTHER_ARBITRATION.search(issuer) or issuer.endswith("法院"):
+        issues.append({"field": "basis_issuer", "message": "请核对作出裁决或调解书的内地仲裁机构全称"})
+    if not document or _OTHER_ARBITRATION.search(document) or _basis_case_category(document) not in ("", "仲裁"):
+        issues.append({"field": "basis_document_number", "message": "请核对仲裁裁决书或仲裁调解书的文号"})
+    return issues
+
+
 _BASIS_CASE_KINDS = {**dict.fromkeys(("民初", "民终", "民再", "民督"), "民商"),
                      **dict.fromkeys(("刑初", "刑终", "刑再"), "刑事"),
                      **dict.fromkeys(("行初", "行终", "行再", "行审"), "行政"),
@@ -694,14 +731,16 @@ _BASIS_TITLES = {
     "刑事": r"刑事(?:判决书|裁定书|附带民事判决书|附带民事裁定书)",
     "行政": r"行政(?:判决书|裁定书|调解书)|行政处罚决定书",
     "仲裁": r"(?:劳动|人事|民商事|商事)?仲裁(?:裁决书|调解书)",
+    "国内仲裁": r"国内仲裁(?:裁决书|调解书)",
     "公证": r"公证债权文书|赋予强制执行效力(?:的)?公证书|执行证书",
     "执行异议": r"执行异议(?:裁定书|之诉(?:判决书)?)|执行复议裁定书",
 }
 _BASIS_TYPE_NAMES = {**dict.fromkeys(("民商", "民商事", "民事", "商事", "民事商事"), "民商"),
                      **{name: name for name in _BASIS_TITLES if name != "民商"},
-                     "仲裁裁决": "仲裁", "公证债权文书": "公证"}
+                     "仲裁裁决": "仲裁", "仲裁裁决书": "仲裁", "公证债权文书": "公证",
+                     "国内仲裁裁决": "国内仲裁", "国内仲裁裁决书": "国内仲裁", "国内仲裁调解书": "国内仲裁"}
 _BASIS_CATEGORY_LABEL = re.compile(r"\s*(?:执行依据类别|依据类别)\s*[:：]\s*(\S{1,12})\s*[。；;]?\s*")
-_BASIS_DOCKET_LABEL = re.compile(r"^案\s*号\s*[:：]?")
+_BASIS_DOCKET_LABEL = re.compile(r"^(?:仲裁)?(?:案|文)\s*号\s*[:：]?")
 _BASIS_OBJECTION = re.compile(
     r"(?m)^[ \t]*(?:(?:案由|案件名称)[：:][^\n]{0,80}执行异议之诉|"
     r"(?:原告|上诉人|再审申请人)[^。；\n]{0,160}执行异议之诉一案(?=[，,。]))"
@@ -713,13 +752,15 @@ def _basis_case_number(value: Any) -> str:
 
 
 def _basis_case_category(number: str) -> str:
+    if _ARBITRAL_NUMBER.fullmatch(number):
+        return "仲裁"
     match = _BASIS_CASE_NUMBER.fullmatch(number)
     return _BASIS_CASE_KINDS.get(match["kind"], "") if match else ""
 
 
 def normalize_execution_basis_type(value: Any) -> str:
     label = value.strip() if isinstance(value, str) else ""
-    return _BASIS_TYPE_NAMES.get(label, label)
+    return _BASIS_TYPE_NAMES.get(_basis_case_number(label), label)
 
 
 def execution_basis_number_category(facts: dict[str, Any]) -> str:
@@ -733,40 +774,62 @@ def infer_execution_basis_type(facts: dict[str, Any]) -> str:
     if (facts.get("basis_type_conflict") or facts.get("basis_document_number_unresolved")
             or (isinstance(case_name, str) and "执行异议之诉" in case_name)):
         return ""
+    number = _basis_case_number(facts.get("basis_document_number"))
+    if (_ARBITRAL_NUMBER.fullmatch(number) and not _OTHER_ARBITRATION.search(number)
+            and is_domestic_arbitration_issuer(facts.get("basis_issuer"))):
+        return "国内仲裁"
     return "民商" if execution_basis_number_category(facts) == "民商" else ""
+
+
+def projected_execution_basis_type(facts: dict[str, Any]) -> str:
+    current = normalize_execution_basis_type(facts.get("basis_type"))
+    if not current:
+        return infer_execution_basis_type(facts)
+    if current == "仲裁" and facts.get("basis_type_inferred") and infer_execution_basis_type(facts) == "国内仲裁":
+        return "国内仲裁"
+    return current
 
 
 def merge_execution_basis_type(facts: dict[str, Any], incoming: dict[str, Any]) -> None:
     """Keep a rendered suggestion distinct from a user's new category choice."""
     current = normalize_execution_basis_type(facts.get("basis_type"))
     inferred = facts.get("basis_type_inferred") is True
-    projected = current or infer_execution_basis_type(facts)
-    numbers_changed = any(
+    projected = projected_execution_basis_type(facts)
+    keys = ("basis_number", "basis_document_number")
+    if projected == "国内仲裁":
+        keys += ("basis_issuer",)
+    evidence_changed = any(
         key in incoming and _basis_case_number(incoming[key]) != _basis_case_number(facts.get(key))
-        for key in ("basis_number", "basis_document_number")
+        for key in keys
     )
     incoming_effective = _basis_case_number(incoming.get("basis_document_number"))
     if incoming_effective and incoming_effective != _basis_case_number(facts.get("basis_document_number")):
         facts.pop("basis_document_number_unresolved", None)
     choice = normalize_execution_basis_type(incoming.get("basis_type")) if "basis_type" in incoming else projected
     if choice == projected and (inferred or not current):
-        if numbers_changed:
+        if evidence_changed:
             facts.pop("basis_type", None)
             facts.pop("basis_type_inferred", None)
+        elif inferred and projected != current:
+            facts["basis_type"] = projected
         return
     if "basis_type" in incoming:
         facts["basis_type"] = choice
-        if choice != current:
+        if choice != current or (inferred and choice != projected):
             facts.pop("basis_type_inferred", None)
             if choice:
                 facts.pop("basis_type_conflict", None)
 
 
 def _basis_heading(text: str) -> tuple[list[str], str]:
-    lines = [line.strip() for line in text.splitlines() if line.strip()][:8]
-    docket = next((line for line in lines if _BASIS_CASE_NUMBER.fullmatch(
-        _basis_case_number(_BASIS_DOCKET_LABEL.sub("", line)))), "")
+    lines = [line.strip().strip("#*_ ") for line in text.splitlines() if line.strip()][:8]
+    docket = next((line for line in lines if _is_basis_docket(_BASIS_DOCKET_LABEL.sub("", line))), "")
     return lines, docket
+
+
+def _is_basis_docket(value: str) -> bool:
+    number = _basis_case_number(value)
+    return bool(_BASIS_CASE_NUMBER.fullmatch(number) or _ARBITRAL_NUMBER.fullmatch(number))
 
 
 def _execution_basis_evidence(facts: dict[str, Any], documents: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -778,10 +841,20 @@ def _execution_basis_evidence(facts: dict[str, Any], documents: list[dict[str, s
         name = str(document.get("name") or "")
         if document.get("category") == "execution_application":
             for line in text.splitlines():
-                label = _BASIS_CATEGORY_LABEL.fullmatch(line)
+                label = _BASIS_CATEGORY_LABEL.fullmatch(_basis_case_number(line))
                 category = _BASIS_TYPE_NAMES.get(label[1].rstrip("。；;")) if label else None
                 if category:
                     declared.append({"category": category, "document": name, "excerpt": line.strip()})
+            # A citation alone is not the basis. Require the effective number, issuer and award together.
+            if _ARBITRAL_NUMBER.fullmatch(wanted):
+                compact = _basis_case_number(text)
+                for match in re.finditer(r"(?:于\d{4}年\d{1,2}月\d{1,2}日)?(?:作出|做出|出具)的?"
+                                         + re.escape(wanted) + r"《?(?:仲裁)?(?:裁决书|调解书)》?", compact):
+                    prefix = compact[:match.start()]
+                    issuer = max((s for s in _mainland_arbitration_institutions() if prefix.endswith(s)), key=len, default="")
+                    if issuer:
+                        declared.append({"category": "国内仲裁", "document": name, "issuer": issuer,
+                                         "excerpt": issuer + match[0]})
             continue
         headers, own_number = _basis_heading(text)
         number = _basis_case_number(_BASIS_DOCKET_LABEL.sub("", own_number))
@@ -789,6 +862,9 @@ def _execution_basis_evidence(facts: dict[str, Any], documents: list[dict[str, s
             continue
         title_evidence = [(category, line) for line in headers for category, pattern in _BASIS_TITLES.items()
                           if re.fullmatch(pattern, _basis_case_number(line))]
+        issuer_line = next((line for line in headers if is_domestic_arbitration_issuer(line)), "")
+        if issuer_line and not title_evidence:
+            title_evidence = [("仲裁", line) for line in headers if _basis_case_number(line) in {"裁决书", "调解书"}]
         if not title_evidence and document.get("category") != "enforcement_basis":
             continue
         docket_category = _basis_case_category(number)
@@ -799,8 +875,13 @@ def _execution_basis_evidence(facts: dict[str, Any], documents: list[dict[str, s
         if docket_category:
             title_evidence.append((docket_category, own_number))
         destination = matched if wanted and number == wanted else evidence
-        destination.extend({"category": category, "document": name, "excerpt": excerpt}
-                           for category, excerpt in title_evidence)
+        for category, excerpt in title_evidence:
+            row = {"category": category, "document": name, "excerpt": excerpt}
+            if (category in {"仲裁", "国内仲裁"} and issuer_line and not _OTHER_ARBITRATION.search(excerpt)
+                    and not _OTHER_ARBITRATION.search(number)):
+                row.update(category="国内仲裁", issuer=_basis_case_number(issuer_line),
+                           excerpt=f"{issuer_line}\n{excerpt}")
+            destination.append(row)
     return declared + (matched or evidence)
 
 
@@ -815,7 +896,13 @@ def _merge_recognized_basis_type(facts: dict[str, Any], documents: list[dict[str
     numbered_category = _basis_case_category(_basis_case_number(facts.get("basis_document_number")))
     if numbered_category:
         categories.add(numbered_category)
-    if len(categories) > 1 or (previous_conflict and not evidence):
+    issuers = {row["issuer"] for row in evidence if row.get("issuer")}
+    existing_issuer = _basis_case_number(facts.get("basis_issuer"))
+    if "国内仲裁" in categories or ("仲裁" in categories and infer_execution_basis_type(facts) == "国内仲裁"):
+        categories.discard("仲裁")
+        categories.add("国内仲裁")
+    issuer_conflict = len(issuers) > 1 or bool(issuers and existing_issuer and existing_issuer not in issuers)
+    if len(categories) > 1 or issuer_conflict or (previous_conflict and not evidence):
         facts["basis_type_conflict"] = True
         if inferred:
             facts.pop("basis_type", None)
@@ -830,8 +917,11 @@ def _merge_recognized_basis_type(facts: dict[str, Any], documents: list[dict[str
         facts["basis_type"] = category
         facts["basis_type_inferred"] = True
         if evidence:
-            row = evidence[0]
+            row = next((row for row in evidence if row.get("issuer")), evidence[0])
             field_sources["basis_type"] = {"document": row["document"], "excerpt": row["excerpt"]}
+            if not existing_issuer and row.get("issuer"):
+                facts["basis_issuer"] = row["issuer"]
+                field_sources["basis_issuer"] = {"document": row["document"], "excerpt": row["issuer"]}
         elif not field_sources.get("basis_type"):
             number = str(facts.get("basis_document_number") or facts.get("basis_number") or "").strip()
             field_sources["basis_type"] = {"document": "已识别案号", "excerpt": number}
@@ -856,7 +946,7 @@ def _verify_recognized_basis_numbers(extracted: dict[str, Any], literal: dict[st
             sources.pop(field, None)
             notes.append(f"申请材料中的{label}不一致，请核对文书。")
             unresolved_effective |= field == "basis_document_number"
-        elif explicit and (not proposed or _BASIS_CASE_NUMBER.fullmatch(_basis_case_number(explicit))):
+        elif explicit and (not proposed or _is_basis_docket(explicit)):
             extracted[field] = explicit
             sources[field] = literal["sources"][field]
         elif proposed and all(proposed not in text for text in text_sources):
@@ -866,11 +956,24 @@ def _verify_recognized_basis_numbers(extracted: dict[str, Any], literal: dict[st
             unresolved_effective |= field == "basis_document_number"
     effective = _basis_case_number(extracted.get("basis_document_number"))
     original = _basis_case_number(extracted.get("basis_number"))
+    if _ARBITRAL_NUMBER.fullmatch(original) and not literal.get("basis_number"):
+        # A model may put the award's own number into the court case field.
+        extracted.pop("basis_number", None)
+        sources.pop("basis_number", None)
+        original = ""
+    bases = [doc for doc in documents if doc.get("category") == "enforcement_basis"]
+    if not effective and not unresolved_effective and len(bases) == 1:
+        headers, heading = _basis_heading(str(bases[0].get("text") or "")[:AI_DOCUMENT_MAX_CHARS])
+        number = _BASIS_DOCKET_LABEL.sub("", heading).strip()
+        if (_ARBITRAL_NUMBER.fullmatch(_basis_case_number(number))
+                and any(is_domestic_arbitration_issuer(line) for line in headers)
+                and any(re.fullmatch(r"(?:国内)?(?:仲裁)?(?:裁决书|调解书)", _basis_case_number(line)) for line in headers)):
+            effective = _basis_case_number(number)
+            extracted["basis_document_number"] = number
+            sources["basis_document_number"] = {"document": bases[0]["name"], "excerpt": heading}
     if not unresolved_effective and not literal.get("basis_document_number") and (not effective or effective == original):
         terminal = {}
-        for document in documents:
-            if document.get("category") != "enforcement_basis":
-                continue
+        for document in bases:
             text = str(document.get("text") or "")
             _, heading = _basis_heading(text[:AI_DOCUMENT_MAX_CHARS])
             number = _basis_case_number(_BASIS_DOCKET_LABEL.sub("", heading))
@@ -902,7 +1005,9 @@ def extract_facts(documents: list[dict[str, str]]) -> dict[str, Any]:
         text = str(document.get("text") or "")
         name = str(document.get("name") or "")
         # 末尾签名可能是代理人或盖章名称，不能当作额外的当事人。
-        party_section = re.split(r"(?m)^[ \t　]*(?:执行请求|申请执行事项|申请事项|事实(?:与|及|和)理由|此致)", text, maxsplit=1)[0]
+        heading = _EXECUTION_REASON_HEADING.search(text)
+        before_reason = text[:heading.start()] if heading else text
+        party_section = re.split(r"(?m)^[ \t　]*(?:执行请求|申请执行事项|申请事项|请求事项|事实(?:与|及|和)理由|此致)", before_reason, maxsplit=1)[0]
         for label, key in (("申请执行人", "applicants"), ("被执行人", "respondents")):
             values: list[str] = []
             excerpts: list[dict[str, str]] = []
@@ -920,10 +1025,10 @@ def extract_facts(documents: list[dict[str, str]]) -> dict[str, Any]:
             "court_name": r"(?m)^[ \t　]*此致[ \t　\n]*([^\n，。；]{2,40}人民法院)",
             "basis_number": r"(?m)^[ \t　]*(?:原审案号|原案件案号)[：:][ \t　]*([^\n，。；]+)",
             "basis_document_number": r"(?m)^[ \t　]*(?:执行依据(?:文书)?文号|执行依据案号|(?:生效)?法律文书文号)[：:][ \t　]*([^\n，。；]+)",
-            "request": r"(?ms)^[ \t　]*(?:执行请求|申请执行事项|申请事项)[：:][ \t　]*\n?(.+?)(?=^[ \t　]*(?:事实(?:与|及|和)理由|此致|申请人|申请执行人)[：:]?|\Z)",
+            "request": r"(?ms)^[ \t　]*(?:执行请求|申请执行事项|申请事项|请求事项)[：:][ \t　]*\n?(.+?)(?=^[ \t　]*(?:事实(?:与|及|和)理由|此致|申请人|申请执行人)[：:]?|\Z)",
         }
         for key, pattern in patterns.items():
-            for match in re.finditer(pattern, text):
+            for match in re.finditer(pattern, before_reason if key == "request" else text):
                 value = match.group(1).strip()
                 if value:
                     candidates[key].append({"value": value, "source": {"document": name, "excerpt": match.group(0).strip()}})
@@ -970,22 +1075,27 @@ EXECUTION_SCALAR_FIELDS = (
     'target_property_rights', 'target_movable', 'target_immovable',
 )
 
+# Vision transcriptions may decorate just the heading, split it across lines,
+# or place the closing salutation immediately after the last sentence.
+_SECTION_PREFIX = r"(?:^|(?<=[。；;！？]))[^\S\n]*(?:#{1,6}[^\S\n]*)?(?:\*\*|__|【)?[^\S\n]*"
+_SECTION_SUFFIX = r"[^\S\n]*(?:\*\*|__|】)?[^\S\n]*"
 _EXECUTION_REASON_HEADING = re.compile(
-    r"(?m)^[ \t　]*(?:[（(]?[一二三四五六七八九十0-9]+[）)、.．][ \t　]*)?"
-    r"(?:申[ \t　]*请[ \t　]*(?:强[ \t　]*制[ \t　]*)?执[ \t　]*行[ \t　]*(?:的[ \t　]*)?)?"
-    r"事[ \t　]*实[ \t　]*(?:与|及|和|、)[ \t　]*理[ \t　]*由"
-    r"(?:[ \t　]*如下)?[ \t　]*(?:[：:]|(?=\n|$))"
+    _SECTION_PREFIX + r"(?:[（(]?[一二三四五六七八九十0-9]+[）)、.．][^\S\n]*)?(?:\*\*|__|【)?"
+    r"(?:申\s*请\s*(?:强\s*制\s*)?执\s*行\s*(?:的\s*)?)?"
+    r"事\s*实\s*(?:与|及|和|、)\s*理\s*由(?:[^\S\n]*如下)?"
+    + _SECTION_SUFFIX + r"(?:[：:][^\S\n]*(?:\*\*|__)?|(?=\n|$))", re.M
 )
 _EXECUTION_REASON_END = re.compile(
-    r"(?m)^[ \t　]*(?:此[ \t　]*致[ \t　]*(?:[：:]|[\u3400-\u9fff]+法院|$)"
-    r"|(?:申请执行人|申请人|具状人)[ \t　]*(?:[：:]|[（(](?:签字|签名|盖章))"
-    r"|附(?:件(?:目录)?)?[ \t　]*[：:])"
+    _SECTION_PREFIX + r"(?:此\s*致" + _SECTION_SUFFIX + r"(?:[：:]|[\u3400-\u9fff\s]{1,42}法院|$)"
+    r"|(?:申请执行人|申请人|具状人)" + _SECTION_SUFFIX + r"(?:[：:]|[（(](?:签字|签名|盖章))"
+    r"|附(?:件(?:目录)?)?[^\S\n]*[：:])", re.M
 )
 _EXECUTION_UNREADABLE_TEXT = re.compile(r"[\[［【]\s*(?:无法辨认|无法识别|字迹不清)\s*[\]］】]")
+_MISSING_REASON = '未能在「{}」定位完整的「事实与理由」，请核对原件'
 
 
 def _execution_reason_section(text: str) -> tuple[str, str]:
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[\u200b\ufeff]", "", text.replace("\r\n", "\n").replace("\r", "\n"))
     headings = list(_EXECUTION_REASON_HEADING.finditer(text))
     if len(headings) != 1:
         return "", ""
@@ -1120,8 +1230,12 @@ def _merge_execution_reason_source(facts, sources, documents):
             issues.append(f'未完整读取「{name}」，请重新识别或从原件补录执行理由')
         else:
             reason, heading = _execution_reason_section(document['text'])
-            if not reason or _EXECUTION_UNREADABLE_TEXT.search(reason):
-                issues.append(f'未能在「{name}」定位完整的「事实与理由」，请核对原件')
+            if not reason and len(_EXECUTION_REASON_HEADING.findall(document['text'])) > 1:
+                issues.append(f'「{name}」含多处「事实与理由」，请核对当前申请书版本')
+            elif not reason:
+                issues.append(_MISSING_REASON.format(name))
+            elif _EXECUTION_UNREADABLE_TEXT.search(reason):
+                issues.append(f'未能在「{name}」辨清「事实与理由」中的部分文字，请核对原件')
             else:
                 candidates.setdefault(reason, {'document': name, 'excerpt': heading, 'read_method': document['read_method']})
     if len(candidates) > 1:
@@ -1160,8 +1274,15 @@ def recover_execution_reason(facts, materials, *, allow_local_ocr=False):
     from .file_vision import VISUAL_SUFFIXES
 
     sources = _execution_application_sources(materials)
-    if (facts.get('execution_reason_materials') == _execution_reason_versions(sources)
-            and all(_execution_reason_file_matches(item) for item in sources)
+    unchanged = (facts.get('execution_reason_materials') == _execution_reason_versions(sources)
+                 and all(_execution_reason_file_matches(item) for item in sources))
+    # A completed visual reading with no usable section used to cache a
+    # permanent failure. Retry just that application locally, never a missing
+    # page, changed file, conflicting set of versions or failed vision call.
+    retry_section = (unchanged and len(sources) == 1 and Path(sources[0]['path']).suffix.lower() == '.pdf'
+                     and facts.get('execution_reason_issue') == _MISSING_REASON.format(sources[0]['name']))
+    allow_local_ocr = allow_local_ocr or retry_section
+    if (unchanged
             and (facts.get('execution_reason_source') or
                  (facts.get('execution_reason_issue') and
                   (not allow_local_ocr or facts.get('execution_reason_local_ocr_attempted'))))):
@@ -1183,11 +1304,12 @@ def recover_execution_reason(facts, materials, *, allow_local_ocr=False):
                 transcriptions = {}
                 if pages:
                     remaining_ocr_pages -= len(pages)
-                    transcriptions = _execution_local_page_text(path, pages)
+                    transcriptions = _execution_local_page_text(path, pages, application=True)
                     if not all(str(transcriptions.get(page, '')).strip() for page in pages):
                         continue
-                    read_method = 'page_transcription'
-                text = _execution_page_text(path, '', transcriptions, replace_visual=True)
+                    read_method = 'local_ocr'
+                parts = _execution_page_parts(path, '', transcriptions, replace_visual=True)
+                text = _application_page_body(parts)
             else:
                 continue
         except (OSError, RuntimeError, ValueError):
@@ -1195,6 +1317,12 @@ def recover_execution_reason(facts, materials, *, allow_local_ocr=False):
         if text.strip():
             documents[item['path']] = {'text': text, 'complete': True, 'read_method': read_method}
     facts['execution_reason_local_ocr_attempted'] = allow_local_ocr
+    if retry_section:
+        # A recovery must show both boundaries, including the end of the last paragraph.
+        text = documents.get(sources[0]['path'], {}).get('text', '')
+        heading = _EXECUTION_REASON_HEADING.search(text)
+        if not heading or not _EXECUTION_REASON_END.search(text, heading.end()):
+            return
     _merge_execution_reason_source(facts, sources, documents)
 
 
@@ -1254,7 +1382,9 @@ def ai_prompt(documents: list[dict[str, str]]) -> list[dict[str, str]]:
             '依据证件姓名和材料中的身份归属关联当事人或法定代表人；只有归属、种类及号码均明确时才列入该人的候选证件。'
             '法人 mobile 仅填材料明确标注的本单位联系电话，将法定代表人和代理人电话分别填到各自的 mobile。'
             '不能将代理律师、律所、联系人或送达电话推断为单位联系电话。'
-            'basis_type 是执行依据类别，例如实际作为依据的民事判决书、调解书属于民商。'
+            'basis_type 是执行依据类别，例如实际作为依据的民事判决书、民事调解书属于民商。'
+            '内地商事仲裁机构出具的仲裁裁决书、仲裁调解书填国内仲裁，basis_issuer 照录机构全称，'
+            '仲裁文号（保留前导零）只填入 basis_document_number，不补造原审案号。区分境外、港澳台、劳动人事仲裁。'
             '以作为执行依据的文书首页标题、案号或申请书明确标注为准；不依据案情中引用的其他案例。'
             'basis_number 是原审案号，basis_document_number 是执行依据文书文号，两者不同不得混淆。'
             'target_types 只从材料明确的金钱给付、行为、财产性权益、动产、不动产中提取，多项用顿号分隔。'
@@ -1406,13 +1536,14 @@ def _execution_account_sources(materials):
     return sorted(candidates, key=lambda item: (_fee_account_document(item['name'], ''), not item.get('payment_account_source')))
 
 
-def _execution_local_page_text(path: Path, pages: list[int]) -> dict[int, str]:
+def _execution_local_page_text(path: Path, pages: list[int], *, application=False) -> dict[int, str]:
     from .automated_filing import _local_ocr_text
 
     if path.suffix.lower() != '.pdf':
         scanned = _local_ocr_text(path) if 0 in pages else ''
         return {0: scanned} if scanned else {}
-    return {page: text for page in pages if (text := _local_ocr_text(path, [page + 1]))}
+    options = {"prose": True} if application else {}
+    return {page: text for page in pages if (text := _local_ocr_text(path, [page + 1], **options))}
 
 
 def _execution_page_parts(path: Path, native: str, transcriptions: dict[int, str], *, replace_visual=False) -> list[str]:
@@ -1433,6 +1564,13 @@ def _execution_page_parts(path: Path, native: str, transcriptions: dict[int, str
 def _execution_page_text(path: Path, native: str, transcriptions: dict[int, str], *, replace_visual=False) -> str:
     separator = '\n\n' if path.suffix.lower() == '.pdf' else '\n'
     return separator.join(_execution_page_parts(path, native, transcriptions, replace_visual=replace_visual))
+
+
+def _application_page_body(parts: list[str]) -> str:
+    from .pdf_body import clean_pages
+
+    pages, _ = clean_pages([[{"text": line} for line in part.splitlines()] for part in parts])
+    return "\n\n".join(pages)
 
 
 async def _read_execution_payment_source(item: dict[str, Any], *, model, vision, call_ai) -> tuple[dict[str, Any] | None, str]:
@@ -1571,6 +1709,13 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
 
     async def transcribe_execution_page(selected_model, messages):
         prompt, *rest = messages
+        if item['category'] == 'execution_application':
+            instruction = (
+                "逐字转写执行申请书本页，使用纯文本，不加 Markdown。原页的请求事项、事实与理由、此致、"
+                "受文法院、落款分别另起一行。保留原有段落和续页正文，不重复或补写标题。"
+                "印章、签名和页码另起一行置于原位置，不插入正文。案号、金额、日期、比例和条文逐字照录。"
+            )
+            return await call_ai(selected_model, [{**prompt, "content": prompt["content"] + instruction}, *rest])
         instruction = ("如果原页包含一张或多张证件，按卡片分别转写卡面标题、持证人姓名，以及标注明确的证件号码。"
                        "完整保留身份证号码中的字母、数字和括号。港澳居民来往内地通行证把证件号码、签发次数、换证次数分别按各自标签转写，勿把另列的两位换证次数拼到证件号码。"
                        "条形码、卡片流水号、号码不同的背面文字分别照录，不要把它们合并成证件号码。"
@@ -1704,7 +1849,8 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
                         if transcriptions:
                             vision_documents.append(item['name'])
                 else:
-                    transcriptions = await loop.run_in_executor(None, _execution_local_page_text, path, pages[:page_limit])
+                    transcriptions = await loop.run_in_executor(None, lambda: _execution_local_page_text(
+                        path, pages[:page_limit], application=item['category'] == 'execution_application'))
                     if len(pages) > page_limit:
                         notes.append(f"{item['name']} 超过本机 OCR 上限，部分扫描页未识别")
                     if transcriptions:
@@ -1782,7 +1928,9 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
         hk_document_evidence.extend(page_evidence)
         if item['category'] == 'execution_application':
             if path.suffix.lower() == '.pdf':
-                reason_text = await loop.run_in_executor(None, lambda: _execution_page_text(path, native, transcriptions, replace_visual=True))
+                if transcriptions and not vision:
+                    parts = await loop.run_in_executor(None, lambda: _execution_page_parts(path, native, transcriptions, replace_visual=True))
+                text = reason_text = _application_page_body(parts)
             elif path.suffix.lower() == '.docx':
                 reason_text = html.unescape(native)
             else:
@@ -1790,7 +1938,7 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
             application_documents[item['path']] = {
                 'text': reason_text,
                 'complete': complete_pages and bool(reason_text.strip()),
-                'read_method': 'page_transcription' if transcriptions else 'native',
+                'read_method': ('page_transcription' if vision else 'local_ocr') if transcriptions else 'native',
             }
         if text.strip():
             if len(text) > AI_DOCUMENT_MAX_CHARS:
@@ -2011,7 +2159,14 @@ async def extract_execution_job(get_db, job, baseline, parse_file, call_ai, *, p
     field_sources = extracted.get('field_sources') if isinstance(extracted.get('field_sources'), dict) else {}
     field_sources.pop('basis_type', None)
     field_sources.pop('execution_reason', None)
-    _merge_execution_reason_source(facts, _execution_application_sources(materials), application_documents)
+    application_sources = _execution_application_sources(materials)
+    _merge_execution_reason_source(facts, application_sources, application_documents)
+    if (vision and len(application_sources) == 1 and facts.get('execution_reason_issue') ==
+            _MISSING_REASON.format(application_sources[0]['name'])):
+        facts['execution_reason_local_ocr_attempted'] = False
+        await loop.run_in_executor(None, recover_execution_reason, facts, application_sources)
+        if (facts.get('execution_reason_source') or {}).get('read_method') == 'local_ocr':
+            ocr_documents.append(application_sources[0]['name'])
     if facts.get('execution_reason_source'):
         field_sources['execution_reason'] = facts['execution_reason_source']
     if facts.get('execution_reason_issue'):

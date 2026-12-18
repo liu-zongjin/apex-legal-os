@@ -543,7 +543,6 @@
   const tabBar = document.getElementById("tab-bar");
   const tabStrip = document.getElementById("tab-bar-tabs");
   function revealActiveTab() {
-    if (mobile.matches) return;
     const active = tabStrip.querySelector(":scope > .tab-item.active");
     const strip = tabStrip.getBoundingClientRect();
     const tab = active?.getBoundingClientRect();
@@ -551,6 +550,12 @@
     if (tab.left < strip.left) tabStrip.scrollLeft += tab.left - strip.left;
     else if (tab.right > strip.right) tabStrip.scrollLeft += tab.right - strip.right;
   }
+  // 抽屉按钮和操作区宽度变化后，按实际余宽排下完整的图标和计数。
+  new ResizeObserver(([entry]) => {
+    if (!mobile.matches) return;
+    tabStrip.style.setProperty("--mobile-tab-slots", Math.max(1, Math.floor(entry.contentRect.width / 56)));
+    revealActiveTab();
+  }).observe(tabStrip);
   window.addEventListener("resize", revealActiveTab, { passive: true });
   tabBar.addEventListener("transitionend", (event) => {
     if (event.target === tabBar && event.propertyName === "left") revealActiveTab();

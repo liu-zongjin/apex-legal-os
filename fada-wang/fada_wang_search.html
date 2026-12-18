@@ -1440,6 +1440,7 @@
                 gap: 14px;
                 padding-bottom: calc(62px + env(safe-area-inset-bottom));
             }
+            body.embedded-host .container-with-sidebar { padding-bottom: 14px; }
 
             .sidebar {
                 display: none;
@@ -4342,6 +4343,7 @@
         // 旧版嵌入页曾在左侧放返回按钮；当前由主应用底部标签栏导航，
         // iframe 内不再增加左侧留白，避免移动端整体右移。
         if (window.self !== window.top) {
+            document.body.classList.add('embedded-host');
             document.body.style.paddingLeft = '';
             if (fadaMobileLayout.matches) {
                 document.documentElement.scrollLeft = 0;

@@ -610,7 +610,7 @@ _VISION_OCR_BIN: str = ""
 _VISION_OCR_LOCK = threading.Lock()
 
 
-def _vision_ocr_text(image_bytes: bytes) -> str:
+def _vision_ocr_text(image_bytes: bytes, *, prose: bool = False) -> str:
     """Run macOS Vision OCR locally and reassemble ordered lines.
 
     Apple Vision reads photographed Chinese documents and long numeric
@@ -651,18 +651,39 @@ def _vision_ocr_text(image_bytes: bytes) -> str:
         items = payload.get("items", []) if isinstance(payload, dict) else []
     except Exception:
         return ""
-    cells: list[tuple[float, float, float, str]] = []
+    cells: list[tuple[float, float, float, str, float]] = []
     for item in items:
         try:
             text = str(item.get("text") or "").strip()
             x, y, height = float(item["x"]), float(item["y"]), float(item["height"])
+            width = float(item.get("width", 0)) if prose else 0
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
         if text:
-            cells.append((y, x, max(height, 0.001), text))
+            cells.append((y, x, max(height, 0.001), text, width))
     if not cells:
         return ""
-    rows: list[list[tuple[float, float, float, str]]] = []
+    if prose:
+        # A tall seal overlaps the closing lines. Grouping by the tallest box
+        # (as for form cells below) can reverse paragraphs or swallow 此致.
+        cells.sort(key=lambda cell: (cell[0] + cell[2] / 2, cell[1]))
+        # Join physical wraps only at both text margins. Keep indentations,
+        # short lines, headings and extra vertical space as paragraph breaks.
+        wide = [cell for cell in cells if cell[4] > .5]
+        left = min(cell[1] for cell in cells)
+        right = max((cell[1] + cell[4] for cell in wide), default=1)
+        lines = []
+        for index, (y, x, _, text, _) in enumerate(cells):
+            if index and wide:
+                py, px, ph, previous, pw = cells[index - 1]
+                if (pw > .5 and px + pw >= right - .03 and abs(x - left) < .015
+                        and 0 < y - py < 2.2 * ph and not previous.endswith(("：", ":"))
+                        and not re.match(r"^(?:此\s*致|(?:申请执行人|被执行人|具状人|附件)\s*[：:]|[一二三四五六七八九十]+、)", text)):
+                    lines[-1] += text
+                    continue
+            lines.append(text)
+        return "\n".join(lines)
+    rows: list[list[tuple[float, float, float, str, float]]] = []
     for cell in sorted(cells, key=lambda value: (value[0], value[1])):
         if rows:
             previous = rows[-1]
@@ -675,7 +696,7 @@ def _vision_ocr_text(image_bytes: bytes) -> str:
     return "\n".join(" ".join(value[3] for value in sorted(row, key=lambda value: value[1])) for row in rows)
 
 
-def _local_ocr_text(path: Path, page_numbers: list[int] | None = None) -> str:
+def _local_ocr_text(path: Path, page_numbers: list[int] | None = None, *, prose: bool = False) -> str:
     """Read a scanned core filing document locally before sending text to AI.
 
     Identity materials and signed powers of attorney are frequently image-only
@@ -699,8 +720,9 @@ def _local_ocr_text(path: Path, page_numbers: list[int] | None = None) -> str:
                 indexes = [number - 1 for number in page_numbers or [] if 0 < number <= len(document)] if page_numbers else list(range(min(len(document), 8)))
                 for index in indexes[:8]:
                     page = document[index]
-                    pixmap = page.get_pixmap(matrix=fitz.Matrix(3.0, 3.0), colorspace=fitz.csRGB)
-                    text = _vision_ocr_text(pixmap.tobytes("png"))
+                    scale = 2.0 if prose else 3.0
+                    pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB)
+                    text = _vision_ocr_text(pixmap.tobytes("png"), prose=prose)
                     if text.strip():
                         vision_chunks.append(text.strip())
             finally:
@@ -1329,6 +1351,19 @@ def _job_dict(conn: Any, row: Any, *, recover_reason: bool = False) -> dict[str,
     value["warnings"] = _loads(value.pop("warnings_json", "[]"), [])
     value["package_notices"] = _package_notices(value["materials"], value["facts"])
     value["ai"] = _loads(value.pop("ai_json", "{}"), {})
+    if value["facts"]["filing_kind"] == "execution" and value["facts"].get("execution_reason"):
+        from .execution_filing import _MISSING_REASON
+
+        ai = value["ai"]
+        source = value["facts"].get("execution_reason_source")
+        if isinstance(ai.get("review_notes"), list):
+            resolved = {_MISSING_REASON.format(item.get("name")) for item in value["materials"]
+                        if item.get("category") == "execution_application" and item.get("selected")}
+            ai["review_notes"] = [note for note in ai["review_notes"] if not isinstance(note, str) or note not in resolved]
+        if source:
+            if not isinstance(ai.get("field_sources"), dict):
+                ai["field_sources"] = {}
+            ai["field_sources"]["execution_reason"] = source
     value["events"] = []
     for event in conn.execute("SELECT * FROM automated_filing_events WHERE job_id=? ORDER BY id DESC LIMIT 80", (value["id"],)).fetchall():
         item = dict(event); item["detail"] = _loads(item.pop("detail_json", "{}"), {}); value["events"].append(item)
@@ -3847,7 +3882,7 @@ def register_automated_filing_routes(
             merge_execution_basis_type(facts, incoming)
             materials = _with_library_certificates(conn, _loads(row["materials_json"], []))
             stored_reason = facts.get("execution_reason")
-            recover_execution_reason(facts, materials)
+            await asyncio.get_running_loop().run_in_executor(None, recover_execution_reason, facts, materials)
             if incoming.get("execution_reason") != stored_reason or incoming.get("execution_reason_reviewed") is True:
                 merge_execution_reason_edit(facts, incoming)
             prior_parties = {key: facts.get(key) for key in ("applicants", "respondents")}
