@@ -325,7 +325,36 @@ function caseHomeAllDeliveries(restore) {
   caseHomeFilterPanel(dlg, restore);
 }
 
-function caseHomeShowDelivery(item, back = false) {
+function caseHomeInboxPosition(dlg, ref) {
+  return {
+    query: dlg.querySelector('input').value, filter: dlg.querySelector('[aria-pressed=true]').dataset.filter,
+    top: dlg.querySelector('.hp-list').scrollTop, bodyTop: dlg.querySelector('.hp-body').scrollTop, ref,
+  };
+}
+
+async function caseHomeRefreshSMS() {
+  // Confirming or ignoring a message can change which rows belong in the current filter.
+  await caseHomeLoadDeliveries(true);
+  const dlg = document.querySelector('#caseHomePanel.hp-inbox[open]');
+  if (!dlg) return;
+  const input = dlg.querySelector('input');
+  const searching = document.activeElement === input;
+  const position = caseHomeInboxPosition(dlg, document.activeElement?.dataset.ref);
+  caseHomeAllDeliveries(position);
+  if (searching) {
+    const next = dlg.querySelector('input');
+    next.focus({preventScroll:true});
+    next.setSelectionRange(input.selectionStart, input.selectionEnd);
+  }
+}
+
+function caseHomeOpenSMS(id, back, button) {
+  if (back) return openJudicialMessage(id, {back, button});
+  caseHomeClosePanel();
+  return openHomeReminderItem('judicialMessages', id);
+}
+
+function caseHomeShowDelivery(item, back, button) {
   if (!item) return toast('记录已更新，请重新选择');
   const row = item.raw;
   if (item.kind === 'sms') {
@@ -337,8 +366,7 @@ function caseHomeShowDelivery(item, back = false) {
         <div class="footctrl"><small>请核对短信原文，尚未更改日历。</small>
         ${caseHomeBtn('打开司法短信', 'deliverySMS', row.id, 'primaryq')}</div>`, {back,icon:'cal'});
     }
-    caseHomeClosePanel();
-    return openHomeReminderItem('judicialMessages', row.id);
+    return caseHomeOpenSMS(row.id, back, button);
   }
   const mail = item.kind === 'mail';
   const context = mail ? row.summary : [row.case_number, row.court_name, row.linked_case_title || row.case_name].filter(Boolean).join(' · ');
@@ -362,14 +390,12 @@ function caseHomeDeliveryAction(act, ref, button) {
     return caseHomeLoadDeliveries(true);
   }
   if (act === 'deliveryAll') return caseHomeAllDeliveries();
-  if (act === 'inboxBack') return caseHomeAllDeliveries($('caseHomePanel').inboxReturn);
   if (act === 'deliveryShow') {
+    const item = caseHomeInboxRows().find(item => item.ref === ref);
     const dlg = button?.closest('#caseHomePanel.hp-inbox');
-    if (dlg) dlg.inboxReturn = {
-      query: dlg.querySelector('input').value, filter: dlg.querySelector('[aria-pressed=true]').dataset.filter,
-      top: dlg.querySelector('.hp-list').scrollTop, bodyTop: dlg.querySelector('.hp-body').scrollTop, ref,
-    };
-    return caseHomeShowDelivery(caseHomeInboxRows().find(item => item.ref === ref), !!dlg);
+    const fromCard = button?.closest('[data-home-card="inbox"]') && ['sms','mail'].includes(item?.kind);
+    const back = dlg ? caseHomeInboxPosition(dlg, ref) : fromCard ? {ref, top:0, bodyTop:0} : null;
+    return caseHomeShowDelivery(item, back, button);
   }
   if (act === 'netShow') return caseHomeShowDelivery(caseHomeNetRows().find(item => item.ref === ref));
   if (act === 'filing') {
@@ -380,9 +406,21 @@ function caseHomeDeliveryAction(act, ref, button) {
     const fill = use ? caseHomeBtn('带入当前案件','netFiling',current.id,'primaryq') : '';
     return caseHomePanel('自动化立案', use + `<div class="footctrl">${start}${fill}</div>`,{icon:'file',subtitle:use?'当前选中案件':''});
   }
+  const back = $('caseHomePanel').inboxReturn;
+  if (act === 'deliverySMS') return caseHomeOpenSMS(Number(ref), back, button);
+  if (act === 'deliveryMail') {
+    const current = caseHomeMail().find(row => caseHomeMailRef(row) === ref);
+    if (!current) {
+      caseHomeDismissPanel();
+      return toast('邮箱记录已更新，请重新选择');
+    }
+    // Keep the search and reading position only in the originating case page.
+    caseHomeClosePanel();
+    caseHome.mailReturn = back;
+    return window.parent.sendToMailReminder(current, back ? window : null);
+  }
   caseHomeClosePanel();
   if (act === 'deliverySMSList') return switchTab('judicialMessages');
-  if (act === 'deliverySMS') return openHomeReminderItem('judicialMessages', Number(ref));
   if (act === 'deliveryCase') {
     const [source, id, number] = JSON.parse(ref);
     const records = source.startsWith('reading-') ? caseHomeNetRows() : caseHomeDeliveryRows();
@@ -391,11 +429,6 @@ function caseHomeDeliveryAction(act, ref, button) {
       return toast('关联记录已更新，请重新选择');
     }
     return caseHomeSelectById(id, number);
-  }
-  if (act === 'deliveryMail') {
-    const current = caseHomeMail().find(row => caseHomeMailRef(row) === ref);
-    if (current) return window.parent.sendToMailReminder(current);
-    return toast('邮箱记录已更新，请重新选择');
   }
   if (act === 'netFiling') {
     if (!requireOnlineAction()) return;

@@ -45,7 +45,7 @@ function showAskCaseReport(draft, record, trigger, route) {
     <form class="ask-word-export-dialog" novalidate>
       <div class="ask-word-export-header">
         <h3 id="ask-report-title">生成案例检索报告</h3>
-        <button type="button" class="ask-word-export-close" aria-label="关闭">×</button>
+        <button type="button" class="ask-word-export-close" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div class="ask-report-content">
         <div class="ask-report-profiles" role="group" aria-label="报告版式">

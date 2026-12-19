@@ -323,7 +323,9 @@ def _verified_reasons(line, case):
 
 def verify_comparisons(answer, items, marker, number_of, warnings, *, question=''):
     """Check explicit direction labels, not free-form legal reasoning or uncited headings."""
-    from .public_case_semantics import direction_gap
+    from .public_case_planning import instrument_matches, instrument_terms
+    from .public_case_semantics import direction_gap, fact_condition_gap, standard_gap
+    instruments = instrument_terms(question)
     checked = []
     withdrawn = 0
     mismatches = 0
@@ -354,8 +356,17 @@ def verify_comparisons(answer, items, marker, number_of, warnings, *, question='
             # A limited ruling can point in the same direction. Check only
             # unqualified assertions of support or opposition.
             stance = {'直接支持': 'support', '限制或反向': 'limit'}.get(label[0], 'oppose')
-            holding = items[judgments[0] - 1]['court_evidence']['裁判理由节选']
+            evidence = items[judgments[0] - 1]['court_evidence']
+            holding = evidence['裁判理由节选']
             gap = direction_gap(question, reasons, stance, holding=holding)
+            if not gap and stance == 'support':
+                quotes = _QUOTE.findall(line)
+                if instruments and not any(instrument_matches(instruments, q) for q in quotes):
+                    gap = '裁判引文未能证明本审评判的是所问文书。'
+                else:
+                    gap = standard_gap(question, holding) or fact_condition_gap(
+                        question, evidence['裁判查明段节选'] + '。' + '。'.join(reasons),
+                        allegations=evidence.get('当事人陈述节选', ''), quote='。'.join(quotes))
             if not gap:
                 checked.append(line)
                 continue

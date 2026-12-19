@@ -7,8 +7,10 @@
   --apex-space-5: 20px;
   --apex-space-6: 24px;
   --apex-icon-sm: 14px;
-  --apex-close-glyph: 22px;
+  --apex-close-glyph: 16px;
+  --apex-close-glyph-sm: 12px;
   --apex-close-hit: 32px;
+  --apex-close-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2L14 14M14 2L2 14' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
   --apex-radius-sm: 7px;
   --apex-radius-md: 10px;
   --apex-radius-lg: 14px;
@@ -171,22 +173,45 @@ body.apex-page-inactive * {
   animation-play-state: paused !important;
 }
 
-/* Only size the dismissal glyph and hit target. Display/alignment belong to the
-   component: setting display here would reveal responsive or hidden controls. */
-button.modal-close,
-button.drawer-close,
-button.inspector-close,
-button.digest-fullscreen-close,
-button.mobile-record-action-close,
-button.tools-popup-close-mobile,
-.tools-popup-mobile-head > button,
-.body-editor-shortcuts-head > button,
-.btn-icon[aria-label^="关闭"],
-.btn-icon.relations-close {
+/* Center the drawing itself, independently of font metrics. Only the inner
+   icon sets display. Hosts own visibility, positioning and interaction. */
+i.apex-close-icon,
+i.apex-close-icon-sm {
+  display: block;
+  flex: none;
+  width: var(--apex-close-glyph);
+  height: var(--apex-close-glyph);
+  margin: auto;
+  pointer-events: none;
+  background: currentColor;
+  -webkit-mask: var(--apex-close-mask) center / contain no-repeat;
+  mask: var(--apex-close-mask) center / contain no-repeat;
+  forced-color-adjust: none;
+}
+
+i.apex-close-icon-sm {
+  width: var(--apex-close-glyph-sm);
+  height: var(--apex-close-glyph-sm);
+}
+
+/* An inline removal icon next to a filename must not absorb its free space. */
+i.apex-close-icon-sm:not(:only-child) { margin: 0; }
+
+/* Do not enlarge tabs, chips, or a drawer's alternate text action. */
+button:has(> .apex-close-icon:only-child) {
+  box-sizing: border-box;
   flex-shrink: 0;
   min-width: var(--apex-close-hit);
   min-height: var(--apex-close-hit);
   padding: 0;
-  font-size: var(--apex-close-glyph);
-  line-height: 1;
+}
+
+button:has(> .apex-close-icon-sm:only-child) {
+  min-width: var(--apex-space-4);
+  min-height: var(--apex-space-4);
+}
+
+button:has(> :is(.apex-close-icon, .apex-close-icon-sm)):focus-visible {
+  outline: 2px solid var(--kb-theme-ink, currentColor);
+  outline-offset: 1px;
 }

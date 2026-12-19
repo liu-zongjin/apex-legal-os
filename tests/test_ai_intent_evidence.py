@@ -175,8 +175,26 @@ def test_local_question_uses_intent_tasks_without_expanding_scope(tmp_path):
     assert [q for q, _ in seen_queries] == [original, '甲和乙的合同期限', '说明差异']
     assert all(scope == [7, 8] for _, scope in seen_queries)
     assert result['task_understanding'] == plan
+    assert sum('任务分析提取的原话要点' in s for s in result['research_trace']) == 1
     assert original in sent[-1]['content']
     assert '甲和乙的合同期限' in sent[-1]['content']
+
+
+def test_local_sum_review_keeps_document_and_chat_in_sync():
+    import asyncio
+    from unittest.mock import AsyncMock
+    from backend.ask_intent import finalize_answer
+    body = '| 费用 | 核算 |\n|---|---|\n| 运费 | 1,280 - 100 - 50 = 1,180 |'
+    for answer in (body, '附件如下。\n~~~markdown\n' + body + '\n~~~'):
+        result = {'answer': answer, 'cited_sources': [{'id': 'file-1'}, {'id':'file-2'}]}
+        review = AsyncMock(return_value={'status':'reviewed', 'items':[], 'consistency':'consistent'})
+        asyncio.run(finalize_answer(result, None, '请生成 Word 运费结算表。', 'test', review, None, 'r'))
+        review.assert_awaited_once()
+        assert result['task_coverage_review']['consistency'] == 'conflict'
+        assert len(result['warnings']) == 1 and '1130' in result['warnings'][0]
+        document, = result['artifacts']
+        assert result['warnings'][0] in document['content']
+        assert document['content'].count(body) == 1
 
 
 def test_review_detects_missing_without_streaming_audit():
@@ -261,6 +279,114 @@ def test_invalid_proposed_source_disables_advisory_routing():
     assert plan['status'] == 'ready'
     assert 'task_kind' not in plan
     assert 'sources' not in plan
+
+
+def test_requested_review_uses_only_current_native_citations_once():
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock
+    from backend import ai_citation_reviews, ai_input, ask_intent
+
+    question = '深度复核：\n1. 核对交付\n2. 核对签收'
+    plan = ask_intent.numbered_task_plan(question)
+    scope = ai_input.new_scope(question)
+    token = ai_input.SCOPE.set(scope)
+    try:
+        cards = []
+        for n, extra in enumerate(({'ocr': True}, {'vision': True}, {'derived': True},
+                                   {'unverified_text': True}, *({} for _ in range(7))), 1):
+            quote = f'交付记录第{n}号原文。'
+            card = dict(id=f'file-{n}', quote=quote, source='路径不应送审', citation_index=n)
+            ai_citation_reviews.decorate(card, extra, quote)
+            cards.append(card)
+        result = dict(answer='交付完毕【依据5】。另有记录【依据6】。未收到【依据11】。', cited_sources=cards)
+        payload = {'items': [{'index': 1, 'status': 'addressed'}, {'index': 2, 'status': 'missing'}],
+                   'consistency':'conflict', 'finding':'未授权返回的模型意见',
+                   'citations': {'【依据5】':'conflict', '【依据6】':'insufficient'}}
+        provider = AsyncMock(return_value=({'choices':[{'message':{'content':json.dumps(payload)}}]}, 'fixture'))
+        with patch.object(main, '_call_ai_with_fallback', provider):
+            asyncio.run(ask_intent.finish_task_review(result, plan, question, 'fixture',
+                                                       main._review_ask_task_coverage, None, ''))
+        provider.assert_awaited_once()
+        sent = str(provider.await_args.args[1])
+        assert '路径不应送审' not in sent and '第5号原文' in sent and '第6号原文' in sent
+        assert all(f'第{n}号原文' not in sent for n in (1, 2, 3, 4, 7, 11))
+        assert result['task_understanding'] == plan and 'quotes' not in plan
+        assert '第5号原文' not in str(result['task_coverage_review'])
+        assert '未授权返回的模型意见' not in str(result)
+        assert len(result['warnings']) == 4 and '前后矛盾' in result['warnings'][0]
+        assert '可能冲突' in result['warnings'][1] and '支持可能不足' in result['warnings'][2]
+        assert '核对签收' in result['warnings'][3]
+        assert 'review_quotes' not in ai_input.new_scope('不要深度复核：核查交付')
+        assert not ai_input.new_scope(question)['review_quotes']
+    finally:
+        ai_input.SCOPE.reset(token)
+
+
+def test_direct_file_review_is_opt_in_and_invalid_status_cannot_change_the_answer():
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock
+    from backend import ai_input, ask_intent
+    question = '交付记录是否有签章？'
+    answer = '未见签章。[FILE:3]'
+    payload = {'items': [], 'consistency':'consistent', 'citations': {'[FILE:3]': '自行补写结论'}}
+    provider = AsyncMock(return_value=({'choices':[{'message':{'content':json.dumps(payload)}}]}, 'fixture'))
+    with patch.object(main, '_call_ai_with_fallback', provider):
+        for q in (question, '深度复核：'+question):
+            result = dict(answer=answer, cited_sources=[dict(id='file-3', quote='记录')])
+            scope = ai_input.new_scope(q)
+            if 'review_quotes' in scope:
+                scope['review_quotes']['file-3'] = '记录'
+            token = ai_input.SCOPE.set(scope)
+            try:
+                asyncio.run(ask_intent.finish_task_review(result, None, q, 'fixture',
+                                                           main._review_ask_task_coverage, None, ''))
+            finally:
+                ai_input.SCOPE.reset(token)
+            assert result['answer'] == answer and '自行补写结论' not in str(result)
+            if q == question:
+                provider.assert_not_awaited()
+                assert 'task_coverage_review' not in result
+            else:
+                provider.assert_awaited_once()
+                assert result['task_coverage_review']['status'] == 'unavailable'
+                assert '未完成' in result['warnings'][0]
+
+
+def test_deep_citation_disagreement_reaches_single_document_and_overrides_consistent():
+    import asyncio
+    from unittest.mock import AsyncMock
+    from backend import ai_input, ask_intent
+
+    question = '深度复核：请生成 Word 文档。'
+    for marker, status, expected in (('[FILE:4]', 'conflict', 'conflict'),
+                                     ('【依据4】', 'insufficient', 'uncertain'),
+                                     ('[FILE:4]', 'supported', 'consistent')):
+        card = dict(id='file-4', quote='核验记录未显示交付日期。')
+        if marker.startswith('【'):
+            card['citation_index'] = 4
+        result = dict(answer='本次于月初完成交付。' + marker, cited_sources=[card])
+        review = AsyncMock(return_value=dict(status='reviewed', items=[], consistency='consistent',
+                                            citations={marker: status}))
+        scope = ai_input.new_scope(question)
+        scope['review_quotes'][card['id']] = card['quote']
+        token = ai_input.SCOPE.set(scope)
+        try:
+            asyncio.run(ask_intent.finalize_answer(result, None, question, 'fixture', review, None, ''))
+        finally:
+            ai_input.SCOPE.reset(token)
+        review.assert_awaited_once()
+        assert result['task_coverage_review']['consistency'] == expected
+        report, = result['artifacts']
+        assert '核验记录' not in report['content']
+        if status == 'supported':
+            assert not result.get('warnings') and '待核对' not in report['content']
+        else:
+            warning, = result['warnings']
+            label = '文件片段 4' if marker.startswith('[FILE:') else '依据 4'
+            assert marker in warning and warning.replace(marker, label) in report['content']
+            assert report['content'].count(marker) == 1
 
 
 def test_completion_is_deferred_until_checked_result_is_stored():

@@ -5,6 +5,73 @@ from backend.evidence_semantics import court_reason_gap, evidence_gap, quote_con
 
 
 class EvidenceSemanticsTests(unittest.TestCase):
+    def test_payment_date_cannot_supply_an_issue_date(self):
+        claim = '租金收据由出租人于 5 月 5 日出具'
+        received = '出租人出具收据，5月5日收到租金38000元。'
+        self.assertIn('出具日期', evidence_gap(claim, [received]))
+        for text in ('5月5日出具收据，同日收到租金。', '5月5日收到租金，当天出具收据。', '收据出具日期为5月5日。'):
+            self.assertFalse(evidence_gap(claim, [text]))
+        self.assertFalse(evidence_gap('出租人出具收据，5月5日收到租金', [received]))
+        self.assertFalse(evidence_gap('被告说法：尾款已全部支付', ['被告辩称尾款已全部支付。']))
+
+    def test_postposed_attribution_does_not_shield_an_independent_finding(self):
+        evidence = ['被告辩称尾款已全部支付。']
+        reported = '被告“尾款已全部支付”系答辩意见'
+        for claim in (reported + '，非已证实的履行事实', reported + '，非已证实的支付事实',
+                      '“尾款已全部支付”仅为被告的答辩意见', '被告辩称“尾款已支付，故可认定已付款”'):
+            with self.subTest(claim=claim):
+                self.assertFalse(evidence_gap(claim, evidence))
+        for claim in (reported + '，法院查明已全部支付', '被告辩称已支付，故可认定已付款',
+                      '被告已付款，无法判断是否逾期'):
+            with self.subTest(claim=claim):
+                self.assertIn('当事人陈述', evidence_gap(claim, evidence))
+
+    def test_incoming_transfer_has_one_amount_and_two_distinct_roles(self):
+        receipt = '银行回单，卖方收到买方汇入的12000元。'
+        for claim in ('卖方收到买方汇入的1.2万元', '买方已向卖方汇入12000元',
+                      '甲方已向乙方支付12000元', '原告已收到12000元', '卖方未收到买方汇入的2万元'):
+            with self.subTest(claim=claim):
+                self.assertFalse(evidence_gap(claim, [receipt]))
+        for field, claim in (('方向', '买方收到卖方汇入的12000元'), ('方向', '卖方已向买方汇入12000元'),
+                             ('方向', '卖方于2026年4月1日已向买方支付12000元'),
+                             ('金额', '卖方收到买方汇入的21000元')):
+            with self.subTest(claim=claim):
+                self.assertIn(field, evidence_gap(claim, [receipt]))
+                self.assertFalse(evidence_gap(claim, [receipt, claim]))
+        self.assertTrue(evidence_gap('乙方收到甲方汇入的5万元', ['乙方未收到甲方汇入的5万元']))
+        self.assertFalse(evidence_gap('乙方收到甲方汇入的5万元', ['乙方收到甲方委托丙方汇入的5万元']))
+
+    def test_unilateral_heading_qualifies_its_own_statements(self):
+        from backend.evidence_semantics import evidence_roles
+
+        self.assertFalse(evidence_gap('材料未附能够证明实际履行的凭证', ['被告辩称已经履行。']))
+
+        for heading, claim in (('承运人答辩意见。', '甲方已交货'), ('医院对账异议。', '费用已全部付清')):
+            with self.subTest(heading=heading):
+                statement = heading + claim + '。'
+                self.assertEqual(evidence_roles(statement), ['当事人陈述'])
+                self.assertEqual(evidence_roles(quote_context(claim, statement)), ['当事人陈述'])
+                self.assertIn('当事人陈述', evidence_gap(claim, [statement]))
+                self.assertFalse(evidence_gap('被告辩称' + claim, [statement]))
+                verified = statement + '本院查明' + claim + '。'
+                self.assertEqual(evidence_roles(verified), ['当事人陈述', '法院认定', '实际履行'])
+                self.assertFalse(evidence_gap(claim, [verified]))
+        self.assertEqual(evidence_roles('法院不予采纳承运人答辩意见。甲方已交货。'), ['实际履行'])
+
+    def test_named_reports_do_not_certify_independent_payment(self):
+        from backend.case_files import _audit_folder_answer
+
+        rows = [dict(chunk_text='货运站对账异议。运费已全部付清。')]
+        for label in ('**货运站陈述**：', '货运站对账异议称：', '《货运站对账异议》称', '《答辩状》中称'):
+            with self.subTest(label=label):
+                report = label + '运费已全部付清'
+                line = report + '。[FILE:1]'
+                self.assertEqual(_audit_folder_answer(line, rows), (line, []))
+                for claim in ('运费已付清，' + report, report + '，但本院查明运费已付清',
+                              report + '，银行回单显示已付清', report + '，故可认定已付清'):
+                    self.assertIn('待核实', _audit_folder_answer(claim + '。[FILE:1]', rows)[0])
+        self.assertFalse(evidence_gap('货运站陈述：“运费已付清，银行回单显示已付清”', [rows[0]['chunk_text']]))
+
     def test_roles_are_local_descriptions_not_a_decision_on_truth(self):
         from backend.evidence_semantics import evidence_roles
         for text, expected in (
@@ -142,6 +209,47 @@ class EvidenceSemanticsTests(unittest.TestCase):
                          '原告主张返还价款，本院不予支持。'):
             self.assertFalse(court_reason_gap(decision, decision))
 
+    def test_party_labels_preserve_reports_but_not_findings(self):
+        from backend.evidence_semantics import evidence_roles
+        from backend.case_files import _audit_folder_answer
+
+        quote = '被告辩称，已于6月25日通过网银付清第二期进度款48万元，提交了受理单。'
+        rows = [{'chunk_text': quote}]
+        for label in ('**被告（某公司）**：称', '**被告（某公司）**：主张',
+                      '被告 (某公司): 表示', '被告：称', '被告（某公司）称'):
+            with self.subTest(label=label):
+                answer = f'- {label}已于**6月25日通过网银付清**第二期进度款**48万元**，并提交受理单。[FILE:1]'
+                self.assertEqual(_audit_folder_answer(answer, rows), (answer, []))
+        for role in ('原告', '第三人', '被上诉人', '申请人', '被申请人', '甲方'):
+            with self.subTest(role=role):
+                source = f'{role}（某公司）：主张已付清款项。'
+                self.assertEqual(evidence_roles(source), ['当事人陈述'])
+                self.assertTrue(evidence_gap('款项已付清', [source]))
+        self.assertIn('法院认定', evidence_roles('法院认定，被告（某公司）主张的48万元已付清。'))
+        self.assertTrue(evidence_gap('法院认定已付清48万元', ['被告主张的事实是已付清48万元。']))
+        for claim in ('被告（某公司）已付清48万元', '被告（某公司）：已付清48万元',
+                      '被告（某公司）主张的48万元已付清', '法院认定被告已付清48万元',
+                      '法院认定已付清48万元，被告（某公司）亦称已付清',
+                      '被告（某公司）：主张已付清48万元，法院认定已付清48万元'):
+            with self.subTest(claim=claim):
+                result, warnings = _audit_folder_answer(claim + '。[FILE:1]', rows)
+                self.assertIn('待核实', result)
+                self.assertIn('[FILE:1]', result)
+                self.assertTrue(warnings)
+
+    def test_limits_of_proof_do_not_hide_an_independent_finding(self):
+        source = ['被告辩称，已于昨日付清工程款，提交了受理单。']
+        for claim in ('所提交的仅是受理单，受理单本身不等于付款完成或法院采信',
+                      '材料未显示该付款事实已获法院确认',
+                      '被告所称“已付清”仅有答辩陈述及受理单的说明，材料未显示受理单被法院采信',
+                      '被告所称“已付清”及 RF-29 受理单的证明力，也需结合付款凭证、合同约定等进一步核实',
+                      '被告所称付款及受理单的证明力，需结合付款凭证、合同约定等进一步核实'):
+            with self.subTest(claim=claim):
+                self.assertFalse(evidence_gap(claim, source))
+                self.assertTrue(evidence_gap(claim + '，法院认定款项已付清', source))
+                self.assertTrue(evidence_gap('法院认定款项已付清，' + claim, source))
+        self.assertTrue(evidence_gap('被告所称“已付清”已获法院认定', source))
+
     def test_obligation_negation_and_occurrence_are_distinct(self):
         for excerpt in ('甲应支付货款', '双方已经约定甲应支付货款', '甲尚未支付货款',
                         '双方约定甲须于三日内实际支付货款', '甲承诺下月支付货款'):
@@ -193,6 +301,15 @@ class EvidenceSemanticsTests(unittest.TestCase):
         self.assertFalse(evidence_gap('甲方已合计支付100万元', [contract, '甲方已支付10万元。']))
         self.assertTrue(evidence_gap('甲方已收到货款100万元', ['合同约定乙方应向甲方支付货款100万元。']))
         self.assertTrue(evidence_gap(claim, ['约定支付10万元。']))
+
+    def test_single_mismatched_transaction_is_not_support(self):
+        claim = '甲方已于2026年4月1日向乙方支付货款3万元'
+        for field, event in [('金额', '甲方已于2026年4月1日向乙方支付货款2万元'),
+                             ('日期', '甲方已于2026年4月3日向乙方支付货款3万元'),
+                             ('方向', '乙方已于2026年4月1日向甲方支付货款3万元')]:
+            with self.subTest(event=event):
+                self.assertIn(field, evidence_gap(claim, [event]))
+                self.assertFalse(evidence_gap(claim, [event, claim]))
 
     def test_service_date_must_match_the_receipt_not_the_document_date(self):
         document = '裁定书落款为2024年1月1日'

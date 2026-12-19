@@ -23,6 +23,8 @@ const fixtures = {
 };
 async function serve(route) {
   const url = new URL(route.request().url());
+  // WebKit sends local playback requests through the same interception handler.
+  if (url.protocol === 'blob:' && url.origin === origin) return route.continue();
   if (url.origin !== origin) return route.abort();
   const name = url.pathname;
   if (name.startsWith('/api/')) return route.fulfill({ json: fixtures[name] || { items: [], total: 0, counts: {}, events: [] } });
@@ -34,12 +36,104 @@ async function serve(route) {
   return route.fulfill({ status: 404 });
 }
 
+async function checkWelcome(page) {
+  const key = 'stella.welcome.dismissed.v1';
+  const openGuide = page.getByRole('button', { name: '新手引导', exact: true });
+  const guide = page.locator('#stella-welcome');
+  const activeTopic = guide.locator('.welcome-topic[aria-current]');
+  const title = guide.locator('.welcome-step-title');
+  const video = guide.locator('.welcome-stage video');
+  const play = guide.locator('.welcome-play');
+  const expanded = guide.locator('.welcome-dialog.expanded');
+  const ready = async (previous = '') => {
+    // Switching topics may leave the previous clip visible until the next fetch resolves.
+    await page.waitForFunction(previous => {
+      const v = document.querySelector('#stella-welcome .welcome-stage video');
+      return v?.currentSrc.startsWith('blob:') && v.currentSrc !== previous && v.videoWidth && v.duration > 0;
+    }, previous);
+    return video.evaluate(v => v.currentSrc);
+  };
+  const playing = (after = 0) => page.waitForFunction(after => {
+    const v = document.querySelector('#stella-welcome .welcome-stage video');
+    return v && !v.paused && v.currentTime > after;
+  }, after);
+  await page.evaluate(key => { localStorage.removeItem(key); openSettingsModal(); }, key);
+  await openGuide.click();
+  const model = await ready();
+  assert.equal(await activeTopic.getAttribute('data-topic'), 'model');
+  assert.equal(await guide.locator('#welcome-title').innerText(), '接入 AI 模型');
+  assert(await video.evaluate(v => v.muted && v.paused && v.playbackRate === 1.5));
+  await guide.locator('.welcome-next').click();
+  const folder = await ready(model);
+  assert.equal(await activeTopic.getAttribute('data-topic'), 'folder');
+  await guide.locator('.welcome-topic[data-topic="book"]').click();
+  const book = await ready(folder);
+  assert.equal(await title.innerText(), '打开添加知识');
+  await guide.locator('.welcome-forward').click();
+  await title.filter({hasText: '选择文件'}).waitFor();
+  await page.keyboard.press('ArrowRight');
+  await title.filter({hasText: '核对文件名'}).waitFor();
+  await guide.locator('.welcome-back').click();
+  await title.filter({hasText: '选择文件'}).waitFor();
+  assert(await video.evaluate(v => v.paused && v.currentTime > 0));
+  await guide.locator('.welcome-expand').click();
+  await expanded.waitFor();
+  await page.keyboard.press('Escape');
+  await expanded.waitFor({ state: 'hidden' });
+  await guide.locator('.welcome-visit').click();
+  await page.locator('#submit-modal.open').waitFor();
+  assert(await guide.isHidden());
+  await page.getByRole('button', { name: '关闭添加知识', exact: true }).click();
+  await title.waitFor();
+  assert.equal(await title.innerText(), '选择文件');
+  const viewport = page.viewportSize();
+  await page.setViewportSize({width:390, height:780});
+  await guide.locator('.welcome-picker').click();
+  await guide.locator('.welcome-topic[data-topic="grid"]').click();
+  await ready(book);
+  assert(await guide.locator('.welcome-nav').isHidden());
+  await play.click();
+  await playing();
+  await play.click();
+  assert(await video.evaluate(v => v.paused));
+  const seek = guide.locator('.welcome-seek');
+  await seek.scrollIntoViewIfNeeded();
+  const box = await seek.boundingBox();
+  await page.mouse.move(box.x + 6, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .7, box.y + box.height / 2, {steps: 8});
+  await page.mouse.up();
+  await page.waitForFunction(() => {
+    const v = document.querySelector('#stella-welcome .welcome-stage video');
+    return !v.seeking && v.currentTime > v.duration * .55 && v.currentTime < v.duration * .85;
+  });
+  await page.setViewportSize(viewport);
+  await guide.locator('#welcome-dismiss').check();
+  await guide.locator('.welcome-close').click();
+  await guide.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), key), '1');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => openSettingsModal());
+  await openGuide.click();
+  assert(await guide.locator('#welcome-dismiss').isChecked());
+  await ready();
+  await playing();
+  const rate = guide.locator('select.welcome-rate');
+  assert.equal(await rate.inputValue(), '1.5');
+  await rate.selectOption('1');
+  await playing(await video.evaluate(v => v.currentTime));
+  assert(await video.evaluate(v => v.muted && v.playbackRate === 1));
+  await guide.locator('.welcome-close').click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+}
+
 async function check(page) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.stack || error.message));
   page.on('console', msg => { if (msg.text().includes('说明书跳转失败')) errors.push(msg.text()); });
   await page.goto(origin + '/?native-shell=1');
   await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  await checkWelcome(page);
   await page.evaluate(() => openSettingsModal());
   await page.getByRole('button', { name: '使用说明书', exact: true }).click();
   const manual = page.frameLocator('.user-manual-frame');

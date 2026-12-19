@@ -280,25 +280,31 @@ async function stopAskTask() {
   try {
     await appendAskMessage('ai','⏹ 任务已停止，未生成回答',null,task.context,null,null,false,'',task.requestId,{error:true},task.historyKey);
     const saved=askHistorySaveQueues.get(task.historyKey);if(saved) await saved;
-  } finally {
-    task.stopping=false;finishAskConversationTask(task);syncAskAccountBalance(true);
+  } catch (error) {
+    if (error?.status !== 409) {
+      task.stopping=false;task.recovered=true;
+      startAskProgressPolling(task.requestId);return;
+    }
   }
+  task.stopping=false;finishAskConversationTask(task);syncAskAccountBalance(true);
 }
 
 function startAskProgressPolling(requestId) {
   const task=[...askConversationTasks.values()].find(t=>t.requestId===requestId);
   if (!task) return;
   clearTimeout(task.pollTimer);
+  // A previous in-flight poll can still resolve after recovery or a failed stop.
+  const current=()=>task.poll===poll && askConversationTasks.get(task.historyKey)===task && !task.stopping;
   const poll=async () => {
-    if (askConversationTasks.get(task.historyKey)!==task || task.stopping) return;
+    if (!current()) return;
     const visible = !document.hidden && document.getElementById('ask-panel')?.getClientRects().length;
     const active = getAskHistoryKey(askContext)===task.historyKey;
     try {
       if (visible && !task.awaitingCaseConsent && (active || task.recovered)) {
         const response=await fetch(`/api/ask-progress/${encodeURIComponent(requestId)}`,{cache:'no-store'});
-        if (response.ok && askConversationTasks.get(task.historyKey)===task && !task.stopping) {
+        if (response.ok && current()) {
           const data=await response.json();
-          if (askConversationTasks.get(task.historyKey)!==task || task.stopping) return;
+          if (!current()) return;
           task.events=data.events || [];
           if (data.task_cost) {
             task.taskCost = data.task_cost;
@@ -324,9 +330,12 @@ function startAskProgressPolling(requestId) {
           }
         }
       }
-    } catch (_) {}
-    if (askConversationTasks.get(task.historyKey)===task) task.pollTimer=setTimeout(poll,document.hidden ? 10000 : task.recovered ? 1500 : 1000);
+    } catch (error) {
+      if (current() && error?.status === 409) { finishAskConversationTask(task);return; }
+    }
+    if (current()) task.pollTimer=setTimeout(poll,document.hidden ? 10000 : task.recovered ? 1500 : 1000);
   };
+  task.poll=poll;
   poll();
 }
 
@@ -381,7 +390,7 @@ function appendRecoveredAskAnswer(task, data) {
     artifacts: data.artifacts || [],
     contextUsage: data.context_usage || null, contextEligible: data.success !== false,
     taskCost: data.task_cost || task.taskCost || null,
-    noMemory: !!history[questionIndex]?.noMemory || !!data.context_usage?.private_context,
+    noMemory: !!history[questionIndex]?.noMemory || data.context_usage?.enabled === false || !!data.context_usage?.private_context,
     recoveredRequestId: task.requestId, requestId: task.requestId, ts: Date.now(),
   };
   history.push(record);

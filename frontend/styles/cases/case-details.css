@@ -66,7 +66,7 @@
     .case-research-workspace h3 { font-size: 16px; color: var(--text); }
     .case-research-close {
       width: var(--apex-close-hit); height: var(--apex-close-hit);
-      font-size: var(--apex-close-glyph); line-height: 1; color: var(--text);
+      color: var(--text);
       border: 0; border-radius: var(--apex-radius-md); background: transparent;
     }
     .case-research-close:hover { background: var(--panel-soft); }

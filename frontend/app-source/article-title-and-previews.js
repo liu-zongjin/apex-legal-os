@@ -113,9 +113,7 @@ function showImagePreview(imageUrl) {
     previewModal.innerHTML = `
       <div class="image-preview-overlay" onclick="closeImagePreview()"></div>
       <div class="image-preview-content">
-        <button class="image-preview-close" onclick="closeImagePreview()">
-          <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        </button>
+        <button class="image-preview-close" onclick="closeImagePreview()" aria-label="关闭图片预览"><i class="apex-close-icon" aria-hidden="true"></i></button>
         <img id="preview-image" src="" alt="图片预览" />
       </div>
     `;

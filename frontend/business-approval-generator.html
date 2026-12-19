@@ -420,14 +420,14 @@
     }
   </style>
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <link rel="stylesheet" href="/static/apex-components.css?v=2026121301">
   <script src="/static/color-theme.js?v=9"></script>
   <script src="/static/apex-api.js?v=1"></script>
   <script src="/static/apex-client-picker.js?v=4"></script>
   <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
-<link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301"><script src="/static/apex-case-picker.js?v=1"></script>
-<script src="/static/apex-downloads.js?v=2026101903"></script>
+<link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958"><script src="/static/apex-case-picker.js?v=7f166d0b011ee7b6"></script>
+<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
 <link rel="stylesheet" href="/static/apex-appearance.css?v=2026102003">
 <script src="/static/apex-appearance.js?v=2026102003" defer></script>
 
@@ -610,7 +610,7 @@
       const container = document.getElementById('selectedParties');
       if (!container) return;
       container.innerHTML = selectedParties.map((name, index) => `
-        <span class="selected-tag">${esc(name)}<button type="button" data-index="${index}" aria-label="移除${esc(name)}">×</button></span>
+        <span class="selected-tag">${esc(name)}<button type="button" data-index="${index}" aria-label="移除${esc(name)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>
       `).join('');
     }
 

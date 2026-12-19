@@ -115,6 +115,44 @@ async function checkCaseSearch({page, collectionRequests}, width) {
   assert.equal(collectionRequests.length, requests, 'active search must not reload unrelated collections');
 }
 
+async function checkManualEntries(page) {
+  const add = page.locator('#topAddBtn');
+  const cancel = page.locator('#drawerFoot').getByRole('button', {name: '取消', exact: true});
+  await page.evaluate(() => { closeEditor(); switchTab('judicialMessages'); });
+  assert.equal(await add.getAttribute('aria-label'), '新增司法短信');
+  await add.click();
+  await page.locator('#jmImportText').fill('匿名短信草稿');
+  await cancel.click();
+  assert.equal(await page.evaluate(() => activeTab), 'judicialMessages');
+  await page.evaluate(() => switchTab('caseCalendar'));
+  assert.equal(await add.getAttribute('aria-label'), '新增日程');
+  const month = await page.locator('.calendar-month').innerText();
+  const options = page.locator('#calendarAddDropdown [role="menuitem"]');
+  await add.press('Enter');
+  await options.first().waitFor();
+  assert.deepEqual(await options.allTextContents(), ['待办', '开庭', '财产保全', '上诉/异议期']);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.calendarAdd), 'hearings');
+  await page.keyboard.press('Escape');
+  assert.equal(await add.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'topAddBtn');
+  for (const option of await options.all()) {
+    await add.click();
+    const title = '新增' + await option.textContent();
+    await option.click();
+    await page.locator('#drawer.show').waitFor();
+    assert.equal(await page.locator('#drawerTitle').textContent(), title);
+    await cancel.click();
+    assert.equal(await page.evaluate(() => activeTab), 'caseCalendar');
+    assert.equal(await page.locator('.calendar-month').innerText(), month);
+  }
+  await page.evaluate(() => { state.offlineMode = true; updateTopAdd(); });
+  assert.equal(await add.isDisabled(), true);
+  await page.evaluate(() => switchTab('judicialMessages'));
+  assert.equal(await add.isDisabled(), true);
+  await page.evaluate(() => { state.offlineMode = false; updateTopAdd(); });
+}
+
 async function check(engine, name, width) {
   const browser = await engine.launch({
     headless: true,
@@ -137,6 +175,7 @@ async function check(engine, name, width) {
     assert.equal(await f.page.locator('#topAddBtn').getAttribute('aria-label'), '新建待办');
     await f.page.locator('#topAddBtn').click();
     assert.equal(await f.page.locator('#drawerTitle').textContent(), '新增待办');
+    await checkManualEntries(f.page);
     await f.page.evaluate(() => { closeEditor(); switchTab('prepaidExpenses'); });
     assert.equal(await f.page.locator('#topAddBtn').getAttribute('aria-label'), '新增团队费用收支记录');
     await f.page.locator('#topAddBtn').click();

@@ -153,7 +153,7 @@ async function courtReadingOfficial() { try { await api(`${CO_API}/browser/open-
 
 // Each persisted reminder owns its own local shortcuts, independent of case folders.
 function matterLocalLinksSection(tab, id) {
-  return `<section class="detail-section matter-local-links" id="matterLocalLinks" data-matter="${esc(tab)}" data-item-id="${Number(id)}"><h3>本地文件与文件夹</h3><p class="muted">正在读取绑定…</p></section>`;
+  return `<section class="matter-block matter-local-links" id="matterLocalLinks" data-matter="${esc(tab)}" data-item-id="${Number(id)}"><h3>本地文件与文件夹</h3><p class="muted">正在读取绑定…</p></section>`;
 }
 function currentMatterLinks(tab, id) {
   const host = $('matterLocalLinks');
@@ -166,14 +166,33 @@ async function loadMatterLocalLinks(tab, id) {
   try {
     const data = await api(`/api/case-manager/matters/${tab}/${id}/local-links`, {bypassOffline:true});
     if (currentMatterLinks(tab, id) !== host) return;
-    host.innerHTML = `<h3>本地文件与文件夹</h3><p class="muted">只关联本事项。点击打开原文件或文件夹；解除绑定保留原文件。</p>
-      <div class="record-list">${data.items.map((link, index) => {
-        const roleLabel = tab === 'preservations' && Object.hasOwn(PRESERVATION_RENEWAL_MATERIALS, link.reference_role)
-          ? PRESERVATION_RENEWAL_MATERIALS[link.reference_role] : '';
-        return `<article class="record-card" data-matter-link-index="${index}"><div class="record-card-head"><button type="button" class="btn" ${link.exists ? '' : 'disabled'} data-matter-open>${esc(roleLabel || (link.kind === 'folder' ? '文件夹' : '文件'))} · ${esc(link.name)}</button><button type="button" class="btn" data-matter-remove>解除绑定</button></div><p class="matter-local-path">${esc(link.path)}</p>${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</article>`;
-      }).join('') || '<p class="muted">尚未绑定本地文件或文件夹。</p>'}</div>
-      <div class="matter-local-bind-actions"><button class="btn" type="button" data-matter-select="file">绑定文件</button><button class="btn" type="button" data-matter-select="folder">绑定文件夹</button></div>
-      <div class="matter-local-path-entry"><label for="matterLocalPath">或粘贴本地绝对路径</label><input class="input" id="matterLocalPath" placeholder="/Users/…/文件或文件夹"><button class="btn" type="button" data-matter-save>绑定路径</button></div>`;
+    if (tab === 'preservations' && state.editing?.tab === tab && Number(state.editing.item?.id) === Number(id)) {
+      const item = state.editing.item;
+      const count = data.items.filter(link => link.reference_role && link.exists).length;
+      if (item.renewal_material_count !== count) {
+        item.renewal_material_count = count;
+        const renewal = $('preservationRenewalDetail');
+        if (renewal) renewal.innerHTML = preservationRenewalDetailContent(item);
+      }
+    }
+    host.innerHTML = `<div class="matter-files-head"><h3>${caseHomeIcon('clip',18)}本地文件与文件夹</h3>
+      <div><button class="btn" type="button" data-matter-select="file">${caseHomeIcon('plus',14)}绑定文件</button><button class="btn" type="button" data-matter-select="folder">${caseHomeIcon('folder',15)}绑定文件夹</button></div></div>
+      ${data.items.map((link, index) => {
+        const roleLabel = link.reference_role === 'judicial_preservation' ? '司法送达 · 续封参考' :
+          tab === 'preservations' && Object.hasOwn(PRESERVATION_RENEWAL_MATERIALS, link.reference_role)
+            ? PRESERVATION_RENEWAL_MATERIALS[link.reference_role] : '';
+        return `<article class="matter-file" data-matter-link-index="${index}">
+          ${caseHomeIcon(link.kind === 'folder' ? 'folder' : 'doc', 21)}
+          <div><button type="button" ${link.exists ? '' : 'disabled'} data-matter-open>${esc(link.name)}</button>
+            ${roleLabel ? `<small>${esc(roleLabel)}</small>` : ''}
+            <p>${esc(link.path)}</p>
+            ${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</div>
+          <button type="button" class="btn" title="解除绑定后保留原文件" data-matter-remove>解除绑定</button>
+        </article>`;
+      }).join('') || '<p class="matter-empty">尚未绑定文件或文件夹</p>'}
+      <details class="matter-path"><summary>粘贴本地路径${caseHomeIcon('right', 13)}</summary>
+        <div class="matter-local-path-entry"><input class="input" id="matterLocalPath" aria-label="本地绝对路径" placeholder="文件或文件夹的绝对路径"><button class="btn" type="button" data-matter-save>绑定路径</button></div>
+      </details>`;
     host.querySelectorAll('[data-matter-link-index]').forEach(card => {
       const linkId = Number(data.items[Number(card.dataset.matterLinkIndex)].id);
       card.querySelector('[data-matter-open]').addEventListener('click', () => openMatterLocalLink(tab, id, linkId));

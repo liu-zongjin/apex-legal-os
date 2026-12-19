@@ -97,6 +97,48 @@ class CasePlans(unittest.TestCase):
         selected = material.material_shortlist(cases, cases[:2], 2, plan_for())
         self.assertEqual(selected, [cases[0], cases[2]])
 
+    def test_direct_support_checks_the_named_instrument_and_only_requested_conditions(self):
+        request = ('检索支持以下观点的案例：《复核书》不具备《样品核验办法》第十六条规定的全部事项，'
+                   '且约定限期复验，应认定为初步意见，不属于有效的合格凭证。')
+        fact = '双方签订了复核书'
+        reason = '复核书不具备《样品核验办法》第16条规定的全部事项，约定三日内复验，不属于有效的合格凭证'
+        for question, finding, judgment_text, keep in (
+            (request, fact, reason, True),
+            (request, fact, reason.replace('不属于', '属于'), False),
+            (request, fact, reason.replace('三日内', '另行'), False),
+            (request, fact, reason.replace('第16条', '第十条'), False),
+            (request, fact.replace('复核书', '确认函'), reason.replace('复核书', '确认函'), False),
+            ('检索《复核书》不属于有效的合格凭证的案例', fact, '复核书仅记录数量，不属于有效的合格凭证', True),
+        ):
+            with self.subTest(question=question, reason=judgment_text):
+                source = combined.case_evidence(judgment(1, judgment_text, finding), 'publicweb', 2500)
+                source['report_case'] = {'number': source['case_metadata']['case_number']}
+                line = f'直接支持。“{finding}”“{judgment_text}”【依据1】'
+                warnings = []
+                result = material.verify_comparisons(line, [source], combined.MARKER, combined._marker_number,
+                                                     warnings, question=question)
+                self.assertEqual('直接支持' in result, keep)
+                self.assertEqual(bool(warnings), not keep)
+                self.assertIn('【依据1】', result)
+                self.assertEqual(source['report_case'].get('stance') == 'related', not keep)
+
+    def test_quoted_receipt_cannot_hide_incompatible_or_merely_alleged_conditions(self):
+        question = '检索支持以下命题的类案：仅收到送货单，未实际检验、未实际复核，不能认定为完成验收。'
+        fact, reason = '买方仅收到送货单', '本院认为，不能认定为完成验收'
+        for extra, keep in (
+            ('买方未实际检验，未实际复核。', True),
+            ('买方已实际检验，未实际复核。', False),
+            ('没有证据证明买方实际检验。', False),
+            ('原告主张买方未实际检验。', False),
+            ('原告主张买方已实际检验。本院查明买方未实际检验，未实际复核。', True),
+        ):
+            with self.subTest(extra=extra):
+                source = combined.case_evidence(judgment(1, reason, fact + '。' + extra), 'publicweb', 2500)
+                line = f'直接支持。“{fact}”“{reason}”【依据1】'
+                result = material.verify_comparisons(line, [source], combined.MARKER, combined._marker_number,
+                                                     [], question=question)
+                self.assertEqual('直接支持' in result, keep)
+
 
 class CaseRetrieval(unittest.IsolatedAsyncioTestCase):
     async def test_direction_is_relative_to_the_original_proposition(self):

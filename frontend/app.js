@@ -1147,7 +1147,8 @@ function renderArticleReaderSource(article) {
   }
   if (article.source_localpath) {
     const path = escapeHtml(article.source_localpath);
-    return `<button type="button" class="meta-localpath" title="${path}" data-path="${path}" onclick="openLocalPath(this.dataset.path)">${ARTICLE_META_FILE_ICON}<span>${path}</span></button>`;
+    const name = escapeHtml(article.source_localpath.split(/[\\/]/).pop() || article.source_localpath);
+    return `<button type="button" class="meta-localpath" title="${path}" data-path="${path}" onclick="openLocalPath(this.dataset.path)">${ARTICLE_META_FILE_ICON}<span>${name}</span></button>`;
   }
   if (article.source_filename) {
     const label = article.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, '');
@@ -1241,43 +1242,43 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
       <!-- 顶部工具栏 -->
       <div class="tab-article-toolbar">
         <div class="tab-article-toolbar-left">
-          <span class="tab-article-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title)}</span>
-          <span class="article-law-info" aria-live="polite"></span>
+          <button type="button" class="btn-icon reader-close-article" aria-label="关闭文章" title="关闭当前文章" onclick="closeTab('${tabId}')"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
+          <h2 class="tab-article-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title)}</h2>
           <button class="btn-icon article-title-edit-btn" title="编辑标题" aria-label="编辑标题" onclick="enableEditTitle()">
             <svg class="reader-icon" width="17" height="17" aria-hidden="true" focusable="false"><use href="#reader-icon-edit"/></svg>
           </button>
+          <span class="article-law-info" aria-live="polite"></span>
         </div>
         <div class="tab-article-toolbar-right">
           <!-- 文章内搜索栏（带下拉列表） -->
-          <div style="position:relative;display:flex;flex:1;gap:4px;align-items:center">
-            <div class="detail-search-bar" style="flex:1">
+          <div class="reader-search" role="search" aria-label="文章内搜索">
+            <div class="detail-search-bar">
               <svg class="reader-icon detail-search-icon" width="16" height="16" aria-hidden="true" focusable="false"><use href="#reader-icon-search"/></svg>
               <input type="text" id="tab-detail-search-input-${tabId}" class="detail-search-input" placeholder="搜索正文" aria-label="搜索正文" />
-              <button class="detail-search-clear" aria-label="清除搜索" onclick="clearTabDetailSearch('${tabId}')" style="display:none">
-                <svg class="reader-icon" width="14" height="14" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
-              </button>
+              <button class="detail-search-clear" aria-label="清除搜索" onclick="clearTabDetailSearch('${tabId}')" style="display:none"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
             </div>
             <!-- 搜索结果下拉列表 -->
-            <div id="tab-detail-search-dropdown-${tabId}" class="detail-search-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;max-height:320px;overflow-y:auto;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.12);margin-top:4px"></div>
+            <div id="tab-detail-search-dropdown-${tabId}" class="detail-search-dropdown" style="display:none"></div>
           </div>
-          <button class="btn-icon btn-article-ask" aria-label="针对本文 AI 增强" title="针对本文AI增强" onclick="openArticleAskPanel(${a.id})">
-            <svg class="reader-icon" width="21" height="21" aria-hidden="true" focusable="false"><use href="#reader-icon-ai"/></svg>
-          </button>
-          <button class="btn-icon" aria-label="关联案件" title="关联案件" onclick="addArticleToResearchProject(${a.id})">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-case"/></svg>
-          </button>
-          <button class="btn-icon reader-relations-toggle" aria-label="知识关联" aria-expanded="false" aria-controls="article-relations-${tabId}" title="显示/隐藏知识关联" onclick="toggleTabRelationsPanel('${tabId}')">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-relations"/></svg>
-          </button>
-          <button class="btn-icon reader-notes-toggle" title="显示/隐藏笔记" aria-label="阅读笔记" aria-controls="tab-detail-notes-${tabId}" onclick="toggleTabNotesPanel('${tabId}')">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-notes"/></svg>
-          </button>
-          <button class="btn-icon btn-delete" aria-label="删除文章" title="删除" onclick="deleteArticleFromTab('${tabId}', ${a.id})">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-trash"/></svg>
-          </button>
-          <button class="btn-icon" aria-label="关闭文章" title="关闭" onclick="closeTab('${tabId}')">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
-          </button>
+          <div class="reader-tools" role="group" aria-label="文章操作">
+            <button class="btn-icon btn-article-ask" aria-label="针对本文 AI 增强" title="针对本文 AI 增强" onclick="openArticleAskPanel(${a.id})">
+              <svg class="reader-icon" width="21" height="21" aria-hidden="true" focusable="false"><use href="#reader-icon-ai"/></svg>
+            </button>
+            <button class="btn-icon" aria-label="关联案件" title="关联案件" onclick="addArticleToResearchProject(${a.id})">
+              <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-case"/></svg>
+            </button>
+            <button class="btn-icon btn-delete" aria-label="删除文章" title="移入回收站" onclick="deleteArticleFromTab('${tabId}', ${a.id})">
+              <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-trash"/></svg>
+            </button>
+          </div>
+          <div class="reader-tools" role="group" aria-label="阅读侧栏">
+            <button class="btn-icon reader-relations-toggle" aria-label="知识关联" aria-expanded="false" aria-controls="article-relations-${tabId}" title="显示/隐藏知识关联" onclick="toggleTabRelationsPanel('${tabId}')">
+              <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-relations"/></svg>
+            </button>
+            <button class="btn-icon reader-notes-toggle" title="显示/隐藏阅读笔记与 AI 问答" aria-label="阅读笔记与 AI 问答" aria-controls="tab-detail-notes-${tabId}" onclick="toggleTabNotesPanel('${tabId}')">
+              <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-notes"/></svg>
+            </button>
+          </div>
         </div>
       </div>
       <!-- 元信息 -->
@@ -1317,7 +1318,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
                   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 3.5v3.75H9.5m3.65 0a5.25 5.25 0 1 0-.55 3.25"/></svg>
                 </button>
               </div>
-              <div class="article-knowledge-content">正在加载…</div>
+              <div class="article-knowledge-content"><div class="article-knowledge-empty" role="status">正在加载…</div></div>
             </div>
             ${isWorkbook ? `<div class="article-workbook-host"><iframe class="article-workbook-frame" data-article-id="${Number(a.id)}" title="文章电子表格" src="/article-spreadsheet?article_id=${Number(a.id)}"></iframe></div>` : ''}
             <div class="tab-article-body-text" id="tab-detail-body-${tabId}" ${isWorkbook ? 'hidden' : ''}></div>
@@ -1356,7 +1357,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
             </div>
             <div class="relations-panel-actions">
               <button type="button" class="btn-icon" title="重新识别关联" onclick="scanArticleRelations(${a.id}, '${tabId}', false)">↻</button>
-              <button type="button" class="btn-icon" title="关闭知识关联" onclick="toggleTabRelationsPanel('${tabId}', false)">✕</button>
+              <button type="button" class="btn-icon" title="关闭知识关联" onclick="toggleTabRelationsPanel('${tabId}', false)" aria-label="关闭知识关联"><i class="apex-close-icon" aria-hidden="true"></i></button>
             </div>
           </div>
           <div class="relations-panel-content"><div class="relations-empty">正在加载关联…</div></div>
@@ -1364,7 +1365,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
         <div class="tab-article-notes" id="tab-detail-notes-${tabId}">
           <div class="notes-header">
             <h3>阅读笔记</h3>
-            ${readerCloseButton('notes', '收起阅读笔记', `toggleTabNotesPanel('${tabId}', false)`)}
+            ${readerCloseButton('notes', '收起阅读侧栏', `toggleTabNotesPanel('${tabId}', false)`)}
           </div>
           <div class="notes-list" id="tab-notes-list-${tabId}">
             ${readerEmptyNotesHtml()}
@@ -1412,6 +1413,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
   
   // 设置文本选中功能
   setupTabTextSelection(tabId);
+  if (!isWorkbook) setupArticleQuestions(tabId, a.id);
 
   // 不等待笔记等附属请求，避免其完成后覆盖用户刚刚执行的正文定位。
   if (restorePosition) restoreArticleReadPositionInTab(tabId, a.id);
@@ -1830,7 +1832,7 @@ async function openKnowledgeNode(nodeId) {
             <p>权威原文与知识引用链</p>
           </div>
           <button class="btn-icon knowledge-node-close" aria-label="关闭关联详情" title="关闭"
-                  onclick="document.getElementById('knowledge-node-modal').classList.remove('open')">✕</button>
+                  onclick="document.getElementById('knowledge-node-modal').classList.remove('open')"><i class="apex-close-icon" aria-hidden="true"></i></button>
         </div>
         ${node.source_status === 'missing_source' ? '<div class="knowledge-node-warning">尚未收录权威原文，当前仅汇总引用关系。</div>' : ''}
         ${contentHtml}
@@ -2322,7 +2324,7 @@ function renderTabNoteConnections(tabId) {
   const notesEl = $(`tab-detail-notes-${tabId}`);
   const paths = [];
 
-  if (bodyEl && listEl?.querySelector('.note-item.clickable') && notesEl?.clientWidth
+  if (bodyEl && listEl?.querySelector('.note-item.clickable') && listEl.clientWidth && notesEl?.clientWidth
       && !notesEl.classList.contains('reader-overlay-open')) {
     const anchors = collectBodyNoteAnchors(bodyEl);
     if (state.firstItem !== listEl.firstElementChild) {
@@ -3225,8 +3227,7 @@ function renderTabDetailSearchDropdown(tabId, keyword, maxCount) {
     items.push(
       `<div class="detail-search-dropdown-item" data-idx="${i}" onclick="onTabDetailDropdownClick('${tabId}', ${i})" onmouseenter="onTabDetailDropdownHover('${tabId}', ${i})">` +
         `<span class="result-index">${i + 1}.</span>` +
-        `<span class="result-context">${beforeEsc}<mark>${termEsc}</mark>${afterEsc}</span>` +
-        `<span class="result-section">${escapeHtml(ctx.section)}</span>` +
+        `<span class="result-context"><span class="result-before"><bdi>${beforeEsc}</bdi></span><mark>${termEsc}</mark><span class="result-after">${afterEsc}</span></span>` +
       `</div>`
     );
   }
@@ -3327,16 +3328,23 @@ function _getReaderSelectionMenu() {
   menu.className = 'reader-selection-menu';
   menu.hidden = true;
   menu.setAttribute('role', 'toolbar');
-  menu.setAttribute('aria-label', '选中文字格式');
+  menu.setAttribute('aria-label', '选中文字操作');
   menu.innerHTML = `
     <button type="button" data-reader-format="bold" title="加粗"><strong>B</strong></button>
     <button type="button" data-reader-format="highlight" title="高亮显示"><span class="reader-format-highlight">H</span></button>
     <button type="button" data-reader-format="red" title="标红"><span class="reader-format-red">A</span></button>
     <button type="button" data-reader-format="underline" title="加下划线"><u>U</u></button>
-    <button type="button" data-reader-format="italic" title="倾斜"><em>I</em></button>`;
+    <button type="button" data-reader-format="italic" title="倾斜"><em>I</em></button>
+    <button type="button" class="aq-ask" hidden title="针对选文提问">问 AI</button>`;
   // 防止点击工具栏让浏览器清空阅读区的原始选区。
   menu.addEventListener('pointerdown', event => event.preventDefault());
   menu.addEventListener('click', event => {
+    if (event.target.closest('.aq-ask')) {
+      const ask = articleSelectionAction(_readerSelectionContext?.root);
+      _hideReaderSelectionMenu();
+      ask?.();
+      return;
+    }
     const button = event.target.closest('[data-reader-format]');
     if (button) _applyReaderSelectionFormat(button.dataset.readerFormat);
   });
@@ -3391,6 +3399,9 @@ function _showReaderSelectionMenu(root, context) {
     }
     _readerSelectionContext = { ...context, root, range: range.cloneRange() };
     const menu = _getReaderSelectionMenu();
+    const ask = menu.querySelector('.aq-ask');
+    ask.hidden = !context.tabId || !root.contains(range.commonAncestorContainer) || !root.openArticleQuestion;
+    if (!ask.hidden) ask.innerHTML = articleQuestionIcon('spark') + '问 AI';
     menu.hidden = false;
     requestAnimationFrame(() => {
       const margin = 10;
@@ -3503,9 +3514,10 @@ async function _undoReaderFormat() {
 /**
  * 切换标签页笔记面板显示
  */
-function toggleTabNotesPanel(tabId, force) {
+function toggleTabNotesPanel(tabId, force, pane = 'notes') {
   const panel = $(`tab-detail-notes-${tabId}`);
   if (!panel) return;
+  if (force === true) panel.showReaderPane?.(pane);
   const show = force ?? $(tabId).querySelector('.reader-notes-toggle').getAttribute('aria-expanded') !== 'true';
   if (matchMedia('(max-width: 760px)').matches) {
     dismissReaderOverlays(tabId);
@@ -3815,14 +3827,14 @@ function buildNoteSearchCandidates(searchText) {
 
 const NOTE_LOCATOR_EXCLUDED = '.note-anchor-badge,script,style,.pdf-source-text,.pdf-page-note-btn,.pdf-page-note-badge';
 
-function collectNoteTextNodes(root) {
+function collectNoteTextNodes(root, excluded = NOTE_LOCATOR_EXCLUDED) {
   if (!root) return [];
   const nodes = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
       if (!parent) return NodeFilter.FILTER_REJECT;
-      if (parent.closest(NOTE_LOCATOR_EXCLUDED)) return NodeFilter.FILTER_REJECT;
+      if (parent.closest(excluded)) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     }
   });
@@ -3834,8 +3846,8 @@ function collectNoteTextNodes(root) {
 
 // 偏移仍以去空白后的 UTF-16 代码单元计数。连续非空白文本只需一个
 // 起点，按需二分还原 DOM 坐标，避免为每个字创建一个对象。
-function buildNoteTextLocator(root) {
-  const nodes = collectNoteTextNodes(root);
+function buildNoteTextLocator(root, excluded) {
+  const nodes = collectNoteTextNodes(root, excluded);
   const chunks = [], runs = [];
   let length = 0;
   nodes.forEach((node, index) => {
@@ -3915,20 +3927,20 @@ function noteBoundaryOffset(locator, container, offset) {
   return Math.min(nextStart, previous.start + offset - previous.offset);
 }
 
-function readerSelectionText(selection, anchor) {
+function readerSelectionText(selection, anchor, excluded = NOTE_LOCATOR_EXCLUDED) {
   const text = selection.toString().trim();
   // 浏览器复制跨批注选区时可能把角标数字也包括进来。
   if (!anchor || normalizeNoteLocatorText(text) === anchor.quote) return text;
   const fragment = selection.getRangeAt(0).cloneContents();
-  fragment.querySelectorAll(NOTE_LOCATOR_EXCLUDED).forEach(node => node.remove());
+  fragment.querySelectorAll(excluded).forEach(node => node.remove());
   return fragment.textContent.trim();
 }
 
-function captureNoteSelectionAnchor(root, selection = window.getSelection()) {
+function captureNoteSelectionAnchor(root, selection = window.getSelection(), excluded) {
   if (!root || !selection?.rangeCount || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return null;
-  const locator = buildNoteTextLocator(root);
+  const locator = buildNoteTextLocator(root, excluded);
   const indexes = {
     start: noteBoundaryOffset(locator, range.startContainer, range.startOffset),
     end: noteBoundaryOffset(locator, range.endContainer, range.endOffset),
@@ -4265,6 +4277,466 @@ async function jumpToNoteInTab(tabId, noteId) {
   }
 }
 
+/* 选文问答与笔记共享侧栏。草稿、模型偏好和异步视图仅属于本次阅读，
+   完成的问答只通过文章接口读写，不接入全局对话或记忆。 */
+function articleQuestionIcon(name) {
+  const paths = {
+    spark: 'M9.5 4.5C10.5 10 12 11.5 17 12.5C12 13.5 10.5 15 9.5 21C8.5 15 7 13.5 2 12.5C7 11.5 8.5 10 9.5 4.5ZM18 2v6m-3-3h6',
+    notes: 'M5 3.5h14a1.5 1.5 0 0 1 1.5 1.5v9L14 20.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5ZM14 20v-4.5A1.5 1.5 0 0 1 15.5 14H20M8 8h8M8 12h3',
+    globe: 'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM2.5 12h19M12 2.5c-5.2 5-5.2 14 0 19 5.2-5 5.2-14 0-19Z',
+    bolt: 'M14 2 4 14h7l-1 8 10-12h-7Z',
+    clock: 'M3 11a9 9 0 1 1 1.7 6M3 5v6h5.5m3.5-4v5l3.5 2',
+    locate: 'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 1v5m11 6h-5m-6 11v-5M1 12h5m8 0a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+    quote: 'M9.5 5.5C5 6 3 9 3 13v5h6.5v-6H6c0-2 1-3.5 3.5-4ZM21 5.5C16.5 6 14.5 9 14.5 13v5H21v-6h-3.5c0-2 1-3.5 3.5-4Z',
+    down: 'm6 9 6 6 6-6', next: 'm9 6 6 6-6 6', send: 'M12 20V4m-7 7 7-7 7 7',
+    copy: 'M8 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2ZM15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1',
+    delete: 'M3.5 6h17M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+    check: 'm4 12 5 5L20 6', arrow: 'M5 19 18.5 5.5M6 5.5h12.5V18',
+  };
+  return `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[name]}"/></svg>`;
+}
+
+// 额外排除阅读器生成的页码，保留旧笔记使用的偏移坐标系。
+const ARTICLE_QUESTION_EXCLUDED = NOTE_LOCATOR_EXCLUDED + ',.pdf-page-number';
+
+// WebKit 会在菜单取得焦点后清空选区，在打开菜单时冻结文本与两端位置。
+function articleSelectionAction(root) {
+  if (!root?.openArticleQuestion || root !== $(`tab-detail-body-${tabState.activeTabId}`)) return null;
+  const selection = window.getSelection();
+  const anchor = captureNoteSelectionAnchor(root, selection, ARTICLE_QUESTION_EXCLUDED);
+  if (!anchor) return null;
+  const text = readerSelectionText(selection, anchor, ARTICLE_QUESTION_EXCLUDED);
+  if (!text) return null;
+  return () => {
+    if (!root.isConnected || root !== $(`tab-detail-body-${tabState.activeTabId}`)) return;
+    if (text.length > 8000) return showToast('选文过长，请分段提问，每次最多 8000 字。', 'warning');
+    _hideReaderSelectionMenu();
+    root.openArticleQuestion({selected_text: text, selection_anchor: anchor});
+  };
+}
+
+function articleQuestionRange(root, entry) {
+  const locator = buildNoteTextLocator(root, ARTICLE_QUESTION_EXCLUDED);
+  const anchor = entry.selection_anchor || {};
+  const needle = normalizeNoteLocatorText(entry.selected_text);
+  if (!needle) return null;
+  // 对重复选文禁止模糊回放，修订后需连同前后文一起核对。
+  const index = locator.normalized.indexOf(needle);
+  if (index < 0) return null;
+  const repeated = locator.normalized.indexOf(needle, index + 1) >= 0;
+  const prefix = repeated ? anchor.prefix || '' : '';
+  const fragment = prefix + needle + (repeated ? anchor.suffix || '' : '');
+  let start = locator.normalized.indexOf(fragment);
+  if (start < 0) return null;
+  if (locator.normalized.indexOf(fragment, start + 1) >= 0) {
+    start = anchor.start - prefix.length;
+    if (!Number.isInteger(start) || start < 0 || !locator.normalized.startsWith(fragment, start)) return null;
+  }
+  start += prefix.length;
+  const match = noteLocatorMatchFromIndexes(locator, start, start + needle.length, needle);
+  if (!match) return null;
+  const range = document.createRange();
+  range.setStart(match.start.node, match.start.offset);
+  range.setEnd(match.end.node, match.end.offset);
+  return range;
+}
+
+function locateArticleQuestion(tabId, entry) {
+  const root = $(`tab-detail-body-${tabId}`);
+  const range = articleQuestionRange(root, entry);
+  if (!range) return showToast('正文已变化，未找到完整选文。', 'warning');
+  dismissReaderOverlays(tabId);
+  const scroller = root.closest('.tab-article-body');
+  const rect = range.getBoundingClientRect();
+  scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top - Math.max(12, (scroller.clientHeight - rect.height) / 2);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function articleQuestionSources(turn) {
+  const sources = [];
+  for (const source of turn.external_sources || []) {
+    try {
+      const url = new URL(source.url);
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) continue;
+      sources.push(`<a href="${escapeAttr(url.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.title || url.hostname)} ${articleQuestionIcon('arrow')}</a>`);
+    } catch (_) { /* Ignore invalid provider links. */ }
+  }
+  const label = {native:'模型联网', searched:'网页参考', off:'未联网'}[turn.web_status];
+  const warning = turn.web_search_warning || (!label && !sources.length ? '未返回可核验的网页来源。' : '');
+  return `${sources.length ? `<details class="aq-sources"><summary>${articleQuestionIcon('globe')}${label || '网页参考'} · ${sources.length} 条来源${articleQuestionIcon('down')}</summary>${sources.join('')}</details>` : ''}
+    ${turn.web_status === 'off' ? '<span>未联网</span>' : ''}
+    ${warning ? `<span class="aq-warning">${escapeHtml(warning)}</span>` : ''}`;
+}
+
+function setupArticleQuestions(tabId, articleId) {
+  const root = $(`tab-detail-body-${tabId}`);
+  const panel = $(`tab-detail-notes-${tabId}`);
+  const icon = articleQuestionIcon;
+  const base = `/api/articles/${articleId}/questions`;
+  const request = (path, options = {}) => apiFetch(base + path, {cache:'no-store', ...options});
+  const header = panel.querySelector('.notes-header');
+  header.querySelector('h3').outerHTML = `<div class="aq-switch" role="group" aria-label="阅读侧栏">
+    <button type="button" data-pane="notes" aria-pressed="true">${icon('notes')}阅读笔记</button>
+    <button type="button" data-pane="questions" aria-pressed="false">${icon('spark')}AI 问答</button>
+  </div>`;
+  const view = document.createElement('section');
+  view.className = 'aq-panel';
+  view.setAttribute('aria-label', '本文 AI 问答');
+  view.hidden = true;
+  panel.append(view);
+  const find = selector => view.querySelector(selector);
+  const button = (name, symbol, label) => `<button type="button" class="aq-icon aq-${name}" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;
+  let revision = 0;
+  let pending = false;
+  let chosenModel = '';
+  let web = true;
+  let highlight;
+  let observer;
+  let onReveal;
+  function updateVisibility() {
+    const visible = view.isConnected && !!view.clientWidth;
+    if (highlight) {
+      const key = 'stella-article-question';
+      if (visible) CSS.highlights.set(key, highlight);
+      else if (CSS.highlights.get(key) === highlight) CSS.highlights.delete(key);
+    }
+    if (visible && onReveal) {
+      onReveal();
+      onReveal = null;
+    }
+    if (!view.isConnected) observer?.disconnect();
+  }
+  function clearHighlight() {
+    if (highlight && CSS.highlights.get('stella-article-question') === highlight) {
+      CSS.highlights.delete('stella-article-question');
+    }
+    highlight = onReveal = null;
+  }
+
+  panel.showReaderPane = pane => {
+    const active = pane === 'questions';
+    panel.classList.toggle('is-question', active);
+    view.hidden = !active;
+    for (const item of header.querySelectorAll('[data-pane]')) {
+      item.setAttribute('aria-pressed', String(item.dataset.pane === pane));
+    }
+    scheduleTabNoteSync(tabId);
+  };
+  for (const item of header.querySelectorAll('[data-pane]')) {
+    item.onclick = () => {
+      panel.showReaderPane(item.dataset.pane);
+      if (!view.hidden && !revision) historyPage();
+    };
+  }
+  root.openArticleQuestion = entry => {
+    toggleTabRelationsPanel(tabId, false);
+    toggleTabNotesPanel(tabId, true, 'questions');
+    if (pending) return showToast('本篇还有问题正在回答，请稍后再问。');
+    showThread({...entry, items: []});
+    find('.aq-input').focus({preventScroll:true});
+  };
+
+  function loadError(error, retry) {
+    view.innerHTML = `<div class="aq-empty" role="alert">${escapeHtml(error.message)}
+      <button type="button">重试</button><button type="button">问答记录</button></div>`;
+    find('button').onclick = retry;
+    find('button:last-child').onclick = () => historyPage();
+  }
+
+  async function historyPage(cursors = []) {
+    const current = ++revision;
+    clearHighlight();
+    view.innerHTML = '<div class="aq-empty" role="status">正在读取问答记录…</div>';
+    const before = cursors.at(-1);
+    try {
+      const page = await request(before ? `?before=${before}` : '');
+      if (current !== revision || !view.isConnected) return;
+      const today = formatDate(new Date());
+      const cards = page.items.map(item => {
+        const date = new Date(item.created_at);
+        const day = formatDate(date);
+        const time = (day === today ? '今天' : day) + ' ' + date.toTimeString().slice(0,5);
+        return `<button type="button" class="aq-record">
+          <strong>${escapeHtml(item.question)}</strong>
+          <span>${icon('quote')}${escapeHtml(item.selected_text)}</span>
+          <small>${escapeHtml(time)}<b>${Number(item.turn_count)} 轮${icon('next')}</b></small>
+        </button>`;
+      }).join('');
+      view.innerHTML = `<div class="aq-list-heading"><strong>问答记录</strong><span>仅保存在本文</span></div>
+        <div class="aq-scroll">${cards || `<div class="aq-empty">${icon('spark')}<strong>选一段，问 AI</strong>
+          <span>选中正文，点击工具栏或右键菜单里的「问 AI」。</span></div>`}
+        <div class="aq-pages">${before ? '<button type="button" class="aq-newer">上一页</button>' : ''}
+        ${page.has_more ? '<button type="button" class="aq-older">下一页</button>' : ''}</div></div>`;
+      view.querySelectorAll('.aq-record').forEach((card, i) => {
+        card.onclick = () => loadThread(page.items[i].thread_id, cursors);
+      });
+      if (before) find('.aq-newer').onclick = () => historyPage(cursors.slice(0,-1));
+      if (page.has_more) find('.aq-older').onclick = () => historyPage([...cursors,page.items.at(-1).id]);
+    } catch (error) {
+      if (current === revision) loadError(error, () => historyPage(cursors));
+    }
+  }
+
+  async function loadThread(id, cursors, before = null) {
+    const current = ++revision;
+    clearHighlight();
+    view.innerHTML = '<div class="aq-empty" role="status">正在读取对话…</div>';
+    try {
+      const page = await request(`/${encodeURIComponent(id)}${before ? '?before=' + before : ''}`);
+      if (current === revision && view.isConnected) showThread(page, cursors, !!before);
+    } catch (error) {
+      if (current === revision) loadError(error, () => loadThread(id, cursors, before));
+    }
+  }
+
+  function showThread(entry, cursors = [], earlier = false) {
+    const current = ++revision;
+    const active = () => view.isConnected && current === revision;
+    clearHighlight();
+    // 文本高亮不插入标签，保持正文格式、笔记坐标和搜索结果不变。
+    if (CSS.highlights && window.Highlight) {
+      const range = articleQuestionRange(root, entry);
+      if (range) highlight = new Highlight(range);
+    }
+    if (!observer) {
+      observer = new ResizeObserver(updateVisibility);
+      observer.observe(view);
+    }
+    updateVisibility();
+    view.innerHTML = `<div class="aq-nav">
+        <button type="button" class="aq-history" title="本文问答记录">${icon('clock')}记录</button>
+        <button type="button" class="aq-model" aria-expanded="false"><span>加载模型…</span>${icon('down')}</button>
+      </div>
+      <div class="aq-model-menu" hidden aria-label="选择问答模型" role="group"></div>
+      <div class="aq-scroll">
+        <div class="aq-quote">
+          <div><button type="button" class="aq-expand" aria-expanded="false">${icon('quote')}选中原文${icon('down')}</button>
+          ${button('locate','locate','定位原文')}</div>
+          <div class="aq-quote-text">${escapeHtml(entry.selected_text)}</div>
+        </div>
+        <div class="aq-turns"></div>
+      </div>
+      <div class="aq-composer">
+        <div class="aq-error" role="alert" hidden></div>
+        <textarea class="aq-input" rows="2" maxlength="4000" aria-label="向 AI 提问" placeholder="针对选文提问…" title="Enter 发送，Shift + Enter 换行"></textarea>
+        <div class="aq-bar">
+          <button type="button" class="aq-web" aria-pressed="${web}" title="优先使用模型联网。模型不支持时，用公开法律术语补充检索。">${icon('globe')}<span>${web ? '自动联网' : '联网已关'}</span></button>
+          <span class="aq-fast" title="优先使用模型的快速模式">${icon('bolt')}快速</span>
+          ${button('send','send','发送问题')}
+        </div>
+      </div>`;
+    const input = find('.aq-input');
+    const turns = find('.aq-turns');
+    const scroll = find('.aq-scroll');
+    const history = find('.aq-history');
+    const model = find('.aq-model');
+    const choices = find('.aq-model-menu');
+    const network = find('.aq-web');
+    const submit = find('.aq-send');
+    const errorBox = find('.aq-error');
+    const select = document.createElement('select'); // 复用模型选项和版本确认，不挂载原生控件。
+    history.onclick = () => historyPage(cursors);
+    find('.aq-locate').onclick = () => locateArticleQuestion(tabId, entry);
+    find('.aq-expand').onclick = event => {
+      const expanded = find('.aq-quote').classList.toggle('expanded');
+      event.currentTarget.setAttribute('aria-expanded', String(expanded));
+    };
+    network.onclick = () => {
+      web = !web;
+      network.setAttribute('aria-pressed', String(web));
+      network.querySelector('span').textContent = web ? '自动联网' : '联网已关';
+    };
+    function setError(message = '') {
+      errorBox.textContent = message;
+      errorBox.hidden = !message;
+    }
+    function syncModelLabel() {
+      const option = select.selectedOptions[0];
+      const label = option?.textContent.replace(/【默认】$/, '') || '选择模型';
+      model.querySelector('span').textContent = label;
+      model.title = `选择模型 · ${label}`;
+      const fast = option?.dataset.levels?.split(',').includes('fast')
+        ?? ['deepseek-flash','deepseek-v4-pro'].includes(select.value);
+      find('.aq-fast').innerHTML = fast ? icon('bolt') + '快速' : '默认';
+      find('.aq-fast').title = fast ? '即时回答，使用快速模式' : '此模型不提供快速档位，使用模型默认设置';
+    }
+    async function refreshModels() {
+      const catalog = await loadAskModelCatalog();
+      if (!active()) return false;
+      if (!catalog) throw new Error('模型列表加载失败，请检查服务后重试。');
+      populateAskModelOptions(select, catalog);
+      if (chosenModel) select.value = chosenModel;
+      syncModelLabel();
+      if (!select.value) {
+        chosenModel = '';
+        throw new Error('请在 AI API 管理中启用模型，或重新选择可用模型。');
+      }
+      return true;
+    }
+    const ready = refreshModels().catch(error => { if (active()) setError(error.message); });
+    function closeMenu() {
+      choices.hidden = true;
+      model.setAttribute('aria-expanded', 'false');
+    }
+    model.onclick = async () => {
+      if (!choices.hidden) return closeMenu();
+      try {
+        await ready;
+        if (!await refreshModels() || pending || view.hidden) return;
+        choices.innerHTML = Array.from(select.children, group => `<strong>${escapeHtml(cleanAskModelGroupLabel(group.label))}</strong>${
+          Array.from(group.children, option => `<button type="button" data-value="${escapeAttr(option.value)}" aria-pressed="${option.selected}">
+            ${escapeHtml(option.textContent)}${option.selected ? icon('check') : ''}</button>`).join('')
+        }`).join('');
+        choices.hidden = false;
+        model.setAttribute('aria-expanded','true');
+        choices.querySelector('[aria-pressed="true"]')?.focus();
+        setError();
+      } catch (error) { if (active()) setError(error.message); }
+    };
+    choices.onclick = event => {
+      const option = event.target.closest('button');
+      if (!option) return;
+      chosenModel = select.value = option.dataset.value;
+      syncModelLabel();
+      closeMenu();
+      model.focus({preventScroll:true});
+    };
+    choices.onkeydown = event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      closeMenu();
+      model.focus({preventScroll:true});
+    };
+    choices.onfocusout = event => {
+      if (!choices.contains(event.relatedTarget) && event.relatedTarget !== model) closeMenu();
+    };
+    choices.onmousedown = event => event.preventDefault();
+
+    function positionLast() {
+      const last = turns.querySelector('.aq-turn:last-of-type');
+      if (!last) return;
+      if (!scroll.clientHeight) {
+        onReveal = positionLast;
+        return;
+      }
+      const question = last.querySelector('.aq-question');
+      const top = last.offsetTop - scroll.offsetTop - 12;
+      const overflow = Math.max(0, question.offsetHeight - scroll.clientHeight * .4);
+      scroll.scrollTop = Math.max(0, top + overflow);
+    }
+    function renderTurns() {
+      const prompts = ['解读这段话', '梳理适用条件', '举例说明'];
+      turns.innerHTML = entry.items.length ? `<div class="aq-pages">
+        ${entry.has_more ? '<button type="button" class="aq-older">查看更早问答</button>' : ''}
+        ${earlier ? '<button type="button" class="aq-latest">回到最新</button>' : ''}
+        </div>${entry.items.map(turn => `<article class="aq-turn">
+        <div class="aq-question">${escapeHtml(turn.question)}</div>
+        <div class="aq-answer-head">${icon('spark')}<span>${escapeHtml(turn.model_label || turn.model_used)}</span>${button('copy','copy','复制回答')}</div>
+        <div class="aq-answer">${renderSummaryMarkdown(turn.answer)}</div>
+        <div class="aq-evidence">${articleQuestionSources(turn)}</div>
+        </article>`).join('')}
+        <div class="aq-end"><span>仅保存在本文</span>${button('delete','delete','删除这组问答')}</div>` :
+        `<div class="aq-starters"><strong>结合上下文提问</strong>
+          ${prompts.map(text => `<button type="button" class="aq-prompt">${text}${icon('arrow')}</button>`).join('')}
+          <small>问答仅保存在本文</small></div>`;
+      if (entry.has_more) find('.aq-older').onclick = () => loadThread(entry.thread_id, cursors, entry.items[0].id);
+      if (earlier) find('.aq-latest').onclick = () => loadThread(entry.thread_id, cursors);
+      turns.querySelectorAll('.aq-prompt').forEach((item, i) => {
+        item.onclick = () => {
+          if (input.value.trim()) return input.focus();
+          input.value = prompts[i];
+          send();
+        };
+      });
+      turns.querySelectorAll('.aq-copy').forEach((item, i) => {
+        item.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(entry.items[i].answer);
+            showToast('已复制回答');
+          } catch (_) { showToast('复制失败，请手动选择文字复制。','warning'); }
+        };
+      });
+      if (entry.thread_id) {
+        input.placeholder = '继续追问…';
+        find('.aq-delete').onclick = async () => {
+          if (!await confirmArticleTrashAction('删除这组问答？','将删除该选文下的本组对话，原文和阅读笔记不受影响。','删除',true) || !active() || pending) return;
+          try {
+            await request('/' + encodeURIComponent(entry.thread_id), {method:'DELETE'});
+            if (active()) historyPage();
+          } catch (error) { if (active()) setError(error.message); }
+        };
+        positionLast();
+      }
+    }
+    renderTurns();
+    if (earlier) {
+      find('.aq-composer').hidden = true;
+      return;
+    }
+    function updateInput() {
+      submit.disabled = pending || !input.value.trim();
+      input.style.height = 'auto';
+      input.style.height = Math.min(120, Math.max(46, input.scrollHeight)) + 'px';
+    }
+    input.oninput = updateInput;
+    input.onkeydown = event => {
+      if (event.isComposing || event.key !== 'Enter' || event.shiftKey) return;
+      event.preventDefault();
+      send();
+    };
+    submit.onclick = send;
+    updateInput();
+    async function send() {
+      const question = input.value.trim();
+      if (!question || pending || !active()) return;
+      pending = true;
+      closeMenu();
+      setError();
+      const controls = view.querySelectorAll('.aq-nav button,.aq-bar button,.aq-pages button,.aq-delete,.aq-prompt');
+      controls.forEach(item => { item.disabled = true; });
+      input.readOnly = true;
+      try {
+        await ready;
+        if (!await refreshModels() || !await confirmAskModelUse(select) || !active()) return;
+        const scope = entry.thread_id ? {thread_id:entry.thread_id}
+          : {selected_text:entry.selected_text, selection_anchor:entry.selection_anchor};
+        input.value = '';
+        turns.querySelector('.aq-starters,.aq-end')?.remove();
+        turns.insertAdjacentHTML('beforeend', `<article class="aq-turn"><div class="aq-question">${escapeHtml(question)}</div>
+          <div class="aq-wait" role="status">${icon('spark')}正在结合选文回答…</div></article>`);
+        positionLast();
+        const turn = await request('', {
+          method:'POST', headers:{'Content-Type':'application/json'}, timeoutMs:180000,
+          body:JSON.stringify({...scope, question, model:select.value, web}),
+        });
+        if (!active()) return;
+        entry.thread_id = turn.thread_id;
+        entry.items.push(turn);
+        if (entry.items.length > 8) {
+          entry.items.shift();
+          entry.has_more = true;
+        }
+        cursors = [];
+      } catch (error) {
+        if (active()) {
+          input.value = question;
+          setError(error.message || '暂时无法回答，请重试。');
+        }
+      } finally {
+        pending = false;
+        if (active()) {
+          controls.forEach(item => { item.disabled = false; });
+          input.readOnly = false;
+          renderTurns();
+          updateInput();
+        }
+      }
+    }
+  }
+}
+
 /**
  * 渲染标签栏
  */
@@ -4328,19 +4800,11 @@ function renderTabs() {
     unit: '个页面'
   });
 
-  if (articleTabs.length) {
-    const activeArticleTab = articleTabs.find(tab => tab.id === tabState.activeTabId) || null;
-    const groupActive = activeArticleTab ? 'active' : '';
-
-    tabsHtml += `
-      <div class="tab-item article-tab-group ${groupActive}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="已打开文章，共 ${articleTabs.length} 篇" tabindex="0">
-        <span class="tab-icon">${TAB_ICONS[TAB_TYPES.ARTICLE]}</span>
-        <span class="tab-title" title="已打开文章">已打开文章</span>
-        <span class="article-tab-count" aria-hidden="true">${articleTabs.length}</span>
-        <svg class="article-tab-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </div>
-    `;
-  }
+  tabsHtml += renderWorkspaceTabGroupMarkup('article', articleTabs, {
+    label: '已打开文章',
+    icon: TAB_ICONS[TAB_TYPES.ARTICLE],
+    unit: '篇'
+  });
 
   const notesOnly = knowledgeCenterTabs.length === 1 && knowledgeCenterTabs[0].type === TAB_TYPES.MY_NOTES;
   tabsHtml += renderWorkspaceTabGroupMarkup('knowledge-center', knowledgeCenterTabs, {
@@ -4363,6 +4827,16 @@ function renderTabs() {
     unit: '个页面'
   });
 
+  if (!tabState.tabs.length) {
+    tabsHtml += `
+      <button type="button" class="tab-case-home-entry" aria-label="案件管理系统" title="进入案件管理系统首页">
+        <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor"
+             stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path d="M1.75 6.75V4.5a1.6 1.6 0 0 1 1.6-1.6H7L9 5h5.6a1.65 1.65 0 0 1 1.65 1.65v6.75A1.6 1.6 0 0 1 14.65 15H3.35a1.6 1.6 0 0 1-1.6-1.6zM2 7.5h14M5 11h3.5"/>
+        </svg>
+        <span>案件管理系统</span>
+      </button>`;
+  }
   tabsContainer.innerHTML = tabsHtml;
   syncWorkspaceTabFloatingMenu('case-manager', caseSystemTabs, {
     label: CASE_SYSTEM_LABEL,
@@ -4416,28 +4890,27 @@ function renderTabs() {
   bindWorkspaceTabGroupHover('knowledge-center');
   bindWorkspaceTabGroupHover('tools');
   bindWorkspaceTabGroupHover('settings');
-  bindArticleTabGroupHover();
+  bindWorkspaceTabGroupHover('article');
 }
 
 function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
   if (!tabs.length) return '';
   const active = tabs.some(tab => tab.id === tabState.activeTabId) ? 'active' : '';
-  const title = kind === 'case-manager'
-    ? `<span class="tab-title"><span class="case-tab-label">${config.label}</span><span class="case-home-hint">点击进入案管系统首页</span></span>`
-    : `<span class="tab-title" title="${config.label}">${config.label}</span>`;
+  const groupClass = kind === 'article' ? 'article-tab-group' : `workspace-tab-group ${kind}-tab-group`;
+  const action = config.directTabId ? '打开我的笔记' : '查看本组页面总览';
   return `
-    <div class="tab-item workspace-tab-group ${kind}-tab-group ${active}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="${config.label}，共 ${tabs.length} ${config.unit}" tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
+    <div class="tab-item ${groupClass} ${active}" role="button" aria-haspopup="menu" aria-expanded="false"
+         aria-label="${config.label}，共 ${tabs.length} ${config.unit}" aria-description="${action}，按向下键展开列表"
+         tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
       <span class="tab-icon">${config.icon}</span>
-      ${title}
+      <span class="tab-title" title="${action}">${config.label}</span>
       <span class="article-tab-count workspace-tab-count" aria-hidden="true">${tabs.length}</span>
       <svg class="article-tab-chevron workspace-tab-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </div>
   `;
 }
 
-const workspaceTabMenuHideTimers = new Map();
 const workspaceTabMenusHeldOpen = new Set();
-let caseGroupHoverPaused = false;
 
 function removeWorkspaceTabMenuHoverGuard(kind) {
   document.getElementById(`${kind}-tab-menu-hover-guard`)?.remove();
@@ -4451,9 +4924,7 @@ function ensureWorkspaceTabMenuHoverGuard(kind) {
   guard.setAttribute('aria-hidden', 'true');
   // 只响应用户真实移动；守卫创建时即使出现在静止指针下方，也不能自动收起菜单。
   guard.addEventListener('pointermove', () => {
-    workspaceTabMenusHeldOpen.delete(kind);
-    removeWorkspaceTabMenuHoverGuard(kind);
-    scheduleWorkspaceTabMenuHide(kind);
+    hideWorkspaceTabMenu(kind);
   }, { once: true });
   document.body.appendChild(guard);
 }
@@ -4463,7 +4934,7 @@ function syncWorkspaceTabFloatingMenu(kind, tabs, config) {
   let menu = document.getElementById(menuId);
   const wasOpen = menu?.classList.contains('open') || false;
   if (!tabs.length) {
-    removeWorkspaceTabMenuHoverGuard(kind);
+    hideWorkspaceTabMenu(kind);
     menu?.remove();
     return;
   }
@@ -4488,9 +4959,7 @@ function syncWorkspaceTabFloatingMenu(kind, tabs, config) {
           <span class="article-tab-menu-title" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
           <span class="workspace-tab-menu-meta">${escapeHtml(meta)}</span>
         </span>
-        <button class="article-tab-menu-close" type="button" data-close-tab="${tab.id}" aria-label="关闭页面：${escapeHtml(label)}" title="关闭页面">
-          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-        </button>
+        <button class="article-tab-menu-close" type="button" data-close-tab="${tab.id}" aria-label="关闭页面：${escapeHtml(label)}" title="关闭页面"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
       </div>
     `;
   }).join('');
@@ -4516,61 +4985,71 @@ function syncWorkspaceTabFloatingMenu(kind, tabs, config) {
   }
 }
 
-function positionWorkspaceTabMenu(kind) {
-  const group = document.querySelector(`#tab-bar-tabs .${kind}-tab-group`);
-  const menu = document.getElementById(`${kind}-tab-floating-menu`);
-  if (!group || !menu) return;
-  const rect = group.getBoundingClientRect();
-  const mobile = window.matchMedia('(max-width: 760px)').matches;
-  const menuWidth = mobile
-    ? Math.max(0, window.innerWidth - 16)
-    : Math.min(480, Math.max(300, window.innerWidth - 16));
-  const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - menuWidth - 8));
-  menu.style.width = `${menuWidth}px`;
-  menu.style.left = `${mobile ? 8 : left}px`;
-  if (mobile) {
-    const tabBarTop = document.querySelector('.tab-bar')?.getBoundingClientRect().top ?? rect.top;
+// 菜单挂在 body 下，避免被横向滚动的标签栏裁切。只在展开、滚动和尺寸变化时定位。
+function positionWorkspaceTabMenu(group, menu) {
+  if (window.matchMedia('(max-width: 760px)').matches) {
+    const tabBarTop = group.closest('.tab-bar').getBoundingClientRect().top;
+    menu.style.width = `${Math.max(0, window.innerWidth - 16)}px`;
+    menu.style.left = '8px';
     menu.style.top = 'auto';
     menu.style.bottom = `${Math.max(0, window.innerHeight - tabBarTop + 4)}px`;
-  } else {
-    menu.style.top = `${Math.max(0, rect.bottom - 1)}px`;
-    menu.style.bottom = 'auto';
+    return;
   }
+
+  const rect = group.getBoundingClientRect();
+  const strip = group.parentElement.getBoundingClientRect();
+  const start = Math.max(8, strip.left, rect.left);
+  const end = Math.min(strip.right, rect.right);
+  if (end <= start) {
+    hideWorkspaceTabMenu(menu.dataset.workspaceMenu || 'article');
+    return;
+  }
+  const width = 480;
+  // 默认左边对齐。靠近窗口右侧时，为左上圆角和连接处的内弧预留空间。
+  const left = start + width <= window.innerWidth - 8
+    ? start : Math.min(start - 24, window.innerWidth - width - 8);
+  menu.style.width = `${width}px`;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${rect.bottom}px`;
+  menu.style.bottom = 'auto';
+  menu.style.setProperty('--tab-start', `${start - left}px`);
+  menu.style.setProperty('--tab-width', `${end - start}px`);
+  menu.style.setProperty('--tab-origin', `${start === left ? 0 : (start + end) / 2 - left}px`);
+}
+
+function positionOpenTabMenu() {
+  const group = document.querySelector('#tab-bar-tabs .menu-open');
+  if (!group) return;
+  const menu = document.querySelector('.article-tab-menu.open');
+  if (menu) positionWorkspaceTabMenu(group, menu);
 }
 
 function showWorkspaceTabMenu(kind, focusFirst = false) {
   const group = document.querySelector(`#tab-bar-tabs .${kind}-tab-group`);
   const menu = document.getElementById(`${kind}-tab-floating-menu`);
   if (!group || !menu) return;
-  hideAllTabGroupMenus(kind);
-  const timer = workspaceTabMenuHideTimers.get(kind);
-  if (timer) clearTimeout(timer);
-  workspaceTabMenuHideTimers.delete(kind);
-  positionWorkspaceTabMenu(kind);
-  menu.classList.add('open');
-  group.classList.add('menu-open');
-  group.setAttribute('aria-expanded', 'true');
-  if (focusFirst) menu.querySelector('.workspace-tab-menu-item')?.focus();
+  if (!group.classList.contains('menu-open')) {
+    hideAllTabGroupMenus(kind);
+    menu.inert = false;
+    menu.classList.add('open');
+    group.classList.add('menu-open');
+    group.setAttribute('aria-expanded', 'true');
+    positionWorkspaceTabMenu(group, menu);
+  }
+  if (focusFirst) menu.querySelector('.article-tab-menu-item')?.focus();
 }
 
 function hideWorkspaceTabMenu(kind) {
-  const timer = workspaceTabMenuHideTimers.get(kind);
-  if (timer) clearTimeout(timer);
-  workspaceTabMenuHideTimers.delete(kind);
   workspaceTabMenusHeldOpen.delete(kind);
   removeWorkspaceTabMenuHoverGuard(kind);
   const group = document.querySelector(`#tab-bar-tabs .${kind}-tab-group`);
   const menu = document.getElementById(`${kind}-tab-floating-menu`);
-  menu?.classList.remove('open');
+  if (menu) {
+    menu.inert = true;
+    menu.classList.remove('open');
+  }
   group?.classList.remove('menu-open');
   group?.setAttribute('aria-expanded', 'false');
-}
-
-function scheduleWorkspaceTabMenuHide(kind) {
-  if (workspaceTabMenusHeldOpen.has(kind)) return;
-  const timer = workspaceTabMenuHideTimers.get(kind);
-  if (timer) clearTimeout(timer);
-  workspaceTabMenuHideTimers.set(kind, setTimeout(() => hideWorkspaceTabMenu(kind), 140));
 }
 
 function bindWorkspaceTabGroupHover(kind) {
@@ -4578,30 +5057,30 @@ function bindWorkspaceTabGroupHover(kind) {
   const menu = document.getElementById(`${kind}-tab-floating-menu`);
   if (!group || !menu) return;
   const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  // 标签和浮层共用一个交互区域，在两者之间移动指针或焦点无需延时收起。
+  const leave = event => {
+    const next = event.relatedTarget;
+    if (workspaceTabMenusHeldOpen.has(kind)) return;
+    if (next instanceof Node && (group.contains(next) || menu.contains(next))) return;
+    // 在 WebKit 中点击菜单按钮可能先令标签失焦，按钮本身不接收焦点。
+    if (event.type === 'focusout' && !next && (group.matches(':hover') || menu.matches(':hover'))) return;
+    hideWorkspaceTabMenu(kind);
+  };
   if (canHover) {
-    group.addEventListener('pointerenter', () => {
-      if (kind !== 'case-manager' || !caseGroupHoverPaused) showWorkspaceTabMenu(kind);
+    // 总览退出时，静止指针下的标签也会收到 pointerenter。等鼠标真正移动再展开。
+    group.addEventListener('pointermove', () => {
+      if (!group.classList.contains('menu-open')) showWorkspaceTabMenu(kind);
     });
-    group.addEventListener('pointerleave', () => {
-      if (kind === 'case-manager') caseGroupHoverPaused = false;
-      scheduleWorkspaceTabMenuHide(kind);
-    });
+    group.addEventListener('pointerleave', leave);
   }
-  group.addEventListener('focusin', () => showWorkspaceTabMenu(kind));
-  group.addEventListener('focusout', () => scheduleWorkspaceTabMenuHide(kind));
-  menu.onpointerenter = canHover ? () => {
-    const timer = workspaceTabMenuHideTimers.get(kind);
-    if (timer) clearTimeout(timer);
-  } : null;
-  menu.onpointerleave = canHover ? () => {
-    workspaceTabMenusHeldOpen.delete(kind);
-    scheduleWorkspaceTabMenuHide(kind);
-  } : null;
-  menu.onfocusin = () => showWorkspaceTabMenu(kind);
-  menu.onfocusout = () => scheduleWorkspaceTabMenuHide(kind);
+  group.addEventListener('focusin', () => {
+    if (!document.body.classList.contains('open-pages-overview-active')) showWorkspaceTabMenu(kind);
+  });
+  group.addEventListener('focusout', leave);
+  menu.onpointerleave = canHover ? leave : null;
+  menu.onfocusout = leave;
 }
 
-let articleTabMenuHideTimer = null;
 let articleTabMenuEventsInitialized = false;
 
 function syncArticleTabFloatingMenu(articleTabs) {
@@ -4627,9 +5106,7 @@ function syncArticleTabFloatingMenu(articleTabs) {
       <div class="article-tab-menu-item ${itemActive}" role="menuitem" data-article-tab-id="${tab.id}" tabindex="-1">
         <span class="article-tab-menu-icon">${TAB_ICONS[TAB_TYPES.ARTICLE]}</span>
         <span class="article-tab-menu-title" title="${escapeHtml(tab.title)}">${escapeHtml(tab.title)}</span>
-        <button class="article-tab-menu-close" type="button" data-close-tab="${tab.id}" aria-label="关闭文章：${escapeHtml(tab.title)}" title="关闭文章">
-          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-        </button>
+        <button class="article-tab-menu-close" type="button" data-close-tab="${tab.id}" aria-label="关闭文章：${escapeHtml(tab.title)}" title="关闭文章"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
       </div>
     `;
   }).join('');
@@ -4652,90 +5129,17 @@ function syncArticleTabFloatingMenu(articleTabs) {
   }
 }
 
-function positionArticleTabMenu() {
-  const group = document.querySelector('#tab-bar-tabs .article-tab-group');
-  const menu = document.getElementById('article-tab-floating-menu');
-  if (!group || !menu) return;
-
-  const groupRect = group.getBoundingClientRect();
-  const mobile = window.matchMedia('(max-width: 760px)').matches;
-  const menuWidth = mobile
-    ? Math.max(0, window.innerWidth - 16)
-    : Math.min(480, Math.max(280, window.innerWidth - 16));
-  const left = Math.min(
-    Math.max(8, groupRect.left),
-    Math.max(8, window.innerWidth - menuWidth - 8)
-  );
-  menu.style.width = `${menuWidth}px`;
-  menu.style.left = `${mobile ? 8 : left}px`;
-  if (mobile) {
-    const tabBarTop = document.querySelector('.tab-bar')?.getBoundingClientRect().top ?? groupRect.top;
-    menu.style.top = 'auto';
-    menu.style.bottom = `${Math.max(0, window.innerHeight - tabBarTop + 4)}px`;
-  } else {
-    menu.style.top = `${Math.max(0, groupRect.bottom - 1)}px`;
-    menu.style.bottom = 'auto';
-  }
-}
-
 function showArticleTabMenu(focusFirst = false) {
-  const group = document.querySelector('#tab-bar-tabs .article-tab-group');
-  const menu = document.getElementById('article-tab-floating-menu');
-  if (!group || !menu) return;
-  hideAllTabGroupMenus('article');
-  if (articleTabMenuHideTimer) {
-    clearTimeout(articleTabMenuHideTimer);
-    articleTabMenuHideTimer = null;
-  }
-  positionArticleTabMenu();
-  menu.classList.add('open');
-  group.classList.add('menu-open');
-  group.setAttribute('aria-expanded', 'true');
-  if (focusFirst) menu.querySelector('.article-tab-menu-item')?.focus();
+  showWorkspaceTabMenu('article', focusFirst);
 }
 
 function hideArticleTabMenu() {
-  if (articleTabMenuHideTimer) {
-    clearTimeout(articleTabMenuHideTimer);
-    articleTabMenuHideTimer = null;
-  }
-  const group = document.querySelector('#tab-bar-tabs .article-tab-group');
-  const menu = document.getElementById('article-tab-floating-menu');
-  if (menu) menu.classList.remove('open');
-  if (group) {
-    group.classList.remove('menu-open');
-    group.setAttribute('aria-expanded', 'false');
-  }
-}
-
-function scheduleArticleTabMenuHide() {
-  if (articleTabMenuHideTimer) clearTimeout(articleTabMenuHideTimer);
-  articleTabMenuHideTimer = setTimeout(hideArticleTabMenu, 140);
-}
-
-function bindArticleTabGroupHover() {
-  const group = document.querySelector('#tab-bar-tabs .article-tab-group');
-  const menu = document.getElementById('article-tab-floating-menu');
-  if (!group || !menu) return;
-
-  const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-  if (canHover) {
-    group.addEventListener('pointerenter', () => showArticleTabMenu());
-    group.addEventListener('pointerleave', scheduleArticleTabMenuHide);
-  }
-  group.addEventListener('focusin', () => showArticleTabMenu());
-  group.addEventListener('focusout', scheduleArticleTabMenuHide);
-  menu.onpointerenter = canHover ? () => {
-    if (articleTabMenuHideTimer) clearTimeout(articleTabMenuHideTimer);
-  } : null;
-  menu.onpointerleave = canHover ? scheduleArticleTabMenuHide : null;
-  menu.onfocusin = () => showArticleTabMenu();
-  menu.onfocusout = scheduleArticleTabMenuHide;
+  hideWorkspaceTabMenu('article');
 }
 
 function hideAllTabGroupMenus(except = '') {
-  if (except !== 'article') hideArticleTabMenu();
-  ['case-manager', 'court-online', 'research', 'case-files', 'knowledge-center', 'tools', 'settings'].forEach(kind => {
+  document.querySelectorAll('.article-tab-menu.open').forEach(menu => {
+    const kind = menu.dataset.workspaceMenu || 'article';
     if (kind !== except) hideWorkspaceTabMenu(kind);
   });
 }
@@ -4787,6 +5191,8 @@ function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearc
   // 离开文章阅读页前落盘阅读位置（display:none 会把 scrollTop 压回 0）
   if (previousActiveTabId !== tabId) {
     const leavingPage = document.getElementById(previousActiveTabId);
+    const mailbox = leavingPage?.querySelector('iframe.qq-mail-frame');
+    if (mailbox) mailbox.caseInboxTabId = null;
     if (leavingPage?.dataset?.articleId) {
       flushArticleReadPositionForTab(previousActiveTabId);
     }
@@ -4990,7 +5396,8 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
     tab.id === closingTab.data?.sourceArticleTabId && tab.type === TAB_TYPES.ARTICLE);
   const notesReturn = closingTab.data?.notesReturnTabId && tabState.tabs.find(tab =>
     tab.id === closingTab.data.notesReturnTabId && tab.type === TAB_TYPES.MY_NOTES);
-  const returnTabId = notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
+  const inboxReturn = document.getElementById(tabId)?.querySelector('iframe.qq-mail-frame')?.caseInboxTabId;
+  const returnTabId = inboxReturn || notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
     ? (closingTab.data?.returnTabId || fallbackCaseManagerTab)
     : null);
   if (isAskWorkspaceTab(closingTab) && document.getElementById(closingTab.id)?.contains(document.getElementById('ask-panel'))) detachAskPanelFromTab();
@@ -5237,7 +5644,7 @@ function closeAllArticleTabs() {
 }
 
 /* ─────────────────────────────────────────────
-   已打开页面总览（长按 Command）
+   已打开页面总览（全局快捷键或点击标签组）
 ───────────────────────────────────────────── */
 const openPagesOverviewKeyState = {
   timer: null,
@@ -5363,7 +5770,7 @@ function renderOpenPageCard(tab, index) {
         <span class="open-page-preview-chrome">
           ${closable ? `<span class="open-page-card-close" role="button" tabindex="0"
               data-overview-close="${escapeHtml(tab.id)}"
-              aria-label="关闭${escapeHtml(title)}">×</span>`
+              aria-label="关闭${escapeHtml(title)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></span>`
             : '<i class="chrome-light-red"></i>'}
           <i></i><i></i>
         </span>
@@ -5378,11 +5785,7 @@ function renderOpenPageCard(tab, index) {
     </button>`;
 }
 
-function renderOpenPagesOverview(categoryId = '') {
-  const grid = document.getElementById('open-pages-overview-grid');
-  const categoryNav = document.getElementById('open-pages-overview-categories');
-  if (!grid || !categoryNav) return;
-  const pages = [...tabState.tabs];
+function renderOpenPagesCategories(categoryNav, pages, categoryId) {
   // 没有已打开页面的标签组暂不显示；有页面的分类保持固定顺序。
   const visibleCategories = OPEN_PAGE_CATEGORIES.filter(category =>
     pages.some(tab => getOpenPageCategory(tab) === category.id)
@@ -5402,24 +5805,46 @@ function renderOpenPagesOverview(categoryId = '') {
       <span>${category.label}</span><small>${count}</small>
     </button>`;
   }).join('');
-  const activeCategory = visibleCategories.find(category => category.id === activeOpenPagesCategoryId)
-    || OPEN_PAGE_CATEGORIES[0];
-  // 各分类统一按实际最近查看时间排列。
-  const categoryPages = sortTabsByRecentView(
-    pages.filter(tab => getOpenPageCategory(tab) === activeOpenPagesCategoryId)
-  );
+}
+
+function renderOpenPagesOverview(categoryId = '') {
+  const overview = document.getElementById('open-pages-overview');
+  const grid = document.getElementById('open-pages-overview-grid');
+  const categoryNav = document.getElementById('open-pages-overview-categories');
+  if (!overview || !grid || !categoryNav) return;
+  const pages = tabState.tabs;
+  // 标签入口限定在本组，关闭卡片或异步更新标题时也不切到其他分类。
+  const groupId = overview.dataset.group;
+  if (!groupId) renderOpenPagesCategories(categoryNav, pages, categoryId);
+  const selected = groupId || activeOpenPagesCategoryId;
+  const categoryPages = sortTabsByRecentView(pages.filter(tab => getOpenPageCategory(tab) === selected));
+  if (groupId && !categoryPages.length) {
+    closeOpenPagesOverview();
+    return;
+  }
+  const activeCategory = OPEN_PAGE_CATEGORIES.find(category => category.id === selected);
   grid.innerHTML = categoryPages.length
-    ? `<section class="open-pages-category-panel" role="tabpanel" aria-label="${activeCategory?.label || '已打开页面'}">
+    ? `<section class="open-pages-category-panel" role="${groupId ? 'group' : 'tabpanel'}" aria-label="${activeCategory?.label || '已打开页面'}">
         <div class="open-pages-category-grid">${categoryPages.map((tab, index) => renderOpenPageCard(tab, index)).join('')}</div>
       </section>`
     : `<div class="open-pages-category-empty">${activeCategory?.label || '该分类'}暂无已打开页面</div>`;
   const summary = document.getElementById('open-pages-overview-summary');
-  if (summary) summary.textContent = `共 ${pages.length} 个页面，已按类型整理`;
+  if (summary) summary.textContent = groupId
+    ? `共 ${categoryPages.length} ${groupId === 'article' ? '篇文章' : '个页面'}，按最近查看时间排列`
+    : `共 ${pages.length} 个页面，已按类型整理`;
 }
 
-function openPagesOverview() {
+function openPagesOverview(group = null) {
   const overview = document.getElementById('open-pages-overview');
   if (!overview || overview.classList.contains('open')) return;
+  if (group) {
+    overview.dataset.group = group.dataset.workspaceGroup;
+    document.getElementById('open-pages-overview-categories').replaceChildren();
+  } else {
+    delete overview.dataset.group;
+  }
+  document.getElementById('open-pages-overview-title').textContent = group
+    ? group.querySelector('.tab-title').textContent : '总览';
   overview.inert = false;
   overview.classList.add('open');
   overview.setAttribute('aria-hidden', 'false');
@@ -5429,6 +5854,7 @@ function openPagesOverview() {
     || { type: TAB_TYPES.MAIN };
   try {
     renderOpenPagesOverview(getOpenPageCategory(activeTab));
+    document.getElementById('open-pages-overview-grid').scrollTop = 0;
   } catch (error) {
     console.error('页面总览渲染失败', error);
     const grid = document.getElementById('open-pages-overview-grid');
@@ -5444,10 +5870,14 @@ function previewOpenPagesFromSettings() {
   window.setTimeout(openPagesOverview, 120);
 }
 
-function closeOpenPagesOverview() {
+function closeOpenPagesOverview(restoreFocus = true) {
   const overview = document.getElementById('open-pages-overview');
   if (!overview?.classList.contains('open')) return;
   overview.inert = true;
+  if (restoreFocus && overview.dataset.group) {
+    const trigger = document.querySelector(`#tab-bar-tabs [data-workspace-group="${overview.dataset.group}"]`);
+    trigger?.focus({ preventScroll: true });
+  }
   overview.classList.remove('open');
   overview.setAttribute('aria-hidden', 'true');
   document.body.classList.remove('open-pages-overview-active');
@@ -5472,7 +5902,7 @@ function toggleOpenPagesOverview() {
 
 function chooseOpenPageFromOverview(tabId) {
   const targetId = tabId === 'main' || tabState.tabs.some(tab => tab.id === tabId) ? tabId : 'main';
-  closeOpenPagesOverview();
+  closeOpenPagesOverview(false);
   requestAnimationFrame(() => switchTab(targetId));
 }
 
@@ -5585,6 +6015,12 @@ function initOpenPagesOverview() {
   categoryNav?.addEventListener('click', activateHoveredCategory);
 
   window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && overview.classList.contains('open')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeOpenPagesOverview();
+      return;
+    }
     if (!SHORTCUT_WINDOWS && event.key === 'Meta') {
       handleOpenPagesCommandDown({
         repeat: event.repeat,
@@ -5704,6 +6140,10 @@ function initOpenPagesOverview() {
       addAction('复制', () => {
         navigator.clipboard.writeText(selectedText).catch(() => showToast('复制失败，请使用复制快捷键'));
       });
+      if (frameDocument === document && typeof articleSelectionAction === 'function') {
+        const ask = articleSelectionAction(event.target?.closest?.('.tab-article-body-text'));
+        if (ask) addAction('问 AI', ask);
+      }
       [['hearings','开庭提醒'],['preservations','财产保全'],['todos','待办事项'],['appeals','上诉/异议期']].forEach(([kind,label]) => {
         addAction(`AI 智能识别新增${label}`, () => openSelectionReminderRecognition(kind, selectedText));
       });
@@ -7666,7 +8106,7 @@ function renderMainDatabaseDetailsError(message) {
     <div style="background:var(--bg-card);border-radius:16px;max-width:620px;width:92%;box-shadow:0 20px 60px rgba(0,0,0,.35)">
       <div style="padding:20px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px">
         <div style="font-size:16px;font-weight:800;color:var(--text)">主数据库明细</div>
-        <button onclick="closeMainDatabaseDetailsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeMainDatabaseDetailsModal()" class="btn-icon" type="button" aria-label="关闭数据库详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:28px;color:#dc2626;font-size:14px;line-height:1.7">加载失败：${escapeHtml(message || '未知错误')}</div>
     </div>`;
@@ -7712,7 +8152,7 @@ function renderMainDatabaseDetailsModal(data = {}) {
           <div style="font-size:16px;font-weight:800;color:var(--text)">主数据库占用明细</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">${escapeHtml(data.file_name || 'legal_kb.db')} · 统计于 ${escapeHtml(data.generated_at || '')}</div>
         </div>
-        <button onclick="closeMainDatabaseDetailsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeMainDatabaseDetailsModal()" class="btn-icon" type="button" aria-label="关闭数据库详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">
         <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:rgba(248,250,252,.72)">
@@ -8077,7 +8517,7 @@ function renderHistoryBackupsModal(files, data = {}) {
           <div style="font-size:16px;font-weight:800;color:var(--text)">选择要删除的历史备份文件</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">只删除历史快照；当前运行库 legal_kb.db、文章正文、上传文件和页面功能都不会被删除。</div>
         </div>
-        <button onclick="closeHistoryBackupsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeHistoryBackupsModal()" class="btn-icon" type="button" aria-label="关闭历史备份"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
@@ -8203,7 +8643,7 @@ function renderUploadFilesModal(files) {
           <div style="font-size:16px;font-weight:600;color:var(--text)">选择要清理的文件</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:2px">删除原始文件不会删除文章正文；已关联文件会同步解除原件关联</div>
         </div>
-        <button onclick="closeUploadFilesModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeUploadFilesModal()" class="btn-icon" type="button" aria-label="关闭上传文件列表"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
@@ -8364,7 +8804,7 @@ function renderRuntimeLogsModal(files, data = {}) {
           <div style="font-size:16px;font-weight:700;color:var(--text)">选择要清空的运行日志</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">只清空日志内容，不删除日志文件；不会影响文章、数据库、上传文件和页面功能。</div>
         </div>
-        <button onclick="closeRuntimeLogsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeRuntimeLogsModal()" class="btn-icon" type="button" aria-label="关闭运行日志"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
@@ -8448,7 +8888,7 @@ function renderBridgeLogSectionsUnavailable(bridgeFile, message = '') {
           <div style="font-size:16px;font-weight:800;color:var(--text)">细分清理 bridge.log</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">当前 bridge.log 显示为 ${escapeHtml(sizeText)}。</div>
         </div>
-        <button onclick="closeBridgeLogSectionsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeBridgeLogSectionsModal()" class="btn-icon" type="button" aria-label="关闭日志详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:28px 28px 8px">
         <div style="border:1px solid rgba(183,121,31,.28);background:rgba(183,121,31,.08);border-radius:12px;padding:18px 20px;color:#92400e;line-height:1.7;font-size:14px">
@@ -8511,7 +8951,7 @@ function renderBridgeLogSectionsModal(data) {
           <div style="font-size:16px;font-weight:800;color:var(--text)">细分清理 bridge.log</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">按日志用途清理其中某几类记录，不会删除 bridge.log 文件本身。</div>
         </div>
-        <button onclick="closeBridgeLogSectionsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeBridgeLogSectionsModal()" class="btn-icon" type="button" aria-label="关闭日志详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
@@ -10732,9 +11172,7 @@ function readerPaneButton(name, title) {
 }
 
 function readerCloseButton(name, label, action) {
-  return `<button type="button" class="btn-icon reader-close-${name}" aria-label="${label}" onclick="${action}">
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M3 13L13 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-  </button>`;
+  return `<button type="button" class="btn-icon reader-close-${name}" aria-label="${label}" onclick="${action}"><i class="apex-close-icon" aria-hidden="true"></i></button>`;
 }
 
 function renderReaderTocPane(toc, bodyElId, tabId = '') {
@@ -11784,7 +12222,7 @@ function renderPendingKnowledgeQueue() {
             <div class="pending-knowledge-url">${escapeHtml(item.url)}</div>
             ${item.last_error ? `<div class="pending-knowledge-error">${escapeHtml(item.last_error)}</div>` : ''}
           </div>
-          <button type="button" class="btn-icon pending-knowledge-remove" aria-label="移除" onclick="removePendingKnowledgeLink('${escapeAttr(item.id)}')">×</button>
+          <button type="button" class="btn-icon pending-knowledge-remove" aria-label="移除" onclick="removePendingKnowledgeLink('${escapeAttr(item.id)}')"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
         </div>
       `).join('')}
     </div>
@@ -12271,8 +12709,8 @@ async function* readNdjson(response) {
 
 async function apiFetch(path, options = {}) {
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
-  console.log('apiFetch:', url, options);
   const method = String(options.method || 'GET').toUpperCase();
+  console.log('apiFetch:', method, url);
   // 单次调用可通过 options.timeoutMs 覆盖默认超时（如扫描版 PDF 需逐页 OCR，解析耗时可达数分钟）
   const timeoutOverride = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 0;
   const fetchOptions = { ...options };
@@ -13037,7 +13475,9 @@ function sendToCaseManagerReminder(item) {
   frame.addEventListener('load', send, { once: true });
 }
 
-function sendToMailReminder(item) {
+function sendToMailReminder(item, caseSource = null) {
+  const originTab = caseSource && getCaseManagerTabForMessageSource(caseSource);
+  const fromInbox = originTab && originTab.id === tabState.activeTabId;
   const account = ['qq_mail', 'qq_exmail', 'netease_exmail'].includes(item.target?.account)
     ? item.target.account : 'qq_mail';
   if (account === 'qq_exmail') openQqExmailTab();
@@ -13048,12 +13488,15 @@ function sendToMailReminder(item) {
     : account === 'netease_exmail' ? TAB_TYPES.NETEASE_EXMAIL : TAB_TYPES.QQ_MAIL;
   const tab = tabState.tabs.find(entry => entry.id === tabState.activeTabId && entry.type === type);
   const frame = tab ? document.getElementById(tab.id)?.querySelector('iframe') : null;
-  if (!frame || !item.target?.uid) return;
+  if (!frame) return;
+  // Bound to this visit only. Never persist a reminder target in the tab snapshot.
+  frame.caseInboxTabId = fromInbox ? originTab.id : null;
+  if (!item.target?.uid) return;
   const send = () => frame.contentWindow?.postMessage({
     type: 'openHomeReminderMail', uid: item.target.uid, cache_scope: item.target.cache_scope,
   }, location.origin);
-  send();
-  frame.addEventListener('load', send, { once: true });
+  if (frame.contentDocument?.URL !== 'about:blank' && frame.contentDocument?.readyState === 'complete') send();
+  else frame.addEventListener('load', send, { once: true });
 }
 
 async function openHomeReminderItem(item) {
@@ -16767,7 +17210,6 @@ function mountMyNotes(page) {
     sort: 'M4 6h10M4 11h7M4 16h4M17 5v14m-4-4 4 4 4-4',
     batch: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12l3 3 5-6',
     check: 'M4 12l5 5L20 6',
-    close: 'M6 6l12 12M18 6 6 18',
     prev: 'm15 5-7 7 7 7', next: 'm9 5 7 7-7 7', down: 'm6 9 6 6 6-6',
     expand: 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
     shrink: 'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5',
@@ -16850,7 +17292,7 @@ function mountMyNotes(page) {
         </div>
         <div class="mn-find">
           ${icon('search')}<input id="my-notes-search" data-apex-page-search autocomplete="off" aria-label="搜索笔记" placeholder="搜索笔记、摘录和来源">
-          ${button('clear', 'close', '清空搜索', '', 'hidden')}
+          ${button('clear', '', '清空搜索', '<i class="apex-close-icon-sm" aria-hidden="true"></i>', 'hidden')}
           ${button('scope', '', '搜索范围', `<span>全部</span>${icon('down')}`, menu)}
         </div>
         <div class="mn-head-actions">
@@ -17324,7 +17766,7 @@ function mountMyNotes(page) {
     find('.mn-main').inert = true;
     overlay.hidden = false;
     overlay.innerHTML = `<section class="mn-editor" role="dialog" aria-modal="true" aria-labelledby="mn-edit-title">
-      <header><h2 id="mn-edit-title">${note ? '编辑笔记' : '新建笔记'}</h2><i></i>${button('cancel','close','关闭编辑')}</header>
+      <header><h2 id="mn-edit-title">${note ? '编辑笔记' : '新建笔记'}</h2><i></i>${button('cancel', '', '关闭编辑', '<i class="apex-close-icon" aria-hidden="true"></i>')}</header>
       <div class="mn-choice"></div>
       ${note?.selected_text ? `<blockquote>${escapeHtml(note.selected_text)}</blockquote>` : ''}
       <textarea aria-label="笔记正文" placeholder="写下你的想法，可用 #标签 或【标记】整理…"></textarea>
@@ -18110,7 +18552,7 @@ function renderSavedViewDropdownList() {
           </div>` : `
           <div class="saved-view-item-actions">
             <button type="button" class="saved-view-pin-btn" onclick="togglePinSavedView('${v.id}', event)">${v.pinned ? '取消置顶' : '置顶'}</button>
-            <button type="button" class="saved-view-delete" onclick="deleteSavedView('${v.id}', event)" aria-label="删除视图 ${escapeHtml(v.name)}" title="删除">×</button>
+            <button type="button" class="saved-view-delete" onclick="deleteSavedView('${v.id}', event)" aria-label="删除视图 ${escapeHtml(v.name)}" title="删除"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
           </div>`) : ''}
       </div>`;
   }).join('');
@@ -18320,7 +18762,7 @@ function renderBulkSelectedTags() {
   container.innerHTML = bulkEditingTags.map((tag, index) => `
     <span class="tag-item custom">
       ${SIDEBAR_ICONS.tag} ${escapeHtml(tag)}
-      <button class="tag-remove" type="button" data-bulk-tag-index="${index}" aria-label="移除 ${escapeHtml(tag)}">×</button>
+      <button class="tag-remove" type="button" data-bulk-tag-index="${index}" aria-label="移除 ${escapeHtml(tag)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
     </span>
   `).join('');
   container.querySelectorAll('[data-bulk-tag-index]').forEach(button => {
@@ -18520,7 +18962,7 @@ function ensureArticleTrashModal() {
     <section class="article-trash-dialog" role="dialog" aria-modal="true" aria-labelledby="article-trash-title" tabindex="-1">
       <header class="article-trash-head">
         <div><h2 id="article-trash-title">知识库回收站</h2><p>每篇文章从删除时起保留30天，到期自动清理。原始上传文件不受影响。</p></div>
-        <button type="button" class="article-trash-close" data-trash-action="close" aria-label="关闭回收站">×</button>
+        <button type="button" class="article-trash-close" data-trash-action="close" aria-label="关闭回收站"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="article-trash-toolbar">
         <label class="article-trash-select-all"><input type="checkbox" id="article-trash-select-all">选择已加载</label>
@@ -19549,36 +19991,52 @@ async function addArticleToResearchProject(articleId) {
   openArticleCaseLinkModal(articleId);
 }
 
-async function openArticleCaseLinkModal(articleId) {
-  const overlay = ensureArticleCaseLinkModal();
-  overlay.dataset.noteId = '';
-  overlay.querySelector('.case-timeline-modal-header span').textContent = '关联文章';
-  overlay.querySelector('#article-case-link-title').textContent = '选择关联案件';
-  overlay.querySelector('.case-timeline-modal-header p').textContent = '可检索并勾选一个或多个案件，确认后文章会同步出现在对应案件研究中。';
-  overlay.dataset.articleId = String(articleId);
-  overlay.dataset.selectedIds = '[]';
-  overlay.querySelector('#article-case-link-search').value = '';
-  overlay.querySelector('#article-case-link-list').innerHTML = '<div class="article-case-link-empty">正在加载案件...</div>';
-  overlay.classList.add('open');
-  await loadArticleCaseLinkCases('');
-  setTimeout(() => overlay.querySelector('#article-case-link-search')?.focus(), 0);
+let articleCaseLinkOpener = null;
+
+function openArticleCaseLinkModal(articleId) {
+  return showArticleCaseLinkModal({ articleId });
 }
 
 async function openNoteCaseLinkModal(noteId) {
   try {
     const ids = await apiFetch(`/api/reading-note-links/${noteId}`);
-    const overlay = ensureArticleCaseLinkModal();
-    overlay.dataset.articleId = '';
-    overlay.dataset.noteId = String(noteId);
-    overlay.dataset.selectedIds = JSON.stringify(ids);
-    overlay.querySelector('.case-timeline-modal-header span').textContent = '关联笔记';
-    overlay.querySelector('#article-case-link-title').textContent = '选择笔记关联案件';
-    overlay.querySelector('.case-timeline-modal-header p').textContent = '勾选一个或多个案件；取消勾选可解除关联。';
-    overlay.querySelector('#article-case-link-search').value = '';
-    overlay.classList.add('open');
-    await loadArticleCaseLinkCases('');
-    setTimeout(() => overlay.querySelector('#article-case-link-search')?.focus(), 0);
+    await showArticleCaseLinkModal({ noteId, ids });
   } catch (e) { showToast(e.message || '加载关联案件失败', 'warning'); }
+}
+
+function showArticleCaseLinkModal({ articleId = '', noteId = '', ids = [] }) {
+  const overlay = ensureArticleCaseLinkModal();
+  articleCaseLinkOpener = document.activeElement;
+  overlay.dataset.articleId = String(articleId);
+  overlay.dataset.noteId = String(noteId);
+  setArticleCaseLinkSelectedIds(ids);
+  overlay.querySelector('#article-case-link-title').textContent = noteId ? '选择笔记关联案件' : '选择关联案件';
+  overlay.querySelector('.case-timeline-modal-header p').textContent = noteId
+    ? '可多选。取消勾选即可解除笔记与案件的关联。'
+    : '文章将同步到所选案件的「案件研究」，可多选。';
+  const input = overlay.querySelector('#article-case-link-search');
+  input.value = '';
+  overlay.classList.add('open');
+  const loading = loadArticleCaseLinkCases();
+  input.focus();
+  return loading;
+}
+
+function handleCaseLinkDialogKey(event, close) {
+  if (event.isComposing || event.defaultPrevented) return;
+  if (event.key === 'Escape') {
+    event.stopPropagation();
+    event.preventDefault();
+    close();
+  } else if (event.key === 'Tab') {
+    const controls = [...event.currentTarget.querySelectorAll('button, input, textarea')]
+      .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
 }
 
 function ensureArticleCaseLinkModal() {
@@ -19587,6 +20045,7 @@ function ensureArticleCaseLinkModal() {
   overlay = document.createElement('div');
   overlay.id = 'article-case-link-modal-overlay';
   overlay.className = 'case-timeline-modal-overlay article-case-link-overlay';
+  overlay.addEventListener('keydown', event => handleCaseLinkDialogKey(event, closeArticleCaseLinkModal));
   overlay.onclick = (event) => {
     if (event.target === overlay) closeArticleCaseLinkModal();
   };
@@ -19594,22 +20053,21 @@ function ensureArticleCaseLinkModal() {
     <section class="case-timeline-modal article-case-link-modal" role="dialog" aria-modal="true" aria-labelledby="article-case-link-title">
       <header class="case-timeline-modal-header">
         <div>
-          <span>关联文章</span>
           <h2 id="article-case-link-title">选择关联案件</h2>
-          <p>可检索并勾选一个或多个案件，确认后文章会同步出现在对应案件研究中。</p>
+          <p></p>
         </div>
-        <button class="case-timeline-icon-btn" type="button" onclick="closeArticleCaseLinkModal()" aria-label="关闭">×</button>
+        <button class="case-timeline-icon-btn" type="button" onclick="closeArticleCaseLinkModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="article-case-link-toolbar">
         <div class="article-case-link-searchbox">
           <svg width="15" height="15" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          <input id="article-case-link-search" type="search" placeholder="搜索案件名称、当事人、案由、案号">
+          <input id="article-case-link-search" type="search" aria-label="搜索在办案件" placeholder="案名、案号、当事人或案由">
+          <button type="button" onclick="loadArticleCaseLinkCases()">搜索</button>
         </div>
-        <button class="case-timeline-btn" type="button" onclick="loadArticleCaseLinkCases(document.getElementById('article-case-link-search').value)">搜索</button>
       </div>
-      <div class="article-case-link-status" id="article-case-link-status">未选择案件</div>
       <div class="article-case-link-list" id="article-case-link-list"></div>
       <footer class="case-timeline-modal-footer">
+        <div class="article-case-link-status" id="article-case-link-status" role="status"></div>
         <button class="case-timeline-btn" type="button" onclick="closeArticleCaseLinkModal()">取消</button>
         <button class="case-timeline-btn primary" type="button" id="article-case-link-save-btn" onclick="saveArticleCaseLinks()">确认关联</button>
       </footer>
@@ -19622,6 +20080,8 @@ function closeArticleCaseLinkModal() {
   const overlay = document.getElementById('article-case-link-modal-overlay');
   if (overlay) overlay.classList.remove('open');
   ApexCasePicker.get(document.getElementById('article-case-link-search'))?.close();
+  articleCaseLinkOpener?.focus({ preventScroll: true });
+  articleCaseLinkOpener = null;
 }
 
 function articleCaseLinkSelectedIds() {
@@ -19648,7 +20108,7 @@ function updateArticleCaseLinkStatus() {
   if (saveBtn) saveBtn.disabled = selected.size === 0 && !document.getElementById('article-case-link-modal-overlay')?.dataset.noteId;
 }
 
-async function loadArticleCaseLinkCases(query = '') {
+async function loadArticleCaseLinkCases() {
   const input = document.getElementById('article-case-link-search');
   if (!input) return;
   const picker = ApexCasePicker.attach({ input, menu: document.getElementById('article-case-link-list'), inline: true, mode: 'multiple',
@@ -19657,7 +20117,6 @@ async function loadArticleCaseLinkCases(query = '') {
   picker.setValue([...articleCaseLinkSelectedIds()]);
   picker.close();
   await picker.open(true);
-  updateArticleCaseLinkStatus();
 }
 
 function toggleArticleCaseLinkSelection(caseId, checked) {
@@ -19665,8 +20124,6 @@ function toggleArticleCaseLinkSelection(caseId, checked) {
   if (checked) selected.add(Number(caseId));
   else selected.delete(Number(caseId));
   setArticleCaseLinkSelectedIds(selected);
-  const row = document.querySelector(`.article-case-link-item[data-case-id="${Number(caseId)}"]`);
-  if (row) row.classList.toggle('selected', checked);
 }
 
 async function saveArticleCaseLinks() {
@@ -20211,7 +20668,7 @@ function ensureCaseTimelineModal() {
           <h2 id="case-timeline-modal-title">案件记录</h2>
           <p id="case-timeline-modal-subtitle"></p>
         </div>
-        <button class="case-timeline-icon-btn" type="button" onclick="closeCaseTimelineModal()" aria-label="关闭">×</button>
+        <button class="case-timeline-icon-btn" type="button" onclick="closeCaseTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="case-timeline-modal-body" id="case-timeline-modal-body"></div>
       <footer class="case-timeline-modal-footer" id="case-timeline-modal-footer"></footer>
@@ -23197,7 +23654,7 @@ function renderShortcutEditor() {
     <div class="shortcut-editor-actions">
       <button type="button" class="shortcut-save-button" onclick="saveShortcutEditor()">保存</button>
       <button type="button" class="shortcut-unbind-button" onclick="unbindShortcutKey()" ${binding ? '' : 'disabled'}>取消绑定</button>
-      <button type="button" class="shortcut-cancel-button" onclick="closeShortcutEditor()" aria-label="关闭编辑器">×</button>
+      <button type="button" class="shortcut-cancel-button" onclick="closeShortcutEditor()" aria-label="关闭编辑器"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>`;
 }
 
@@ -26353,9 +26810,7 @@ function showImagePreview(imageUrl) {
     previewModal.innerHTML = `
       <div class="image-preview-overlay" onclick="closeImagePreview()"></div>
       <div class="image-preview-content">
-        <button class="image-preview-close" onclick="closeImagePreview()">
-          <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        </button>
+        <button class="image-preview-close" onclick="closeImagePreview()" aria-label="关闭图片预览"><i class="apex-close-icon" aria-hidden="true"></i></button>
         <img id="preview-image" src="" alt="图片预览" />
       </div>
     `;
@@ -28659,7 +29114,7 @@ function renderCurrentDomains() {
     return `
       <span class="tag-item domain">
         <span class="domain-dot"></span> ${escapeHtml(d)}
-        <button type="button" aria-label="移除领域 ${escapeHtml(d)}" class="tag-remove" onclick="removeDomain(${escapeHtml(JSON.stringify(d))})">×</button>
+        <button type="button" aria-label="移除领域 ${escapeHtml(d)}" class="tag-remove" onclick="removeDomain(${escapeHtml(JSON.stringify(d))})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
       </span>
     `;
   }).join('');
@@ -28726,7 +29181,7 @@ function filterDomainSuggestions(val) {
 
 function renderCurrentTags() {
   const customTags = currentEditingTags.filter(t=>!t.startsWith('作者:'));
-  $('current-tags-list').innerHTML = customTags.map(t=>`<span class="tag-item custom">${escapeHtml(t)}<button type="button" class="tag-remove" aria-label="移除标签 ${escapeHtml(t)}" onclick="removeTag(${escapeHtml(JSON.stringify(t))})">×</button></span>`).join('') || '<div class="tags-empty">还没有标签，从下方添加</div>';
+  $('current-tags-list').innerHTML = customTags.map(t=>`<span class="tag-item custom">${escapeHtml(t)}<button type="button" class="tag-remove" aria-label="移除标签 ${escapeHtml(t)}" onclick="removeTag(${escapeHtml(JSON.stringify(t))})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>`).join('') || '<div class="tags-empty">还没有标签，从下方添加</div>';
   $('article-tags-author-list').innerHTML = currentEditingTags.filter(t=>t.startsWith('作者:')).map(t=>`<span class="tag-item author">${escapeHtml(t.slice(3))}</span>`).join('') || '<span class="tags-empty">未识别作者</span>';
   renderCommonTags();
   updateArticleTagsStatus();
@@ -29620,6 +30075,12 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-workflows' && e.data.version === 1) {
       if (!getCaseManagerTabForMessageSource(e.source)) return;
       openCaseWorkflowsTab(e.data.caseId, e.data.caseTitle || '');
+    } else if (e.origin === location.origin && e.data?.type === 'apex:case-inbox-back' && e.data.version === 1) {
+      const mail = document.getElementById(tabState.activeTabId)?.querySelector('iframe.qq-mail-frame');
+      if (!mail?.caseInboxTabId || mail.contentWindow !== e.source) return;
+      const target = tabState.tabs.find(tab => tab.id === mail.caseInboxTabId && tab.type === TAB_TYPES.CASE_MANAGER);
+      if (target) switchTab(target.id);
+      else activateCaseHome();
     } else if (e.origin === location.origin && e.data?.type === 'apex:case-hub-back' && e.data.version === 1) {
       const hub = tabState.tabs.find(tab => tab.id === tabState.activeTabId && tab.type === TAB_TYPES.CASE_WORKFLOWS);
       if (!hub || !e.source || document.getElementById(hub.id)?.querySelector('iframe')?.contentWindow !== e.source) return;
@@ -30150,6 +30611,11 @@ function initTabBarEvents() {
       return;
     }
 
+    if (e.target.closest('.tab-case-home-entry')) {
+      activateCaseHome();
+      return;
+    }
+
     // 处理标签项点击
     const tabItem = e.target.closest('.tab-item');
     if (tabItem) {
@@ -30159,26 +30625,16 @@ function initTabBarEvents() {
         e.stopPropagation();
         const directTab = tabItem.dataset.directTabId;
         // 窄屏隐藏了箭头，保留数字作为触屏展开入口。
-        const menuOnly = e.target.closest('.workspace-tab-chevron') ||
-          (workspaceKind === 'case-manager' && window.matchMedia('(max-width: 760px)').matches &&
-            e.target.closest('.workspace-tab-count'));
-        if (workspaceKind === 'case-manager' && !menuOnly) {
-          hideWorkspaceTabMenu(workspaceKind);
-          // 切换页面会重建标签。鼠标还在原处时，别让新标签再次弹出菜单。
-          caseGroupHoverPaused = tabItem.matches(':hover');
-          activateCaseHome();
-        } else if (directTab && tabState.activeTabId !== directTab && !menuOnly) {
+        const menuOnly = e.target.closest('.article-tab-chevron') ||
+          (e.target.closest('.article-tab-count') && window.matchMedia('(max-width: 760px)').matches);
+        if (menuOnly || directTab === tabState.activeTabId) {
+          showWorkspaceTabMenu(workspaceKind);
+        } else if (directTab) {
           hideWorkspaceTabMenu(workspaceKind);
           switchTab(directTab);
         } else {
-          showWorkspaceTabMenu(workspaceKind);
+          openPagesOverview(tabItem);
         }
-        return;
-      }
-      if (tabItem.classList.contains('article-tab-group')) {
-        e.preventDefault();
-        e.stopPropagation();
-        showArticleTabMenu();
         return;
       }
       const tabId = tabItem.dataset.tabId;
@@ -30187,21 +30643,19 @@ function initTabBarEvents() {
   });
 
   tabsContainer.addEventListener('keydown', (e) => {
-    const group = e.target.closest('.article-tab-group, .workspace-tab-group');
+    const group = e.target.closest('[data-workspace-group]');
     if (!group) return;
-    const workspaceKind = group.dataset.workspaceGroup || '';
+    const workspaceKind = group.dataset.workspaceGroup;
 
-    if ((workspaceKind === 'case-manager' || group.dataset.directTabId) && (e.key === 'Enter' || e.key === ' ')) {
+    if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      group.click();
+      if (!e.repeat) group.click();
     } else if (e.key === 'ArrowDown' && e.target === group) {
       e.preventDefault();
-      if (workspaceKind) showWorkspaceTabMenu(workspaceKind, true);
-      else showArticleTabMenu(true);
+      showWorkspaceTabMenu(workspaceKind, true);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      if (workspaceKind) hideWorkspaceTabMenu(workspaceKind);
-      else hideArticleTabMenu();
+      hideWorkspaceTabMenu(workspaceKind);
       group.blur();
     }
   });
@@ -30294,14 +30748,11 @@ function initArticleTabMenuEvents() {
   articleTabMenuEventsInitialized = true;
 
   document.addEventListener('pointermove', event => {
-    // WebKit 重绘时可能已移除旧节点，未向它投递 pointerleave。
-    if (caseGroupHoverPaused && !event.target.closest?.('.case-manager-tab-group')) caseGroupHoverPaused = false;
     workspaceTabMenusHeldOpen.forEach(kind => {
       const menu = document.getElementById(`${kind}-tab-floating-menu`);
       const group = document.querySelector(`#tab-bar-tabs .${kind}-tab-group`);
       if (menu?.contains(event.target) || group?.contains(event.target)) return;
-      workspaceTabMenusHeldOpen.delete(kind);
-      scheduleWorkspaceTabMenuHide(kind);
+      hideWorkspaceTabMenu(kind);
     });
   }, { passive: true });
 
@@ -30352,12 +30803,8 @@ function initArticleTabMenuEvents() {
             // 关闭当前页会重绘整条标签栏；重绘完成后重新锁定并展开新菜单实例。
             workspaceTabMenusHeldOpen.add(kind);
             showWorkspaceTabMenu(kind);
-            requestAnimationFrame(() => {
-              if (!groupStillHasTabs()) return;
-              workspaceTabMenusHeldOpen.add(kind);
-              showWorkspaceTabMenu(kind);
-              ensureWorkspaceTabMenuHoverGuard(kind);
-            });
+            // 首次移动就可能进入 iframe，不能等到下一帧再接收指针事件。
+            ensureWorkspaceTabMenuHoverGuard(kind);
           }
         }
         return;
@@ -30438,8 +30885,8 @@ function initArticleTabMenuEvents() {
 
     if (e.key === 'Escape') {
       e.preventDefault();
-      hideArticleTabMenu();
       document.querySelector('#tab-bar-tabs .article-tab-group')?.focus();
+      hideArticleTabMenu();
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       const tabId = item.dataset.articleTabId;
@@ -30452,15 +30899,11 @@ function initArticleTabMenuEvents() {
     }
   });
 
+  const strip = document.getElementById('tab-bar-tabs');
+  strip.addEventListener('scroll', positionOpenTabMenu, { passive: true });
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(positionOpenTabMenu).observe(strip);
   window.addEventListener('resize', () => {
-    if (document.getElementById('article-tab-floating-menu')?.classList.contains('open')) {
-      positionArticleTabMenu();
-    }
-    ['case-manager', 'court-online', 'research', 'case-files', 'knowledge-center', 'tools', 'settings'].forEach(kind => {
-      if (document.getElementById(`${kind}-tab-floating-menu`)?.classList.contains('open')) {
-        positionWorkspaceTabMenu(kind);
-      }
-    });
+    positionOpenTabMenu();
     if (document.getElementById('ask-skill-menu') && !document.getElementById('ask-skill-menu').hidden) {
       closeAskSkillMenu();
     }
@@ -30744,7 +31187,7 @@ function renderAskSearchMenu() {
     const active = enabled && selected === provider.id;
     const description = askSearchUsageText(provider.id) + (askSearchUsage.get(provider.id)?.kind === 'credits' ? '（基础搜索 1 次／积分）' : '');
     return `<button type="button" class="ask-skill-menu-item${active ? ' selected' : ''}" role="menuitemradio" aria-checked="${active}" data-search-provider="${escapeHtml(provider.id)}" onclick="selectAskSearchProvider(this.dataset.searchProvider)"><span class="ask-skill-menu-check" aria-hidden="true">✓</span><span><strong>${escapeHtml(provider.name)}</strong><small>${escapeHtml(description)}</small></span></button>`;
-  }).join('') + (enabled ? '<button type="button" class="ask-skill-menu-item ask-skill-menu-reset" role="menuitem" onclick="disableAskWebSearch()"><span class="ask-skill-menu-check" aria-hidden="true">×</span><span><strong>关闭联网搜索</strong><small>本次回答不检索互联网网页</small></span></button>' : '');
+  }).join('') + (enabled ? '<button type="button" class="ask-skill-menu-item ask-skill-menu-reset" role="menuitem" onclick="disableAskWebSearch()"><span class="ask-skill-menu-check" aria-hidden="true"><i class="apex-close-icon-sm" aria-hidden="true"></i></span><span><strong>关闭联网搜索</strong><small>本次回答不检索互联网网页</small></span></button>' : '');
   if (focused) list.querySelector(`[data-search-provider="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
 }
 
@@ -31389,7 +31832,7 @@ const ASK_STRATEGY_FIELD_LABELS = {
 };
 
 function strategyKeywordEditor(field, values) {
-  return `<label class="strategy-keyword-group"><b>${ASK_STRATEGY_FIELD_LABELS[field]}</b><div class="strategy-keywords">${values.map((value,index) => `<span>${escapeHtml(value)}<button type="button" onclick="removeAskStrategyKeyword('${field}',${index})"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></span>`).join('')}<input type="text" placeholder="输入后按回车添加" onkeydown="addAskStrategyKeyword(event,'${field}')"></div></label>`;
+  return `<label class="strategy-keyword-group"><b>${ASK_STRATEGY_FIELD_LABELS[field]}</b><div class="strategy-keywords">${values.map((value,index) => `<span>${escapeHtml(value)}<button type="button" onclick="removeAskStrategyKeyword('${field}',${index})" aria-label="移除关键词"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>`).join('')}<input type="text" placeholder="输入后按回车添加" onkeydown="addAskStrategyKeyword(event,'${field}')"></div></label>`;
 }
 
 function strategyNumber(field, value, min, max, step=1) {
@@ -32203,7 +32646,7 @@ function renderAskQuarkScopeSelected() {
   if (!host) return;
   askQuarkScopeCacheNames(askQuarkFolderScopes);
   host.innerHTML = askQuarkFolderScopes.length
-    ? askQuarkFolderScopes.map(folder => `<span class="ask-quark-scope-chip">${ApexFilePicker.folderIcon}<span class="ask-quark-scope-chip-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(folder.name)}" data-quark-action="remove" data-fid="${escapeHtml(folder.fid)}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></span>`).join('')
+    ? askQuarkFolderScopes.map(folder => `<span class="ask-quark-scope-chip">${ApexFilePicker.folderIcon}<span class="ask-quark-scope-chip-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(folder.name)}" data-quark-action="remove" data-fid="${escapeHtml(folder.fid)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>`).join('')
     : '';
 }
 
@@ -33515,7 +33958,7 @@ function renderAskSelectedFiles() {
   if (whole) {
     container.innerHTML = `<span class="ask-selected-file">
       <button type="button" id="ask-edit-case-files" class="ask-case-scope" title="选择子文件夹、文件或更改阅读方式" onclick="openAskCaseFilePicker()">${folderLabel} ▾</button>
-      <button type="button" class="ask-selected-file-remove" aria-label="取消整个案件文件夹" onclick="removeAskSelectedFile(0)">×</button>
+      <button type="button" class="ask-selected-file-remove" aria-label="取消整个案件文件夹" onclick="removeAskSelectedFile(0)"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
     </span>`;
     return;
   }
@@ -33526,7 +33969,7 @@ function renderAskSelectedFiles() {
   container.innerHTML = shortcuts + files.map((file, index) => `<span class="ask-selected-file" title="${escapeHtml(file.path || file.name || '')}">
     ${file.is_directory ? '<span class="ask-tree-icon" aria-label="文件夹">' + renderFinderFolderIcon([]) + '</span>' : ''}
     <span>${file.pending ? '正在读取… ' : ''}${escapeHtml(file.is_directory ? file.path.slice(0, -1) : file.name || '文件')}</span>
-    ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消选择" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>`}
+    ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消选择" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>`}
   </span>`).join('');
 }
 
@@ -33583,7 +34026,7 @@ function ensureAskCaseFilePicker() {
           <button class="ask-case-file-back" type="button" onclick="askCaseFilePickerBack()"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m9.5 4-4 4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>更换案件</button>
         </div>
       </div>
-      <button type="button" class="case-timeline-icon-btn ask-case-file-picker-close" onclick="closeAskCaseFilePicker()" aria-label="关闭案件文件选择器"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+      <button type="button" class="case-timeline-icon-btn ask-case-file-picker-close" onclick="closeAskCaseFilePicker()" aria-label="关闭案件文件选择器"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </header>
     <div class="ask-case-file-picker-toolbar">
       <label class="apf-search"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4"/></svg><input id="ask-case-file-search" type="search" aria-label="搜索案件名称" placeholder="搜索案件名称" oninput="filterAskCaseFilePicker(this.value)"></label>
@@ -34106,6 +34549,8 @@ function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
   }
   const contextSnapshot = cloneAskContext(context);
   const historySnapshot = JSON.parse(JSON.stringify(history));
+  const last = historySnapshot.at(-1);
+  const answering = last?.role === 'ai' && last.requestId && askConversationTasks.get(key)?.requestId === last.requestId;
   const previousSave = askHistorySaveQueues.get(key) || Promise.resolve();
   const pendingSave = previousSave.catch(() => {}).then(async () => {
     try {
@@ -34122,17 +34567,21 @@ function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
         } catch (error) {
           // A connection can drop after the server committed. Check before retrying;
           // never replace a different version from another window.
-          if ((!error.status || [409, 502, 503, 504].includes(error.status)) && historySnapshot.at(-1)?.role === 'user') {
+          if ((!error.status || [409, 502, 503, 504].includes(error.status)) && (last?.role === 'user' || answering)) {
             try {
               const latest = await apiFetch('/api/ai-ask/history');
               const remote = (latest.conversations || []).find(item => item.history_key === key);
               const records = remote?.records || [];
-              if (records.length === historySnapshot.length && records.every((item, index) => {
+              if (remote?.version === version + 1 && JSON.stringify(remote.context ?? null) === JSON.stringify(contextSnapshot ?? null)
+                  && records.length === historySnapshot.length && records.every((item, index) => {
                 const local = historySnapshot[index];
                 return item.id === local.id && item.role === local.role && item.content === local.content
+                  && (!item.requestId || item.requestId === local.requestId)
+                  && item.caseLink?.caseId === local.caseLink?.caseId
+                  && (item.researchQuestionId || null) === (local.researchQuestionId || null)
                   && !!item.noMemory === !!local.noMemory;
               })) {
-                saved = {version: remote?.version ?? version};
+                saved = {version: remote.version};
                 break;
               }
             } catch (_) { /* The original error remains the useful cause. */ }
@@ -34142,7 +34591,7 @@ function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
         }
       }
       askHistoryVersions.set(key, saved.version ?? 0);
-      if (historySnapshot.at(-1)?.role === 'ai') {
+      if (last?.role === 'ai') {
         const latestUser = [...historySnapshot].reverse().find(item => item.role === 'user');
         if (latestUser?.contextEligible && !latestUser.noMemory) window.watchAiContextJob?.(key,latestUser.id);
       }
@@ -34150,7 +34599,9 @@ function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
     } catch (e) {
       console.warn('AI增强记录保存失败', e);
       const now = Date.now();
-      if (historySnapshot.at(-1)?.role !== 'user' && now - askHistorySaveWarningAt > 10000) {
+      if (answering && e.status === 409) {
+        showToast('对话已在其他窗口更新或删除。本次回答未保存，请先复制回答，再刷新页面。', 'warning');
+      } else if (last?.role !== 'user' && now - askHistorySaveWarningAt > 10000) {
         askHistorySaveWarningAt = now;
         showToast('问答记录保存失败，请检查连接或重新登录后重试。', 'warning');
       }
@@ -34262,22 +34713,13 @@ async function openCaseAiWorkModal(mode, answerId = '') {
   if (mode === 'focus' && askIsLoading) { showToast('请等待当前回答完成后再切换案件', 'warning'); return; }
   overlay.dataset.caseId = String(initialCase?.id || ''); overlay.dataset.caseTitle = initialCase?.title || '';
   overlay.innerHTML = `<section class="case-timeline-modal article-case-link-modal" role="dialog" aria-modal="true" aria-labelledby="case-ai-work-title">
-    <header class="case-timeline-modal-header"><div><span>案件 AI 管理</span><h2 id="case-ai-work-title">${mode === 'todo' ? '整理为待办草稿' : '选择聚焦案件'}</h2><p>${mode === 'todo' ? '核对关联案件，填写事项和提醒时间后保存。回答文字仅作为核对材料。' : '选择后，后续问题围绕该案件回答；各案件的对话分别保存。'}</p></div><button type="button" class="case-timeline-icon-btn" onclick="closeCaseAiWorkModal()" aria-label="关闭">×</button></header>
-    <div class="article-case-link-toolbar"><div class="article-case-link-searchbox"><input id="case-ai-work-search" type="search" placeholder="搜索在办案件名称、当事人或案号" aria-label="搜索在办案件"></div></div>
-    <div class="article-case-link-status" id="case-ai-work-status">${initialCase ? `已选：${escapeHtml(initialCase.title || '所选案件')}` : '请选择关联案件'}</div><div class="article-case-link-list" id="case-ai-work-list"></div>
+    <header class="case-timeline-modal-header"><div><h2 id="case-ai-work-title">${mode === 'todo' ? '整理为待办草稿' : '选择聚焦案件'}</h2><p>${mode === 'todo' ? '核对关联案件，填写事项和提醒时间后保存。回答文字仅作为核对材料。' : '后续提问将围绕所选案件，各案件的对话分别保存。'}</p></div><button type="button" class="case-timeline-icon-btn" onclick="closeCaseAiWorkModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header>
+    <div class="article-case-link-toolbar"><div class="article-case-link-searchbox"><svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" fill="none" aria-hidden="true"><circle cx="6.5" cy="6.5" r="5"/><path d="M10.5 10.5L14 14" stroke-linecap="round"/></svg><input id="case-ai-work-search" type="search" placeholder="搜索在办案件名称、当事人或案号" aria-label="搜索在办案件"></div></div>
+    <div class="article-case-link-status" id="case-ai-work-status" role="status">${initialCase ? `已选：${escapeHtml(initialCase.title || '所选案件')}` : '请选择关联案件'}</div><div class="article-case-link-list" id="case-ai-work-list"></div>
     ${mode === 'todo' ? `<div class="case-ai-draft-fields"><label>待办事项<input id="case-ai-draft-title" type="text" maxlength="200" placeholder="填写一项具体工作"></label><label>提醒时间（可留空）<input id="case-ai-draft-date" type="datetime-local"></label><label>核对材料／备注<textarea id="case-ai-draft-notes" rows="5"></textarea></label></div>` : ''}
     <footer class="case-timeline-modal-footer"><button type="button" class="case-timeline-btn" onclick="closeCaseAiWorkModal()">取消</button><button type="button" id="case-ai-work-save" class="case-timeline-btn primary" onclick="confirmCaseAiWork()" ${initialCase ? '' : 'disabled'}>${mode === 'todo' ? '确认保存待办' : '开始聚焦'}</button></footer></section>`;
   overlay.onclick = event => { if (event.target === overlay) closeCaseAiWorkModal(); };
-  overlay.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { event.stopPropagation(); closeCaseAiWorkModal(); }
-    if (event.key === 'Tab') {
-      const controls = [...overlay.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)')].filter(item => item.getClientRects().length);
-      const first = controls[0], last = controls.at(-1);
-      if (!first) { event.preventDefault(); return; }
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }
-  });
+  overlay.addEventListener('keydown', event => handleCaseLinkDialogKey(event, closeCaseAiWorkModal));
   document.body.appendChild(overlay);
   if (record) document.getElementById('case-ai-draft-notes').value = `待核对的 AI 回答摘录：\n${selectedText || cleanCaseAiContent(record.content || '')}`;
   const input = document.getElementById('case-ai-work-search');
@@ -34952,7 +35394,8 @@ function _renderOneMessage(chatArea, record) {
   const delBtn = document.createElement('button');
   delBtn.className = 'ask-msg-del-btn';
   delBtn.title = '删除';
-  delBtn.innerHTML = `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+  delBtn.setAttribute('aria-label', '删除消息');
+  delBtn.innerHTML = '<i class="apex-close-icon-sm" aria-hidden="true"></i>';
   delBtn.onclick = async (e) => {
     e.stopPropagation();
     if (await deleteAskRecord(id) === false) return;
@@ -36024,7 +36467,7 @@ function renderCaseHubQuestions() {
       </div>
       <div class="ask-research-current" id="ask-case-hub-current" hidden>
         <span id="ask-case-hub-current-label"></span>
-        <button type="button" aria-label="取消使用此预置问题" onclick="clearCaseHubDraftPreset()">×</button>
+        <button type="button" aria-label="取消使用此预置问题" onclick="clearCaseHubDraftPreset()"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
       </div>
       <span id="ask-case-hub-provider-hint" class="ask-research-hint" role="status" hidden></span>`;
   }
@@ -36084,7 +36527,7 @@ function toggleCaseHubPresetPicker() {
   picker.innerHTML = `
     <header class="ask-research-head">
       <div><h3 id="ask-case-hub-library-title" tabindex="-1">本案研究 · 预置问题</h3><p>选一个问题填入输入框，发送前可以修改。</p></div>
-      <button type="button" class="ask-research-close" aria-label="收起预置问题" onclick="closeCaseHubPresetPicker()">×</button>
+      <button type="button" class="ask-research-close" aria-label="收起预置问题" onclick="closeCaseHubPresetPicker()"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </header>
     <div class="ask-research-categories" role="group" aria-label="问题分类">
       ${Object.entries(CASE_HUB_QUESTION_GROUPS).map(([key, title]) => `
@@ -36671,7 +37114,7 @@ function ensureAskWordExportModal() {
     <div class="ask-word-export-dialog">
       <div class="ask-word-export-header">
         <h3 id="ask-word-export-title">选择 Word 排版格式</h3>
-        <button type="button" class="ask-word-export-close" aria-label="关闭">×</button>
+        <button type="button" class="ask-word-export-close" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div class="ask-word-export-tip">
         选择格式后生成新的 Word 文件，不会修改当前回答。自定义格式保存后，可在所有 AI 增强页面重复使用。
@@ -36997,7 +37440,7 @@ function showAskCaseReport(draft, record, trigger, route) {
     <form class="ask-word-export-dialog" novalidate>
       <div class="ask-word-export-header">
         <h3 id="ask-report-title">生成案例检索报告</h3>
-        <button type="button" class="ask-word-export-close" aria-label="关闭">×</button>
+        <button type="button" class="ask-word-export-close" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div class="ask-report-content">
         <div class="ask-report-profiles" role="group" aria-label="报告版式">
@@ -37583,7 +38026,9 @@ async function showAskCaseLinkPicker({ answerId = '', historyKey = '', opener = 
   overlay.querySelector('#ask-case-link-description').textContent = historyKey
     ? '选择案件后，可在「已归入案件」中继续查看这段对话。'
     : '关联后，这条问答会写入对应案件研究的“案件资料问答”。';
-  overlay.querySelector('#ask-case-link-status').textContent = '请选择一个案件';
+  const status = overlay.querySelector('#ask-case-link-status');
+  status.title = '';
+  status.textContent = '请选择一个案件';
   const save = overlay.querySelector('#ask-case-link-save-btn');
   save.disabled = true;
   save.textContent = historyKey ? '确认归入' : '确认关联';
@@ -37591,8 +38036,9 @@ async function showAskCaseLinkPicker({ answerId = '', historyKey = '', opener = 
   search.value = '';
   overlay.querySelector('#ask-case-link-list').innerHTML = '<div class="article-case-link-empty">正在加载案件...</div>';
   overlay.classList.add('open');
+  const loading = loadAskCaseLinkCases();
   search.focus();
-  await loadAskCaseLinkCases();
+  await loading;
 }
 
 function ensureAskCaseLinkModal() {
@@ -37602,27 +38048,22 @@ function ensureAskCaseLinkModal() {
   overlay.id = 'ask-case-link-modal-overlay';
   overlay.className = 'case-timeline-modal-overlay article-case-link-overlay';
   overlay.onclick = event => { if (event.target === overlay) closeAskCaseLinkModal(); };
-  overlay.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.defaultPrevented) {
-      event.stopPropagation();
-      closeAskCaseLinkModal();
-    }
-  });
+  overlay.addEventListener('keydown', event => handleCaseLinkDialogKey(event, closeAskCaseLinkModal));
   overlay.innerHTML = `
     <section class="case-timeline-modal article-case-link-modal" role="dialog" aria-modal="true" aria-labelledby="ask-case-link-title">
       <header class="case-timeline-modal-header">
-        <div><span>AI增强</span><h2 id="ask-case-link-title">关联到具体案件</h2><p id="ask-case-link-description"></p></div>
-        <button class="case-timeline-icon-btn" type="button" onclick="closeAskCaseLinkModal()" aria-label="关闭">×</button>
+        <div><h2 id="ask-case-link-title">关联到具体案件</h2><p id="ask-case-link-description"></p></div>
+        <button class="case-timeline-icon-btn" type="button" onclick="closeAskCaseLinkModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="article-case-link-toolbar">
         <div class="article-case-link-searchbox">
           <svg width="15" height="15" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          <input id="ask-case-link-search" type="search" placeholder="搜索案件名称、当事人、案由、案号">
+          <input id="ask-case-link-search" type="search" aria-label="搜索在办案件" placeholder="搜索案件名称、当事人、案由、案号">
         </div>
       </div>
-      <div class="article-case-link-status" id="ask-case-link-status">请选择一个案件</div>
       <div class="article-case-link-list" id="ask-case-link-list"></div>
       <footer class="case-timeline-modal-footer">
+        <div class="article-case-link-status" id="ask-case-link-status" role="status"></div>
         <button class="case-timeline-btn" type="button" onclick="closeAskCaseLinkModal()">取消</button>
         <button class="case-timeline-btn primary" type="button" id="ask-case-link-save-btn" onclick="saveAskCaseLink()" disabled>确认关联</button>
       </footer>
@@ -37655,9 +38096,8 @@ function selectAskCaseLink(caseId, caseTitle) {
   if (!overlay || overlay.dataset.saving) return;
   overlay.dataset.selectedCaseId = String(caseId);
   overlay.dataset.selectedCaseTitle = caseTitle || '未命名案件';
-  overlay.querySelectorAll('.article-case-link-item').forEach(item => item.classList.toggle('selected', Number(item.dataset.caseId) === Number(caseId)));
   const status = document.getElementById('ask-case-link-status');
-  if (status) status.textContent = `${overlay.dataset.historyKey ? '将归入' : '将关联到'}：${caseTitle || '未命名案件'}`;
+  if (status) status.title = status.textContent = `${overlay.dataset.historyKey ? '将归入' : '将关联到'}：${caseTitle || '未命名案件'}`;
   const saveButton = document.getElementById('ask-case-link-save-btn');
   if (saveButton) saveButton.disabled = false;
 }
@@ -38025,25 +38465,31 @@ async function stopAskTask() {
   try {
     await appendAskMessage('ai','⏹ 任务已停止，未生成回答',null,task.context,null,null,false,'',task.requestId,{error:true},task.historyKey);
     const saved=askHistorySaveQueues.get(task.historyKey);if(saved) await saved;
-  } finally {
-    task.stopping=false;finishAskConversationTask(task);syncAskAccountBalance(true);
+  } catch (error) {
+    if (error?.status !== 409) {
+      task.stopping=false;task.recovered=true;
+      startAskProgressPolling(task.requestId);return;
+    }
   }
+  task.stopping=false;finishAskConversationTask(task);syncAskAccountBalance(true);
 }
 
 function startAskProgressPolling(requestId) {
   const task=[...askConversationTasks.values()].find(t=>t.requestId===requestId);
   if (!task) return;
   clearTimeout(task.pollTimer);
+  // A previous in-flight poll can still resolve after recovery or a failed stop.
+  const current=()=>task.poll===poll && askConversationTasks.get(task.historyKey)===task && !task.stopping;
   const poll=async () => {
-    if (askConversationTasks.get(task.historyKey)!==task || task.stopping) return;
+    if (!current()) return;
     const visible = !document.hidden && document.getElementById('ask-panel')?.getClientRects().length;
     const active = getAskHistoryKey(askContext)===task.historyKey;
     try {
       if (visible && !task.awaitingCaseConsent && (active || task.recovered)) {
         const response=await fetch(`/api/ask-progress/${encodeURIComponent(requestId)}`,{cache:'no-store'});
-        if (response.ok && askConversationTasks.get(task.historyKey)===task && !task.stopping) {
+        if (response.ok && current()) {
           const data=await response.json();
-          if (askConversationTasks.get(task.historyKey)!==task || task.stopping) return;
+          if (!current()) return;
           task.events=data.events || [];
           if (data.task_cost) {
             task.taskCost = data.task_cost;
@@ -38069,9 +38515,12 @@ function startAskProgressPolling(requestId) {
           }
         }
       }
-    } catch (_) {}
-    if (askConversationTasks.get(task.historyKey)===task) task.pollTimer=setTimeout(poll,document.hidden ? 10000 : task.recovered ? 1500 : 1000);
+    } catch (error) {
+      if (current() && error?.status === 409) { finishAskConversationTask(task);return; }
+    }
+    if (current()) task.pollTimer=setTimeout(poll,document.hidden ? 10000 : task.recovered ? 1500 : 1000);
   };
+  task.poll=poll;
   poll();
 }
 
@@ -38126,7 +38575,7 @@ function appendRecoveredAskAnswer(task, data) {
     artifacts: data.artifacts || [],
     contextUsage: data.context_usage || null, contextEligible: data.success !== false,
     taskCost: data.task_cost || task.taskCost || null,
-    noMemory: !!history[questionIndex]?.noMemory || !!data.context_usage?.private_context,
+    noMemory: !!history[questionIndex]?.noMemory || data.context_usage?.enabled === false || !!data.context_usage?.private_context,
     recoveredRequestId: task.requestId, requestId: task.requestId, ts: Date.now(),
   };
   history.push(record);
@@ -38393,6 +38842,13 @@ window.addEventListener('focus', clearAskModelCatalogCache);
 function buildAskModelSelect(catalog) {
   const sel = document.getElementById('ask-model-select');
   if (!sel || !catalog) return;
+  populateAskModelOptions(sel, catalog);
+  renderAskModelMenu();
+  updateAskModelMenuUI();
+  return sel.value;
+}
+
+function populateAskModelOptions(sel, catalog) {
   sel.innerHTML = catalog.groups.map(group => {
     const options = group.models.map(model => {
       ASK_MODEL_LABELS[model.value] = model.label;
@@ -38415,9 +38871,6 @@ function buildAskModelSelect(catalog) {
   } else {
     sel.value = sel.options[0].value;
   }
-  renderAskModelMenu();
-  updateAskModelMenuUI();
-  return sel.value;
 }
 
 // Balance belongs to the API account, not to the model's brand name.
@@ -38698,7 +39151,7 @@ function renderAskPresets() {
         <small>${escapeHtml(askPresetSourcesLabel(item))}</small>
         <small>${escapeHtml(ASK_MODEL_LABELS[item.model] || item.model)} · ${item.skill_id ? '已选 Skill' : '不使用 Skill'}${item.reasoning_effort ? ' · 思考：' + escapeHtml(ASK_REASONING_LABELS[item.reasoning_effort] || item.reasoning_effort) : ''}</small>
       </button>
-      <button type="button" class="ask-preset-delete" data-preset-id="${escapeHtml(item.id)}" onclick="deleteAskPreset(this.dataset.presetId)" aria-label="删除 ${escapeHtml(item.name)}" title="删除固定搭配">×</button>
+      <button type="button" class="ask-preset-delete" data-preset-id="${escapeHtml(item.id)}" onclick="deleteAskPreset(this.dataset.presetId)" aria-label="删除 ${escapeHtml(item.name)}" title="删除固定搭配"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
     </div>`).join('') : '<p class="ask-preset-empty">还没有固定搭配，设置好后可在上方保存。</p>';
   positionAskPopupMenu(document.getElementById('ask-preset-btn'), document.getElementById('ask-preset-menu'), {above:true});
 }
@@ -39323,8 +39776,8 @@ async function sendAskQuestion(supplement = null) {
 
   } catch (e) {
     if (getAskHistoryKey(askContext)===requestHistoryKey) removeAskLoading();
-    // 用户点击“停止生成”会主动 abort 请求，不当作网络错误提示
-    if (e && e.name === 'AbortError') return;
+    // Only a local stop owns cancellation. The server may finish a disconnected stream.
+    if (e?.name === 'AbortError' && task.controller.signal.aborted) return;
     if (!task.questionId) {
       if (questionRecord) {
         const remaining = (askHistoryCache.get(requestHistoryKey) || []).filter(item => item.id !== questionRecord.id);
@@ -39344,11 +39797,11 @@ async function sendAskQuestion(supplement = null) {
     if (e?.askTerminal) {
       await appendAskMessage('ai', `⚠️ ${e.message}`, null, requestContext, null, null, false, selectedModel, progressRequestId, {error:true}, requestHistoryKey);
       const saved=askHistorySaveQueues.get(requestHistoryKey);
-      try { if(saved) await saved; } catch (_) {
-        task.recovered=true;startAskProgressPolling(task.requestId);
-      }
-      return;
+      try { if (saved) await saved; return; }
+      catch (saveError) { e = saveError; }
     }
+    // A conflicting save needs a reload. Polling cannot repair a stale revision.
+    if (e?.status === 409) return;
     task.recovered=true;
     task.loadingExtra='（连接已中断，正在确认原任务状态；可以切换其他对话）';
     if (getAskHistoryKey(askContext)===requestHistoryKey) syncAskConversationView();
@@ -39379,7 +39832,7 @@ async function waitForRestartedServer(previousPid) {
       const data = await response.json();
       if (data && data.status === 'running'
         && String(data.pid) !== String(previousPid)
-        && data.source_status === 'current') {
+        && data.source_status === 'current' && !data.restart_required) {
         return true;
       }
     } catch (e) {
@@ -39443,6 +39896,11 @@ async function checkServerStatus() {
         const appVersion = data.app_version || '未知版本';
         if (data.restart_required) {
           showToast('检测到源码已更新，服务正在自动重启，请稍候再试', 'warning');
+          return;
+        }
+        if (data.workspace_status === 'rejected' || data.workspace_status === 'checking') {
+          const reason = data.workspace_status === 'rejected' ? '新改动未通过启动检查' : '正在检查新改动';
+          showToast(`服务正常，${reason}，当前使用已验证版本`, 'warning');
           return;
         }
         const jsVersion = data.frontend_versions && data.frontend_versions['app.js'];

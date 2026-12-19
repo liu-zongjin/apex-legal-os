@@ -6,6 +6,8 @@ import datetime
 import re
 from typing import Any, Callable
 
+from .ai_artifacts import extract_artifacts, markdown_table
+
 
 def _ai_ask_context_label(context: Any) -> str:
     if not isinstance(context, dict):
@@ -220,6 +222,57 @@ def clean_answer_for_word(answer: str) -> str:
     return value.strip()
 
 
+def _word_answer(data):
+    """Keep addressable evidence in the document, even when it is downloaded on its own."""
+    answer = data['answer']
+    if not data.get('artifact_only'):
+        for item in extract_artifacts(answer):
+            if item['format'] in ('md', 'txt'):
+                # The auto-generated attachment may be an exact copy of the visible answer.
+                before, _, after = answer.partition(item['source'])
+                body = item['content'].strip()
+                title, _, rest = body.partition('\n')
+                if before.strip() == body or (title.startswith('# ') and before.strip() == rest.strip()):
+                    before = ''
+                answer = before + body + after
+
+    cards, references = {}, {}
+    for card in data.get('sources') or []:
+        if not isinstance(card, dict) or card.get('citation_status') == 'candidate':
+            continue
+        if card.get('citation_index'):
+            key = '依据' + str(card['citation_index'])
+        elif match := re.fullmatch(r'(file|web)-(\d+)', str(card.get('id'))):
+            # File indexes can be sparse, and web indexes start again at one.
+            key = ('文件' if match[1] == 'file' else '网页') + match[2]
+        else:
+            # The single-library route removes REF wrappers before saving. Keep its
+            # located text without attributing it to an arbitrary sentence or file.
+            if (card.get('verified') is True and card.get('article_id') and card.get('quote')
+                    and type(card.get('paragraph_index')) is int and card['paragraph_index'] > 0
+                    and (not data.get('multiple_artifacts') or card['quote'] in answer)):
+                references[f'原文{len(references)+1}'] = card
+            continue
+        cards[key] = card if key not in cards else None
+
+    def retain(match):
+        kind = {'file': '文件', 'web': '网页', 'citation': '依据'}.get(
+            (match[2] or '').lower(), match[2] or '依据')
+        labels = []
+        for number in re.findall(r'\d+', match[1] or match[3]):
+            key = kind + number
+            if cards.get(key):
+                references[key] = cards[key]
+                labels.append('〔' + key + '〕')
+            else:
+                labels.append('〔' + key + '待核实〕')
+        return ''.join(labels)
+
+    answer = re.sub(r'【\s*依据\s*(\d+(?:\s*[,，、;；]\s*\d+)*)\s*】|'
+                    r'\[(FILE|WEB|citation|文件|网页)\s*:?\s*(\d+)\]', retain, answer, flags=re.I)
+    return clean_answer_for_word(answer), references
+
+
 def add_firm_header_logo(header, logo):
     """Use only the configured firm mark, with the same bounds on every Word export."""
     from io import BytesIO
@@ -351,9 +404,50 @@ def render_docx(
             meta += f"    关联案件：{data['case_title']}"
         set_font(subtitle.add_run(meta), 9.5, (100, 100, 100), font_name=preset["body_font"])
 
+    def add_table(rows):
+        table = doc.add_table(rows=0, cols=len(rows[0]), style="Table Grid")
+        # Give long excerpts more room than row numbers and short status labels.
+        available = section.page_width - section.left_margin - section.right_margin
+        minimum = [Pt((1.5 + min(6, len(title.strip()))) * preset['body_size']) for _, title in rows[0]]
+        weights = [min(18, max(len(value.strip()) for _, value in column)) for column in zip(*rows)]
+        extra = max(0, available - sum(minimum))
+        scale = min(1, available / sum(minimum))
+        table.autofit = False
+        for column, width, weight in zip(table.columns, minimum, weights):
+            column.width = int(width * scale + extra * weight / max(1, sum(weights)))
+        for index, values in enumerate(rows):
+            row = table.add_row()
+            row._tr.get_or_add_trPr().append(OxmlElement('w:cantSplit'))
+            if not index:
+                row._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+            for cell, (_, text) in zip(row.cells, values):
+                p = cell.paragraphs[0]
+                p.paragraph_format.first_line_indent = Pt(0)
+                p.paragraph_format.space_before = p.paragraph_format.space_after = Pt(0)
+                text = re.sub(r'<br\s*/?>', '\n', text.strip().replace(r'\|', '|'), flags=re.I)
+                if re.fullmatch(r'(?:〔(?:依据|文件|网页)\d+〕){2,}', text):
+                    text = text.replace('〕〔', '〕\n〔')
+                _add_ai_export_inline_markdown(p, text, font_name=preset["body_font"])
+                if not index:
+                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    p.paragraph_format.keep_with_next = True
+                    for run in p.runs:
+                        run.bold = True
+
     def add_markdown_block(markdown: str, *, reasoning: bool = False):
-        for raw_line in (markdown or "").splitlines():
-            line = raw_line.strip()
+        lines = (markdown or "").splitlines()
+        index = 0
+        fence = ''
+        while index < len(lines):
+            line = lines[index].strip()
+            if line.startswith(('```', '~~~')):
+                fence = '' if fence and line.startswith(fence) else line[:3]
+            rows = markdown_table(lines, index) if answer_only and not fence else []
+            if rows:
+                add_table(rows)
+                index += len(rows) + 1
+                continue
+            index += 1
             if not line or re.fullmatch(r'-{3,}', line):
                 continue
             if line.startswith("### "):
@@ -363,7 +457,7 @@ def render_docx(
                 p = doc.add_paragraph(style="Heading 2")
                 _add_ai_export_inline_markdown(p, line[3:], font_name=preset["heading2_font"])
             elif line.startswith("# "):
-                if answer_only and not doc.paragraphs:
+                if answer_only and not doc.paragraphs and not doc.tables:
                     p = doc.add_paragraph()
                     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                     p.paragraph_format.first_line_indent = Pt(0)
@@ -377,7 +471,7 @@ def render_docx(
                 p.paragraph_format.left_indent = Pt(preset["body_size"] * 2)
                 p.paragraph_format.first_line_indent = Pt(-preset["body_size"])
                 _add_ai_export_inline_markdown(p, re.sub(r'^[-*•]\s+', '', line), muted=reasoning, font_name=preset["body_font"])
-            elif re.match(r'^\d+[.、]\s*', line):
+            elif not answer_only and re.match(r'^\d+[.、]\s*', line):
                 p = doc.add_paragraph(style="List Number")
                 p.paragraph_format.left_indent = Pt(preset["body_size"] * 2)
                 p.paragraph_format.first_line_indent = Pt(-preset["body_size"])
@@ -391,7 +485,29 @@ def render_docx(
         add_markdown_block(data["question"])
     if not answer_only and data.get("answer_heading", "回答"):
         doc.add_heading(data.get("answer_heading") or "回答", level=1)
-    add_markdown_block(clean_answer_for_word(data["answer"]) if answer_only else data["answer"])
+    answer, references = _word_answer(data) if answer_only else (data["answer"], {})
+    add_markdown_block(answer)
+    if references:
+        doc.add_heading('引文与出处', level=1)
+        for key, card in references.items():
+            title = card.get('title') or card.get('name') or '未标明标题'
+            paragraph = card.get('paragraph_index')
+            location = card.get('locator') or card.get('heading')
+            if type(paragraph) is int and paragraph > 0:
+                location = f'{location} · 第{paragraph}段' if location else f'第{paragraph}段'
+            if not location and not card.get('url'):
+                location = '原文位置待核'
+            details = [title, location, card.get('url'), card.get('source_note')]
+            line = doc.add_paragraph()
+            line.paragraph_format.first_line_indent = Pt(0)
+            line.paragraph_format.keep_with_next = True
+            line.add_run(f'〔{key}〕').bold = True
+            line.add_run(' · '.join(str(part) for part in details if part))
+            quotes = [card.get('quote') or card.get('excerpt'), *(card.get('word_quotes') or [])]
+            if card.get('vision') or card.get('ocr'):
+                line.add_run('（识读文字，请核对原页）')
+            for quote in dict.fromkeys(q for q in quotes if isinstance(q, str) and q.strip()):
+                doc.add_paragraph(quote)
     if not answer_only:
         for heading, lines in export_source_groups(data.get("sources")):
             if not lines:

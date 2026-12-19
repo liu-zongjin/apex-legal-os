@@ -76,13 +76,42 @@ class ArtifactTests(unittest.TestCase):
         self.assertNotIn('知识范围', text)
 
     def test_empty_or_bare_file_claim_is_not_a_success(self):
-        from backend.ai_artifacts import require_deliverable_answer
-        for value in ('', '已生成文件。', '成功创建附件', '已生成文件。请点击下载'):
+        from backend.ai_artifacts import ensure_requested_document, require_deliverable_answer
+        for value in ('', '已生成文件。', '成功创建附件', '已生成文件。请点击下载', '报告已生成，请在下方下载。',
+                      '已生成 Word 文档，请点击下载。', '已为您生成《工作简报.docx》，请查收附件。',
+                      '文档已保存到桌面。', '已生成报告，点击下载：[报告.docx](sandbox:/mnt/data/报告.docx)',
+                      '```md filename="回复.md"\n文件已保存至桌面。\n```'):
             with self.subTest(value=value), self.assertRaises(HTTPException) as error:
-                require_deliverable_answer(value)
+                require_deliverable_answer(ensure_requested_document('生成 Word 文档', value))
             self.assertEqual(error.exception.status_code, 502)
         require_deliverable_answer('已生成文件。\n```md filename="报告.md"\n# 报告\n正文\n```')
         require_deliverable_answer('未找到案例，请调整检索条件。')
+        require_deliverable_answer('[公开资料](https://example.invalid/archive)')
+        require_deliverable_answer('文件已保存到桌面。\n这句话是原告的陈述，不能证明对方已经接收。')
+
+    def test_word_artifact_retains_editable_rows_and_only_its_own_citations(self):
+        answer = ('另见【依据3】。\n```markdown filename="清单.md"\r\n# 清单\r\n'
+                  '| 事项 | 依据 |\r\n| --- | :---: |\r\n'
+                  '| **合同** | 【依据1】 |\r\n| 答辩 | 【依据2】 |\r\n'
+                  '| 甲\\|乙<br>待核 | 【依据1】【依据2】 |\r\n```')
+        data = {'question':'生成 Word 文档', 'answer':answer, 'sources':[
+            dict(title='答辩状', quote='被告辩称已支付。', locator='第2页', citation_index=2, id='file-2'),
+            dict(title='合同', quote='应按期付款。', citation_index=1),
+            dict(title='正文另引', quote='另一份材料。', citation_index=3)]}
+        with patch.object(main, '_load_ai_ask_export', return_value=data):
+            result = main.export_ai_ask_message('anonymous', 'docx', layout='legal_standard', artifact_index=0)
+        doc = Document(io.BytesIO(result.body))
+        table, = doc.tables
+        self.assertEqual(len(table.rows), 4)
+        self.assertEqual([r.cells[1].text.replace('\n', '') for r in table.rows],
+                         ['依据', '〔依据1〕', '〔依据2〕', '〔依据1〕〔依据2〕'])
+        self.assertEqual(table.rows[3].cells[0].text, '甲|乙\n待核')
+        self.assertTrue(table.rows[1].cells[0].paragraphs[0].runs[0].bold)
+        text = '\n'.join(p.text for p in doc.paragraphs)
+        self.assertIn('〔依据1〕合同 · 原文位置待核\n应按期付款。', text)
+        self.assertIn('〔依据2〕答辩状 · 第2页\n被告辩称已支付。', text)
+        self.assertNotIn('另一份材料', text)
+        self.assertNotIn('已核验', text)
 
     def test_word_request_without_fence_builds_real_download_from_answer(self):
         from backend.ai_artifacts import ensure_requested_document
@@ -96,11 +125,72 @@ class ArtifactTests(unittest.TestCase):
         doc = Document(io.BytesIO(response.body))
         self.assertIn('这是经过整理的真实正文', '\n'.join(p.text for p in doc.paragraphs))
 
+    def test_descriptive_document_request_keeps_body_once(self):
+        from backend.ai_artifacts import ensure_requested_document
+        body = '# 设备检查\n\n待检项目见清册。'
+        for request in ('请做一份给车间留存的 Word 汇总。', '将检查结果整理成一份 docx 文档',
+                        '请给我一份可下载的 Word 文档', '只根据上传文件，输出一份 Word 文档', '生成分析文档'):
+            complete = ensure_requested_document(request, body)
+            self.assertEqual(extract_artifacts(complete)[0]['content'].strip(), body)
+            self.assertEqual(ensure_requested_document(request, complete), complete)
+        for request in ('怎么做一份 Word 汇总？', '不要做一份 Word 汇总', '出一份清单，勿附文件。',
+                        '只根据上传文件，输出买卖双方的名字', '根据这份文档输出数额。', '根据上传的 Word 文件输出姓名'):
+            self.assertEqual(ensure_requested_document(request, body), body)
+
+    def test_identical_preview_and_named_document_merge_only_on_creation(self):
+        from backend.ai_artifacts import ensure_requested_document
+        first = '~~~md\n货物登记表\n~~~'
+        last = '~~~md filename="登记.md"\n货物登记表\n~~~'
+        original = first + '\n' + last
+        self.assertEqual(len(extract_artifacts(original)), 2)
+        self.assertEqual(ensure_requested_document('出一份 Word 表格', original).strip(), last)
+        different = original.replace('货物登记表', '首次盘点', 1)
+        self.assertEqual(ensure_requested_document('出一份 Word 表格', different), different)
+
+    def test_reviewed_preview_and_single_text_file_export_once(self):
+        from backend.ai_artifacts import ensure_requested_document
+        question = '请生成可下载的 Word 文档。'
+        notice = '请核对分项金额。'
+        text = '本月支出明细见附件。'
+        for fmt, title in (('md', '# 报告\n'), ('txt', ''), ('text', '# 清单\n')):
+            source = f'~~~{fmt} filename="单据.{fmt}"\n{title}{text}\n~~~'
+            if fmt != 'md':
+                self.assertEqual(ensure_requested_document('生成文本文件', source, notice=notice), source)
+            for preview in ('', text + '\n\n'):
+                answer = ensure_requested_document(question, preview + source, notice=notice)
+                item, = extract_artifacts(answer)
+                self.assertEqual(item['content'].count(notice), 1)
+                data = {'answer':answer, 'question':question, 'answer_only':True}
+                with patch.object(main, '_load_ai_ask_export', return_value=data):
+                    artifact = main.export_ai_ask_message('test', 'docx', layout='legal_standard', artifact_index=0)
+                for raw in (artifact.body, main._generate_ai_ask_export_docx(data)):
+                    body = '\n'.join(p.text for p in Document(io.BytesIO(raw)).paragraphs)
+                    self.assertEqual(body.count(notice), 1)
+                    self.assertEqual(body.count(text), 1)
+
+    def test_review_labels_do_not_add_sources_to_word_attachment(self):
+        from backend.ai_artifacts import ensure_requested_document
+        for marker, label, source in [('[FILE:3]', '文件片段 3', {'id':'file-3'}),
+                                      ('【依据3】', '依据 3', {'citation_index':3})]:
+            q = '生成 Word 文档'
+            answer = f'另见{marker}。\n~~~md\n报告正文【依据1】。\n~~~'
+            data = dict(question=q, answer=ensure_requested_document(q, answer, notice=f'核对{marker}。'),
+                        sources=[dict(title='报告引文', citation_index=1), dict(title='仅在前言引用', **source)])
+            with patch.object(main, '_load_ai_ask_export', return_value=data):
+                result = main.export_ai_ask_message('test', 'docx', layout='legal_standard', artifact_index=0)
+            text = '\n'.join(p.text for p in Document(io.BytesIO(result.body)).paragraphs)
+            self.assertIn('核对' + label, text)
+            self.assertIn('报告引文', text)
+            self.assertNotIn('仅在前言引用', text)
+
     def test_document_fallback_does_not_invent_or_convert_instructions(self):
         from backend.ai_artifacts import ensure_requested_document
         body = '这是正常说明。' * 12
         self.assertEqual(ensure_requested_document('请解释如何生成Word文件', body), body)
         self.assertEqual(ensure_requested_document('检索支持预约合同观点的裁判案例', body), body)
+        compare = '我以前在对话中保存的到账信息与这份文件一致吗？'
+        self.assertEqual(ensure_requested_document(compare, body), body)
+        self.assertTrue(extract_artifacts(ensure_requested_document(compare + '请将结果保存为文本文件。', body)))
         self.assertEqual(len(extract_artifacts(ensure_requested_document('生成Word文件', '你好'))), 1)
         self.assertEqual(ensure_requested_document('生成Word文件', '已生成文件。请点击下载'), '已生成文件。请点击下载')
         refusal = '我无法生成 Word 文档，因为未能读取任何原始材料。' * 3

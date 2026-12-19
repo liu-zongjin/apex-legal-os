@@ -6,6 +6,19 @@
     }
     .drawer-mask.show { animation: drawerMaskIn var(--apex-duration-normal) ease-out; }
     @keyframes drawerMaskIn { from { opacity: 0; } to { opacity: 1; } }
+    /* 内嵌页从宿主顶栏下方开始，只渐显遮罩，保留浮层和按钮的完整轮廓。 */
+    @media (min-width: 761px) {
+      html.embedded-host .drawer-mask,
+      html.embedded-host dialog::backdrop {
+        mask-image: linear-gradient(transparent, #0002 var(--apex-space-2),
+          #000e calc(2 * var(--apex-space-5)), black calc(2 * var(--apex-space-6)));
+      }
+      /* 对话框位于遮罩内时只渐变底色，短窗口中也不会淡化标题或操作。 */
+      html.embedded-host :is(.complete-dialog-mask, .series-delete-dialog-mask, .case-timeline-modal-mask,
+                             .finchina-candidate-modal, .court-link-modal) {
+        background: linear-gradient(transparent, rgb(10 15 28 / 38%) calc(2 * var(--apex-space-6)));
+      }
+    }
     .drawer {
       --drawer-gutter: var(--apex-space-4);
       --drawer-secondary: color-mix(in srgb, var(--muted) 80%, var(--text));
@@ -43,7 +56,7 @@
       overflow: hidden;
     }
     /* 只有已保存案件使用悬浮玻璃面板。与新建、提醒和合同共用的抽屉保持原布局。 */
-    #drawerCloseButton svg, .case-detail-icon { display: none; }
+    #drawerCloseButton .apex-close-icon, .case-detail-icon { display: none; }
     .drawer:has(> .drawer-body > .case-detail-view) {
       --case-sheen: inset 0 1px 0 var(--apex-glass-border);
       --case-depth: var(--case-sheen), var(--apex-shadow-sm), 0 6px 18px -10px var(--apex-border-subtle);
@@ -146,7 +159,7 @@
       padding: 0;
     }
     .drawer-head:has(.case-drawer-symbol) #drawerCloseButton span { display: none; }
-    .drawer-head:has(.case-drawer-symbol) #drawerCloseButton svg,
+    .drawer-head:has(.case-drawer-symbol) #drawerCloseButton .apex-close-icon,
     .drawer:has(> .drawer-body > .case-detail-view) .case-detail-icon { display: block; flex: none; }
     .drawer-head:has(.case-drawer-symbol) #drawerCloseButton:hover,
     .drawer .drawer-foot:has(.case-detail-shortcuts) > .btn:hover {

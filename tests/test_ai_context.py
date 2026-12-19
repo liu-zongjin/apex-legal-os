@@ -48,7 +48,8 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         cost = {'amounts': {'CNY': .00123}, 'requests': 2}
         records = [
             {'id': 'cost-q', 'role': 'user', 'content': '测试问题', 'ts': self.clock, 'taskCost': cost},
-            {'id': 'cost-a', 'role': 'ai', 'content': '回答', 'ts': self.clock + 1, 'taskCost': cost},
+            {'id': 'cost-a', 'role': 'ai', 'content': '回答', 'ts': self.clock + 1,
+             'taskCost': cost, 'requestId': 'recover-answered'},
             {'id': 'cost-b', 'role': 'ai', 'content': '补充', 'ts': self.clock + 2, 'taskCost': cost,
              'contextUsage': {'private_context': True}},
         ]
@@ -56,6 +57,8 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         question, answer, private = self.main.get_ai_ask_history()['conversations'][0]['records']
         self.assertNotIn('taskCost', question)
         self.assertEqual(answer['taskCost'], cost)
+        self.assertEqual(answer['requestId'], 'recover-answered')
+        self.assertNotIn('requestId', question)
         self.assertIsNone(answer['contextUsage'])
         self.assertEqual(answer['content'], '回答')
         self.assertEqual(private['contextUsage'], {'private_context': True})
@@ -404,6 +407,35 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(preference, c.execute('SELECT content FROM ai_ask_messages WHERE id=?', (reply,)).fetchone()[0])
         memory.remove(self.db, ident)
         self.assertNotIn(preference, ctx.instruction(self.prepare(other, mid, question)))
+
+    async def test_file_comparison_distinguishes_current_materials_from_prior_questions(self):
+        files = dict(type='case_files', caseId=901, paths=['核对单.txt'])
+        for scope in (files, dict(type='combined', files=files, kinds=['files','knowledge']),
+                      dict(type='case_database', caseId=901)):
+            with self.subTest(scope=scope):
+                text = ctx.instruction(dict(scope=scope, enabled=False, items=[]))
+                self.assertEqual('本轮所选文件' in text, scope['type'] != 'case_database')
+                self.assertTrue(text.endswith('[]\n'))
+
+    async def test_excluding_old_answer_does_not_echo_identical_file_question_as_background(self):
+        key = 'ask_history_duplicate_compare'
+        question = '此前记录与本次材料一致吗？'
+        scope = dict(type='case_files', caseId=901, paths=['核对单.txt'])
+        records = [
+            dict(id='known', role='user', content='比较时请保留日期。'),
+            dict(id='prior', role='user', content=question),
+            dict(id='old', role='ai', content='依据此前背景作答。', contextUsage={'message_id':'prior'}),
+            dict(id='now', role='user', content=question)]
+        for i, record in enumerate(records):
+            record.update(ts=self.clock+i, contextEligible=True)
+        self.main.save_ai_ask_history(self.main.AIAskHistoryPayload(history_key=key, context=scope, records=records))
+        self.assertIn(question, ctx.instruction(self.prepare(key,'now',question)))
+        with self.db() as c:
+            c.execute("UPDATE ai_context_conversations SET excluded_json=? WHERE history_key=?",
+                      (json.dumps(['message:old']), key))
+        state = self.prepare(key, 'now', question)
+        self.assertEqual([m['id'] for m in state['items']], ['known'])
+        self.assertIn('prior', [m['id'] for m in self.prepare(key,'now','上次问了什么？')['items']])
 
     async def test_same_case_explicit_selection_never_borrows_other_contract(self):
         previous = 'ask_history_first_contract'

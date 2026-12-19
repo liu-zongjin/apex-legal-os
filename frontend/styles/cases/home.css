@@ -288,6 +288,16 @@ html.case-workspace .topbar #topAddCaret svg { width: 12px; height: 12px; }
 #caseHome .head .ghost,#caseHome .info .backnote,#caseHome .head .view,#caseHome .participants .backnote { color: var(--m); font-weight: 450; font-size: 12.5px; }
 #caseHome #leftTitle .handhead { font-weight: 630; }
 #caseHome .casebucket { padding: 0 10px 11px; display: flex; min-height: 0; max-height: none; }
+#caseHome #homeCases:not(.isSearching) { padding-bottom: var(--apex-space-2); }
+#caseHome #bucket { --case-row: 58px; overflow-anchor: none; }
+#caseHome #bucket:not(.isquery) { padding-bottom: 0; }
+#caseHome #bucket .liner { flex-basis: var(--case-row); }
+#caseHome #bucket .home-case-gap { flex: 0 0 calc(var(--case-row) * var(--skipped)); }
+#caseHome #bucket:not(.isquery) { --case-row: calc(100% / var(--rows, 5)); }
+#caseHome #bucket.isquery { --case-row: 64px; }
+@media (max-width: 900px) {
+  #caseHome:not(.stack-sized) #bucket:not(.isquery) { --case-row: 58px; max-height: calc(5 * var(--case-row)); }
+}
 #caseHome .casebucket .liner { position: relative; padding: 0 2px; flex: 1 0 58px; min-height: 58px; align-items: stretch; border-radius: 15px; gap: 4px; transition: background-color .17s,box-shadow .17s; }
 #caseHome .casebucket.isquery .liner { flex-grow: 0; flex-basis: 66px; }
 #caseHome .liner:not(.chosen):hover { background: #55586709; }

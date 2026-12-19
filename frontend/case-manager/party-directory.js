@@ -182,7 +182,7 @@ function clientContactRowHtml(contact = {}) {
   return `<div class="client-contact-row">
     <input class="input" name="contact_name" value="${esc(contact.name || '')}" placeholder="联系人">
     <input class="input" name="contact_phone" value="${esc(contact.phone || '')}" placeholder="联系电话 / 邮箱 / 其他联系方式">
-    <button class="btn" type="button" onclick="removeClientContactRow(this)" title="删除该联系人">×</button>
+    <button class="btn" type="button" onclick="removeClientContactRow(this)" title="删除该联系人" aria-label="删除该联系人"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
   </div>`;
 }
 function addClientContactRow() {
@@ -519,7 +519,7 @@ function opponentContactRowHtml(contact = {}) {
   return `<div class="client-contact-row">
     <input class="input" name="opponent_contact_name" value="${esc(contact.name || '')}" placeholder="联系人">
     <input class="input" name="opponent_contact_phone" value="${esc(contact.phone || '')}" placeholder="联系电话 / 邮箱 / 其他联系方式">
-    <button class="btn" type="button" onclick="removeOpponentContactRow(this)" title="删除该联系人">×</button>
+    <button class="btn" type="button" onclick="removeOpponentContactRow(this)" title="删除该联系人" aria-label="删除该联系人"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
   </div>`;
 }
 function opponentFormHtml(item) {

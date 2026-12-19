@@ -182,18 +182,13 @@ body.dark-mode .image-link:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text);
+  color: #fff;
   transition: all 0.2s;
 }
 
 .image-preview-close:hover {
   background: rgba(30, 41, 59, 1);
   transform: scale(1.1);
-}
-
-.image-preview-close svg {
-  width: 24px;
-  height: 24px;
 }
 
 .image-preview-error {

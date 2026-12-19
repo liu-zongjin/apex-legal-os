@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>知识中心</title>
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <link rel="stylesheet" href="/static/apex-components.css">
   <script src="/static/color-theme.js?v=9"></script>
   <script>
@@ -32,16 +32,49 @@
     @keyframes page-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
     .hero { display:grid; grid-template-columns:minmax(300px,.92fr) minmax(420px,1.35fr); align-items:center; gap:clamp(28px,5vw,90px); min-height:260px; margin:24px 0 22px; padding:clamp(34px,4.5vw,62px) clamp(28px,4vw,70px); border:1px solid var(--kc-line); border-radius:28px; background:linear-gradient(118deg,color-mix(in srgb,var(--kc-red) 5%,var(--kc-card-strong)),var(--kc-card)); box-shadow:0 18px 45px rgba(31,41,55,.06); text-align:left; } .hero-copy { max-width:620px; } .eyebrow { color: var(--kc-red); font-size: 12px; font-weight: 600; letter-spacing: .12em; } h1 { margin: 7px 0 9px; font-size: clamp(30px,4vw,46px); line-height: 1.12; letter-spacing: -.04em; } .hero p { max-width:540px; margin: 0; color: var(--kc-muted); }
     .hero-actions { display:flex; min-width:0; flex-direction:column; gap:13px; } .hero-note { color:var(--kc-muted); font-size:12px; } .search-wrap { position: relative; width:100%; margin: 0; } .search-wrap input { width: 100%; height: 60px; padding: 0 52px 0 22px; border: 1px solid var(--apex-glass-border); border-radius: 18px; outline: 0; color: var(--kc-text); background: var(--apex-glass); box-shadow: 0 12px 30px rgba(31,41,55,.09); -webkit-backdrop-filter: blur(20px) saturate(130%); backdrop-filter: blur(20px) saturate(130%); font-size: 16px; } .search-wrap input:focus { border-color: color-mix(in srgb,var(--kc-red) 45%,transparent); box-shadow: 0 0 0 4px color-mix(in srgb,var(--kc-red) 10%,transparent), 0 12px 30px rgba(31,41,55,.09); } .search-icon { position: absolute; right: 18px; top: 16px; color: var(--kc-muted); font-size: 22px; }
-    .search-history-panel { position:absolute; top:calc(100% + 8px); left:0; right:0; z-index:45; max-height:min(420px,60vh); overflow:auto; padding:8px; border:1px solid var(--apex-glass-border); border-radius:16px; color:var(--kc-text); background:var(--kc-card-strong); box-shadow:var(--apex-shadow-float); -webkit-backdrop-filter:blur(22px) saturate(135%); backdrop-filter:blur(22px) saturate(135%); } .search-history-panel[hidden] { display:none; } .search-history-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:3px 6px 7px; color:var(--kc-muted); font-size:11px; } .search-history-clear { border:0; border-radius:8px; padding:3px 6px; color:var(--kc-red); background:transparent; font-size:11px; } .search-history-clear:hover, .search-history-clear:focus-visible { background:color-mix(in srgb,var(--kc-red) 9%,transparent); } .search-history-row { display:flex; align-items:center; gap:3px; min-width:0; } .search-history-item { display:flex; align-items:center; gap:8px; flex:1; min-width:0; border:0; border-radius:11px; padding:9px 8px; color:var(--kc-text); background:transparent; text-align:left; } .search-history-item:hover, .search-history-item:focus-visible { outline:0; background:color-mix(in srgb,var(--kc-red) 8%,transparent); } .search-history-item .history-icon { flex:none; color:var(--kc-muted); font-size:15px; line-height:1; } .search-history-item .history-query { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .search-history-remove { flex:none; width:27px; height:27px; border:0; border-radius:8px; color:var(--kc-muted); background:transparent; font-size:17px; line-height:1; } .search-history-remove:hover, .search-history-remove:focus-visible { outline:0; color:var(--kc-red); background:color-mix(in srgb,var(--kc-red) 9%,transparent); }
-    .context-line { display: flex; justify-content: flex-start; align-items: center; gap: 8px; margin-top: 0; color: var(--kc-muted); font-size: 12px; } .context-label { color:var(--kc-muted); }
-    .case-picker { position: relative; display: inline-flex; }
-    .context-button { border: 0; border-radius: 999px; padding: 5px 11px; color: var(--kc-text); background: color-mix(in srgb,var(--kc-card-strong) 70%,transparent); }
-    .case-menu { position: absolute; top: calc(100% + 8px); left: 50%; z-index: 30; width: min(440px, calc(100vw - 32px)); max-height: min(480px, 62vh); overflow: auto; transform: translateX(-50%); padding: 9px; border: 1px solid var(--apex-glass-border); border-radius: 17px; background: var(--apex-glass); box-shadow: var(--apex-shadow-float); -webkit-backdrop-filter: blur(24px) saturate(140%); backdrop-filter: blur(24px) saturate(140%); text-align: left; }
+    .search-history-panel { position:absolute; top:calc(100% + 8px); left:0; right:0; z-index:45; max-height:min(420px,60vh); overflow:auto; padding:8px; border:1px solid var(--apex-glass-border); border-radius:16px; color:var(--kc-text); background:var(--kc-card-strong); box-shadow:var(--apex-shadow-float); -webkit-backdrop-filter:blur(22px) saturate(135%); backdrop-filter:blur(22px) saturate(135%); } .search-history-panel[hidden] { display:none; } .search-history-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:3px 6px 7px; color:var(--kc-muted); font-size:11px; } .search-history-clear { border:0; border-radius:8px; padding:3px 6px; color:var(--kc-red); background:transparent; font-size:11px; } .search-history-clear:hover, .search-history-clear:focus-visible { background:color-mix(in srgb,var(--kc-red) 9%,transparent); } .search-history-row { display:flex; align-items:center; gap:3px; min-width:0; } .search-history-item { display:flex; align-items:center; gap:8px; flex:1; min-width:0; border:0; border-radius:11px; padding:9px 8px; color:var(--kc-text); background:transparent; text-align:left; } .search-history-item:hover, .search-history-item:focus-visible { outline:0; background:color-mix(in srgb,var(--kc-red) 8%,transparent); } .search-history-item .history-icon { flex:none; color:var(--kc-muted); font-size:15px; line-height:1; } .search-history-item .history-query { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .search-history-remove { flex:none; width:28px; height:28px; padding:0; border:0; border-radius:8px; color:var(--kc-muted); background:transparent; } .search-history-remove:hover, .search-history-remove:focus-visible { outline:0; color:var(--kc-red); background:color-mix(in srgb,var(--kc-red) 9%,transparent); }
+    .context-line { position: relative; display: flex; align-items: center; gap: var(--apex-space-2); color: var(--apex-text-secondary); font-size: 12px; }
+    .context-label, .search-case-context button { flex: none; }
+    .search-case-context span { min-width: 0; overflow-wrap: anywhere; }
+    .case-picker { display: inline-flex; min-width: 0; }
+    .context-button {
+      max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      border: 1px solid var(--apex-border-subtle); border-radius: 999px; padding: var(--apex-space-1) var(--apex-space-3);
+      color: var(--apex-text); background: var(--apex-surface);
+    }
+    .context-button:is(:hover, [aria-expanded="true"]) { color: var(--kb-theme-ink); background: var(--kb-theme-surface); border-color: var(--kb-theme-line); }
+    .case-menu {
+      position: absolute; top: calc(100% + var(--apex-space-2)); left: 0; z-index: 30;
+      display: flex; flex-direction: column; gap: var(--apex-space-2); overflow: hidden;
+      width: min(480px, 100%); max-height: min(480px, 58dvh); padding: var(--apex-space-2);
+      border: 1px solid var(--apex-glass-border); border-radius: var(--apex-radius-xl);
+      background: var(--apex-glass); box-shadow: var(--apex-shadow-float);
+      -webkit-backdrop-filter: blur(var(--apex-blur)); backdrop-filter: blur(var(--apex-blur)); text-align: left;
+    }
     .case-menu[hidden] { display: none; }
-    .case-menu input { position: sticky; top: 0; z-index: 1; width: 100%; height: 36px; margin-bottom: 6px; padding: 0 10px; border: 1px solid var(--kc-line); border-radius: 10px; color: var(--kc-text); background: var(--kc-card-strong); outline: 0; }
-    .case-option { display: block; width: 100%; border: 0; border-radius: 10px; padding: 9px 10px; color: var(--kc-text); background: transparent; text-align: left; }
-    .case-option small { display: block; margin-top: 2px; color: var(--kc-muted); font-size: 11px; }
-    .case-option:hover, .case-option.active { background: color-mix(in srgb,var(--kc-red) 10%,transparent); }
+    .case-menu-search { display: flex; flex: none; align-items: center; gap: var(--apex-space-2); }
+    .case-menu-search button { display: none; }
+    .case-menu-search input { flex: 1; min-width: 0; }
+    .case-menu input, .knowledge-case-dialog input {
+      flex-shrink: 0; width: 100%; height: 38px; padding: 0 var(--apex-space-3);
+      border: 1px solid var(--apex-border-subtle); border-radius: var(--apex-radius-md);
+      color: var(--apex-text); background: var(--apex-surface-solid); font-size: 14px;
+    }
+    .case-menu input:focus-visible, .knowledge-case-dialog input:focus-visible { outline: 1px solid var(--kb-theme-ink); outline-offset: -1px; }
+    .context-button:focus-visible, .case-menu-search button:focus-visible, #inspector-case-cancel:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 1px; }
+    @media (max-width: 850px), (max-height: 740px) {
+      .case-menu {
+        position: fixed; inset: 0; margin: auto; width: min(480px, calc(100% - 2 * var(--apex-space-3)));
+        height: min(480px, calc(100dvh - 2 * var(--apex-space-3))); max-height: none;
+      }
+      #case-options.apex-case-picker-inline { flex: 1; max-height: none; }
+      .case-menu-search button {
+        display: grid; place-items: center; border: 0; border-radius: 50%;
+        color: var(--apex-text-secondary); background: var(--apex-surface-muted);
+      }
+      .case-menu-search button:hover { color: var(--apex-text); background: var(--kb-theme-soft); }
+      .case-menu input, .knowledge-case-dialog input { font-size: 16px; }
+    }
     .today-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 16px; } .surface { border: 1px solid var(--kc-line); border-radius: 20px; background: var(--kc-card); box-shadow: 0 10px 30px rgba(31,41,55,.045); } .surface-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding: 20px 22px 12px; } .surface-head h2 { margin:0; font-size: 17px; letter-spacing: -.02em; } .surface-head p { margin: 3px 0 0; color:var(--kc-muted); font-size:12px; }
     .focus-list, .mini-list { padding: 0 10px 12px; } .knowledge-row { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; width:100%; padding: 13px 12px; border:0; border-top:1px solid var(--kc-line); color:var(--kc-text); background:transparent; text-align:left; } .knowledge-row:hover { border-radius: 13px; background: color-mix(in srgb,var(--kc-red) 6%,transparent); } .knowledge-row b { display:block; font-weight:600; } .knowledge-row small { display:block; margin-top: 3px; color:var(--kc-muted); } .knowledge-row small.match-reason { color:var(--kc-red); font-size:11px; } .knowledge-row .arrow { flex:none; color:var(--kc-muted); font-size:18px; }
     .review-promo { display:flex; min-height: 210px; flex-direction:column; justify-content:space-between; padding: 22px; overflow:hidden; position:relative; } .review-promo::after { content:'知'; position:absolute; right:22px; bottom:-30px; color: color-mix(in srgb,var(--kc-red) 9%,transparent); font-size:145px; font-weight:700; line-height:1; pointer-events:none; } .review-promo > * { position:relative; z-index:1; } .review-promo h2 { margin:0; font-size:25px; letter-spacing:-.04em; } .review-promo p { margin: 8px 0 20px; max-width: 270px; color:var(--kc-muted); } .primary-button { border:0; border-radius: 13px; padding: 10px 15px; color:#fff; background:var(--kc-red); box-shadow:0 7px 16px color-mix(in srgb,var(--kc-red) 22%,transparent); } .primary-button:hover { transform:translateY(-1px); }
@@ -62,7 +95,32 @@
     .evidence-list { display:grid; gap:9px; } .evidence-item { margin:0; padding:13px 15px; border:1px solid var(--kc-line); border-radius:13px; background:color-mix(in srgb,var(--kc-text) 4%,transparent); } .evidence-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:7px; color:var(--kc-muted); font-size:12px; line-height:1.45; } .evidence-heading strong { color:var(--kc-text); font-weight:600; } .evidence-heading .soft-button { flex:none; padding:2px 6px; color:var(--kc-red); font-size:12px; } .evidence-item p { margin:0; color:var(--kc-text); line-height:1.7; white-space:pre-wrap; } .evidence-empty { padding:14px 15px; border:1px dashed var(--kc-line); border-radius:13px; color:var(--kc-muted); font-size:12px; }
     .metadata-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0; } .metadata-item { min-width:0; padding:10px 12px; border-radius:12px; background:color-mix(in srgb,var(--kc-text) 4%,transparent); } .metadata-item span { display:block; margin-bottom:2px; color:var(--kc-muted); font-size:11px; } .metadata-item strong { display:block; color:var(--kc-text); font-size:12px; font-weight:600; line-height:1.5; word-break:break-word; }
     .edit-field { display:block; margin:0; color:var(--kc-text); font-size:12px; } .edit-field + .edit-field { margin-top:13px; } .field-label { display:block; font-weight:600; } .field-help { display:block; margin-top:2px; color:var(--kc-muted); font-size:11px; line-height:1.45; } .edit-field input, .edit-field textarea { display:block; width:100%; margin-top:7px; border:1px solid var(--kc-line); border-radius:12px; padding:11px 13px; color:var(--kc-text); background:var(--kc-card-strong); outline:0; line-height:1.65; box-shadow:inset 0 1px 2px rgba(15,23,42,.03); } .edit-field textarea { min-height:92px; max-height:280px; resize:vertical; overflow:auto; } .edit-field textarea.statement-field { min-height:132px; } .edit-field textarea.note-field { min-height:76px; } .edit-field textarea::placeholder { color:var(--kc-muted); opacity:.8; } .edit-field input:focus, .edit-field textarea:focus { border-color:color-mix(in srgb,var(--kc-red) 55%,transparent); box-shadow:0 0 0 3px color-mix(in srgb,var(--kc-red) 10%,transparent); }
-    .inspector-feedback { flex-basis:100%; color:var(--kc-muted); font-size:13px; } .knowledge-case-layer { position:fixed; inset:0; z-index:55; display:grid; grid-template-columns:minmax(0,1fr); place-items:center; padding:20px; background:rgba(20,24,32,.3); } .knowledge-case-layer[hidden] { display:none; } .knowledge-case-dialog { display:flex; flex-direction:column; min-width:0; width:min(600px,100%); max-height:min(720px,calc(100vh - 40px)); padding:24px; gap:14px; border:1px solid var(--kc-line); border-radius:20px; background:var(--kc-card-strong); box-shadow:var(--apex-shadow-float); } .knowledge-case-dialog h3 { margin:0; } .knowledge-case-dialog p { margin:0; color:var(--kc-muted); } .knowledge-case-dialog input { width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid var(--kc-line); border-radius:11px; color:var(--kc-text); background:var(--kc-card-strong); } .knowledge-case-dialog .apex-case-picker-inline { min-height:0; flex:1; } .knowledge-case-actions { display:flex; justify-content:flex-end; } .knowledge-case-actions button { border:1px solid var(--kc-line); border-radius:11px; padding:8px 14px; color:var(--kc-text); background:transparent; }
+    .inspector-feedback { flex-basis:100%; color:var(--kc-muted); font-size:13px; overflow-wrap:anywhere; }
+    .knowledge-case-layer {
+      position: fixed; inset: 0; z-index: 55; display: grid; place-items: center;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: var(--apex-space-5); background: rgba(20,24,32,.3);
+    }
+    .knowledge-case-layer[hidden] { display: none; }
+    .knowledge-case-dialog {
+      display: flex; flex-direction: column; width: min(600px, 100%); min-width: 0; height: min(700px, 100%);
+      padding: var(--apex-space-5); gap: var(--apex-space-3); border: 1px solid var(--apex-border-subtle);
+      border-radius: var(--apex-radius-xl); background: var(--kc-card-strong); box-shadow: var(--apex-shadow-float);
+    }
+    .knowledge-case-dialog h3 { margin: 0; }
+    .knowledge-case-dialog p { margin: 0; color: var(--apex-text-secondary); }
+    #inspector-case-options.apex-case-picker-inline { flex: 1; max-height: none; }
+    .knowledge-case-actions { display: flex; justify-content: flex-end; }
+    .knowledge-case-actions button {
+      border: 1px solid var(--apex-border-subtle); border-radius: var(--apex-radius-md);
+      padding: var(--apex-space-2) var(--apex-space-4); color: var(--apex-text); background: var(--apex-surface-muted);
+    }
+    @media (max-width: 520px), (max-height: 500px) {
+      .knowledge-case-layer { padding: var(--apex-space-2); }
+      .knowledge-case-dialog { padding: var(--apex-space-3); gap: var(--apex-space-2); }
+    }
+    @media (max-height: 500px) {
+      .knowledge-case-dialog p { display: none; }
+    }
     .inspector-footer { flex:none; display:flex; flex-wrap:wrap; gap:8px; padding:14px 30px 16px; border-top:1px solid var(--kc-line); background:var(--kc-card-strong); } .inspector-footer button { border:1px solid var(--kc-line); border-radius:11px; padding:9px 13px; color:var(--kc-text); background:transparent; } .inspector-footer button:hover { background:color-mix(in srgb,var(--kc-text) 6%,transparent); } .inspector-footer .primary { color:#fff; border-color:var(--kc-red); background:var(--kc-red); } .inspector-footer .danger { color:var(--kc-red); }
     .inspector { top:50%; right:auto; left:50%; width:min(720px,calc(100vw - 56px)); max-height:min(840px,calc(100vh - 72px)); transform:translate(-50%,-50%); } .inspector:not([hidden]) { animation:inspector-pop var(--apex-duration-normal) var(--apex-ease); } @keyframes inspector-pop { from { opacity:0; transform:translate(-50%,-47%) scale(.985); } to { opacity:1; transform:translate(-50%,-50%) scale(1); } }
     .bulk-toolbar { display:flex; align-items:center; gap:10px; margin:10px 0; padding:10px 13px; border:1px solid var(--kc-line); border-radius:13px; background:color-mix(in srgb,var(--kc-card-strong) 72%,transparent); } .bulk-toolbar label { display:flex; align-items:center; gap:7px; color:var(--kc-text); font-size:12px; } .bulk-toolbar input { width:15px; height:15px; accent-color:var(--kc-red); } .bulk-count { margin-right:auto; color:var(--kc-muted); font-size:12px; } .bulk-toolbar button, .gov-open { border:1px solid var(--kc-line); border-radius:10px; padding:6px 10px; color:var(--kc-text); background:transparent; font-size:12px; } .bulk-toolbar button.primary, .gov-open { color:var(--kc-red); border-color:color-mix(in srgb,var(--kc-red) 35%,var(--kc-line)); background:color-mix(in srgb,var(--kc-red) 7%,transparent); } .bulk-toolbar button:disabled { cursor:not-allowed; opacity:.45; } .suggestion-check { display:flex; flex:none; align-items:center; padding:2px 3px; } .suggestion-check input { width:16px; height:16px; accent-color:var(--kc-red); } .suggestion-row { align-items:flex-start; } .suggestion-row .gov-main { padding-top:1px; } .suggestion-row .gov-main small { white-space:normal; }
@@ -128,8 +186,8 @@
     }
   </style>
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
-  <link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301">
-  <script src="/static/apex-case-picker.js?v=1"></script>
+  <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
+  <script src="/static/apex-case-picker.js?v=7f166d0b011ee7b6"></script>
   <link rel="stylesheet" href="/static/navigation-glass.css?v=2026121301">
   <script defer src="/static/navigation-glass.js?v=2026110702"></script>
 </head>
@@ -148,7 +206,21 @@
     <section class="page active" id="page-today" role="tabpanel">
       <div class="hero">
         <div class="hero-copy"><span class="eyebrow">法律知识中心</span><h1>把知识用在下一步。</h1><p>从一个争点开始，找到可核验、可引用、可复用的法律结论。</p></div>
-        <div class="hero-actions"><div class="search-wrap search-history-wrap"><input id="hero-search" type="search" placeholder="输入争点、案情或法条关键词" autocomplete="off" aria-autocomplete="list"><span class="search-icon">⌕</span><div class="search-history-panel" id="hero-search-history" aria-label="最近搜索" hidden></div></div><div class="context-line"><span class="context-label">当前案件</span><span class="case-picker"><button class="context-button" id="case-toggle" type="button" aria-expanded="false" aria-controls="case-menu">未选择案件</button><div class="case-menu" id="case-menu" hidden><input id="case-search" placeholder="搜索案件" autocomplete="off"><div id="case-options"></div></div></span></div><div class="hero-note">只展示已通过且有核验依据的知识，可直接查看原文或加入案件研究。</div></div>
+        <div class="hero-actions"><div class="search-wrap search-history-wrap"><input id="hero-search" type="search" placeholder="输入争点、案情或法条关键词" autocomplete="off" aria-autocomplete="list"><span class="search-icon">⌕</span><div class="search-history-panel" id="hero-search-history" aria-label="最近搜索" hidden></div></div>
+          <div class="context-line">
+            <span class="context-label">当前案件</span>
+            <div class="case-picker">
+              <button class="context-button" id="case-toggle" type="button" aria-expanded="false" aria-controls="case-menu">未选择案件</button>
+              <div class="case-menu" id="case-menu" hidden>
+                <div class="case-menu-search">
+                  <input id="case-search" type="search" aria-label="搜索在办案件" placeholder="搜索案件名称、案号或当事人" autocomplete="off">
+                  <button id="case-menu-close" class="btn-icon" type="button" aria-label="关闭案件选择"><i class="apex-close-icon" aria-hidden="true"></i></button>
+                </div>
+                <div id="case-options"></div>
+              </div>
+            </div>
+          </div>
+          <div class="hero-note">只展示已通过且有核验依据的知识，可直接查看原文或加入案件研究。</div></div>
       </div>
       <div class="today-grid">
         <section class="surface"><div class="surface-head"><div><h2>与你当前工作有关</h2><p id="case-hint">选择案件后，这里会优先显示相关知识</p></div><button class="soft-button" type="button" data-mode="search">查全部</button></div><div class="focus-list" id="case-related"></div></section>
@@ -188,7 +260,7 @@
   <div class="knowledge-case-layer" id="inspector-case-select" hidden>
     <section class="knowledge-case-dialog" role="dialog" aria-modal="true" aria-labelledby="knowledge-case-title">
       <h3 id="knowledge-case-title">选择案件</h3><p>选择要加入案件研究的案件。</p>
-      <input id="inspector-case-search" type="search" placeholder="搜索案件名称" aria-label="搜索案件名称">
+      <input id="inspector-case-search" type="search" placeholder="搜索案件名称、案号或当事人" aria-label="搜索在办案件">
       <div id="inspector-case-options"></div>
       <div class="knowledge-case-actions"><button type="button" id="inspector-case-cancel">取消</button></div>
     </section>
@@ -236,7 +308,16 @@
       }
     }
     function setMode(mode){ state.mode=mode; if(mode!=='search'&&mode!=='governance')hideInspector(); document.querySelectorAll('[data-mode]').forEach(button=>{const active=button.dataset.mode===mode; if(button.closest('.mode-nav')){button.classList.toggle('active',active);button.setAttribute('aria-selected',String(active));}}); document.getElementById('search-bar').hidden=mode!=='search'; document.querySelectorAll('.page').forEach(page=>{const active=page.id===`page-${mode}`; page.classList.toggle('active',active); page.hidden=!active;}); if(mode==='search'){document.getElementById('search-input').focus(); if(!state.results.length||searchResultKey()!==state.searchResultKey)runSearch();} if(mode==='review')loadReview(); if(mode==='governance')loadGovernance(); }
-    function renderCases(){ const selected=state.cases.find(item=>Number(item.id)===state.caseId); document.getElementById('case-toggle').textContent=selected?.title||'未选择案件'; document.getElementById('case-toggle').setAttribute('aria-expanded',String(!document.getElementById('case-menu').hidden)); caseContextPicker.setValue(state.caseId); const context=document.getElementById('search-case-context'); context.innerHTML=selected?`<span>当前案件：${esc(selected.title||'未命名案件')} · 仅对已命中的知识调整排序</span><button type="button" id="search-case-clear">清除案件</button>`:'<span>未限定案件</span>'; document.getElementById('search-case-clear')?.addEventListener('click',()=>{state.caseId=null;localStorage.removeItem('legalKnowledgeCaseId');renderCases();loadHome();runSearch();}); }
+    function renderCases(){
+      const selected=state.cases.find(item=>Number(item.id)===state.caseId);
+      const name=selected ? ApexCasePicker.caseName(selected) : '';
+      caseToggle.textContent=name||'未选择案件';
+      caseToggle.title=name||'选择案件';
+      caseContextPicker.setValue(state.caseId);
+      const context=document.getElementById('search-case-context');
+      context.innerHTML=selected?`<span>当前案件：${esc(name)} · 仅对已命中的知识调整排序</span><button type="button" id="search-case-clear">清除案件</button>`:'<span>未限定案件</span>';
+      document.getElementById('search-case-clear')?.addEventListener('click',()=>{state.caseId=null;localStorage.removeItem('legalKnowledgeCaseId');renderCases();loadHome();runSearch();});
+    }
     function renderRows(target,items,empty){ const root=document.getElementById(target); root.innerHTML=items?.length?items.map(item=>`<button class="knowledge-row" type="button" data-claim-id="${Number(item.id)}"><span><b>${esc(claimTitle(item))}</b><small>${esc(item.statement||'')}</small>${target==='case-related'&&item.case_match_reasons?.length?`<small class="match-reason">${esc(item.case_match_reasons.join(' · '))}</small>`:''}</span><span class="arrow">›</span></button>`).join(''):`<div class="empty">${empty}</div>`; root.querySelectorAll('[data-claim-id]').forEach(button=>button.addEventListener('click',()=>openClaim(Number(button.dataset.claimId)))); }
     function renderHome(){ const home=state.home||{}; renderRows('case-related',home.case_related,'暂未找到与当前案件直接相关的知识。'); renderRows('favorites',home.favorites,'还没有收藏的知识。'); renderRows('recent',home.recent,'最近还没有使用记录。'); document.getElementById('due-count').textContent=home.stats?.due?` · ${home.stats.due}张待复习`:''; document.getElementById('case-hint').textContent=state.caseId?'根据案件类型、争点和办案事项优先推荐':'选择案件后，这里会优先显示相关知识'; document.getElementById('review-hint').textContent=home.stats?.due?`有 ${home.stats.due} 张卡片到期，约5分钟完成。`:'从已通过的知识中建立你的第一轮复习。'; }
     async function loadHome(){ const request=++state.homeRequest; try { const cases={cases:ApexCasePicker.flatten(await ApexCasePicker.load())}; if(request!==state.homeRequest)return; state.cases=cases.cases||[]; if(state.caseId&&!state.cases.some(item=>Number(item.id)===state.caseId)){state.caseId=null;try{localStorage.removeItem('legalKnowledgeCaseId');}catch(e){}} const home=await api(`/api/legal-knowledge/home${state.caseId?`?case_id=${state.caseId}`:''}`); if(request!==state.homeRequest)return; state.home=home; renderCases(); renderHome(); renderDomains(); renderReviewDomains(); if(state.launchClaimId){ const claimId=state.launchClaimId; state.launchClaimId=null; setMode('search'); openClaim(claimId); } } catch(e){ if(request===state.homeRequest)toast(e.message); } }
@@ -258,7 +339,7 @@
     function searchHistoryPanel(input){ return input?.closest('.search-history-wrap')?.querySelector('.search-history-panel'); }
     document.addEventListener('apex:search-dismiss', hideSearchHistoryPanels);
     function hideSearchHistoryPanels(){ document.querySelectorAll('.search-history-panel').forEach(panel=>{panel.hidden=true;}); }
-    function renderSearchHistory(input,show=true){ const panel=searchHistoryPanel(input); if(!panel)return; const needle=String(input.value||'').trim().toLocaleLowerCase(); const entries=getSearchHistory().filter(item=>!needle||item.query.toLocaleLowerCase().includes(needle)); if(!entries.length){panel.hidden=true;return;} panel.innerHTML=`<div class="search-history-head"><span>最近搜索</span><button type="button" class="search-history-clear" data-search-history-clear>清空</button></div>`+entries.map(item=>`<div class="search-history-row"><button type="button" class="search-history-item" data-search-history-select="${esc(item.query)}"><span class="history-icon">⌕</span><span class="history-query">${esc(item.query)}</span></button><button type="button" class="search-history-remove" aria-label="删除 ${esc(item.query)}" data-search-history-remove="${esc(item.query)}">×</button></div>`).join(''); panel.hidden=!show; panel.querySelector('[data-search-history-clear]').addEventListener('click',event=>{event.stopPropagation();writeSearchHistory([]);hideSearchHistoryPanels();}); panel.querySelectorAll('[data-search-history-select]').forEach(button=>button.addEventListener('click',()=>selectSearchHistory(input,button.dataset.searchHistorySelect||''))); panel.querySelectorAll('[data-search-history-remove]').forEach(button=>button.addEventListener('click',event=>{event.stopPropagation();removeSearchHistory(button.dataset.searchHistoryRemove||'');renderSearchHistory(input,true);})); }
+    function renderSearchHistory(input,show=true){ const panel=searchHistoryPanel(input); if(!panel)return; const needle=String(input.value||'').trim().toLocaleLowerCase(); const entries=getSearchHistory().filter(item=>!needle||item.query.toLocaleLowerCase().includes(needle)); if(!entries.length){panel.hidden=true;return;} panel.innerHTML=`<div class="search-history-head"><span>最近搜索</span><button type="button" class="search-history-clear" data-search-history-clear>清空</button></div>`+entries.map(item=>`<div class="search-history-row"><button type="button" class="search-history-item" data-search-history-select="${esc(item.query)}"><span class="history-icon">⌕</span><span class="history-query">${esc(item.query)}</span></button><button type="button" class="search-history-remove" aria-label="删除 ${esc(item.query)}" data-search-history-remove="${esc(item.query)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>`).join(''); panel.hidden=!show; panel.querySelector('[data-search-history-clear]').addEventListener('click',event=>{event.stopPropagation();writeSearchHistory([]);hideSearchHistoryPanels();}); panel.querySelectorAll('[data-search-history-select]').forEach(button=>button.addEventListener('click',()=>selectSearchHistory(input,button.dataset.searchHistorySelect||''))); panel.querySelectorAll('[data-search-history-remove]').forEach(button=>button.addEventListener('click',event=>{event.stopPropagation();removeSearchHistory(button.dataset.searchHistoryRemove||'');renderSearchHistory(input,true);})); }
     function recordSearchHistory(value){ const query=String(value||'').trim(); if(!query)return; const normalized=query.toLocaleLowerCase(); const history=getSearchHistory().filter(item=>item.query.toLocaleLowerCase()!==normalized); history.unshift({query,searchedAt:Date.now(),caseId:state.caseId}); writeSearchHistory(history); const active=document.activeElement; if(active?.matches('#hero-search,#search-input'))renderSearchHistory(active,true); }
     function removeSearchHistory(query){ const normalized=String(query||'').trim().toLocaleLowerCase(); writeSearchHistory(getSearchHistory().filter(item=>item.query.toLocaleLowerCase()!==normalized)); }
     function selectSearchHistory(input,query){ const value=String(query||'').trim(); if(!value)return; input.value=value; hideSearchHistoryPanels(); if(input.id==='hero-search'){ document.getElementById('search-input').value=value; state.results=[]; setMode('search'); }else{ runSearch(); } }
@@ -375,7 +456,7 @@
             </div>
             <div class="inspector-header-tools">
               <span class="inspector-status ${reviewStatusClass(status)}">${reviewStatusLabel(status)}</span>
-              <button class="inspector-close" type="button" aria-label="关闭知识详情" title="${articleClaimEntry?'返回文章':'关闭知识详情'}" id="inspector-close">×</button>
+              <button class="inspector-close" type="button" aria-label="关闭知识详情" title="${articleClaimEntry?'返回文章':'关闭知识详情'}" id="inspector-close"><i class="apex-close-icon" aria-hidden="true"></i></button>
             </div>
           </div>
           <h2 id="inspector-title">${esc(issue.title||'法律结论')}</h2>
@@ -418,14 +499,30 @@
     function closeKnowledgeCasePicker(){
       const input=document.getElementById('inspector-case-search'); ApexCasePicker.get(input)?.destroy();
       document.getElementById('inspector-case-select').hidden=true;
-      document.getElementById('add-to-case')?.focus();
+      document.getElementById('inspector').inert=false;
+      document.getElementById('add-to-case')?.focus({preventScroll:true});
     }
     document.getElementById('inspector-case-cancel').addEventListener('click',closeKnowledgeCasePicker);
     document.getElementById('inspector-case-select').addEventListener('click',event=>{if(event.target.id==='inspector-case-select')closeKnowledgeCasePicker();});
-    document.getElementById('inspector-case-select').addEventListener('keydown',event=>{if(event.key==='Escape'){event.stopPropagation();closeKnowledgeCasePicker();}});
+    document.getElementById('inspector-case-select').addEventListener('keydown',event=>{
+      if(event.isComposing)return;
+      if(event.key==='Escape'){
+        event.preventDefault();
+        event.stopPropagation();
+        closeKnowledgeCasePicker();
+      }else if(event.key==='Tab'){
+        const first=document.getElementById('inspector-case-search');
+        const last=document.getElementById('inspector-case-cancel');
+        if(event.target===(event.shiftKey?first:last)){
+          event.preventDefault();
+          (event.shiftKey?last:first).focus();
+        }
+      }
+    });
     async function addToCase(detail){
       if(!claimCurrent(detail)){claimFeedback('该知识不在有效期间，请先核对原文');return;}
       if(!state.caseId){
+        document.getElementById('inspector').inert=true;
         const panel=document.getElementById('inspector-case-select'); panel.hidden=false;
         const input=document.getElementById('inspector-case-search'); input.value='';
         const picker=ApexCasePicker.attach({input,menu:document.getElementById('inspector-case-options'),inline:true,onSelect:item=>{
@@ -472,10 +569,53 @@
     document.getElementById('review-domain-clear').addEventListener('click',clearReviewDomains);
     document.getElementById('hero-search').addEventListener('focus',event=>renderSearchHistory(event.currentTarget)); document.getElementById('hero-search').addEventListener('input',event=>renderSearchHistory(event.currentTarget)); document.getElementById('hero-search').addEventListener('keydown',event=>{if(event.key==='Enter'){hideSearchHistoryPanels();document.getElementById('search-input').value=event.currentTarget.value;state.results=[];setMode('search');}});
     document.getElementById('search-submit').addEventListener('click',()=>{hideSearchHistoryPanels();runSearch();}); document.getElementById('search-input').addEventListener('focus',event=>renderSearchHistory(event.currentTarget)); document.getElementById('search-input').addEventListener('input',event=>renderSearchHistory(event.currentTarget)); document.getElementById('search-input').addEventListener('keydown',event=>{if(event.key==='Enter'){hideSearchHistoryPanels();runSearch();}});
-    const caseContextPicker=ApexCasePicker.attach({input:document.getElementById('case-search'),menu:document.getElementById('case-options'),inline:true,allowClear:true,clearLabel:'不限定案件',
-      onClear:()=>{state.caseId=null;localStorage.removeItem('legalKnowledgeCaseId');document.getElementById('case-menu').hidden=true;caseContextPicker.close();renderCases();const refresh=loadHome();if(state.mode==='search')refresh.then(()=>runSearch());},
-      onSelect:item=>{state.caseId=Number(item.id);localStorage.setItem('legalKnowledgeCaseId',String(state.caseId));document.getElementById('case-menu').hidden=true;caseContextPicker.close();document.getElementById('case-toggle').setAttribute('aria-expanded','false');const refresh=loadHome();if(state.mode==='search')refresh.then(()=>runSearch());}});
-    document.getElementById('case-toggle').addEventListener('click',()=>{const menu=document.getElementById('case-menu');menu.hidden=!menu.hidden;document.getElementById('case-toggle').setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden){document.getElementById('case-search').value='';document.getElementById('case-search').focus();caseContextPicker.open();}else caseContextPicker.close();}); document.addEventListener('click',event=>{const picker=document.querySelector('.case-picker');if(picker&&!picker.contains(event.target)){document.getElementById('case-menu').hidden=true;caseContextPicker.close();document.getElementById('case-toggle').setAttribute('aria-expanded','false');}if(!event.target.closest('.search-history-wrap'))hideSearchHistoryPanels();}); document.addEventListener('keydown',event=>{if(event.key==='Escape'){const menu=document.getElementById('case-menu');if(!menu.hidden){menu.hidden=true;caseContextPicker.close();document.getElementById('case-toggle').setAttribute('aria-expanded','false');}else if([...document.querySelectorAll('.search-history-panel')].some(panel=>!panel.hidden)){hideSearchHistoryPanels();}else if(!document.getElementById('inspector').hidden)closeInspector();}});
+    const caseToggle=document.getElementById('case-toggle');
+    const caseMenu=document.getElementById('case-menu');
+    const caseSearch=document.getElementById('case-search');
+    const casePicker=caseToggle.closest('.case-picker');
+    const caseContextPicker=ApexCasePicker.attach({
+      input:caseSearch, menu:document.getElementById('case-options'), inline:true,
+      allowClear:true, clearLabel:'不限定案件', onClear:()=>changeCaseContext(null), onSelect:changeCaseContext
+    });
+    function closeCaseMenu(restoreFocus=false){
+      if(caseMenu.hidden)return;
+      caseMenu.hidden=true;
+      caseContextPicker.close();
+      caseToggle.setAttribute('aria-expanded','false');
+      if(restoreFocus)caseToggle.focus({preventScroll:true});
+    }
+    document.getElementById('case-menu-close').addEventListener('click',()=>closeCaseMenu(true));
+    function changeCaseContext(item){
+      state.caseId=item?Number(item.id):null;
+      if(item)localStorage.setItem('legalKnowledgeCaseId',String(state.caseId));
+      else localStorage.removeItem('legalKnowledgeCaseId');
+      closeCaseMenu(true);
+      renderCases();
+      const refresh=loadHome();
+      if(state.mode==='search')refresh.then(()=>runSearch());
+    }
+    caseToggle.addEventListener('click',()=>{
+      if(!caseMenu.hidden){closeCaseMenu(true);return;}
+      caseMenu.hidden=false;
+      caseToggle.setAttribute('aria-expanded','true');
+      caseSearch.value='';
+      caseSearch.focus({preventScroll:true});
+      caseContextPicker.open();
+    });
+    document.addEventListener('click',event=>{
+      // Sorting and paging replace the button before this event reaches the document.
+      if(!event.composedPath().includes(casePicker))closeCaseMenu();
+      if(!event.target.closest('.search-history-wrap'))hideSearchHistoryPanels();
+    });
+    document.addEventListener('focusin',event=>{
+      if(!caseMenu.hidden&&!casePicker.contains(event.target))closeCaseMenu();
+    });
+    document.addEventListener('keydown',event=>{
+      if(event.key!=='Escape'||event.isComposing)return;
+      if(!caseMenu.hidden){event.preventDefault();closeCaseMenu(true);}
+      else if([...document.querySelectorAll('.search-history-panel')].some(panel=>!panel.hidden))hideSearchHistoryPanels();
+      else if(!document.getElementById('inspector').hidden)closeInspector();
+    });
     document.getElementById('inspector-backdrop').addEventListener('click',closeInspector); document.querySelectorAll('[data-gov-tab]').forEach(button=>button.addEventListener('click',()=>{hideInspector();state.govTab=button.dataset.govTab;document.querySelectorAll('[data-gov-tab]').forEach(item=>item.classList.toggle('active',item===button));updateGovernanceStatusControls();loadGovernanceListV2();})); document.getElementById('governance-statuses').addEventListener('click',event=>{const button=event.target.closest('[data-gov-status]');if(!button)return;hideInspector();state.govStatus=button.dataset.govStatus;updateGovernanceStatusControls();loadGovernanceListV2();}); document.getElementById('governance-refresh').addEventListener('click',loadGovernance); document.getElementById('merge-confirm-cancel').addEventListener('click',()=>{state.pendingSuggestionId=null;state.pendingSuggestionIds=[];document.getElementById('merge-confirm-title').textContent='确认合并相似问题？';document.getElementById('merge-confirm-message').textContent='合并后原问题会保留治理记录，并从日常检索中退出。';document.getElementById('merge-confirm').hidden=true;}); document.getElementById('merge-confirm-submit').addEventListener('click',()=>{const id=state.pendingSuggestionId;const ids=state.pendingSuggestionIds;state.pendingSuggestionId=null;state.pendingSuggestionIds=[];document.getElementById('merge-confirm').hidden=true;if(ids.length)processSuggestionBatch(ids,'accept');else if(id)performSuggestionReview(id,'accept');}); document.getElementById('merge-confirm').addEventListener('click',event=>{if(event.target.id==='merge-confirm')document.getElementById('merge-confirm-cancel').click();});
     setTheme(document.documentElement.classList.contains('dark-mode'), false);
     if(articleClaimEntry&&state.launchClaimId){

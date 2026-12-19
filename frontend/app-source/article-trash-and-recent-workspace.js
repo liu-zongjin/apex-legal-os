@@ -67,7 +67,7 @@ function ensureArticleTrashModal() {
     <section class="article-trash-dialog" role="dialog" aria-modal="true" aria-labelledby="article-trash-title" tabindex="-1">
       <header class="article-trash-head">
         <div><h2 id="article-trash-title">知识库回收站</h2><p>每篇文章从删除时起保留30天，到期自动清理。原始上传文件不受影响。</p></div>
-        <button type="button" class="article-trash-close" data-trash-action="close" aria-label="关闭回收站">×</button>
+        <button type="button" class="article-trash-close" data-trash-action="close" aria-label="关闭回收站"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="article-trash-toolbar">
         <label class="article-trash-select-all"><input type="checkbox" id="article-trash-select-all">选择已加载</label>

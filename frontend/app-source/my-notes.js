@@ -15,7 +15,6 @@ function mountMyNotes(page) {
     sort: 'M4 6h10M4 11h7M4 16h4M17 5v14m-4-4 4 4 4-4',
     batch: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12l3 3 5-6',
     check: 'M4 12l5 5L20 6',
-    close: 'M6 6l12 12M18 6 6 18',
     prev: 'm15 5-7 7 7 7', next: 'm9 5 7 7-7 7', down: 'm6 9 6 6 6-6',
     expand: 'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
     shrink: 'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5',
@@ -98,7 +97,7 @@ function mountMyNotes(page) {
         </div>
         <div class="mn-find">
           ${icon('search')}<input id="my-notes-search" data-apex-page-search autocomplete="off" aria-label="搜索笔记" placeholder="搜索笔记、摘录和来源">
-          ${button('clear', 'close', '清空搜索', '', 'hidden')}
+          ${button('clear', '', '清空搜索', '<i class="apex-close-icon-sm" aria-hidden="true"></i>', 'hidden')}
           ${button('scope', '', '搜索范围', `<span>全部</span>${icon('down')}`, menu)}
         </div>
         <div class="mn-head-actions">
@@ -572,7 +571,7 @@ function mountMyNotes(page) {
     find('.mn-main').inert = true;
     overlay.hidden = false;
     overlay.innerHTML = `<section class="mn-editor" role="dialog" aria-modal="true" aria-labelledby="mn-edit-title">
-      <header><h2 id="mn-edit-title">${note ? '编辑笔记' : '新建笔记'}</h2><i></i>${button('cancel','close','关闭编辑')}</header>
+      <header><h2 id="mn-edit-title">${note ? '编辑笔记' : '新建笔记'}</h2><i></i>${button('cancel', '', '关闭编辑', '<i class="apex-close-icon" aria-hidden="true"></i>')}</header>
       <div class="mn-choice"></div>
       ${note?.selected_text ? `<blockquote>${escapeHtml(note.selected_text)}</blockquote>` : ''}
       <textarea aria-label="笔记正文" placeholder="写下你的想法，可用 #标签 或【标记】整理…"></textarea>

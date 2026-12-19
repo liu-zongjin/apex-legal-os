@@ -412,6 +412,26 @@
       "source": "backend/article_editor.py"
     },
     {
+      "method": "GET",
+      "path": "/api/articles/{article_id}/questions",
+      "source": "backend/article_question_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/articles/{article_id}/questions",
+      "source": "backend/article_question_routes.py"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/articles/{article_id}/questions/{thread_id}",
+      "source": "backend/article_question_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/articles/{article_id}/questions/{thread_id}",
+      "source": "backend/article_question_routes.py"
+    },
+    {
       "method": "POST",
       "path": "/api/articles/{article_id}/relation-open",
       "source": "backend/knowledge_center.py"
@@ -1757,6 +1777,11 @@
       "source": "backend/judicial_messages.py"
     },
     {
+      "method": "POST",
+      "path": "/api/case-manager/judicial-messages/setup/{action}",
+      "source": "backend/judicial_messages.py"
+    },
+    {
       "method": "GET",
       "path": "/api/case-manager/judicial-messages/status",
       "source": "backend/judicial_messages.py"
@@ -1829,6 +1854,11 @@
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/ignore",
+      "source": "backend/judicial_messages.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/judicial-messages/{message_id}/preservation-scan",
       "source": "backend/judicial_messages.py"
     },
     {

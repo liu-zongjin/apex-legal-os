@@ -15,6 +15,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import httpx
 
 from .ai_config import PKULAW_MCP_AUTHORIZATION
+from .legal_provisions import _find_title_spans
 from .case_authority import case_authority_level
 from .case_issue import build_fact_fingerprint, build_search_constraints, constraint_hit, evaluate_case_fit, match_tier_order
 
@@ -445,23 +446,6 @@ def _article_number_value(text: str) -> Optional[int]:
             section += (digit or 1) * _CN_UNITS[ch]
             digit = 0
     return total + section + digit
-
-
-def _find_title_spans(text: str) -> List[Tuple[int, int]]:
-    """按配对的《》扫描法规名称区间，支持名称内嵌套书名号（如《关于适用《民诉法》的解释》）。"""
-    spans: List[Tuple[int, int]] = []
-    depth, start = 0, -1
-    for index, ch in enumerate(text):
-        if ch == "《":
-            if depth == 0:
-                start = index
-            depth += 1
-        elif ch == "》" and depth:
-            depth -= 1
-            if depth == 0 and start != -1:
-                spans.append((start, index + 1))
-                start = -1
-    return spans
 
 
 def _article_hints(query: str) -> List[Tuple[str, str]]:

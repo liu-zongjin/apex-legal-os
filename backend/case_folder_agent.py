@@ -17,7 +17,7 @@ from . import ai_context, ai_input, case_files as cf
 from .case_folder_focus import (EVIDENCE_LIST, SECONDARY, STATEMENT_FORM, STATEMENT_RULES,
                                 addressed_to, issue_strength, related_terms, retrieval_statement_focus)
 from .case_folder_materials import Materials
-from .case_local_compute import TOOL_HELP, calculate
+from .case_local_compute import TABLE_HELP, TOOL_HELP, calculate
 from .case_visualization import _search_terms
 from .file_vision import VISUAL_SUFFIXES
 from .legal_knowledge import parse_model_json
@@ -119,9 +119,23 @@ def _preferred_original(item):
             and not SECONDARY.search(item.relative) and not EVIDENCE_LIST.search(item.name))
 
 
+def _claim_source(item):
+    """Filename hints for picking distinct originals, never for establishing their contents."""
+    if _indirect(item):
+        return None
+    if '反诉' not in item.name and re.search(r'起诉状|民事诉状', item.name):
+        return '起诉状'
+    if '判决' in item.name:
+        return '终审判决' if re.search(r'二审|终审|民终', item.relative) else '其他判决'
+    return None
+
+
 def _rank(m, terms, query='', offset=0, names_only=False, focus=None):
     hits = {} if names_only else m.cache_hits(terms)
     representatives = {}
+    compare_claims = (not query and not names_only and not focus and not m.case_research
+                      and re.search(r'(?<![上反申])诉请|诉讼请求|原告的?请求|起诉状', m.original_question)
+                      and re.search(r'判决|判付|判项|终审|裁判|判赔|改判|二审', m.original_question))
 
     def ranked():
         for n, item in m.entries.items():
@@ -134,8 +148,14 @@ def _rank(m, terms, query='', offset=0, names_only=False, focus=None):
                     score = _statement_score(item, *focus, score)
             if query and not score:
                 continue
+            # “诉请” and “起诉状” can share no search terms before text is cached.
+            source = _claim_source(item) if compare_claims else None
+            if source:
+                score = max(score, 1)
             key = (-score, not DISCOVERY.search(name), n)
-            if (focus and score or m.case_research and not query and not names_only) and (
+            if source:
+                representatives[source] = min(key, representatives.get(source, key))
+            elif (focus and score or m.case_research and not query and not names_only) and (
                     form := STATEMENT_FORM.search(item.name)):
                 role = form[0]
                 representatives[role] = min(key, representatives.get(role, key))
@@ -147,8 +167,9 @@ def _rank(m, terms, query='', offset=0, names_only=False, focus=None):
         # Hundreds of dated copies of one pleading should not hide the only
         # response. Keep the best member of each form before cutting to 32.
         unique = set(representatives.values())
-        others = [key for key in shortlist if key not in unique]
-        shortlist = sorted([*unique, *others[:32 - len(unique)]])
+        others = [key for key in shortlist if key not in unique][:32 - len(unique)]
+        # Reserve the same three first-read slots across claims and rulings.
+        shortlist = sorted(unique) + others if compare_claims else sorted([*unique, *others])
     return [(n, -neg) for neg, _, n in shortlist]
 
 
@@ -418,6 +439,7 @@ async def _smart(m, budget):
     if m.progress:
         m.progress(f'已检索 {len(m.entries)} 份文件的路径和 {m.indexed} 份缓存正文，正在定位相关材料')
     rows, seen, observations = [], set(), []
+    complete_text = set()
     relevant = [(n, score) for n, score in ranked if score]
     directory = _directory(m, relevant or ranked)
     m.calculations = []
@@ -443,6 +465,8 @@ async def _smart(m, budget):
             best[0]['targeted'] = True
         if len(best) < len(found):
             m.warnings.append('长文档已按问题选段。')
+        elif item.suffix not in TABLES and item.suffix not in VISUAL_SUFFIXES:
+            complete_text.add(n)
         rows.extend(best)
         observations.append([n, best[0]['locator'], _passage(best[0]['chunk_text'], needles, 480)])
         return True
@@ -474,6 +498,13 @@ async def _smart(m, budget):
         seeds = [n for n, _ in ranked if DISCOVERY.search(m.entries[n].name)][:2]
     if not seeds and not page_request and len(m.entries) <= 3:
         seeds = list(m.entries)
+    # Fill unused first-pass slots in a small selection. A matching filename
+    # can hide the only link between the subject and an identifier elsewhere.
+    if (not page_request and not focus and len(terms) >= 2 and 0 < len(seeds) < len(m.entries) <= 3
+            and m.indexed < len(m.entries)
+            and any(n not in seeds and item.suffix in {'.txt', '.md'} for n, item in m.entries.items())):
+        matches = await cf._run_in_thread(m.grep, terms, 2)
+        seeds.extend(n for n in matches if n not in seeds and m.entries[n].suffix in {'.txt', '.md'})
     if m.selected and not page_request:
         # Keep separately selected originals in the first batch even when a
         # directory contains hundreds of documents with matching filenames.
@@ -526,8 +557,17 @@ async def _smart(m, budget):
         if not m.planner or (not rows and m.pending and (
                 not m.grant or (m.grant == 'declined' and len(m.entries) == 1))):
             break
-        if rows and len(m.entries) == 1 and not CALC.search(m.question) and not m.page_counts:
-            break
+        if rows and not m.page_counts and not CALC.search(m.question):
+            if len(m.entries) == 1:
+                break
+            # Only skip a redundant search when every selected original is already
+            # available, unabridged. UTF-8 bytes bound the local token estimate.
+            if (turn == 0 and len(complete_text) == len(m.entries) and len(rows) <= 100
+                    and not (m.failures or m.pending or m.unreadable or m.unsupported)
+                    and not re.search(r'差额|相差|还差|剩余|尚欠|还欠|余额|共计|加总|减去|扣除|到期|届满|截止日|违约金|日历日|自然日|工作日', m.question)
+                    and sum(len(cf._file_block(999, row).encode()) + 60 for row in rows) <= budget):
+                m.trace.append('所选原文已全部调阅且能放入本轮回答，省略追加检索。')
+                break
         m.visible.update(i for i, _ in directory)
         data = {'问题': m.question, '目录候选(编号,相对路径)': directory,
                 '已调阅(编号,位置,总页数,节选)': _summary(m, rows, terms),
@@ -543,7 +583,8 @@ async def _smart(m, budget):
         if m.progress:
             m.progress(f'正在核对线索并判断是否补查（第 {turn+1} 轮）')
         rules = STATEMENT_RULES + '优先补查不同来源的直接表述，避免重复检查同页。' if focus else ''
-        plan = await _plan(m, TOOLS + rules, data)
+        table_help = TABLE_HELP if any(m.entries[n].suffix in TABLES for n in m.visible) else ''
+        plan = await _plan(m, TOOLS + table_help + rules, data)
         calls = plan.get('calls')
         if not isinstance(calls, list):
             if plan:
@@ -561,7 +602,7 @@ async def _smart(m, budget):
             break
         reviews = list(dict.fromkeys(op['focus'].strip() for op in active if op.get('tool') == 'review'
                                     and isinstance(op.get('focus'), str) and op['focus'].strip()))[:2]
-        if reviews and _room(6):
+        if reviews and not m.visible.issubset(m.opened) and _room(6):
             if m.progress:
                 m.progress('正在分别核查子问题所需材料')
             suggestions = await asyncio.gather(*(_review(m, focus, data) for focus in reviews))
@@ -721,8 +762,12 @@ async def retrieve(scope, question, model, db, parse_file, call_ai, progress, bu
     if m.failures:
         trace.append('未能调阅或计算：' + '、'.join(m.entries[i].relative[:160] for i in islice(m.failures, 12)))
     calculations = getattr(m, 'calculations', [])
+    rules = RULES + (STATEMENT_RULES if m.issue_terms else '')
+    if any(re.search(r'合计|总计|小计|汇总', row['chunk_text']) for row in rows):
+        rules += ('从汇总推断归属时，先列明细、范围、单位、笔数和拆分条件，再组合验算，排除数量为零或不符合合计的选项。'
+                  '最后才给一次结论，勿在开头预判。唯一解列式说明，多解只保留可行范围，资料不全须说明。')
     scope.update(file_reading=report, trace=trace, verify_sources=m.verify_answer,
-                 instructions=RULES + (STATEMENT_RULES if m.issue_terms else '') + '\n' + summary + '\n'
+                 instructions=rules + '\n' + summary + '\n'
                  + '\n'.join(dict.fromkeys(m.warnings))[:600],
                  computations=('\n本地算式（由模型列式，须核对输入与依据）：\n' + '\n'.join(calculations)) if calculations else '')
     return rows, [summary, *list(dict.fromkeys(m.warnings))[:10]]
@@ -730,8 +775,10 @@ async def retrieve(scope, question, model, db, parse_file, call_ai, progress, bu
 
 async def combined_rows(scope, question, model, rows, budget, call_ai, progress):
     """Review every full-mode span before selecting groundable sources for a smaller shared prompt."""
+    if scope['file_reading']['mode'] != 'full':
+        return rows, []
     cost = sum(ai_context.tokens(cf._file_block(9999, row)) + 64 for row in rows)
-    if scope['file_reading']['mode'] != 'full' or cost < budget * .75:
+    if cost < budget * .75:
         return rows, []
     notes = []
     brief, _, _, spans, batches = await cf._answer_complete_files(

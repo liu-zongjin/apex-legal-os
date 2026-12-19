@@ -31,8 +31,8 @@
 .apex-preview :is(button, input, [tabindex]):focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: -2px; }
 .apex-preview button:disabled { opacity: .35; cursor: default; }
 .apex-preview [data-download] { color: var(--kb-theme-ink); font-weight: 550; }
-.apex-preview :is([data-close],[data-minus],[data-plus],[data-prev],[data-next]) {
-  font-size: var(--apex-close-glyph); line-height: 1; padding: 0;
+.apex-preview :is([data-minus],[data-plus],[data-prev],[data-next]) {
+  font-size: 22px; line-height: 1; padding: 0;
 }
 .apex-preview-stage {
   flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;

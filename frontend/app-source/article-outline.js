@@ -710,9 +710,7 @@ function readerPaneButton(name, title) {
 }
 
 function readerCloseButton(name, label, action) {
-  return `<button type="button" class="btn-icon reader-close-${name}" aria-label="${label}" onclick="${action}">
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M3 13L13 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-  </button>`;
+  return `<button type="button" class="btn-icon reader-close-${name}" aria-label="${label}" onclick="${action}"><i class="apex-close-icon" aria-hidden="true"></i></button>`;
 }
 
 function renderReaderTocPane(toc, bodyElId, tabId = '') {

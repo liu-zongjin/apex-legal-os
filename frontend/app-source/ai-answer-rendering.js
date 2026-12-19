@@ -553,7 +553,8 @@ function _renderOneMessage(chatArea, record) {
   const delBtn = document.createElement('button');
   delBtn.className = 'ask-msg-del-btn';
   delBtn.title = '删除';
-  delBtn.innerHTML = `<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+  delBtn.setAttribute('aria-label', '删除消息');
+  delBtn.innerHTML = '<i class="apex-close-icon-sm" aria-hidden="true"></i>';
   delBtn.onclick = async (e) => {
     e.stopPropagation();
     if (await deleteAskRecord(id) === false) return;

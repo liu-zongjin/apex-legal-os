@@ -368,7 +368,7 @@ function renderAskQuarkScopeSelected() {
   if (!host) return;
   askQuarkScopeCacheNames(askQuarkFolderScopes);
   host.innerHTML = askQuarkFolderScopes.length
-    ? askQuarkFolderScopes.map(folder => `<span class="ask-quark-scope-chip">${ApexFilePicker.folderIcon}<span class="ask-quark-scope-chip-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(folder.name)}" data-quark-action="remove" data-fid="${escapeHtml(folder.fid)}"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></span>`).join('')
+    ? askQuarkFolderScopes.map(folder => `<span class="ask-quark-scope-chip">${ApexFilePicker.folderIcon}<span class="ask-quark-scope-chip-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(folder.name)}" data-quark-action="remove" data-fid="${escapeHtml(folder.fid)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>`).join('')
     : '';
 }
 

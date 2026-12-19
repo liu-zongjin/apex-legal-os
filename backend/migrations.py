@@ -513,6 +513,32 @@ def _repair_judgment_reminders(connection):
     repair_legacy_judgment_reminders(connection)
 
 
+def _add_article_questions(connection: sqlite3.Connection) -> None:
+    """Keep each completed turn with its article, including during trash recovery."""
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS article_questions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            thread_id TEXT NOT NULL,
+            selected_text TEXT NOT NULL,
+            selection_anchor TEXT NOT NULL,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            model_used TEXT NOT NULL,
+            web_status TEXT NOT NULL,
+            web_search_warning TEXT NOT NULL DEFAULT '',
+            external_sources TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL
+        )
+    """)
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_article_questions_article ON article_questions(article_id, id)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_article_questions_thread ON article_questions(article_id, thread_id, id)"
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     (1, "baseline_pre_numbered_schema", _baseline),
     (2, "series_detail_field_mappings", _add_series_detail_field_mappings),
@@ -547,6 +573,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     (31, "preservation_renewals", _add_preservation_renewals),
     (32, "judicial_automation", _add_judicial_automation),
     (33, "repair_judgment_reminders", _repair_judgment_reminders),
+    (34, "article_questions", _add_article_questions),
 )
 
 

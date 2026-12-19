@@ -43,6 +43,22 @@ class ReasoningTests(unittest.IsolatedAsyncioTestCase):
                 await main._call_ai_with_fallback('deepseek-flash', [{'role':'user','content':'规划'}], max_tokens=500)
             self.assertEqual(calls[-1]['thinking']['type'], 'disabled')
             self.assertEqual(calls[-1]['max_tokens'], 500)
+            for selected in ('', 'fast', 'high'):
+                ai_input.SCOPE.get()['reasoning_effort'] = selected
+                with patch.object(main, '_get_api_config', return_value=('https://example.test', 'key', 'deepseek-flash')), patch.object(main, 'ai_http_client', client), patch.object(main, '_ai_fallback_models') as alternatives:
+                    await main._call_ai_with_fallback('deepseek-flash', [{'role':'user','content':'复核'}],
+                                                      max_tokens=450, quote_review=True)
+                alternatives.assert_not_called()
+                self.assertEqual(calls[-1].get('reasoning_effort'), None if selected == 'fast' else 'low')
+                self.assertEqual(calls[-1]['max_tokens'], 450 if selected == 'fast' else 4546)
+                self.assertEqual(ai_input.SCOPE.get()['reasoning_effort'], selected)
+            ai_input.SCOPE.get()['reasoning_effort'] = 'fast'
+            for model in ('deepseek-v4-pro', 'deepseek-v4.1-flash-1214'):
+                with patch.object(main, '_get_api_config', return_value=('https://example.test', 'key', model)), patch.object(main, 'ai_http_client', client):
+                    await main._call_ai_with_fallback(model, [{'role':'user','content':'快速复核'}],
+                                                      max_tokens=450, quote_review=True)
+                self.assertEqual(calls[-1]['thinking']['type'], 'disabled')
+                self.assertNotIn('reasoning_effort', calls[-1])
         finally:
             ai_input.SCOPE.reset(scope)
 

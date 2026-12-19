@@ -85,7 +85,7 @@ body.dark-mode .mn-workspace {
 .mn-workspace .mn-primary:enabled:hover { color: white; background: var(--kb-theme-hover); }
 .mn-icon { width: 18px; height: 18px; flex: none; display: block; }
 .mn-i-more { stroke-width: 3.7; }
-.mn-workspace i { flex: 1; }
+.mn-workspace i:not([class]) { flex: 1; }
 .mn-workspace :is(h1,h2,h3,p,blockquote) { margin: 0; padding: 0; color: inherit; }
 .mn-workspace :is(.mn-scroll, .mn-rows, .mn-rail, .mn-options, .mn-popup) {
   overflow: auto;

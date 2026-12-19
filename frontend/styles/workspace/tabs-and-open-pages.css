@@ -53,6 +53,103 @@ body.sidebar-collapsed .tab-bar {
   padding: 0 6px;
 }
 
+/* 空栏入口占用首个标签的位置，尺寸和操作区保持独立。 */
+.tab-case-home-entry {
+  pointer-events: auto;
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  gap: var(--apex-space-2);
+  margin-inline: 1px;
+  padding-inline: var(--apex-space-3);
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--apex-radius-xl);
+  color: color-mix(in srgb, var(--apex-text-secondary), var(--apex-text) 12%);
+  background: transparent;
+  font: 500 12.5px/1 var(--apex-font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--apex-duration-fast) ease;
+}
+
+.tab-case-home-entry:is(:hover, :focus-visible) {
+  color: var(--kb-theme-ink);
+}
+.tab-case-home-entry:focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -2px;
+}
+
+@media (min-width: 761px) {
+  /* 浅底向空栏渐隐，不占用滚动区额外留出的阴影空间。 */
+  body.no-open-tabs #tab-bar-tabs {
+    background: radial-gradient(ellipse 48% 50% at 10% 50%,
+                color-mix(in srgb, var(--apex-text-secondary) 6%, transparent), transparent)
+                0 0 / 100% calc(100% - var(--apex-space-4)) no-repeat;
+  }
+  .tab-case-home-entry svg {
+    margin-inline-end: var(--apex-space-2);
+    fill: color-mix(in srgb, currentColor 8%, transparent);
+  }
+  .tab-case-home-entry:is(:hover, :focus-visible) {
+    background: linear-gradient(90deg, transparent, var(--kb-theme-soft) 18% 78%, transparent);
+  }
+  .tab-case-home-entry::after {
+    content: "";
+    width: 5px;
+    height: 5px;
+    margin-inline-end: var(--apex-space-1);
+    border: solid currentColor;
+    border-width: 1.4px 1.4px 0 0;
+    transform: rotate(45deg);
+    opacity: 0;
+    transition: opacity var(--apex-duration-fast) ease;
+  }
+  .tab-case-home-entry:is(:hover, :focus-visible)::after {
+    opacity: .7;
+  }
+}
+
+@media (max-width: 760px) {
+  .no-open-tabs #tab-bar-tabs { container-type: inline-size; }
+  .tab-case-home-entry {
+    margin-inline: auto;
+    height: 40px;
+    padding: 0 var(--apex-space-2);
+    gap: var(--apex-space-1);
+    font: 580 13px/1 var(--apex-font-sans);
+    border-color: var(--apex-glass-border);
+    color: color-mix(in srgb, var(--apex-text) 80%, var(--text-secondary));
+    background: linear-gradient(165deg, var(--apex-surface), var(--apex-glass));
+    box-shadow: var(--apex-shadow-sm), 0 3px 10px -3px var(--apex-border-subtle);
+    transition: color var(--apex-duration-fast) ease, border-color var(--apex-duration-fast) ease,
+                box-shadow var(--apex-duration-normal) var(--apex-ease);
+  }
+  .tab-case-home-entry svg { width: 18px; height: 18px; color: var(--kb-theme-ink); }
+  .tab-case-home-entry:is(:hover, :focus-visible) {
+    border-color: var(--kb-theme-line);
+    box-shadow: 0 1px var(--apex-space-2) var(--kb-theme-soft);
+  }
+  @container (width < 120px) {
+    .tab-case-home-entry { width: 100%; padding: 0; font-size: 12px; }
+    .tab-case-home-entry svg { display: none; }
+  }
+}
+
+@media (min-width: 761px) and (prefers-reduced-transparency: reduce) {
+  body.no-open-tabs #tab-bar-tabs { background: none; }
+  .tab-case-home-entry:is(:hover, :focus-visible) { background: var(--kb-theme-surface); }
+}
+
+@media (max-width: 760px) and (prefers-reduced-transparency: reduce) {
+  .tab-case-home-entry { background: var(--apex-surface-solid); }
+}
+
+body .tab-case-home-entry:active { background: var(--kb-theme-surface); }
+
 /* 标签项：悬浮胶囊（Apple 极简风） */
 .tab-item {
   display: flex;
@@ -92,12 +189,11 @@ body.sidebar-collapsed .tab-bar {
     0 0 0 1px rgba(15, 23, 42, .045);
 }
 
-/* 已打开文章折叠组：文章页统一收纳，工具页仍使用普通独立标签。 */
+/* 已打开文章折叠组 */
 .article-tab-group {
   min-width: 176px;
   max-width: 260px;
   overflow: visible;
-  cursor: default;
 }
 
 .article-tab-count {
@@ -222,17 +318,17 @@ body.sidebar-collapsed .tab-bar {
 }
 
 .article-tab-menu-close {
-  width: 22px;
-  height: 22px;
+  width: var(--apex-space-6);
+  height: var(--apex-space-6);
   border: 0;
   border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  color: var(--text-muted);
+  color: var(--apex-text-secondary);
   background: transparent;
-  opacity: .45;
+  opacity: .82;
   cursor: pointer;
   transition: opacity .14s ease, background .14s ease, color .14s ease;
 }
@@ -338,6 +434,15 @@ body.tab-reordering .tab-item {
   cursor: pointer;
   transition: all 0.15s ease;
 }
+
+/* 批量关闭使用叠页图标，保留原关闭按钮的点击区域。 */
+#tab-bar-close-all-btn {
+  min-width: var(--apex-close-hit);
+  min-height: var(--apex-close-hit);
+  flex-shrink: 0;
+  padding: 0;
+}
+#tab-bar-close-all-btn:focus-visible { outline: 2px solid var(--kb-theme-ink); }
 
 .tab-bar-text-btn {
   width: auto;
@@ -530,7 +635,7 @@ body.sidebar-collapsed .tab-content-area {
 }
 
 /* ─────────────────────────────────────────────
-   已打开页面总览（长按 Command）
+   已打开页面总览
 ───────────────────────────────────────────── */
 .open-pages-overview {
   --stella-overlay-blur: 22px;
@@ -688,6 +793,23 @@ body.sidebar-collapsed .tab-content-area {
   font-size: 11px;
   white-space: nowrap;
 }
+
+.open-pages-overview[data-group] :is(.open-pages-overview-categories, .open-pages-overview-hint),
+.open-pages-overview:not([data-group]) .open-pages-group-close { display: none; }
+
+.open-pages-group-close {
+  flex: none;
+  align-self: center;
+  width: var(--apex-close-hit);
+  height: var(--apex-close-hit);
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.22);
+  background: rgba(255,255,255,.09);
+  color: #fff;
+  cursor: pointer;
+}
+.open-pages-group-close:hover { background: rgba(255,255,255,.18); }
+.open-pages-group-close:focus-visible { outline: 2px solid currentColor; }
 
 .open-pages-overview-hint kbd {
   min-width: 25px;
@@ -920,7 +1042,7 @@ body.sidebar-collapsed .tab-content-area {
   background: rgba(242,244,248,.82);
 }
 
-.open-page-preview-chrome i {
+.open-page-preview-chrome > i {
   width: 11px;
   height: 11px;
   border-radius: 50%;
@@ -937,6 +1059,7 @@ body.sidebar-collapsed .tab-content-area {
 }
 
 .open-page-card-close {
+  --apex-close-glyph-sm: 9px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1208,6 +1331,7 @@ body.open-pages-overview-active {
 @media (max-width: 760px) {
   .open-pages-overview { padding: 20px 14px; }
   .open-pages-overview-header { align-items: flex-start; }
+  .open-pages-overview[data-group] .open-pages-overview-brand { display: none; }
   .open-pages-overview-hint { display: none; }
   .open-pages-category-grid { grid-template-columns: 1fr; gap: 18px; }
   .open-page-preview { aspect-ratio: auto; }

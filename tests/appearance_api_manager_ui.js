@@ -9,7 +9,7 @@ let profile={user_name:'新用户',firm_name:'',firm_logo:'',firm_code:'',firm_a
 const builtin={id:'deepseek',name:'DeepSeek',caption:'fixture',models:[{model:'deepseek-flash',label:'测试模型',hidden:false}],configured:false,api_url:'https://example.test/chat/completions',color:'#64748b'};
 const qianwen={...builtin,id:'qianwen',name:'千问 AI 平台',caption:'通义千问',portal_url:'https://platform.qianwenai.com/home/api-keys',
  api_url:'https://fixture.test/v1/chat/completions',models:['base','plus'].map(id=>({model:'qianwen:'+id,label:'千问 '+id,hidden:false}))};
-let syncGate, syncCalls=[];
+let syncGate, syncCalls=[], purposeWrites=[];
 function catalog(){
  const providers=[builtin,qianwen,...(custom?[publicCustom()]:[])];
  return {providers,default_provider:'deepseek',default_model:'deepseek-flash',default_label:builtin.models[0].label,
@@ -21,7 +21,7 @@ const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://fixture');
  if(url.pathname==='/settings'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<meta charset="utf-8"><link rel="stylesheet" href="/static/apex-design-tokens.css"><link rel="stylesheet" href="/static/apex-appearance.css"><style>body{padding:32px;max-width:900px;font:14px var(--apex-font-sans)}button{padding:10px;border-radius:10px}#settings-brand-main{padding:24px;background:var(--apex-surface-muted)}</style><script>let askContext=null;${functions}\n${listener}</script><script src="/static/apex-appearance.js" defer></script><div id="greetingUsername"></div><div id="ask-chat-area"><div class="ask-welcome"><p></p></div></div>${settings}`);return;}
  if(url.pathname==='/ai-api-manager'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(fs.readFileSync(path.join(root,'frontend/ai-api-manager.html')));return;}
- if(url.pathname==='/settings-frame'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<script>window.modelChanges=0;window.addEventListener("apex:ai-models-changed",()=>modelChanges++)</script><iframe style="width:100%;height:95vh" src="/ai-api-manager"></iframe>');return;}
+ if(url.pathname==='/settings-frame'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<script>window.modelChanges=0;window.addEventListener("apex:ai-models-changed",()=>modelChanges++);window.purposeChanges=[];window.addEventListener("apex:ai-purpose-models-changed",event=>purposeChanges.push(event.detail))</script><iframe style="width:100%;height:95vh" src="/ai-api-manager"></iframe>');return;}
  if(url.pathname==='/mingsi-meeting' || url.pathname==='/quick-approval'){
   if(url.searchParams.get('experience')==='1'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<p id="experience">已进入体验页面</p>');return;}
   res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<meta name="stella-experience-route" content="${url.pathname}"><script src="/static/apex-customization.js" defer></script><label><input type="checkbox" id="customization-remember">知悉以上情况，不再提示</label><button id="customization-continue">打开明思律所版本体验</button>`);return;
@@ -38,8 +38,12 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/api/ai-providers/qianwen'&&req.method==='PUT'){
    lastPayload=payload;qianwen.configured=true;qianwen.key_masked='••••••••';json(res,{success:true,provider:qianwen});return;
   }
+  if(url.pathname==='/api/ai-providers/qianwen/models'&&req.method==='PUT'){
+   qianwen.models.find(item=>item.model===payload.model).hidden=payload.hidden;
+   json(res,{success:true});return;
+  }
   if(url.pathname==='/api/ai-providers/purposes'){
-   if(req.method==='PUT')purpose=payload.purpose_models;
+   if(req.method==='PUT'){purposeWrites.push(payload.purpose_models);Object.assign(purpose,payload.purpose_models);}
    json(res,{purposes:['judicial_messages','hearing_notice','case_intake'].map((key,i)=>({key,label:['司法短信分析','传票与开庭通知分析','新建案件智能识别'][i],overridden:!!purpose[key],selected_model:purpose[key]||'',model:purpose[key]||'deepseek-flash'}))});return;
   }
   if(url.pathname==='/api/ai-providers/custom'&&req.method==='POST'){lastPayload=payload;custom={...payload,id:'custom_1234567890abcdef'};json(res,{provider:publicCustom()});return;}
@@ -73,6 +77,8 @@ const server=http.createServer(async(req,res)=>{
   assert.equal(await page.locator('#configuredCount').innerText(),'0');assert.equal(await page.locator('#configuredCount').locator('..').innerText(),'0个');
   assert.equal(await page.locator('#purposeContent').isHidden(),true);await page.locator('#purposeToggle').click();assert.equal(await page.locator('#purposeToggle').getAttribute('aria-expanded'),'true');
   assert.equal(await page.locator('[data-purpose-provider="judicial_messages"]').inputValue(),'');assert.equal(await page.locator('.purpose-name small').count(),0);
+  assert.equal(await page.locator('[data-purpose-provider="judicial_messages"] option').count(),1);
+  assert.equal(await page.locator('[data-purpose-provider="hearing_notice"] option').count(),3);
   await page.getByRole('button',{name:'接入 ChatGPT / OpenAI API',exact:true}).click();
   assert.equal(await page.locator('#apiUrl').inputValue(),'https://api.openai.com/v1/responses');assert.equal(await page.locator('#protocolResponses').getAttribute('aria-pressed'),'true');
   await page.locator('#customModels').fill('wire-model\nsecond-model');await page.locator('#apiKey').fill('fixture-key-never-real');
@@ -173,6 +179,61 @@ const server=http.createServer(async(req,res)=>{
   assert.equal(await frame.locator('#defaultModelSelect').inputValue(),'qianwen:base');
   assert.equal(await frame.locator('#defaultModelSelect option:checked').innerText(),'千问 更新版');
   assert.deepEqual(syncCalls,['','','?force=true','','']);
+  const smsProvider=frame.locator('[data-purpose-provider="judicial_messages"]');
+  const sms=frame.locator('[data-purpose="judicial_messages"]');
+  const smsChanged=async value=>{
+   purpose.judicial_messages=value;
+   const previous=await sms.elementHandle();
+   const refresh=page.waitForResponse(response=>response.url().endsWith('/api/ai-providers/purposes')&&response.request().method()==='GET');
+   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('apex:ai-purpose-models-changed',{detail:{source:'judicial-messages',keys:['judicial_messages']}})));
+   await refresh;
+   await previous.waitForElementState('hidden');
+  };
+  const saveChanges=async key=>{
+   const index=await page.evaluate(()=>purposeChanges.length);
+   await frame.locator('#savePurposeBtn').click();
+   await page.waitForFunction(n=>purposeChanges.length>n,index);
+   assert.deepEqual(await page.evaluate(()=>purposeChanges.at(-1)),{keys:[key],source:'ai-api-manager'});
+  };
+  assert.deepEqual(await smsProvider.locator('option').allTextContents(),['跟随 AI 默认 API','千问 AI 平台']);
+  await smsChanged('deepseek-flash');
+  await sms.locator('option:checked:disabled').waitFor({state:'attached'});
+  assert.match(await sms.locator('option:checked').innerText(),/未配置/);
+  assert.equal(await sms.inputValue(),'deepseek-flash');
+  assert.equal(await frame.locator('[data-purpose="case_intake"]').inputValue(),'qianwen:plus');
+  await saveChanges('case_intake');
+  assert.deepEqual(purposeWrites.at(-1),{case_intake:'qianwen:plus'});
+  assert.equal(purpose.judicial_messages,'deepseek-flash');
+  await smsChanged('qianwen:plus');
+  await sms.locator('option:checked[value="qianwen:plus"]').waitFor({state:'attached'});
+  await frame.locator('[data-model-menu="qianwen"]').click();
+  await frame.locator('[data-model-toggle="qianwen"][data-model="qianwen:plus"]').click();
+  await page.waitForFunction(()=>window.modelChanges===4);
+  assert.equal(await sms.inputValue(),'qianwen:plus');
+  assert.match(await sms.locator('option:checked:disabled').innerText(),/已隐藏/);
+  await sms.click();
+  assert.deepEqual(await frame.locator('.settings-choices [role=option]').allTextContents(),['千问 更新版']);
+  await frame.locator('.settings-choices [role=option]').click();
+  await smsChanged('deepseek-flash');
+  assert.equal(await sms.inputValue(),'qianwen:base');
+  await saveChanges('judicial_messages');
+  assert.deepEqual(purposeWrites.at(-1),{judicial_messages:'qianwen:base'});
+  await smsProvider.selectOption('');
+  await saveChanges('judicial_messages');
+  assert.deepEqual(purposeWrites.at(-1),{judicial_messages:''});
+  assert.equal(await sms.inputValue(),'');
+  await smsProvider.selectOption('qianwen');
+  assert.deepEqual(await sms.locator('option').allTextContents(),['千问 更新版']);
+  await smsProvider.selectOption('');
+  const count=purposeWrites.length;
+  await frame.locator('#savePurposeBtn').click();
+  await frame.getByText('没有要保存的更改',{exact:true}).waitFor();
+  assert.equal(purposeWrites.length,count);
+  await smsProvider.selectOption('qianwen');
+  await smsChanged('qianwen:base');
+  await smsChanged('');
+  await sms.locator('option:checked[value=""]').waitFor({state:'attached'});
+  assert.equal(await smsProvider.inputValue(),'');
   await page.setViewportSize({width:390,height:844});
   await frame.locator('[data-model-menu="qianwen"]').click();
   assert.equal(await frame.locator('.page').evaluate(el=>el.scrollWidth<=el.clientWidth),true);

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f5f5f7">
   <title>AI API 管理</title>
@@ -340,7 +340,7 @@
     <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
       <div class="drawer-head">
         <div><h2 class="drawer-title" id="drawerTitle">配置服务</h2><p class="drawer-subtitle" id="drawerSubtitle"></p></div>
-        <button class="close-btn" type="button" id="closeDrawer" aria-label="关闭">×</button>
+        <button class="close-btn" type="button" id="closeDrawer" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <form id="providerForm" class="form">
         <div class="field"><button class="btn btn-secondary" type="button" id="drawerGuideToggle" aria-expanded="false" aria-controls="drawerGuide">如何配置？</button><div class="guide-panel" id="drawerGuide" hidden><p>先到对应服务商的官方后台创建 API 密钥并确认余额，再将密钥粘贴到下方并保存。通常可保留预填地址；保存后回到服务列表点击“检测”。</p><p>自定义服务还需根据服务商文档填写完整 HTTPS 接口地址、协议和模型 ID。请勿向他人透露密钥。</p><p>DeepSeek 详细步骤可在页面顶部“查看配置指引”中查看；也可访问 <a href="https://api-docs.deepseek.com/zh-cn/" target="_blank" rel="noopener noreferrer">DeepSeek 官方文档</a>。</p></div></div>
@@ -627,18 +627,36 @@
       ).join('') || '<option value="">该服务商没有可用模型</option>';
     }
 
+    function purposeProviders(key, selected = '') {
+      if (key !== 'judicial_messages') return state.providers;
+      return state.providers.map(provider => {
+        const models = (provider.models || []).filter(item =>
+          (provider.configured && !item.hidden) || item.model === selected
+        ).map(item => {
+          const reason = !provider.configured ? '未配置' : item.hidden ? '已隐藏' : '';
+          return reason ? {...item, disabled: true, label: `（${reason}）${item.label}`} : item;
+        });
+        return {...provider, models, disabled: !models.some(item => !item.disabled)};
+      }).filter(provider => provider.models.length);
+    }
+
+    function purposeModelOptions(provider, selected = '') {
+      if (!provider) return '<option value="">跟随 AI 默认模型</option>';
+      return (provider.models || []).map(model =>
+        `<option value="${escapeHtml(model.model)}" ${model.model === selected ? 'selected' : ''} ${model.disabled ? 'disabled' : ''}>${escapeHtml(model.label)}</option>`
+      ).join('') || '<option value="">该 API 暂无可用模型</option>';
+    }
+
     function renderPurposeOptions() {
       const grid = $('purposeGrid');
       if (!state.purposes.length) { grid.innerHTML = '<div class="empty">暂无可配置功能</div>'; return; }
       grid.innerHTML = state.purposes.map(purpose => {
         const followsDefault = !purpose.overridden;
         const selected = purposeDrafts.get(purpose.key) ?? (followsDefault ? '' : (purpose.model || ''));
-        const selectedProvider = state.providers.find(provider => (provider.models || []).some(model => model.model === selected));
-        const providerOptions = state.providers.map(provider =>
-          `<option value="${escapeHtml(provider.id)}" ${selectedProvider?.id === provider.id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`
-        ).join('');
-        const modelOptions = (selectedProvider?.models || []).map(model =>
-          `<option value="${escapeHtml(model.model)}" ${model.model === selected ? 'selected' : ''}>${escapeHtml(model.label)}</option>`
+        const providers = purposeProviders(purpose.key, selected);
+        const selectedProvider = providers.find(provider => (provider.models || []).some(model => model.model === selected));
+        const providerOptions = providers.map(provider =>
+          `<option value="${escapeHtml(provider.id)}" ${selectedProvider?.id === provider.id ? 'selected' : ''} ${provider.disabled ? 'disabled' : ''}>${escapeHtml(provider.name)}</option>`
         ).join('');
         return `<div class="purpose-row">
           <div class="purpose-name">
@@ -651,7 +669,7 @@
                 ${providerOptions}
               </select>
               <select data-purpose="${escapeHtml(purpose.key)}" aria-label="${escapeHtml(purpose.label)}模型">
-                ${modelOptions || '<option value="">跟随 AI 默认模型</option>'}
+                ${purposeModelOptions(selectedProvider, selected)}
               </select>
             </div>
           </div>
@@ -666,36 +684,44 @@
       $('purposeToggle').textContent = content.hidden ? '展开设置' : '收起设置';
     });
     $('purposeGrid').addEventListener('change', event => {
-      const providerId = event.target.dataset.purposeProvider;
-      if (providerId === undefined) return;
-      const modelSelect = document.querySelector(`#purposeGrid select[data-purpose="${CSS.escape(providerId)}"]`);
-      if (!modelSelect) return;
-      const provider = state.providers.find(item => item.id === event.target.value);
-      if (!provider) {
-        modelSelect.innerHTML = '<option value="">跟随 AI 默认模型</option>';
-        return;
-      }
-      modelSelect.innerHTML = (provider.models || []).map(model =>
-        `<option value="${escapeHtml(model.model)}">${escapeHtml(model.label)}</option>`
-      ).join('') || '<option value="">该 API 暂无可用模型</option>';
-    });
-
-    $('purposeGrid').addEventListener('change', event => {
       const select = event.target.closest('.purpose-row')?.querySelector('select[data-purpose]');
-      if (select) purposeDrafts.set(select.dataset.purpose, select.value);
+      if (!select) return;
+      const key = select.dataset.purpose;
+      if (event.target.dataset.purposeProvider !== undefined) {
+        const provider = purposeProviders(key).find(item => item.id === event.target.value);
+        select.innerHTML = purposeModelOptions(provider);
+      }
+      const saved = state.purposes.find(p => p.key === key);
+      if (!$('savePurposeBtn').disabled && select.value === (saved?.overridden ? saved.model : '')) purposeDrafts.delete(key);
+      else purposeDrafts.set(key, select.value);
     });
 
+    let purposeRevision = 0;
     async function loadPurposeModels(signal) {
+      const revision = ++purposeRevision;
       try {
-        const result = await api('/api/ai-providers/purposes', {signal});
-        if (signal.aborted || JSON.stringify(result.purposes) === JSON.stringify(state.purposes)) return;
+        const result = await api('/api/ai-providers/purposes', {signal, cache: 'no-store'});
+        if (signal?.aborted || revision !== purposeRevision || JSON.stringify(result.purposes) === JSON.stringify(state.purposes)) return;
         state.purposes = result.purposes || [];
+        // Edits saved in the SMS drawer are no longer pending here if the two choices agree.
+        const sms = state.purposes.find(item => item.key === 'judicial_messages');
+        if (sms && !$('savePurposeBtn').disabled &&
+            purposeDrafts.get(sms.key) === (sms.overridden ? sms.model : '')) purposeDrafts.delete(sms.key);
         updateSelectors();
       } catch (error) {
-        if (signal.aborted) return;
+        if (signal?.aborted || revision !== purposeRevision) return;
         if (!state.purposes.length) $('purposeGrid').innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
         else showToast(error.message, true);
       }
+    }
+
+    if (window.frameElement) {
+      const refreshSmsPurpose = event => {
+        const detail = event.detail;
+        if (detail?.source === 'judicial-messages' && detail.keys?.includes('judicial_messages')) loadPurposeModels();
+      };
+      parent.addEventListener('apex:ai-purpose-models-changed', refreshSmsPurpose);
+      window.addEventListener('pagehide', () => parent.removeEventListener('apex:ai-purpose-models-changed', refreshSmsPurpose), {once: true});
     }
 
     const syncInterval = 30 * 60 * 1000;
@@ -914,12 +940,16 @@
     $('refreshBtn').addEventListener('click', () => loadProviders({sync: true, force: true}));
     $('savePurposeBtn').addEventListener('click', async () => {
       const save = $('savePurposeBtn');
+      const purposeModels = Object.fromEntries(purposeDrafts);
+      const keys = Object.keys(purposeModels);
+      if (!keys.length) return showToast('没有要保存的更改');
+      if (purposeModels.judicial_messages && !purposeProviders('judicial_messages').some(provider =>
+        provider.models.some(model => model.model === purposeModels.judicial_messages))) {
+        return showToast('司法短信所选模型已不可用，请重新选择或跟随全局默认模型', true);
+      }
+      const revision = purposeRevision;
       save.disabled = true;
       save.textContent = '正在保存';
-      const purposeModels = {};
-      document.querySelectorAll('#purposeGrid select[data-purpose]').forEach(select => {
-        purposeModels[select.dataset.purpose] = select.value;
-      });
       try {
         const result = await api('/api/ai-providers/purposes', {
           method: 'PUT',
@@ -928,8 +958,15 @@
         for (const [key, value] of purposeDrafts) {
           if (purposeModels[key] === value) purposeDrafts.delete(key);
         }
+        // A read started during the save may cover newer changes from the SMS drawer.
+        const refresh = revision !== purposeRevision;
+        ++purposeRevision;
         state.purposes = result.purposes || [];
         updateSelectors();
+        if (refresh) loadPurposeModels();
+        if (window.frameElement) parent.dispatchEvent(new parent.CustomEvent('apex:ai-purpose-models-changed', {
+          detail: {keys, source: 'ai-api-manager'},
+        }));
         showToast('各功能默认模型已保存并生效');
       } catch (error) { showToast(error.message, true); }
       finally { save.disabled = false; save.textContent = '保存各功能设置'; }

@@ -38,16 +38,17 @@ async function openDetail(tab, id, encodedItem = '', inSeriesWorkspace = false) 
   $('drawer')?.classList.remove('case-research-active');
   renderCaseResearchFloatHost();
   state.editing = { tab, item, mode: 'detail', inlineSection: '', isNew: false, caseNumbersExpanded: false };
-  $('drawerTitle').textContent = `${tabMeta[tab]?.label || '记录'}详情`;
-  $('drawerBody').innerHTML = detailHtml(tab, item) + (['todos','hearings','preservations','appeals'].includes(tab) ? matterLocalLinksSection(tab, item.id) : '');
-  if (['todos','hearings','preservations','appeals'].includes(tab)) loadMatterLocalLinks(tab, item.id);
+  matterTitle(REMINDER_ICONS[tab], `${tabMeta[tab].label}详情`);
+  $('drawerBody').innerHTML = detailHtml(tab, item);
+  loadMatterLocalLinks(tab, item.id);
   if (tab === 'preservations' && canBindPreservationRenewalMaterials()) pollPreservationRenewal(state.editing);
   if (tab === 'hearings') loadHearingContactSection(item);
   makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `
-    <button class="btn" onclick="closeEditor()">关闭</button>
-    ${tab === 'appeals' && Number(item.case_id || 0) ? `<button class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${Number(item.case_id)})">查看案件信息</button>` : ''}
-    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
+    ${item.updated_at ? `<span class="matter-updated">更新于 ${esc(fmt(item.updated_at))}</span>` : ''}
+    ${Number(item.source_message_id) ? `<button class="btn" onclick="closeEditor();switchTab('judicialMessages');openJudicialMessage(${Number(item.source_message_id)})">查看原短信</button>` : ''}
+    ${Number(item.case_id || 0) ? `<button class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${Number(item.case_id)})">查看案件信息</button>` : ''}
+    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">${caseDetailIcon('memo')}编辑</button>`}
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');
@@ -383,7 +384,7 @@ function caseResearchWorkspaceHtml(item) {
   const label = caseResearchLabel(research.section);
   const head = `<header class="case-research-workspace-head">
     <h3>${label}</h3>
-    <button type="button" class="case-research-close" onclick="closeCaseResearchWorkspace()" aria-label="关闭${label}">×</button>
+    <button type="button" class="case-research-close" onclick="closeCaseResearchWorkspace()" aria-label="关闭${label}"><i class="apex-close-icon" aria-hidden="true"></i></button>
     ${research.loading ? '' : `<div class="case-research-workspace-actions">
       <button class="btn" type="button" onclick="exportCaseResearchEntries()">导出 Excel</button>
       ${research.section === 'notes' ? '' : `<button class="btn primary" type="button" onclick="openCaseResearchEntryEditor()">新增${research.section === 'memo' ? '备忘录' : '台账'}</button>`}
@@ -534,7 +535,7 @@ function openCaseReadingNoteView(noteId) {
   if (!item) return toast('笔记不存在');
   if (!caseEntryReturnFocus) caseEntryReturnFocus = document.activeElement;
   const modal = ensureCaseResearchTimelineModal();
-  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="caseReadingNoteTitle"><header class="case-timeline-modal-head"><div><small>阅读笔记</small><span class="case-entry-mode">查看笔记</span></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭">×</button></header><div class="case-timeline-modal-body case-reading-note-detail"><h3 id="caseReadingNoteTitle">${esc(item.title)}</h3><p class="case-reading-note-date">${esc(dateOnly(item.created_at))}</p><h4>笔记内容</h4><p>${esc(item.content)}</p>${item.selected_text ? `<h4>原文摘录</h4><p>${esc(item.selected_text)}</p>` : ''}</div><footer class="case-timeline-modal-foot"><span></span><div><button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">关闭</button><button class="btn primary" type="button" onclick="openCaseReadingNoteSource(${Number(item.id)})">跳转原文</button></div></footer></section>`;
+  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="caseReadingNoteTitle"><header class="case-timeline-modal-head"><div><small>阅读笔记</small><span class="case-entry-mode">查看笔记</span></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header><div class="case-timeline-modal-body case-reading-note-detail"><h3 id="caseReadingNoteTitle">${esc(item.title)}</h3><p class="case-reading-note-date">${esc(dateOnly(item.created_at))}</p><h4>笔记内容</h4><p>${esc(item.content)}</p>${item.selected_text ? `<h4>原文摘录</h4><p>${esc(item.selected_text)}</p>` : ''}</div><footer class="case-timeline-modal-foot"><span></span><div><button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">关闭</button><button class="btn primary" type="button" onclick="openCaseReadingNoteSource(${Number(item.id)})">跳转原文</button></div></footer></section>`;
   modal.classList.add('show');
   document.body.classList.add('case-memo-modal-open');
   modal.querySelector('.case-timeline-modal-close')?.focus();
@@ -544,7 +545,7 @@ function confirmUnlinkCaseReadingNote(noteId) {
   if (!requireOnlineAction()) return;
   if (!caseEntryReturnFocus) caseEntryReturnFocus = document.activeElement;
   const modal = ensureCaseResearchTimelineModal();
-  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="unlinkReadingNoteTitle"><header class="case-timeline-modal-head"><div><small id="unlinkReadingNoteTitle">删除案件阅读笔记</small></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭">×</button></header><div class="case-timeline-modal-body"><p>确定从当前案件移除此笔记？原始阅读笔记及其与其他案件的关联会保留。</p></div><footer class="case-timeline-modal-foot"><span></span><div><button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">取消</button><button class="btn primary" type="button" onclick="unlinkCaseReadingNote(${Number(noteId)}, this)">确认删除</button></div></footer></section>`;
+  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="unlinkReadingNoteTitle"><header class="case-timeline-modal-head"><div><small id="unlinkReadingNoteTitle">删除案件阅读笔记</small></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header><div class="case-timeline-modal-body"><p>确定从当前案件移除此笔记？原始阅读笔记及其与其他案件的关联会保留。</p></div><footer class="case-timeline-modal-foot"><span></span><div><button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">取消</button><button class="btn primary" type="button" onclick="unlinkCaseReadingNote(${Number(noteId)}, this)">确认删除</button></div></footer></section>`;
   modal.classList.add('show'); document.body.classList.add('case-memo-modal-open');
   modal.querySelector('.case-timeline-modal-close')?.focus();
 }
@@ -647,7 +648,7 @@ async function showCaseEntryDialog(entryId, editing, savedPosition = null) {
   const label = caseResearchLabel(dialog.section), modal = ensureCaseResearchTimelineModal();
   const calculationPreview = !editing && item?.has_calculation && !/<[a-z][^>]*>/i.test(item.content || '');
   modal.innerHTML = `<section class="case-timeline-modal${calculationPreview ? ' case-calculation-detail' : ''}" role="dialog" aria-modal="true" aria-labelledby="caseEntryDialogLabel">
-    <header class="case-timeline-modal-head"><div><small id="caseEntryDialogLabel">${label}</small><span class="case-entry-mode">${editing ? (entryId ? '编辑记录' : '新建记录') : '查看记录'}</span></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭">×</button></header>
+    <header class="case-timeline-modal-head"><div><small id="caseEntryDialogLabel">${label}</small><span class="case-entry-mode">${editing ? (entryId ? '编辑记录' : '新建记录') : '查看记录'}</span></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header>
     <fieldset class="case-entry-fields" id="caseEntryFields"><div class="case-timeline-modal-body">
       <div class="case-entry-meta"><label class="case-entry-title"><span class="sr-only">标题</span><input id="caseResearchEntryTitle" aria-label="${label}标题" value="${esc(item?.title || '')}" placeholder="未命名${label.replace('案件','')}" ${editing ? '' : 'readonly'}></label>
       <label class="case-entry-date"><span>记录日期</span><input id="caseResearchEntryDate" aria-label="记录日期" type="date" value="${esc(dateOnly(item?.happened_at || item?.created_at || today))}" ${editing ? '' : 'disabled'}></label></div>

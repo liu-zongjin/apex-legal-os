@@ -10,7 +10,7 @@
     })();
   </script>
   <title>邮箱 · 邮件管理</title>
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <style>
     :root {
       color-scheme: light;
@@ -581,6 +581,7 @@
       border: 0; border-radius: var(--apex-radius-sm); background: var(--line);
       color: var(--mail-accent-text); font-size: 12.5px; font-weight: 650;
     }
+    .detail-back.case-inbox-back { display: inline-flex; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
     @media (max-width: 760px) {
@@ -626,11 +627,11 @@
   </style>
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <script src="/static/color-theme.js?v=9"></script>
-<link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301"><script src="/static/apex-case-picker.js?v=1"></script>
+<link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958"><script src="/static/apex-case-picker.js?v=7f166d0b011ee7b6"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026120701"></script>
-<script src="/static/apex-downloads.js?v=2026101903"></script>
-<link rel="stylesheet" href="/static/apex-attachment-preview.css?v=1">
-<script src="/static/apex-attachment-preview.js?v=1"></script>
+<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
+<link rel="stylesheet" href="/static/apex-attachment-preview.css?v=9441b49f41a850a3">
+<script src="/static/apex-attachment-preview.js?v=279fc77ffa759228"></script>
 <script src="/static/mail-cache.js?v=1"></script>
 </head>
   <body>
@@ -641,7 +642,6 @@
       <symbol id="i-folder" viewBox="0 0 24 24"><path d="M21 18.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-13A1.5 1.5 0 0 1 4.5 4h4.6l2 2.8h8.4A1.5 1.5 0 0 1 21 8.3v10.2Z"/></symbol>
       <symbol id="i-invoice" viewBox="0 0 24 24"><path d="M14 2.5H6.5A1.5 1.5 0 0 0 5 4v16a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 20V7.5L14 2.5Z"/><path d="M14 2.5v5h5"/><path d="M8.5 12.5h7M8.5 16h4.5"/></symbol>
       <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20.9 11.1 12 20a5.8 5.8 0 0 1-8.2-8.2l8.9-8.9a3.9 3.9 0 0 1 5.5 5.5l-8.9 8.9a2 2 0 0 1-2.8-2.8L15.1 7.4"/></symbol>
-      <symbol id="i-close" viewBox="0 0 24 24"><path d="M17.5 6.5l-11 11M6.5 6.5l11 11"/></symbol>
       <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M14.5 18.5 8 12l6.5-6.5"/></symbol>
       <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
       <symbol id="i-envelope" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="m4 7 8 6 8-6"/></symbol>
@@ -722,7 +722,7 @@
         </div>
         <div id="detail-content" hidden>
           <div class="detail-head">
-            <button class="detail-back" id="detail-back" type="button" aria-label="返回邮件列表"><svg class="icon"><use href="#i-chevron-left"/></svg>返回列表</button>
+            <button class="detail-back" id="detail-back" type="button" aria-label="返回邮件列表"><svg class="icon"><use href="#i-chevron-left"/></svg><span>返回列表</span></button>
             <h2 class="detail-subject" id="detail-subject"></h2>
             <div class="detail-meta">
               <div class="detail-field"><span>发件人</span><b id="detail-from"></b></div>
@@ -756,7 +756,7 @@
     <section class="compose-card" id="compose-card" role="dialog" aria-modal="true" aria-labelledby="compose-title" tabindex="-1">
       <header class="compose-head">
         <h1 id="compose-title">写邮件</h1>
-        <span id="compose-switcher-anchor"></span><button type="button" id="compose-close" aria-label="关闭写信"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        <span id="compose-switcher-anchor"></span><button type="button" id="compose-close" aria-label="关闭写信"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="compose-body" id="compose-fields">
         <div class="compose-addresses">
@@ -851,6 +851,12 @@
     (async function () {
       'use strict';
       var $ = function (id) { return document.getElementById(id); };
+      // The host can send a reminder on iframe load while mailbox configuration is still pending.
+      var pendingReminder = null, mailboxStarted = false;
+      window.addEventListener('message', function (event) {
+        if (event.source !== window.parent || event.origin !== location.origin || event.data?.type !== 'openHomeReminderMail') return;
+        openHomeReminderMail(event.data.uid, event.data.cache_scope);
+      });
       var ACCOUNTS = {
         qq_mail: { label: 'QQ邮箱', host: 'imap.qq.com' },
         qq_exmail: { label: '腾讯企业邮箱', host: 'imap.exmail.qq.com' },
@@ -895,7 +901,6 @@
       var mailPending = false;
       var accountScope, accountRevision = 0, statusRequest = 0, detailRequest = 0;
       var folderScopes = new Map(), folderCaches = new Map();
-      var pendingReminder = null;
       var composeStale = false;
 
       function teamLabel(uid, mail) {
@@ -1563,7 +1568,7 @@
             if (folder === 'inbox' && pendingReminder) {
               var reminder = pendingReminder;
               pendingReminder = null;
-              if (scope && scope === reminder.scope) loadDetail(reminder.uid);
+              if (scope && scope === reminder.scope) loadDetail(reminder.uid, true);
               else toast('邮件提醒已失效，请刷新首页提醒');
             }
             if (folder === 'inbox' && englishClassificationPending) {
@@ -1654,9 +1659,24 @@
         }
       }
 
-      function loadDetail(uid) {
+      function setInboxBack(enabled) {
+        var button = $('detail-back');
+        button.classList.toggle('case-inbox-back', enabled);
+        button.querySelector('span').textContent = enabled ? '返回收件与送达' : '返回列表';
+        button.setAttribute('aria-label', enabled ? '返回收件与送达' : '返回邮件列表');
+      }
+      function leaveInboxReminder() {
+        if (window.frameElement?.caseInboxTabId) window.frameElement.caseInboxTabId = null;
+        setInboxBack(false);
+      }
+      function loadDetail(uid, reminder) {
         var folder = currentFolder, scope = folderScopes.get(folder);
         if (!scope) { toast('尚未验证邮件文件夹，请刷新后重试'); return; }
+        if (reminder) setInboxBack(Boolean(window.frameElement?.caseInboxTabId));
+        else {
+          pendingReminder = null;
+          leaveInboxReminder();
+        }
         ApexAttachmentPreview.close();
         var request = ++detailRequest;
         function stillSelected() {
@@ -2055,7 +2075,7 @@
             + '<div><div class="attachment-title"><span class="attach-name"></span><span class="attachment-kind"></span></div>'
             + '<div class="attachment-meta"><span class="attach-size"></span><span class="attachment-status"></span><span class="attachment-bytes"></span></div>'
             + '<div class="compose-progress-track" role="progressbar" hidden><span class="compose-progress-bar"></span></div></div>'
-            + '<button type="button"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>';
+            + '<button type="button"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>';
           var name = item.querySelector('.attach-name');
           name.textContent = name.title = file.name;
           item.querySelector('.attach-size').textContent = file.size ? formatSize(file.size) : '0 B';
@@ -2390,7 +2410,10 @@
 
       function switchFolder(folder) {
         currentFolder = folder;
-        if (folder !== 'inbox') pendingReminder = null;
+        if (folder !== 'inbox') {
+          pendingReminder = null;
+          leaveInboxReminder();
+        }
         clearMailDetail(); clearTeamView();
         document.querySelectorAll('.folder-tab').forEach(function (tab) {
           var selected = tab.dataset.folder === folder;
@@ -2413,15 +2436,11 @@
         if (!uid) return;
         if (!scope) { toast('邮件提醒已失效，请刷新首页提醒'); return; }
         pendingReminder = { uid:String(uid), scope:scope };
+        if (!mailboxStarted) return;
+        if (!isSessionChild && activeSessionAccount !== currentAccount) switchMailboxSession(currentAccount);
         if (currentFolder !== 'inbox') switchFolder('inbox');
         else loadMails({ preserveScroll:true });
       }
-
-      window.addEventListener('message', function (event) {
-        if (event.origin !== location.origin || event.data?.type !== 'openHomeReminderMail') return;
-        if (!isSessionChild && activeSessionAccount !== currentAccount) switchMailboxSession(currentAccount);
-        openHomeReminderMail(event.data.uid, event.data.cache_scope);
-      });
 
       /* ── 事件绑定与初始化 ── */
       document.title = accountMeta.label + ' · 邮件管理';
@@ -2445,6 +2464,7 @@
       }
       function switchMailboxSession(id) {
         if (!Object.prototype.hasOwnProperty.call(ACCOUNTS, id)) return;
+        if (id !== currentAccount) leaveInboxReminder();
         if (isSessionChild) {
           window.parent.postMessage({ type:'apex:mail-switch', account:id }, location.origin);
           return;
@@ -2528,7 +2548,21 @@
       });
       document.addEventListener('pointerdown', function (event) { if (!switcher.contains(event.target)) setMailboxMenu(false); });
       $('refresh-btn').addEventListener('click', function () { loadStatus(); loadMails(); });
-      $('detail-back').addEventListener('click', function () { closeDetailPane(true); });
+      $('detail-back').addEventListener('click', function () {
+        if (this.classList.contains('case-inbox-back') && window.frameElement?.caseInboxTabId) {
+          window.parent.postMessage({type:'apex:case-inbox-back', version:1}, location.origin);
+          return;
+        }
+        closeDetailPane(true);
+      });
+      document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !$('compose-overlay').hidden ||
+            !$('mailbox-switch-menu').hidden || !$('team-menu').hidden || !$('mail-count-options').hidden) return;
+        if ($('detail-back').classList.contains('case-inbox-back') && !$('detail-content').hidden) {
+          event.preventDefault();
+          $('detail-back').click();
+        }
+      });
       $('mail-count-btn').addEventListener('click', function () { setMailCountOptions($('mail-count-options').hidden); });
       $('mail-count-options').addEventListener('click', function (event) {
         var button = event.target.closest('[data-count]');
@@ -2731,7 +2765,6 @@
         if (buttons[next]) buttons[next].focus();
       });
       window.addEventListener('resize', function () { closeTeamMenu(false); });
-      var mailboxStarted = false;
       function startMailbox() {
         if (mailboxStarted) return false;
         mailboxStarted = true;
@@ -2742,7 +2775,10 @@
       // The shell retains mailbox iframes. Re-entering a tab must revalidate its
       // cached list, and foreground mailboxes must keep checking for new mail.
       if (window.ApexLifecycle) {
-        if (!isSessionChild) window.ApexLifecycle.onHostChange(function () { syncSessionVisibility(); rememberActiveMailbox(); });
+        if (!isSessionChild) window.ApexLifecycle.onHostChange(function () {
+          if (!window.frameElement?.caseInboxTabId) setInboxBack(false);
+          syncSessionVisibility(); rememberActiveMailbox();
+        });
         window.ApexLifecycle.onChange(function (active) {
           syncSessionVisibility();
           if (active && (isSessionChild || activeSessionAccount === currentAccount) && !startMailbox()) loadMails({ silent: true });

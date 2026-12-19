@@ -18,6 +18,23 @@ def attachments(session, *ids):
 
 
 class BackgroundScopeTests(unittest.TestCase):
+    def test_comparison_labels_are_outside_the_source_and_do_not_change_the_question(self):
+        from backend import case_files, ask_combined
+        from backend.ai_context_scope import comparison_scope
+        q = '上次的交货记录与本轮提供的单据一致吗？'
+        sentence = '仓库核对单载明六月有两次交货。'
+        rows = [dict(relative_path='核对单.txt', display_name='核对单', locator='正文', chunk_text=sentence)]
+        for messages in [case_files._file_question_messages(q,rows,rows,False,''),
+                         ask_combined.build_messages(q, [dict(kind='files', block=sentence)])]:
+            prompt = messages[1]['content']
+            self.assertIn('本轮提供的单据', prompt.split(sentence)[0])
+            self.assertEqual(prompt.count(q), 1)
+            self.assertEqual(prompt.count(sentence), 1)
+            self.assertLess(prompt.index('本轮对照范围'), prompt.index(sentence))
+        self.assertFalse(comparison_scope('本次材料的付款期限是什么？'))
+        self.assertFalse(comparison_scope('上次说的另一个案子有什么进展？'))
+        self.assertNotIn('本轮对照范围', ask_combined.build_messages(q, [dict(kind='knowledge', block=sentence)])[1]['content'])
+
     def allowed(self, current, source, question='付款日期是哪天？', content='付款日期更正为三月八日'):
         return allow_case_background(current, source, question, content)
 

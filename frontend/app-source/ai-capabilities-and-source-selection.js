@@ -366,7 +366,7 @@ const ASK_STRATEGY_FIELD_LABELS = {
 };
 
 function strategyKeywordEditor(field, values) {
-  return `<label class="strategy-keyword-group"><b>${ASK_STRATEGY_FIELD_LABELS[field]}</b><div class="strategy-keywords">${values.map((value,index) => `<span>${escapeHtml(value)}<button type="button" onclick="removeAskStrategyKeyword('${field}',${index})"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></span>`).join('')}<input type="text" placeholder="输入后按回车添加" onkeydown="addAskStrategyKeyword(event,'${field}')"></div></label>`;
+  return `<label class="strategy-keyword-group"><b>${ASK_STRATEGY_FIELD_LABELS[field]}</b><div class="strategy-keywords">${values.map((value,index) => `<span>${escapeHtml(value)}<button type="button" onclick="removeAskStrategyKeyword('${field}',${index})" aria-label="移除关键词"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>`).join('')}<input type="text" placeholder="输入后按回车添加" onkeydown="addAskStrategyKeyword(event,'${field}')"></div></label>`;
 }
 
 function strategyNumber(field, value, min, max, step=1) {

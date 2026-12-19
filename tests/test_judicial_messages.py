@@ -1124,6 +1124,75 @@ class JudicialMessageStorageTests(unittest.TestCase):
         self.assertIsNotNone(link)
         self.assertEqual(disposition, "deleted")
 
+    def _sms_health(self, messages_db):
+        app = self._route_app()
+        with patch.object(jm, "MESSAGE_DB", messages_db), \
+             patch.object(jm, "JUDICIAL_STAGING_DIR", self.root / "staging"), \
+             patch.object(jm, "effective_purpose_model", return_value=jm.DEFAULT_AI_MODEL), \
+             patch.object(jm, "model_available", return_value=False):
+            register_judicial_message_routes(app, self.get_db, {})
+            return app.routes[("GET", "/api/case-manager/judicial-messages/status")]()
+
+    def test_sms_health_distinguishes_missing_denied_and_unavailable(self):
+        source = self.root / "chat.db"
+        missing = self._sms_health(source)
+        self.assertEqual(missing["source_status"], "missing")
+        self.assertFalse(missing["database_exists"])
+        self.assertFalse(source.exists())
+
+        def denied_stat():
+            raise PermissionError("operation not permitted")
+
+        denied = self._sms_health(SimpleNamespace(stat=denied_stat))
+        self.assertEqual(denied["source_status"], "permission")
+        self.assertFalse(denied["permission_granted"])
+
+        source.write_bytes(b"not a SQLite database")
+        damaged = self._sms_health(source)
+        self.assertEqual(damaged["source_status"], "unavailable")
+        self.assertTrue(damaged["database_exists"])
+        self.assertFalse(damaged["permission_granted"])
+
+        connect = sqlite3.connect
+
+        def cannot_open(path, *args, **kwargs):
+            if kwargs.get("uri"):
+                raise sqlite3.OperationalError("unable to open database file")
+            return connect(path, *args, **kwargs)
+
+        with patch.object(jm.sqlite3, "connect", side_effect=cannot_open):
+            self.assertEqual(self._sms_health(source)["source_status"], "unavailable")
+            with patch.object(Path, "open", side_effect=PermissionError("access denied")):
+                denied = self._sms_health(source)
+                self.assertEqual(denied["source_status"], "permission")
+                self.assertFalse(denied["permission_granted"])
+
+    def test_sms_health_checks_empty_and_active_wal_without_scanning(self):
+        import os
+        from contextlib import closing
+
+        source = self.root / "chat.db"
+        with closing(sqlite3.connect(source)) as conn:
+            conn.execute("CREATE TABLE message(date INTEGER, is_from_me INTEGER, text TEXT)")
+            conn.execute("PRAGMA journal_mode=WAL")
+            old = (dt.datetime.now() - dt.timedelta(days=3)).timestamp()
+            os.utime(source, (old, old))
+            empty = self._sms_health(source)
+            self.assertEqual(empty["source_status"], "empty")
+            self.assertTrue(empty["permission_granted"])
+            self.assertTrue(empty["source_stale"])
+
+            conn.execute("INSERT INTO message VALUES(1,0,'示例法院开庭通知')")
+            conn.commit()
+            ready = self._sms_health(source)
+        self.assertEqual(ready["source_status"], "ready")
+        self.assertTrue(ready["permission_granted"])
+        self.assertFalse(ready["source_stale"])
+        self.assertFalse(ready["permission_error"])
+        with self.get_db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM case_manager_message_scan_runs").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM case_manager_judicial_messages").fetchone()[0], 0)
+
     def test_read_only_messages_fixture_and_backfill(self):
         messages_db = self.root / "chat.db"
         conn = sqlite3.connect(messages_db)
@@ -1221,7 +1290,7 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         staging = patch.object(jm, "JUDICIAL_STAGING_DIR", self.root / "staging")
         staging.start()
         self.addCleanup(staging.stop)
@@ -1236,6 +1305,71 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
         self.case_dir.mkdir()
         bind_case_folder(self.db, 1, str(self.case_dir), self.case_dir, self.case_dir.stat())
 
+    def test_sms_setup_opens_only_the_requested_mac_destination(self):
+        from fastapi.testclient import TestClient
+
+        local = TestClient(self.client.app, base_url="http://localhost", client=("127.0.0.1", 12345))
+        self.addCleanup(local.close)
+        target = self.root / "Stella helper"
+        target.touch()
+        with patch.object(jm, "sys", SimpleNamespace(platform="darwin")), \
+                patch.dict(jm.os.environ, LEGAL_KB_FDA_TARGET=str(target)), \
+                patch.object(jm.platform, "mac_ver", return_value=("15.2", (), "")), \
+                patch.object(jm.subprocess, "run") as run:
+            for action, args in [
+                ("permissions", ["x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles"]),
+                ("reveal", ["-R", str(target)]),
+                ("messages", ["/System/Applications/Messages.app"]),
+            ]:
+                with self.subTest(action=action):
+                    response = local.post(f"{self.sms_path}/setup/{action}", headers={"Origin": "http://localhost"},
+                                          json={"path": "/ignored", "url": "https://ignored.example"})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(run.call_args.args[0], ["/usr/bin/open", *args])
+            self.assertEqual(run.call_count, 3)
+            with patch.object(jm.platform, "mac_ver", return_value=("12.6", (), "")):
+                self.assertEqual(local.post(f"{self.sms_path}/setup/permissions").status_code, 200)
+                self.assertEqual(run.call_args.args[0][-1], "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+            run.side_effect = jm.subprocess.TimeoutExpired("open", 5)
+            failed = local.post(f"{self.sms_path}/setup/permissions")
+            self.assertEqual(failed.status_code, 500)
+            self.assertIn("隐私与安全性", failed.json()["detail"])
+
+    def test_setup_enable_only_changes_the_schedule_switch(self):
+        from fastapi.testclient import TestClient
+
+        path = self.sms_path + "/setup/enable"
+        with self.db() as conn:
+            conn.execute("""UPDATE case_manager_message_settings SET enabled=0,
+                            poll_interval_seconds=600,recipient_phones_json='["13800000001"]'""")
+            before = dict(conn.execute("SELECT * FROM case_manager_message_settings").fetchone())
+        local = TestClient(self.client.app, base_url="http://localhost", client=("127.0.0.1", 12345))
+        self.addCleanup(local.close)
+        with patch.object(jm, "sys", SimpleNamespace(platform="darwin")):
+            self.assertEqual(self.client.post(path).status_code, 403)
+            self.assertEqual(local.post(path).status_code, 200)
+        with self.db() as conn:
+            after = dict(conn.execute("SELECT * FROM case_manager_message_settings").fetchone())
+        self.assertEqual(after, {**before, "enabled": 1, "updated_at": after["updated_at"]})
+
+    def test_sms_setup_rejects_remote_and_invalid_launches(self):
+        from fastapi.testclient import TestClient
+
+        local = TestClient(self.client.app, base_url="http://localhost", client=("127.0.0.1", 12345))
+        self.addCleanup(local.close)
+        path = f"{self.sms_path}/setup/"
+        with patch.object(jm.subprocess, "run") as run:
+            with patch.object(jm, "sys", SimpleNamespace(platform="darwin")):
+                self.assertEqual(self.client.post(path + "permissions").status_code, 403)
+                for headers in [{"Origin": "http://localhost:9999"}, {"X-Forwarded-For": "192.0.2.1"}]:
+                    self.assertEqual(local.post(path + "messages", headers=headers).status_code, 403)
+                self.assertEqual(local.post(path + "unknown").status_code, 400)
+                with patch.object(jm, "full_disk_access_target", return_value=str(self.root / "missing")):
+                    self.assertEqual(local.post(path + "reveal").status_code, 404)
+            with patch.object(jm, "sys", SimpleNamespace(platform="win32")):
+                self.assertEqual(local.post(path + "messages").status_code, 501)
+            run.assert_not_called()
+
     def insert_sms(self, body, received_at, number):
         with self.db() as conn:
             return int(conn.execute(
@@ -1244,6 +1378,182 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
                    VALUES (1,?,?,?,?,'SMS','old','old')""",
                 (hashlib.sha256((body + received_at).encode()).hexdigest(), received_at, body, json.dumps([number], ensure_ascii=False)),
             ).lastrowid)
+
+    def prepare_preservation(self, *, unrelated=True):
+        from docx import Document
+        from fastapi.testclient import TestClient
+        from io import BytesIO
+
+        local = TestClient(self.client.app, base_url="http://localhost", client=("127.0.0.1", 12345))
+        self.addCleanup(local.close)
+        number = "（2026）虚0101民初7号"
+        message_id = self.insert_sms(
+            "请查收送达文书 https://example.test/a https://example.test/b" + (" https://example.test/unrelated" if unrelated else ""),
+            "2026-12-01 12:00", number)
+        path = f"{self.sms_path}/{message_id}"
+        docs = local.get(path).json()["documents"]
+        for doc, title, lines in [
+            (docs[0], "查封财产清单", [
+                "一、查封测试公司名下示例路1号房屋，查封期限自2026年1月1日至2028年12月31日。",
+                "二、冻结测试公司名下示例银行账户，冻结期限至2027年1月17日。",
+            ]),
+            (docs[1], "查封裁定书", []),
+        ]:
+            original = Document()
+            for line in ["示例市示例区人民法院", title, number, *lines]:
+                original.add_paragraph(line)
+            buffer = BytesIO()
+            original.save(buffer)
+            result = local.post(f"{path}/documents/{doc['id']}/import",
+                                files={"file": (title + ".docx", buffer.getvalue())})
+            self.assertEqual(result.status_code, 200, result.text)
+        detail = local.get(path).json()
+        payload = {"case_id": 1, "category": detail["category"], "destinations": detail["default_destinations"],
+                   "preservation_records": detail["preservation_suggestion"]["records"],
+                   "preservation_document_hashes": {str(d["id"]): d["sha256"] for d in detail["documents"]}}
+        return local, path, payload
+
+    def test_archive_only_returns_new_preservation_draft_for_review_without_writing_it(self):
+        local, path, _ = self.prepare_preservation(unrelated=False)
+        with patch("backend.case_automation._set_court_document_default_tag"), patch.object(
+                jm.httpx, "AsyncClient", side_effect=AssertionError("不应下载额外文件")):
+            result = local.post(path + "/confirm", json={
+                "case_id": 1, "category": "材料或电子送达", "destinations": ["ledger"],
+            })
+        self.assertEqual(result.status_code, 200, result.text)
+        message = result.json()["message"]
+        self.assertEqual(len(message["preservation_suggestion"]["records"]), 2)
+        self.assertIn("preservation", message["default_destinations"])
+        self.assertEqual([doc["status"] for doc in message["documents"]], ["archived", "archived"])
+        self.assertEqual(local.get("/api/case-manager/preservations").json()["items"], [])
+
+    def test_confirm_preservation_archives_only_selected_sources_and_generates_due_application(self):
+        from docx import Document
+        from backend.preservation_renewals import PreservationRenewals
+
+        local, path, payload = self.prepare_preservation()
+        self.assertEqual(payload["category"], "保全/执行")
+        self.assertEqual(set(payload["destinations"]), {"ledger", "preservation"})
+        self.assertEqual(local.get(self.sms_path, params={"category": "保全/执行"}).json()["total"], 1)
+        self.assertEqual(local.get(self.sms_path, params={"category": "材料或电子送达"}).json()["total"], 0)
+        with self.db() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM case_manager_preservations").fetchone()[0], 0)
+            conn.execute("""INSERT INTO case_manager_parties(case_id,party_group,role,name,created_at,updated_at)
+                            VALUES (1,'client','申请人','示例公司','now','now')""")
+        with patch("backend.case_automation._set_court_document_default_tag"), patch(
+                "backend.case_calendar.CaseCalendar.calendar_settings", return_value={"enabled": 1}), patch(
+                "backend.case_calendar.CaseCalendar.sync_calendar_item") as sync, patch.object(
+                jm.httpx, "AsyncClient", side_effect=AssertionError("保全写入不得触发签收")):
+            result = local.post(path + "/confirm?stream=1", json=payload)
+            event = json.loads(result.text.splitlines()[-1])
+            self.assertEqual(event["stage"], "done", event)
+            message = event["message"]
+            self.assertEqual([d["status"] for d in message["documents"]], ["archived", "archived", "discovered"])
+            links = [link for link in message["links"] if link["target_type"] == "preservation"]
+            self.assertEqual([(link["deadline_at"], link["renewal_material_count"]) for link in links],
+                             [("2028-12-31", 2), ("2027-01-17", 2)])
+            self.assertEqual(local.post(path + "/confirm", json=payload).status_code, 200)
+            self.assertEqual(sync.call_count, 2)
+        rows = local.get("/api/case-manager/preservations").json()["items"]
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["source_message_id"] == message["id"] for row in rows))
+        self.assertEqual({row["preservation_type"] for row in rows}, {"查封", "冻结"})
+        calls = []
+
+        async def draft(model, messages, **kwargs):
+            calls.append(json.loads(messages[-1]["content"]))
+            return {"choices": [{"message": {"content": json.dumps({"facts": ["示例公司申请财产保全。"]})}}]}, model
+
+        def read_word(filename):
+            return {"content": "\n".join(p.text for p in Document(filename).paragraphs)}
+
+        worker = PreservationRenewals(self.db, draft, read_word, None, lambda: "deepseek-flash", lambda: dt.date(2026, 12, 3))
+        asyncio.run(worker.scan())
+        self.assertEqual(len(calls), 1)
+        self.assertIn("查封裁定书", str(calls[0]["绑定材料"]))
+        self.assertIn("查封财产清单", str(calls[0]["绑定材料"]))
+        output, = list(self.case_dir.glob("续封申请书*.docx"))
+        content = "\n".join(p.text for p in Document(output).paragraphs)
+        self.assertIn("示例银行账户", content)
+        self.assertNotIn("示例路1号房屋", content)
+
+    def test_preservation_source_identity_validation_and_batch_rollback(self):
+        local, path, payload = self.prepare_preservation()
+        url = path + "/confirm"
+        self.assertEqual(self.client.post(url, json=payload).status_code, 403)
+        self.assertEqual(self.client.post(path + "/preservation-scan").status_code, 403)
+        item, second = payload["preservation_records"]
+        for change, status in [({"deadline_at": ""}, 400), ({"start_at": "2030-01-01"}, 400),
+                               ({"document_ids": [999]}, 409)]:
+            bad = {**payload, "preservation_records": [item, {**second, **change}]}
+            self.assertEqual(local.post(url, json=bad).status_code, status)
+        stale = {**payload, "preservation_document_hashes": {str(item["document_ids"][0]): "old"}}
+        self.assertEqual(local.post(url, json=stale).status_code, 409)
+        with self.db() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM case_manager_files").fetchone()[0], 0)
+        with patch("backend.case_automation._set_court_document_default_tag"), patch(
+                "backend.case_manager.add_renewal_notices", side_effect=[1, jm.HTTPException(409, "第二组材料失效")]):
+            self.assertEqual(local.post(url, json=payload).status_code, 409)
+        with self.db() as conn:
+            for table in ["case_manager_message_links", "case_manager_preservations", "case_manager_matter_local_links",
+                          "research_case_ledgers"]:
+                self.assertEqual(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0, table)
+            self.assertEqual(conn.execute("SELECT count(*) FROM case_manager_files").fetchone()[0], 2)
+            conn.execute("UPDATE case_manager_judicial_messages SET workflow_status='auto_written',matched_case_id=1")
+        # Reopen a previously auto-associated delivery and supplement the preservation only.
+        payload["destinations"] = ["preservation"]
+        self.assertEqual(local.post(url, json={**payload, "case_id": 2}).status_code, 409)
+        saved = local.post(url, json=payload)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(len(saved.json()["message"]["links"]), 2)
+        with self.db() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM case_manager_files").fetchone()[0], 2)
+
+    def test_preservation_conflicting_docket_and_stale_archive_never_consume_staged_source(self):
+        local, path, payload = self.prepare_preservation()
+        first_id = payload["preservation_records"][0]["document_ids"][0]
+        with self.db() as conn:
+            conn.execute("""UPDATE case_manager_message_documents SET last_error='文书案号与短信不一致，请人工确认'
+                            WHERE id=?""", (first_id,))
+        detail = local.get(path).json()
+        original = detail["documents"][0]
+        self.assertTrue(original["preservation_conflict"])
+        self.assertFalse(original["preservation_available"])
+        self.assertNotIn(first_id, detail["preservation_suggestion"]["document_ids"])
+        self.assertEqual(local.post(path + "/confirm", json=payload).status_code, 409)
+        with self.db() as conn:
+            conn.execute("UPDATE case_manager_message_documents SET last_error='' WHERE id=?", (first_id,))
+            conn.execute("""INSERT INTO case_manager_files
+                (case_id,category,relative_path,absolute_path,sha256,created_at)
+                VALUES (1,'court_document','已移动.docx',?,?,'old')""",
+                (str(self.case_dir / "已移动.docx"), original["sha256"]))
+        self.assertEqual(local.post(path + "/confirm", json=payload).status_code, 409)
+        self.assertTrue(Path(original["staging_path"]).is_file())
+        self.assertEqual(local.get(path).json()["documents"][0]["status"], "waiting_confirmation")
+
+    def test_preservation_merge_preserves_manual_notes_and_retry_respects_edits(self):
+        local, path, payload = self.prepare_preservation()
+        api = "/api/case-manager/preservations"
+        record = payload["preservation_records"][0]
+        manual = {**record, "title": "示例案件", "case_id": 1, "notes": "保留原文；标点与顺序。"}
+        item_id = local.post(api, json=manual).json()["id"]
+        payload["preservation_records"] = [record]
+        with patch("backend.case_automation._set_court_document_default_tag"):
+            self.assertEqual(local.post(path + "/confirm", json=payload).status_code, 200)
+        item, = local.get(api).json()["items"]
+        self.assertEqual((item["id"], item["notes"], item["renewal_material_count"]), (item_id, manual["notes"], 2))
+        manual["asset_content"] = "校正后的房屋地址"
+        self.assertEqual(local.put(f"{api}/{item_id}", json=manual).status_code, 200)
+        self.assertEqual(local.post(path + "/confirm", json=payload).status_code, 200)
+        item, = local.get(api).json()["items"]
+        self.assertEqual(item["asset_content"], manual["asset_content"])
+        with self.db() as conn:
+            conn.execute("INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES (2,'其他案件','old','old')")
+        self.assertEqual(local.put(f"{api}/{item_id}", json={**manual, "case_id": 2}).status_code, 200)
+        item, = local.get(api).json()["items"]
+        self.assertEqual(item["renewal_material_count"], 0)
+        self.assertNotIn("source_message_id", item)
+        self.assertNotIn("preservation", [link["target_type"] for link in local.get(path).json()["links"]])
 
     def test_case_home_reads_pending_schedule_change_without_opening_message(self):
         number = "（2026）穗仲案字第888号"

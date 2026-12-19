@@ -395,7 +395,7 @@ async function openKnowledgeNode(nodeId) {
             <p>权威原文与知识引用链</p>
           </div>
           <button class="btn-icon knowledge-node-close" aria-label="关闭关联详情" title="关闭"
-                  onclick="document.getElementById('knowledge-node-modal').classList.remove('open')">✕</button>
+                  onclick="document.getElementById('knowledge-node-modal').classList.remove('open')"><i class="apex-close-icon" aria-hidden="true"></i></button>
         </div>
         ${node.source_status === 'missing_source' ? '<div class="knowledge-node-warning">尚未收录权威原文，当前仅汇总引用关系。</div>' : ''}
         ${contentHtml}

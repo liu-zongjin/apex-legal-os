@@ -55,6 +55,9 @@ class SemanticTests(unittest.TestCase):
             ('检索支持以下命题：租赁合同有效', '本院认为，租赁合同无效。'),
             ('留置权不成立', '本院认为留置权成立'),
             ('收据足以证明付款', '收据不足以证明付款'),
+            ('经办人未实际复核，不能认定为完成验收', '本院认为，可以认定为完成验收。'),
+            ('收据不属于有效的付款凭证', '本院认为，收据属于有效的付款凭证。'),
+            ('不能认定为该债权成立', '本院认为，可以认定为该债权成立。'),
         ):
             with self.subTest(user=user, holding=holding):
                 self.assertTrue(direction_gap(user, [holding], 'support'))
@@ -64,10 +67,58 @@ class SemanticTests(unittest.TestCase):
             ('租赁合同有效', '担保合同无效'),
             ('租赁合同有效或担保合同无效', '担保合同有效'),
             ('收据足以证明付款', '发票不足以证明付款'),
+            ('收据不属于有效的付款凭证', '本院认为，发票属于有效的付款凭证。'),
+            ('是否可以认定为完成验收', '本院认为，不能认定为完成验收。'),
             ('仓储人的留置权请求应予支持', '对违约金请求不予支持'),
         ):
             with self.subTest(user=user, holding=holding):
                 self.assertFalse(direction_gap(user, [holding], 'support'))
+
+    def test_negative_performance_needs_more_than_absence_of_proof(self):
+        fact = '买方未实际检验'
+        for text, quote, expected in (
+            ('本院查明，买方已实际检验。', '买方已实际检验', 'related'),
+            ('原告主张，买方未实际检验。', fact, 'related'),
+            ('未有证据证明买方实际检验。', '买方实际检验', 'related'),
+            ('买方未实际检验的主张，本院不予采纳。', fact, 'related'),
+            ('本院查明，买方未实际检验，不能认定为已验收。', fact, 'support'),
+            ('原告主张买方已实际检验。本院查明，买方未实际检验。', fact, 'support'),
+        ):
+            with self.subTest(text=text):
+                item = self.item()
+                item['fact_checks'] = [dict(item['fact_checks'][0], quote=quote)]
+                source = dict(self.evidence[0], facts=text)
+                path = dict(self.paths[0], required_facts=[fact])
+                checked = validate_assessments({'cases':[item]}, [source], [path])[0]
+                self.assertEqual(checked['stance'], expected)
+
+    def test_no_added_conditions_for_other_actors_alternatives_or_evidentiary_questions(self):
+        from backend.public_case_semantics import fact_condition_gap
+        for question, facts in (
+            ('买方未实际检验', '卖方已实际检验。'),
+            ('未有证据证明买方未实际检验', '未有证据证明买方未实际检验。'),
+            ('买方未实际检验或货物不合格', '买方已实际检验。货物不合格。'),
+            ('是否约定限期复验', '双方另行约定复验。'),
+            ('原告主张买方未实际检验', '原告主张买方未实际检验。'),
+        ):
+            with self.subTest(question=question):
+                self.assertFalse(fact_condition_gap(question, facts))
+
+    def test_full_standard_must_address_the_named_rule_beyond_its_number(self):
+        from backend.public_case_semantics import standard_gap
+        question = '是否具备《中华人民共和国样品核验法》第十六条规定的全部事项'
+        for holding, keep in (
+            ('《样品核验法》第16条规定的全部事项都要核验。', True),
+            ('《样品核验法》第十六条所列事项均应具备。', True),
+            ('《地方样品核验法》第十六条所列事项均应具备。', False),
+            ('根据《样品核验法》第十六条，样品数量不足。', False),
+            ('《样品核验法》第十条、《其他办法》第十六条规定的全部事项。', False),
+        ):
+            with self.subTest(holding=holding):
+                self.assertEqual(not standard_gap(question, holding), keep)
+        self.assertFalse(standard_gap('参考《样品核验法》第十六条检索', '本案无需逐项检验。'))
+        self.assertFalse(standard_gap(question + '或符合《其他办法》第九条规定的全部标准',
+                                      '本案符合《其他办法》第九条规定的全部标准。'))
 
     def test_reason_must_preserve_negation_conditions_and_rejection_in_context(self):
         from backend.public_case_semantics import direction_gap

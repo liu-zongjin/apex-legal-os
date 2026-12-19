@@ -14,7 +14,7 @@ function courtOpenLoginFloat() {
         <div class="court-login-float-head">
           <span class="court-status-dot pending" id="courtLoginFloatDot"></span>
           <strong>人民法院在线服务网 · 自动登录</strong>
-          <button class="court-float-close" type="button" title="收起浮窗（登录会在后台继续）" onclick="courtCloseLoginFloat(true)">&times;</button>
+          <button class="court-float-close" type="button" title="收起浮窗（登录会在后台继续）" onclick="courtCloseLoginFloat(true)" aria-label="收起浮窗（登录会在后台继续）"><i class="apex-close-icon" aria-hidden="true"></i></button>
         </div>
         <div class="court-login-float-stage" id="courtLoginFloatStage">正在启动自动登录…</div>
         <div class="court-login-float-body">

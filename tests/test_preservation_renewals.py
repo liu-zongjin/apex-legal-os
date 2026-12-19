@@ -7,12 +7,13 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from docx import Document
 from fastapi.testclient import TestClient
 
-from backend.case_automation import bind_case_folder
+from backend.case_automation import bind_case_folder, store_case_file
+from backend.matter_local_links import add_renewal_notices
 from backend.preservation_renewals import PreservationRenewals, home_renewals
 from tests.case_manager_fixture import case_manager_client
 
@@ -149,6 +150,110 @@ class PreservationRenewalTests(unittest.TestCase):
         text = "\n".join(paragraph.text for paragraph in document.paragraphs)
         for token in ("仲裁案号:（2026）示仲7号", "保全案号：（2026）虚0202执保8号", "另一市示例区人民法院"):
             self.assertIn(token, text)
+
+    def archive(self, name, content):
+        file = store_case_file(self.db, 1, "court_document", name, content, source_type="judicial_message")
+        return Path(file["absolute_path"])
+
+    def test_judicial_materials_supplement_manual_slots_and_reach_scheduled_document(self):
+        import fitz
+
+        with fitz.open() as pdf:
+            pdf.new_page().insert_text((52, 75), "虚构市西区人民法院查封裁定书\n（2026）虚0202执保8号", fontname="china-s")
+            order = self.archive("查封裁定.pdf", pdf.tobytes())
+        notice = self.archive("财产保全告知书.txt", "财产保全告知书\n（2026）虚0202执保8号\n已办理登记".encode())
+        assets = self.archive("查封财产清单.txt", "查封财产清单\n测试公司名下示例房产，查封至2027年1月17日。".encode())
+        unrelated = self.archive("其它材料.txt", "不关联的材料".encode())
+        manual = self.root / "手动告知书.txt"
+        manual.write_text("手动选择的情况说明", encoding="utf-8")
+        application = self.root / "原申请书.txt"
+        application.write_text("申请人：示例公司", encoding="utf-8")
+        fields = {"preservation_type": "查封", "asset_content": "测试公司名下示例房产"}
+        item_id = self.add(**fields, renewal_materials={"preservation_notice": str(manual)})
+        links_url = f"/api/case-manager/matters/preservations/{item_id}/local-links"
+        for file in (unrelated, assets):
+            self.assertEqual(self.local.post(links_url, json={"path": str(file)}).status_code, 200)
+        with self.db() as conn:
+            self.assertEqual(add_renewal_notices(conn, item_id, [order, notice, assets, order, manual]), 3)
+            self.assertEqual(add_renewal_notices(conn, item_id, [order, assets]), 0)
+        edit = self.local.put(f"/api/case-manager/preservations/{item_id}", json={
+            **fields, "case_id": 1, "title": "匿名案件", "deadline_at": self.expected.isoformat(),
+            "renewal_materials": {"initial_application": str(application)},
+        })
+        self.assertEqual(edit.status_code, 200, edit.text)
+        links = {link["path"]: link["reference_role"] for link in self.local.get(links_url).json()["items"]}
+        self.assertEqual(links, {
+            str(order): "judicial_preservation", str(assets): "judicial_preservation",
+            str(notice): "judicial_preservation", str(unrelated): "",
+            str(manual): "preservation_notice", str(application): "initial_application",
+        })
+        asyncio.run(self.worker.scan())
+        asyncio.run(self.worker.scan())
+        self.assertEqual(self.worker.status(item_id)["renewal_status"], "generated")
+        call, = self.calls
+        self.assertEqual(call["原保全法院"], "虚构市西区人民法院")
+        self.assertEqual(call["绑定材料"]["原财产保全申请书"], "申请人：示例公司")
+        self.assertEqual(call["绑定材料"]["财产保全情况告知书"], "手动选择的情况说明")
+        delivered = call["绑定材料"]["司法送达保全文书"]
+        for token in ("查封裁定书", "已办理登记", "查封财产清单"):
+            self.assertIn(token, delivered)
+        self.assertNotIn("不关联的材料", str(call))
+        self.assertNotIn(str(self.root), str(call))
+        document, = self.folder.glob("*.docx")
+        text = "\n".join(p.text for p in Document(document).paragraphs)
+        for token in ("虚构市西区人民法院", "（2026）虚0202执保8号", "续行查封", "测试公司名下示例房产", "2027年1月17日"):
+            self.assertIn(token, text)
+
+    def test_judicial_role_requires_confirmation_and_rejects_replacement_or_case_change(self):
+        item_id = self.add()
+        notice = self.archive("查封清单.txt", "已归档的查封清单".encode())
+        links_url = f"/api/case-manager/matters/preservations/{item_id}/local-links"
+        self.assertEqual(self.local.post(links_url, json={
+            "path": str(notice), "reference_role": "judicial_preservation",
+        }).status_code, 400)
+        with self.db() as conn:
+            add_renewal_notices(conn, item_id, [notice])
+            conn.execute("INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES (2,'另一案件','now','now')")
+        notice.write_text("被替换的内容", encoding="utf-8")
+        asyncio.run(self.worker.scan())
+        self.assertIn("归档记录不一致", self.worker.status(item_id)["renewal_message"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(list(self.folder.glob("*.docx")), [])
+        moved = self.local.put(f"/api/case-manager/preservations/{item_id}", json={
+            "case_id": 2, "title": "另一案件", "preservation_type": "查封",
+            "asset_content": "示例房产", "deadline_at": self.expected.isoformat(),
+        })
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(self.local.get(links_url).json()["items"], [])
+        self.assertTrue(notice.exists())
+
+    def test_judicial_scan_uses_local_ocr_only_for_a_text_only_model(self):
+        from PIL import Image
+
+        image = io.BytesIO()
+        Image.new("RGB", (128, 128), "white").save(image, "PNG")
+        notice = self.archive("扫描告知书.png", image.getvalue())
+        item_id = self.add()
+        with self.db() as conn:
+            add_renewal_notices(conn, item_id, [notice])
+
+        self.worker.read_vision = AsyncMock(side_effect=RuntimeError("simulated vision failure"))
+        with patch("backend.preservation_renewals.ocr_image_bytes", return_value="测试市西区人民法院\n保全清单") as ocr:
+            with patch("backend.preservation_renewals.resolve_image_input", return_value=True):
+                asyncio.run(self.worker.scan())
+                self.assertEqual(self.worker.status(item_id)["renewal_status"], "failed")
+                self.worker.read_vision.assert_awaited_once()
+                self.assertIn("image_url", self.worker.read_vision.await_args.args[1][-1]["content"][1])
+                ocr.assert_not_called()
+                self.assertEqual(self.calls, [])
+            self.retry()
+            with patch("backend.preservation_renewals.resolve_image_input", return_value=False):
+                asyncio.run(self.worker.scan())
+                ocr.assert_called_once()
+        self.assertEqual(self.worker.status(item_id)["renewal_status"], "generated")
+        call, = self.calls
+        self.assertEqual(call["原保全法院"], "测试市西区人民法院")
+        self.assertIn("本机 OCR", call["绑定材料"]["司法送达保全文书"])
 
     def test_restart_recovers_document_written_before_status_commit(self):
         self.add()

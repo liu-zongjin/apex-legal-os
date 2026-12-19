@@ -1278,7 +1278,6 @@ body.dark-mode .quick-tool-search-wrap,
 body.dark-mode .research-case-search,
 body.dark-mode .research-qa-search,
 body.dark-mode .research-timeline-search,
-body.dark-mode .article-case-link-searchbox,
 body.dark-mode .case-timeline-form input,
 body.dark-mode .case-timeline-form textarea,
 body.dark-mode .form-input,
@@ -1299,7 +1298,7 @@ body.dark-mode .detail-search-input,
 body.dark-mode .quick-tool-search-wrap input,
 body.dark-mode .research-qa-search input,
 body.dark-mode .research-timeline-search input,
-body.dark-mode .article-case-link-searchbox input {
+body.dark-mode .article-case-link-modal .article-case-link-searchbox input[type="search"] {
   background: transparent !important;
   color: #e5e7eb !important;
 }

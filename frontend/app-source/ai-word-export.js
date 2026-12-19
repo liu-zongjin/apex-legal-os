@@ -136,7 +136,7 @@ function ensureAskWordExportModal() {
     <div class="ask-word-export-dialog">
       <div class="ask-word-export-header">
         <h3 id="ask-word-export-title">选择 Word 排版格式</h3>
-        <button type="button" class="ask-word-export-close" aria-label="关闭">×</button>
+        <button type="button" class="ask-word-export-close" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div class="ask-word-export-tip">
         选择格式后生成新的 Word 文件，不会修改当前回答。自定义格式保存后，可在所有 AI 增强页面重复使用。

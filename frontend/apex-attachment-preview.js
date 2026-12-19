@@ -16,7 +16,7 @@
             <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
             下载原件
           </button>
-          <button type="button" data-close aria-label="关闭预览" title="关闭预览 (Esc)">×</button>
+          <button type="button" data-close aria-label="关闭预览" title="关闭预览 (Esc)"><i class="apex-close-icon" aria-hidden="true"></i></button>
         </div>
         <div class="apex-preview-stage" tabindex="0" aria-label="预览内容">
           <div class="apex-preview-status" role="status"></div>

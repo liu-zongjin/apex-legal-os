@@ -454,6 +454,76 @@ class ReliabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second[2], 'deepseek-v4-pro')
         self.assertEqual(mock.await_count, 3)
 
+    async def test_registered_stream_survives_disconnect_and_can_still_be_stopped(self):
+        from types import SimpleNamespace
+        from backend.ask_stream import register_ask_stream
+
+        app = FastAPI()
+        register_ask_stream(app, main.ask_question)
+        endpoint = next(route.endpoint for route in app.routes if route.path == '/api/ask-stream')
+        for stop in (False, True):
+            key = f'fixture_detached_{stop}'
+            self.addCleanup(main._AI_ASK_PROGRESS.pop, key, None)
+            filled, release = asyncio.Event(), asyncio.Event()
+            producer = None
+
+            async def generate(model, messages, **kwargs):
+                nonlocal producer
+                producer = asyncio.current_task()
+                for i in range(48):
+                    if i == 33:
+                        filled.set()
+                    await ai_transport.DELTA.get()('delta', '片段')
+                await release.wait()
+                return '完整回答。', '', model
+
+            request = SimpleNamespace(form=AsyncMock(return_value=dict(
+                request_id=key, question='请整理要点', model='deepseek-flash',
+                source_mode='direct_ai', memory_enabled='false')))
+            with patch.object(main, '_call_ai_answer_with_continuation', side_effect=generate) as call:
+                stream = (await endpoint(request)).body_iterator
+                self.assertIn('delta', await asyncio.wait_for(anext(stream), 2))
+                await asyncio.wait_for(filled.wait(), 2)
+                await asyncio.wait_for(stream.aclose(), 2)
+                self.assertEqual(main.get_ask_progress(key)['status'], 'running')
+                if stop:
+                    self.assertTrue((await main.cancel_ask_question(key))['success'])
+                release.set()
+                await asyncio.wait_for(producer, 2)
+                state = main.get_ask_progress(key)
+                call.assert_awaited_once()
+                self.assertFalse(ask_cancel.cancel_task(key))
+                if stop:
+                    self.assertEqual(state['status'], 'cancelled')
+                    self.assertNotIn('result', state)
+                else:
+                    self.assertEqual(state['status'], 'complete')
+                    self.assertEqual(state['result']['answer'], '完整回答。')
+
+    async def test_follow_up_resolution_stays_on_selected_model(self):
+        with patch.object(main, 'DEFAULT_AI_MODEL', 'deepseek-v4-pro'), \
+             patch.object(main, '_call_ai_with_fallback', new=AsyncMock(
+                 return_value=(response('材料交付日期是哪天？'), 'deepseek-flash'))) as call:
+            await main.ask_question(question='那是哪天？', model='deepseek-flash', source_mode='local_only',
+                                    conversation_context=json.dumps([dict(role='user', content='材料交付了吗？')]),
+                                    memory_enabled=False)
+        self.assertGreaterEqual(call.await_count, 2)
+        self.assertEqual({item.args[0] for item in call.await_args_list}, {'deepseek-flash'})
+
+    async def test_only_unqualified_catalog_count_bypasses_generation(self):
+        with main.get_db() as db:
+            db.execute("INSERT INTO articles(id, title, content, source_type, created_at) VALUES (72, '匿名文章', '材料', 'file', '2026-01-01')")
+            db.commit()
+        generate = AsyncMock(return_value=('仅限当前材料。', '', 'deepseek-flash'))
+        with patch.object(main, '_call_ai_answer_with_continuation', generate):
+            question = '我的知识库有几篇文章？'
+            result = await main.ask_question(question=question, source_mode='local_only', memory_enabled=False)
+            self.assertEqual(result['answer'], '1 篇')
+            self.assertEqual(result['task_cost']['requests'], 0)
+            for text, scope in [(question, '99'), (question + '请列举标题。', None), ('我库里有几篇文章谈到履行？', None)]:
+                await main.ask_question(question=text, source_mode='local_only', memory_enabled=False, article_ids=scope)
+            self.assertEqual(generate.await_count, 3)
+
     async def test_completed_result_survives_late_cancel(self):
         key = 'fixture_late_cancel'
         main._ask_store_result(key, {'answer': '已经完成。'})

@@ -1460,13 +1460,6 @@
       .form-section-body {
         padding: 12px;
       }
-      .notice-ai-grid {
-        grid-template-columns: 1fr;
-        gap: 8px;
-      }
-      .notice-ai-file {
-        padding: 10px;
-      }
       .drawer .input,
       .drawer select,
       .drawer textarea {

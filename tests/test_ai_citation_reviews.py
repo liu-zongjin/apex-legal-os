@@ -1,4 +1,5 @@
 """Only a verified, currently authorized file span can activate a citation review."""
+import asyncio
 import json
 import os
 import time
@@ -27,7 +28,7 @@ class CitationReviews(unittest.TestCase):
         self.review = dict(history_key='ask_history_first',message_id='first-a',
                            review_key=card['review_key'],note=self.secret,reason='obligation',repeat=True)
 
-    def ask(self, name, *, route='file', on=True, path=None, full=False):
+    def ask(self, name, *, route='file', on=True, path=None, full=False, answer=None):
         t = self.case
         paths = ['__CASE_ROOT__'] if full else [path or self.path.name]
         files = {'type':'case_files','caseId':701,'paths':paths}
@@ -43,7 +44,8 @@ class CitationReviews(unittest.TestCase):
         data = dict(question=q,paths=json.dumps(paths),current_message_id=name+'-q',
                     history_key=key,memory_enabled=str(on).lower(),case_read_mode='full' if full else 'smart')
         t.call.reset_mock()
-        t.call.return_value=('合同约定了付款义务。'+('[FILE:1]' if route=='file' else '【依据1】'),'','deepseek-flash')
+        t.call.return_value=(answer or '合同约定了付款义务。'+('[FILE:1]' if route=='file' else '【依据1】'),
+                             '错误引文推理' if answer else '', 'deepseek-flash')
         if route=='file':
             result=t.ask(**data)
         else:
@@ -72,7 +74,10 @@ class CitationReviews(unittest.TestCase):
             result = self.ask(route,route=route)
             hint = result['cited_sources'][0]['review_check']
             self.assertIn('实际履行',hint)
-            self.assertIn(hint,self.prompt)
+            system, evidence = self.case.call.await_args.args[1]
+            self.assertIn(hint, system['content'])
+            self.assertNotIn(hint, evidence['content'])
+            self.assertIn(self.path.read_text(), evidence['content'])
         original = self.ask('whole',full=True)
         self.assertIn('review_check',original['cited_sources'][0])
         self.assertNotIn('review_key', self.ask('off',on=False)['cited_sources'][0])
@@ -84,6 +89,79 @@ class CitationReviews(unittest.TestCase):
         self.assertEqual(result.status_code,200)
         self.assertNotIn('review_check',self.ask('withdrawn')['cited_sources'][0])
         self.assertNotIn('本案引文复核',self.prompt)
+
+    def test_review_instruction_cannot_be_quoted_as_evidence(self):
+        from backend.ai_citation_reviews import CHECKS
+        self.post(reason='speaker')
+        hint = CHECKS['speaker'].rstrip('。')
+        for route in ('file','combined','hub'):
+            cite = '[FILE:1]' if route=='file' else '【依据1】'
+            original = '合同约定了付款义务。' + cite
+            reply = original + '\n- 不能据此确认已经付款；文件开头提示“**' + hint + '**”。' + cite
+            result = self.ask('echo'+route, route=route, answer=reply)
+            self.assertNotIn(hint, result['answer'])
+            self.assertIn(original, result['answer'])
+            self.assertIn('不能据此确认已经付款', result['answer'])
+            self.assertIn('待核实', result['answer'])
+            self.assertFalse(result['reasoning'])
+            self.assertTrue(any('复核提示' in w for w in result['warnings']))
+            self.assertEqual(result['cited_sources'][0]['quote'], self.path.read_text())
+
+    def test_review_echo_matches_only_cited_originals(self):
+        from backend.ai_citation_reviews import CHECKS
+        from backend.case_files import _audit_folder_answer
+        check = CHECKS['speaker']
+        rows = [dict(chunk_text='当事人辩称未付款。', review_check=check),
+                dict(chunk_text='核验清单要求' + check),
+                dict(chunk_text='另一份材料。')]
+        valid = '清单要求“' + check[:-1] + '”。[FILE:2]'
+        self.assertEqual(_audit_folder_answer(valid, rows), (valid, []))
+        valid = '清单要求“' + check + '”[FILE:2]'
+        self.assertEqual(_audit_folder_answer(valid, rows), (valid, []))
+        invalid = '文件注明“' + check[:-1] + '”。[FILE:1][FILE:3]'
+        checked, warnings = _audit_folder_answer(invalid, rows)
+        self.assertNotIn(check[:-1], checked)
+        self.assertTrue(checked.endswith('[FILE:1][FILE:3]'))
+        self.assertTrue(warnings)
+        self.assertEqual(_audit_folder_answer(invalid, [dict(chunk_text='无批注')]*3), (invalid, []))
+
+    def test_quoted_contract_is_checked_separately_from_history_and_fenced_examples(self):
+        from backend.case_files import _audit_folder_answer
+        rows = [dict(chunk_text='到货验收合格后付款。')]
+        fragment = '合同原文为“到货即可付款”。[FILE:1]'
+        answer = '此前记忆有误。' + fragment
+        self.assertTrue(_audit_folder_answer(answer, rows)[1])
+        for text in ('用户提问中说' + fragment, '~~~\n' + fragment + '\n~~~', '| ' + fragment + ' |'):
+            self.assertEqual(_audit_folder_answer(text, rows), (text, []))
+
+    def test_only_reviewed_batch_receives_the_rule_and_synthesis_does_not_quote_it(self):
+        from backend import case_files
+        from backend.ai_citation_reviews import CHECKS
+        hint = CHECKS['speaker']
+        quote = '被告辩称已付清。'
+        rows = [dict(relative_path='答辩状.txt', display_name='答辩状', locator='全文', chunk_index=0,
+                     chunk_text='甲'*300 + quote, review_check=hint, _review_quote=quote)]
+        sent = []
+        async def call(model, messages):
+            sent.append(messages)
+            if len(sent) == 2:
+                return '文件写明“' + hint + '”[FILE:2]', '', model
+            return '第一部分。[FILE:1]', '', model
+        warnings = []
+        # First request exceeds the window, then a 1200-token allowance splits after 300 characters.
+        def remaining(messages, model):
+            evidence = messages[1]['content']
+            return -1 if '甲'*300 in evidence and quote in evidence else 1700
+        with patch.object(case_files, '_file_input_remaining', remaining):
+            asyncio.run(case_files._answer_complete_files('双方如何陈述？', rows, 'fixture', '', call,
+                                                           batch_warnings=warnings))
+        self.assertEqual(len(sent), 3)
+        self.assertNotIn(hint, str(sent[0]))
+        self.assertIn('[FILE:2] ' + hint, sent[1][0]['content'])
+        self.assertNotIn(hint, sent[1][1]['content'])
+        self.assertNotIn(hint[:-1], str(sent[2]))
+        self.assertIn('待核实', sent[2][1]['content'])
+        self.assertTrue(warnings)
 
     def test_repeat_cannot_be_duplicated_or_follow_a_replaced_citation(self):
         self.post()

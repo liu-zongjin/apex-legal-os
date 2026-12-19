@@ -1,0 +1,128 @@
+/* First visit and the SMS setup assistant use the same controls as the SMS detail sheet. */
+.jm-setup-top { justify-content: space-between; padding: var(--apex-space-4); }
+.jm-setup-top h2 { font-size: 18px; }
+#content > .jm-page:has(.jm-setup-intro) { overflow-y: auto; }
+.jm-setup-link {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+  color: var(--kb-theme-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.jm-setup-intro {
+  width: min(440px, calc(100% - 2 * var(--apex-space-4)));
+  margin: clamp(var(--apex-space-3), 10vh, 110px) auto var(--apex-space-5);
+  padding: var(--apex-space-6);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--apex-space-3);
+  border-radius: var(--apex-radius-xl);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  text-align: center;
+  box-shadow: var(--apex-shadow-sm);
+}
+.jm-setup-symbol {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+  border-radius: var(--apex-radius-xl);
+}
+.jm-setup-intro svg { stroke-width: 1.65; }
+.jm-setup-intro h2 { font-size: 19px; line-height: 1.4; text-wrap: balance; }
+.jm-setup-intro p { font-size: 14px; line-height: 1.65; color: color-mix(in srgb, var(--muted) 80%, var(--text)); }
+.jm-setup-intro .btn { min-height: 36px; padding-inline: var(--apex-space-5); }
+.jm-setup-intro .btn + p { border-top: 1px solid var(--border); padding-top: var(--apex-space-4); margin-top: var(--apex-space-2); font-size: 13px; }
+.jm-setup-intro .btn:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 2px; }
+#drawer.detail-mode:has(#jmSetup) { --sheet-width: 620px; }
+#jmSetupPage { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--apex-space-3); }
+#jmSetupPage:empty, #jmSetupStatus:empty, #jmSetupPrimary[hidden] { display: none !important; }
+#jmSetupPage h3 { font-size: 17px; outline: none; }
+#jmSetupPage p, #jmSetupPage ol, .jm-setup-tools { margin-top: var(--apex-space-3); }
+#jmSetupPage ol { padding-left: var(--apex-space-5); }
+#jmSetupPage li + li { margin-top: var(--apex-space-2); }
+#jmSetupPage li::marker { color: var(--kb-theme-ink); font-weight: 650; }
+#jmSetupPage .jm-setup-note, #jmSetupDetails p, #jmSetupStatus { font-size: 13px; color: var(--drawer-secondary); }
+#jmSetupStatus { padding-inline: var(--apex-space-2); }
+#jmSetupPage details { padding-block: var(--apex-space-3); }
+#jmSetupPage summary {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+  cursor: pointer;
+  list-style: none;
+  font-weight: 580;
+}
+#jmSetupDetails summary { font-size: 13px; font-weight: 500; color: var(--drawer-secondary); }
+#jmSetupPage summary::-webkit-details-marker { display: none; }
+#jmSetupPage summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-bottom: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+#jmSetupPage details[open] summary::after { transform: rotate(225deg); }
+#jmSetupPage code { display: block; margin-block: var(--apex-space-2); word-break: break-all; user-select: all; -webkit-user-select: all; }
+#jmSetupPage a { display: inline-flex; align-items: center; gap: var(--apex-space-1); color: var(--kb-theme-ink); margin-top: var(--apex-space-3); }
+.jm-setup-tools { display: flex; flex-wrap: wrap; gap: var(--apex-space-2); }
+#jmSetupManual { margin-right: auto; }
+.jm-setup-example {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  align-items: center;
+  gap: var(--apex-space-3);
+  padding: var(--apex-space-4);
+  margin-block: var(--apex-space-4);
+  background: var(--sheet-well);
+  border-radius: var(--apex-radius-lg);
+  user-select: none;
+}
+.jm-setup-example div {
+  display: grid;
+  gap: var(--apex-space-2);
+  padding: var(--apex-space-3);
+  background: var(--panel);
+  border: 1px solid var(--sheet-line);
+  border-radius: var(--apex-radius-md);
+  box-shadow: var(--apex-shadow-sm);
+}
+.jm-setup-example small { font-weight: 600; color: var(--drawer-secondary); font-size: 12px; }
+.jm-setup-example span, .jm-setup-example b { display: flex; align-items: center; gap: var(--apex-space-1); font-size: 13px; }
+.jm-setup-example span { padding: var(--apex-space-1) var(--apex-space-2); border-radius: var(--apex-radius-sm); background: var(--sheet-well); }
+.jm-setup-example div:first-child span { background: var(--kb-theme-primary); color: white; }
+.jm-setup-example b { color: var(--kb-theme-ink); }
+.jm-setup-example i {
+  display: block;
+  width: 30px;
+  flex: none;
+  border-radius: var(--apex-radius-xl);
+  background: var(--success);
+  padding: 2px;
+  margin-left: auto;
+}
+.jm-setup-example i::after {
+  display: block;
+  content: "";
+  width: 13px;
+  height: 13px;
+  background: var(--panel);
+  border-radius: 50%;
+  margin-left: auto;
+}
+@media (max-width: 560px) {
+  .jm-setup-example { grid-template-columns: minmax(0,1fr); gap: var(--apex-space-2); }
+  .jm-setup-example b { justify-content: center; }
+  .jm-setup-example b svg { transform: rotate(90deg); }
+  #jmSetupPrimary { flex: 1 0 100%; }
+  .jm-setup-intro { margin-top: var(--apex-space-2); padding: var(--apex-space-4); }
+}

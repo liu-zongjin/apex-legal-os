@@ -23,7 +23,9 @@ function extract(name){
    return route.fulfill({json:{session_id:'anonymous',files:[{id:'1',name:'匿名.txt'}]}});
   }
   if(url.pathname==='/api/case-manager/cases/1/local-files/ai/prepare')return route.fulfill({json:{files:[{path:'anonymous.txt',name:'匿名.txt'}]}});
-  if(url.pathname==='/api/ai-ask/history')return route.fulfill({json:{conversations:[...saved].map(([history_key,records])=>({history_key,records,version:versions.get(history_key)||0}))}});
+  if(url.pathname==='/api/ai-ask/history')return route.fulfill({json:{conversations:[...saved].map(([history_key,records])=>({
+   history_key,records:records.map(({requestId,...legacy})=>legacy),context:records.at(-1)?.askContext,version:versions.get(history_key)||0
+  }))}});
   if(url.pathname==='/api/ai-ask/history/save'){const data=request.postDataJSON();if(saveFault==='hold'){saveFault='';await new Promise(resolve=>{releaseSave=resolve;});}if(saveFault==='unavailable'){saveFault='';return route.fulfill({status:503,json:{detail:'重启中'}});}if(saveFault==='conflict')return route.fulfill({status:409,json:{detail:'对话已在其他窗口更新'}});if(data.version!==undefined)assert.equal(data.version,versions.get(data.history_key)||0);const version=(versions.get(data.history_key)||0)+1;versions.set(data.history_key,version);saved.set(data.history_key,data.records);if(saveFault==='lost'){saveFault='';return route.abort();}return route.fulfill({json:{version}});}
   return route.fulfill({json:{}});
  });
@@ -139,6 +141,55 @@ function extract(name){
  await fulfillAnswer(pending.get(d),{answer:'丁答案',model_used:'fixture'});await page.waitForFunction(()=>askConversationTasks.size===0);
  assert.equal(saved.get(c).filter(r=>r.role==='ai').length,1);assert(saved.get(c).some(r=>r.content.includes('停止')));
  assert(saved.get(d).some(r=>r.content==='丁答案'));assert.equal(await page.evaluate(()=>loadPendingAskTasks().length),0);
+ // Legacy history omits requestId. A lost answer acknowledgement must still adopt the committed revision.
+ async function beginTurn(question) {
+  await page.click('#new-chat');const key=await page.evaluate(()=>getAskHistoryKey(askContext));
+  const sent=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/ask-stream');
+  await page.fill('#ask-input',question);await page.click('#ask-send-btn');await sent;
+  await page.waitForFunction(k=>askConversationTasks.get(k)?.dispatched,key);
+  return key;
+ }
+ const lost=await beginTurn('不要使用历史，核对匿名资料');
+ const privateResult={answer:'本轮独立回答',context_usage:{enabled:false,private_context:false}};
+ saveFault='lost';await fulfillAnswer(pending.get(lost),privateResult);
+ await page.waitForFunction(()=>askConversationTasks.size===0);
+ assert.equal(saved.get(lost).length,2);assert.equal(saved.get(lost)[1].noMemory,true);
+ assert.equal(await page.evaluate(k=>askHistoryVersions.get(k),lost),2);
+ assert.equal(await page.evaluate(()=>loadPendingAskTasks().length),0);
+ // An AbortError from the stream itself must keep the original task recoverable.
+ async function interruptStream(key) {
+  await page.evaluate(()=>{
+   const read=readAskStream;
+   readAskStream=async()=>{readAskStream=read;throw new DOMException('连接中断','AbortError');};
+  });
+  await fulfillAnswer(pending.get(key),{answer:'不可使用的流内容'});
+ }
+ const disconnected=await beginTurn('断线后核对');
+ progress.set(pending.get(disconnected).id,{status:'complete',result:privateResult,events:[]});
+ await interruptStream(disconnected);await page.waitForFunction(()=>askConversationTasks.size===0);
+ assert.equal(saved.get(disconnected).length,2);assert.equal(saved.get(disconnected)[1].content,privateResult.answer);
+ assert.equal(saved.get(disconnected)[1].noMemory,true);
+ const stopping=await beginTurn('断线后停止');await interruptStream(stopping);
+ await page.waitForFunction(k=>askConversationTasks.get(k)?.recovered,stopping);
+ await page.locator('.ask-stop-btn').click();await page.waitForFunction(()=>askConversationTasks.size===0);
+ assert(cancelled.includes(pending.get(stopping).id));assert.match(saved.get(stopping)[1].content,/停止/);
+ // Real conflicts release both live and recovered conversations without replacing the other answer.
+ for (const recovering of [false,true]) {
+  const key=await beginTurn('另一窗口正在保存');
+  const local={answer:'本窗口的回答'};
+  saved.get(key).push({id:'remote',role:'ai',content:'另一窗口的回答'});versions.set(key,2);
+  saveFault='conflict';await page.evaluate(()=>{window.lastToast='';showToast=message=>{window.lastToast=message};});
+  if (recovering) {
+   progress.set(pending.get(key).id,{status:'complete',result:local,events:[]});
+   await interruptStream(key);
+  } else await fulfillAnswer(pending.get(key),local);
+  await page.waitForFunction(()=>askConversationTasks.size===0);saveFault='';
+  assert.equal(saved.get(key)[1].content,'另一窗口的回答');
+  assert.match(await page.innerText('#ask-chat-area'),/本窗口的回答/);
+  assert.match(await page.evaluate(()=>window.lastToast),/未保存/);
+  assert.equal(await page.evaluate(k=>askHistoryVersions.get(k),key),1);
+  assert.equal(await page.evaluate(()=>loadPendingAskTasks().length),0);
+ }
  // Refresh with two in-flight requests, recover both without forcing the visible conversation.
  await page.click('#new-chat');const e=await page.evaluate(()=>getAskHistoryKey(askContext));await page.fill('#ask-input','刷新恢复甲');await page.click('#ask-send-btn');await page.waitForFunction(k=>askConversationTasks.get(k)?.questionId,e);
  await page.click('#new-chat');const f=await page.evaluate(()=>getAskHistoryKey(askContext));await page.fill('#ask-input','刷新恢复乙');await page.click('#ask-send-btn');await page.waitForFunction(k=>askConversationTasks.get(k)?.questionId,f);

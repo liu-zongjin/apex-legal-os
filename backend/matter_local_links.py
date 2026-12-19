@@ -1,5 +1,6 @@
 """Local shortcuts owned by individual case reminders; never copy source files."""
 from pathlib import Path
+from typing import List
 from urllib.parse import urlsplit
 import shutil
 import subprocess
@@ -14,6 +15,9 @@ KINDS = {kind: ('case_manager_' + kind, column) for kind, column in (
 
 RENEWAL_REFERENCE_ROLES = {'preservation_notice': '财产保全情况告知书',
                            'initial_application': '原财产保全申请书'}
+# Only the SMS confirmation flow can assign this multi-file role. The two
+# editable slots above are replaced independently by the preservation editor.
+JUDICIAL_PRESERVATION_ROLE = 'judicial_preservation'
 RENEWAL_REFERENCE_SUFFIXES = {'.pdf', '.doc', '.docx', '.txt', '.png', '.jpg', '.jpeg', '.webp'}
 
 
@@ -119,6 +123,8 @@ def save_renewal_materials(conn, item_id, paths):
     selected = {str(path) for path in paths.values() if path}
     rows = conn.execute('''SELECT path,reference_role FROM case_manager_matter_local_links
         WHERE preservation_id=? AND reference_role<>'' ''', (item_id,)).fetchall()
+    if any(row['path'] in selected and row['reference_role'] == JUDICIAL_PRESERVATION_ROLE for row in rows):
+        raise HTTPException(400, '该文书已通过司法短信绑定为续封材料，无需重复选择')
     if any(row['path'] in selected and row['reference_role'] not in paths for row in rows):
         raise HTTPException(400, '请为两种材料分别选择文件')
     for role in paths:
@@ -132,6 +138,23 @@ def save_renewal_materials(conn, item_id, paths):
                          (item_id, str(path), path.name, role))
     conn.execute('''UPDATE case_manager_preservation_renewals SET retry_at=''
                     WHERE preservation_id=? AND status='failed' ''', (item_id,))
+
+
+def add_renewal_notices(conn, preservation_id: int, paths: List[Path]) -> int:
+    """Append the confirmed message's archived files inside its write transaction."""
+    added = 0
+    for path in dict.fromkeys(paths):
+        if path_info(path) != path or not path.is_file() or path.suffix.lower() not in RENEWAL_REFERENCE_SUFFIXES:
+            raise HTTPException(400, '请核对归档文书，续封材料须为 Word、PDF、文本或图片文件')
+        added += conn.execute('''INSERT INTO case_manager_matter_local_links
+            (preservation_id,path,name,kind,reference_role) VALUES (?,?,?,'file',?)
+            ON CONFLICT(preservation_id,path) DO UPDATE SET reference_role=excluded.reference_role
+            WHERE reference_role='' AND kind='file' ''',
+            (preservation_id, str(path), path.name, JUDICIAL_PRESERVATION_ROLE)).rowcount
+    if added:
+        conn.execute('''UPDATE case_manager_preservation_renewals SET retry_at=''
+                        WHERE preservation_id=? AND status='failed' ''', (preservation_id,))
+    return added
 
 
 def register_routes(app, get_db):

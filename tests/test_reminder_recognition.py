@@ -65,6 +65,23 @@ class ReminderRecognitionTests(unittest.TestCase):
         self.assertEqual(result['files'], [{'filename': 'notice.txt', 'error': ''}])
         self.assertEqual(result['raw_text'], 'notice')
 
+    def test_spaced_preservation_table_keeps_separate_assets_and_numbers(self):
+        from unittest.mock import patch
+        from backend.case_notice_recognition import ocr_image_bytes, parse_preservation_notice_text
+        rows = [
+            ('序 号', '保 全 财 产', '保 全 情 况'),
+            ('1', '冻 结 银 行 账 户 00001234 123.45 元', '期限至2027年1月17日'),
+            ('2', '查 封 示 例 路 1 号 房 屋', '期限至2028年12月31日'),
+        ]
+        cells = [dict(x=x, y=y, text=text) for y, row in zip((0.1, 0.3, 0.5), rows)
+                 for x, text in zip((0.05, 0.25, 0.7), row)]
+        with patch('backend.case_notice_recognition._vision_ocr_cells', return_value=cells):
+            notice = ocr_image_bytes(b'fixture')
+        first, second = parse_preservation_notice_text(notice)['items']
+        self.assertIn('00001234 123.45', first['asset_content'])
+        self.assertEqual([first['deadline_at'], second['deadline_at']], ['2027-01-17', '2028-12-31'])
+        self.assertEqual(second['preservation_type'], '查封')
+
     def test_empty_and_oversized_input_never_calls_ai(self):
         for text in ('', '字' * 24001):
             self.assertEqual(self.client.post('/api/case-manager/todos/recognize', data={'text': text}).status_code, 400)

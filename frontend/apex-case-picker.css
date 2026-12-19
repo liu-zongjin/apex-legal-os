@@ -1,23 +1,288 @@
-/* One presentation contract for popup and embedded case menus. */
-.apex-case-picker-menu.apex-case-picker-menu{position:fixed;inset:auto;z-index:10040;display:none;flex-direction:column;overflow:hidden;margin:0;padding:0;border:1px solid var(--apex-border-subtle);border-radius:var(--apex-radius-xl);background:var(--apex-surface-solid);box-shadow:var(--apex-shadow-float);color:var(--apex-text);font-family:var(--apex-font-sans);text-align:left}
-.apex-case-picker-menu.apex-case-picker-menu.is-open{display:flex}
-.apex-case-picker-menu.apex-case-picker-menu[hidden]{display:none!important}
-.apex-case-picker-menu.apex-case-picker-inline{position:relative;z-index:auto;width:100%;max-height:min(580px,60vh);box-shadow:none}
-.apex-case-picker-menu .apex-case-picker-head{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:var(--apex-space-2);padding:var(--apex-space-3);border-bottom:1px solid var(--apex-border-subtle);background:var(--apex-surface-muted);font-size:12px;color:var(--apex-text-secondary)}
-.apex-case-picker-head>div{display:flex;flex-wrap:wrap;gap:var(--apex-space-1)}
-.apex-case-picker-menu .apex-case-picker-head button,.apex-case-picker-menu .apex-case-picker-foot button{width:auto;border:0;border-radius:var(--apex-radius-sm);background:transparent;padding:6px 9px;color:inherit;font:inherit;cursor:pointer}
-.apex-case-picker-menu .apex-case-picker-head button.is-on{background:var(--apex-accent-soft);color:var(--kb-theme-ink);font-weight:700}
-.apex-case-picker-menu .apex-case-picker-list{min-height:0;overflow:auto;flex:1}
-.apex-case-picker-menu .apex-case-picker-group{padding:var(--apex-space-2) var(--apex-space-3);background:var(--apex-surface-muted);color:var(--apex-text-secondary);font-size:12px;font-weight:700}
-.apex-case-picker-menu .apex-case-picker-option{display:flex;align-items:center;gap:var(--apex-space-3);width:100%;margin:0;border:0;border-bottom:1px solid var(--apex-border-subtle);border-radius:0;background:transparent;padding:var(--apex-space-3);text-align:left;color:var(--apex-text);font:inherit;cursor:pointer}
-.apex-case-picker-content{min-width:0;flex:1}.apex-case-picker-menu strong,.apex-case-picker-menu small,.apex-case-picker-menu em{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.apex-case-picker-menu strong{font-size:14px;line-height:1.5;font-weight:650;white-space:normal;overflow:visible;overflow-wrap:anywhere}.apex-case-picker-menu small,.apex-case-picker-menu em{margin-top:var(--apex-space-1);color:var(--apex-text-secondary);font-size:12px;line-height:1.5;font-style:normal}
-.apex-case-picker-menu .apex-case-picker-option:hover,.apex-case-picker-menu .apex-case-picker-option.is-active{background:var(--apex-surface-muted)}
-.apex-case-picker-menu .apex-case-picker-option.is-selected{background:var(--apex-accent-soft)}
-.apex-case-picker-check{flex:0 0 20px;width:20px;height:20px;border:1px solid var(--apex-border-subtle);border-radius:var(--apex-radius-sm);color:var(--kb-theme-ink);text-align:center;font-size:14px;line-height:18px}
-.apex-case-picker-menu mark{background:var(--apex-accent-soft);color:var(--kb-theme-ink)}
-.apex-case-picker-menu .apex-case-picker-state,.apex-case-picker-menu .apex-case-picker-more{display:block;width:100%;padding:var(--apex-space-4);border:0;background:transparent;text-align:center;color:var(--apex-text-secondary);font-size:13px}
-.apex-case-picker-menu .apex-case-picker-foot{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:var(--apex-space-2);padding:var(--apex-space-2) var(--apex-space-3);border-top:1px solid var(--apex-border-subtle);font-size:12px;color:var(--apex-text-secondary)}
-.apex-case-picker-menu .apex-case-picker-more,.apex-case-picker-menu .apex-case-picker-foot button{cursor:pointer;color:var(--kb-theme-ink)}
-.apex-case-picker-menu button:focus-visible{outline:2px solid var(--apex-accent);outline-offset:-2px}
-@media(max-width:720px){.apex-case-picker-menu .apex-case-picker-head{align-items:flex-start;flex-direction:column}.apex-case-picker-menu .apex-case-picker-head button{padding:6px 8px}}
+/* Portalled menus and embedded lists share the same controls. Size by the
+   actual menu, including when the host is a drawer or a narrow inspector. */
+.apex-case-picker-menu.apex-case-picker-menu {
+  --case-gutter: var(--apex-space-4);
+  --case-inset: var(--apex-space-2);
+  --case-gap: var(--apex-space-3);
+  --case-well: color-mix(in srgb, var(--apex-text) 6%, transparent);
+  --case-muted: color-mix(in srgb, var(--apex-text-secondary) 86%, var(--apex-text));
+  position: fixed;
+  inset: auto;
+  z-index: 10040;
+  display: none;
+  flex-direction: column;
+  container: case-picker / inline-size;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--apex-border-subtle);
+  border-radius: var(--apex-radius-xl);
+  background: var(--apex-surface-solid);
+  box-shadow: var(--apex-shadow-float);
+  color: var(--apex-text);
+  font: 13px/1.45 var(--apex-font-sans);
+  text-align: left;
+  letter-spacing: normal;
+}
+.apex-case-picker-menu.apex-case-picker-menu.is-open { display: flex; }
+.apex-case-picker-menu.apex-case-picker-menu[hidden] { display: none !important; }
+.apex-case-picker-menu.apex-case-picker-inline {
+  position: relative;
+  z-index: auto;
+  width: 100%;
+  max-height: min(580px, 60dvh);
+  box-shadow: none;
+}
+.apex-case-picker-menu, .apex-case-picker-menu * { box-sizing: border-box; }
+.apex-case-picker-menu button[type="button"] {
+  appearance: none;
+  min-width: 0;
+  min-height: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color var(--apex-duration-fast) var(--apex-ease), color var(--apex-duration-fast) var(--apex-ease);
+}
+.apex-case-picker-menu .apex-case-picker-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--apex-space-1) var(--apex-space-2);
+  padding: var(--apex-space-2) var(--case-gutter);
+  color: var(--case-muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  background: var(--apex-surface-muted);
+}
+.apex-case-picker-head > [role="group"] {
+  display: flex;
+  padding: 3px;
+  gap: 0;
+  border-radius: var(--apex-radius-md);
+  background: var(--case-well);
+}
+.apex-case-picker-menu .apex-case-picker-head button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  min-height: 28px;
+  padding-inline: var(--apex-space-2);
+  border-radius: var(--apex-radius-sm);
+  white-space: nowrap;
+  color: var(--case-muted);
+}
+.apex-case-picker-menu .apex-case-picker-head button:hover { background: var(--case-well); color: var(--apex-text); }
+.apex-case-picker-menu .apex-case-picker-head button.is-on {
+  background: var(--apex-surface-solid);
+  box-shadow: var(--apex-shadow-sm), 0 0 0 1px var(--apex-border-subtle);
+  color: var(--kb-theme-ink);
+  font-weight: 650;
+}
+.apex-case-picker-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--apex-space-1);
+}
+.apex-case-picker-tools [role="status"] { margin-inline-end: var(--apex-space-1); }
+.apex-case-picker-menu .apex-case-picker-tools button { color: var(--kb-theme-ink); }
+.apex-case-picker-menu .apex-case-picker-tools button[data-case-details] {
+  padding: 0;
+  width: var(--apex-close-hit);
+  color: var(--case-muted);
+}
+.apex-case-picker-tools [data-case-details] span { display: none; }
+.apex-case-picker-menu .apex-case-picker-tools button[aria-pressed="true"] {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+}
+.apex-case-picker-menu .apex-case-picker-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--apex-surface-solid);
+  border-top: 1px solid var(--apex-border-subtle);
+  padding: var(--apex-space-1) calc(var(--case-gutter) - var(--case-inset)) var(--apex-space-2);
+}
+.apex-case-picker-menu .apex-case-picker-group {
+  padding: var(--apex-space-2) var(--case-inset) var(--apex-space-1);
+  color: var(--case-muted);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 600;
+}
+.apex-case-picker-group:not(:first-child) { margin-top: var(--apex-space-2); }
+.apex-case-picker-menu button.apex-case-picker-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--case-gap);
+  width: 100%;
+  min-height: 52px;
+  padding: var(--apex-space-3) var(--case-inset);
+  border-radius: var(--apex-radius-md);
+  text-align: left;
+  color: var(--apex-text);
+  white-space: normal;
+}
+.apex-case-picker-option + .apex-case-picker-option::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--case-inset) auto calc(var(--case-inset) + var(--case-symbol, 19px) + var(--case-gap));
+  height: 1px;
+  background: var(--apex-border-subtle);
+  transform: scaleY(.65);
+}
+.apex-case-picker-menu .apex-case-picker-content {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.apex-case-picker-menu .apex-case-picker-option strong {
+  grid-column: 1;
+  white-space: normal;
+  text-wrap: balance;
+  font: 600 14px/1.45 var(--apex-font-sans);
+  color: inherit;
+}
+.apex-case-picker-menu .apex-case-picker-option small {
+  grid-column: 1;
+  display: block;
+  min-width: 0;
+  margin-top: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--case-muted);
+  font: 400 12px/1.5 var(--apex-font-sans);
+  font-variant-numeric: tabular-nums;
+  text-spacing-trim: trim-start;
+}
+.apex-case-picker-option .apex-case-stage {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  justify-self: end;
+  max-width: 9em;
+  margin-left: var(--case-gap);
+  padding: var(--apex-space-1) var(--apex-space-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: var(--apex-radius-sm);
+  font: 500 12px/1.25 var(--apex-font-sans);
+  color: var(--case-muted);
+  background: var(--case-well);
+}
+.apex-case-picker-menu .apex-case-picker-option .apex-case-full,
+.apex-case-picker-menu:has([data-case-details][aria-pressed="true"]) .apex-case-summary { display: none; }
+.apex-case-picker-menu:has([data-case-details][aria-pressed="true"]) :is(.apex-case-full, .apex-case-stage) {
+  display: block;
+  white-space: normal;
+}
+.apex-case-picker-menu mark {
+  border-radius: var(--apex-space-1);
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  font-weight: 650;
+}
+.apex-case-picker-menu .apex-case-picker-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border: 1.5px solid color-mix(in srgb, var(--apex-text-secondary) 60%, transparent);
+  border-radius: 50%;
+  color: white;
+  transition: background-color var(--apex-duration-fast) var(--apex-ease);
+}
+.apex-case-picker-multi .apex-case-picker-check { border-radius: var(--apex-radius-sm); }
+.apex-case-picker-check svg { opacity: 0; }
+.apex-case-picker-option.is-selected .apex-case-picker-check { border-color: transparent; background: var(--kb-theme-primary); }
+.apex-case-picker-option.is-selected .apex-case-picker-check svg { opacity: 1; }
+@media (hover: hover) {
+  .apex-case-picker-menu .apex-case-picker-option:hover { background: var(--case-well); }
+  .apex-case-picker-option:hover .apex-case-picker-check { border-color: var(--kb-theme-ink); }
+}
+.apex-case-picker-menu .apex-case-picker-option.is-selected { background: var(--kb-theme-soft); }
+.apex-case-picker-menu .apex-case-picker-option.is-selected .apex-case-stage { color: var(--kb-theme-ink); background: var(--apex-surface); }
+.apex-case-picker-menu .apex-case-picker-option:is(.is-selected, .is-active, :hover)::before,
+.apex-case-picker-option:is(.is-selected, .is-active, :hover) + .apex-case-picker-option::before { opacity: 0; }
+.apex-case-picker-menu .apex-case-picker-option.is-active,
+.apex-case-picker-menu button[type="button"]:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: -2px; }
+.apex-case-picker-menu .apex-case-picker-state {
+  margin: auto;
+  padding: var(--apex-space-5) var(--case-gutter);
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--case-muted);
+}
+.apex-case-picker-list:has(> .apex-case-picker-state) { display: grid; place-items: center; }
+.apex-case-picker-menu button.apex-case-picker-more {
+  color: var(--kb-theme-ink);
+  padding: var(--apex-space-2);
+  margin: 0 auto var(--apex-space-2);
+}
+@container case-picker (min-width: 560px) {
+  .apex-case-picker-menu .apex-case-picker-head [data-case-sort] { min-height: 30px; padding-inline: var(--apex-space-3); font-size: 13px; }
+  .apex-case-picker-menu button.apex-case-picker-option { border-radius: var(--apex-radius-lg); }
+  .apex-case-picker-menu .apex-case-picker-option small { font-size: 13px; }
+}
+@container case-picker (min-width: 640px) {
+  .apex-case-picker-menu .apex-case-picker-tools button[data-case-details] {
+    width: auto;
+    gap: var(--apex-space-1);
+    padding-inline: var(--apex-space-2);
+  }
+  .apex-case-picker-tools [data-case-details] span { display: inline; }
+  .apex-case-picker-menu .apex-case-picker-option strong { font-size: 15px; }
+}
+@container case-picker (max-width: 520px) {
+  .apex-case-picker-menu .apex-case-picker-head,
+  .apex-case-picker-menu .apex-case-picker-list {
+    --case-gutter: var(--apex-space-3);
+    --case-inset: var(--apex-space-2);
+    --case-gap: var(--apex-space-2);
+  }
+  .apex-case-picker-menu .apex-case-picker-head [data-case-sort] { padding-inline: var(--apex-space-1); }
+  .apex-case-picker-menu .apex-case-picker-tools button { padding-inline: var(--apex-space-1); }
+  .apex-case-picker-menu .apex-case-picker-option strong { grid-column: 1 / -1; }
+  .apex-case-picker-option .apex-case-stage { grid-row: 2; max-width: 6em; padding-block: 2px; margin-top: 3px; }
+  .apex-case-picker-menu .apex-case-picker-option .apex-case-summary {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+@container case-picker (max-width: 415px) {
+  .apex-case-picker-head > [role="group"], .apex-case-picker-tools { width: 100%; }
+  .apex-case-picker-tools [role="status"] { margin-right: auto; }
+  .apex-case-picker-menu .apex-case-picker-head [data-case-sort] { flex: 1 0 auto; }
+}
+@container case-picker (max-width: 255px) {
+  .apex-case-picker-head > [role="group"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .apex-case-picker-menu .apex-case-picker-content { display: block; }
+  .apex-case-picker-option .apex-case-stage { display: inline-block; max-width: 100%; margin-left: 0; }
+}

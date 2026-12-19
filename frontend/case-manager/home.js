@@ -1,10 +1,14 @@
-// One instance per case-manager iframe. Never share search, selection or agenda state across tabs.
+// Each iframe owns its search, selection and events. Only the agenda range is a saved preference.
 const caseHome = {
   records: [], found: [], query: '', f: {}, index: 0, proc: 0, confirmed: false, confirmedNumber: false,
-  ready: false, error: '', range: 7, events: [], day: '', agendaError: '', request: 0, limit: 60,
+  ready: false, error: '', events: [], day: '', agendaError: '', request: 0, firstRow: 0,
   lookup: null, direct: null, focusOnRender: false, refreshAt: 0,
 };
 const CASE_HOME_ICONS = {
+  grid:'M5 3h4a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2ZM15 3h4a2 2 0 0 1 2 2v4a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2v-4a1 1 0 0 1 1-1ZM17.5 14v7M14 17.5h7',
+  swap:'M3 8h17l-4-4M21 16H4l4 4',
+  rows:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 10h18M7 15h10',
+  columns:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 10h18M12 10v10',
   mail:'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 6l9 7 9-7',
   inbox:'M2 13 6 4h12l4 9v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 13h6l1.5 3h5l1.5-3h6',
   chat:'M7 19 3 21l1-5a9 9 0 1 1 3 3ZM8 10h8M8 14h5',
@@ -27,9 +31,10 @@ function caseHomePanel(title, html, options = {}) {
   const dlg = $('caseHomePanel');
   if (!dlg || activeTab !== 'home') return;
   caseHomeCloseStages();
-  const {layout = 'note', icon = 'doc', subtitle = '', search = '', back = false} = options;
+  const {layout = 'note', icon = 'doc', subtitle = '', search = '', back = null} = options;
+  dlg.inboxReturn = back;
   const btn = caseHomeBtn, ic = caseHomeIcon;
-  const close = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>';
+  const close = '<i class="apex-close-icon" aria-hidden="true"></i>';
   dlg.className = 'hp-' + layout;
   dlg.innerHTML = `<header class="hp-head">
     ${back ? btn(ic('right',19),'inboxBack','','hp-back','返回收件列表') : ''}
@@ -47,12 +52,20 @@ function caseHomePanel(title, html, options = {}) {
 function caseHomeClosePanel() {
   $('caseHomePanel')?.close();
 }
+function caseHomeDismissPanel() {
+  const back = $('caseHomePanel')?.inboxReturn;
+  if (back) return caseHomeAllDeliveries(back);
+  caseHomeClosePanel();
+}
 function leaveCaseHome() {
+  caseHome.bucketObserver?.disconnect();
+  caseHome.bucketObserver = null;
   caseHome.layout?.destroy();
   caseHome.layout = null;
   caseHome.request++;
   caseHomeCloseStages();
   caseHomeClosePanel();
+  caseHome.mailReturn = null;
   caseHome.lookup = null;
   caseHome.focusOnRender = false;
 }
@@ -65,21 +78,17 @@ function renderCaseHome() {
         <section class="panelx" id="homeCases">
           <div class="finder"><div class="quick">${ic('find',18)}
             <input data-apex-page-search id="searchQ" autocomplete="off" spellcheck="false" placeholder="速查案件、案号、当事人或经办人" aria-label="案件速查" value="${esc(caseHome.query)}">
-            ${btn('×','clear','','tiny','清空搜索')}<kbd>${esc(searchKey)}</kbd>
+            ${btn('<i class="apex-close-icon-sm" aria-hidden="true"></i>','clear','','tiny','清空搜索')}<kbd>${esc(searchKey)}</kbd>
           </div><div class="tips"><span><kbd>↑ ↓</kbd>切换案件</span><span id="instruction" aria-live="polite"></span></div></div>
-          <div class="head"><div class="fl" id="leftTitle"></div><div class="fl" id="allnav"></div></div>
-          <div class="casebucket" id="bucket"></div>
+          <div class="head"><div class="fl" id="leftTitle"></div><div class="fl">
+            <button class="home-customize" type="button" title="编辑首页布局" aria-label="编辑首页布局">${ic('grid',16)}<span>布局</span></button>
+            <div class="fl" id="allnav"></div></div></div>
+          <div class="casebucket" id="bucket" role="region" aria-labelledby="leftTitle"></div>
         </section>
         <section id="dataView" class="panelx details" aria-live="polite"></section>
       </div>
       ${caseHomeDivider()}
-      <div class="bottom" id="homeFeeds">
-        ${caseHomeCard('inbox', '收件与送达', caseHomeDeliveryHtml())}
-        ${caseHomeCard('sched', '近期安排', `<div class="head"><h2>${btn('近期安排'+ic('right',14),'plan','','nm','查看近期全部安排')}</h2>
-          <div id="ranges" role="group" aria-label="安排时间范围">${[7,14,30].map(d=>btn(d+' 天','range',d,'','未来 '+d+' 天')).join('')}</div>
-        </div><div class="aglist" id="nextDates"></div>`)}
-        ${caseHomeCard('net', '一张网', caseHomeOnlineHtml())}
-      </div>
+      <div class="bottom" id="homeFeeds"></div>
       <dialog id="caseHomePanel" aria-labelledby="homePanelTitle"></dialog>
     </div>`;
     caseHome.layout = bindCaseHomeLayout($('caseHome'));
@@ -87,6 +96,28 @@ function renderCaseHome() {
     search.addEventListener('input', e => { if (!e.isComposing) caseHomeSearchInput(); });
     search.addEventListener('compositionend', caseHomeSearchInput);
     search.addEventListener('keydown', caseHomeKeys);
+    const bucket = $('bucket');
+    bucket.addEventListener('scroll', caseHomeScrollRows, {passive:true});
+    // Only vary the number of whole rows. The virtual spacers use the same height as the rows.
+    let rowHeight = 0, rows = 0;
+    caseHome.bucketObserver = new ResizeObserver(([entry]) => {
+      const available = entry.contentRect.height;
+      if (!available || caseHome.query.trim()) return;
+      const count = Math.max(1, Math.min(Math.floor(available / 58), Math.round(available / 66)));
+      const first = rowHeight ? Math.round(bucket.scrollTop / rowHeight) : 0;
+      const selected = caseHome.index;
+      const inView = selected >= first && selected < first + rows;
+      if (count !== rows) bucket.style.setProperty('--rows',count);
+      rows = count;
+      const height = bucket.querySelector('.liner')?.getBoundingClientRect().height;
+      if (!height) return;
+      // Keep a visible selection on screen without pulling a manually scrolled list back to it.
+      const next = inView ? Math.max(first, selected - count + 1) : first;
+      if (rowHeight && (rowHeight !== height || next !== first)) bucket.scrollTop = next * height;
+      rowHeight = height;
+      caseHomeScrollRows();
+    });
+    caseHome.bucketObserver.observe(bucket);
     $('caseHome').addEventListener('keydown', e => {
       if (e.key === 'ArrowDown' && e.target.matches('.hp-switch')) {
         e.preventDefault();
@@ -101,7 +132,12 @@ function renderCaseHome() {
         e.currentTarget.replaceChildren();
       } });
     $('caseHomePanel').addEventListener('click', e => {
-      if (e.target === e.currentTarget) caseHomeClosePanel();
+      if (e.target === e.currentTarget) caseHomeDismissPanel();
+    });
+    $('caseHomePanel').addEventListener('cancel', e => {
+      if (!e.currentTarget.inboxReturn) return;
+      e.preventDefault();
+      caseHomeDismissPanel();
     });
     if (caseHome.focusOnRender) {
       caseHome.focusOnRender = false;
@@ -117,16 +153,18 @@ function caseHomeRenderRecords(snapshot = state.offlineSnapshot) {
   const h = caseHome;
   // Mail/visibility updates re-rank the same records. Never silently roll back
   // to an older cached phone number after a failed IndexedDB write.
-  if (h.onlineCases && !state.offlineMode && !pendingCaseOps().length) {
-    snapshot = { cases: { active: h.onlineCases } };
+  if (h.onlineSnapshot && !state.offlineMode && !pendingCaseOps().length) {
+    snapshot = h.onlineSnapshot;
   }
   h.ready = !!snapshot?.cases?.active;
   h.records = h.ready ? caseHomeRecords(snapshot) : [];
   h.total = snapshot?.cases?.active?.length;
+  h.widgetSnapshot = snapshot;
   caseHomeRows(true);
+  h.layout?.refreshWidgets();
 }
 function caseHomeReceiveSnapshot(snapshot, { cached = true } = {}) {
-  caseHome.onlineCases = cached ? null : snapshot.cases.active;
+  caseHome.onlineSnapshot = cached ? null : snapshot;
   caseHome.error = cached ? '' : '离线缓存未更新，请检查本机存储';
   caseHomeRenderRecords(cached ? snapshot : state.offlineSnapshot);
 }
@@ -134,12 +172,14 @@ function caseHomeSnapshotFailed() {
   if (!$('caseHome')) return;
   caseHome.error = caseHome.ready ? '刷新未完成，请核对缓存时间' : '案件读取失败，请刷新重试';
   caseHomeRows(true);
+  caseHome.layout?.refreshWidgets();
 }
 function caseHomeRefreshFeeds() {
   const root = $('homeFeeds');
   if (!root || activeTab !== 'home') return;
-  root.querySelector('.inbox .home-card-body').innerHTML = caseHomeDeliveryHtml();
-  root.querySelector('.net .home-card-body').innerHTML = caseHomeOnlineHtml();
+  const inbox = root.querySelector('.inbox .home-card-body'), net = root.querySelector('.net .home-card-body');
+  if (inbox) inbox.innerHTML = caseHomeDeliveryHtml();
+  if (net) net.innerHTML = caseHomeOnlineHtml();
   caseHomeRenderRecords();
   caseHomeAgenda();
 }
@@ -153,13 +193,16 @@ async function loadCaseHome(refresh) {
     api(`/api/case-manager/events?start=${h.day}&end=${end}&limit=3000`).then(data => {
       if (seq !== h.request) return;
       h.events = data.items || [];
+      h.agendaLoaded = true;
       h.agendaError = '';
       caseHomeAgenda();
+      caseHomeCaseAgenda();
     }, () => {
       if (seq !== h.request) return;
       h.events = [];
       h.agendaError = '近期安排读取失败，请刷新重试';
       caseHomeAgenda();
+      caseHomeCaseAgenda();
     }),
     caseHomeLoadDeliveries(refresh),
   ];
@@ -191,6 +234,11 @@ function caseHomeResume(event) {
     return caseHomeCloseStages();
   }
   caseHome.layout?.sync();
+  if (caseHome.mailReturn) {
+    const restore = caseHome.mailReturn;
+    caseHome.mailReturn = null;
+    if (!caseHomeHasOverlay()) caseHomeAllDeliveries(restore);
+  }
   // Another case tab may have saved changes seconds ago. Validate via ETag
   // only once the user has settled on this tab, not on every focus/click.
   const request = caseHome.request;
@@ -216,7 +264,6 @@ function caseHomeSearchInput() {
   const h = caseHome;
   h.direct = null;
   h.query = $('searchQ').value;
-  h.limit = 60;
   h.confirmed = h.confirmedNumber = false;
   caseHomeRows(false);
 }
@@ -234,6 +281,11 @@ function caseHomeRows(keep) {
     row.inds = row.inds.filter(i => caseHomeCourtNumber(row.c.numbers[i].no) === h.direct.number);
     if (row.inds.length !== 1) found.length = 0;
   }
+  // 用户正在向下浏览时，送达刷新或刚记下的访问不应把手边的案件调到顶部。
+  if (top > 0) {
+    const positions = new Map(h.found.map(({c}, i) => [c.id, i]));
+    found.sort((a, b) => (positions.get(a.c.id) ?? positions.size) - (positions.get(b.c.id) ?? positions.size));
+  }
   h.f = f;
   h.found = found;
   const index = previous ? found.findIndex(({c}) => c.id === previous.id) : -1;
@@ -244,7 +296,6 @@ function caseHomeRows(keep) {
   if (index < 0) h.confirmed = false;
   if (proc < 0) h.confirmedNumber = false;
   h.proc = proc < 0 ? match?.inds[0] || 0 : proc;
-  h.limit = Math.max(h.limit, h.index + 1);
   $('homeCases').classList.toggle('isSearching', typed);
   bucket.classList.toggle('isquery', typed);
   $('caseHome').querySelector('[data-act="clear"]').hidden = !typed;
@@ -252,7 +303,35 @@ function caseHomeRows(keep) {
     : `<h2>${caseHomeBtn('手头案件','all','','handhead','查看全部案件')}</h2>`;
   const count = h.total ?? state.dashboard?.counts?.cases;
   $('allnav').innerHTML = caseHomeBtn('全部案件 ' + esc(count ?? '') + caseHomeIcon('right',13),'all','','ghost','进入案件列表');
-  const rows = found.slice(0, h.limit).map(({c,inds},i) => {
+  caseHomeDrawRows(top > 0 ? Math.min(h.firstRow, Math.max(0, found.length - CASE_HOME_WINDOW)) : 0);
+  caseHomeShow(index >= 0 && proc >= 0);
+  bucket.scrollTop = top;
+}
+
+// Keep one screenful of cases and a generous buffer on either side. The spacer
+// heights follow the same container sizing as the rows, including divider drags.
+const CASE_HOME_WINDOW = 60;
+function caseHomeScrollRows() {
+  const h = caseHome, bucket = $('bucket');
+  if (h.found.length <= CASE_HOME_WINDOW || !bucket?.clientHeight) return;
+  const top = bucket.scrollTop;
+  const at = Math.floor(h.found.length * top / bucket.scrollHeight);
+  const first = caseHomeWindowStart(at);
+  if (first === h.firstRow) return;
+  caseHomeDrawRows(first);
+  caseHomeMarkRows();
+  // WebKit resets scrollTop while replacing the previous window of rows.
+  bucket.scrollTop = top;
+}
+function caseHomeWindowStart(index) {
+  const step = CASE_HOME_WINDOW / 3;
+  return Math.max(0, Math.min((Math.floor(index / step) - 1) * step, caseHome.found.length - CASE_HOME_WINDOW));
+}
+function caseHomeDrawRows(first) {
+  const h = caseHome, {found} = h, bucket = $('bucket'), typed = !!h.query.trim();
+  h.firstRow = first;
+  const rows = found.slice(first, first + CASE_HOME_WINDOW).map(({c,inds},offset) => {
+    const i = first + offset;
     const n = c.numbers[inds[0]], series = c.raw.case_kind === 'series';
     const reason = typed ? esc(n.no || n.court || '') : esc(c.reason) + (c.last ? `<span>·</span>${esc(c.last)}` : '');
     const stage = series ? '系列案' : n.stage;
@@ -264,13 +343,20 @@ function caseHomeRows(keep) {
       ${caseHomeBtn(icon + desc,'choose',i,'cardrow',c.name)}
       ${caseHomeBtn(hub + caseHomeIcon('jump',13),'hub',c.id,'hub',c.name+' · '+hub)}</div>`;
   });
-  if (found.length > h.limit) rows.push(caseHomeBtn('查看更多匹配案件','more','','ghost'));
+  const gap = count => `<div class="home-case-gap" aria-hidden="true" style="--skipped:${count}"></div>`;
+  const remaining = found.length - first - rows.length;
+  if (first) rows.unshift(gap(first));
+  if (remaining) rows.push(gap(remaining));
   const message = !h.ready ? '正在读取案件…' : h.direct ? '无法唯一定位案件或程序，请核对关联信息'
     : typed ? '未找到案件' : '暂无在办案件';
+  const button = document.activeElement?.closest('#bucket .liner button');
+  const focusedId = button?.closest('.liner').dataset.stellaCaseId;
   bucket.innerHTML = (h.error ? `<p class="home-error" role="status">${esc(h.error)}</p>` : '') +
     (rows.join('') || `<div class="empty">${esc(h.error ? '' : message)}${typed ? caseHomeBtn('返回手头案件','clear','','ghost') : ''}</div>`);
-  caseHomeShow(index >= 0 && proc >= 0);
-  bucket.scrollTop = top;
+  if (focusedId) {
+    const target = Array.from(bucket.querySelectorAll('.liner')).find(row => row.dataset.stellaCaseId === focusedId);
+    target?.querySelector(button.matches('.hub') ? '.hub' : '.cardrow').focus({preventScroll:true});
+  }
 }
 function caseHomeAnswer(n, f) {
   const value = caseHomeValue(n, f);
@@ -496,12 +582,10 @@ function caseHomeProcedures(trigger, focus = false) {
     if (e.target.contains(homeStageMenu.trigger)) caseHomePositionStages(e);
   }, options);
 }
-function caseHomeShow(keep = false) {
-  const h = caseHome, match = h.found[h.index], f = h.f, details = $('dataView');
-  const hint = $('instruction');
-  const partyTop = keep ? details.querySelector('.people')?.scrollTop : 0;
-  const contactTop = keep ? details.querySelector('.contacts')?.scrollTop : 0;
-  $('bucket').querySelectorAll('.liner').forEach((r,i) => {
+function caseHomeMarkRows() {
+  const h = caseHome;
+  $('bucket').querySelectorAll('.liner').forEach((r, offset) => {
+    const i = h.firstRow + offset;
     r.classList.toggle('chosen', i === h.index);
     const row = r.querySelector('.cardrow');
     row.classList.toggle('act', i === h.index);
@@ -514,6 +598,28 @@ function caseHomeShow(keep = false) {
       if (h.query.trim()) badge.parentElement.replaceChildren(badge, n.no || n.court || '');
     }
   });
+}
+// The compact section choice belongs to this case tab, independent of its saved layout.
+function caseHomeSection(section) {
+  const details = $('dataView');
+  if (!section) {
+    const key = caseHome.f.key;
+    if (['phones','judge','clerk','jphone','cphone'].includes(key)) section = 'contacts';
+    else if (key === 'party' || key === 'parties') section = 'parties';
+    else section = $('caseHome').dataset.summary === 'agenda' ? 'dates' : 'parties';
+  }
+  details.dataset.section = section;
+  for (const button of details.querySelectorAll('.summary-sections button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.ref === section));
+  }
+}
+function caseHomeShow(keep = false, section = null) {
+  const h = caseHome, match = h.found[h.index], f = h.f, details = $('dataView');
+  const hint = $('instruction');
+  const partyTop = keep ? details.querySelector('.people')?.scrollTop : 0;
+  const contactTop = keep ? details.querySelector('.contacts')?.scrollTop : 0;
+  const agendaTop = keep ? details.querySelector('.case-dates')?.scrollTop : 0;
+  caseHomeMarkRows();
   $('echo')?.remove();
   h.copy = '';
   if (!match) {
@@ -545,6 +651,12 @@ function caseHomeShow(keep = false) {
       <div class="case-actions">${folder}${caseHomeBtn('案件详情'+caseHomeIcon('jump',14),'detail',c.id,'view','查看案件详情')}</div></div>
     <div class="vdetails">
       <div class="facts">${field('案号','no',caseHomeStageSelector(c,n,h.proc))}${field(n.courtLabel,'court',courtLink)}</div>
+      <div class="summary-sections" role="group" aria-label="本案资料">
+        ${caseHomeBtn('日程','section','dates','','本案日程 · 未来 30 天 · 全部程序')}
+        ${caseHomeBtn('当事人 <small>'+partyRows.length+'</small>','section','parties')}
+        ${caseHomeBtn('联系人 <small>'+registered+'</small>','section','contacts')}
+      </div>
+      <section id="caseDates" aria-label="本案日程"></section>
       <section class="party-section">
         <div class="participants"><h3>当事人 <small>${partyRows.length}</small></h3>
           ${people ? caseHomeBtn(caseHomeIcon('copy',14)+'复制全部','copy',people,'backnote','复制全部当事人') : ''}</div>
@@ -556,6 +668,8 @@ function caseHomeShow(keep = false) {
         <div class="contacts">${contacts.map(p=>caseHomeContact(p,f)).join('')}</div>
       </section>
     </div>`;
+  caseHomeSection(keep ? details.dataset.section : section);
+  caseHomeCaseAgenda(agendaTop);
   if (partyTop) details.querySelector('.people').scrollTop = partyTop;
   if (contactTop) details.querySelector('.contacts').scrollTop = contactTop;
   caseHomeBindStages(details.querySelector('.hp-switch'), c, keep);
@@ -568,39 +682,72 @@ function caseHomeShow(keep = false) {
     $('bucket').append(extra);
   }
 }
-function caseHomeAgenda(expanded = false) {
-  if (!$('nextDates')) return;
+function caseHomeCaseAgenda(scroll) {
+  const panel = $('caseDates');
+  if (!panel || $('caseHome').dataset?.summary !== 'agenda') return;
+  const item = caseHomeSelected();
+  if (!item) return;
+  const top = scroll ?? panel.querySelector('.case-dates')?.scrollTop;
+  const {html, count} = caseHomeAgendaRows(30, false, item);
+  const add = Number(item.id) > 0 && !state.offlineMode
+    ? caseHomeBtn(caseHomeIcon('plus',14)+'待办','caseTodo',item.id,'backnote','为本案新建待办') : '';
+  panel.innerHTML = `<div class="participants"><h3>${caseHomeBtn('本案日程'+caseHomeIcon('right',13),'casePlan',item.id,'','查看本案未来 30 天日程')}</h3>${add}</div>
+    <small>未来 30 天 · 全部程序${count ? ' · '+count+' 项' : ''}</small>
+    <div class="case-dates">${html}</div>`;
+  if (top) panel.querySelector('.case-dates').scrollTop = top;
+}
+function caseHomeAgendaRows(range, expanded, item) {
   const h = caseHome, today = parseDateLoose(h.day) || new Date();
-  const end = addDays(today, h.range - 1);
+  const end = addDays(today, range - 1);
   const todayKey = formatDateInput(today), tomorrow = formatDateInput(addDays(today,1));
   const last = formatDateInput(end);
   const dayText = d => `${d.getMonth()+1}月${d.getDate()}日`;
   const rows = [];
+  let count = 0;
   for (const [i, event] of h.events.entries()) {
+    if (item && String(event.case_id) !== String(item.id) &&
+        !(item.case_kind === 'series' && String(event.series_id) === String(item.id))) continue;
     const date = dateOnly(event.due_at);
     if (date < todayKey || date > last) continue;
     const d = parseDateLoose(date);
     if (!d) continue;
+    count++;
+    if (!expanded && rows.length >= 60) continue;
     const name = date === todayKey ? '今天' : date === tomorrow ? '明天' : '周' + '日一二三四五六'[d.getDay()];
     const time = fmt(event.due_at).slice(11,16);
     const hearing = event.item_type === 'hearing';
     const changed = hearing && caseHomeReschedule(event);
     const kind = changed ? 2 : hearing ? 1 : event.item_type === 'todo' && !/截止|届满/.test(event.event_type) ? 0 : 3;
     const label = changed ? '原定开庭' : event.reminder_status || event.event_type || event.label;
-    const title = event.title || event.case_no || event.detail || event.label;
+    const title = (item ? item.case_kind === 'series' && event.child_display_name : event.title) ||
+      event.case_no || calendarEventDetailText(event) || event.label;
+    if (item && !expanded) {
+      const sub = [name, time || '全天', title === label ? '' : title].filter(Boolean).join(' · ');
+      rows.push(caseHomeBtn(`<span class="case-day"><small>${d.getMonth()+1}月</small><b>${d.getDate()}</b></span>
+        <span><strong>${changed ? '待核对 · ' : ''}${esc(label)}</strong><small>${esc(sub)}</small></span>${caseHomeIcon('right',13)}`,
+        'event',i,'case-date', [date,label,sub,changed?'待核对':''].join(' ')));
+      continue;
+    }
     const html = `<span class="when"><b>${name}</b><small>${dayText(d)}</small></span><span class="sepmark"></span>
       <span class="whenbody"><strong>${esc(label)}${changed ? '<em>待核对</em>' : ''}</strong><small>${esc(title)}</small></span>
       <time>${esc(time || '全天')}</time>${expanded ? caseHomeIcon('right',13) : ''}`;
     rows.push(caseHomeBtn(html, 'event', i, `dated type${kind} ${date===todayKey?'isToday':''}`, [date,time,label,title,changed?'待核对':''].join(' ')));
-    if (!expanded && rows.length === 60) break;
   }
-  const message = h.agendaError || (h.day ? '近期暂无安排' : '正在读取安排…');
+  if (!expanded && count > rows.length) rows.push(caseHomeBtn('查看全部 '+count+' 项',item?'casePlan':'plan',item?.id || '','ghost'));
+  const message = h.agendaError || (!h.agendaLoaded ? '正在读取安排…' : item ? '未来 30 天暂无安排' : '近期暂无安排');
   const html = rows.join('') || `<div class="home-blank">${esc(message)}</div>`;
+  return {html, count, dates:`${dayText(today)} — ${dayText(end)}`};
+}
+function caseHomeAgenda(expanded = false, item = null) {
+  if (!expanded && !$('nextDates')) return;
+  const h = caseHome;
+  const range = item ? 30 : h.layout.range;
+  const {html, count, dates} = caseHomeAgendaRows(range, expanded, item);
   if (expanded) {
     // A background refresh can change the indices while the dialog is open.
     $('caseHomePanel').agendaEvents = h.events;
-    caseHomePanel('近期安排', `<div class="aglist">${html}</div>`, {
-      layout: 'agenda', icon: 'cal', subtitle: `${dayText(today)} — ${dayText(end)} · ${rows.length} 项`
+    caseHomePanel(item ? '本案日程' : '近期安排', `<div class="aglist">${html}</div>`, {
+      layout: 'agenda', icon: 'cal', subtitle: `${dates} · ${count} 项${item ? ' · '+item.title : ''}`
     });
     return;
   }
@@ -608,8 +755,8 @@ function caseHomeAgenda(expanded = false) {
   host.innerHTML = html;
   host.scrollTop = scroll;
   const heading = $('caseHome').querySelector('[data-act="plan"]');
-  heading.innerHTML = '近期安排'+(rows.length>4 ? `<span class="rangeCount">${rows.length===60?'60+':rows.length}</span>` : '') + caseHomeIcon('right',14);
-  for (const b of $('ranges').children) b.setAttribute('aria-pressed',String(Number(b.dataset.ref) === h.range));
+  heading.innerHTML = '近期安排'+(count>4 ? `<span class="rangeCount">${count}</span>` : '') + caseHomeIcon('right',14);
+  for (const b of $('ranges').children) b.setAttribute('aria-pressed',String(Number(b.dataset.ref) === range));
 }
 function caseHomePick(index) {
   const h = caseHome;
@@ -619,9 +766,9 @@ function caseHomePick(index) {
   h.confirmedNumber = false;
   h.proc = h.found[index].inds[0];
   caseHomeTrack(h.found[index].c.id);
-  if (index >= h.limit) { h.limit += 60; caseHomeRows(true); }
-  else caseHomeShow();
-  $('bucket').children[index + Number(!!h.error)]?.scrollIntoView({block:'nearest'});
+  if (index < h.firstRow || index >= h.firstRow + CASE_HOME_WINDOW) caseHomeDrawRows(caseHomeWindowStart(index));
+  caseHomeShow();
+  $('bucket').querySelectorAll('.liner')[index - h.firstRow]?.scrollIntoView({block:'nearest'});
 }
 function caseHomeSelectById(id, caseNo) {
   const h = caseHome;
@@ -641,6 +788,7 @@ async function caseHomeCopy(text) {
 function caseHomeChangeStage(i) {
   const h = caseHome, match = h.found[h.index];
   if (!match?.c.numbers[i]) return;
+  const section = $('dataView').dataset.section;
   const n = match.c.numbers[i];
   if (h.direct && !match.inds.includes(i)) {
     // 手动切换后解除送达案号的限定，仍然保留关联案件。
@@ -663,7 +811,7 @@ function caseHomeChangeStage(i) {
   }
   h.proc = i;
   h.confirmed = h.confirmedNumber = true;
-  caseHomeShow();
+  caseHomeShow(false, section);
   $('dataView').querySelector('.chooser .active, .hp-switch')?.focus({preventScroll:true});
 }
 async function caseHomeAction(event) {
@@ -672,12 +820,13 @@ async function caseHomeAction(event) {
   const {act,ref} = button.dataset, k = Number(ref), h = caseHome;
   const selected = h.found[h.index]?.c;
   try {
+    if (act.startsWith('widget')) return await caseHomeWidgetAction(act,ref,button);
     switch (act) {
       case 'all': return switchTab('cases');
       case 'clear': $('searchQ').value = ''; caseHomeSearchInput(); $('searchQ').focus(); return;
-      case 'more': h.limit += 60; return caseHomeRows(true);
       case 'choose': return caseHomePick(k);
       case 'stage': return caseHomeChangeStage(k);
+      case 'section': return caseHomeSection(ref);
       case 'procedures': return caseHomeProcedures(button, true);
       case 'procedure': {
         const [id, i, label, no, court] = JSON.parse(ref);
@@ -722,8 +871,20 @@ async function caseHomeAction(event) {
         return;
       }
       case 'onlineCase': return await caseHomeOpenCourt(selected.raw, selected.numbers[h.proc].no);
-      case 'range': h.range = k; $('nextDates').scrollTop = 0; return caseHomeAgenda();
+      case 'range': h.layout.setRange(k); $('nextDates').scrollTop = 0; return caseHomeAgenda();
       case 'plan': return caseHomeAgenda(true);
+      case 'casePlan': if (selected?.id === ref) caseHomeAgenda(true,selected.raw); return;
+      case 'caseTodo': {
+        if (selected?.id !== ref || !requireOnlineAction()) return;
+        const editor = await openEditor('todos');
+        if (!editor || state.editing !== editor) return;
+        const picker = $('drawerBody').querySelector('.case-picker [name="title"]');
+        ApexCasePicker.get(picker).setValue(k);
+        setNamedValue('case_id',k);
+        setNamedValue('title',selected.raw.title);
+        $('drawerBody').querySelector('[name="todo_title"]').focus();
+        return;
+      }
       case 'event': {
         const entry = (button.closest('#caseHomePanel')?.agendaEvents || h.events)[k];
         if (!entry) return;
@@ -732,7 +893,8 @@ async function caseHomeAction(event) {
         if (change) return await caseHomeDeliveryAction(change.action, String(change.ref), button);
         return openCalendarEvent(entry);
       }
-      case 'close': return caseHomeClosePanel();
+      case 'inboxBack':
+      case 'close': return caseHomeDismissPanel();
       default: return await caseHomeDeliveryAction(act,ref,button);
     }
   } catch (error) { toast(error.message || '暂时无法打开，请重试'); }

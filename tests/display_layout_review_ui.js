@@ -51,7 +51,9 @@ module.exports = async function reviewDisplay(page, engine) {
     const head=await page.locator('.tools-popup-head').evaluate(root=>{
       const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
       const actions=root.querySelector('.tools-popup-edit-actions'),close=root.querySelector('.tools-popup-close-mobile');
-      return {root:rect(root),heading:rect(root.querySelector('.tools-popup-heading')),actions:rect(actions),close:rect(close),closeDisplay:getComputedStyle(close).display};
+      const icon=close.querySelector(':scope > i.apex-close-icon[aria-hidden="true"]:only-child');
+      return {root:rect(root),heading:rect(root.querySelector('.tools-popup-heading')),actions:rect(actions),
+        close:rect(close),closeIcon:icon&&rect(icon),closeDisplay:getComputedStyle(close).display};
     });
     measurements.push({label:'efficiency-header',width,dark,mobile,...head});
     if(!mobile) {
@@ -60,8 +62,12 @@ module.exports = async function reviewDisplay(page, engine) {
     }
     record(head.actions.x>=head.heading.right-1,'Efficiency title and actions overlap',{width,dark,head});
     if(mobile) {
-      const closeFont=await page.locator('.tools-popup-close-mobile').evaluate(e=>parseFloat(getComputedStyle(e).fontSize));
-      record(closeFont>=20,'Mobile close glyph inherits small body font',{width,dark,closeFont});
+      const {close,closeIcon:icon}=head;
+      record(close.width>=32&&close.height>=32,'Mobile close target is too small',{width,dark,head});
+      record(icon&&icon.width===16&&icon.height===16&&
+        Math.abs(icon.x+icon.width/2-close.x-close.width/2)<=.5&&
+        Math.abs(icon.y+icon.height/2-close.y-close.height/2)<=.5,
+        'Mobile close icon is missing, resized or off-center',{width,dark,head});
     }
     await checkSurface('#tools-popup','efficiency',width,dark);
     if(width===1440&&!dark)await page.locator('#tools-popup').screenshot({path:path.join(output,`${engine}-efficiency-popup.png`)});

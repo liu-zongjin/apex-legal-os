@@ -1,0 +1,100 @@
+/* The original feed shell owns the height, padding and type scale of the title. */
+#caseHome .widget-new, #caseHome .widget-links, #caseHome .widget-search {
+  display: inline-flex; align-items: center; gap: var(--apex-space-1);
+  min-height: 30px; padding-inline: var(--apex-space-3); border-radius: var(--apex-radius-xl);
+  color: var(--m); background: var(--br); font-size: 13px; font-weight: 510;
+}
+#caseHome .widget-new { color: var(--j); background: var(--kb-theme-soft); }
+#caseHome .widget-new:hover { box-shadow: inset 0 0 0 1px var(--kb-theme-line); }
+#caseHome .head :is(.widget-new,.widget-search) svg { color: inherit; }
+#caseHome .widget-links { gap: 0; padding-inline: var(--apex-space-1); }
+#caseHome .widget-links button { padding-inline: var(--apex-space-2); min-height: 28px; border-radius: inherit; }
+#caseHome .widget-links button:hover { background: var(--capsule); }
+#caseHome .widget-search {
+  flex: 0 1 162px; min-width: 0; gap: var(--apex-space-2); border-radius: var(--apex-radius-md);
+}
+#caseHome .widget-search:focus-within { box-shadow: inset 0 0 0 2px var(--j); background: var(--capsule); }
+#caseHome .widget-search input {
+  width: 100%; min-width: 0; height: 28px; color: var(--k); font-size: 12.5px; font-weight: 400; text-overflow: ellipsis;
+  background: transparent !important; border: 0 !important; box-shadow: none !important; outline: none !important;
+}
+#caseHome .widget-search input::placeholder { color: var(--m) !important; }
+#caseHome .widget-row {
+  flex: 1 0 calc((100% - 1px) / 3); min-height: 54px; max-height: 100px;
+  display: flex; align-items: center; gap: var(--apex-space-2); min-width: 0;
+}
+#caseHome .widget-row + .widget-row { border-top: 1px solid var(--br); }
+#caseHome .widget-item {
+  flex: 1; min-width: 0; height: 100%; justify-content: flex-start; text-align: left;
+  gap: var(--apex-space-3); border-radius: var(--apex-radius-md);
+}
+#caseHome .widget-item > svg, #caseHome .widget-copy svg { color: var(--m); }
+#caseHome .widget-item:hover > svg, #caseHome .widget-copy:hover svg { color: var(--j); }
+#caseHome .widget-text { flex: 1; min-width: 0; }
+#caseHome .widget-text :is(b,small), #caseHome .widget-copy span {
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#caseHome .widget-text b { font-size: 14px; font-weight: 570; }
+#caseHome .widget-text small { margin-top: var(--apex-space-1); }
+#caseHome .widget-time {
+  flex: none; color: var(--m); text-align: right; line-height: 1.35; font-size: 13px; font-weight: 530;
+}
+#caseHome .widget-time small { display: block; font-size: 12px; }
+#caseHome .widget-hearing, #caseHome .widget-left {
+  display: grid; place-content: center; text-align: center; flex: none;
+  min-width: 56px; padding: var(--apex-space-1); border-radius: var(--apex-radius-md);
+  background: var(--br); color: var(--k); font-weight: 600; font-size: 14px;
+}
+#caseHome .widget-hearing { color: var(--success); background: var(--success-bg); }
+#caseHome .widget-left { min-width: 62px; font-size: 13px; font-weight: 540; }
+#caseHome .widget-left.is-near { color: var(--j); background: var(--kb-theme-soft); }
+#caseHome .widget-row .is-pending { color: var(--danger); background: var(--danger-bg); }
+#caseHome .widget-row .is-past { color: var(--danger); }
+#caseHome .widget-done {
+  width: 32px; height: 32px; border-radius: 50%; color: var(--m); flex: none;
+}
+#caseHome .widget-done svg {
+  box-sizing: content-box; padding: var(--apex-space-1); stroke: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--m) 48%, transparent);
+  border-radius: inherit; transition: background var(--apex-duration-fast), stroke var(--apex-duration-fast);
+}
+#caseHome .widget-done:is(:hover,:focus-visible) svg { background: var(--success-bg); stroke: var(--success); }
+#caseHome .widget-avatar {
+  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  font-size: 16px; font-weight: 550; background: var(--success-bg); color: var(--success);
+}
+#caseHome .widget-row:nth-child(3n+2) .widget-avatar { color: var(--j); background: var(--kb-theme-soft); }
+#caseHome .widget-row:nth-child(3n) .widget-avatar { color: var(--m); background: var(--br); }
+#caseHome .widget-copy {
+  flex: none; max-width: 46%; min-height: 34px; color: var(--k); border-radius: var(--apex-radius-sm);
+  font-weight: 510; font-size: 13px;
+}
+#caseHome .widget-copy:hover { background: var(--kb-theme-soft); }
+@media (min-width: 901px) {
+  #caseHome .widget-text b { font-size: clamp(13px, 11.5px + .85cqh, 16px); }
+  #caseHome .widget-text small { font-size: clamp(11.5px, 10.5px + .65cqh, 13.5px); }
+}
+@container feeds (max-height: 239px) {
+  #caseHome .widget-row { min-height: 48px; }
+  #caseHome .widget-text small { margin-top: 0; line-height: 1.35; }
+  #caseHome .widget-hearing { padding-block: 0; }
+}
+@container feeds (max-height: 193px) {
+  #caseHome .widget-row { flex-basis: calc((100% - 1px) / 2); }
+}
+@container feeds (min-height: 375px) {
+  #caseHome .widget-text small {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 900px) {
+  #caseHome:not(.stack-sized) .widget-list { max-height: 248px; }
+  #caseHome:not(.stack-sized) .widget-row { flex-basis: 66px; }
+}
+@media (max-width: 1080px) {
+  #caseHome .widget-item { gap: var(--apex-space-2); }
+  #caseHome .widget-avatar { width: 30px; height: 30px; }
+  #caseHome .widget-copy { font-size: 12.5px; }
+  #caseHome .widget-links button { padding-inline: var(--apex-space-1); }
+}

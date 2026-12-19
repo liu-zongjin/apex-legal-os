@@ -984,15 +984,42 @@ body.dark-mode .detail-search-input {
 
 /* 搜索结果下拉列表 */
 .tab-article-detail .detail-search-dropdown {
-  min-width: min(360px, 46vw);
-  left: auto !important;
-  max-height: min(320px, 48vh) !important;
+  position: absolute;
+  top: calc(100% + var(--apex-space-2));
+  right: 0;
+  width: min(380px, 46vw);
+  max-height: min(320px, 48vh);
+  overflow-y: auto;
   overscroll-behavior: contain;
+  background: var(--reader-paper);
+  border: 1px solid var(--reader-line);
+  border-radius: var(--apex-radius-lg);
+  box-shadow: var(--apex-shadow-float);
 }
+/* 匹配词始终留在可见范围，左右分别截断上下文。 */
+.reader-search .result-context { display: flex; min-width: 0; }
+.reader-search .result-context .result-before {
+  direction: rtl; /* 省略号放在开头，由 bdi 保持原文方向。 */
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab-article-detail .reader-search .result-context mark {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  font-weight: 650;
+}
+.reader-search .result-context .result-after { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.tab-article-detail .reader-search .detail-search-dropdown-item:is(:hover,.active) { background: var(--kb-theme-soft); }
 @media (max-width: 760px) {
   .tab-article-detail .detail-search-dropdown {
-    left: 0 !important;
-    min-width: calc(100vw - 2 * var(--apex-space-3));
+    left: 0;
+    right: auto;
+    width: calc(100vw - 2 * var(--apex-space-3));
   }
 }
 .detail-search-dropdown {

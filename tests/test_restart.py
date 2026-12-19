@@ -66,13 +66,28 @@ class RestartTests(unittest.TestCase):
                 raise item
             return io.BytesIO(json.dumps(item).encode())
         opener.open.side_effect = respond
+        self.output = io.StringIO()
         with patch.object(restart, "status_opener", return_value=opener), patch.object(restart.time, "sleep"):
-            with redirect_stdout(io.StringIO()):
+            with redirect_stdout(self.output):
                 return restart.wait_for_verified_server(previous, timeout=.01)
 
     def test_old_process_and_stale_source_are_not_success(self):
         self.assertFalse(self.verify_responses([{"pid": 11, "source_status": "current"}], {11}))
         self.assertFalse(self.verify_responses([{"pid": 12, "source_status": "stale"}], {11}))
+        self.assertFalse(self.verify_responses([
+            {"pid": 12, "source_status": "current", "restart_required": True}
+        ], {11}))
+
+    def test_working_service_does_not_claim_pending_changes_are_active(self):
+        for status, message in (("checking", "正在检查"), ("rejected", "未通过检查")):
+            with self.subTest(status=status):
+                self.assertTrue(self.verify_responses([{
+                    "pid": 12, "source_status": "current", "restart_required": False,
+                    "workspace_status": status, "runtime_source_version": "fixture",
+                }], {11}))
+                self.assertIn(message, self.output.getvalue())
+                self.assertIn("已验证版本", self.output.getvalue())
+                self.assertNotIn("与磁盘一致", self.output.getvalue())
 
     def test_malformed_status_is_retried_until_verified(self):
         self.assertTrue(self.verify_responses([
@@ -84,13 +99,13 @@ class RestartTests(unittest.TestCase):
         error = urllib.error.HTTPError("http://127.0.0.1/", 401, "Unauthorized", {}, None)
         self.assertFalse(self.verify_responses([error]))
 
-    def test_authenticated_loopback_verification(self):
+    def test_loopback_verification_bypasses_proxy_with_and_without_credentials(self):
         auth = "Basic " + base64.b64encode(b"fixture:anonymous").decode()
         observed = []
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 authorized = self.headers.get("Authorization") == auth
-                observed.append(authorized)
+                observed.append((self.path, authorized))
                 self.send_response(200 if authorized else 401)
                 if not authorized:
                     self.send_header("WWW-Authenticate", 'Basic realm="fixture"')
@@ -103,10 +118,20 @@ class RestartTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            os.environ.update(LEGAL_KB_ACCESS_USER="fixture", LEGAL_KB_ACCESS_PASSWORD="anonymous")
-            with patch.object(restart, "PORT", str(server.server_port)), redirect_stdout(io.StringIO()):
-                self.assertTrue(restart.wait_for_verified_server({11}, timeout=2))
-            self.assertEqual(observed, [False, True])
+            # Proxy requests would send an absolute URI to this same test server.
+            os.environ["http_proxy"] = f"http://127.0.0.1:{server.server_port}"
+            with patch.object(restart, "PORT", str(server.server_port)), patch(
+                "urllib.request.proxy_bypass", return_value=False
+            ):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    restart.status_opener().open(f"http://127.0.0.1:{server.server_port}/anonymous", timeout=2)
+                error.exception.close()
+                self.assertEqual(error.exception.code, 401)
+                os.environ.update(LEGAL_KB_ACCESS_USER="fixture", LEGAL_KB_ACCESS_PASSWORD="anonymous")
+                with redirect_stdout(io.StringIO()):
+                    self.assertTrue(restart.wait_for_verified_server({11}, timeout=2))
+            self.assertEqual([auth for _, auth in observed], [False, False, True])
+            self.assertTrue(all(path.startswith("/") for path, _ in observed), observed)
         finally:
             server.shutdown()
             server.server_close()

@@ -15,6 +15,8 @@ function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
   }
   const contextSnapshot = cloneAskContext(context);
   const historySnapshot = JSON.parse(JSON.stringify(history));
+  const last = historySnapshot.at(-1);
+  const answering = last?.role === 'ai' && last.requestId && askConversationTasks.get(key)?.requestId === last.requestId;
   const previousSave = askHistorySaveQueues.get(key) || Promise.resolve();
   const pendingSave = previousSave.catch(() => {}).then(async () => {
     try {
@@ -31,17 +33,21 @@ function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
         } catch (error) {
           // A connection can drop after the server committed. Check before retrying;
           // never replace a different version from another window.
-          if ((!error.status || [409, 502, 503, 504].includes(error.status)) && historySnapshot.at(-1)?.role === 'user') {
+          if ((!error.status || [409, 502, 503, 504].includes(error.status)) && (last?.role === 'user' || answering)) {
             try {
               const latest = await apiFetch('/api/ai-ask/history');
               const remote = (latest.conversations || []).find(item => item.history_key === key);
               const records = remote?.records || [];
-              if (records.length === historySnapshot.length && records.every((item, index) => {
+              if (remote?.version === version + 1 && JSON.stringify(remote.context ?? null) === JSON.stringify(contextSnapshot ?? null)
+                  && records.length === historySnapshot.length && records.every((item, index) => {
                 const local = historySnapshot[index];
                 return item.id === local.id && item.role === local.role && item.content === local.content
+                  && (!item.requestId || item.requestId === local.requestId)
+                  && item.caseLink?.caseId === local.caseLink?.caseId
+                  && (item.researchQuestionId || null) === (local.researchQuestionId || null)
                   && !!item.noMemory === !!local.noMemory;
               })) {
-                saved = {version: remote?.version ?? version};
+                saved = {version: remote.version};
                 break;
               }
             } catch (_) { /* The original error remains the useful cause. */ }
@@ -51,7 +57,7 @@ function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
         }
       }
       askHistoryVersions.set(key, saved.version ?? 0);
-      if (historySnapshot.at(-1)?.role === 'ai') {
+      if (last?.role === 'ai') {
         const latestUser = [...historySnapshot].reverse().find(item => item.role === 'user');
         if (latestUser?.contextEligible && !latestUser.noMemory) window.watchAiContextJob?.(key,latestUser.id);
       }
@@ -59,7 +65,9 @@ function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
     } catch (e) {
       console.warn('AI增强记录保存失败', e);
       const now = Date.now();
-      if (historySnapshot.at(-1)?.role !== 'user' && now - askHistorySaveWarningAt > 10000) {
+      if (answering && e.status === 409) {
+        showToast('对话已在其他窗口更新或删除。本次回答未保存，请先复制回答，再刷新页面。', 'warning');
+      } else if (last?.role !== 'user' && now - askHistorySaveWarningAt > 10000) {
         askHistorySaveWarningAt = now;
         showToast('问答记录保存失败，请检查连接或重新登录后重试。', 'warning');
       }
@@ -171,22 +179,13 @@ async function openCaseAiWorkModal(mode, answerId = '') {
   if (mode === 'focus' && askIsLoading) { showToast('请等待当前回答完成后再切换案件', 'warning'); return; }
   overlay.dataset.caseId = String(initialCase?.id || ''); overlay.dataset.caseTitle = initialCase?.title || '';
   overlay.innerHTML = `<section class="case-timeline-modal article-case-link-modal" role="dialog" aria-modal="true" aria-labelledby="case-ai-work-title">
-    <header class="case-timeline-modal-header"><div><span>案件 AI 管理</span><h2 id="case-ai-work-title">${mode === 'todo' ? '整理为待办草稿' : '选择聚焦案件'}</h2><p>${mode === 'todo' ? '核对关联案件，填写事项和提醒时间后保存。回答文字仅作为核对材料。' : '选择后，后续问题围绕该案件回答；各案件的对话分别保存。'}</p></div><button type="button" class="case-timeline-icon-btn" onclick="closeCaseAiWorkModal()" aria-label="关闭">×</button></header>
-    <div class="article-case-link-toolbar"><div class="article-case-link-searchbox"><input id="case-ai-work-search" type="search" placeholder="搜索在办案件名称、当事人或案号" aria-label="搜索在办案件"></div></div>
-    <div class="article-case-link-status" id="case-ai-work-status">${initialCase ? `已选：${escapeHtml(initialCase.title || '所选案件')}` : '请选择关联案件'}</div><div class="article-case-link-list" id="case-ai-work-list"></div>
+    <header class="case-timeline-modal-header"><div><h2 id="case-ai-work-title">${mode === 'todo' ? '整理为待办草稿' : '选择聚焦案件'}</h2><p>${mode === 'todo' ? '核对关联案件，填写事项和提醒时间后保存。回答文字仅作为核对材料。' : '后续提问将围绕所选案件，各案件的对话分别保存。'}</p></div><button type="button" class="case-timeline-icon-btn" onclick="closeCaseAiWorkModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header>
+    <div class="article-case-link-toolbar"><div class="article-case-link-searchbox"><svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" fill="none" aria-hidden="true"><circle cx="6.5" cy="6.5" r="5"/><path d="M10.5 10.5L14 14" stroke-linecap="round"/></svg><input id="case-ai-work-search" type="search" placeholder="搜索在办案件名称、当事人或案号" aria-label="搜索在办案件"></div></div>
+    <div class="article-case-link-status" id="case-ai-work-status" role="status">${initialCase ? `已选：${escapeHtml(initialCase.title || '所选案件')}` : '请选择关联案件'}</div><div class="article-case-link-list" id="case-ai-work-list"></div>
     ${mode === 'todo' ? `<div class="case-ai-draft-fields"><label>待办事项<input id="case-ai-draft-title" type="text" maxlength="200" placeholder="填写一项具体工作"></label><label>提醒时间（可留空）<input id="case-ai-draft-date" type="datetime-local"></label><label>核对材料／备注<textarea id="case-ai-draft-notes" rows="5"></textarea></label></div>` : ''}
     <footer class="case-timeline-modal-footer"><button type="button" class="case-timeline-btn" onclick="closeCaseAiWorkModal()">取消</button><button type="button" id="case-ai-work-save" class="case-timeline-btn primary" onclick="confirmCaseAiWork()" ${initialCase ? '' : 'disabled'}>${mode === 'todo' ? '确认保存待办' : '开始聚焦'}</button></footer></section>`;
   overlay.onclick = event => { if (event.target === overlay) closeCaseAiWorkModal(); };
-  overlay.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { event.stopPropagation(); closeCaseAiWorkModal(); }
-    if (event.key === 'Tab') {
-      const controls = [...overlay.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)')].filter(item => item.getClientRects().length);
-      const first = controls[0], last = controls.at(-1);
-      if (!first) { event.preventDefault(); return; }
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }
-  });
+  overlay.addEventListener('keydown', event => handleCaseLinkDialogKey(event, closeCaseAiWorkModal));
   document.body.appendChild(overlay);
   if (record) document.getElementById('case-ai-draft-notes').value = `待核对的 AI 回答摘录：\n${selectedText || cleanCaseAiContent(record.content || '')}`;
   const input = document.getElementById('case-ai-work-search');

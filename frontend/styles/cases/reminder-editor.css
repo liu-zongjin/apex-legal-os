@@ -1,0 +1,363 @@
+/* Reminder forms and manual SMS import share edit-wide. Other drawers stay independent. */
+.drawer.edit-wide {
+  --drawer-gutter: var(--apex-space-5);
+  --field-well: color-mix(in srgb, var(--apex-text-secondary) 7%, var(--panel));
+  --sheet-line: color-mix(in srgb, var(--apex-border-subtle) 75%, transparent);
+  --sheet-light: inset 0 1px var(--apex-glass-border);
+  --editor-gap: var(--apex-space-4);
+  font-family: var(--apex-font-sans);
+  color: var(--text);
+  background: radial-gradient(ellipse 74% 44% at 0 0, var(--kb-theme-soft), transparent),
+    linear-gradient(150deg, var(--apex-glass-border), transparent 60%), var(--bg);
+}
+@media (min-width: 901px) {
+  /* Filter the list itself so the native WebKit host also softens it. */
+  .shell:has(~ .drawer.show.edit-wide) {
+    filter: saturate(85%) blur(calc(var(--apex-blur) / 4));
+  }
+  .drawer-mask.show:has(+ .drawer.edit-wide) {
+    background: rgb(15 20 32 / 16%);
+  }
+  .drawer.edit-wide:has(.judicial-import) {
+    width: min(760px, calc(100vw - 4 * var(--apex-space-5)));
+    height: fit-content;
+    max-height: calc(100dvh - 2 * var(--apex-space-3));
+  }
+  .drawer.edit-wide {
+    inset: var(--apex-space-3) var(--apex-space-3) auto auto;
+    height: calc(100dvh - 2 * var(--apex-space-3));
+    width: min(920px, calc(100vw - 4 * var(--apex-space-5)));
+    border: 1px solid var(--apex-glass-border);
+    border-radius: var(--apex-space-6);
+    box-shadow: var(--sheet-light), var(--apex-shadow-float);
+    overflow: hidden;
+  }
+}
+.drawer.edit-wide .drawer-head {
+  height: auto;
+  padding-block: var(--apex-space-4);
+  background: transparent;
+  border: 0;
+}
+.drawer.edit-wide #drawerTitle { font-size: 20px; font-weight: 680; }
+.drawer.edit-wide .event-symbol {
+  background: var(--apex-glass);
+  border: 1px solid var(--apex-glass-border);
+  box-shadow: var(--sheet-light), var(--apex-shadow-sm);
+}
+.drawer.edit-wide .event-symbol svg { width: 22px; height: 22px; }
+.drawer.edit-wide #drawerCloseButton {
+  padding: 0;
+  width: var(--apex-close-hit);
+  height: var(--apex-close-hit);
+  border-radius: 50%;
+  background: var(--sheet-line);
+  border: 0;
+  box-shadow: none;
+}
+.drawer.edit-wide #drawerCloseButton span { display: none; }
+.drawer.edit-wide #drawerCloseButton .apex-close-icon { display: block; }
+.drawer.edit-wide #drawerCloseButton:hover { background: var(--hairline); }
+.drawer.edit-wide .drawer-body {
+  padding-block: var(--apex-space-1) var(--editor-gap);
+  background: transparent;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--editor-gap);
+  scrollbar-width: thin;
+}
+.drawer.edit-wide .drawer-foot {
+  background: var(--apex-glass);
+  border-color: var(--sheet-line);
+  padding-block: var(--apex-space-3);
+  gap: var(--apex-space-3);
+}
+.drawer.edit-wide .btn {
+  white-space: nowrap;
+  justify-content: center;
+  gap: var(--apex-space-1);
+  font-weight: 560;
+  font-size: 13px;
+  color: var(--drawer-secondary);
+  border-color: var(--sheet-line);
+  background: var(--panel);
+  box-shadow: var(--apex-shadow-sm);
+  transition: background-color var(--apex-duration-fast), color var(--apex-duration-fast);
+}
+.drawer.edit-wide svg { flex: none; stroke-width: 1.75; }
+.drawer.edit-wide .btn:where(:not(.primary)):hover:enabled { color: var(--kb-theme-ink); background: var(--kb-theme-surface); }
+.drawer.edit-wide .btn:disabled { cursor: default; opacity: .52; }
+.drawer.edit-wide .drawer-foot .btn {
+  min-width: 84px;
+  height: 38px;
+  font-size: 14px;
+  border-radius: var(--apex-space-5);
+}
+.drawer.edit-wide .drawer-foot .primary {
+  min-width: 100px;
+  background: var(--kb-theme-primary);
+  color: white;
+  box-shadow: inset 0 1px rgb(255 255 255 / 18%), 0 3px 8px var(--kb-theme-line);
+}
+.drawer.edit-wide .drawer-foot .primary:hover:enabled { background: color-mix(in srgb, var(--kb-theme-primary) 90%, black); }
+.drawer.edit-wide :is(button, summary):focus-visible,
+.drawer.edit-wide .reminder-repeat input:focus-visible + span {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: 1px;
+}
+
+/* One surface for source text and attachments. Collapsing it leaves the draft intact. */
+.reminder-notice, .drawer.edit-wide .reminder-fields {
+  background: var(--panel);
+  border: 1px solid var(--sheet-line);
+  border-radius: var(--apex-radius-xl);
+  box-shadow: var(--sheet-light), var(--apex-shadow-sm);
+}
+.reminder-notice {
+  padding: var(--apex-space-3) var(--editor-gap);
+  background: linear-gradient(112deg, var(--kb-theme-soft), transparent 55%, var(--field-well)), var(--panel);
+}
+.reminder-notice summary, .drawer.edit-wide .form-section-head h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+.reminder-notice summary { list-style: none; cursor: pointer; border-radius: var(--apex-radius-sm); }
+.reminder-notice summary::-webkit-details-marker { display: none; }
+.reminder-notice summary svg:first-child { width: 21px; height: 21px; color: var(--kb-theme-ink); }
+.reminder-notice summary svg:last-child {
+  margin-left: auto;
+  color: var(--drawer-secondary);
+  transition: transform var(--apex-duration-normal) var(--apex-ease);
+}
+.reminder-notice[open] summary svg:last-child { transform: rotate(90deg); }
+.reminder-notice summary span, .drawer.edit-wide .form-section-head > span, .notice-tools > span {
+  font-size: 12px;
+  color: var(--drawer-secondary);
+  font-weight: 400;
+  line-height: 1.5;
+}
+.notice-composer {
+  margin-top: var(--apex-space-2);
+  border: 1px solid var(--sheet-line);
+  background: var(--panel);
+  border-radius: var(--apex-radius-lg);
+  box-shadow: var(--apex-shadow-sm);
+}
+.notice-composer:focus-within { border-color: var(--kb-theme-line); box-shadow: 0 0 0 3px var(--kb-theme-soft); }
+#drawer.edit-wide .notice-composer textarea {
+  display: block;
+  width: 100%;
+  min-height: max(64px, 2lh + 2 * var(--apex-space-3));
+  height: 64px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  resize: none;
+  padding: var(--apex-space-3) var(--editor-gap);
+  background: transparent !important;
+  color: inherit;
+  border: 0;
+  box-shadow: none !important;
+  outline: none;
+}
+#drawer.edit-wide .reminder-notice textarea:not(:placeholder-shown) {
+  height: 112px;
+  max-height: clamp(120px, 26dvh, 260px);
+  resize: vertical;
+}
+@supports (field-sizing: content) {
+  #drawer.edit-wide .reminder-notice textarea:not(:placeholder-shown) {
+    field-sizing: content;
+    height: auto;
+    resize: none;
+  }
+}
+#drawer.edit-wide .judicial-import { margin-top: 0; }
+#drawer.edit-wide #jmImportText { height: clamp(148px, 28dvh, 300px); resize: vertical; }
+#jmImportName { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+#jmImportStatus:not(:empty) { margin-top: var(--apex-space-2); font-size: 13px; color: var(--drawer-secondary); overflow-wrap: anywhere; }
+.notice-tools, .notice-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: var(--apex-space-2); }
+.notice-tools { padding: var(--apex-space-1) var(--apex-space-2) var(--apex-space-2); }
+.drawer.edit-wide .notice-tools .btn { border: 0; height: var(--apex-close-hit); border-radius: var(--apex-radius-xl); box-shadow: none; }
+.drawer.edit-wide .notice-file { color: var(--text); background: var(--field-well); }
+.drawer.edit-wide .notice-clear { background: transparent; margin-left: auto; }
+.drawer.edit-wide .notice-run { color: var(--kb-theme-ink); background: var(--kb-theme-soft); }
+.drawer.edit-wide .notice-tools .btn:hover:enabled { background: var(--kb-theme-line); color: var(--kb-theme-ink); }
+.notice-attachments:not(:empty) { padding: var(--apex-space-2) var(--apex-space-3); }
+.notice-attachments button {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+  width: fit-content;
+  max-width: min(100%, 320px);
+  padding: var(--apex-space-2);
+  font-size: 13px;
+  border: 1px solid var(--sheet-line);
+  border-radius: var(--apex-radius-md);
+  color: var(--text);
+  background: var(--field-well);
+}
+.notice-attachments button:hover { color: var(--danger); }
+.notice-attachments span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reminder-notice .notice-ai-result {
+  background: var(--panel);
+  padding: var(--apex-space-3);
+  border-color: var(--sheet-line);
+  border-radius: var(--apex-radius-lg);
+  color: var(--drawer-secondary);
+  overflow-wrap: anywhere;
+}
+.reminder-notice .recognition-warning { color: var(--danger); }
+.reminder-notice .preservation-recognition-item { border-radius: var(--apex-radius-sm); }
+
+/* Separate sections with spacing and hairlines, without repeated title bars. */
+.drawer.edit-wide .reminder-fields { margin-top: var(--editor-gap); padding-inline: var(--drawer-gutter); }
+.drawer.edit-wide .form-section {
+  padding-block: var(--drawer-gutter);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.drawer.edit-wide .form-section + .form-section { margin: 0; border-top: 1px solid var(--apex-border-subtle); }
+.drawer.edit-wide .form-section-head {
+  flex-wrap: wrap;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  gap: var(--apex-space-1) var(--apex-space-3);
+  margin-bottom: var(--apex-space-3);
+}
+.drawer.edit-wide .form-section-head h3 svg { width: 18px; height: 18px; color: var(--kb-theme-ink); }
+.drawer.edit-wide .form-section-body { padding: 0; }
+.drawer.edit-wide .form-grid { gap: var(--editor-gap); }
+.drawer.edit-wide .form-grid.full { grid-column: 1 / -1; }
+.drawer.edit-wide .field { min-width: 0; align-content: start; }
+.drawer.edit-wide .field > .field-label {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.5;
+  color: var(--drawer-secondary);
+}
+.drawer.edit-wide .field :is(.input, textarea) {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding-inline: var(--apex-space-3);
+  background: var(--field-well);
+  border: 1px solid var(--sheet-line);
+  color: var(--text);
+  font-size: 14px;
+  border-radius: var(--apex-radius-md);
+  box-shadow: none;
+  transition: background-color var(--apex-duration-fast), border-color var(--apex-duration-fast);
+}
+.drawer.edit-wide .field textarea { min-height: 88px; height: auto; padding-block: var(--apex-space-2); line-height: 1.6; resize: vertical; }
+.drawer.edit-wide :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+/* Keep the shared theme's legacy dark input fallback from adding blue frames here. */
+.dark-mode #drawer.edit-wide .field :is(.input, textarea) {
+  background-color: var(--field-well) !important;
+  border-color: var(--sheet-line) !important;
+}
+.dark-mode #drawer.edit-wide .field :is(.input, textarea):focus { border-color: var(--kb-theme-ink) !important; }
+.drawer.edit-wide .field :is(.input, textarea):hover { border-color: var(--hairline); }
+.drawer.edit-wide .field :is(.input, textarea):focus { background-color: var(--panel); }
+.drawer.edit-wide .reminder-input, .drawer.edit-wide .case-picker { position: relative; display: flex; align-items: center; min-width: 0; }
+.drawer.edit-wide .reminder-input svg, .drawer.edit-wide .case-picker > svg {
+  position: absolute;
+  right: var(--apex-space-3);
+  color: var(--muted);
+  pointer-events: none;
+}
+.drawer.edit-wide .case-picker > svg { left: var(--apex-space-3); right: auto; }
+.drawer.edit-wide .case-picker .input { padding-left: 38px; }
+.drawer.edit-wide .lookup-field .reminder-input svg { transform: rotate(90deg); width: var(--apex-icon-sm); }
+.drawer.edit-wide .reminder-input .input:has(+ svg) { padding-right: 36px !important; }
+.drawer.edit-wide .reminder-input .date-prompt { display: none; }
+.drawer.edit-wide .reminder-input [data-empty] ~ .date-prompt {
+  display: block;
+  pointer-events: none;
+  position: absolute;
+  left: var(--apex-space-3);
+  color: var(--muted);
+  font-size: 14px;
+}
+.drawer.edit-wide .reminder-input [data-empty]::-webkit-datetime-edit,
+.drawer.edit-wide .reminder-input [data-empty]::-webkit-date-and-time-value { visibility: hidden; }
+.drawer.edit-wide .reminder-input input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; }
+.drawer.edit-wide .reminder-input .apex-date-input { background-image: none !important; font-variant-numeric: tabular-nums; }
+.drawer.edit-wide .apex-date-input::-webkit-calendar-picker-indicator { display: none; }
+.drawer.edit-wide .lookup-results { padding: var(--apex-space-1); border-radius: var(--apex-radius-lg); box-shadow: var(--apex-shadow-float); background: var(--panel); }
+.drawer.edit-wide .lookup-option { min-height: 36px; border: 0; border-radius: var(--apex-radius-md); background: transparent; }
+.drawer.edit-wide .lookup-option:hover, .drawer.edit-wide .lookup-option:focus-visible { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
+.drawer.edit-wide .lookup-option strong { font-weight: 500; }
+.reminder-repeat {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  padding: var(--apex-space-1);
+  border-radius: var(--apex-radius-lg);
+  background: var(--field-well);
+}
+.drawer.edit-wide .reminder-repeat label { position: relative; cursor: pointer; color: var(--drawer-secondary); font-size: 13px; font-weight: 500; }
+.reminder-repeat input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.reminder-repeat span { display: grid; place-items: center; height: var(--apex-close-hit); border-radius: var(--apex-radius-md); }
+.reminder-repeat label:hover span { color: var(--kb-theme-ink); }
+.reminder-repeat input:checked + span {
+  color: var(--kb-theme-ink);
+  background: var(--panel);
+  box-shadow: var(--apex-shadow-sm), 0 0 0 1px var(--sheet-line);
+  font-weight: 650;
+}
+
+/* Preservation groups and renewal bindings remain distinct from recognition attachments. */
+.drawer.edit-wide .preservation-group-card { padding: 0; border: 0; background: transparent; }
+.drawer.edit-wide .preservation-group-card:only-child .preservation-group-head { display: none; }
+.drawer.edit-wide .preservation-group-head { color: var(--text); }
+.drawer.edit-wide .preservation-group-card + .preservation-group-card { padding-top: var(--editor-gap); border-top: 1px solid var(--sheet-line); border-radius: 0; }
+.drawer.edit-wide .preservation-add-group { color: var(--kb-theme-ink); border-color: var(--kb-theme-line); }
+.drawer.edit-wide :is(.preservation-remove-group, .preservation-renewal-material-actions [id$="-remove"]) { color: var(--danger); }
+.drawer.edit-wide .preservation-renewal-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.drawer.edit-wide .preservation-renewal-panel > p { grid-column: 1 / -1; }
+.drawer.edit-wide .preservation-renewal-panel .muted, .drawer.edit-wide .preservation-renewal-material-name { color: var(--drawer-secondary); font-size: 12px; }
+.drawer.edit-wide .preservation-renewal-callout {
+  background: var(--field-well);
+  border: 0;
+  color: var(--drawer-secondary);
+  align-content: center;
+  align-self: stretch;
+}
+.drawer.edit-wide .preservation-renewal-callout strong { color: var(--text); }
+.drawer.edit-wide .preservation-renewal-callout[data-tone="neutral"] strong { color: var(--success); }
+.drawer.edit-wide .renewal-material {
+  padding: var(--apex-space-3);
+  border-radius: var(--apex-radius-lg);
+  border: 1px dashed var(--hairline);
+}
+.drawer.edit-wide .preservation-renewal-material-label { display: flex; gap: var(--apex-space-2); align-items: center; }
+.drawer.edit-wide .preservation-renewal-material-label small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.drawer.edit-wide .preservation-renewal-material-actions .btn { padding-inline: var(--apex-space-2); }
+@media (min-width: 761px) {
+  .drawer.edit-wide .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .drawer.edit-wide .todo-fields { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
+  .drawer.edit-wide .hearing-fields { grid-template-columns: minmax(0, .8fr) minmax(220px, 1fr) minmax(0, 1.4fr); }
+  .drawer.edit-wide .period-fields { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .7fr) minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .drawer.edit-wide { --drawer-gutter: var(--apex-space-3); --editor-gap: var(--apex-space-3); }
+  .drawer.edit-wide .form-grid, .drawer.edit-wide .preservation-renewal-panel { grid-template-columns: minmax(0, 1fr); }
+  .drawer.edit-wide .form-section-head { align-items: start; }
+  .drawer.edit-wide .form-section-head > span { text-align: left; }
+  .drawer.edit-wide .field :is(.input, textarea), #drawer.edit-wide .notice-composer textarea { font-size: 16px; }
+  .notice-tools > span, #jmImportName { order: 1; flex-basis: 100%; padding-inline: var(--apex-space-2); }
+  #jmImportPreview { margin-left: auto; }
+  .reminder-repeat { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .reminder-notice summary { display: grid; grid-template-columns: auto 1fr auto; gap: var(--apex-space-1); }
+  .reminder-notice summary span { grid-area: 2 / 1 / 3 / -1; }
+  .drawer.edit-wide .notice-tools .btn { padding-inline: var(--apex-space-2); }
+  .drawer.edit-wide .notice-tools { gap: var(--apex-space-1); }
+}

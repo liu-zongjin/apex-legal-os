@@ -182,7 +182,9 @@ async function showAskCaseLinkPicker({ answerId = '', historyKey = '', opener = 
   overlay.querySelector('#ask-case-link-description').textContent = historyKey
     ? '选择案件后，可在「已归入案件」中继续查看这段对话。'
     : '关联后，这条问答会写入对应案件研究的“案件资料问答”。';
-  overlay.querySelector('#ask-case-link-status').textContent = '请选择一个案件';
+  const status = overlay.querySelector('#ask-case-link-status');
+  status.title = '';
+  status.textContent = '请选择一个案件';
   const save = overlay.querySelector('#ask-case-link-save-btn');
   save.disabled = true;
   save.textContent = historyKey ? '确认归入' : '确认关联';
@@ -190,8 +192,9 @@ async function showAskCaseLinkPicker({ answerId = '', historyKey = '', opener = 
   search.value = '';
   overlay.querySelector('#ask-case-link-list').innerHTML = '<div class="article-case-link-empty">正在加载案件...</div>';
   overlay.classList.add('open');
+  const loading = loadAskCaseLinkCases();
   search.focus();
-  await loadAskCaseLinkCases();
+  await loading;
 }
 
 function ensureAskCaseLinkModal() {
@@ -201,27 +204,22 @@ function ensureAskCaseLinkModal() {
   overlay.id = 'ask-case-link-modal-overlay';
   overlay.className = 'case-timeline-modal-overlay article-case-link-overlay';
   overlay.onclick = event => { if (event.target === overlay) closeAskCaseLinkModal(); };
-  overlay.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.defaultPrevented) {
-      event.stopPropagation();
-      closeAskCaseLinkModal();
-    }
-  });
+  overlay.addEventListener('keydown', event => handleCaseLinkDialogKey(event, closeAskCaseLinkModal));
   overlay.innerHTML = `
     <section class="case-timeline-modal article-case-link-modal" role="dialog" aria-modal="true" aria-labelledby="ask-case-link-title">
       <header class="case-timeline-modal-header">
-        <div><span>AI增强</span><h2 id="ask-case-link-title">关联到具体案件</h2><p id="ask-case-link-description"></p></div>
-        <button class="case-timeline-icon-btn" type="button" onclick="closeAskCaseLinkModal()" aria-label="关闭">×</button>
+        <div><h2 id="ask-case-link-title">关联到具体案件</h2><p id="ask-case-link-description"></p></div>
+        <button class="case-timeline-icon-btn" type="button" onclick="closeAskCaseLinkModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="article-case-link-toolbar">
         <div class="article-case-link-searchbox">
           <svg width="15" height="15" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          <input id="ask-case-link-search" type="search" placeholder="搜索案件名称、当事人、案由、案号">
+          <input id="ask-case-link-search" type="search" aria-label="搜索在办案件" placeholder="搜索案件名称、当事人、案由、案号">
         </div>
       </div>
-      <div class="article-case-link-status" id="ask-case-link-status">请选择一个案件</div>
       <div class="article-case-link-list" id="ask-case-link-list"></div>
       <footer class="case-timeline-modal-footer">
+        <div class="article-case-link-status" id="ask-case-link-status" role="status"></div>
         <button class="case-timeline-btn" type="button" onclick="closeAskCaseLinkModal()">取消</button>
         <button class="case-timeline-btn primary" type="button" id="ask-case-link-save-btn" onclick="saveAskCaseLink()" disabled>确认关联</button>
       </footer>
@@ -254,9 +252,8 @@ function selectAskCaseLink(caseId, caseTitle) {
   if (!overlay || overlay.dataset.saving) return;
   overlay.dataset.selectedCaseId = String(caseId);
   overlay.dataset.selectedCaseTitle = caseTitle || '未命名案件';
-  overlay.querySelectorAll('.article-case-link-item').forEach(item => item.classList.toggle('selected', Number(item.dataset.caseId) === Number(caseId)));
   const status = document.getElementById('ask-case-link-status');
-  if (status) status.textContent = `${overlay.dataset.historyKey ? '将归入' : '将关联到'}：${caseTitle || '未命名案件'}`;
+  if (status) status.title = status.textContent = `${overlay.dataset.historyKey ? '将归入' : '将关联到'}：${caseTitle || '未命名案件'}`;
   const saveButton = document.getElementById('ask-case-link-save-btn');
   if (saveButton) saveButton.disabled = false;
 }

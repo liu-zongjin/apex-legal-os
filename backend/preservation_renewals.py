@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -20,10 +21,12 @@ from starlette.concurrency import run_in_threadpool
 
 from .ai_capabilities import document_model, resolve_image_input
 from .case_automation import case_folder_lock, get_folder_binding
-from .case_notice_recognition import extract_notice_case_numbers, normalize_notice_case_no, parse_preservation_notice_text
-from .file_vision import VISUAL_SUFFIXES, profile, read_visual_pages
+from .case_notice_recognition import (
+    extract_notice_case_numbers, normalize_notice_case_no, ocr_image_bytes, parse_preservation_notice_text,
+)
+from .file_vision import VISUAL_SUFFIXES, profile, read_visual_pages, render_page
 from .legal_knowledge import parse_model_json
-from .matter_local_links import RENEWAL_REFERENCE_ROLES, local
+from .matter_local_links import JUDICIAL_PRESERVATION_ROLE, RENEWAL_REFERENCE_ROLES, local
 from .platform_files import has_opener, run as run_desktop
 
 LOG = logging.getLogger(__name__)
@@ -40,7 +43,9 @@ MANUAL_SUCCESS_MESSAGE = "续封申请书已生成并保存至案件文件夹，
 PROCESSING_MESSAGE = "正在生成续封申请书。"
 PRESERVATION_WORDS = re.compile(r"保全|执保|财保")
 COURT = r"[\u3400-\u9fff]{2,45}(?:人民法院|海事法院|知识产权法院|金融法院|互联网法院|铁路运输法院)"
-COURT_LINE = re.compile(rf"^(?:(?:原保全法院|保全法院|作出保全的法院|出具机关)[：:]|此致)?({COURT})(?:[：:]|财产保全情况告知书|财产保全告知书)?$")
+COURT_LINE = re.compile(rf"^(?:(?:原保全法院|保全法院|作出保全的法院|出具机关)[：:]|此致)?({COURT})"
+                        r"(?:[：:]|财产保全(?:情况)?告知书|查封财产清单|(?:查封|财产保全|民事|执行)裁定书?)?$")
+REFERENCE_LABELS = {**RENEWAL_REFERENCE_ROLES, JUDICIAL_PRESERVATION_ROLE: "司法送达保全文书"}
 ARBITRATION = re.compile(r"仲裁")
 IN_SCOPE = """COALESCE(p.preservation_type,'') NOT LIKE '%解除%'
            AND COALESCE(p.preservation_type,'') NOT IN ('行为保全','证据保全')"""
@@ -166,13 +171,30 @@ def _clean_spaced_chinese(value):
     return re.sub(r'(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])', '', value or '')
 
 
+def _notice_text(references):
+    return '\n'.join(references[role] for role in ('preservation_notice', JUDICIAL_PRESERVATION_ROLE)
+                     if role in references)
+
+
+def _local_delivery_ocr(path, pages):
+    """Text-only models can use the same on-device OCR as the SMS review."""
+    output = []
+    for page in pages:
+        image = base64.b64decode(render_page(path, page).partition(",")[2])
+        text = ocr_image_bytes(image).strip()
+        if not text:
+            raise RenewalInputError(f"本机未识别出司法送达文书第 {page + 1} 页，请核对扫描件。")
+        output.append(f"【第 {page + 1} 页】\n（本机 OCR，待核对）\n{text}")
+    return "\n".join(output)
+
+
 def _verified_groups(draft, snapshot, notice):
     """Verify applicant, docket and asset occur together in each original passage."""
     groups = draft.get('groups')
     if not isinstance(groups, list) or not groups or len(groups) > 20:
         raise RenewalInputError('发现多起保全案件，但无法可靠区分对应材料，请补充各案独立告知书。')
     source = _compact(notice)
-    pages = [_compact(page) for page in re.split(r'【第\s*\d+\s*页】', notice) if page.strip()]
+    pages = [_compact(page) for page in re.split(r'【第\s*\d+\s*页】|【司法送达文书 \d+】', notice) if page.strip()]
     clients = {_compact(p['name']): p['name'] for p in snapshot['parties'] if p['party_group'] == 'client'}
     all_numbers = {normalize_notice_case_no(n) for n in extract_notice_case_numbers(notice) if PRESERVATION_WORDS.search(n)}
     covered, used = set(), set()
@@ -272,6 +294,7 @@ def _court_lines(text):
 def _original_court(matter, numbers, references, arbitration):
     explicit = _compact(matter["renewal_court"])
     noted = _court_lines(references.get("preservation_notice", ""))
+    delivered = _court_lines(references.get(JUDICIAL_PRESERVATION_ROLE, ""))
     applied = _court_lines(references.get("initial_application", ""))
     tagged = {_compact(row["court"]) for row in numbers
               if row["court"] and PRESERVATION_WORDS.search(f'{row["number_type"] or ""} {row["case_no"] or ""}')}
@@ -279,13 +302,13 @@ def _original_court(matter, numbers, references, arbitration):
     def valid(courts):
         return {court for court in courts if re.fullmatch(COURT, court)}
 
-    noted, applied, tagged = map(valid, (noted, applied, tagged))
+    noted, delivered, applied, tagged = map(valid, (noted, delivered, applied, tagged))
     if explicit:
         if (not re.fullmatch(COURT, explicit)
-                or any(len(source) == 1 and explicit not in source for source in (noted, applied))):
+                or any(len(source) == 1 and explicit not in source for source in (noted, delivered, applied))):
             raise RenewalInputError("原保全法院填写有误或与材料不一致，请核对后修改。")
         return explicit
-    sources = [source for source in (noted, applied, tagged) if source]
+    sources = [source for source in (noted, delivered, applied, tagged) if source]
     if sources:
         common = set.intersection(*sources)
         if len(common) == 1:
@@ -301,7 +324,7 @@ def _original_court(matter, numbers, references, arbitration):
 def _draft_fields(snapshot, references):
     matter, parties, numbers = (snapshot[k] for k in ("matter", "parties", "numbers"))
     original = references.get("initial_application", "")
-    notice = references.get("preservation_notice", "")
+    notice = _notice_text(references)
     types = [row["number_type"] for row in numbers]
     arbitration = any(ARBITRATION.search(value or "") for value in (
         matter["case_type"], matter["current_stage"], matter["title"], *types)) or bool(
@@ -473,6 +496,15 @@ class PreservationRenewals:
                 (today.isoformat(), (today + dt.timedelta(days=LEAD_DAYS)).isoformat(), _stamp(_now())))]
 
     def _claim(self, key, claim, manual=False, regenerate=False):
+        # A verified folder rename updates judicial links. Resolve it before
+        # snapshotting their paths, outside the write transaction and its locks.
+        with self.get_db() as conn:
+            binding = conn.execute("""SELECT real_path FROM case_manager_folder_bindings
+                WHERE case_id=? AND EXISTS (SELECT 1 FROM case_manager_matter_local_links
+                    WHERE preservation_id=? AND reference_role=?)""",
+                (key[1], key[0], JUDICIAL_PRESERVATION_ROLE)).fetchone()
+        if binding and not os.path.lexists(binding["real_path"]):
+            get_folder_binding(self.get_db, key[1])
         now = _now()
         with self.get_db() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -528,10 +560,31 @@ class PreservationRenewals:
         except HTTPException as exc:
             raise RenewalInputError("请绑定并接通可写入的案件文件夹。") from exc
 
+    def _reference_identities(self, links, case_id, root):
+        identities = {link["path"]: _file_identity(Path(link["path"])) for link in links}
+        delivered = [Path(link["path"]) for link in links if link["reference_role"] == JUDICIAL_PRESERVATION_ROLE]
+        if delivered:
+            # A delivery may have been archived months before the renewal runs.
+            # Refuse a replacement file before any content reaches the model.
+            from .case_files import _file_sha256
+            with self.get_db() as conn:
+                marks = ",".join("?" for _ in delivered)
+                archive = {row["absolute_path"]: row["sha256"] for row in conn.execute(
+                    f"""SELECT absolute_path,sha256 FROM case_manager_files
+                        WHERE case_id=? AND category='court_document' AND absolute_path IN ({marks})""",
+                    (case_id, *map(str, delivered)))}
+            for path in delivered:
+                if not path.is_relative_to(root) or archive.get(str(path)) != _file_sha256(path):
+                    raise RenewalInputError("司法送达文书与本案归档记录不一致，请核对原件后重新绑定。")
+        return identities
+
     async def _references(self, links, model, identities):
         references = {}
+        delivered = []
+        total = 0
         for link in links:
-            label = RENEWAL_REFERENCE_ROLES[link["reference_role"]]
+            role = link["reference_role"]
+            label = REFERENCE_LABELS[role]
             path = Path(link["path"])
             try:
                 text = ""
@@ -540,25 +593,36 @@ class PreservationRenewals:
                     text = inspection["text"]
                     pages = inspection["visual_pages"]
                     if pages:
-                        if len(pages) > 12 or not await resolve_image_input(model):
+                        if len(pages) > 12:
+                            raise RenewalInputError(f"{label}扫描页超过 12 页，请绑定与该事项直接相关的文件。")
+                        if await resolve_image_input(model):
+                            results = await read_visual_pages([{
+                                "path": path, "name": label, "visual_pages": pages,
+                            }], model, self.read_vision)
+                            text += "\n" + "\n".join(f"【第 {row['chunk_index'] + 1} 页】\n{row['chunk_text']}" for row in results)
+                        elif role == JUDICIAL_PRESERVATION_ROLE:
+                            text += "\n" + await run_in_threadpool(_local_delivery_ocr, path, pages)
+                        else:
                             raise RenewalInputError(f"请为{label}提供带文字层的 PDF 或 Word，或设置可读取扫描件的 AI 模型。")
-                        results = await read_visual_pages([{
-                            "path": path, "name": label, "visual_pages": pages,
-                        }], model, self.read_vision)
-                        text += "\n" + "\n".join(f"【第 {row['chunk_index'] + 1} 页】\n{row['chunk_text']}" for row in results)
                 else:
                     result = await run_in_threadpool(self.read_text, path)
                     text = result["content"]
                 if not text.strip() or await run_in_threadpool(_file_identity, path) != identities[str(path)]:
                     raise ValueError("missing or changed content")
-                if len(text) > 45_000:
+                total += len(text)
+                if len(text) > 45_000 or total > 90_000:
                     raise RenewalInputError(f"{label}内容过长，请绑定与该保全事项直接相关的文件。")
             except RenewalInputError:
                 raise
             except Exception as exc:
                 LOG.warning("Preservation reference could not be read (%s)", type(exc).__name__)
                 raise RenewalInputError(f"无法完整读取{label}，请检查文件或重新绑定。") from exc
-            references[link["reference_role"]] = text
+            if role == JUDICIAL_PRESERVATION_ROLE:
+                delivered.append(f"【司法送达文书 {len(delivered) + 1}】\n{text}")
+            else:
+                references[role] = text
+        if delivered:
+            references[JUDICIAL_PRESERVATION_ROLE] = "\n\n".join(delivered)
         return references
 
     async def _generate(self, key, claim, snapshot, *, manual=False):
@@ -570,8 +634,7 @@ class PreservationRenewals:
         root = await run_in_threadpool(self._folder, case_id)
         filename = f"续封申请书（保全{item_id}，{deadline}到期）.docx"
         try:
-            identities = await run_in_threadpool(
-                lambda: {link["path"]: _file_identity(Path(link["path"])) for link in snapshot["links"]})
+            identities = await run_in_threadpool(self._reference_identities, snapshot["links"], case_id, root)
         except (OSError, RuntimeError) as exc:
             raise RenewalInputError("绑定的续封参考材料缺失、已移动或文件过大，请检查并重新绑定。") from exc
         input_digest = _digest(json.dumps([snapshot, identities], ensure_ascii=False).encode())
@@ -587,7 +650,7 @@ class PreservationRenewals:
         model = document_model(self.get_model())
         references = await self._references(snapshot["links"], model, identities)
         clients = [party for party in snapshot['parties'] if party['party_group'] == 'client' and party['name']]
-        notice = references.get('preservation_notice', '')
+        notice = _notice_text(references)
         preservation_numbers = [number for number in extract_notice_case_numbers(notice)
                                 if PRESERVATION_WORDS.search(number)]
         docket_types = [p['number_type'] for p in snapshot['numbers'] if p['case_no']]
@@ -597,7 +660,7 @@ class PreservationRenewals:
             _, court, _, _ = _draft_fields(snapshot, references)
             result, _ = await self.call_ai(model, [
                 {'role': 'system', 'content': (
-                    '将告知书按独立保全案件分组，只输出 JSON 对象 groups 数组。每组含 applicant、'
+                    '将告知书、查封清单或裁定按独立保全案件分组，不跨文书或跨页拼接原文。只输出 JSON 对象 groups 数组。每组含 applicant、'
                     'case_numbers 字符串数组、asset、evidence。evidence 必须是材料中连续原文，'
                     '包括该组申请人、所有保全案号、该案的保全期限截至日期及对应财产原文。asset 必须逐字摘录 evidence 中'
                     '本组财产内容及可辨认的金额，不跨案复制，不推断未辨认数据。'
@@ -650,7 +713,7 @@ class PreservationRenewals:
             "本次抬头案号": numbers, "原保全法院": court, "续封申请人": applicant,
             "案件是否为仲裁": variant == "arbitration", "保全期限届满日": deadline,
             "申请书日期": signing_date.isoformat(),
-            "绑定材料": {RENEWAL_REFERENCE_ROLES[role]: text for role, text in references.items()},
+            "绑定材料": {REFERENCE_LABELS[role]: text for role, text in references.items()},
         }
         result, _ = await self.call_ai(model, [
             {"role": "system", "content": (
@@ -659,6 +722,7 @@ class PreservationRenewals:
                 "仲裁案件必须明确写明系何种纠纷的仲裁，分别列明资料中已有的仲裁机构及仲裁案号，"
                 "结合资料说明向抬头所列原保全法院申请保全的经过，法院称为贵院。"
                 "执行案件说明执行程序及原查封或冻结经过。采用用户记录的保全期限，原保全方式照录。"
+                "送达文书同时列明多项财产时，只采用与本条保全记录的财产和期限对应的内容。"
                 "正文只陈述有依据的事实与理由，避免重复续行保全请求，也不得推测诉讼进度。"
                 "保全登记期限已届满时，陈述记录期限，不推断原措施是否仍有效、已解除或能否续行。"
                 "只采用已录入且有依据的事实。不得虚构人员、身份、案号、法院、仲裁机构、金额、日期、"

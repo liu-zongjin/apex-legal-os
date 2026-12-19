@@ -505,7 +505,7 @@ body.sidebar-collapsed .tab-bar {
 
 .tab-content-area,
 body.sidebar-collapsed .tab-content-area {
-  top: 36px !important;
+  top: var(--workspace-tab-height, 36px) !important;
   z-index: 1 !important;
 }
 
@@ -1210,8 +1210,7 @@ body.sidebar-collapsed .tab-content-area {
 
 /* 案件研究及主页面内建工具跟随全局主题色 */
 :root[data-color-theme] .research-project-item.active,
-:root[data-color-theme] .research-qa-card.expanded,
-:root[data-color-theme] .article-case-link-item.selected {
+:root[data-color-theme] .research-qa-card.expanded {
   border-color: var(--theme-primary) !important;
   background: var(--theme-primary-soft) !important;
 }
@@ -1231,8 +1230,7 @@ body.sidebar-collapsed .tab-content-area {
 :root[data-color-theme] .research-qa-search:focus-within,
 :root[data-color-theme] .research-timeline-search:focus-within,
 :root[data-color-theme] .case-timeline-form input:focus,
-:root[data-color-theme] .case-timeline-form textarea:focus,
-:root[data-color-theme] .article-case-link-searchbox:focus-within {
+:root[data-color-theme] .case-timeline-form textarea:focus {
   border-color: var(--theme-primary) !important;
   box-shadow: 0 0 0 3px var(--theme-primary-soft) !important;
 }
@@ -1247,12 +1245,7 @@ body.sidebar-collapsed .tab-content-area {
   box-shadow: 0 0 0 3px var(--theme-primary-soft) !important;
 }
 
-:root[data-color-theme] .research-timeline-body:hover,
-:root[data-color-theme] .article-case-link-item:hover {
+:root[data-color-theme] .research-timeline-body:hover {
   border-color: rgba(var(--theme-primary-rgb), .36) !important;
   background: var(--theme-primary-soft) !important;
-}
-
-:root[data-color-theme] .article-case-link-item input {
-  accent-color: var(--theme-primary) !important;
 }

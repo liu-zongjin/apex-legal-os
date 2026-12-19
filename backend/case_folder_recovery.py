@@ -13,6 +13,8 @@ from typing import Any, Callable
 
 from fastapi import HTTPException
 
+from .matter_local_links import JUDICIAL_PRESERVATION_ROLE
+
 MAX_SIBLINGS = 2000
 MAX_SUGGESTIONS = 5
 
@@ -149,13 +151,28 @@ def recover_binding(get_db: Callable, binding: dict[str, Any], candidate: dict[s
                       stamp, stamp, binding['case_id']))
         has_files = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='case_manager_files'").fetchone()
         if has_files:
-            for file in conn.execute('SELECT id,absolute_path FROM case_manager_files WHERE case_id=?', (binding['case_id'],)):
+            # Only a verified rename can move an SMS reference. Explicitly
+            # selected files and shortcuts from other cases remain independent.
+            judicial_links = {}
+            if automatic and any(col[1] == 'reference_role'
+                                 for col in conn.execute('PRAGMA table_info(case_manager_matter_local_links)')):
+                for link in conn.execute('''SELECT l.id,l.path FROM case_manager_matter_local_links l
+                        JOIN case_manager_preservations p ON p.id=l.preservation_id
+                        WHERE p.case_id=? AND l.reference_role=? AND l.kind='file' ''',
+                        (binding['case_id'], JUDICIAL_PRESERVATION_ROLE)):
+                    judicial_links.setdefault(link['path'], []).append(link['id'])
+            for file in conn.execute('SELECT id,absolute_path,category FROM case_manager_files WHERE case_id=?', (binding['case_id'],)):
                 try:
                     suffix = Path(str(file['absolute_path'])).relative_to(old)
                 except ValueError:
                     continue
                 if '..' not in suffix.parts:
                     conn.execute('UPDATE case_manager_files SET absolute_path=? WHERE id=?', (str(new / suffix), file['id']))
+                    if file['category'] == 'court_document':
+                        for link_id in judicial_links.get(file['absolute_path'], ()):
+                            # A pre-existing manual link to the destination wins.
+                            conn.execute('UPDATE OR IGNORE case_manager_matter_local_links SET path=? WHERE id=?',
+                                         (str(new / suffix), link_id))
         if not automatic and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='case_manager_local_file_index'").fetchone():
             # An explicitly chosen candidate may contain different files even
             # at the same relative paths; never reuse the old extracted text.

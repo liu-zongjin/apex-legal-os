@@ -62,7 +62,7 @@ function contactSparkIcon() {
   return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.6l1.55 4.9a2 2 0 0 0 1.3 1.3l4.9 1.55-4.9 1.55a2 2 0 0 0-1.3 1.3L12 19.1l-1.55-4.9a2 2 0 0 0-1.3-1.3L4.2 11.35l4.9-1.55a2 2 0 0 0 1.3-1.3L12 3.6Z" fill="currentColor"/><circle cx="18.6" cy="5.4" r="1.25" fill="currentColor"/></svg>';
 }
 function contactCloseIcon() {
-  return '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+  return '<i class="apex-close-icon-sm" aria-hidden="true"></i>';
 }
 function contactCaseId(item = {}) {
   const raw = item.case_id || item.id
@@ -229,6 +229,11 @@ async function loadHearingContactSection(item) {
   if (!host) return;
   const token = host.dataset.contactToken || '';
   const fallback = () => {
+    if (host.closest('.matter-sheet')) {
+      host.innerHTML = matterContactSection(item);
+      makeDetailFieldsCopyable(host);
+      return;
+    }
     host.innerHTML = detailSection('联系方式', [
       ['裁判机关经办人联系方式', item.court_contact, true],
       ['委托方及对方联系方式', item.party_contact, true]
@@ -250,7 +255,9 @@ async function loadHearingContactSection(item) {
       const seriesData = isOfflineReadonly() ? offlineSeriesData(caseId) : await api(`/api/case-manager/series/${caseId}`);
       html = caseContactHub(seriesPublicContactData(seriesData), false, { includeMemo: true });
     } else {
-      html = caseContactHub(caseDetail, false);
+      html = host.closest('.matter-sheet') && contactRowsFromGroups(parseContactGroups(caseDetail)).length <= 3
+        ? matterContactSection({...caseDetail, case_id: caseId}) || matterContactSection(item)
+        : caseContactHub(caseDetail, false);
     }
     const current = $('hearingContactSection');
     if (!current || current.dataset.contactToken !== token) return;
@@ -276,16 +283,17 @@ async function loadSeriesGroupChildContacts(event) {
   if (!seriesId) return;
   const entries = (event.group_items || []).filter(entry => Number(entry.case_id || 0) > 0);
   if (!entries.length) return;
-  const hostBody = $('drawerBody');
+  const hostBody = $('drawerBody').querySelector('.matter-sheet');
+  const slots = hostBody.querySelectorAll('.series-group-contact-slot');
   try {
     const seriesData = isOfflineReadonly() ? offlineSeriesData(seriesId) : await api(`/api/case-manager/series/${seriesId}`);
     if (!seriesData) return;
     const columns = (seriesData.profile?.table_columns?.length ? seriesData.profile.table_columns : SERIES_DEFAULT_COLUMNS).filter(column => column.hidden !== true);
     const childById = new Map((seriesData.children || []).map(child => [Number(child.id), child]));
     let filled = 0;
-    entries.forEach(entry => {
-      const slot = document.querySelector(`.series-group-contact-slot[data-slot-token="calendar-series-${seriesId}-${Number(entry.case_id || 0)}"]`);
-      if (!slot || slot.closest('.drawer-body') !== hostBody) return;
+    if (!hostBody.isConnected) return;
+    slots.forEach(slot => {
+      const entry = {case_id: slot.dataset.contactCaseId};
       const rawChild = childById.get(Number(entry.case_id || 0));
       const child = rawChild ? applySeriesDetailMappings(rawChild, seriesData) : null;
       const contacts = child ? seriesChildContactGroups(child, columns, String(seriesData.title || '')) : [];
@@ -294,7 +302,7 @@ async function loadSeriesGroupChildContacts(event) {
       filled += 1;
     });
     if (filled) makeDetailFieldsCopyable(hostBody);
-  } catch (e) { /* 加载失败时保持汇总原状 */ }
+  } catch (e) { if (hostBody.isConnected) toast(e.message || '系列案联系人加载失败'); }
 }
 function seriesChildContactGroups(child, columns, seriesTitle) {
   const contacts = [];
@@ -322,7 +330,7 @@ function seriesChildContactGroups(child, columns, seriesTitle) {
 function seriesChildContactCard(label, group) {
   const encoded = encodeURIComponent(JSON.stringify(group)).replace(/'/g, '%27');
   const text = [
-    group.name && `${group.roleType || '联系人'}：${group.name}`,
+    group.name && group.name !== group.phone && group.name !== group.email && `${group.roleType || '联系人'}：${group.name}`,
     group.phone && `电话：${group.phone}`,
     group.email && `邮箱：${group.email}`,
     group.caseNumber && `案号：${group.caseNumber}`,

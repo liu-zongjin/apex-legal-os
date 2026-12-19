@@ -18,7 +18,7 @@ PLAN_PROMPT = '''仅输出JSON命题卡，不生成案例或案号。
 3. context_terms只列1至4个常用独立关系名或案由，第一项须保留用户指定的交易类型。不得把争点和期待结论拼进关系名。queries第一条应含关系和本分支有区分力的事实，不堆叠所有条件。每条查询用2至4个短关键词或短语，以空格分隔。discovery_queries允许省去案由，保留具体交易或行为。法院层级、地域、日期由硬筛选处理。不要生成案号、真实姓名或机构名称。'''
 
 PLAN_PROMPT += '''
-4. 命题的证明条件与寻找裁判的角度分开。先识别争议法律要件、关键行为或凭证、时间分界和用户要求的裁判方向（包括不成立、不足证明、驳回等否定方向）。不要把法条名称、制定机关、条号或期待的裁判结论当成必要事实。保留各项并列的否定事实，不能把未能举证说成事实没有发生。
+4. 必要事实限于用户明示的条件。若原题仅提出某主体的请求应否支持，required_facts 只填原文中的主体和请求事项，fact_kinds 用 unspecified。法律上可能需要的其他前提仅用于检索，不作硬筛选。保留各项并列的否定事实，不能把未能举证说成事实没有发生。
 5. 顶层增加 evidence_queries 数组，按参考价值提供3至4个独立的分论点检索式。第一条用“仅凭 + 最有辨识度的实物或行为名词 + 争议要件”的法院常用语，第二条换成同一要件的证明方法、佐证缺失或关键时点，第三条用另一事实表现或旧裁判表述。每条保留原题的一个短词。groups 第一组放要件，后续各组放不同凭证或事实及同义词，避免把整段法条当成词。单一证明路径也应拆出多种查法，不能把分论点当成替代事实。
 6. 第一条 discovery_queries 使用简短案由、关键名词和争议要件，去掉“仅、已、未实际”等修饰语，不堆叠否定词、法条全称和条号。至少一条检索裁判常用的证据不足表述。
 7. 若用户要求认定某份文书的法律性质，顶层 instrument_aliases 仅列同一种文书的常见别称，不含性质不同的凭证。另给 application_queries 两条短查询，第一条使用文书的别称和条款缺项，第二条从该法律认定会影响的另一类诉讼或程序切入，保留文书名称和用户所问的最终法律效果的原词。推想哪种程序的法定要件使用了这个原词，将该程序的具体名称写入查询，不能只写“诉讼”或重复首个案由。这些角度只用于发现文书，不能改变目标。不要将“……不足以……”类命题中的争议认定标准误当作新事实。'''
@@ -52,7 +52,7 @@ async def answer_public_cases(question, model, history, request_id, *, resolve, 
     import time
     from .public_case_semantics import (
         ASSESS_PROMPT, assessment_batches, assessment_input, complete_fact_checks, evidence_cases,
-        json_value, research_paths, validate_assessments,
+        json_value, matching_conclusion, research_paths, standard_gap, validate_assessments,
     )
     from .case_research import deduplicate_cases
     from .public_case_discovery import rank_web_links, supplied_document_urls
@@ -111,7 +111,6 @@ async def answer_public_cases(question, model, history, request_id, *, resolve, 
     if include_public and angles and not plan['document_urls']:
         plan['authority_queries'] = angles
         trace.append('专项查找法条及适用场景：'+'、'.join(angles))
-    standard = re.search(r'《([^《》]{2,60})》\s*(第[一二三四五六七八九十百零〇\d]{1,8}条)(?:所?规定的?|列明的?)?全部',question)
     first_angles = plan.get('evidence_queries', [])[:1]
     pooled, errors, runs, assessments, last_raw = [], [], [], {}, {}
     audit=[]
@@ -231,11 +230,10 @@ async def answer_public_cases(question, model, history, request_id, *, resolve, 
         facts_by_path = {p['id']: p['required_facts'] for p in assessment_paths}
         for i in fresh_indices:
             item = assessments[i]
-            if standard and item['stance']=='support':
-                holding = re.sub(r'\s+', '', pooled[i].get('holding_original',pooled[i].get('holding','')))
-                if not (standard[1] in holding and standard[2] in holding):
-                    item.update(stance='related', incomplete_claim='support',
-                                reason='本审未明确援用问题指定的完整条文标准，需独立核对具体分论点。')
+            if item['stance']=='support':
+                gap = standard_gap(question, pooled[i].get('holding_original',pooled[i].get('holding','')))
+                if gap:
+                    item.update(stance='related', incomplete_claim='support', reason=gap)
             if instruments and item['stance'] in ('analogy','related') and not instrument_matches(instruments,item['quote']):
                 item.update(stance='exclude',reason='本审所引理由没有评判指定文书。')
         direct = {i: a for i, a in assessments.items() if i in fresh_indices and (
@@ -362,6 +360,7 @@ async def answer_public_cases(question, model, history, request_id, *, resolve, 
     trace.append('，'.join(f'{label} {counts[k]} 件' for k,label in labels.items() if counts[k])
                  or '尚无可用的裁判分类。')
     displayed=[]; excluded=[]; pending=[]; related_count=0
+    conclusion_leads = []
     priority={'support':0,'analogy':1,'oppose':2,'related':3,'uncertain':4,'exclude':5}
     positions = {}
     # Within one court tier, rank by the reviewed holding alone. The model's
@@ -378,6 +377,10 @@ async def answer_public_cases(question, model, history, request_id, *, resolve, 
     for index in ordered:
         c=pooled[index]
         assessment=assessments.get(index)
+        if (supporting and not matched and len(conclusion_leads) < 3 and assessment
+                and assessment['stance'] in ('related', 'uncertain') and c.get('body_fetched')
+                and matching_conclusion(question, c.get('holding_original') or c.get('holding') or '')):
+            conclusion_leads.append(c['case_number'])
         if not assessment or assessment['stance']=='uncertain':
             pending.append({'title':c['title'],'case_number':c['case_number'],'source_url':c['source_url'],'reason':assessment['reason'] if assessment else '缺少通过原文比对的事实及裁判依据'})
             continue
@@ -412,6 +415,9 @@ async def answer_public_cases(question, model, history, request_id, *, resolve, 
             +'法院说理：\n> '+assessment['quote'].replace('\n','\n> ')+'\n'
             +extra+('适用边界（原文条件）：\n'+limits+'\n' if limits else '')+'来源：'+c['source']+'；生效状态未独立核验。'
             +('\n[查看原文]('+c['source_url']+')' if c['source_url'] else '\n请凭案号在对应数据库核对原文。'))
+    if conclusion_leads:
+        blocks.append('**相同表述，待核说理**　' + '、'.join(conclusion_leads)
+                      + '。本审原文有相同表述，尚不能确认事实条件与裁判理由，未计入支持案例或报告。')
     # Reports and court digests can lead to a docket even when the decision
     # itself cannot be fetched. Keep those links separate from reviewed cases.
     from urllib.parse import urlsplit

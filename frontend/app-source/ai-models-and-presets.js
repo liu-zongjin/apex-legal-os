@@ -214,6 +214,13 @@ window.addEventListener('focus', clearAskModelCatalogCache);
 function buildAskModelSelect(catalog) {
   const sel = document.getElementById('ask-model-select');
   if (!sel || !catalog) return;
+  populateAskModelOptions(sel, catalog);
+  renderAskModelMenu();
+  updateAskModelMenuUI();
+  return sel.value;
+}
+
+function populateAskModelOptions(sel, catalog) {
   sel.innerHTML = catalog.groups.map(group => {
     const options = group.models.map(model => {
       ASK_MODEL_LABELS[model.value] = model.label;
@@ -236,9 +243,6 @@ function buildAskModelSelect(catalog) {
   } else {
     sel.value = sel.options[0].value;
   }
-  renderAskModelMenu();
-  updateAskModelMenuUI();
-  return sel.value;
 }
 
 // Balance belongs to the API account, not to the model's brand name.
@@ -519,7 +523,7 @@ function renderAskPresets() {
         <small>${escapeHtml(askPresetSourcesLabel(item))}</small>
         <small>${escapeHtml(ASK_MODEL_LABELS[item.model] || item.model)} · ${item.skill_id ? '已选 Skill' : '不使用 Skill'}${item.reasoning_effort ? ' · 思考：' + escapeHtml(ASK_REASONING_LABELS[item.reasoning_effort] || item.reasoning_effort) : ''}</small>
       </button>
-      <button type="button" class="ask-preset-delete" data-preset-id="${escapeHtml(item.id)}" onclick="deleteAskPreset(this.dataset.presetId)" aria-label="删除 ${escapeHtml(item.name)}" title="删除固定搭配">×</button>
+      <button type="button" class="ask-preset-delete" data-preset-id="${escapeHtml(item.id)}" onclick="deleteAskPreset(this.dataset.presetId)" aria-label="删除 ${escapeHtml(item.name)}" title="删除固定搭配"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
     </div>`).join('') : '<p class="ask-preset-empty">还没有固定搭配，设置好后可在上方保存。</p>';
   positionAskPopupMenu(document.getElementById('ask-preset-btn'), document.getElementById('ask-preset-menu'), {above:true});
 }

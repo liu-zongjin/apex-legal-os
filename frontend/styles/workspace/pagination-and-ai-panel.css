@@ -870,22 +870,18 @@ body.dark-mode .btn-icon.ask-fs-btn.active {
 .ask-msg-del-btn {
   display: none;
   position: absolute;
-  top: 8px;
+  top: 5px;
   right: 0;
   background: transparent;
   border: none;
   border-radius: 4px;
-  width: auto;
-  height: auto;
-  font-size: 11px;
-  color: #d1d5db;
+  width: var(--apex-space-6);
+  height: var(--apex-space-6);
+  color: var(--apex-text-secondary);
   cursor: pointer;
-  line-height: 1;
-  text-align: center;
-  padding: 3px 6px;
+  padding: 0;
   z-index: 2;
-  transition: all 0.15s ease;
-  gap: 2px;
+  transition: color 0.15s ease, background-color 0.15s ease;
   align-items: center;
 }
 
@@ -897,11 +893,6 @@ body.dark-mode .btn-icon.ask-fs-btn.active {
 .ask-msg-user:hover .ask-msg-del-btn,
 .ask-msg-ai:hover .ask-msg-del-btn {
   display: flex;
-}
-
-body.dark-mode .ask-msg-del-btn {
-  color: #4b5563;
-  background: transparent;
 }
 
 body.dark-mode .ask-msg-del-btn:hover {

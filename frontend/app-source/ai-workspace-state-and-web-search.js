@@ -268,7 +268,7 @@ function renderAskSearchMenu() {
     const active = enabled && selected === provider.id;
     const description = askSearchUsageText(provider.id) + (askSearchUsage.get(provider.id)?.kind === 'credits' ? '（基础搜索 1 次／积分）' : '');
     return `<button type="button" class="ask-skill-menu-item${active ? ' selected' : ''}" role="menuitemradio" aria-checked="${active}" data-search-provider="${escapeHtml(provider.id)}" onclick="selectAskSearchProvider(this.dataset.searchProvider)"><span class="ask-skill-menu-check" aria-hidden="true">✓</span><span><strong>${escapeHtml(provider.name)}</strong><small>${escapeHtml(description)}</small></span></button>`;
-  }).join('') + (enabled ? '<button type="button" class="ask-skill-menu-item ask-skill-menu-reset" role="menuitem" onclick="disableAskWebSearch()"><span class="ask-skill-menu-check" aria-hidden="true">×</span><span><strong>关闭联网搜索</strong><small>本次回答不检索互联网网页</small></span></button>' : '');
+  }).join('') + (enabled ? '<button type="button" class="ask-skill-menu-item ask-skill-menu-reset" role="menuitem" onclick="disableAskWebSearch()"><span class="ask-skill-menu-check" aria-hidden="true"><i class="apex-close-icon-sm" aria-hidden="true"></i></span><span><strong>关闭联网搜索</strong><small>本次回答不检索互联网网页</small></span></button>' : '');
   if (focused) list.querySelector(`[data-search-provider="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
 }
 

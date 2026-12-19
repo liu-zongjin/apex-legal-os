@@ -186,5 +186,38 @@ class CaseFolderRecoveryTests(unittest.TestCase):
         self.assertEqual(get_folder_binding(self.get_db, 1)['real_path'], str(self.old))
 
 
+class JudicialPreservationRecoveryTests(unittest.TestCase):
+    def test_automatic_recovery_updates_only_owned_judicial_references_before_renewal(self):
+        from backend.matter_local_links import add_renewal_notices
+        from tests.test_preservation_renewals import PreservationRenewalTests
+
+        fixture = PreservationRenewalTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        old = fixture.folder
+        new = old.with_name('已改名案件')
+        archived = fixture.archive('查封裁定.txt', '示例市示例区人民法院\n查封裁定书'.encode())
+        moved = new / archived.relative_to(old)
+        first = fixture.add()
+        second = fixture.add(asset_content='测试公司另一账户')
+        manual = fixture.add(asset_content='手动绑定的财产', renewal_materials={'preservation_notice': str(archived)})
+        other = fixture.add(asset_content='另案财产')
+        with fixture.db() as conn:
+            conn.execute("INSERT INTO case_manager_cases(id,title,created_at,updated_at) VALUES (2,'另一案件','now','now')")
+            conn.execute('UPDATE case_manager_preservations SET case_id=2 WHERE id=?', (other,))
+            for item in (first, second, other):
+                add_renewal_notices(conn, item, [archived])
+        old.rename(new)
+        # The first task to see a rename can be the scheduled renewal itself.
+        asyncio.run(fixture.worker.scan())
+        self.assertEqual(get_folder_binding(fixture.db, 1, required=True)['real_path'], str(new))
+        with fixture.db() as conn:
+            paths = dict(conn.execute('SELECT preservation_id,path FROM case_manager_matter_local_links'))
+        self.assertEqual(paths, {first: str(moved), second: str(moved), manual: str(archived), other: str(archived)})
+        self.assertEqual(fixture.worker.status(first)['renewal_status'], 'generated')
+        self.assertEqual(fixture.worker.status(second)['renewal_status'], 'generated')
+        self.assertEqual(len(list(new.glob('*.docx'))), 2)
+
+
 if __name__ == '__main__':
     unittest.main()

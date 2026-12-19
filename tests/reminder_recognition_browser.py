@@ -1,5 +1,7 @@
 """Anonymous real-browser coverage for selection handoff and reminder drawers."""
+import datetime as dt
 import json
+import os
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
 from playwright.sync_api import sync_playwright
@@ -9,6 +11,7 @@ APP = (ROOT / 'frontend/app.js').read_text()
 INIT = APP[APP.index('function initOpenPagesOverview()'):APP.index('function getCaseManagerTabForMessageSource')]
 HANDOFF = APP[APP.index('function openSelectionReminderRecognition('):APP.index('function openCaseManagerTab(')]
 STUBS = '''
+const SHORTCUT_WINDOWS = false;
 const TAB_TYPES = new Proxy({}, {get: (_, key) => key});
 const tabState = {tabs: [], activeTabId: ''};
 const openPagesOverviewKeyState = {};
@@ -35,7 +38,9 @@ def run(engine="chromium"):
     from tests.test_standalone_todos import TodoFixture
     todos = TodoFixture()
     requests, errors = [], []
-    sample = '请于2026年10月29日09时30分提交会议签字页。'
+    # Keep the saved row in the active list, outside the collapsed overdue archive.
+    due = dt.date.today() + dt.timedelta(days=3)
+    sample = f'请于{due:%Y年%m月%d日}09时30分提交会议签字页。'
     def route_handler(route):
         req = route.request
         path = unquote(urlsplit(req.url).path)
@@ -55,7 +60,7 @@ def run(engine="chromium"):
             if path.endswith('/recognize'):
                 requests.append((path, req.post_data_buffer.decode(errors='replace')))
                 kind = path.split('/')[-2]
-                item = {'title':'匿名案件', 'case_id':1, 'todo_title':'提交会议签字页', 'remind_at':'2026-10-29 09:30',
+                item = {'title':'匿名案件', 'case_id':1, 'todo_title':'提交会议签字页', 'remind_at':f'{due} 09:30',
                         'recurrence':'weekly', 'appeal_type':'上诉', 'start_at':'2026-10-25', 'period_days':15,
                         'deadline_at':'', 'case_no':'（2026）测试1号', 'court':'匿名法院', 'notes':'待核对',
                         'hearing_at':'2026-10-29 09:30', 'reminder_type':'一审开庭', 'location':'第一法庭',
@@ -75,12 +80,9 @@ def run(engine="chromium"):
             route.fulfill(content_type='text/html; charset=utf-8', body='<meta charset="utf-8"><div id="open-pages-overview"></div><p id="source">'+sample+'</p><textarea id="input">'+sample+'</textarea><div class="tab-page" id="mail-host"><iframe id="mail"></iframe></div>')
     with sync_playwright() as p:
         if engine == 'webkit':
-            browser = p.webkit.launch(headless=True)
+            browser = p.webkit.launch(headless=True, executable_path=os.environ.get('STELLA_TEST_WEBKIT_PATH'))
         else:
-            try:
-                browser = p.chromium.launch(headless=True)
-            except Exception:
-                browser = p.chromium.launch(headless=True, channel='chrome')
+            browser = p.chromium.launch(headless=True)
         context = browser.new_context(viewport={'width':1440,'height':900}, user_agent='LegalKB-NativeShell Fixture', service_workers='block', reduced_motion='reduce')
         context.route('**/*', route_handler)
         page = context.new_page()
@@ -142,14 +144,20 @@ def run(engine="chromium"):
         frame.locator('#reminderNoticeResult').filter(has_text='识别完成').wait_for()
         assert frame.locator('[name=todo_title]').input_value() == '提交会议签字页'
         assert '邮件中的待办通知' in requests[-1][1]
-        assert frame.locator('[name=remind_at]').input_value() == '2026-10-29T09:30'
+        assert frame.locator('[name=remind_at]').input_value() == f'{due}T09:30'
         assert frame.locator('[name=case_id]').input_value() == ''
+        assert frame.get_by_role('radio', name='每星期').is_checked()
+        frame.locator('.reminder-notice summary').click()
+        assert frame.locator('#reminderNoticeText').is_hidden()
+        frame.get_by_role('radio', name='每月', exact=True).check()
         frame.get_by_role('button',name='保存',exact=True).click()
         frame.locator('#drawer.show').wait_for(state='hidden')
         frame.locator('tr',has_text='提交会议签字页').first.wait_for()
         saved = todos.client.get('/api/case-manager/todos').json()['items'][0]
         assert saved['todo_title'] == '提交会议签字页' and saved['case_id'] is None
-        assert todos.scope['calendar_item']('todo',saved['id']) is not None
+        assert saved['recurrence'] == 'monthly'
+        events = todos.client.get(f'/api/case-manager/events?types=todo&start={due}&end={due + dt.timedelta(days=1)}').json()
+        assert [event['id'] for event in events['items']] == [saved['id']]
         with todos.get_db() as db:
             assert db.execute('SELECT COUNT(*) FROM case_manager_cases').fetchone()[0] == 1
 
@@ -176,8 +184,18 @@ def run(engine="chromium"):
         page.keyboard.press('Escape')
         assert page.locator('.stella-page-context-menu').count() == 0
         assert page.locator('.stella-page-context-dismiss').count() == 0
-        # An in-flight todo response cannot overwrite another drawer.
         last = page.frame_locator('#case-4 > iframe')
+        # Consecutive choices accumulate. Clearing sources preserves the extracted fields.
+        files = last.locator('#reminderNoticeFiles')
+        for name in ('a.txt', 'b.txt'):
+            files.set_input_files({'name': name, 'mimeType': 'text/plain', 'buffer': name.encode()})
+        last.get_by_role('button', name='移除 a.txt').click()
+        assert last.get_by_role('button', name='移除 b.txt').is_visible()
+        last.locator('.notice-clear').click()
+        assert last.locator('.notice-attachments button').count() == 0
+        assert last.locator('#reminderNoticeText').input_value() == ''
+        assert last.locator('[name=appeal_type]').input_value() == '上诉'
+        # An in-flight todo response cannot overwrite another drawer.
         last.locator('body').evaluate('''async () => {
           await openEditor('todos');
           window.originalRecognitionApi = api;

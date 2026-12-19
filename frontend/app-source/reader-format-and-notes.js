@@ -15,16 +15,23 @@ function _getReaderSelectionMenu() {
   menu.className = 'reader-selection-menu';
   menu.hidden = true;
   menu.setAttribute('role', 'toolbar');
-  menu.setAttribute('aria-label', '选中文字格式');
+  menu.setAttribute('aria-label', '选中文字操作');
   menu.innerHTML = `
     <button type="button" data-reader-format="bold" title="加粗"><strong>B</strong></button>
     <button type="button" data-reader-format="highlight" title="高亮显示"><span class="reader-format-highlight">H</span></button>
     <button type="button" data-reader-format="red" title="标红"><span class="reader-format-red">A</span></button>
     <button type="button" data-reader-format="underline" title="加下划线"><u>U</u></button>
-    <button type="button" data-reader-format="italic" title="倾斜"><em>I</em></button>`;
+    <button type="button" data-reader-format="italic" title="倾斜"><em>I</em></button>
+    <button type="button" class="aq-ask" hidden title="针对选文提问">问 AI</button>`;
   // 防止点击工具栏让浏览器清空阅读区的原始选区。
   menu.addEventListener('pointerdown', event => event.preventDefault());
   menu.addEventListener('click', event => {
+    if (event.target.closest('.aq-ask')) {
+      const ask = articleSelectionAction(_readerSelectionContext?.root);
+      _hideReaderSelectionMenu();
+      ask?.();
+      return;
+    }
     const button = event.target.closest('[data-reader-format]');
     if (button) _applyReaderSelectionFormat(button.dataset.readerFormat);
   });
@@ -79,6 +86,9 @@ function _showReaderSelectionMenu(root, context) {
     }
     _readerSelectionContext = { ...context, root, range: range.cloneRange() };
     const menu = _getReaderSelectionMenu();
+    const ask = menu.querySelector('.aq-ask');
+    ask.hidden = !context.tabId || !root.contains(range.commonAncestorContainer) || !root.openArticleQuestion;
+    if (!ask.hidden) ask.innerHTML = articleQuestionIcon('spark') + '问 AI';
     menu.hidden = false;
     requestAnimationFrame(() => {
       const margin = 10;
@@ -191,9 +201,10 @@ async function _undoReaderFormat() {
 /**
  * 切换标签页笔记面板显示
  */
-function toggleTabNotesPanel(tabId, force) {
+function toggleTabNotesPanel(tabId, force, pane = 'notes') {
   const panel = $(`tab-detail-notes-${tabId}`);
   if (!panel) return;
+  if (force === true) panel.showReaderPane?.(pane);
   const show = force ?? $(tabId).querySelector('.reader-notes-toggle').getAttribute('aria-expanded') !== 'true';
   if (matchMedia('(max-width: 760px)').matches) {
     dismissReaderOverlays(tabId);
@@ -503,14 +514,14 @@ function buildNoteSearchCandidates(searchText) {
 
 const NOTE_LOCATOR_EXCLUDED = '.note-anchor-badge,script,style,.pdf-source-text,.pdf-page-note-btn,.pdf-page-note-badge';
 
-function collectNoteTextNodes(root) {
+function collectNoteTextNodes(root, excluded = NOTE_LOCATOR_EXCLUDED) {
   if (!root) return [];
   const nodes = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
       if (!parent) return NodeFilter.FILTER_REJECT;
-      if (parent.closest(NOTE_LOCATOR_EXCLUDED)) return NodeFilter.FILTER_REJECT;
+      if (parent.closest(excluded)) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     }
   });
@@ -522,8 +533,8 @@ function collectNoteTextNodes(root) {
 
 // 偏移仍以去空白后的 UTF-16 代码单元计数。连续非空白文本只需一个
 // 起点，按需二分还原 DOM 坐标，避免为每个字创建一个对象。
-function buildNoteTextLocator(root) {
-  const nodes = collectNoteTextNodes(root);
+function buildNoteTextLocator(root, excluded) {
+  const nodes = collectNoteTextNodes(root, excluded);
   const chunks = [], runs = [];
   let length = 0;
   nodes.forEach((node, index) => {
@@ -603,20 +614,20 @@ function noteBoundaryOffset(locator, container, offset) {
   return Math.min(nextStart, previous.start + offset - previous.offset);
 }
 
-function readerSelectionText(selection, anchor) {
+function readerSelectionText(selection, anchor, excluded = NOTE_LOCATOR_EXCLUDED) {
   const text = selection.toString().trim();
   // 浏览器复制跨批注选区时可能把角标数字也包括进来。
   if (!anchor || normalizeNoteLocatorText(text) === anchor.quote) return text;
   const fragment = selection.getRangeAt(0).cloneContents();
-  fragment.querySelectorAll(NOTE_LOCATOR_EXCLUDED).forEach(node => node.remove());
+  fragment.querySelectorAll(excluded).forEach(node => node.remove());
   return fragment.textContent.trim();
 }
 
-function captureNoteSelectionAnchor(root, selection = window.getSelection()) {
+function captureNoteSelectionAnchor(root, selection = window.getSelection(), excluded) {
   if (!root || !selection?.rangeCount || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return null;
-  const locator = buildNoteTextLocator(root);
+  const locator = buildNoteTextLocator(root, excluded);
   const indexes = {
     start: noteBoundaryOffset(locator, range.startContainer, range.startOffset),
     end: noteBoundaryOffset(locator, range.endContainer, range.endOffset),

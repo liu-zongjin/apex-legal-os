@@ -4,7 +4,8 @@ import json
 import re
 
 from .case_material_research import _REJECTION, _intact_quote
-from .evidence_semantics import court_reason_gap, evidence_gap, quote_context
+from .evidence_semantics import _reported_assertion, court_reason_gap, evidence_gap, quote_context
+from .legal_provisions import _legal_provision_locators, law_title_key, matches_law_title
 
 
 # Only compare explicit propositions about the same subject. A denial can be
@@ -15,6 +16,8 @@ _PREDICATES = (
     ('成立', re.compile(r'(?:不能|不|未)?成立')),
     ('效力', re.compile(r'无效|有效')),
     ('证明', re.compile(r'(?:不足以?|足以|不能|无法)证明')),
+    ('认定', re.compile(r'(?:不足以|足以|不能|无法|可以|可|不应当|不应|应当|应)认定为?')),
+    ('归类', re.compile(r'不?属于')),
 )
 
 
@@ -25,14 +28,27 @@ def _propositions(text, *, court=False):
     for sentence in re.split(r'[。；！？：:;]', text):
         for kind, pattern in _PREDICATES:
             for match in pattern.finditer(sentence):
-                left = sentence[max(0, match.start()-120):match.start()].rstrip('，,')
+                left = sentence[max(0, match.start()-120):match.start()]
+                if kind not in ('认定', '归类'):
+                    left = left.rstrip('，,')
                 if re.search(r'(?:是否|能否|并非|[不未无]|不得|不能认定|不应认定|不构成)$', left):
                     continue
                 left = re.sub(r'[，,]?(?:本院|法院)$', '', left)
                 left = re.split(r'[，,]|本院认为|本院认定|以下观点|以下命题|(?:检索|查找|找)(?:支持)?|是否支持', left)[-1]
                 right = re.split(r'[，,]', sentence[match.end():match.end()+120])[0]
                 right = re.sub(r'的(?:裁判|案例|类案|判例|判决)$', '', right)
-                if kind == '证明':
+                if kind in ('认定', '归类'):
+                    # In “应认定为甲，不属于乙”, compare the final effect.
+                    # The object of the ruling must match, not just the verb.
+                    if len(right) < 2 or (kind == '认定' and re.match(
+                            r'[^，,]*[，,](?:且|并)?不?属于', sentence[match.end():])):
+                        continue
+                    subject = (re.sub(r'^(?:但|且|并|故|因此)', '', left), right)
+                elif re.search(r'属于|(?:能|可|以|应|当|法)认定为?', left):
+                    # Don't read a predicate nested under “不能认定” as an
+                    # independent affirmative ruling, or “有效的” as validity.
+                    continue
+                elif kind == '证明':
                     # The evidence and the fact to be proved both matter.
                     if not left or not right:
                         continue
@@ -65,6 +81,17 @@ def _court_propositions(reason):
     yield from _propositions(reason, court=True)
 
 
+def matching_conclusion(question, holding):
+    """A verbatim ruling can be a lookup lead even when its reasons are absent."""
+    text = re.sub(r'\s+', '', holding)
+    phrase = re.sub(r'^本院(?:认为|认定|确认)[，,:：]?', '', text).rstrip('。')
+    if not 8 <= len(phrase) <= 120 or phrase not in re.sub(r'\s+', '', question):
+        return False
+    targets = set(_propositions(question))
+    return (len(targets) == 1 and targets == set(_court_propositions(text))
+            and not court_reason_gap(holding, holding))
+
+
 def direction_gap(question, reasons, stance, *, holding=''):
     """One explicit target and one comparable ruling, never a win/loss guess."""
     if holding:
@@ -92,6 +119,75 @@ def direction_gap(question, reasons, stance, *, holding=''):
     same = comparisons.pop() == positive
     if (stance == 'support' and not same) or (stance == 'oppose' and same):
         return '所标方向与裁判理由对所问命题的表述不符，请核对适用条件。'
+    return ''
+
+
+_FULL_STANDARD = re.compile(r'《([^《》]{2,60})》\s*(第[一二三四五六七八九十百零〇\d]{1,8}条)(?:所?规定的?|列明的?)?全部')
+_ALTERNATIVES = re.compile(r'或|例如|比如|举例|不限于')
+_DEADLINE = re.compile(r'限期|约定期限内|指定期限内|约定时间内')
+_TIME = re.compile(r'期限|限期|届满|限于|时限|约定时间|指定时间|截止|截至|'
+                   r'(?:日|天|周|月|年|小时)(?:之|以)?[内前]|[〇零一二三四五六七八九十\d]+(?:个)?(?:工作)?[日天周月年]')
+_ABSENCE = re.compile(r'(?:未曾?|没有)实际([\u4e00-\u9fff]{2,14}?)(?:的|时)?(?=[、，,。；;！？]|$)')
+_UNPROVED = re.compile(r'(?:未有|没有|尚无|无)证据|未(?:能)?举证|(?:不足以?|不能|无法|未能)(?:证明|证实|认定|确认)')
+
+
+def standard_gap(question, holding):
+    """A named full standard is stronger than merely citing a law in the question."""
+    standards = _FULL_STANDARD.findall(question)
+    if len(standards) != 1 or _ALTERNATIVES.search(question):
+        return ''
+    title, article = standards[0]
+    key = law_title_key(title)
+    locators = _legal_provision_locators(article)
+    # Don't borrow a title, an article number and a qualifier from different rules.
+    for citation in re.split(r'[。；;！？]|(?=《)', ''.join(holding.split())):
+        named = re.match(r'《([^《》]+)》', citation)
+        if named:
+            if not matches_law_title(named[1], key):
+                continue
+            citation = citation[named.end():]
+        elif key not in citation:
+            continue
+        if any(v in citation for v in locators) and re.search(r'全部|各项|所有|逐项|均应|均须|缺一不可', citation):
+            return ''
+    return '本审未明确援用问题指定的完整条文标准，需独立核对具体分论点。'
+
+
+def fact_condition_gap(claim, evidence, *, allegations='', quote=''):
+    """Check explicit conditions only. A paraphrase or a missing keyword is not a contrary fact."""
+    if not (_ABSENCE.search(claim) or _DEADLINE.search(claim)) or _ALTERNATIVES.search(claim):
+        return ''
+    text = ''.join(evidence.split())
+    # A date outside the quoted passage can concern a different obligation.
+    if (_DEADLINE.search(claim) and not re.search(r'(?:是否|未|没有|无需)(?:约定)?限期', claim)
+            and not _TIME.search(''.join(quote.split()) if quote else text)):
+        return '引文未明确所问期限，请核对期限及其对应的行为。'
+    sentences = re.split(r'[。；;！？]', text)
+    for match in _ABSENCE.finditer(claim):
+        clause = re.split(r'[、，,。；;！？：:]', claim[max(0, match.start()-120):match.start()])[-1]
+        if _UNPROVED.search(clause) or re.search(r'是否|假设|主张|诉称|辩称', clause):
+            continue
+        actor = re.search(r'^(?:但|且|而)?(.{1,6}[方人者]|[原被]告)$', clause)
+        action = match[1]
+        # Only the same act can contradict the negative condition. Prefer an
+        # independent finding over a party's assertion elsewhere in the case.
+        reported = '所问行为仅见当事人陈述，缺少法院认定。'
+        gap = reported if action in allegations and (not actor or actor[1] in allegations) else ''
+        for sentence in sentences:
+            if action not in sentence or (actor and actor[1] not in sentence):
+                continue
+            before, _, after = sentence.partition(action)
+            if _reported_assertion(sentence) or _REJECTION.match(after):
+                gap = reported
+            elif _UNPROVED.search(before):
+                gap = '引文只说明举证不足，不能据此认定所问行为未实际发生。'
+            elif re.search(r'(?:未曾?|没有)(?:实际)?' + action, sentence):
+                gap = ''
+                break
+            elif re.search(r'已经?实际' + action, sentence):
+                gap = '引文记载所问行为已实际发生，与问题中的否定条件不符。'
+        if gap:
+            return gap
     return ''
 
 
@@ -257,18 +353,12 @@ def validate_assessments(value, evidence, paths, *, allowed_indices=None):
             kinds=path.get('fact_kinds',[])
             required_kind=kinds[fid] if len(kinds)>fid else 'unspecified'
             proof_kind=check.get('proof_kind','unknown')
-            # A promise to act later does not establish a deadline. Look for
-            # its time expression in the very passage offered for this fact.
-            if (status=='established' and re.search(r'限期|约定期限内|指定期限内|约定时间内',path['required_facts'][fid])
-                    and not re.search(r'期限|限期|届满|限于|时限|约定时间|指定时间|截止|截至|'
-                                      r'(?:日|天|周|月|年|小时)(?:之|以)?[内前]|[〇零一二三四五六七八九十\d]+(?:个)?(?:工作)?[日天周月年]',
-                                      re.sub(r'\s+','',fq))):
-                status='missing'
             if status=='established' and (proof_kind not in ('court_finding','contract_option','legal_fiction') or
                 (required_kind=='actual' and proof_kind in ('contract_option','legal_fiction'))):status='missing'
             if status == 'established':
-                contexts = (quote_context(fq, original) for original in matched)
-                if evidence_gap(path['required_facts'][fid], contexts):
+                claim = path['required_facts'][fid]
+                contexts = [quote_context(fq, original) for original in matched]
+                if evidence_gap(claim, contexts) or fact_condition_gap(claim, '。'.join(contexts), quote=fq):
                     status = 'missing'
             checks.append({'fact_index':fid,'status':status,'quote':fq,'proof_kind':proof_kind})
         requested = stance

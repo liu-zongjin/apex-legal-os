@@ -407,8 +407,8 @@ async function sendAskQuestion(supplement = null) {
 
   } catch (e) {
     if (getAskHistoryKey(askContext)===requestHistoryKey) removeAskLoading();
-    // 用户点击“停止生成”会主动 abort 请求，不当作网络错误提示
-    if (e && e.name === 'AbortError') return;
+    // Only a local stop owns cancellation. The server may finish a disconnected stream.
+    if (e?.name === 'AbortError' && task.controller.signal.aborted) return;
     if (!task.questionId) {
       if (questionRecord) {
         const remaining = (askHistoryCache.get(requestHistoryKey) || []).filter(item => item.id !== questionRecord.id);
@@ -428,11 +428,11 @@ async function sendAskQuestion(supplement = null) {
     if (e?.askTerminal) {
       await appendAskMessage('ai', `⚠️ ${e.message}`, null, requestContext, null, null, false, selectedModel, progressRequestId, {error:true}, requestHistoryKey);
       const saved=askHistorySaveQueues.get(requestHistoryKey);
-      try { if(saved) await saved; } catch (_) {
-        task.recovered=true;startAskProgressPolling(task.requestId);
-      }
-      return;
+      try { if (saved) await saved; return; }
+      catch (saveError) { e = saveError; }
     }
+    // A conflicting save needs a reload. Polling cannot repair a stale revision.
+    if (e?.status === 409) return;
     task.recovered=true;
     task.loadingExtra='（连接已中断，正在确认原任务状态；可以切换其他对话）';
     if (getAskHistoryKey(askContext)===requestHistoryKey) syncAskConversationView();

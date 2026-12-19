@@ -76,7 +76,7 @@ function renderAskSelectedFiles() {
   if (whole) {
     container.innerHTML = `<span class="ask-selected-file">
       <button type="button" id="ask-edit-case-files" class="ask-case-scope" title="选择子文件夹、文件或更改阅读方式" onclick="openAskCaseFilePicker()">${folderLabel} ▾</button>
-      <button type="button" class="ask-selected-file-remove" aria-label="取消整个案件文件夹" onclick="removeAskSelectedFile(0)">×</button>
+      <button type="button" class="ask-selected-file-remove" aria-label="取消整个案件文件夹" onclick="removeAskSelectedFile(0)"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
     </span>`;
     return;
   }
@@ -87,7 +87,7 @@ function renderAskSelectedFiles() {
   container.innerHTML = shortcuts + files.map((file, index) => `<span class="ask-selected-file" title="${escapeHtml(file.path || file.name || '')}">
     ${file.is_directory ? '<span class="ask-tree-icon" aria-label="文件夹">' + renderFinderFolderIcon([]) + '</span>' : ''}
     <span>${file.pending ? '正在读取… ' : ''}${escapeHtml(file.is_directory ? file.path.slice(0, -1) : file.name || '文件')}</span>
-    ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消选择" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></button>`}
+    ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消选择" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>`}
   </span>`).join('');
 }
 
@@ -144,7 +144,7 @@ function ensureAskCaseFilePicker() {
           <button class="ask-case-file-back" type="button" onclick="askCaseFilePickerBack()"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m9.5 4-4 4 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>更换案件</button>
         </div>
       </div>
-      <button type="button" class="case-timeline-icon-btn ask-case-file-picker-close" onclick="closeAskCaseFilePicker()" aria-label="关闭案件文件选择器"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+      <button type="button" class="case-timeline-icon-btn ask-case-file-picker-close" onclick="closeAskCaseFilePicker()" aria-label="关闭案件文件选择器"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </header>
     <div class="ask-case-file-picker-toolbar">
       <label class="apf-search"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.4"/></svg><input id="ask-case-file-search" type="search" aria-label="搜索案件名称" placeholder="搜索案件名称" oninput="filterAskCaseFilePicker(this.value)"></label>

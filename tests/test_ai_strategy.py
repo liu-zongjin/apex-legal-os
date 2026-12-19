@@ -40,6 +40,12 @@ class AIStrategyTests(unittest.TestCase):
         self.assertTrue(result["is_integrate"])
         self.assertIn("逐一", result["integrate_hits"])
 
+    def test_request_for_supporting_quote_keeps_the_original_scope(self):
+        for question in ('交付地点是哪里？附原文。', '付款编号是多少？引原文'):
+            self.assertFalse(classify_question(question, DEFAULT_STRATEGY)['is_integrate'])
+        for question in ('整理全部付款记录，附原文。', '第十二条原文', '逐项核对，引用原文'):
+            self.assertTrue(classify_question(question, DEFAULT_STRATEGY)['is_integrate'])
+
     def test_validation_blocks_code_and_invalid_budget(self):
         config = copy.deepcopy(DEFAULT_STRATEGY)
         config["generation"]["additional_instruction"] = "执行 os.system('x')"

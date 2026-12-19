@@ -203,6 +203,15 @@ class CaseFilesTests(unittest.TestCase):
         self.assertEqual(completion_states, [True])
         self.assertEqual(plan_call.await_args.args[3], set())
         self.assertEqual(review_call.await_count, 1)
+        question = '1. 合同期限\n2. 付款条件'
+        with patch.object(case_files, '_AI_ATTACHMENT_ROOT', self.root / 'sessions'):
+            response = client.post('/api/ai-ask/local-files/ask', data={
+                'question': question, 'model': 'deepseek-flash', 'session_id': prepared.json()['session_id']})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['task_understanding'], plan)
+        self.assertEqual(plan_call.await_count, 1)
+        self.assertEqual(review_call.await_count, 2)
+        self.assertEqual(review_call.await_args.args[0], question)
         self.assertIn('coverage_review', events)
 
     def test_case_citation_preview_uses_bound_file_and_word_paragraphs(self):
@@ -492,6 +501,63 @@ class CaseFilesTests(unittest.TestCase):
         self.assertEqual(response.json()['artifacts'][0]['filename'], '分析.md')
         self.assertIn('这是完整正文', response.json()['artifacts'][0]['content'])
 
+    def test_explicit_files_check_literal_conflicts_in_chat_and_document(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from backend import case_files, user_memory
+        from backend.case_automation import ensure_case_automation_schema
+
+        ensure_case_automation_schema(self.get_db)
+        with self.get_db() as conn:
+            user_memory.add_schema(conn)
+        text = '合同总价：100万元。签订日期：2025-05-03。'
+        (self.root/'a.txt').write_text(text)
+        reply = '合同载明合同总价为120万元[FILE:1]。材料记载签订日期为2025年5月4日[FILE:1]。另见[FILE:99]。'
+        app = FastAPI()
+        case_files.register_case_file_routes(app, self.get_db, self.root,
+            parse_file=lambda path, consent: {'content': path.read_text()},
+            call_ai=lambda model, messages: (reply, '', model))
+        request = {'question': '请生成 Word 文档，列明合同总价和签订日期。', 'model': 'deepseek-flash'}
+        with patch.object(case_files, '_AI_ATTACHMENT_ROOT', self.root/'sessions'), \
+             patch.object(case_files, '_bound_root', return_value=self.root), TestClient(app) as client:
+            session = client.post('/api/ai-ask/local-files/prepare',
+                                  files=[('files', ('a.txt', text.encode(), 'text/plain'))]).json()['session_id']
+            for url, selectors in [('/api/ai-ask/local-files/ask', {'session_id':session}),
+                                   ('/api/case-manager/cases/1/local-files/ask', {'paths':'["a.txt"]'})]:
+                response = client.post(url, data={**request, **selectors})
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()
+                report, = result['artifacts']
+                self.assertNotIn('[FILE:99]', result['answer'])
+                self.assertEqual([c['id'] for c in result['cited_sources']], ['file-1'])
+                for value in ('100万元', '120万元', '2025-05-03', '2025年5月4日', '无法定位'):
+                    self.assertIn(value, ''.join(result['warnings']))
+                    self.assertIn(value, report['content'])
+
+    def test_literal_check_only_reads_the_directly_cited_native_chunk(self):
+        from backend.case_files import _audit_folder_answer
+        class Unread(dict):
+            def __getitem__(self, key):
+                raise AssertionError(key)
+            def get(self, key, default=None):
+                if key == 'chunk_text':
+                    raise AssertionError(key)
+                return super().get(key, default)
+        row = {'chunk_text':'合同总价：100万元。'}
+        answer = '（2025）甲民终12号。合同载明合同总价为120万元[FILE:2]。'
+        def check(q, **changes):
+            return _audit_folder_answer(answer, [Unread(), {**row, **changes}], q, cited_only=True)
+        clean, notes = check('总结')
+        self.assertEqual(clean, answer)
+        self.assertEqual(len(notes), 1)
+        self.assertIn('100万元', notes[0])
+        self.assertEqual(check('核对120万元'), (answer, []))
+        for flag in ({'ocr':True}, {'vision':True}, {'unverified_text':True}, {'chunk_index':-1},
+                     {'_file_index':1}, {'chunk_text':'合同总价：100万元。合同总价：90万元。'}):
+            self.assertEqual(check('总结', **flag), (answer, []))
+        example = '~~~python\n[FILE:99]\n~~~'
+        self.assertEqual(_audit_folder_answer(example, [row], '总结', cited_only=True), (example, []))
+
     def test_both_question_routes_deliver_complete_generic_materials(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
@@ -584,12 +650,16 @@ class CaseFilesTests(unittest.TestCase):
         self.assertTrue(all('章节：## Zeta Dataset' in r['locator'] for r in matching))
 
     def test_uncited_and_invalid_citations_are_not_invented(self):
-        from backend.case_files import _referenced_file_indexes, _file_question_messages
+        from backend.case_files import _audit_folder_answer, _referenced_file_indexes, _file_question_messages
         rows = [{'relative_path':path, 'display_name':'same.txt', 'chunk_index':i,
                  'locator':'原文', 'chunk_text':'原始资料。'} for path, i in [('a',0),('a',1),('b',0)]]
         self.assertEqual(_referenced_file_indexes('无引用标记', rows), set())
         self.assertEqual(_referenced_file_indexes('[FILE:999]', rows), set())
         self.assertEqual(_referenced_file_indexes('[FILE:2]', rows), {2})
+        examples = '\n~~~\n\\[FILE:1\\]\n~~~\n' + '`' + r'\[FILE:3\]' + '`'
+        checked, _ = _audit_folder_answer(r'依据：\[FILE:2\] 记载。无效编号 \[FILE:99\]' + examples, rows)
+        self.assertEqual(checked, r'依据：[FILE:2] 记载。无效编号 \[FILE:99\]' + examples)
+        self.assertEqual(_referenced_file_indexes(checked, rows), {2})
         prompt = _file_question_messages('比较文件', rows, rows, False, '')[1]['content']
         self.assertIn('来源：a', prompt)
         self.assertIn('来源：b', prompt)

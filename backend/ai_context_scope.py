@@ -24,6 +24,18 @@ def material_only(question):
     return no_history(question) or bool(_MATERIAL_ONLY.search(question))
 
 
+def comparison_scope(question):
+    """Label the two inputs without treating an earlier question as a prior record."""
+    if not re.search(r'此前|先前|之前|上次|以往|历史|原先|以前', question):
+        return ''
+    label = re.search(r'本[次轮](?:所选|提供的|上传的)?(?:材料|文件|凭证|单据|附件|证据|资料)', question)
+    if not label:
+        return ''
+    return (f'\n【本轮对照范围】除非问题另指特定文件，以下所选文件就是问题中的“{label[0]}”。'
+            '请先按其实际文种和内容说明本轮材料，再单列此前背景及其来源。'
+            '当前文件中记载的过往事件仍属于本轮材料，不能充作此前对话记录。')
+
+
 def _file_scope(context):
     if not isinstance(context, dict):
         return None

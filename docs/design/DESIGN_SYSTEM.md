@@ -33,6 +33,12 @@ materials. Clarity and information hierarchy take priority over decoration.
   required action.
 - Shared controls keep identical label placement, hit targets, disabled treatment,
   loading treatment, error language, and keyboard semantics across pages.
+- For an icon-only close button, give the button an accessible name and use
+  `<i class="apex-close-icon" aria-hidden="true"></i>` as its only child.
+  The shared mask draws a centered 14 px cross in a 16 px box with a minimum
+  32 px target. Use `apex-close-icon-sm` for compact tab, chip and clear actions.
+  Keep display and responsive visibility on the host. Check the painted cross
+  in both appearances, since font size alone cannot verify optical alignment.
 - New colors, radii, shadows, or spacing values require a token or an explicit
   feature-specific reason in the change description.
 - Never use a parenthesis-shaped decorative edge with curved ends. A colored

@@ -56,23 +56,12 @@ def _format_preservation_vision_ocr(cells: List[Dict[str, Any]]) -> str:
             continue
     if not parsed:
         return ""
-    has_preservation_table = any("序号" in text for _, _, _, text in parsed) and any(
-        "保全情况" in text or "保全期限" in text for _, _, _, text in parsed
-    )
-    if not has_preservation_table:
-        lines: List[List[Tuple[float, float, float, str]]] = []
-        for cell in sorted(parsed, key=lambda value: (value[1], value[0])):
-            if lines:
-                previous = lines[-1]
-                average_y = sum(value[1] for value in previous) / len(previous)
-                tolerance = max(0.012, max(cell[2], *(value[2] for value in previous)) * 0.8)
-                if abs(cell[1] - average_y) <= tolerance:
-                    previous.append(cell)
-                    continue
-            lines.append([cell])
-        return "\n".join(" | ".join(value[3] for value in sorted(line, key=lambda value: value[0])) for line in lines)
+    header_y = min((y for _, y, _, text in parsed if "序号" in compact_notice_text(text)), default=None)
+    if header_y is None or not any(
+        re.search(r"保全(?:情况|期限)", compact_notice_text(text)) for _, _, _, text in parsed
+    ):
+        return "\n".join(_vision_lines(parsed))
 
-    header_y = min(y for _, y, _, text in parsed if "序号" in text)
     number_cells = [cell for cell in parsed if cell[1] > header_y and re.fullmatch(r"\d{1,3}", cell[3]) and cell[0] < 0.20]
     if not number_cells:
         return ""
@@ -569,7 +558,8 @@ def parse_preservation_table_items(cleaned: str, fallback: Dict[str, Any]) -> Li
         value = norm(line)
         if not value:
             continue
-        if "序号" in value and ("保全" in value or "财产" in value):
+        header = compact_notice_text(value)
+        if "序号" in header and ("保全" in header or "财产" in header):
             in_table = True
             continue
         if in_table and re.match(r"^\s*\d{1,3}\s*\|", value):
@@ -650,7 +640,8 @@ def parse_preservation_notice_text(text: str) -> Dict[str, Any]:
     ], 3000)
     if not asset_content:
         for line in [norm(item) for item in cleaned.splitlines() if norm(item)]:
-            if re.search(r"(查封|冻结|扣押).{0,100}(房屋|房产|账户|存款|车辆|股权|财产)", line):
+            # Match OCR-split words without joining numbers in the extracted field.
+            if re.search(r"(查封|冻结|扣押).{0,100}(房屋|房产|账户|存款|车辆|股权|财产)", compact_notice_text(line)):
                 asset_content = line[:3000]
                 break
     applicant = extract_labeled_value(cleaned, ["申请人", "申请保全人"], 160)
@@ -966,7 +957,9 @@ def ocr_image_bytes(
     vision_text = _format_preservation_vision_ocr(vision_cells)
     if accept_text and accept_text(vision_text):
         return vision_text
-    if not accept_text and vision_text and any(word in vision_text for word in ("财产", "保全", "冻结", "查封")):
+    if not accept_text and any(
+        re.search(r"财产|保全|冻结|查封", compact_notice_text(line)) for line in vision_text.splitlines()
+    ):
         return vision_text
     try:
         from PIL import Image, ImageOps

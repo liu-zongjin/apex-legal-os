@@ -712,7 +712,7 @@ function renderMainDatabaseDetailsError(message) {
     <div style="background:var(--bg-card);border-radius:16px;max-width:620px;width:92%;box-shadow:0 20px 60px rgba(0,0,0,.35)">
       <div style="padding:20px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px">
         <div style="font-size:16px;font-weight:800;color:var(--text)">主数据库明细</div>
-        <button onclick="closeMainDatabaseDetailsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeMainDatabaseDetailsModal()" class="btn-icon" type="button" aria-label="关闭数据库详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:28px;color:#dc2626;font-size:14px;line-height:1.7">加载失败：${escapeHtml(message || '未知错误')}</div>
     </div>`;
@@ -758,7 +758,7 @@ function renderMainDatabaseDetailsModal(data = {}) {
           <div style="font-size:16px;font-weight:800;color:var(--text)">主数据库占用明细</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">${escapeHtml(data.file_name || 'legal_kb.db')} · 统计于 ${escapeHtml(data.generated_at || '')}</div>
         </div>
-        <button onclick="closeMainDatabaseDetailsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeMainDatabaseDetailsModal()" class="btn-icon" type="button" aria-label="关闭数据库详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">
         <div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:rgba(248,250,252,.72)">

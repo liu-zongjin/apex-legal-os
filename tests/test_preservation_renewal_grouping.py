@@ -12,6 +12,16 @@ class PreservationRenewalGroupingTests(unittest.TestCase):
         self.assertEqual(_clean_spaced_chinese('冻 结 化 州 市 账户 4400 1234 的存款'),
                          '冻结化州市账户 4400 1234 的存款')
 
+    def test_group_evidence_cannot_bridge_two_judicial_files(self):
+        snapshot = {'parties': [{'party_group': 'client', 'name': '甲公司'}]}
+        first = '甲公司 （2025）粤0111财保1号'
+        second = '冻结账户金额100元'
+        joined = first + '\n【司法送达文书 2】\n' + second
+        groups = [{'applicant': '甲公司', 'case_numbers': ['（2025）粤0111财保1号'],
+                   'asset': second, 'evidence': joined}]
+        with self.assertRaisesRegex(RenewalInputError, '同一份材料'):
+            _verified_groups({'groups': groups}, snapshot, '【司法送达文书 1】\n' + joined)
+
     def test_separate_groups_require_shared_original_evidence(self):
         snapshot = {'parties': [{'party_group':'client','name':'甲公司'}, {'party_group':'client','name':'乙公司'}]}
         first = '甲公司 （2025）粤0111财保1号 冻结账户金额100元'

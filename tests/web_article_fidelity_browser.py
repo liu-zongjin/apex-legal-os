@@ -484,8 +484,24 @@ def verify_reader_controls(page, article):
     # Desktop panel preferences must not make narrow overlays inaccessible.
     tab.locator(".reader-notes-toggle").click()
     tab.locator(".reader-sidebar-toggle").click()
-    for width in (1024, 375, 320):
+    close_article = tab.get_by_role("button", name="关闭文章", exact=True)
+    for width in (1024, 769, 375, 320):
         page.set_viewport_size({"width": width, "height": 760})
+        close = close_article.bounding_box()
+        title = tab.locator(".tab-article-title").bounding_box()
+        assert close["width"] >= 32 and close["height"] >= 32
+        assert close["x"] + close["width"] <= title["x"], "single close belongs beside the title"
+        assert tab.locator(".tab-article-toolbar").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        if width in (769, 320):
+            search.fill("核对合同条款")
+            results = tab.locator(".detail-search-dropdown")
+            bounds = results.bounding_box()
+            assert 0 <= bounds["x"] and bounds["x"] + bounds["width"] <= width
+            assert results.locator(".result-context mark").last.evaluate("""el => {
+              const hit = el.getBoundingClientRect(), row = el.parentElement.getBoundingClientRect();
+              return hit.left >= row.left - 1 && hit.right <= row.right + 1;
+            }""")
+            search.press("Escape")
         assert not tab.locator(".tab-article-summary").is_visible()
         tab.locator(".reader-sidebar-toggle").click()
         tab.locator(".reader-close-sidebar").wait_for()
@@ -517,15 +533,21 @@ def verify_reader_controls(page, article):
     assert not tab.locator(".tab-article-notes").is_visible()
     assert not tab.locator(".tab-article-summary").is_visible()
     verify_modal_reader(page, second)
-    assert page.evaluate("""()=>{
+    page.get_by_role("button", name="关闭所有已打开标签页").click()
+    page.locator("#tab-close-all-confirm-popover [data-close-all-cancel]").click()
+    assert tab.is_visible() and first.count() == 1
+    closing_id = page.evaluate("""()=>{
       window.apiFetch = readerTest.original;
       const id = tabState.activeTabId;
       state.noteSelectedTextsByTab.set(id, '第二篇');
       state.noteSelectionAnchorsByTab.set(id, {start:0,end:3});
-      closeTab(id);
       delete window.readerTest;
-      return !state.noteSelectedTextsByTab.has(id) && !state.noteSelectionAnchorsByTab.has(id);
+      return id;
     }""")
+    close_article.click()
+    first.wait_for()
+    assert page.evaluate("""id => !document.getElementById(id) &&
+      !state.noteSelectedTextsByTab.has(id) && !state.noteSelectionAnchorsByTab.has(id)""", closing_id)
 
 
 def verify_modal_reader(page, article):
@@ -649,7 +671,7 @@ def verify_reader_author_updates(page, article):
       openArticleInTab(3, article.title);
     }""", dict(article, id=3))
     tab = page.locator(".tab-page.active[data-article-id='3']")
-    tab.locator(".article-knowledge-empty").wait_for()
+    tab.locator(".article-knowledge-empty").filter(has_text="暂无关联结论").wait_for()
     tab.locator('.tab-article-meta [data-author="未知？"]').wait_for()
     page.evaluate("""async () => {
       state.articles = [await apiFetch('/api/articles/3')];

@@ -360,6 +360,7 @@ const tabMeta = {
   preservations: { label: '财产保全', endpoint: '/api/case-manager/preservations' },
   appeals: { label: '上诉/异议期', endpoint: '/api/case-manager/appeals' },
 };
+const REMINDER_ICONS = {todos: 'todo', hearings: 'hearings', preservations: 'archive', appeals: 'history'};
 const TODO_RECURRENCE_LABELS = {
   weekly: '每星期', semimonthly: '每半个月', monthly: '每月',
   bimonthly: '每两个月', quarterly: '每三个月', semiannual: '每半年',
@@ -701,7 +702,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=560', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=567', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1137,6 +1138,7 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (path.includes('/with-resources')) return 120000;
   if (/\/matters\/[^/]+\/\d+\/local-links\/select/.test(path) || path.includes('/preservations/renewal-materials/select')) return 125000;
   if (path.includes('/api/case-manager/calendar/sync')) return 10 * 60 * 1000;
+  if (method === 'POST' && path === '/api/case-manager/judicial-messages/scan') return 10 * 60 * 1000;
   if (path.includes('/api/case-manager/calendar/')) return 120000;
   // The batch commits before the optional calendar bridge finishes syncing all groups.
   if (method === 'POST' && path === '/api/case-manager/preservations/batch') return 0;
@@ -1144,6 +1146,7 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (path.includes('/api/case-manager/opponents/recognize')) return 3 * 60 * 1000;
   if (path.includes('/documents/') && path.includes('/browser-download')) return 6 * 60 * 1000;
   // These requests are monitored by live byte progress; large bundles can exceed 30 seconds.
+  if (method === 'POST' && /\/judicial-messages\/\d+\/preservation-scan$/.test(path)) return 180000;
   if (method === 'POST' && /\/judicial-messages\/\d+\/documents\/\d+\/download$/.test(path)) return 0;
   if (method === 'POST' && /\/court-online\/records\/\d+\/archive-all$/.test(path)) return 0;
   if (method !== 'GET') return 30000;
@@ -1569,21 +1572,39 @@ function setTopAddButtonContent(btn, text, narrow) {
 
 function updateTopAdd() {
   const btn = $('topAddBtn');
-  if (!btn) return;
   const menu = $('topAddMenu');
   const caret = $('topAddCaret');
-  const visible = !!tabMeta[activeTab] || activeTab === 'home' || activeTab === 'prepaidExpenses';
-  if (menu) menu.style.display = visible ? 'inline-flex' : 'none';
+  if (!btn || !menu || !caret) return;
+  const calendar = activeTab === 'caseCalendar';
+  const visible = !!tabMeta[activeTab] || ['home', 'prepaidExpenses', 'judicialMessages', 'caseCalendar'].includes(activeTab);
+  menu.style.display = visible ? 'inline-flex' : 'none';
   const narrow = window.matchMedia('(max-width: 900px)').matches;
-  // 下拉里只有「新建系列案件」，其他标签页收起箭头，避免出现无关动作。
-  if (caret) {
-    caret.style.display = (activeTab === 'home' || activeTab === 'cases') && !narrow ? 'inline-flex' : 'none';
-    caret.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline();
-    if (caret.disabled) closeTopAddMenu();
-  }
-  btn.style.display = 'inline-flex';
+  const series = (activeTab === 'home' || activeTab === 'cases') && !narrow;
   btn.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline();
-  if (activeTab === 'prepaidExpenses') {
+  if (btn.disabled || (!series && !calendar) || menu.classList.contains('calendar-add') !== calendar) closeTopAddMenu();
+  menu.classList.toggle('calendar-add', calendar);
+  caret.style.display = series ? 'inline-flex' : 'none';
+  caret.disabled = btn.disabled;
+  btn.style.display = 'inline-flex';
+  if (calendar) {
+    if (!$('calendarAddDropdown')) {
+      $('topAddDropdown').insertAdjacentHTML('beforeend', `<div id="calendarAddDropdown" role="menu" aria-label="选择日程类型">
+        ${Object.entries(REMINDER_ICONS).map(([tab, icon]) => `<button type="button" role="menuitem" tabindex="-1" data-calendar-add="${tab}" onclick="chooseCalendarReminder('${tab}')">${courtIcon(icon)}${esc(tabMeta[tab].label)}</button>`).join('')}
+      </div>`);
+    }
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-controls', 'calendarAddDropdown');
+    btn.setAttribute('aria-expanded', String(menu.classList.contains('open')));
+  } else {
+    btn.removeAttribute('aria-haspopup');
+    btn.removeAttribute('aria-controls');
+    btn.removeAttribute('aria-expanded');
+  }
+  if (calendar || activeTab === 'judicialMessages') {
+    const text = calendar ? '新增日程' : '新增司法短信';
+    setTopAddButtonContent(btn, text, narrow);
+    btn.setAttribute('aria-label', text);
+  } else if (activeTab === 'prepaidExpenses') {
     setTopAddButtonContent(btn, '新增收支', narrow);
     btn.setAttribute('aria-label', '新增团队费用收支记录');
   } else if (tabMeta[activeTab] || activeTab === 'home') {
@@ -1595,28 +1616,31 @@ function updateTopAdd() {
 }
 
 function runTopAddAction() {
+  if (activeTab === 'caseCalendar') return toggleTopAddMenu();
+  if (activeTab === 'judicialMessages') return openManualJudicialImport();
   if (activeTab === 'prepaidExpenses') return openPrepaidEditor();
   if (activeTab === 'cases' || activeTab === 'home') return openNewCaseDetail();
   if (tabMeta[activeTab]) openEditor(activeTab);
 }
 
-// 「新建」旁边的小箭头点开下拉；主按钮始终单击即执行，不再依赖悬停。
+// 日历的主按钮选择事项类型，其他页面保留原有的单击新建和系列案件箭头。
 function toggleTopAddMenu(event) {
   event?.preventDefault();
   event?.stopPropagation();
   const menu = $('topAddMenu');
   const caret = $('topAddCaret');
-  if (!menu || !caret) return;
+  if (!menu || !caret || caret.disabled) return;
   const open = !menu.classList.contains('open');
   setTopAddMenuOpen(open);
-  if (open) $('topAddDropdown')?.querySelector('button')?.focus({ preventScroll: true });
+  if (open) $(activeTab === 'caseCalendar' ? 'calendarAddDropdown' : 'topAddDropdown').querySelector('button').focus({ preventScroll: true });
 }
 
 function setTopAddMenuOpen(open) {
   const menu = $('topAddMenu');
   const caret = $('topAddCaret');
   menu?.classList.toggle('open', !!open);
-  caret?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const trigger = menu?.classList.contains('calendar-add') ? $('topAddBtn') : caret;
+  trigger?.setAttribute('aria-expanded', String(open));
 }
 
 function closeTopAddMenu() {
@@ -1629,18 +1653,39 @@ function chooseNewSeries() {
   openNewSeries();
 }
 
+async function chooseCalendarReminder(tab) {
+  closeTopAddMenu();
+  $('topAddBtn').focus({ preventScroll: true });
+  if (activeTab !== 'caseCalendar') return;
+  const editor = await openEditor(tab);
+  if (editor && state.editing === editor) $('drawerCloseButton').focus({ preventScroll: true });
+}
+
 document.addEventListener('pointerdown', (event) => {
   const menu = $('topAddMenu');
   if (menu?.classList.contains('open') && !menu.contains(event.target)) closeTopAddMenu();
 }, true);
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape') return;
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape', 'Tab'].includes(event.key)) return;
   const menu = $('topAddMenu');
+  const calendar = menu?.classList.contains('calendar-add');
+  if (calendar && menu.contains(event.target) && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    const items = [...$('calendarAddDropdown').querySelectorAll('button')];
+    const index = items.indexOf(event.target);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : event.key === 'ArrowUp' ? (index <= 0 ? items.length - 1 : index - 1) : (index + 1) % items.length;
+    setTopAddMenuOpen(true);
+    items[next].focus();
+    return;
+  }
   if (!menu?.classList.contains('open')) return;
-  event.preventDefault();
-  event.stopPropagation();
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+  } else if (event.key !== 'Tab') return;
   closeTopAddMenu();
-  $('topAddCaret')?.focus({ preventScroll: true });
+  $(calendar ? 'topAddBtn' : 'topAddCaret')?.focus({ preventScroll: true });
 });
 
 let caseListLoadSequence = 0;
@@ -1687,8 +1732,16 @@ function compareReminderItems(a, b, tab) {
 function openSeriesReminderGroup(item) {
   const items = item.group_items || [];
   state.editing = { tab: activeTab, item, mode:'detail' };
-  $('drawerTitle').textContent = `${item.series_title || item.title} · ${item.group_date} · ${items.length}项`;
-  $('drawerBody').innerHTML = `<section class="detail-section"><h3>涉及子案</h3><div class="record-list">${items.map((entry,index)=>`<article class="record-card"><div class="record-card-head"><span>${index+1}. ${esc(entry.series_code||'')} ${esc(entry.child_display_name||entry.title||'')}</span></div><dl class="record-fields"><dt>事项</dt><dd>${esc(entry.todo_title||entry.reminder_type||entry.preservation_type||entry.appeal_type||'')}</dd><dt>时间</dt><dd>${esc(fmt(getReminderSortValue(entry,activeTab)))}</dd><dt class="full-label">详情</dt><dd class="full-value">${esc(entry.notes||entry.location||entry.asset_content||entry.case_no||'')}</dd></dl></article>`).join('')}</div></section>`;
+  matterTitle(REMINDER_ICONS[activeTab], `${tabMeta[activeTab].label}汇总`);
+  const group_items = items.map(entry => ({
+    ...entry, child_display_name: entry.child_display_name || entry.title,
+    item_type: activeTab === 'preservations' ? 'preservation' : entry.item_type,
+    event_type: entry.todo_title || entry.reminder_type || entry.preservation_type || entry.appeal_type,
+    due_at: getReminderSortValue(entry,activeTab),
+    detail: entry.notes || entry.location || entry.asset_content || entry.case_no
+  }));
+  $('drawerBody').innerHTML = seriesAgendaHtml({...item, group_items});
+  makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn primary" onclick="closeEditor(); openSeriesWorkspace(${Number(item.series_id)})">打开系列案件</button>`;
   $('drawerMask').classList.add('show'); $('drawer').classList.add('show','detail-mode');
 }
@@ -1752,7 +1805,7 @@ function listHeroHtml(tab) {
   const dueSegs = isCases ? '' : `<div class="jm-seg" role="tablist" aria-label="期限筛选">${LIST_DUE_OPTIONS.map(([value, label]) => `<button class="jm-seg-item ${state.due === value ? 'active' : ''}" role="tab" aria-selected="${state.due === value}" data-list-due="${value}" onclick="setListDue('${value}')">${label}</button>`).join('')}</div>`;
   const fieldLabel = (LIST_FIELD_OPTIONS.find(([value]) => value === state.searchField) || LIST_FIELD_OPTIONS[0])[1];
   const fieldDd = `<div class="jm-dd" id="listFieldDd"><button type="button" class="jm-field jm-dd-trigger" onclick="toggleListFieldDropdown(event)" aria-haspopup="listbox" aria-expanded="false"><span class="jm-dd-label">${esc(fieldLabel)}</span><i class="jm-dd-caret"></i></button><div class="jm-dd-menu" role="listbox" aria-label="筛选字段">${LIST_FIELD_OPTIONS.map(([value, label]) => `<button type="button" class="jm-dd-option${state.searchField === value ? ' active' : ''}" data-value="${value}">${esc(label)}</button>`).join('')}</div></div>`;
-  const searchField = `<div class="jm-search-field" onclick="if(event.target===this)this.querySelector('input').focus()">${listHeroIcons.search}<input data-apex-page-search aria-label="${esc(listSearchPlaceholder(tab))}" placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="updateListSearch(this,event)" onkeydown="listSearchKey(this,event)"><button type="button" class="list-search-clear" aria-label="清空搜索" title="清空搜索 (Esc)" onclick="clearListSearch(this.previousElementSibling)">×</button></div>`;
+  const searchField = `<div class="jm-search-field" onclick="if(event.target===this)this.querySelector('input').focus()">${listHeroIcons.search}<input data-apex-page-search aria-label="${esc(listSearchPlaceholder(tab))}" placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="updateListSearch(this,event)" onkeydown="listSearchKey(this,event)"><button type="button" class="list-search-clear" aria-label="清空搜索" title="清空搜索 (Esc)" onclick="clearListSearch(this.previousElementSibling)"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>`;
   const overdueToggle = isCases ? '' : hideOverdueToggle();
   return `<div class="jm-hero-wrap list-hero-wrap">
       <header class="jm-hero list-hero">
@@ -2473,7 +2526,7 @@ function clientContactRowHtml(contact = {}) {
   return `<div class="client-contact-row">
     <input class="input" name="contact_name" value="${esc(contact.name || '')}" placeholder="联系人">
     <input class="input" name="contact_phone" value="${esc(contact.phone || '')}" placeholder="联系电话 / 邮箱 / 其他联系方式">
-    <button class="btn" type="button" onclick="removeClientContactRow(this)" title="删除该联系人">×</button>
+    <button class="btn" type="button" onclick="removeClientContactRow(this)" title="删除该联系人" aria-label="删除该联系人"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
   </div>`;
 }
 function addClientContactRow() {
@@ -2810,7 +2863,7 @@ function opponentContactRowHtml(contact = {}) {
   return `<div class="client-contact-row">
     <input class="input" name="opponent_contact_name" value="${esc(contact.name || '')}" placeholder="联系人">
     <input class="input" name="opponent_contact_phone" value="${esc(contact.phone || '')}" placeholder="联系电话 / 邮箱 / 其他联系方式">
-    <button class="btn" type="button" onclick="removeOpponentContactRow(this)" title="删除该联系人">×</button>
+    <button class="btn" type="button" onclick="removeOpponentContactRow(this)" title="删除该联系人" aria-label="删除该联系人"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
   </div>`;
 }
 function opponentFormHtml(item) {
@@ -3541,7 +3594,7 @@ function mobileRecordCard(tab, item, archived = false) {
   } else if (tab === 'preservations') {
     tag = `<span class="tag">${esc(item.preservation_type || '保全')}</span>`;
     meta = `<span class="${dueClass(item.deadline_at) ? 'deadline-danger' : ''}">截止 <strong>${esc(compactRecordDate(item.deadline_at))}</strong></span>`;
-    subline = item.asset_content || '';
+    subline = formatPreservationText(item.asset_content);
   } else {
     tag = `<span class="tag">${esc(item.reminder_status || item.appeal_type || '上诉/异议')}</span>${messageSourceBadge(item)}`;
     if (!item.reminder_status) {
@@ -3870,7 +3923,7 @@ function rowHtml(item, archived = false) {
     return `<tr${rowCls} onclick="openDetail('preservations', ${item.id}, '${encoded}')">
       <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}</div>${seriesReminderSummary(item)}</td>
       <td><span class="tag">${esc(item.preservation_type || '保全')}</span></td>
-      <td><div class="multi-text">${formatMulti(item.asset_content)}</div></td>
+      <td><div class="multi-text">${formatMulti(formatPreservationText(item.asset_content))}</div></td>
       <td>${dateBlock(item.start_at)}</td>
       <td>${dueTag(item.deadline_at)}</td>
       <td>${remainingDaysHtml(item.deadline_at)}</td>
@@ -3979,16 +4032,17 @@ async function openDetail(tab, id, encodedItem = '', inSeriesWorkspace = false) 
   $('drawer')?.classList.remove('case-research-active');
   renderCaseResearchFloatHost();
   state.editing = { tab, item, mode: 'detail', inlineSection: '', isNew: false, caseNumbersExpanded: false };
-  $('drawerTitle').textContent = `${tabMeta[tab]?.label || '记录'}详情`;
-  $('drawerBody').innerHTML = detailHtml(tab, item) + (['todos','hearings','preservations','appeals'].includes(tab) ? matterLocalLinksSection(tab, item.id) : '');
-  if (['todos','hearings','preservations','appeals'].includes(tab)) loadMatterLocalLinks(tab, item.id);
+  matterTitle(REMINDER_ICONS[tab], `${tabMeta[tab].label}详情`);
+  $('drawerBody').innerHTML = detailHtml(tab, item);
+  loadMatterLocalLinks(tab, item.id);
   if (tab === 'preservations' && canBindPreservationRenewalMaterials()) pollPreservationRenewal(state.editing);
   if (tab === 'hearings') loadHearingContactSection(item);
   makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `
-    <button class="btn" onclick="closeEditor()">关闭</button>
-    ${tab === 'appeals' && Number(item.case_id || 0) ? `<button class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${Number(item.case_id)})">查看案件信息</button>` : ''}
-    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">编辑</button>`}
+    ${item.updated_at ? `<span class="matter-updated">更新于 ${esc(fmt(item.updated_at))}</span>` : ''}
+    ${Number(item.source_message_id) ? `<button class="btn" onclick="closeEditor();switchTab('judicialMessages');openJudicialMessage(${Number(item.source_message_id)})">查看原短信</button>` : ''}
+    ${Number(item.case_id || 0) ? `<button class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${Number(item.case_id)})">查看案件信息</button>` : ''}
+    ${tab === 'appeals' && item.reminder_status ? '' : `<button class="btn primary" onclick="openEditor('${tab}', state.editing.item)">${caseDetailIcon('memo')}编辑</button>`}
   `;
   $('drawerMask').classList.add('show');
   $('drawer').classList.add('show');
@@ -4324,7 +4378,7 @@ function caseResearchWorkspaceHtml(item) {
   const label = caseResearchLabel(research.section);
   const head = `<header class="case-research-workspace-head">
     <h3>${label}</h3>
-    <button type="button" class="case-research-close" onclick="closeCaseResearchWorkspace()" aria-label="关闭${label}">×</button>
+    <button type="button" class="case-research-close" onclick="closeCaseResearchWorkspace()" aria-label="关闭${label}"><i class="apex-close-icon" aria-hidden="true"></i></button>
     ${research.loading ? '' : `<div class="case-research-workspace-actions">
       <button class="btn" type="button" onclick="exportCaseResearchEntries()">导出 Excel</button>
       ${research.section === 'notes' ? '' : `<button class="btn primary" type="button" onclick="openCaseResearchEntryEditor()">新增${research.section === 'memo' ? '备忘录' : '台账'}</button>`}
@@ -4475,7 +4529,7 @@ function openCaseReadingNoteView(noteId) {
   if (!item) return toast('笔记不存在');
   if (!caseEntryReturnFocus) caseEntryReturnFocus = document.activeElement;
   const modal = ensureCaseResearchTimelineModal();
-  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="caseReadingNoteTitle"><header class="case-timeline-modal-head"><div><small>阅读笔记</small><span class="case-entry-mode">查看笔记</span></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭">×</button></header><div class="case-timeline-modal-body case-reading-note-detail"><h3 id="caseReadingNoteTitle">${esc(item.title)}</h3><p class="case-reading-note-date">${esc(dateOnly(item.created_at))}</p><h4>笔记内容</h4><p>${esc(item.content)}</p>${item.selected_text ? `<h4>原文摘录</h4><p>${esc(item.selected_text)}</p>` : ''}</div><footer class="case-timeline-modal-foot"><span></span><div><button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">关闭</button><button class="btn primary" type="button" onclick="openCaseReadingNoteSource(${Number(item.id)})">跳转原文</button></div></footer></section>`;
+  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="caseReadingNoteTitle"><header class="case-timeline-modal-head"><div><small>阅读笔记</small><span class="case-entry-mode">查看笔记</span></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header><div class="case-timeline-modal-body case-reading-note-detail"><h3 id="caseReadingNoteTitle">${esc(item.title)}</h3><p class="case-reading-note-date">${esc(dateOnly(item.created_at))}</p><h4>笔记内容</h4><p>${esc(item.content)}</p>${item.selected_text ? `<h4>原文摘录</h4><p>${esc(item.selected_text)}</p>` : ''}</div><footer class="case-timeline-modal-foot"><span></span><div><button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">关闭</button><button class="btn primary" type="button" onclick="openCaseReadingNoteSource(${Number(item.id)})">跳转原文</button></div></footer></section>`;
   modal.classList.add('show');
   document.body.classList.add('case-memo-modal-open');
   modal.querySelector('.case-timeline-modal-close')?.focus();
@@ -4485,7 +4539,7 @@ function confirmUnlinkCaseReadingNote(noteId) {
   if (!requireOnlineAction()) return;
   if (!caseEntryReturnFocus) caseEntryReturnFocus = document.activeElement;
   const modal = ensureCaseResearchTimelineModal();
-  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="unlinkReadingNoteTitle"><header class="case-timeline-modal-head"><div><small id="unlinkReadingNoteTitle">删除案件阅读笔记</small></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭">×</button></header><div class="case-timeline-modal-body"><p>确定从当前案件移除此笔记？原始阅读笔记及其与其他案件的关联会保留。</p></div><footer class="case-timeline-modal-foot"><span></span><div><button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">取消</button><button class="btn primary" type="button" onclick="unlinkCaseReadingNote(${Number(noteId)}, this)">确认删除</button></div></footer></section>`;
+  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="unlinkReadingNoteTitle"><header class="case-timeline-modal-head"><div><small id="unlinkReadingNoteTitle">删除案件阅读笔记</small></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header><div class="case-timeline-modal-body"><p>确定从当前案件移除此笔记？原始阅读笔记及其与其他案件的关联会保留。</p></div><footer class="case-timeline-modal-foot"><span></span><div><button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">取消</button><button class="btn primary" type="button" onclick="unlinkCaseReadingNote(${Number(noteId)}, this)">确认删除</button></div></footer></section>`;
   modal.classList.add('show'); document.body.classList.add('case-memo-modal-open');
   modal.querySelector('.case-timeline-modal-close')?.focus();
 }
@@ -4588,7 +4642,7 @@ async function showCaseEntryDialog(entryId, editing, savedPosition = null) {
   const label = caseResearchLabel(dialog.section), modal = ensureCaseResearchTimelineModal();
   const calculationPreview = !editing && item?.has_calculation && !/<[a-z][^>]*>/i.test(item.content || '');
   modal.innerHTML = `<section class="case-timeline-modal${calculationPreview ? ' case-calculation-detail' : ''}" role="dialog" aria-modal="true" aria-labelledby="caseEntryDialogLabel">
-    <header class="case-timeline-modal-head"><div><small id="caseEntryDialogLabel">${label}</small><span class="case-entry-mode">${editing ? (entryId ? '编辑记录' : '新建记录') : '查看记录'}</span></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭">×</button></header>
+    <header class="case-timeline-modal-head"><div><small id="caseEntryDialogLabel">${label}</small><span class="case-entry-mode">${editing ? (entryId ? '编辑记录' : '新建记录') : '查看记录'}</span></div><button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header>
     <fieldset class="case-entry-fields" id="caseEntryFields"><div class="case-timeline-modal-body">
       <div class="case-entry-meta"><label class="case-entry-title"><span class="sr-only">标题</span><input id="caseResearchEntryTitle" aria-label="${label}标题" value="${esc(item?.title || '')}" placeholder="未命名${label.replace('案件','')}" ${editing ? '' : 'readonly'}></label>
       <label class="case-entry-date"><span>记录日期</span><input id="caseResearchEntryDate" aria-label="记录日期" type="date" value="${esc(dateOnly(item?.happened_at || item?.created_at || today))}" ${editing ? '' : 'disabled'}></label></div>
@@ -6829,8 +6883,8 @@ function detailHtml(tab, item) {
         ['起算时间', p => dateOnly(p.start_at)],
         ['截止时间', p => dateOnly(p.deadline_at)],
         ['期限（年）', p => p.period_years || ''],
-        ['保全财产内容', p => p.asset_content, true],
-        ['备注', p => p.notes, true],
+        ['保全财产内容', p => formatPreservationText(p.asset_content), true],
+        ['备注', p => formatPreservationText(p.notes), true],
         ['更新时间', p => fmt(p.updated_at)]
       ])}
       ${recordList('上诉/异议期', item.appeals || [], a => a.reminder_status || `${dateOnly(a.deadline_at)} ${a.appeal_type || ''}`, [
@@ -6854,65 +6908,7 @@ function detailHtml(tab, item) {
       ${courtOnlineActivityPanel(item)}
     `;
   }
-  if (tab === 'todos') {
-    return detailSection('待办事项', [
-      ['案件名称', item.title],
-      ['待办事项', item.todo_title],
-      ['首次提醒时间', fmt(item.remind_at)],
-      ['重复提醒', TODO_RECURRENCE_LABELS[item.recurrence] || '不重复'],
-      ['状态', item.status],
-      ['备注', item.notes, true],
-      ['更新时间', fmt(item.updated_at)]
-    ]);
-  }
-  if (tab === 'hearings') {
-    return `
-      ${detailSection('开庭提醒', [
-        ['案件名称', item.title],
-        ['类型', item.reminder_type],
-        ['开庭时间', fmt(item.hearing_at)],
-        ['开庭地点', item.location],
-        ['更新时间', fmt(item.updated_at)]
-      ])}
-      ${miniTable('案号及受理机构', ['案号','受理机构'], caseNoCourtRows(item.case_no, item.court))}
-      <div id="hearingContactSection" data-contact-token="drawer-hearing-${Number(item.id || 0)}" data-contact-case-id="${Number(item.case_id || 0)}"><section class="detail-section contact-section"><h3>联系与备忘</h3><div class="contact-hub"><div class="contact-hub-grid"><span class="contact-empty">正在加载联系方式…</span></div></div></section></div>
-    `;
-  }
-  if (tab === 'preservations') {
-    return preservationRenewalDetailHtml(item) + detailSection('财产保全', [
-      ['案件名称', item.title],
-      ['类型', item.preservation_type],
-      ['保全财产内容', item.asset_content],
-      ['起算时间', dateOnly(item.start_at)],
-      ['截止时间', dateOnly(item.deadline_at)],
-      ['期限（年）', item.period_years ?? ''],
-      ['原保全法院', item.renewal_court],
-      ['备注', item.notes],
-      ['更新时间', fmt(item.updated_at)]
-    ]);
-  }
-  const appealDates = item.reminder_status ? [
-    ['状态', item.reminder_status],
-    [item.reminder_status === '待核送达日' ? '短信接收日期' : '判决送达日期', dateOnly(item.start_at)],
-    ['核对说明', item.notes, true],
-  ] : [
-    ['起算时间', dateOnly(item.start_at)],
-    ['期限（天）', item.period_days ?? ''],
-    ['截止时间', dateOnly(item.deadline_at)],
-  ];
-  return `
-    ${detailSection('上诉/异议期', [
-      ['案件名称', item.title],
-      ['类型', item.appeal_type],
-      ...appealDates,
-      ['更新时间', fmt(item.updated_at)]
-    ])}
-    ${miniTable('案号及受理机构', ['案号','受理机构'], caseNoCourtRows(item.case_no, item.court))}
-    ${detailSection('联系方式', [
-      ['裁判机关经办人联系方式', item.court_contact, true],
-      ['委托方及对方联系方式', item.party_contact, true]
-    ])}
-  `;
+  return matterDetailHtml(tab, item);
 }
 
 function preservationRenewalDetailHtml(item) {
@@ -6939,14 +6935,19 @@ function preservationRenewalDetailContent(item) {
     ${label ? `<div class="preservation-renewal-callout" data-tone="${generated ? 'success' : item.renewal_status === 'failed' ? 'attention' : 'neutral'}">
       <div role="status" id="preservationRenewalDetailStatus" tabindex="-1"><strong>${label}</strong>${message ? `<p>${esc(message)}</p>` : ''}</div>
       ${files.map(file => `<p class="preservation-renewal-file">案件文件夹 / ${esc(file)}</p>`).join('')}
-      ${local && files.length ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
     </div>` : ''}
     ${needsMaterials && !generated ? `<div class="preservation-renewal-callout" data-tone="attention">
       <strong>建议绑定续封参考材料</strong>
       <p>${PRESERVATION_RENEWAL_BINDING_HINT}</p>
       ${local ? '<button class="btn" type="button" onclick="editPreservationRenewalMaterials()">绑定参考材料</button>' : ''}
     </div>` : ''}
-    ${canGenerate && !processing ? `<div class="preservation-renewal-detail-actions"><button class="btn" type="button" onclick="generatePreservationRenewal()">${files.length ? '重新生成续封申请书' : '立即生成续封申请书'}</button></div>` : ''}`;
+    ${!label && !needsMaterials && dateOnly(item.deadline_at) && !/解除|^(行为|证据)保全$/.test(item.preservation_type || '') ? `<div class="preservation-renewal-callout" data-tone="neutral">
+      <strong>续封申请书</strong><p>已关联 ${Number(item.renewal_material_count)} 份参考材料。Stella 运行时，在到期前 45 天内自动准备申请书。</p>
+    </div>` : ''}
+    ${(local && files.length) || (canGenerate && !processing) ? `<div class="preservation-renewal-detail-actions">
+      ${local && files.length ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
+      ${canGenerate && !processing ? `<button class="btn" type="button" onclick="generatePreservationRenewal()">${files.length ? '重新生成续封申请书' : '立即生成续封申请书'}</button>` : ''}
+    </div>` : ''}`;
 }
 
 async function editPreservationRenewalMaterials() {
@@ -7358,7 +7359,7 @@ function inlinePartyRow(p = {}, section = 'parties') {
     <td><input class="input" data-party-role value="${esc(p.role || '')}" placeholder="地位" autocomplete="off" oninput="lookupPartyRoles(this)" onfocus="lookupPartyRoles(this)"></td>
     <td><div class="lookup-field"><input class="input" data-party-name value="${esc(p.name || '')}" placeholder="点击选择或搜索名称" autocomplete="off" oninput="lookupPartyName(this)" onfocus="lookupPartyName(this)"><div class="lookup-results"></div></div></td>
     <td><input class="input" data-party-credit-code value="${esc(p.credit_code || '')}" placeholder="统一社会信用代码或身份证号"></td>
-    <td class="detail-edit-remove"><button class="btn" type="button" onclick="this.closest('tr').remove()" title="删除">×</button></td>
+    <td class="detail-edit-remove"><button class="btn" type="button" onclick="this.closest('tr').remove()" title="删除" aria-label="删除"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></td>
   </tr>`;
 }
 async function lookupPartyName(input) {
@@ -7454,7 +7455,7 @@ function clientMasterEditorHtml(item) {
     <button class="btn case-inline-add" type="button" onclick="addMasterClient()">添加客户</button>`;
 }
 function clientTableRow(client = {}) {
-  return `<tr data-client-table-row data-client-id="${Number(client.id || 0)}"><td><div class="lookup-field"><input class="input" data-client-name value="${esc(client.name || '')}" placeholder="点击选择或搜索客户名称" autocomplete="off"><div class="lookup-results"></div></div></td><td><input class="input" data-client-code value="${esc(client.identity_code || '')}" placeholder="统一社会信用代码"></td><td class="detail-edit-remove"><button class="btn" type="button" onclick="this.closest('tr').remove()">×</button></td></tr>`;
+  return `<tr data-client-table-row data-client-id="${Number(client.id || 0)}"><td><div class="lookup-field"><input class="input" data-client-name value="${esc(client.name || '')}" placeholder="点击选择或搜索客户名称" autocomplete="off"><div class="lookup-results"></div></div></td><td><input class="input" data-client-code value="${esc(client.identity_code || '')}" placeholder="统一社会信用代码"></td><td class="detail-edit-remove"><button class="btn" type="button" onclick="this.closest('tr').remove()" aria-label="删除此行"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></td></tr>`;
 }
 function addMasterClient() {
   document.querySelector('.case-client-table-body')?.insertAdjacentHTML('beforeend', clientTableRow());
@@ -7831,6 +7832,7 @@ async function saveCaseSection(section) {
 
 // 所有案件详情视图共用这一套字段标记，确保复制内容为浏览器可见的纯文本。
 const DETAIL_COPYABLE_SELECTOR = [
+  '.matter-copy',
   '.detail-list dd',
   '.record-fields dd',
   '.detail-table-wrap td',
@@ -7846,12 +7848,13 @@ const DETAIL_COPYABLE_SELECTOR = [
 function makeDetailFieldsCopyable(root) {
   if (!root) return;
   root.querySelectorAll(DETAIL_COPYABLE_SELECTOR).forEach(field => {
+    if (field.matches('.matter-copy') && !field.textContent.trim()) return;
     if (field.closest('button, a, input, textarea, select, .contact-col-actions, .contact-col-pin, [data-case-number-row]')) return;
     if (field.querySelector('input, textarea, select, button, [contenteditable="true"]')) return;
     field.dataset.copyField = 'true';
     field.tabIndex = 0;
     field.setAttribute('role', 'button');
-    field.setAttribute('aria-label', '复制字段内容');
+    field.setAttribute('aria-label', field.matches('.matter-copy') ? '复制 ' + field.textContent.trim() : '复制字段内容');
     if (!field.title) field.title = '单击复制';
   });
 }
@@ -7893,6 +7896,144 @@ function copyDetailField(field) {
     window.setTimeout(() => field.classList.remove('copied'), 700);
     toast('已复制');
   });
+}
+// Format recognized drafts and read-only views without changing saved source fields.
+function formatPreservationText(value) {
+  // Require a run of four spaced Han characters in the same line and table cell.
+  // A single space between names or an ordinary formatted date is not evidence of OCR.
+  return String(value ?? '').replace(/[^\r\n\t|｜]+/g, part => {
+    if (!/(?:\p{Script=Han}[\p{Zs}\u200b\ufeff]+){3}\p{Script=Han}/u.test(part)) return part;
+    const tokens = part.split(/([\p{Zs}\u200b\ufeff]+)/u);
+    for (let i = 1; i < tokens.length; i += 2) {
+      const left = tokens[i - 1], right = tokens[i + 1];
+      // Preserve word boundaries, including adjacent party names and separate numeric fields.
+      if (/\p{Nd}$/u.test(left) && /^\p{Nd}/u.test(right)) continue;
+      if (/\p{Script=Han}{2}$/u.test(left) && /^\p{Script=Han}{2}/u.test(right)) continue;
+      if (/[\p{Script=Han}\p{Nd}，。；：、（）]$/u.test(left) && /^[\p{Script=Han}\p{Nd}，。；：、（）]/u.test(right)) {
+        tokens[i] = '';
+      }
+    }
+    return tokens.join('');
+  });
+}
+
+function matterTitle(symbol, title, status = '') {
+  $('drawerTitle').innerHTML = `<span class="event-symbol">${courtIcon(symbol)}</span><span>${esc(title)}</span>${status ? `<span class="matter-badge">${esc(status)}</span>` : ''}`;
+  $('drawerBody').scrollTop = 0;
+}
+
+function matterField(label, value, style = '') {
+  if (!String(value ?? '').trim()) return '';
+  // Keep a short amount/date with its unit without inserting copyable control characters.
+  const text = style === 'matter-asset' ? esc(formatPreservationText(value)).replace(
+    /\d{4}年\d{1,2}月\d{1,2}日|(?<![\d.])\d[\d,]{0,17}(?:\.\d{1,2})?[万亿]?元/g, '<span>$&</span>'
+  ) : esc(value);
+  return `<div class="matter-field ${style}"><dt>${esc(label)}</dt><dd class="matter-copy">${text}</dd></div>`;
+}
+
+function matterNumbers(item) {
+  // Old reminder exports also concatenated docket numbers and institutions without line breaks.
+  const lines = value => String(value || '').split(/\r?\n/).map(s => s.trim());
+  const numbers = lines(item.case_no).flatMap(line => line.split(/(?<=号)[、，,；; \t]*(?=[（(]\d{4}[）)])/));
+  const courts = lines(item.court).flatMap(line => line.split(/(?<=人民法院|仲裁委员会|仲裁院)[、，,；; \t]*(?=[\u4e00-\u9fa5]+(?:人民法院|仲裁委员会|仲裁院))/));
+  if (!numbers.some(Boolean) && !courts.some(Boolean)) return '';
+  const unique = values => [...new Set(values.filter(Boolean))];
+  let content;
+  if (numbers.length === courts.length) {
+    const pairs = numbers.map((no, i) => [no, courts[i]]);
+    const distinct = new Map(pairs.map(pair => [JSON.stringify(pair), pair]));
+    content = [...distinct.values()].map(([no, court]) => no || court ? `<div class="matter-pair">
+      <span class="matter-copy">${esc(no)}</span><span class="matter-copy">${esc(court)}</span>
+    </div>` : '').join('');
+  } else {
+    content = `<dl class="matter-unpaired">${matterField('案号', unique(numbers).join('\n'))}${matterField('受理机构', unique(courts).join('\n'))}</dl>`;
+  }
+  return `<section class="matter-block"><h3>${caseDetailIcon('numbers')}案号及受理机构</h3>${content}</section>`;
+}
+
+function matterTiming(tab, item) {
+  const todo = tab === 'todos', hearing = tab === 'hearings', appeal = tab === 'appeals';
+  const pending = appeal && item.reminder_status;
+  const date = pending ? dateOnly(item.start_at) : todo ? fmt(item.remind_at) : hearing ? fmt(item.hearing_at) : dateOnly(item.deadline_at);
+  const label = pending ? (pending === '待核送达日' ? '短信接收日期' : '判决送达日期') :
+    todo ? '首次提醒时间' : hearing ? '开庭时间' : '截止时间';
+  const period = appeal ? item.period_days : item.period_years;
+  const extra = pending ? matterField('状态', pending) :
+    todo ? matterField('重复提醒', TODO_RECURRENCE_LABELS[item.recurrence] || '不重复') :
+    hearing ? matterField('开庭地点', item.location, 'matter-location') :
+    matterField('起算时间', dateOnly(item.start_at)) + (period != null && period !== '' ? matterField('期限', period + (appeal ? ' 天' : ' 年')) : '');
+  const remaining = !todo && !pending ? reminderDaysLeft(date) : null;
+  return `<dl class="matter-timing">
+    <div class="matter-field matter-date"><dt>${label}</dt>
+      <dd>${date ? `<span class="matter-copy">${esc(date)}</span>` : '待补充'}
+      ${remaining !== null ? `<small class="matter-badge ${remaining <= 3 ? 'attention' : ''}">${daysLeftText(remaining)}</small>` : ''}</dd>
+    </div>${extra}
+  </dl>`;
+}
+
+function matterDetailHtml(tab, item) {
+  const todo = tab === 'todos', hearing = tab === 'hearings', preservation = tab === 'preservations';
+  const title = todo ? item.todo_title : item.title;
+  const type = todo ? ({pending:'待完成', completed:'已完成', cancelled:'已取消'}[item.status] || item.status) :
+    hearing ? item.reminder_type : preservation ? item.preservation_type : item.appeal_type;
+  const info = (todo ? matterField('关联案件', item.title) : '') +
+    (preservation ? matterField('保全财产内容', item.asset_content, 'matter-asset') + matterField('原保全法院', item.renewal_court) : '') +
+    matterField(item.reminder_status ? '核对说明' : '备注', item.notes, preservation ? 'matter-asset' : '');
+  const contact = hearing ? `<div id="hearingContactSection" data-contact-token="drawer-hearing-${Number(item.id)}" data-contact-case-id="${Number(item.case_id || 0)}"><p class="muted">正在加载联系方式…</p></div>` :
+    tab === 'appeals' ? matterContactSection(item) : '';
+  return `<div class="matter-sheet">
+    <section class="matter-block matter-summary">
+      <div class="matter-heading">
+        ${type ? `<span class="matter-badge matter-copy">${esc(type)}</span>` : ''}
+        <h3 class="matter-copy">${esc(title || tabMeta[tab].label)}</h3>
+      </div>
+      ${matterTiming(tab, item)}
+      ${info ? `<dl class="matter-info">${info}</dl>` : ''}
+    </section>
+    ${preservation ? preservationRenewalDetailHtml(item) : ''}
+    ${hearing || tab === 'appeals' ? matterNumbers(item) : ''}
+    ${contact}
+    ${matterLocalLinksSection(tab, item.id)}
+  </div>`;
+}
+
+function matterContactSection(item) {
+  const rows = contactRowsFromGroups(parseContactGroups(item), item._seriesDetailMappedContacts || []);
+  if (!rows.length) return '';
+  const cards = rows.map(({group, category, pinned}) => {
+    const encoded = encodeURIComponent(JSON.stringify(group)).replace(/'/g, '%27');
+    const role = [category.label, group.roleType].filter((label, i) => label && (!i || (label !== '联系人' && label !== category.label))).join(' · ');
+    const secondary = [group.organization, group.department].filter(Boolean).join(' · ');
+    return `<article class="matter-person">
+      <header><strong class="matter-copy">${esc(group.name || group.organization || role)}</strong>
+        ${group.name || group.organization ? `<small>${esc(role)}</small>` : ''}
+        ${pinned ? '<small>置顶</small>' : ''}
+        ${group.name ? `<button type="button" class="btn contact-sync-icon" aria-label="同步通讯录" title="同步到 iCloud 通讯录" onclick="syncContactToICloud(this, '${encoded}')">${contactSyncIcon()}</button>` : ''}
+      </header>
+      ${[group.name ? secondary : group.department, group.phone, group.email, group.notes].filter(Boolean).map(value =>
+        `<div class="matter-copy">${esc(value)}</div>`).join('')}
+    </article>`;
+  }).join('');
+  return `<section class="matter-block"><h3>${caseDetailIcon('contacts')}联系方式</h3>
+    <div class="matter-people" data-contact-case-id="${Number(item.case_id || 0)}">${cards}</div></section>`;
+}
+
+function seriesAgendaHtml(event) {
+  const entries = event.group_items || [];
+  const hearing = event.item_type === 'hearing';
+  return `<div class="matter-sheet">
+    <section class="matter-block matter-summary">
+      <div class="matter-heading"><h3 class="matter-copy">${esc(event.series_title || event.title)}</h3></div>
+      <div class="matter-series-date">${esc(event.group_date)}<span>${entries.length} 项</span></div>
+      ${entries.map(entry => `<article class="matter-agenda">
+        <div><time class="matter-copy" title="${esc(fmt(entry.due_at))}">${esc(fmt(entry.due_at).slice(11) || '全天')}</time><small>${esc(entry.event_type)}</small></div>
+        <div><h4 class="matter-copy">${esc([entry.series_code, entry.child_display_name].filter(Boolean).join('  '))}</h4>
+          ${entry.detail ? `<p class="matter-copy">${esc(calendarEventDetailText(entry))}</p>` : ''}
+          ${hearing ? `<div class="series-group-contact-slot" data-contact-case-id="${Number(entry.case_id || 0)}"></div>` : ''}
+        </div>
+      </article>`).join('')}
+    </section>
+  </div>`;
 }
 function classifyCourtContact(value) {
   const sections = { judicial: [], enforcement: [], investigation: [], other: [] };
@@ -7958,7 +8099,7 @@ function contactSparkIcon() {
   return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.6l1.55 4.9a2 2 0 0 0 1.3 1.3l4.9 1.55-4.9 1.55a2 2 0 0 0-1.3 1.3L12 19.1l-1.55-4.9a2 2 0 0 0-1.3-1.3L4.2 11.35l4.9-1.55a2 2 0 0 0 1.3-1.3L12 3.6Z" fill="currentColor"/><circle cx="18.6" cy="5.4" r="1.25" fill="currentColor"/></svg>';
 }
 function contactCloseIcon() {
-  return '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+  return '<i class="apex-close-icon-sm" aria-hidden="true"></i>';
 }
 function contactCaseId(item = {}) {
   const raw = item.case_id || item.id
@@ -8125,6 +8266,11 @@ async function loadHearingContactSection(item) {
   if (!host) return;
   const token = host.dataset.contactToken || '';
   const fallback = () => {
+    if (host.closest('.matter-sheet')) {
+      host.innerHTML = matterContactSection(item);
+      makeDetailFieldsCopyable(host);
+      return;
+    }
     host.innerHTML = detailSection('联系方式', [
       ['裁判机关经办人联系方式', item.court_contact, true],
       ['委托方及对方联系方式', item.party_contact, true]
@@ -8146,7 +8292,9 @@ async function loadHearingContactSection(item) {
       const seriesData = isOfflineReadonly() ? offlineSeriesData(caseId) : await api(`/api/case-manager/series/${caseId}`);
       html = caseContactHub(seriesPublicContactData(seriesData), false, { includeMemo: true });
     } else {
-      html = caseContactHub(caseDetail, false);
+      html = host.closest('.matter-sheet') && contactRowsFromGroups(parseContactGroups(caseDetail)).length <= 3
+        ? matterContactSection({...caseDetail, case_id: caseId}) || matterContactSection(item)
+        : caseContactHub(caseDetail, false);
     }
     const current = $('hearingContactSection');
     if (!current || current.dataset.contactToken !== token) return;
@@ -8172,16 +8320,17 @@ async function loadSeriesGroupChildContacts(event) {
   if (!seriesId) return;
   const entries = (event.group_items || []).filter(entry => Number(entry.case_id || 0) > 0);
   if (!entries.length) return;
-  const hostBody = $('drawerBody');
+  const hostBody = $('drawerBody').querySelector('.matter-sheet');
+  const slots = hostBody.querySelectorAll('.series-group-contact-slot');
   try {
     const seriesData = isOfflineReadonly() ? offlineSeriesData(seriesId) : await api(`/api/case-manager/series/${seriesId}`);
     if (!seriesData) return;
     const columns = (seriesData.profile?.table_columns?.length ? seriesData.profile.table_columns : SERIES_DEFAULT_COLUMNS).filter(column => column.hidden !== true);
     const childById = new Map((seriesData.children || []).map(child => [Number(child.id), child]));
     let filled = 0;
-    entries.forEach(entry => {
-      const slot = document.querySelector(`.series-group-contact-slot[data-slot-token="calendar-series-${seriesId}-${Number(entry.case_id || 0)}"]`);
-      if (!slot || slot.closest('.drawer-body') !== hostBody) return;
+    if (!hostBody.isConnected) return;
+    slots.forEach(slot => {
+      const entry = {case_id: slot.dataset.contactCaseId};
       const rawChild = childById.get(Number(entry.case_id || 0));
       const child = rawChild ? applySeriesDetailMappings(rawChild, seriesData) : null;
       const contacts = child ? seriesChildContactGroups(child, columns, String(seriesData.title || '')) : [];
@@ -8190,7 +8339,7 @@ async function loadSeriesGroupChildContacts(event) {
       filled += 1;
     });
     if (filled) makeDetailFieldsCopyable(hostBody);
-  } catch (e) { /* 加载失败时保持汇总原状 */ }
+  } catch (e) { if (hostBody.isConnected) toast(e.message || '系列案联系人加载失败'); }
 }
 function seriesChildContactGroups(child, columns, seriesTitle) {
   const contacts = [];
@@ -8218,7 +8367,7 @@ function seriesChildContactGroups(child, columns, seriesTitle) {
 function seriesChildContactCard(label, group) {
   const encoded = encodeURIComponent(JSON.stringify(group)).replace(/'/g, '%27');
   const text = [
-    group.name && `${group.roleType || '联系人'}：${group.name}`,
+    group.name && group.name !== group.phone && group.name !== group.email && `${group.roleType || '联系人'}：${group.name}`,
     group.phone && `电话：${group.phone}`,
     group.email && `邮箱：${group.email}`,
     group.caseNumber && `案号：${group.caseNumber}`,
@@ -9163,14 +9312,8 @@ async function openEditor(tab, item = null) {
     return;
   }
   if (tab === 'appeals' && item?.reminder_status) return;
-  const editor = state.editing = { tab, item, returnToDetail: false };
-  $('drawerTitle').textContent = `${item ? '编辑' : '新增'}${tabMeta[tab]?.label || ''}`;
-  $('drawerFoot').innerHTML = `
-    <button class="btn" onclick="closeEditor()">取消</button>
-    <button class="btn primary" onclick="saveEditor()">保存</button>
-  `;
-  if (tab === 'todos') {
-  } else if (tab === 'hearings') {
+  const editor = state.editing = { tab, item, returnToDetail: false, noticeFiles: [] };
+  if (tab === 'hearings' || tab === 'appeals') {
     await loadCourts();
   } else if (tab === 'preservations') {
     const [, materials] = await Promise.all([
@@ -9181,21 +9324,27 @@ async function openEditor(tab, item = null) {
       value: link.path, name: link.name, exists: link.exists,
     }]));
     editor.renewalMaterials = { ...materials, original, selected: { ...original }, caseId: Number(item?.case_id || 0) };
-  } else if (tab === 'appeals') {
-    await loadCourts();
   }
   if (state.editing !== editor) return;
-  $('drawerBody').innerHTML = editorHtml(tab, item || {});
+  const title = `${item ? '编辑' : '新增'}${tabMeta[tab].label}`;
+  showMatterEditor(title, REMINDER_ICONS[tab], editorHtml(tab, item || {}), '保存', saveEditor);
   attachRelatedCasePicker();
-  $('drawerMask').classList.add('show');
-  $('drawer').classList.add('show');
-  $('drawer').classList.remove('detail-mode');
-  $('drawer').classList.add('edit-wide');
-  notifyCaseManagerContext(
-    item?.title || `${item ? '编辑' : '新增'}${tabMeta[tab]?.label || '记录'}`,
-    currentCaseManagerPageLabel()
-  );
+  notifyCaseManagerContext(item?.title || title, currentCaseManagerPageLabel());
   return editor;
+}
+function showMatterEditor(title, symbol, body, action, submit) {
+  $('drawerTitle').innerHTML = `<span class="event-symbol">${courtIcon(symbol)}</span>${esc(title)}`;
+  $('drawerHeadActions').replaceChildren();
+  $('drawerFoot').innerHTML = `
+    <button class="btn" type="button" onclick="closeEditor()">取消</button>
+    <button class="btn primary" type="button">${caseHomeIcon('check')}${esc(action)}</button>
+  `;
+  $('drawerFoot').querySelector('.primary').onclick = submit;
+  $('drawerBody').innerHTML = body;
+  $('drawerMask').classList.add('show');
+  $('drawer').classList.remove('detail-mode');
+  $('drawer').classList.add('show', 'edit-wide');
+  $('drawerBody').scrollTop = 0;
 }
 function showIntakeClosePrompt() {
   if ($('intakeClosePrompt')) return;
@@ -9237,6 +9386,7 @@ function closeEditor(discardIntake = false) {
   setSeriesChildDetailOverlay(false);
   clearContractWorkspaceChrome();
   if (state.editing?.mode === 'detail' && state.editing?.tab === 'cases') forgetOpenCaseDetail();
+  const inboxReturn = state.editing?.inboxReturn;
   state.editing = null;
   resetCaseResearchWorkspace();
   renderCaseResearchFloatHost();
@@ -9245,6 +9395,7 @@ function closeEditor(discardIntake = false) {
     <button class="btn primary" onclick="saveEditor()">保存</button>
   `;
   notifyCaseManagerContext(currentCaseManagerPageLabel());
+  if (inboxReturn && activeTab === 'home') caseHomeAllDeliveries(inboxReturn);
 }
 
 function clearContractWorkspaceChrome() {
@@ -9389,134 +9540,189 @@ async function deleteManagedOption(index) {
   await openOptionManager(kind);
 }
 function editorHtml(tab, item) {
-  if (tab === 'todos') return `
-    ${reminderNoticeRecognizerHtml('todos')}
-    ${formSection('关联案件（可选）', '留空可保存为普通待办事项', `<div class="form-grid">${casePickerField(item)}</div>`)}
-    ${formSection('待办事项', '可选择循环频率；提醒会按设定时间显示在案件日历并同步到 iCloud 日历', `<div class="form-grid">
-      ${field('todo_title','待办事项', item.todo_title || '', 'full')}
-      ${field('remind_at','首次提醒时间', toInputDateTime(item.remind_at), '', 'datetime-local')}
-      <div class="field"><label>重复提醒</label><select class="input" name="recurrence">
-        ${[['','不重复'],['weekly','每星期'],['semimonthly','每半个月'],['monthly','每月'],['bimonthly','每两个月'],['quarterly','每三个月'],['semiannual','每半年']].map(([value,label]) => `<option value="${value}" ${String(item.recurrence || '') === value ? 'selected' : ''}>${label}</option>`).join('')}
-      </select></div>
-      ${area('notes','备注', item.notes, 'full tall', 'tall')}
-    </div>`)}
-  `;
-  if (tab === 'hearings') return `
-    ${hearingNoticeRecognizerHtml()}
-    ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
-    ${formSection('开庭信息', '时间、地点与案号', `<div class="form-grid">
+  const notice = noticeRecognizerHtml(tab);
+  const related = formSection('关联案件', tab === 'todos' ? '可选，留空时保存为普通待办' : '', casePickerField(item), 'case');
+  let fields;
+  if (tab === 'todos') {
+    fields = formSection('待办信息', '提醒将显示在案件日历并同步到 iCloud 日历', `<div class="form-grid todo-fields">
+      ${field('todo_title', '待办事项', item.todo_title, '', 'text', 'placeholder="需要完成什么？"')}
+      ${field('remind_at', '首次提醒时间', toInputDateTime(item.remind_at), '', 'datetime-local')}
+      <div class="field full" role="radiogroup" aria-labelledby="repeatLabel">
+        <span class="field-label" id="repeatLabel">重复提醒</span>
+        <div class="reminder-repeat">${Object.entries({'': '不重复', ...TODO_RECURRENCE_LABELS}).map(([value, label]) =>
+          `<label><input type="radio" name="recurrence" value="${value}" ${(item.recurrence || '') === value ? 'checked' : ''}><span>${label}</span></label>`
+        ).join('')}</div>
+      </div>
+      ${area('notes', '备注', item.notes, 'full')}
+    </div>`, 'todo');
+  } else if (tab === 'preservations') {
+    fields = preservationEditorGroupsHtml(item) + preservationRenewalEditorHtml(item, state.editing.renewalMaterials);
+  } else {
+    const hearing = tab === 'hearings';
+    const schedule = hearing ? `
       ${hearingTypeField(item.reminder_type || '一审开庭')}
-      ${field('hearing_at','开庭时间', toInputDateTime(item.hearing_at), '', 'datetime-local')}
-      ${field('location','开庭地点', item.location, 'full')}
-      ${field('case_no','案号', item.case_no)}
-      ${courtField('court','受理机构', item.court)}
-      <datalist id="hearingTypeList">${hearingTypeOptions()}</datalist>
-      <datalist id="courtList">${courtOptionsHtml()}</datalist>
-    </div>`)}
-    ${formSection('联系方式', '裁判机关与当事人联系信息', `<div class="form-grid">
-      ${area('court_contact','裁判机关经办人联系方式', item.court_contact, 'full tall', 'xlarge')}
-      ${area('party_contact','委托方及对方联系方式', item.party_contact, 'full tall', 'tall')}
-    </div>`)}
-  `;
-  if (tab === 'preservations') return `
-    ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
-    ${preservationRenewalEditorHtml(item, state.editing.renewalMaterials)}
-    ${preservationNoticeRecognizerHtml()}
-    ${preservationEditorGroupsHtml(item)}
-  `;
-  return `
-    ${reminderNoticeRecognizerHtml('appeals')}
-    ${formSection('关联案件', '可搜索并带入既有案件信息', `<div class="form-grid">${casePickerField(item)}</div>`)}
-    ${formSection('期限信息', '上诉、异议、再审等期限', `<div class="form-grid">
-      ${field('appeal_type','类型', item.appeal_type)}
-      ${field('start_at','起算时间', dateOnly(item.start_at), '', 'date', `onchange="syncAppealDates('start_at')" oninput="syncAppealDates('start_at')"`) }
-      ${field('period_days','期限（天）', item.period_days ?? '', '', 'number', `step="1" min="0" oninput="syncAppealDates('period_days')"`) }
-      ${field('deadline_at','截止时间', dateOnly(item.deadline_at), '', 'date', `onchange="syncAppealDates('deadline_at')" oninput="syncAppealDates('deadline_at')"`) }
-      ${field('case_no','案号', item.case_no)}
-      ${courtField('court','受理机构', item.court)}
-      <datalist id="courtList">${courtOptionsHtml()}</datalist>
-    </div>`)}
-    ${formSection('联系方式', '裁判机关与当事人联系信息', `<div class="form-grid">
-      ${area('court_contact','裁判机关经办人联系方式', item.court_contact, 'full tall', 'xlarge')}
-      ${area('party_contact','委托方及对方联系方式', item.party_contact, 'full tall', 'tall')}
-    </div>`)}
-  `;
+      ${field('hearing_at', '开庭时间', toInputDateTime(item.hearing_at), '', 'datetime-local')}
+      ${field('location', '开庭地点', item.location, 'hearing-location', 'text', 'placeholder="法庭、会议室或线上地址"')}` : `
+      ${field('appeal_type', '类型', item.appeal_type, '', 'text', 'placeholder="上诉、异议、再审等"')}
+      ${field('start_at', '起算时间', dateOnly(item.start_at), '', 'date', `onchange="syncAppealDates('start_at')" oninput="syncAppealDates('start_at')"`)}
+      ${field('period_days', '期限（天）', item.period_days, '', 'number', `step="1" min="0" oninput="syncAppealDates('period_days')"`)}
+      ${field('deadline_at', '截止时间', dateOnly(item.deadline_at), '', 'date', `onchange="syncAppealDates('deadline_at')" oninput="syncAppealDates('deadline_at')"`)}`;
+    fields = formSection(hearing ? '开庭信息' : '期限信息', '', `<div class="form-grid">
+      <div class="form-grid full ${hearing ? 'hearing-fields' : 'period-fields'}">${schedule}</div>
+      ${field('case_no', '案号', item.case_no)}
+      ${courtField('court', '受理机构', item.court)}
+    </div>`, hearing ? 'hearings' : 'history');
+    fields += formSection('联系方式', '', `<div class="form-grid">
+      ${area('court_contact', '裁判机关经办人', item.court_contact)}
+      ${area('party_contact', '委托方及对方', item.party_contact)}
+    </div>`, 'contacts');
+  }
+  return `${notice}<div class="reminder-fields">${related}${fields}</div>`;
 }
 
-function formSection(title, subtitle, body) {
+function formSection(title, subtitle, body, symbol) {
   return `<section class="form-section">
-    <div class="form-section-head"><h3>${esc(title)}</h3>${subtitle ? `<span>${esc(subtitle)}</span>` : ''}</div>
+    <div class="form-section-head"><h3>${courtIcon(symbol)}${esc(title)}</h3>${subtitle ? `<span>${esc(subtitle)}</span>` : ''}</div>
     <div class="form-section-body">${body}</div>
   </section>`;
 }
 function field(name, label, value = '', cls = '', type = 'text', attrs = '') {
-  return `<div class="field ${cls}"><label>${label}</label><input class="input" name="${name}" type="${type}" value="${esc(value ?? '')}" ${attrs}></div>`;
+  const date = type === 'date' || type === 'datetime-local';
+  const icon = date ? `${caseHomeIcon('cal')}<span aria-hidden="true" class="date-prompt">${type === 'date' ? '选择日期' : '选择日期和时间'}</span>` : '';
+  return `<label class="field ${cls}"><span class="field-label">${label}</span>
+    <span class="reminder-input" ${date ? 'oninput="syncDatePrompt(event.target)"' : ''}>
+      <input class="input" name="${name}" type="${type}" value="${esc(value ?? '')}" ${date && !value ? 'data-empty' : ''} ${attrs}>${icon}
+    </span>
+  </label>`;
 }
-function area(name, label, value = '', cls = '', textareaCls = '') {
-  return `<div class="field ${cls}"><label>${label}</label><textarea class="${textareaCls}" name="${name}">${esc(value ?? '')}</textarea></div>`;
+function syncDatePrompt(input) {
+  if (input.type === 'date' || input.type === 'datetime-local') input.toggleAttribute('data-empty', !input.value);
 }
-function hearingTypeOptions() {
-  return HEARING_TYPE_OPTIONS.map(type => `<option value="${esc(type)}"></option>`).join('');
+function area(name, label, value = '', cls = '') {
+  return `<label class="field ${cls}"><span class="field-label">${label}</span><textarea rows="3" name="${name}">${esc(value ?? '')}</textarea></label>`;
 }
-function hearingTypeField(value = '') {
-  return `<div class="field"><label>类型</label>
-    <input class="input" name="reminder_type" list="hearingTypeList" value="${esc(value || '')}" placeholder="搜索或选择开庭类型">
+function hearingTypeField(value) {
+  return `<div class="field lookup-field" onkeydown="reminderTypeKey(event)">
+    <label class="field-label" for="reminderHearingType">类型</label>
+    <span class="reminder-input"><input id="reminderHearingType" class="input" name="reminder_type" autocomplete="off"
+      value="${esc(value)}" placeholder="搜索或填写开庭类型" onfocus="lookupHearingTypes(this)" onclick="lookupHearingTypes(this)" oninput="lookupHearingTypes(this, true)">
+      ${caseHomeIcon('right')}</span>
+    <div class="lookup-results"></div>
   </div>`;
 }
-const reminderRecognitionLabels = {todos: '待办事项', appeals: '上诉/异议期'};
-let reminderRecognitionFiles = [];
-function reminderNoticeRecognizerHtml(kind) {
-  reminderRecognitionFiles = [];
-  return formSection('AI 智能识别', `识别并预填${reminderRecognitionLabels[kind]}，核对后保存`, `
-    <div class="notice-ai-grid" onpaste="pasteReminderNotice(event)">
-      <div class="field"><label>通知 / 文书文本</label>
-        <textarea class="input tall" id="reminderNoticeText" placeholder="粘贴需要识别的通知、邮件或文书内容"></textarea>
-        <div class="notice-ai-actions">
-          <button class="btn primary" type="button" id="recognizeReminderBtn" onclick="recognizeReminderNotice('${kind}')">识别并填入</button>
-          <button class="btn" type="button" onclick="clearReminderNotice()">清空识别区</button>
-        </div>
-      </div>
-      <div class="notice-ai-file" tabindex="0" aria-label="粘贴或选择通知文件">
-        <label>通知 PDF / 截图</label>
-        <input id="reminderNoticeFiles" type="file" accept=".pdf,image/*,.txt" multiple onchange="updateReminderNoticeFiles()">
-        <div class="form-hint">可粘贴截图或选择文件；图片沿用本机 OCR，再由 AI 提取字段。待办仅有日期时默认 09:00，请核对。</div>
-        <div class="notice-paste-status" id="reminderNoticeFileStatus">尚未添加文件</div>
-      </div>
-    </div><div class="notice-ai-result" id="reminderNoticeResult"></div>`);
+function reminderTypeKey(event) {
+  const field = event.currentTarget;
+  const input = field.querySelector('input');
+  const results = field.querySelector('.lookup-results');
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    if (event.key === 'Escape' && results.classList.contains('show')) {
+      event.preventDefault();
+      event.stopPropagation();
+      input.focus({preventScroll: true});
+    }
+    results.classList.remove('show');
+    return;
+  }
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  if (!results.classList.contains('show')) input.click();
+  const options = [...results.querySelectorAll('button')];
+  const index = options.indexOf(event.target);
+  const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? options.length - 1 : index - 1;
+  (options[next] || input).focus();
 }
-function pasteReminderNotice(event) {
-  const files = [...(event.clipboardData?.items || [])].filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter(Boolean);
+function lookupHearingTypes(input, filter = false) {
+  hideLookupResults();
+  const types = HEARING_TYPE_OPTIONS.filter(value => !filter || fuzzyIncludes(value, input.value.trim()));
+  renderSimpleLookup(input.closest('.field').querySelector('.lookup-results'), types, input, '');
+}
+
+const reminderRecognitionLabels = {todos: '待办事项', appeals: '上诉/异议期'};
+function noticeRecognizerHtml(tab) {
+  const {prefix, label, run} = {
+    todos: {prefix: 'reminder', label: '通知、邮件或文书', run: "recognizeReminderNotice('todos')"},
+    appeals: {prefix: 'reminder', label: '通知、邮件或文书', run: "recognizeReminderNotice('appeals')"},
+    hearings: {prefix: 'hearing', label: '开庭短信、微信通知或传票', run: 'recognizeHearingNotice()'},
+    preservations: {prefix: 'preservation', label: '财产保全情况告知书或短信', run: 'recognizePreservationNotice()'},
+  }[tab];
+  const id = prefix + 'Notice';
+  const button = 'recognize' + prefix[0].toUpperCase() + prefix.slice(1) + 'Btn';
+  const hint = tab === 'todos' ? '仅有日期时默认 09:00，请核对提醒时间' : '识别结果填入下方，核对后保存';
+  return `<details open class="reminder-notice">
+    <summary>${contactSparkIcon()}AI 智能识别<span>${hint}</span>${caseHomeIcon('right', 14)}</summary>
+    <div class="notice-composer" onpaste="pasteNoticeImages(event)">
+      <textarea id="${id}Text" rows="2" aria-label="${label}文本" placeholder="粘贴${label}，也可直接粘贴截图"></textarea>
+      <div class="notice-attachments" id="${id}${prefix === 'reminder' ? 'File' : 'Paste'}Status" aria-live="polite"></div>
+      <div class="notice-tools">
+        <input id="${id}Files" type="file" accept=".pdf,image/*,.txt" multiple hidden onchange="addNoticeFiles(this.files);this.value=''">
+        <button class="btn notice-file" type="button" onclick="this.previousElementSibling.click()">${caseHomeIcon('clip')}添加文件</button>
+        <span>PDF、图片、TXT · 图片在本机识别文字</span>
+        <button class="btn notice-clear" type="button" title="清空识别区" onclick="clearNoticeInput()">清空</button>
+        <button class="btn notice-run" type="button" id="${button}" onclick="${run}">识别并填入${caseHomeIcon('right', 13)}</button>
+      </div>
+    </div>
+    <div class="notice-ai-result" id="${id}Result" role="status"></div>
+  </details>`;
+}
+function pasteNoticeImages(event) {
+  const files = [...event.clipboardData.items].filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+    .map(item => item.getAsFile()).filter(Boolean);
   if (!files.length) return;
   event.preventDefault();
-  reminderRecognitionFiles.push(...files);
-  updateReminderNoticeFiles();
+  const label = {hearings: '传票截图', preservations: '保全告知书截图'}[state.editing.tab] || '通知截图';
+  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+  addNoticeFiles(files.map((file, index) => {
+    const extension = file.type.split('/')[1].replace('jpeg', 'jpg');
+    return new File([file], `${label}-${stamp}${files.length > 1 ? '-' + (index + 1) : ''}.${extension}`, {type: file.type});
+  }));
 }
-function updateReminderNoticeFiles() {
-  const files = [...($('reminderNoticeFiles')?.files || []), ...reminderRecognitionFiles];
-  const status = $('reminderNoticeFileStatus');
-  if (status) status.textContent = files.length ? `已添加 ${files.length} 个文件：${files.map(file => file.name).join('、')}` : '尚未添加文件';
+function addNoticeFiles(files) {
+  state.editing.noticeFiles.push(...files);
+  renderNoticeFiles();
 }
-function clearReminderNotice() {
-  reminderRecognitionFiles = [];
-  $('reminderNoticeText').value = '';
-  $('reminderNoticeFiles').value = '';
-  $('reminderNoticeResult').classList.remove('show');
-  updateReminderNoticeFiles();
+function renderNoticeFiles() {
+  const list = $('drawerBody').querySelector('.notice-attachments');
+  list.innerHTML = state.editing.noticeFiles.map((file, index) =>
+    `<button type="button" title="${esc(file.name)}" aria-label="移除 ${esc(file.name)}" onclick="removeNoticeFile(${index})">${caseHomeIcon('doc', 14)}<span>${esc(file.name)}</span>${contactCloseIcon()}</button>`
+  ).join('');
+}
+function removeNoticeFile(index) {
+  state.editing.noticeFiles.splice(index, 1);
+  renderNoticeFiles();
+  const buttons = $('drawerBody').querySelectorAll('.notice-attachments button');
+  (buttons[index] || buttons[index - 1] || $('drawerBody').querySelector('.notice-file')).focus();
+}
+function clearNoticeInput() {
+  const editor = state.editing;
+  editor.hearingRecognitionGlow?.finish();
+  editor.hearingRecognitionGlow = null;
+  editor.noticeFiles = [];
+  renderNoticeFiles();
+  const panel = $('drawerBody').querySelector('.reminder-notice');
+  const result = panel.querySelector('.notice-ai-result');
+  result.classList.remove('show');
+  result.replaceChildren();
+  panel.querySelector('textarea').value = '';
+  panel.querySelector('textarea').focus();
+}
+function noticeFormData(textId) {
+  const form = new FormData();
+  form.append('text', $(textId).value);
+  state.editing.noticeFiles.forEach(file => form.append('files', file));
+  return form;
 }
 async function recognizeReminderNotice(kind) {
   if (!requireOnlineAction() || !reminderRecognitionLabels[kind]) return;
   const owner = state.editing;
   const button = $('recognizeReminderBtn'), result = $('reminderNoticeResult');
   if (!owner || owner.tab !== kind || button.disabled) return;
-  const form = new FormData();
-  form.append('text', $('reminderNoticeText').value);
-  [...($('reminderNoticeFiles')?.files || []), ...reminderRecognitionFiles].forEach(file => form.append('files', file));
+  const form = noticeFormData('reminderNoticeText');
   button.disabled = true;
   result.classList.add('show');
   result.textContent = '正在识别，请稍候…';
   try {
     const data = await api(`/api/case-manager/${kind}/recognize`, {method: 'POST', body: form});
-    if (state.editing !== owner || !result.isConnected) return;
+    if (state.editing !== owner || !result.isConnected || !result.classList.contains('show')) return;
     const item = data.item || {};
     if (item.case_id) setNamedValue('case_id', item.case_id);
     if (item.title && (kind !== 'todos' || item.case_id)) setNamedValue('title', item.title);
@@ -9558,83 +9764,13 @@ window.openSelectedTextRecognition = async function(kind, text) {
   await config[1]();
 };
 
-let hearingNoticePastedFiles = [];
-function hearingNoticeRecognizerHtml() {
-  hearingNoticePastedFiles = [];
-  return formSection('AI 智能识别', '识别并预填开庭信息，核对后保存', `
-    <div class="notice-ai-grid" onpaste="pasteHearingNoticeScreenshot(event)">
-      <div class="field">
-        <label>开庭通知短信文本</label>
-        <textarea class="input tall" id="hearingNoticeText" placeholder="粘贴法院或仲裁委短信、微信通知文本"></textarea>
-        <div class="notice-ai-actions">
-          <button class="btn primary" type="button" id="recognizeHearingBtn" onclick="recognizeHearingNotice()">识别并填入</button>
-          <button class="btn" type="button" onclick="clearHearingNoticeRecognition()">清空识别区</button>
-        </div>
-      </div>
-      <div class="notice-ai-file" tabindex="0" role="button" aria-label="粘贴或选择传票截图">
-        <label>传票 PDF / 截图</label>
-        <input id="hearingNoticeFiles" type="file" accept=".pdf,image/*,.txt" multiple onchange="updateHearingNoticePasteStatus()">
-        <div class="form-hint">可在此区域或左侧文本框直接按 ⌘V 粘贴截图；也可选择文件。图片先用本机 OCR，再由 AI 校正并提取字段。</div>
-        <div class="notice-paste-status" id="hearingNoticePasteStatus">尚未添加传票截图</div>
-      </div>
-    </div>
-    <div class="notice-ai-result" id="hearingNoticeResult"></div>
-  `);
-}
-function pasteHearingNoticeScreenshot(event) {
-  const imageFiles = [...(event.clipboardData?.items || [])]
-    .filter(item => item.kind === 'file' && (item.type || '').startsWith('image/'))
-    .map(item => item.getAsFile())
-    .filter(Boolean);
-  if (!imageFiles.length) return;
-  event.preventDefault();
-  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
-  const renamed = imageFiles.map((file, index) => {
-    const extension = (file.type || '').split('/')[1]?.replace('jpeg', 'jpg') || 'png';
-    return new File([file], `传票截图-${stamp}${imageFiles.length > 1 ? `-${index + 1}` : ''}.${extension}`, {
-      type: file.type || 'image/png',
-      lastModified: Date.now(),
-    });
-  });
-  hearingNoticePastedFiles.push(...renamed);
-  updateHearingNoticePasteStatus();
-  toast(`已粘贴 ${renamed.length} 张传票截图`);
-}
-function updateHearingNoticePasteStatus() {
-  const status = $('hearingNoticePasteStatus');
-  if (!status) return;
-  const selected = [...($('hearingNoticeFiles')?.files || [])];
-  const files = [...selected, ...hearingNoticePastedFiles];
-  status.classList.toggle('has-files', files.length > 0);
-  status.textContent = files.length
-    ? `已添加 ${files.length} 个文件：${files.map(file => file.name).join('、')}`
-    : '尚未添加传票截图';
-}
-function clearHearingNoticeRecognition() {
-  const text = $('hearingNoticeText');
-  const files = $('hearingNoticeFiles');
-  const result = $('hearingNoticeResult');
-  state.editing?.hearingRecognitionGlow?.finish();
-  if (state.editing) state.editing.hearingRecognitionGlow = null;
-  hearingNoticePastedFiles = [];
-  if (text) text.value = '';
-  if (files) files.value = '';
-  updateHearingNoticePasteStatus();
-  if (result) {
-    result.classList.remove('show');
-    result.innerHTML = '';
-  }
-}
 async function recognizeHearingNotice() {
   if (!requireOnlineAction()) return;
   const owner = state.editing;
   const button = $('recognizeHearingBtn');
   const result = $('hearingNoticeResult');
   if (owner?.tab !== 'hearings' || !button || button.disabled || !result) return;
-  const form = new FormData();
-  form.append('text', $('hearingNoticeText')?.value || '');
-  [...($('hearingNoticeFiles')?.files || [])].forEach(file => form.append('files', file));
-  hearingNoticePastedFiles.forEach(file => form.append('files', file));
+  const form = noticeFormData('hearingNoticeText');
   button.disabled = true;
   result.replaceChildren();
   result.classList.add('show');
@@ -9689,80 +9825,15 @@ function hearingRecognitionSummary(data) {
   const ai = data.ai || {};
   const aiStatus = ai.used
     ? `AI 增强：${esc(['deepseek-flash', 'deepseek-v4-flash'].includes(ai.model) ? 'DeepSeek V4.1 Flash' : ai.model || '已启用')}`
-    : `AI 增强：<span style="color:#9a3412">暂不可用，已使用本机规则识别${ai.error ? `（${esc(ai.error)}）` : ''}</span>`;
+    : `AI 增强：<span class="recognition-warning">暂不可用，已使用本机规则识别${ai.error ? `（${esc(ai.error)}）` : ''}</span>`;
   return `<strong>识别完成</strong>　置信度 ${esc(data.confidence || 0)}%
     <br>${aiStatus}
-    <br>匹配案件：${data.matched_case ? esc(data.matched_case.title || '') : '<span style="color:#9a3412">没有唯一对应案号，请手动选择或核对关联案件</span>'}
+    <br>匹配案件：${data.matched_case ? esc(data.matched_case.title || '') : '<span class="recognition-warning">没有唯一对应案号，请手动选择或核对关联案件</span>'}
     <br>案号：${esc(item.case_no || '-')}
     <br>时间：${esc(fmt(item.hearing_at || '') || '-')}
     <br>地点：${esc(item.location || '-')}
     <br>机构：${esc(item.court || '-')}
     ${files ? `<br>文件：${files}` : ''}`;
-}
-let preservationNoticePastedFiles = [];
-function preservationNoticeRecognizerHtml() {
-  preservationNoticePastedFiles = [];
-  return formSection('AI 智能识别', '使用 DeepSeek V4.1 Flash 识别并预填财产保全信息', `
-    <div class="notice-ai-grid" onpaste="pastePreservationNoticeScreenshot(event)">
-      <div class="field">
-        <label>财产保全情况告知书 / 短信文本</label>
-        <textarea class="input tall" id="preservationNoticeText" placeholder="粘贴法院财产保全情况告知书或告知短信文本"></textarea>
-        <div class="notice-ai-actions">
-          <button class="btn primary" type="button" id="recognizePreservationBtn" onclick="recognizePreservationNotice()">识别并填入</button>
-          <button class="btn" type="button" onclick="clearPreservationNoticeRecognition()">清空识别区</button>
-        </div>
-      </div>
-      <div class="notice-ai-file" tabindex="0" role="button" aria-label="粘贴或选择财产保全告知书截图">
-        <label>告知书 PDF / 截图</label>
-        <input id="preservationNoticeFiles" type="file" accept=".pdf,image/*,.txt" multiple onchange="updatePreservationNoticePasteStatus()">
-        <div class="form-hint">可在此区域或左侧文本框直接按 ⌘V 粘贴截图；也可选择文件。图片先用本机 OCR，再由 DeepSeek V4.1 Flash 校正并提取字段。</div>
-        <div class="notice-paste-status" id="preservationNoticePasteStatus">尚未添加保全告知书截图</div>
-      </div>
-    </div>
-    <div class="notice-ai-result" id="preservationNoticeResult"></div>
-  `);
-}
-function pastePreservationNoticeScreenshot(event) {
-  const imageFiles = [...(event.clipboardData?.items || [])]
-    .filter(item => item.kind === 'file' && (item.type || '').startsWith('image/'))
-    .map(item => item.getAsFile())
-    .filter(Boolean);
-  if (!imageFiles.length) return;
-  event.preventDefault();
-  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
-  const renamed = imageFiles.map((file, index) => {
-    const extension = (file.type || '').split('/')[1]?.replace('jpeg', 'jpg') || 'png';
-    return new File([file], `保全告知书截图-${stamp}${imageFiles.length > 1 ? `-${index + 1}` : ''}.${extension}`, {
-      type: file.type || 'image/png',
-      lastModified: Date.now(),
-    });
-  });
-  preservationNoticePastedFiles.push(...renamed);
-  updatePreservationNoticePasteStatus();
-  toast(`已粘贴 ${renamed.length} 张保全告知书截图`);
-}
-function updatePreservationNoticePasteStatus() {
-  const status = $('preservationNoticePasteStatus');
-  if (!status) return;
-  const selected = [...($('preservationNoticeFiles')?.files || [])];
-  const files = [...selected, ...preservationNoticePastedFiles];
-  status.classList.toggle('has-files', files.length > 0);
-  status.textContent = files.length
-    ? `已添加 ${files.length} 个文件：${files.map(file => file.name).join('、')}`
-    : '尚未添加保全告知书截图';
-}
-function clearPreservationNoticeRecognition() {
-  const text = $('preservationNoticeText');
-  const files = $('preservationNoticeFiles');
-  const result = $('preservationNoticeResult');
-  preservationNoticePastedFiles = [];
-  if (text) text.value = '';
-  if (files) files.value = '';
-  updatePreservationNoticePasteStatus();
-  if (result) {
-    result.classList.remove('show');
-    result.innerHTML = '';
-  }
 }
 async function recognizePreservationNotice() {
   if (!requireOnlineAction()) return;
@@ -9770,10 +9841,7 @@ async function recognizePreservationNotice() {
   const button = $('recognizePreservationBtn');
   if (button?.disabled) return;
   const result = $('preservationNoticeResult');
-  const form = new FormData();
-  form.append('text', $('preservationNoticeText')?.value || '');
-  [...($('preservationNoticeFiles')?.files || [])].forEach(file => form.append('files', file));
-  preservationNoticePastedFiles.forEach(file => form.append('files', file));
+  const form = noticeFormData('preservationNoticeText');
   if (button) button.disabled = true;
   if (result) {
     result.classList.add('show');
@@ -9781,7 +9849,12 @@ async function recognizePreservationNotice() {
   }
   try {
     const data = await api('/api/case-manager/preservations/recognize', { method: 'POST', body: form });
-    if (state.editing !== owner || !result?.isConnected) return;
+    if (state.editing !== owner || !result?.isConnected || !result.classList.contains('show')) return;
+    for (const draft of [data.item, ...(data.items || [])]) {
+      if (!draft) continue;
+      draft.asset_content = formatPreservationText(draft.asset_content);
+      draft.notes = formatPreservationText(draft.notes);
+    }
     applyPreservationRecognition(data);
     if (result) result.innerHTML = preservationRecognitionSummary(data);
     toast('已识别并填入财产保全信息，请核对后保存');
@@ -9822,10 +9895,10 @@ function preservationRecognitionSummary(data) {
   const ai = data.ai || {};
   const aiStatus = ai.used
     ? `AI 增强：${esc(['deepseek-flash', 'deepseek-v4-flash'].includes(ai.model) ? 'DeepSeek V4.1 Flash' : ai.model || '已启用')}`
-    : `AI 增强：<span style="color:#9a3412">暂不可用，已使用本机规则识别${ai.error ? `（${esc(ai.error)}）` : ''}</span>`;
+    : `AI 增强：<span class="recognition-warning">暂不可用，已使用本机规则识别${ai.error ? `（${esc(ai.error)}）` : ''}</span>`;
   return `<strong>识别完成</strong>　置信度 ${esc(data.confidence || 0)}%
     <br>${aiStatus}
-    <br>匹配案件：${data.matched_case ? `${esc(data.matched_case.title || '')}（${data.match_method === 'party' ? '按当事人匹配' : '按案号匹配'}）` : '<span style="color:#9a3412">暂未匹配既有案件，可手动选择</span>'}
+    <br>匹配案件：${data.matched_case ? `${esc(data.matched_case.title || '')}（${data.match_method === 'party' ? '按当事人匹配' : '按案号匹配'}）` : '<span class="recognition-warning">暂未匹配既有案件，可手动选择</span>'}
     <br>识别到 ${groups.length} 组保全信息：
     ${groups.map((group, index) => `<div class="preservation-recognition-item"><strong>第${index + 1}组：${esc(group.preservation_type || '财产保全')}</strong>　截止 ${esc(dateOnly(group.deadline_at) || '-')}　期限 ${esc(group.period_years ?? '-')} 年<br>${esc(group.asset_content || '未识别到财产内容')}</div>`).join('')}
     ${files ? `<br>文件：${files}` : ''}`;
@@ -9904,8 +9977,8 @@ async function loadPreservationTypes() {
   state.preservationTypes = data.items || [];
 }
 function preservationTypeField(value = '') {
-  return `<div class="field preservation-type-picker"><label>类型</label>
-    <input class="input" name="preservation_type" value="${esc(value || '')}" autocomplete="off" placeholder="搜索或选择保全类型" oninput="lookupPreservationTypes(this)" onfocus="lookupPreservationTypes(this)" onclick="lookupPreservationTypes(this)">
+  return `<div class="field lookup-field preservation-type-picker" onkeydown="reminderTypeKey(event)"><span class="field-label">类型</span>
+    <span class="reminder-input"><input class="input" aria-label="保全类型" name="preservation_type" value="${esc(value || '')}" autocomplete="off" placeholder="搜索或选择保全类型" oninput="lookupPreservationTypes(this)" onfocus="lookupPreservationTypes(this)" onclick="lookupPreservationTypes(this)">${caseHomeIcon('right')}</span>
     <div class="lookup-results preservation-type-results"></div>
   </div>`;
 }
@@ -9955,8 +10028,8 @@ function courtOptionsHtml() {
   return state.courts.map(court => `<option value="${esc(court)}"></option>`).join('');
 }
 function courtField(name, label, value = '', cls = '') {
-  return `<div class="field ${cls} lookup-field"><label>${label}</label>
-    <input class="input" name="${name}" value="${esc(value || '')}" data-apex-tribunal autocomplete="off" placeholder="搜索法院或仲裁机构">
+  return `<div class="field ${cls} lookup-field"><label class="field-label" for="reminderCourt">${label}</label>
+    <input class="input" name="${name}" id="reminderCourt" value="${esc(value || '')}" data-apex-tribunal autocomplete="off" placeholder="搜索法院或仲裁机构">
     <div class="lookup-results court-lookup-results"></div>
   </div>`;
 }
@@ -10058,9 +10131,9 @@ function acceptLookupInput(button) {
 }
 function casePickerField(item = {}) {
   return `<div class="field full case-picker">
-    <label>案件名称</label>
+    ${caseHomeIcon('find', 17)}
     <input type="hidden" name="case_id" value="${esc(item.case_id || '')}">
-    <input class="input" name="title" value="${esc(item.title || '')}" autocomplete="new-related-case" placeholder="输入案件名称搜索既有案件">
+    <input class="input" name="title" value="${esc(item.title || '')}" aria-label="案件名称" autocomplete="new-related-case" placeholder="搜索案件名称、案号或当事人">
     <div class="lookup-results" id="caseLookupResults"></div>
   </div>`;
 }
@@ -10076,7 +10149,12 @@ function setNamedValue(name, value, overwrite = true) {
   const el = $('drawerBody').querySelector(`[name="${name}"]`);
   if (!el) return;
   if (overwrite || !el.value) {
-    el.value = value || '';
+    if (name === 'recurrence') {
+      $('drawerBody').querySelectorAll('[name=recurrence]').forEach(option => { option.checked = option.value === value; });
+      return;
+    }
+    el.value = value ?? '';
+    syncDatePrompt(el);
     if (name === 'case_id') syncPreservationRenewalCase(el.value);
   }
 }
@@ -10128,7 +10206,7 @@ function caseNoRow(c = {}, show = false) {
     <td><input class="input" name="first_judgment_served_at" type="date" aria-label="一审判决送达日期" aria-describedby="judgmentServiceDateHelp" value="${esc(dateOnly(c.first_judgment_served_at))}"></td>
     <td><input class="input" name="second_filing_at" type="date" value="${esc(dateOnly(c.second_filing_at))}"></td>
     <td><input class="input" name="second_judgment_effective_at" type="date" aria-label="二审判决送达日期" aria-describedby="judgmentServiceDateHelp" value="${esc(dateOnly(c.second_judgment_effective_at))}"></td>
-    <td class="detail-edit-remove"><button class="btn" onclick="this.closest('tr').remove()" type="button">×</button></td>
+    <td class="detail-edit-remove"><button class="btn" onclick="this.closest('tr').remove()" type="button" aria-label="删除此行"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></td>
   </tr>`;
 }
 function addCaseNoRow() { $('caseNoRows').insertAdjacentHTML('afterbegin', caseNoRow()); }
@@ -10219,7 +10297,7 @@ function readNamedDate(name) {
 }
 function setNamedInput(name, value) {
   const el = $('drawerBody')?.querySelector(`[name="${name}"]`);
-  if (el) el.value = value ?? '';
+  if (el) { el.value = value ?? ''; syncDatePrompt(el); }
 }
 function syncPreservationGroupDates(changed, input) {
   if (state.editing?.tab !== 'preservations') return;
@@ -10228,7 +10306,7 @@ function syncPreservationGroupDates(changed, input) {
   const read = name => parseDateInput(group.querySelector(`[name="${name}"]`)?.value || '');
   const set = (name, value) => {
     const el = group.querySelector(`[name="${name}"]`);
-    if (el) el.value = value ?? '';
+    if (el) { el.value = value ?? ''; syncDatePrompt(el); }
   };
   const start = read('start_at');
   const deadline = read('deadline_at');
@@ -10279,6 +10357,7 @@ function syncAppealDates(changed) {
 function collectForm() {
   const body = {};
   $('drawerBody').querySelectorAll('input, textarea, select').forEach(el => {
+    if (!el.name || (el.type === 'radio' && !el.checked)) return;
     if (!el.closest('.subrow, .contact-group, .contact-row')) body[el.name] = el.value;
   });
   return body;
@@ -10428,40 +10507,41 @@ async function loadPreservationRenewalMaterials(id) {
   if (!id || !canBindPreservationRenewalMaterials()) return { links: [] };
   try {
     const data = await api(`/api/case-manager/matters/preservations/${id}/local-links`, { bypassOffline: true });
-    return { links: (data.items || []).filter(link => Object.hasOwn(PRESERVATION_RENEWAL_MATERIALS, link.reference_role)) };
+    return { judicialCount: data.items.filter(link => link.reference_role === 'judicial_preservation' && link.exists).length,
+      links: data.items.filter(link => Object.hasOwn(PRESERVATION_RENEWAL_MATERIALS, link.reference_role)) };
   } catch (error) {
     return { links: [], error: error.message || '续封参考材料读取失败' };
   }
 }
 
-function preservationRenewalEditorHtml(item, { selected = {}, error = '' } = {}) {
+function preservationRenewalEditorHtml(item, { selected = {}, error = '', judicialCount = 0 } = {}) {
   const canBind = canBindPreservationRenewalMaterials();
-  const hasMaterials = Object.values(selected).some(link => link.exists);
+  const hasMaterials = judicialCount || Object.values(selected).some(link => link.exists);
   return formSection('续封申请书', '到期前 45 天由 AI 生成，存入已绑定的案件文件夹', `
     <div class="preservation-renewal-panel">
       <div class="field">
-        <label for="preservationRenewalCourt">原保全法院</label>
-        <input class="input" id="preservationRenewalCourt" name="renewal_court" value="${esc(item.renewal_court || '')}" aria-describedby="preservationRenewalCourtHint" placeholder="请输入办理原财产保全的法院" maxlength="120">
-        <p class="muted" id="preservationRenewalCourtHint">仲裁案件请填写办理原保全的法院。续封仍向该法院申请。</p>
+        <label class="field-label" for="preservationRenewalCourt">原保全法院</label>
+        <input class="input" id="preservationRenewalCourt" name="renewal_court" data-apex-tribunal="court" value="${esc(item.renewal_court || '')}" aria-describedby="preservationRenewalCourtHint" placeholder="搜索或填写原保全法院" maxlength="120">
+        <p class="muted" id="preservationRenewalCourtHint">仲裁案件请填写办理保全的法院，续封仍向该法院申请。</p>
       </div>
       <div class="preservation-renewal-callout" id="preservationRenewalBindingHint" data-tone="${hasMaterials ? 'neutral' : 'attention'}" role="status">
         <strong>${hasMaterials ? '已绑定续封参考材料' : '建议绑定续封参考材料'}</strong>
-        <p>${PRESERVATION_RENEWAL_BINDING_HINT}</p>
+        <p>${judicialCount ? `已关联 ${judicialCount} 份司法送达文书，在财产保全详情中管理。` : PRESERVATION_RENEWAL_BINDING_HINT}</p>
       </div>
       ${error ? `<p class="muted" role="status">${esc(error)}。重新编辑可再次读取。</p>` : ''}
       ${canBind ? Object.entries(PRESERVATION_RENEWAL_MATERIALS).map(([role, label]) => {
-        return `<div class="field" role="group" aria-labelledby="preservation-material-${role}-label">
-          <span class="preservation-renewal-material-label" id="preservation-material-${role}-label">${label}（选填）</span>
+        return `<div class="field renewal-material" role="group" aria-labelledby="preservation-material-${role}-label">
+          <span class="preservation-renewal-material-label" id="preservation-material-${role}-label">${caseHomeIcon('doc')}${label}<small>选填</small></span>
           <p class="preservation-renewal-material-name" id="preservation-material-${role}-name" role="status">${esc(preservationRenewalMaterialName(selected[role]))}</p>
           <div class="preservation-renewal-material-actions">
-            <button class="btn" type="button" id="preservation-material-${role}" aria-label="从案件文件夹选择${label}" onclick="openPreservationRenewalFilePicker('${role}', this)" ${Number(item.case_id) ? '' : 'disabled'}>从案件文件夹选择</button>
-            <button class="btn" type="button" aria-label="从电脑选择${label}" onclick="selectPreservationRenewalMaterial('${role}', this)">从电脑选择</button>
+            <button class="btn" type="button" id="preservation-material-${role}" aria-label="从案件文件夹选择${label}" onclick="openPreservationRenewalFilePicker('${role}', this)" ${Number(item.case_id) ? '' : 'disabled'}>${courtIcon('folder')}案件文件夹</button>
+            <button class="btn" type="button" aria-label="从电脑选择${label}" onclick="selectPreservationRenewalMaterial('${role}', this)">${caseHomeIcon('clip')}从电脑选择</button>
             <button class="btn" type="button" id="preservation-material-${role}-remove" aria-label="移除${label}" onclick="removePreservationRenewalMaterial('${role}', this)" ${selected[role] ? '' : 'hidden'}>移除</button>
           </div>
         </div>`;
       }).join('') + `<p id="preservationRenewalCaseFolderHint" class="muted" ${Number(item.case_id) ? 'hidden' : ''}>选择已建案件后，即可从该案件文件夹挑选材料。</p>` : '<p class="muted">请在本机 Stella 中绑定续封参考材料。</p>'}
     </div>
-  `);
+  `, 'sync');
 }
 
 function preservationRenewalMaterialName(material) {
@@ -10475,8 +10555,10 @@ function refreshPreservationRenewalMaterials() {
   if (!draft || !hint) return;
   const available = Object.entries(draft.selected).filter(([, material]) => material.exists);
   const saved = available.length && available.every(([role, material]) => material === draft.original[role]);
-  const title = saved ? '已绑定续封参考材料' : available.length ? '已选择续封参考材料' : '建议绑定续封参考材料';
-  hint.dataset.tone = available.length ? 'neutral' : 'attention';
+  const judicialCount = draft.caseId === Number(state.editing.item?.case_id) && draft.judicialCount;
+  hint.querySelector('p').textContent = judicialCount ? `已关联 ${judicialCount} 份司法送达文书，在财产保全详情中管理。` : PRESERVATION_RENEWAL_BINDING_HINT;
+  const title = saved || (judicialCount && !available.length) ? '已绑定续封参考材料' : available.length ? '已选择续封参考材料' : '建议绑定续封参考材料';
+  hint.dataset.tone = available.length || judicialCount ? 'neutral' : 'attention';
   const heading = hint.querySelector('strong');
   if (heading.textContent !== title) heading.textContent = title;
   const folderHint = $('preservationRenewalCaseFolderHint');
@@ -10599,23 +10681,25 @@ function preservationEditorItems(item = {}) {
 }
 function preservationEditorGroupsHtml(item = {}) {
   const groups = preservationEditorItems(item);
-  return formSection('财产保全信息', '每项银行账户、房产、股权等保全财产分别记录，可继续添加', `
+  return formSection('财产保全信息', '银行账户、房产、股权等可分组记录', `
     <div id="preservationGroups" class="preservation-groups">
       ${groups.map((group, index) => preservationGroupHtml(group, index)).join('')}
     </div>
-    <button class="btn preservation-add-group" type="button" onclick="addPreservationGroup()">＋ 添加一组保全信息</button>
-  `);
+    <button class="btn preservation-add-group" type="button" onclick="addPreservationGroup()">${caseHomeIcon('plus')}添加一组保全信息</button>
+  `, 'archive');
 }
 function preservationGroupHtml(group = {}, index = 0) {
   return `<article class="preservation-group-card" data-preservation-group>
     <div class="preservation-group-head"><strong>第 ${index + 1} 组保全信息</strong><button class="btn preservation-remove-group" type="button" onclick="removePreservationGroup(this)">移除本组</button></div>
     <div class="form-grid">
-      ${preservationTypeField(group.preservation_type || '')}
-      ${field('start_at','起算时间', dateOnly(group.start_at), '', 'date', `onchange="syncPreservationGroupDates('start_at', this)" oninput="syncPreservationGroupDates('start_at', this)"`) }
-      ${field('deadline_at','截止时间', dateOnly(group.deadline_at), '', 'date', `onchange="syncPreservationGroupDates('deadline_at', this)" oninput="syncPreservationGroupDates('deadline_at', this)"`) }
-      ${field('period_years','期限（年）', group.period_years ?? '', '', 'number', `step="0.01" min="0" oninput="syncPreservationGroupDates('period_years', this)"`) }
-      ${area('asset_content','保全财产内容', group.asset_content, 'full tall', 'tall')}
-      ${area('notes','保全情况 / 备注', group.notes, 'full tall', 'tall')}
+      <div class="form-grid full period-fields">
+        ${preservationTypeField(group.preservation_type || '')}
+        ${field('start_at','起算时间', dateOnly(group.start_at), '', 'date', `onchange="syncPreservationGroupDates('start_at', this)" oninput="syncPreservationGroupDates('start_at', this)"`)}
+        ${field('period_years','期限（年）', group.period_years, '', 'number', `step="0.01" min="0" oninput="syncPreservationGroupDates('period_years', this)"`)}
+        ${field('deadline_at','截止时间', dateOnly(group.deadline_at), '', 'date', `onchange="syncPreservationGroupDates('deadline_at', this)" oninput="syncPreservationGroupDates('deadline_at', this)"`)}
+      </div>
+      ${area('asset_content','保全财产内容', group.asset_content)}
+      ${area('notes','保全情况 / 备注', group.notes)}
     </div>
   </article>`;
 }
@@ -10854,6 +10938,9 @@ function calendarEventClick(event) {
 function calendarEventTitle(event) {
   return event.title || (event.item_type === 'todo' ? event.event_type || '普通待办' : '未命名案件');
 }
+function calendarEventDetailText(event) {
+  return event.item_type === 'preservation' ? formatPreservationText(event.detail) : event.detail;
+}
 function eventShortLabel(event) {
   const prefix = event.reminder_status || { todo: '待办', hearing: '开庭', preservation: '保全', appeal: '期限' }[event.item_type] || '事项';
   return `${prefix}${event.message_created_mode === 'auto' ? ' · 短信自动' : event.source_message_id ? ' · 短信' : ''}${event.series_group ? ` · ${event.group_count}项` : ''} ${calendarEventTitle(event)}`;
@@ -10915,7 +11002,7 @@ function mobileCalendarListHtml() {
       <div class="mobile-calendar-day-head"><strong>${esc(dayText)}</strong><span>${items.length} 项</span></div>
       <div class="mobile-calendar-events">${items.map(event => {
         const attention = calendarEventAttention(event);
-        const detail = String(event.detail || '').trim();
+        const detail = String(calendarEventDetailText(event) || '').trim();
         return `<button class="mobile-calendar-event ${esc(event.item_type || '')} ${attention}" onclick="${calendarEventClick(event)}">
           <div class="mobile-calendar-event-head"><span class="tag">${esc(event.reminder_status || typeLabels[event.item_type] || event.label || '事项')}</span>${messageSourceBadge(event)}<span class="mobile-calendar-event-time">${esc(fmt(event.due_at).slice(11) || '全天')}</span></div>
           <strong>${esc(calendarEventTitle(event))}</strong>
@@ -10942,7 +11029,7 @@ function calendarEventDetailHtml(event) {
   const rows = caseNoCourtRows(event.case_no, event.court);
   const field = (label, value) => String(value ?? '').trim()
     ? `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>` : '';
-  const content = field('事项内容', event.detail);
+  const content = field('事项内容', calendarEventDetailText(event));
   const caseFields = field('案件名称', event.title) + field('案件类型', event.case_type);
   const contacts = field('裁判机关经办人联系方式', event.court_contact) + field('委托方及对方联系方式', event.party_contact);
   const contactHtml = event.item_type === 'hearing'
@@ -10965,9 +11052,11 @@ function calendarEventDetailHtml(event) {
 function openCalendarEvent(event) {
   if (event.series_group) {
     const isHearingGroup = event.item_type === 'hearing';
-    $('drawerTitle').textContent = `${event.series_title || event.title} · ${event.group_date} · ${event.group_count}项`;
-    $('drawerBody').innerHTML = `<section class="detail-section"><h3>${esc(event.label)}汇总</h3><div class="record-list">${(event.group_items||[]).map((entry,index)=>`<article class="record-card"><div class="record-card-head"><span>${index+1}. ${esc(entry.series_code||'')} ${esc(entry.child_display_name||'')}</span></div><dl class="record-fields"><dt>事项</dt><dd>${esc(entry.event_type||'')}</dd><dt>时间</dt><dd>${esc(fmt(entry.due_at))}</dd><dt class="full-label">内容</dt><dd class="full-value">${esc(entry.detail||'')}</dd></dl>${isHearingGroup?`<div class="series-group-contact-slot" data-slot-token="calendar-series-${Number(event.series_id||0)}-${Number(entry.case_id||0)}" data-contact-case-id="${Number(entry.case_id||0)}"></div>`:''}</article>`).join('')}</div></section>`;
+    matterTitle('hearings', `${event.label}汇总`);
+    $('drawerBody').innerHTML = seriesAgendaHtml(event);
+    makeDetailFieldsCopyable($('drawerBody'));
     $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn primary" onclick="closeEditor();openSeriesWorkspace(${Number(event.series_id)})">打开系列案件</button>`;
+    $('drawer').classList.remove('edit-wide');
     $('drawerMask').classList.add('show'); $('drawer').classList.add('show','detail-mode');
     if (isHearingGroup) loadSeriesGroupChildContacts(event);
     return;
@@ -14473,7 +14562,7 @@ function renderSeriesChildTable() {
   const spacer=side=>`<tr aria-hidden="true" data-series-spacer="${side}" hidden><td colspan="${columns.length+1}"></td></tr>`;
   const rows=windowed?`${renderRows(0,frozenRows)}${spacer('top')}${spacer('bottom')}`:renderRows(0,items.length);
   const filterIcon=seriesIcon('filter');
-  const heads=columns.map((column,columnIndex)=>`<th data-series-column-index="${columnIndex}" data-series-column-key="${esc(column.key)}" class="${state.seriesTableEditMode?'series-cell-editing':''}" style="width:${Number(column.width||150)}px;min-width:${Number(column.width||150)}px;max-width:${Number(column.width||150)}px;${seriesStickyColumnStyle(columnIndex,columns,true)}" oncontextmenu="openSeriesColumnContextMenu(event,${columnIndex})" ondblclick="openSeriesColumnContextMenu(event,${columnIndex})"><div class="series-column-head" draggable="${state.seriesTableEditMode&&!isOfflineReadonly()?'true':'false'}" ${state.seriesTableEditMode?`ondragstart="seriesColumnDragStart(event,'${esc(column.key)}')" ondragover="seriesColumnDragOver(event)" ondragleave="seriesColumnDragLeave(event)" ondragend="seriesColumnDragEnd(event)" ondrop="seriesColumnDrop(event,'${esc(column.key)}')"`:''}>${state.seriesTableEditMode?`<span class="series-column-drag-handle" onmousedown="startSeriesAxisDrag(event,'column',${columnIndex})" onclick="event.stopPropagation()" title="拖动选择多列；按住 Option 拖动可排列列">⋮⋮</span><input class="series-column-title-input" value="${esc(column.label)}" aria-label="编辑列标题${esc(column.label)}" title="直接编辑列标题" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="saveSeriesColumnLabel('${esc(column.key)}',this.value)">`:`<span class="series-column-title" title="${esc(column.label)}">${esc(column.label)}</span>`}<button class="series-sort-btn ${state.seriesSortKey===column.key?'active':''}" type="button" aria-label="排序${esc(column.label)}" title="按本列排序" onclick="event.stopPropagation();toggleSeriesColumnSort('${esc(column.key)}')">${window.StellaSeriesAdvanced?.sortSymbol(column.key)||(state.seriesSortKey===column.key?(state.seriesSortDirection==='asc'?'↑':'↓'):'↕')}</button><button class="series-filter-btn ${state.seriesColumnFilters[column.key]?'active':''}" type="button" aria-label="筛选${esc(column.label)}" title="筛选本列" onclick="openSeriesColumnFilter(event,'${esc(column.key)}')">${filterIcon}</button>${state.seriesTableEditMode?`<button class="series-column-remove" title="删除此列" onclick="event.stopPropagation();removeSeriesColumn('${esc(column.key)}')">×</button>`:''}</div>${state.seriesTableEditMode?`<span class="series-column-resizer" title="拖动调整列宽；双击恢复智能列宽" onpointerdown="startSeriesColumnResize(event,'${esc(column.key)}')" ondblclick="resetSeriesColumnWidth(event,'${esc(column.key)}')"></span>`:''}</th>`).join('');
+  const heads=columns.map((column,columnIndex)=>`<th data-series-column-index="${columnIndex}" data-series-column-key="${esc(column.key)}" class="${state.seriesTableEditMode?'series-cell-editing':''}" style="width:${Number(column.width||150)}px;min-width:${Number(column.width||150)}px;max-width:${Number(column.width||150)}px;${seriesStickyColumnStyle(columnIndex,columns,true)}" oncontextmenu="openSeriesColumnContextMenu(event,${columnIndex})" ondblclick="openSeriesColumnContextMenu(event,${columnIndex})"><div class="series-column-head" draggable="${state.seriesTableEditMode&&!isOfflineReadonly()?'true':'false'}" ${state.seriesTableEditMode?`ondragstart="seriesColumnDragStart(event,'${esc(column.key)}')" ondragover="seriesColumnDragOver(event)" ondragleave="seriesColumnDragLeave(event)" ondragend="seriesColumnDragEnd(event)" ondrop="seriesColumnDrop(event,'${esc(column.key)}')"`:''}>${state.seriesTableEditMode?`<span class="series-column-drag-handle" onmousedown="startSeriesAxisDrag(event,'column',${columnIndex})" onclick="event.stopPropagation()" title="拖动选择多列；按住 Option 拖动可排列列">⋮⋮</span><input class="series-column-title-input" value="${esc(column.label)}" aria-label="编辑列标题${esc(column.label)}" title="直接编辑列标题" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="saveSeriesColumnLabel('${esc(column.key)}',this.value)">`:`<span class="series-column-title" title="${esc(column.label)}">${esc(column.label)}</span>`}<button class="series-sort-btn ${state.seriesSortKey===column.key?'active':''}" type="button" aria-label="排序${esc(column.label)}" title="按本列排序" onclick="event.stopPropagation();toggleSeriesColumnSort('${esc(column.key)}')">${window.StellaSeriesAdvanced?.sortSymbol(column.key)||(state.seriesSortKey===column.key?(state.seriesSortDirection==='asc'?'↑':'↓'):'↕')}</button><button class="series-filter-btn ${state.seriesColumnFilters[column.key]?'active':''}" type="button" aria-label="筛选${esc(column.label)}" title="筛选本列" onclick="openSeriesColumnFilter(event,'${esc(column.key)}')">${filterIcon}</button>${state.seriesTableEditMode?`<button class="series-column-remove" title="删除此列" onclick="event.stopPropagation();removeSeriesColumn('${esc(column.key)}')" aria-label="删除此列"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>`:''}</div>${state.seriesTableEditMode?`<span class="series-column-resizer" title="拖动调整列宽；双击恢复智能列宽" onpointerdown="startSeriesColumnResize(event,'${esc(column.key)}')" ondblclick="resetSeriesColumnWidth(event,'${esc(column.key)}')"></span>`:''}</th>`).join('');
   const browseControls=browseLarge?`<div class="series-browse-controls"><span>${items.length} 个子案</span><button class="btn" id="seriesCompleteBrowse" type="button" onclick="toggleSeriesCompleteBrowse(this)">${windowed?'显示完整主表':'返回快速浏览'}</button></div>`:'';
   host.innerHTML = `${browseControls}<div class="series-table-wrap" data-series-edit-mode="${state.seriesTableEditMode?'true':'false'}" ${windowed?'data-series-windowed':''} tabindex="0" aria-label="系列案件主表" oncopy="handleSeriesTableCopy(event)" oncut="handleSeriesTableCut(event)" onpaste="handleSeriesTablePaste(event)" onscroll="scheduleSeriesViewStateSync()"><table class="series-table" ${windowed?`aria-rowcount="${items.length+1}"`:''} style="min-width:${Math.max(900,columns.reduce((sum,c)=>sum+Number(c.width||150),0)+actionWidth+(state.seriesTableEditMode?62:0))}px"><thead><tr ${windowed?'aria-rowindex="1"':''}><th class="series-select-cell ${state.seriesTableEditMode?'':'view-hidden'}" style="${seriesStickyColumnStyle(-1,columns,true)}"><input aria-label="选择所有子案" data-row-count="${items.length}" type="checkbox" onchange="toggleAllSeriesChildren(this.checked)"></th>${heads}<th class="series-actions-cell" style="width:${actionWidth}px;min-width:${actionWidth}px;max-width:${actionWidth}px">操作</th></tr></thead><tbody>${rows||`<tr><td colspan="${columns.length+2}"><div class="empty">没有匹配的子案${state.seriesTableEditMode?'，点击“插入行”即可直接录入':''}</div></td></tr>`}</tbody></table></div>`;
   if(windowed)mountSeriesBrowseRows(host.querySelector('.series-table-wrap'),items.map(item=>item.id),frozenRows,renderRows);
@@ -14677,7 +14766,7 @@ function renderSeriesDetailMappingPanel(){
   const mappingRows = mappings.map(mapping => {
     const source = seriesDetailMappingColumn(mapping.source_key, series)?.label || mapping.source_key;
     const target = detailMappingTarget(mapping.target_key);
-    return `<div class="series-detail-mapping-row"><strong title="${esc(source)}">${esc(source)}</strong><span class="mapping-arrow" aria-hidden="true">→</span><strong title="${esc(target?.section || '')} · ${esc(target?.label || mapping.target_key)}">${esc(target?.section || '')} · ${esc(target?.label || mapping.target_key)}</strong><button class="series-detail-mapping-remove" type="button" aria-label="删除映射" title="删除映射" onclick="removeSeriesDetailMapping('${esc(mapping.source_key)}','${esc(mapping.target_key)}')">×</button></div>`;
+    return `<div class="series-detail-mapping-row"><strong title="${esc(source)}">${esc(source)}</strong><span class="mapping-arrow" aria-hidden="true">→</span><strong title="${esc(target?.section || '')} · ${esc(target?.label || mapping.target_key)}">${esc(target?.section || '')} · ${esc(target?.label || mapping.target_key)}</strong><button class="series-detail-mapping-remove" type="button" aria-label="删除映射" title="删除映射" onclick="removeSeriesDetailMapping('${esc(mapping.source_key)}','${esc(mapping.target_key)}')"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>`;
   }).join('') || '<div class="empty">尚未建立映射。详情页将只显示子案本身已录入的信息。</div>';
   $('seriesSideBody').innerHTML = `<p class="series-detail-mapping-intro">依次点击左侧主表列和右侧详情字段，再建立映射。联系人组和案件备忘映射后，详情页可勾选要显示的内容，主表相应列只显示勾选结果；如果只有一组联系人，则默认显示该组。规则会应用到本系列的全部子案。</p><div class="series-detail-mapping-grid"><section class="series-detail-mapping-column"><h3>1. 选择主表列</h3><div class="series-detail-mapping-options">${sourceOptions}</div></section><section class="series-detail-mapping-column"><h3>2. 映射到详情字段</h3><div class="series-detail-mapping-options">${targetOptions}</div></section></div><div class="series-detail-mapping-cta"><strong>${esc(selectedSource)}</strong><span class="mapping-arrow" aria-hidden="true">→</span><strong>${esc(selectedTarget)}</strong><button class="btn primary" type="button" onclick="addSeriesDetailMapping()" ${draft.sourceKey&&draft.targetKey?'':'disabled'}>建立映射</button></div><section class="series-detail-block"><h3>已建立的映射</h3><div class="series-detail-mapping-list">${mappingRows}</div></section>`;
 }
@@ -15700,29 +15789,78 @@ function commitSeriesIntake() {
 
 const JM_API = '/api/case-manager/judicial-messages';
 const JM_AUTOMATION_API = '/api/case-manager/judicial-automation/settings';
-async function openManualJudicialImport() {
-  $('drawerTitle').textContent='导入司法短信';
-  $('drawerBody').innerHTML=`<section class="detail-section"><p class="jm-help">粘贴短信，或选择文本文件、短信截图。识别后可修改文字；确认导入后沿用现有分析和案件关联流程，不会直接写入开庭或待办。</p><div class="jm-confirm-grid"><div class="full"><label>文本文件或截图</label><input class="input" id="jmImportFile" type="file" accept=".txt,.png,.jpg,.jpeg,.webp"></div><div class="full"><label>短信内容（截图识别后请核对）</label><textarea class="input" id="jmImportText" rows="10" maxlength="100000"></textarea></div><div><label>发件人（可留空）</label><input class="input" id="jmImportSender" maxlength="100"></div><div><label>接收时间（不确定时留空）</label><input class="input" id="jmImportReceived" placeholder="2026-10-20T09:00:00"></div></div><p id="jmImportStatus" class="jm-help" role="status"></p></section>`;
-  $('drawerFoot').innerHTML='<button class="btn" onclick="closeEditor()">取消</button><button class="btn" id="jmImportPreview">读取文件或识别截图</button><button class="btn primary" id="jmImportCommit">确认导入并分析</button>';
-  $('drawerMask').classList.add('show');$('drawer').classList.add('show','detail-mode');
-  let source='manual-text',busy=false;
-  const setBusy=value=>{busy=value;for(const id of ['jmImportPreview','jmImportCommit'])if($(id))$(id).disabled=value;};
-  $('jmImportPreview').onclick=async()=>{
-    if(busy)return;const file=$('jmImportFile').files[0];if(!file)return toast('请先选择文本文件或截图');
-    if(file.size>8*1024*1024)return toast('文件不能超过 8MB');
-    const form=new FormData();form.append('file',file);setBusy(true);$('jmImportStatus').textContent='正在读取，请稍候…';
-    try{const data=await api(JM_API+'/import-preview',{method:'POST',body:form});if(!$('jmImportText'))return;$('jmImportText').value=data.text;source=data.source;$('jmImportStatus').textContent='请核对并修改识别结果，确认后才会导入。';}
-    catch(e){if($('jmImportStatus'))$('jmImportStatus').textContent=e.message;}finally{setBusy(false);}
+function openManualJudicialImport() {
+  if (!requireOnlineAction()) return;
+  const editor = state.editing = { tab: 'judicialMessages', mode: 'import' };
+  const message = formSection('短信内容', '确认后分析并建议关联案件，不会直接创建开庭或待办', `
+    <div class="notice-composer">
+      <textarea id="jmImportText" aria-label="短信内容" maxlength="100000" placeholder="粘贴短信原文，或从文本文件、截图中读取"></textarea>
+      <div class="notice-tools">
+        <input id="jmImportFile" type="file" hidden accept=".txt,.png,.jpg,.jpeg,.webp">
+        <button class="btn notice-file" type="button" onclick="$('jmImportFile').click()">${caseHomeIcon('clip')}选择文件</button>
+        <span id="jmImportName">TXT、PNG、JPG 或 WebP，最大 8 MB</span>
+        <button class="btn notice-run" type="button" id="jmImportPreview" disabled>读取并填入${caseHomeIcon('right', 13)}</button>
+      </div>
+    </div>
+    <p id="jmImportStatus" role="status"></p>`, 'message');
+  const metadata = formSection('收件信息', '不确定时可留空', `<div class="form-grid">
+    ${field('sender', '发件人', '', '', 'text', 'id="jmImportSender" maxlength="100" placeholder="号码或名称"')}
+    ${field('received_at', '接收时间', '', '', 'datetime-local', 'id="jmImportReceived"')}
+  </div>`, 'history');
+  showMatterEditor('新增司法短信', 'message', `<div class="reminder-fields judicial-import">${message}${metadata}</div>`, '确认导入并分析', commit);
+  const commitButton = $('drawerFoot').querySelector('.primary');
+  commitButton.id = 'jmImportCommit';
+  const file = $('jmImportFile'), preview = $('jmImportPreview'), text = $('jmImportText'), status = $('jmImportStatus');
+  const choose = file.nextElementSibling;
+  let source = 'manual-text';
+  const isCurrent = () => state.editing === editor && text.isConnected;
+  const canPreview = () => file.files.length > 0 && file.files[0].size <= 8 * 1024 * 1024;
+  function setBusy(busy) {
+    choose.disabled = commitButton.disabled = text.readOnly = busy;
+    preview.disabled = busy || !canPreview();
+  }
+  file.onchange = () => {
+    const selected = file.files[0];
+    $('jmImportName').textContent = selected?.name || 'TXT、PNG、JPG 或 WebP，最大 8 MB';
+    preview.disabled = !canPreview();
+    status.textContent = selected && preview.disabled ? '文件不能超过 8 MB，请重新选择。' : '';
   };
-  $('jmImportCommit').onclick=async()=>{
-    if(busy)return;const text=$('jmImportText').value.trim();if(!text)return toast('请先粘贴短信或读取文件');
-    const payload={text,source,sender:$('jmImportSender').value,received_at:$('jmImportReceived').value,confirmed:true};setBusy(true);
-    try{const data=await api(JM_API+'/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});closeEditor();await loadJudicialMessages();await openJudicialMessage(data.id);toast(data.duplicate?'该短信已导入，已打开原记录':'已导入，请核对分析和案件关联建议');}
-    catch(e){if($('jmImportStatus'))$('jmImportStatus').textContent=e.message;}finally{setBusy(false);}
+  preview.onclick = async () => {
+    const form = new FormData();
+    form.append('file', file.files[0]);
+    setBusy(true);
+    status.textContent = '正在读取，请稍候…';
+    try {
+      const data = await api(JM_API + '/import-preview', { method: 'POST', body: form });
+      if (!isCurrent()) return;
+      text.value = data.text;
+      source = data.source;
+      status.textContent = '请核对并修改识别结果，确认后才会导入。';
+      text.focus();
+    } catch (error) {
+      if (isCurrent()) status.textContent = error.message;
+    } finally { setBusy(false); }
   };
+  async function commit() {
+    if (!text.value.trim()) return toast('请先粘贴短信或读取文件');
+    const payload = { text: text.value.trim(), source, sender: $('jmImportSender').value,
+      received_at: $('jmImportReceived').value, confirmed: true };
+    setBusy(true);
+    status.textContent = '正在导入并分析…';
+    try {
+      const data = await api(JM_API + '/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      if (activeTab === 'judicialMessages') await loadJudicialMessages();
+      if (!isCurrent()) return;
+      closeEditor();
+      await openJudicialMessage(data.id);
+      toast(data.duplicate ? '该短信已导入，已打开原记录' : '已导入，请核对分析和案件关联建议');
+    } catch (error) {
+      if (isCurrent()) status.textContent = error.message;
+    } finally { setBusy(false); }
+  }
 }
 const JM_STATUS_LABELS = { pending:'待分类', suggested:'建议确认', confirmed:'已归类/关联', auto_written:'自动归入', ignored:'已忽略' };
-const JM_DEST_LABELS = { hearing:'开庭/听证记录', todo:'待办提醒', ledger:'案件台账', memo:'研究备忘录' };
+const JM_DEST_LABELS = { hearing:'开庭/听证记录', todo:'待办提醒', preservation:'财产保全', ledger:'案件台账', memo:'研究备忘录' };
 
 function linkifyJudicialMessageText(value, completeValue = value) {
   const text = String(value ?? '');
@@ -15795,6 +15933,7 @@ async function loadJudicialMessages(preserveScroll = false) {
     toast(e.message || '司法短信加载失败');
   }
   if (activeTab === 'judicialMessages') renderJudicialMessages(preserveScroll);
+  if (activeTab === 'home') await caseHomeRefreshSMS();
 }
 
 function setJudicialFilter(key, value) {
@@ -15807,7 +15946,7 @@ function setJudicialFilter(key, value) {
 
 function toggleJmCategoryDropdown(event) {
   event.stopPropagation();
-  const dd = $('jmCategoryDd');
+  const dd = event.currentTarget.closest('.jm-dd');
   if (!dd) return;
   const wasOpen = dd.classList.contains('open');
   closeJmCategoryDropdown();
@@ -15832,7 +15971,10 @@ document.addEventListener('click', event => {
   if (option) {
     const dd = option.closest('.jm-dd');
     closeJmCategoryDropdown();
-    if (dd && dd.id === 'jmCategoryDd') {
+    if (dd?.id === 'jmReviewCategory') {
+      setJudicialCategory(option.dataset.value);
+      $('jmCategory').focus();
+    } else if (dd && dd.id === 'jmCategoryDd') {
       const value = option.getAttribute('data-value') || '';
       if (String(state.judicialMessages.category || '') !== value) setJudicialFilter('category', value);
     } else if (dd && dd.id === 'listFieldDd') {
@@ -15846,7 +15988,20 @@ document.addEventListener('click', event => {
   }
   if (!event.target.closest('.jm-dd')) closeJmCategoryDropdown();
 });
-document.addEventListener('keydown', event => { if (event.key === 'Escape') closeJmCategoryDropdown(); });
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  if ($('jmReviewCategory')?.classList.contains('open')) {
+    event.preventDefault();
+    closeJmCategoryDropdown();
+    $('jmCategory').focus();
+    return;
+  }
+  closeJmCategoryDropdown();
+  if (!event.defaultPrevented && !event.isComposing && state.editing?.inboxReturn && !document.querySelector('dialog[open]')) {
+    event.preventDefault();
+    closeEditor();
+  }
+});
 
 function toggleListFieldDropdown(event) {
   event.stopPropagation();
@@ -15968,17 +16123,18 @@ function judicialHealthHtml() {
   if(window.StellaPlatform?.judicial_message_input==='manual')return '<div class="jm-status-strip"><div class="jm-status-item ok"><span>支持粘贴短信、文本文件和截图导入；核对后沿用分析与案件关联流程。</span></div></div>';
   const health = state.judicialMessages.statusData;
   if (!health) return `<div class="jm-status-strip"><div class="jm-status-item error"><i class="jm-dot"></i><span class="jm-status-label">运行状态</span><strong>${state.offlineMode ? '离线模式不可读取短信' : '正在检查…'}</strong></div></div>`;
-  const permissionText = health.permission_granted ? '已获读取权限' : '需要完全磁盘访问权限';
-  const syncText = health.source_stale ? '数据库超过24小时未更新' : (health.database_mtime ? `更新于 ${fmt(health.database_mtime)}` : '尚无更新时间');
-  const scanText = health.settings?.last_success_at ? fmt(health.settings.last_success_at) : (health.settings?.last_error ? '最近扫描失败' : '尚未成功扫描');
-  const aiText = health.settings?.ai_enabled ? (health.ai_ready ? `已就绪 · ${health.settings.ai_model}` : '已启用但模型密钥不可用') : '已关闭';
+  const source = judicialSourceStatus(health);
+  const permissionText = { ready:'可以读取', empty:'暂无短信', missing:'请先打开“信息”', permission:'等待授权', unavailable:'暂时无法读取' }[source];
+  const syncText = health.settings?.enabled ? `每 ${judicialInterval(health)} 分钟` : '已关闭';
+  const scanText = health.settings?.last_error ? '上次未完成' : (health.settings?.last_success_at ? fmt(health.settings.last_success_at) : '尚未扫描');
+  const aiText = health.settings?.ai_enabled ? (health.ai_ready ? `已就绪 · ${health.settings.ai_model_label || health.settings.ai_model}` : '已启用但模型密钥不可用') : '已关闭';
   const item = (label, value, tone, title = '') => `<div class="jm-status-item ${tone}"${title ? ` title="${esc(title)}"` : ''}><i class="jm-dot"></i><span class="jm-status-label">${esc(label)}</span><strong>${esc(value)}</strong></div>`;
   return `<div class="jm-status-strip">
-    ${item('数据库权限', permissionText, health.permission_granted ? 'ok' : 'error')}
+    ${item('Mac 信息', permissionText, source === 'ready' ? 'ok' : 'warn')}
     <i class="jm-status-sep"></i>
-    ${item('Mac 同步', syncText, health.source_stale ? 'warn' : 'ok')}
+    ${item('定时读取', syncText, health.settings?.enabled ? 'ok' : '')}
     <i class="jm-status-sep"></i>
-    ${item('最近扫描', scanText, health.settings?.last_error ? 'error' : 'ok', health.settings?.last_error || '')}
+    ${item('最近扫描', scanText, health.settings?.last_error ? 'warn' : (health.settings?.last_success_at ? 'ok' : ''))}
     <i class="jm-status-sep"></i>
     ${item('智能分析', aiText, health.settings?.ai_enabled && !health.ai_ready ? 'warn' : 'ok')}
   </div>`;
@@ -15991,6 +16147,14 @@ function renderJudicialMessages(preserveScroll = false) {
   const jm = state.judicialMessages;
   const counts = jm.statusData?.counts || {};
   const newCount = Number(jm.statusData?.new_count || 0);
+  const source = judicialSourceStatus(jm.statusData);
+  const manual = judicialManualOnly();
+  const unfiltered = !jm.q && !jm.category && !jm.status && !jm.dateFrom && !jm.dateTo && !jm.newOnly;
+  if (!manual && !state.offlineMode && source && !jm.items.length && !jm.total && unfiltered &&
+      (source !== 'ready' || !jm.statusData.settings?.last_success_at)) {
+    content.innerHTML = judicialSetupWelcome();
+    return;
+  }
   const statusTabs = ['', 'pending', 'suggested', 'confirmed', 'auto_written'].map(status => {
     const label = status ? JM_STATUS_LABELS[status] : '全部';
     const count = status ? Number(counts[status] || 0) : Object.values(counts).reduce((sum,value)=>sum+Number(value||0),0);
@@ -16012,7 +16176,9 @@ function renderJudicialMessages(preserveScroll = false) {
       <div class="jm-card-meta"><span>收到：${esc(fmt(item.received_at))}</span><span>案号：${esc((JSON.parse(item.case_numbers_json || '[]')).join('、') || '未识别')}</span><span>${item.workflow_status === 'suggested' ? '建议关联' : '关联'}：${esc(item.case_title || '待关联')}</span><span>类别/案件置信：${Number(item.category_confidence||0)}% / ${Number(item.case_confidence||0)}%</span></div></div>
       <div class="jm-actions">${action}</div>
     </article>`;
-  }).join('') : `<div class="empty">当前筛选条件下没有司法短信</div>`;
+  }).join('') : `<div class="empty">${unfiltered && !manual && source === 'ready'
+    ? '还没有识别到司法短信。手机上有、这里没有？请打开「同步助手」。'
+    : '当前筛选条件下没有司法短信'}</div>`;
   const totalPages = Math.max(1, Math.ceil(jm.total / jm.pageSize));
   const pagerHtml = totalPages > 1 ? `<div class="jm-pager"><button class="btn" ${jm.page<=1?'disabled':''} onclick="state.judicialMessages.page=${jm.page - 1};loadJudicialMessages()">上一页</button><span>第 ${jm.page}/${totalPages} 页 · 共 ${jm.total} 条</span><button class="btn" ${jm.page>=totalPages?'disabled':''} onclick="state.judicialMessages.page=${jm.page + 1};loadJudicialMessages()">下一页</button></div>` : '';
   content.innerHTML = `<section class="jm-page">
@@ -16023,9 +16189,11 @@ function renderJudicialMessages(preserveScroll = false) {
           <div class="jm-hero-title"><h2>司法短信</h2><span class="jm-hero-total">共 ${jm.total} 条</span>${newCount ? `<span class="jm-hero-new">${newCount} 条新增</span>` : ''}</div>
           ${judicialHealthHtml()}
           <div class="jm-hero-actions">
-            <button class="jm-ghost-btn" title="同步与权限诊断" onclick="openJudicialPermissionGuide()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6.5 4.5 13L16.5 12H21"/></svg>权限诊断</button>
+            ${manual || (source && source !== 'ready') ? '' : `<button class="jm-ghost-btn" title="检查短信同步与读取权限" onclick="openJudicialPermissionGuide()">${caseHomeIcon('chat')}同步助手</button>`}
             <button class="jm-ghost-btn" title="司法短信设置" onclick="openJudicialSettings()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.4"/><circle cx="10" cy="17" r="2.4"/></svg>设置</button>
-            <button class="jm-scan-btn" onclick="scanJudicialMessages(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.9 4.9 4.9 1.9-4.9 1.9L12 17l-1.9-4.8-4.9-1.9 4.9-1.9L12 3.5z"/><path d="M19.2 15.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"/></svg><span class="jm-scan-label">立即扫描</span></button>
+            ${!manual && source && source !== 'ready'
+              ? `<button class="jm-scan-btn" onclick="openJudicialPermissionGuide()">继续设置</button>`
+              : `<button class="jm-scan-btn" onclick="scanJudicialMessages(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.9 4.9 4.9 1.9-4.9 1.9L12 17l-1.9-4.8-4.9-1.9 4.9-1.9L12 3.5z"/><path d="M19.2 15.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"/></svg><span class="jm-scan-label">${manual ? '导入短信' : '立即扫描'}</span></button>`}
           </div>
         </div>
         <div class="jm-filter-row">
@@ -16050,8 +16218,12 @@ function renderJudicialMessages(preserveScroll = false) {
   }
 }
 
-async function scanJudicialMessages(button) {
+let judicialScanBusy = false;
+async function scanJudicialMessages(button, setup = false) {
+  if (judicialManualOnly()) return openManualJudicialImport();
+  if (judicialScanBusy) return toast('正在扫描，请稍候');
   if (!requireOnlineAction()) return;
+  judicialScanBusy = true;
   const label = button?.querySelector('.jm-scan-label');
   const old = label ? label.textContent : button?.textContent;
   if (button) {
@@ -16061,11 +16233,16 @@ async function scanJudicialMessages(button) {
   try {
     const result = await api(`${JM_API}/scan`, { method:'POST' });
     const repaired = Number(result.repaired_count || 0);
-    toast(`扫描完成：读取 ${result.scanned || 0} 条，新增 ${result.candidates || 0} 条${repaired ? `，补全 ${repaired} 条` : ''}，自动写入 ${result.auto_written || 0} 条`);
+    if (!setup || !button.isConnected) toast(`扫描完成：读取 ${result.scanned || 0} 条，新增 ${result.candidates || 0} 条${repaired ? `，补全 ${repaired} 条` : ''}，自动写入 ${result.auto_written || 0} 条`);
     await loadJudicialMessages();
-    await loadDashboard();
-  } catch (e) { toast(e.message || '扫描失败'); }
+    await loadDashboard().catch(() => toast('扫描已完成，首页统计暂未刷新'));
+    return result;
+  } catch (e) {
+    if (setup && button.isConnected) throw e;
+    toast(e.message || '扫描失败');
+  }
   finally {
+    judicialScanBusy = false;
     if (button) {
       button.disabled = false;
       if (label) label.textContent = old; else button.textContent = old || '立即扫描';
@@ -16074,23 +16251,200 @@ async function scanJudicialMessages(button) {
 }
 
 let judicialDocumentGlow = null;
+let judicialDetailSequence = 0;
 
-async function openJudicialMessage(messageId) {
+function judicialPreservationFiles(item) {
+  return (item.documents || []).filter(doc => doc.preservation_available && !doc.preservation_conflict && doc.sha256 &&
+    ['waiting_confirmation','downloaded','verified','archived'].includes(doc.status));
+}
+
+function judicialPreservationGroup(item, record, index) {
+  const ids = new Set(record.document_ids || []);
+  const files = judicialPreservationFiles(item);
+  return `<fieldset class="jm-property">
+    <legend>财产保全 · 第 ${index + 1} 项</legend>
+    <button type="button" class="btn" data-remove-property onclick="removeJudicialProperty(this)">移除本项</button>
+    <div class="jm-terms">
+      ${field('preservation_type', '保全类型', record.preservation_type, '', 'text', 'placeholder="查封、冻结或扣押"')}
+      ${field('start_at', '起算日期', record.start_at, '', 'date')}
+      ${field('period_years', '期限（年）', record.period_years, '', 'number', 'step="any" min="0"')}
+      ${field('deadline_at', '截止日期', record.deadline_at, '', 'date')}
+    </div>
+    ${area('asset_content', '具体财产', formatPreservationText(record.asset_content))}
+    ${field('renewal_court', '原保全法院', record.renewal_court, '', 'text', 'data-apex-tribunal="court" maxlength="120" placeholder="请核对办理保全的法院"')}
+    <div class="jm-references"><strong>续封参考文书</strong>
+      ${files.map(doc => `<label><input type="checkbox" name="jmReference" value="${Number(doc.id)}" ${ids.has(Number(doc.id))?'checked':''}>
+        <span>${esc(doc.original_filename || doc.final_filename || doc.relative_path || '送达文书')}</span></label>`).join('')}
+    </div>
+  </fieldset>`;
+}
+
+function judicialPreservationEditor(item) {
+  const draft = item.preservation_suggestion || {};
+  const rows = draft.records?.length ? draft.records : [{document_ids:draft.document_ids?.length === 1 ? draft.document_ids : []}];
+  return `<div class="jm-preservation full" id="jmPreservation" hidden>
+    <p>核对财产、截止日期和对应文书后一起写入。所选文书将自动归档并关联，供到期前 45 天内生成续封申请书使用。</p>
+    ${draft.warning ? `<p class="jm-caution">${esc(draft.warning)}</p>` : ''}
+    <div id="jmProperties">${rows.map((row, index) => judicialPreservationGroup(item, row, index)).join('')}</div>
+    <button type="button" class="btn" onclick="addJudicialProperty()">${caseHomeIcon('plus')}添加保全事项</button>
+  </div>`;
+}
+
+function addJudicialProperty() {
+  const box = $('jmProperties');
+  if (box.childElementCount >= 100) return toast('每次最多写入 100 项');
+  const item = state.judicialMessages.selected;
+  const ids = item.preservation_suggestion?.document_ids || [];
+  $('jmPreservation').dataset.edited = 'true';
+  box.insertAdjacentHTML('beforeend', judicialPreservationGroup(item, {document_ids:ids.length === 1 ? ids : []}, box.childElementCount));
+  refreshJudicialPropertySummary();
+  box.lastElementChild.querySelector('input').focus();
+}
+
+function removeJudicialProperty(button) {
+  const box = $('jmProperties');
+  if (box.childElementCount < 2) return toast('如不写入，请取消勾选“财产保全”');
+  $('jmPreservation').dataset.edited = 'true';
+  button.closest('fieldset').remove();
+  box.querySelectorAll('legend').forEach((el, index) => { el.textContent = `财产保全 · 第 ${index + 1} 项`; });
+  refreshJudicialPropertySummary();
+}
+
+function refreshJudicialPropertySummary() {
+  const jump = $('jmJumpProperties');
+  if (!jump) return;
+  const panel = $('jmPreservation');
+  jump.hidden = !panel || panel.hidden;
+  if (jump.hidden) return;
+  const dates = [...panel.querySelectorAll('[name="deadline_at"]')].map(input => input.value).sort();
+  const due = dates[0] ? `${dates.length > 1 ? '最早 ' : ''}${dates[0]} 到期` : '待补全截止日期';
+  jump.textContent = `核对 ${dates.length} 项财产 · ${due}  ›`;
+}
+
+function judicialPreservationPayload() {
+  const rows = [];
+  for (const group of $('jmProperties').children) {
+    const value = name => group.querySelector(`[name="${name}"]`).value.trim();
+    const fields = ['preservation_type','asset_content','start_at','deadline_at','period_years','renewal_court'];
+    const row = Object.fromEntries(fields.map(key => [key, value(key)]));
+    row.document_ids = [...group.querySelectorAll('[name="jmReference"]:checked')].map(input => Number(input.value));
+    const missing = ['preservation_type','asset_content','deadline_at'].find(key => !row[key]);
+    if (missing || row.start_at > row.deadline_at || !row.document_ids.length) {
+      const label = missing ? '请补全保全类型、具体财产和截止日期' :
+        row.start_at > row.deadline_at ? '截止日期不能早于起算日期' : '请勾选对应的送达文书';
+      toast(`第 ${rows.length + 1} 项，${label}`);
+      group.querySelector(`[name="${missing || (row.start_at > row.deadline_at ? 'deadline_at' : 'jmReference')}"]`)?.focus();
+      return null;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function scanJudicialPreservation(button) {
+  const item = state.judicialMessages.selected;
+  const panel = $('jmPreservation');
+  if (panel.dataset.edited) return toast('已修改保全信息。为避免覆盖，重新打开短信后再识别。');
+  const confirm = $('jmConfirmAction');
+  if (confirm) confirm.disabled = true;
+  button.disabled = true;
+  button.textContent = '正在识别扫描件…';
+  try {
+    const result = await api(`${JM_API}/${item.id}/preservation-scan`, {method:'POST'});
+    if (state.judicialMessages.selected !== item || !panel.isConnected || globalThis.judicialConfirmBusy) return;
+    if (panel.dataset.edited) return toast('保全信息已修改，已保留当前内容');
+    const draft = result.preservation_suggestion;
+    if (!draft?.detected) return toast(draft?.warning || '未识别到保全事项，请核对原件');
+    item.preservation_suggestion = draft;
+    panel.outerHTML = judicialPreservationEditor(item);
+    document.querySelector('[name="jmDestination"][value="preservation"]').checked = true;
+    if ($('jmCategory') && ['', '材料或电子送达','裁判文书送达'].includes($('jmCategory').value)) setJudicialCategory('保全/执行');
+    updateJudicialConfirmLabel();
+    $('jmPreservation').scrollIntoView({block:'start'});
+  } catch (error) { toast(error.message || '扫描件识别失败，请核对原件'); }
+  finally {
+    if (confirm) confirm.disabled = false;
+    button.disabled = false;
+    button.textContent = '识别保全扫描件';
+  }
+}
+
+function setJudicialCategory(value) {
+  const button = $('jmCategory');
+  button.value = value;
+  button.querySelector('.jm-dd-label').textContent = value;
+  button.parentElement.querySelectorAll('.jm-dd-option').forEach(option => {
+    option.classList.toggle('active', option.dataset.value === value);
+    option.setAttribute('aria-selected', String(option.dataset.value === value));
+  });
+}
+
+function judicialReview(item, selectedCase, selectedCaseTitle, destinations, autoLinked) {
+  const extracted = item.extracted || {};
+  const linked = (item.links || []).filter(link => link.target_type === 'preservation');
+  const draft = item.preservation_suggestion;
+  const local = !!draft && !linked.length;
+  const hasFiles = local && judicialPreservationFiles(item).length > 0;
+  const allowed = Object.entries(JM_DEST_LABELS).filter(([key]) =>
+    key === 'preservation' ? local && (!autoLinked || hasFiles) : !autoLinked);
+  const category = item.category || '';
+  const categories = new Set([...(state.judicialMessages.categories || []), category, '保全/执行'].filter(Boolean));
+  const options = [...categories].map(value => `<button class="jm-dd-option ${value===category?'active':''}" type="button" role="option" aria-selected="${value===category}" data-value="${esc(value)}">${esc(value)}</button>`).join('');
+  const targets = allowed.map(([value,label]) => {
+    const disabled = value === 'preservation' && !hasFiles;
+    return `<label><input type="checkbox" name="jmDestination" value="${value}" ${disabled ? 'disabled' : destinations.has(value) ? 'checked' : ''} onchange="updateJudicialConfirmLabel()">${esc(label)}</label>`;
+  }).join('');
+  return `<section class="matter-block jm-review">
+    <h3>${caseDetailIcon('case')}${autoLinked ? '自动关联结果' : '确认分类与关联'}</h3>
+    <div class="jm-confirm-grid">
+      ${autoLinked ? `<div class="full"><label>已关联案件</label><strong>${esc(item.case_title || selectedCaseTitle || '未找到关联案件')}</strong></div>` : `
+        <div class="full case-picker jm-case-picker"><label for="jmCaseSearch">关联案件</label><input type="hidden" id="jmCaseId" value="${selectedCase || ''}"><input class="input" id="jmCaseSearch" value="${esc(selectedCaseTitle)}" placeholder="按案件名称、案号、当事人或系列子案搜索" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="jmCaseLookupResults"><div class="lookup-results" id="jmCaseLookupResults" role="listbox"></div></div>
+        <div><label for="jmCategory">事项类别</label><div class="jm-dd" id="jmReviewCategory">
+          <button type="button" class="jm-field jm-dd-trigger" id="jmCategory" value="${esc(category)}" aria-haspopup="listbox" aria-expanded="false" onclick="toggleJmCategoryDropdown(event)"><span class="jm-dd-label">${esc(category || '选择事项类别')}</span><span class="jm-dd-caret"></span></button>
+          <div class="jm-dd-menu" role="listbox" aria-label="事项类别">${options}</div></div></div>
+        <div><label for="jmCaseNo">案号</label><input class="input" id="jmCaseNo" value="${esc((item.case_numbers || [])[0] || '')}"></div>`}
+      ${linked.map(link => `<div class="full jm-written"><strong>已写入财产保全 · ${esc(link.preservation_type)} · ${esc(link.deadline_at)} 到期</strong>
+        <p>${esc(formatPreservationText(link.asset_content))}</p><small>续封参考材料 ${Number(link.renewal_material_count || 0)} 份</small></div>`).join('')}
+      ${targets ? `<div class="full"><label id="jmTargetsLabel">写入目标${autoLinked ? '' : '（可多选）'}</label>
+        <div class="jm-destinations" role="group" aria-labelledby="jmTargetsLabel">${targets}</div>
+        ${local && !hasFiles ? '<p class="jm-help">取得并核对送达原件后可写入财产保全。</p>' : ''}
+      </div>` : ''}
+      ${hasFiles ? judicialPreservationEditor(item) : ''}
+      ${!autoLinked ? `<details class="full jm-other-fields" ${draft?.detected ? '' : 'open'}>
+        <summary>事项信息${caseHomeIcon('right',14)}</summary><div class="jm-confirm-grid">
+        <div><label for="jmEventType">事项类型</label><input class="input" id="jmEventType" value="${esc(extracted.event_type || category)}"></div>
+        <div><label for="jmEventAt">时间 / 截止时间</label><input class="input" id="jmEventAt" type="datetime-local" value="${esc(String(extracted.event_at || '').replace(' ','T').slice(0,16))}"></div>
+        <div class="full"><label for="jmLocation">地点</label><input class="input" id="jmLocation" value="${esc(extracted.location || '')}"></div>
+        <div class="full"><label for="jmSummary">事项摘要</label><textarea id="jmSummary">${esc(extracted.summary || '')}</textarea></div>
+        <p class="full jm-help">开庭记录同步到案件台账和日历。研究备忘录单独创建，保留案件原有备注。</p>
+        </div></details>` : ''}
+    </div></section>`;
+}
+
+
+async function openJudicialMessage(messageId, inbox = null) {
   if (!requireOnlineAction()) return;
+  const editor = state.editing;
+  const sequence = ++judicialDetailSequence;
   try {
     const [item, caseData] = await Promise.all([api(`${JM_API}/${messageId}`), ApexCasePicker.load('', {request: api})]);
+    // A dismissed list or a closed drawer must not be reopened by a late request.
+    if (inbox && (activeTab !== 'home' || !inbox.button.isConnected ||
+        inbox.button.closest('dialog:not([open])') || $('drawer').classList.contains('show'))) return;
+    if (sequence !== judicialDetailSequence || state.editing !== editor) return;
     state.judicialMessages.selected = item;
     let cases = ApexCasePicker.flatten(caseData);
     (item.candidate_cases || []).forEach(candidate => { if (!cases.some(row=>Number(row.id)===Number(candidate.id))) cases.push({id:candidate.id,title:candidate.title}); });
     state.judicialMessages.cases = cases;
-    const extracted = item.extracted || {};
     const selectedCase = Number(item.matched_case_id || item.suggested_case_id || 0);
     const selectedDestinations = new Set(item.default_destinations || ['ledger']);
     const autoLinked = item.workflow_status === 'auto_written';
     const selectedCaseTitle = cases.find(row=>Number(row.id)===selectedCase)?.title || '';
-    const categories = state.judicialMessages.categories?.length ? state.judicialMessages.categories : [item.category].filter(Boolean);
-    const categoryOptions = categories.map(value=>`<option value="${esc(value)}" ${value===item.category?'selected':''}>${esc(value)}</option>`).join('');
-    const destinationHtml = Object.entries(JM_DEST_LABELS).map(([value,label])=>`<label><input type="checkbox" name="jmDestination" value="${value}" ${selectedDestinations.has(value)?'checked':''} onchange="updateJudicialConfirmLabel()"> ${label}</label>`).join('');
+    const draft = item.preservation_suggestion;
+    if (selectedDestinations.has('preservation') && (autoLinked || item.workflow_status === 'confirmed')) {
+      selectedDestinations.clear();
+      selectedDestinations.add('preservation');
+    }
     const links = (item.links || []).map(link => {
       const label = link.reminder_status || JM_DEST_LABELS[link.target_type] || (link.target_type === 'appeal' ? '上诉/异议期' : link.target_type);
       return `<span class="tag">${esc(label)} #${Number(link.target_id)}</span>`;
@@ -16126,44 +16480,59 @@ async function openJudicialMessage(messageId) {
         : `browserJudicialDocument(${item.id},${doc.id})`;
       const receiptHint = isCourtDelivery ? ({confirmed:'已反馈签收回执',unconfirmed:'签收回执未确认',not_submitted:'尚未反馈签收回执'}[doc.court_receipt_status] || '尚未反馈签收回执') : '';
       const receiptAction = isCourtDelivery && doc.court_receipt_status === 'unconfirmed' ? '请重试或打开法院链接核实' : '';
-      return `<tr><td>${esc(doc.original_filename || doc.source_url || '法院文书')}</td><td class="jm-document-status" data-jm-download-status="${item.id}:${doc.id}"><div class="jm-document-status-lines"><span>${esc(documentStatus[doc.status] || doc.status)}</span>${receiptHint ? `<span>${esc(receiptHint)}</span>` : ''}</div></td>
+      return `<tr><td>${caseHomeIcon('doc',17)}<span>${esc(doc.original_filename || doc.source_url || '法院文书')}</span></td><td class="jm-document-status" data-jm-download-status="${item.id}:${doc.id}"><div class="jm-document-status-lines"><span>${esc(documentStatus[doc.status] || doc.status)}</span>${receiptHint ? `<span>${esc(receiptHint)}</span>` : ''}</div></td>
         <td>${esc([documentHint, receiptAction].filter(Boolean).join('；'))}</td><td style="white-space:nowrap">
           ${canDownload&&!isBatchDownload?`<button class="btn" data-jm-download="${item.id}:${doc.id}" onclick="downloadJudicialDocument(${item.id},${doc.id})">${downloadLabel}</button>`:''}
           ${doc.status==='needs_login'&&doc.source_kind==='url'&&!isCourtDelivery?`<button class="btn" onclick="${takeoverAction}">${isGdemsDelivery?'在此验证并归档':takeoverLabel}</button>`:''}
           ${doc.status==='needs_login'?`<button class="btn" onclick="importJudicialDocument(${item.id},${doc.id})">手动导入</button>`:''}
-          ${canArchive?`<button class="btn primary" onclick="archiveJudicialDocument(${item.id},${doc.id})">确认案件并归档</button>`:''}
-          ${doc.status==='archived'?`<button class="btn" onclick="openJudicialDocument(${item.id},${doc.id})">打开文件</button>`:''}
+          ${canArchive?`<button class="btn" onclick="archiveJudicialDocument(${item.id},${doc.id})">确认案件并归档</button>`:''}
+          ${canArchive || doc.status==='archived'?`<button class="btn" onclick="openJudicialDocument(${item.id},${doc.id})">${canArchive ? '定位原件' : '打开文件'}</button>`:''}
         </td></tr>`;
     }).join('');
-    $('drawerTitle').textContent = `司法短信 · ${item.status_label || ''}`;
+    matterTitle('chat','司法短信',item.status_label);
     if (judicialDocumentGlow) { judicialDocumentGlow.finish(); judicialDocumentGlow = null; }
-    $('drawerBody').innerHTML = `<div class="jm-detail-view"><section class="detail-section jm-detail-section"><h3>原始短信</h3><div class="jm-section-content jm-source-content"><div class="jm-raw">${linkifyJudicialMessageText(item.raw_body || '正文已按隐私规则清除')}</div><div class="jm-meta-grid"><div class="jm-meta-item"><small>发件人</small><span>${esc(item.sender || '')}</span></div><div class="jm-meta-item"><small>接收时间</small><span>${esc(fmt(item.received_at))}</span></div><div class="jm-meta-item"><small>识别机构</small><span>${esc(item.institution || '')}</span></div><div class="jm-meta-item"><small>识别案号</small><span>${esc((item.case_numbers || []).join('、'))}</span></div><div class="jm-meta-item"><small>AI 模型</small><span>${esc(item.ai_model || '未使用/不可用')}</span></div><div class="jm-meta-item"><small>已写入</small><span>${links || '无'}</span></div>${item.analysis_error ? `<div class="jm-meta-item"><small>分析提示</small><span>${esc(item.analysis_error)}</span></div>` : ''}</div></div></section>
-      <section class="detail-section jm-detail-section"><div class="jm-document-heading"><h3>送达文书</h3><div class="jm-document-heading-actions">${documentBatchActions.join('')}</div></div><div class="jm-section-content">
+    const info = [
+      ['识别机构', item.institution], ['识别案号', (item.case_numbers || []).join('、')],
+      ['AI 模型', item.ai_model || '未使用'], ['分析提示', item.analysis_error]
+    ].filter(([,value]) => value).map(([label,value]) =>
+      `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('');
+    const canScan = draft?.can_scan && judicialPreservationFiles(item).length;
+    $('drawerBody').innerHTML = `<div class="jm-detail-view matter-sheet">
+      <section class="matter-block jm-original">
+        <header><h3>${courtIcon('chat')}原始短信</h3><span>${esc(item.sender)}</span><time>${esc(fmt(item.received_at))}</time></header>
+        <div class="jm-raw">${linkifyJudicialMessageText(item.raw_body || '正文已按隐私规则清除')}</div>
+        <dl>${info}<div><dt>已写入</dt><dd>${links || '无'}</dd></div></dl>
+      </section>
+      <section class="matter-block jm-delivery">
+        <div class="jm-document-heading"><h3>${caseHomeIcon('doc',18)}送达文书</h3><div class="jm-document-heading-actions">
+          ${canScan ? '<button type="button" class="btn" onclick="scanJudicialPreservation(this)">识别保全扫描件</button>' : ''}${documentBatchActions.join('')}
+        </div></div>
         <div id="jmDownloadProgress" hidden></div>
-        ${documentRows?`<div class="jm-document-glow-host"><div class="jm-document-glow-content"><div class="mini-table-wrap jm-document-table"><table class="mini-table"><thead><tr><th>文件/来源</th><th>状态</th><th>提示/归档位置</th><th>操作</th></tr></thead><tbody>${documentRows}</tbody></table></div></div></div>`:'<p class="muted">这条短信中暂未发现文书链接或附件。</p>'}
-        ${pendingService ? `<p class="jm-help">核对一张网的送达记录后，在案件的「案号」中填写相应判决的送达日期。</p>${pendingServiceCaseId ? `<button type="button" class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${pendingServiceCaseId})">打开关联案件</button>` : ''}` : ''}
-        <p class="jm-help">获取人民法院在线服务的文书时，可能向法院反馈签收回执并影响签收时间。文件状态和回执状态分别显示。需要验证的送达页可在此继续处理。未绑定本地文件夹时，文书保存在暂存区，绑定后可归档。</p>
-      </div></section>
-      <section class="detail-section jm-detail-section"><h3>${autoLinked ? '自动关联结果' : '确认分类与关联'}</h3><div class="jm-confirm-grid jm-section-content">
-        ${autoLinked ? `<div class="full"><label>已关联案件</label><strong>${esc(item.case_title || selectedCaseTitle || '未找到关联案件')}</strong></div>` : `
-        <div class="full case-picker jm-case-picker"><label>关联案件</label><input type="hidden" id="jmCaseId" value="${selectedCase || ''}"><input class="input" id="jmCaseSearch" value="${esc(selectedCaseTitle)}" placeholder="输入案件名称、案号或当事人搜索" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="jmCaseLookupResults"><div class="lookup-results" id="jmCaseLookupResults" role="listbox"></div><p class="jm-help">可按案件名称、案号、当事人、案由或系列子案信息搜索。</p></div>
-        <div><label>事项类别</label><select id="jmCategory">${categoryOptions}</select></div>
-        <div><label>案号</label><input class="input" id="jmCaseNo" value="${esc((item.case_numbers || [])[0] || '')}"></div>
-        <div><label>事项类型</label><input class="input" id="jmEventType" value="${esc(extracted.event_type || item.category || '')}"></div>
-        <div><label>时间/截止时间</label><input class="input" id="jmEventAt" type="datetime-local" value="${esc(String(extracted.event_at || '').replace(' ','T').slice(0,16))}"></div>
-        <div class="full"><label>地点</label><input class="input" id="jmLocation" value="${esc(extracted.location || '')}"></div>
-        <div class="full"><label>事项摘要</label><textarea id="jmSummary">${esc(extracted.summary || '')}</textarea></div>
-        <div class="full"><label>写入目标（可多选）</label><div class="jm-destinations">${destinationHtml}</div><p class="jm-help">开庭记录会复用现有案件台账和日历同步。研究备忘录会单独创建，不覆盖案件基本信息中的备忘字段。</p></div>`}
-      </div></section></div>`;
+        ${documentRows?`<div class="jm-document-glow-host"><div class="jm-document-glow-content"><div class="jm-document-table"><table class="mini-table" aria-label="送达文书及签收状态"><tbody>${documentRows}</tbody></table></div></div></div>`:'<p class="jm-help">这条短信中暂未发现文书链接或附件。</p>'}
+        ${draft && judicialPreservationFiles(item).length ? `<button type="button" hidden id="jmJumpProperties" onclick="$('jmPreservation').scrollIntoView({block:'start'})"></button>` : ''}
+        ${pendingService ? `<p class="jm-help">核对一张网的送达记录后，在案件的「案号」中填写相应判决的送达日期。</p>${pendingServiceCaseId ? `<button class="btn" onclick="closeEditor();switchTab('cases');openDetail('cases', ${pendingServiceCaseId})">打开关联案件</button>` : ''}` : ''}
+        ${documentRows ? '<p class="jm-help">获取法院文书可能反馈签收回执并影响签收时间。未绑定案件文件夹时，文书先存入暂存区。</p>' : ''}
+        ${item.documents?.some(doc => doc.preservation_conflict) ? '<p class="jm-caution">有文书与短信案号不一致，未自动选中。请核对原件及案件，单独确认归档。</p>' :
+          draft?.detected && !judicialPreservationFiles(item).length ? '<p class="jm-caution">识别到财产保全。请先获取可用的送达原件，再核对财产和截止日期。</p>' : ''}
+      </section>
+      ${judicialReview(item, selectedCase, selectedCaseTitle || item.case_title, selectedDestinations, autoLinked)}
+    </div>`;
     const controls = autoLinked
-      ? `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button><button class="btn danger" onclick="undoJudicialMessage(${item.id})">撤销自动归入</button>${hasUnarchivedJudicialDocuments(item) ? `<button class="btn primary" onclick="confirmJudicialMessage(${item.id}, true)">保存送达文书</button>` : ''}`
+      ? `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button><button class="btn danger" onclick="undoJudicialMessage(${item.id})">撤销自动归入</button>${hasUnarchivedJudicialDocuments(item) || $('jmPreservation') ? `<button class="btn primary" id="jmConfirmAction" onclick="confirmJudicialMessage(${item.id}, !document.querySelector('[name=jmDestination]:checked'))">保存送达文书</button>` : ''}`
       : `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn danger" onclick="bulkDeleteJudicialMessages([${item.id}])">删除短信</button>${['pending','suggested'].includes(item.workflow_status)?`<button class="btn" onclick="reanalyzeJudicialMessage(${item.id})">重新分析</button><button class="btn danger" title="仅忽略本条，不影响后续短信" onclick="ignoreJudicialMessage(${item.id})">忽略本条</button>`:''}<button class="btn primary" id="jmConfirmAction" onclick="confirmJudicialMessage(${item.id})">确认并写入</button>`;
     if (!autoLinked) ApexCasePicker.attach({ input: $('jmCaseSearch'), menu: $('jmCaseLookupResults'), request: api, value: selectedCase,
       onInput: () => { $('jmCaseId').value = ''; },
       onSelect: selected => { $('jmCaseId').value = String(selected.id); $('jmCaseSearch').value = selected.title || ''; } });
     $('drawerFoot').innerHTML = controls;
     updateJudicialConfirmLabel();
+    state.editing = {tab:'judicialMessages', mode:'detail', inboxReturn:inbox?.back || editor?.inboxReturn};
+    $('drawer').classList.remove('edit-wide');
+    if (inbox) {
+      caseHomeClosePanel();
+      $('drawerBody').scrollTop = 0;
+    }
     $('drawerMask').classList.add('show'); $('drawer').classList.add('show','detail-mode');
+    $('drawerCloseButton').focus({preventScroll:true});
     renderJudicialDownloadProgress();
     resumeJudicialDownloadProgress();
     if (Number(item.is_new || 0)) markJudicialMessagesRead([item.id], false);
@@ -16180,7 +16549,21 @@ function updateJudicialConfirmLabel() {
   const item = state.judicialMessages.selected;
   const hearing = Boolean(document.querySelector('input[name="jmDestination"][value="hearing"]:checked'));
   const documents = hasUnarchivedJudicialDocuments(item);
-  if (hearing && documents) button.textContent = '确认开庭并处理文书';
+  const preservation = document.querySelector('[name="jmDestination"][value="preservation"]:checked');
+  const panel = $('jmPreservation');
+  if (panel) {
+    panel.hidden = !preservation;
+    panel.oninput = panel.onchange = event => {
+      panel.dataset.edited = 'true';
+      if (event.target.name === 'deadline_at') refreshJudicialPropertySummary();
+    };
+    refreshJudicialPropertySummary();
+  }
+  const auto = item?.workflow_status === 'auto_written';
+  button.hidden = auto && !preservation && !documents;
+  if (preservation) button.textContent = '写入财产保全并绑定文书';
+  else if (auto) button.textContent = '保存送达文书';
+  else if (hearing && documents) button.textContent = '确认开庭并处理文书';
   else if (hearing) button.textContent = '确认并添加开庭';
   else if (documents) button.textContent = '确认并归档文书';
   else button.textContent = item?.workflow_status === 'confirmed' ? '补充写入' : '确认并写入';
@@ -16476,11 +16859,18 @@ async function confirmJudicialMessage(messageId, archiveOnly = false) {
   if (globalThis.judicialConfirmBusy) return;
   const selected = state.judicialMessages.selected;
   const destinations = archiveOnly ? [] : [...document.querySelectorAll('input[name="jmDestination"]:checked')].map(input=>input.value);
+  const auto = selected?.workflow_status === 'auto_written';
   const payload = {
-    case_id:Number((archiveOnly ? selected?.matched_case_id : $('jmCaseId')?.value) || 0), category:(archiveOnly ? selected?.category : $('jmCategory')?.value) || '', destinations,
+    case_id:Number((archiveOnly || auto ? selected?.matched_case_id : $('jmCaseId')?.value) || 0), category:(archiveOnly || auto ? selected?.category : $('jmCategory')?.value) || '', destinations,
     fields:{ case_no:$('jmCaseNo')?.value || '', event_type:$('jmEventType')?.value || '', event_at:$('jmEventAt')?.value || '', location:$('jmLocation')?.value || '', summary:$('jmSummary')?.value || '' }
   };
   if (!payload.case_id || (!archiveOnly && (!payload.category || !destinations.length))) return toast('请选择案件、类别和至少一个写入目标');
+  const preservation = destinations.includes('preservation');
+  if (preservation) {
+    payload.preservation_records = judicialPreservationPayload();
+    if (!payload.preservation_records) return;
+    payload.preservation_document_hashes = Object.fromEntries(judicialPreservationFiles(selected).map(doc => [doc.id, doc.sha256]));
+  }
   globalThis.judicialConfirmBusy = true;
   const host = $('drawerBody');
   host.classList.add('jm-document-glow-host', 'jm-confirm-progress-host');
@@ -16524,7 +16914,15 @@ async function confirmJudicialMessage(messageId, archiveOnly = false) {
     glow.update(pendingDocuments ? '仍有文书待处理' : '处理完成');
     await glow.finish();
     globalThis.judicialConfirmBusy = false;
-    if (pendingDocuments || archiveOnly) {
+    if (preservation) {
+      const count = (completion.message?.links || []).filter(link => link.target_type === 'preservation').length;
+      if (!count) throw new Error('未收到保全记录，请刷新短信核对');
+      await openJudicialMessage(messageId);
+      toast(`已写入 ${count} 项财产保全并绑定文书${pendingDocuments ? '，其余文书待处理' : ''}`);
+    } else if (completion.message?.preservation_suggestion?.detected && completion.message.preservation_suggestion.document_ids?.length) {
+      await openJudicialMessage(messageId);
+      toast('送达文书包含保全事项，请核对后写入财产保全');
+    } else if (pendingDocuments || archiveOnly) {
       await openJudicialMessage(messageId);
       toast(pendingDocuments ? (failure?.error || '仍有文书待处理，请查看送达文书状态') : '送达文书已归档');
     } else {
@@ -16539,12 +16937,19 @@ async function confirmJudicialMessage(messageId, archiveOnly = false) {
   } finally {
     globalThis.judicialConfirmBusy = false;
     controls.forEach((control, index) => { control.disabled = disabled[index]; });
-    host.classList.remove('jm-confirm-progress-host');
+    host.classList.remove('jm-confirm-progress-host', 'jm-document-glow-host');
   }
 }
 
 async function reanalyzeJudicialMessage(messageId) {
-  try { await api(`${JM_API}/${messageId}/reanalyze`, {method:'POST'}); toast('重新分析完成'); closeEditor(); await loadJudicialMessages(); await openJudicialMessage(messageId); }
+  const editor = state.editing;
+  try {
+    await api(`${JM_API}/${messageId}/reanalyze`, {method:'POST'});
+    toast('重新分析完成');
+    if (!editor?.inboxReturn) closeEditor();
+    await loadJudicialMessages();
+    if (!editor?.inboxReturn || state.editing === editor) await openJudicialMessage(messageId);
+  }
   catch (e) { toast(e.message || '分析失败'); }
 }
 
@@ -16559,76 +16964,673 @@ async function undoJudicialMessage(messageId) {
   try { await api(`${JM_API}/${messageId}/undo`, {method:'POST'}); closeEditor(); toast('自动写入已撤销'); await loadJudicialMessages(); await loadDashboard(); }
   catch (e) { toast(e.message || '无法撤销'); }
 }
-
-async function openJudicialSyncGuide() {
-  switchTab('judicialMessages');
-  if (!state.judicialMessages.statusData) state.judicialMessages.statusData = await api(`${JM_API}/status`);
-  if (activeTab === 'judicialMessages') openJudicialPermissionGuide();
+// Keep the welcome tour and the SMS tab on the same setup flow.
+function judicialManualOnly() {
+  return window.StellaPlatform?.judicial_message_input === 'manual' || window.StellaPlatform?.platform === 'windows';
 }
 
-function openJudicialPermissionGuide() {
-  const health = state.judicialMessages.statusData || {};
-  $('drawerTitle').textContent = '短信同步与权限诊断';
-  $('drawerBody').innerHTML = `<section class="detail-section"><h3>当前诊断</h3><dl class="record-fields"><dt>信息数据库</dt><dd>${health.database_exists?'已找到':'未找到'}</dd><dt>读取权限</dt><dd>${health.permission_granted?'已授权':'未授权'}</dd><dt>需要授权的程序</dt><dd><code>${esc(health.python_executable || '')}</code></dd><dt>最近错误</dt><dd>${esc(health.settings?.last_error || health.permission_error || '无')}</dd></dl></section>
-    <section class="detail-section"><h3>1. 先修复 iPhone 手机号激活</h3><p class="jm-help">在 iPhone“设置 → App → 信息 → 发送与接收”中，必须能看到并勾选手机号。确认有效 SIM/eSIM、自动日期时间和短信收发正常；关闭 iMessage 与 FaceTime，重启 iPhone 后重新开启。运营商验证可能需要最长 24 小时。</p></section>
-    <section class="detail-section"><h3>2. 恢复 Mac 信息同步</h3><p class="jm-help">手机号激活后，在 Mac“信息 → 设置 → iMessage”中勾选手机号和邮箱，保持“启用 iCloud 云端信息”，点击“现在同步”，直到主窗口不再显示“已暂停与 iCloud 同步”。</p></section>
-    <section class="detail-section"><h3>3. 授予后台服务读取权限</h3><p class="jm-help">打开“系统设置 → 隐私与安全性 → 完全磁盘访问权限”，添加上方显示的 Python 程序并开启权限，然后重启案件服务。仅授权终端并不能让 LaunchAgent 自动获得权限。</p><button class="btn" onclick="navigator.clipboard?.writeText('${esc(health.python_executable || '')}');toast('路径已复制')">复制程序路径</button></section>`;
-  $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn primary" onclick="closeEditor();scanJudicialMessages()">重新检测</button>`;
-  $('drawerMask').classList.add('show'); $('drawer').classList.add('show','detail-mode');
+function judicialSourceStatus(health) {
+  if (!health) return '';
+  if (health.source_status) return health.source_status;
+  // A freshly updated page can briefly be served by the previous local service.
+  if (health.permission_granted) return 'ready';
+  if (health.database_exists === false) return 'missing';
+  if (health.permission_granted === false) return /denied|not authorized|not permitted/i.test(health.permission_error) ? 'permission' : 'unavailable';
+  return '';
+}
+
+function judicialInterval(health) {
+  return Math.max(1, Math.round(Number(health.settings?.poll_interval_seconds || 300) / 60));
+}
+
+function judicialSetupWelcome() {
+  return `<section class="jm-page">
+    <div class="jm-hero-top jm-setup-top"><h2>司法短信</h2>
+      <button class="jm-ghost-btn" onclick="openJudicialSettings()">设置</button></div>
+    <div class="jm-setup-intro">
+      <span class="jm-setup-symbol">${caseHomeIcon('chat', 32)}</span>
+      <h2>让司法短信自动出现在这里</h2>
+      <p>Stella 会从 Mac 的「信息」里找出司法短信，帮你关联案件。点下面的按钮，一步步完成设置。</p>
+      <button type="button" class="btn primary" id="jmStartSetup" onclick="openJudicialPermissionGuide()">开始设置 ${caseHomeIcon('right')}</button>
+      <p>只想导入几条？不用授权，直接粘贴短信或选择截图。</p>
+      <button type="button" class="btn" onclick="openManualJudicialImport()">手动导入</button>
+    </div>
+  </section>`;
+}
+
+function openJudicialSyncGuide() {
+  switchTab('judicialMessages');
+  return openJudicialPermissionGuide();
+}
+
+function judicialPhoneHelp(expanded) {
+  return `<details class="matter-block" id="jmPhoneHelp" ${expanded ? 'open' : ''}>
+    <summary>${caseHomeIcon('phone')}手机上有短信，Mac 上看不到？</summary>
+    <ol>
+      <li>让 iPhone 保持开机、联网。打开 Mac 的「信息」，点屏幕左上角「信息」→「设置」→「iMessage 信息」，确认和 iPhone 登录的是同一个 Apple 账户。</li>
+      <li>在 iPhone 上打开「设置」→「App」→「信息」→「短信转发」，打开这台 Mac 旁边的开关。两台设备都已使用「iCloud 云端信息」时可跳过这一步。</li>
+      <li>等短信出现在 Mac 的「信息」里，再回到这里扫描。</li>
+    </ol>
+    <a href="https://support.apple.com/zh-cn/102545" target="_blank" rel="noopener noreferrer">查看 Apple 图解 ${caseHomeIcon('jump', 14)}</a>
+  </details>`;
+}
+
+function judicialPermissionSteps(name) {
+  return `<p>点下方「打开设置并找到程序」，Stella 会帮你打开这两个窗口。</p>
+    <div class="jm-setup-example" aria-hidden="true">
+      <div><small>访达 · 已选中</small><span>${caseHomeIcon('file')}${name}</span></div>
+      <b>拖到 ${caseHomeIcon('right')}</b>
+      <div><small>完全磁盘访问权限</small><span>${name}<i></i></span></div>
+    </div>
+    <ol>
+      <li>打开 <strong>${name}</strong> 右边的开关。如果列表里没有它，先把左边选中的程序拖进列表。</li>
+      <li>按提示用指纹或开机密码确认。能选择文件夹时，优先只选「信息」文件夹。</li>
+      <li>回到 Stella，助手会自动检查是否成功。</li>
+    </ol>
+    <p class="jm-setup-note">完全磁盘访问权限允许程序读写其他私人文件。${/python/i.test(name) ? '使用同一 Python 的其他脚本也可能获得这项权限。' : ''}</p>`;
+}
+
+function judicialPermissionHelp(target, name) {
+  return `<details class="matter-block" id="jmAccessHelp">
+    <summary>${caseHomeIcon('find')}没打开正确的页面，或者拖不进去？</summary>
+    <p>如果看到「隐私与安全性」，在右侧点「完全磁盘访问权限」。找不到时，点屏幕左上角的苹果菜单 →「系统设置」，搜索「完全磁盘访问权限」。</p>
+    <div class="jm-setup-tools"><button type="button" class="btn" data-setup="permissions">只打开权限页</button>
+      <button type="button" class="btn" data-setup="reveal">在访达中选中程序</button></div>
+    ${target ? `<p>也可以复制下方路径，点权限列表下的「＋」，同时按 ⇧ Shift、⌘ Command 和 G，粘贴并回车。选中 <strong>${name}</strong> 后点「打开」。</p>
+      <code>${esc(target)}</code><button type="button" class="btn" data-setup="copy">${caseHomeIcon('copy')}复制程序路径</button>` : ''}
+    <p>系统让你选择文件夹？在选择窗口同时按 ⇧ Shift、⌘ Command 和 G，粘贴下方路径并回车。</p>
+    <code>~/Library/Messages</code><button type="button" class="btn" data-setup="folder">${caseHomeIcon('copy')}复制信息文件夹路径</button>
+    <p>开关已经打开但仍读不到？保存手头的工作，完全退出 Stella 再打开，然后重新检测。</p>
+  </details>`;
+}
+
+function judicialSetupContent(health, result) {
+  const source = judicialSourceStatus(health);
+  const settings = health.settings || {};
+  const target = health.python_executable || '';
+  const name = esc(target.split('/').pop() || 'Stella 的读取程序');
+  const local = ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+  const schedule = settings.enabled ? `Stella 运行时，每 ${judicialInterval(health)} 分钟自动读取一次。` : '定时读取已关闭，可以先扫描一次。';
+  const processing = [
+    settings.ai_enabled && health.ai_ready ? '候选短信会送往已选 AI 模型分析。' : '',
+    health.automation?.sms_write ? '按当前设置，匹配的短信可自动关联案件并添加开庭提醒。' : '',
+    health.automation?.sms_write && health.automation?.sms_downloads ? '自动下载文书可能产生签收回执。' : '',
+  ].join('');
+  let title, body, help = '', action, label;
+  if (!local && source !== 'ready') {
+    title = '请在运行 Stella 的 Mac 上设置';
+    body = '<p>打开那台 Mac 上的 Stella，进入「案件系统」→「司法短信」开始设置。现在也可以直接手动导入。</p>';
+  } else if (source === 'permission') {
+    title = '允许 Stella 读取 Mac 上的短信';
+    body = judicialPermissionSteps(name);
+    help = judicialPermissionHelp(target, name);
+    action = 'access'; label = '打开设置并找到程序';
+  } else if (source === 'missing' || source === 'empty') {
+    title = source === 'empty' ? '已获授权，Mac 上还没有短信' : '先在 Mac 上打开「信息」';
+    body = '<p>点下方「打开 Mac 信息」。如果提示登录，请使用 iPhone 上的 Apple 账户。看一下手机收到的短信有没有出现在里面。</p>';
+    help = judicialPhoneHelp(source === 'empty');
+    action = 'messages'; label = '打开 Mac 信息';
+  } else if (source === 'ready') {
+    title = result ? (result.candidates ? `已导入 ${Number(result.candidates)} 条新司法短信` : '扫描完成，没有新的司法短信') : 'Stella 可以读取 Mac 上的短信了';
+    body = `<p>${schedule}${!result && !settings.initial_scan_completed ? `首次扫描会查找最近 ${Number(settings.backfill_days || 90)} 天的司法短信。` : ''}</p>`;
+    if (!result && settings.last_success_at && settings.last_error) body += '<p>上次扫描没有完成，可以重新扫描。</p>';
+    if ((!result || !settings.enabled) && processing) body += `<p class="jm-setup-note">${processing}</p>`;
+    if (result?.auto_written) body += `<p>已按设置自动写入 ${Number(result.auto_written)} 条记录，请在短信列表中核对。</p>`;
+    if (result && !result.candidates) body += '<p>已导入过的短信不会重复新增。漏掉某条通知时，可以直接粘贴原文或导入截图。</p>';
+    body += `<div class="jm-setup-tools">
+      ${!settings.enabled && local ? `<button type="button" class="btn" data-setup="enable">开启定时读取</button>` : ''}
+      <button type="button" class="btn" data-setup="settings">调整短信设置</button>
+      ${local ? '<button type="button" class="btn" data-setup="messages">查看 Mac 信息</button>' : ''}
+    </div>`;
+    help = judicialPhoneHelp(false);
+    action = result ? 'done' : 'scan';
+    label = result ? '返回短信列表' : '立即扫描并导入';
+  } else {
+    title = '暂时读不到 Mac 上的短信';
+    body = '<p>请先打开「信息」，等它加载完成后再回来检测。如果刚完成授权，请按系统提示重新打开 Stella。</p>';
+    action = 'messages'; label = '打开 Mac 信息';
+  }
+  const details = [
+    ['信息最近更新', fmt(health.database_mtime)], ['上次成功扫描', fmt(settings.last_success_at)],
+    ['本次检测', health.permission_error], ['上次扫描错误', settings.last_error],
+  ].filter(([, value]) => value);
+  const info = details.length ? `<details class="matter-block" id="jmSetupDetails"><summary>查看检测详情</summary>
+    ${details.map(([key, value]) => `<p><strong>${key}</strong>　${esc(value)}</p>`).join('')}</details>` : '';
+  return { action, label, html: `<section class="matter-block">
+    <h3 tabindex="-1">${caseHomeIcon(source === 'ready' ? 'check' : 'chat', 20)}${title}</h3>${body}
+    ${source === 'permission' && settings.enabled ? `<p class="jm-setup-note">授权后每 ${judicialInterval(health)} 分钟自动读取。${processing}<button type="button" class="jm-setup-link" data-setup="settings">调整设置</button></p>` : ''}
+    </section>${help}${info}` };
+}
+
+async function openJudicialPermissionGuide() {
+  if (judicialManualOnly()) return openManualJudicialImport();
+  if (!requireOnlineAction()) return;
+  const editor = state.editing = { tab:'judicialMessages', mode:'smsSetup' };
+  matterTitle('message', '短信同步助手');
+  $('drawerHeadActions').replaceChildren();
+  if (window.frameElement && window.parent.StellaWelcome?.openSmsSetup && !window.parent.document.getElementById('stella-welcome')) {
+    const demo = document.createElement('button');
+    demo.type = 'button';
+    demo.className = 'btn';
+    demo.textContent = '看操作演示';
+    demo.onclick = () => window.parent.StellaWelcome.openSmsSetup();
+    $('drawerHeadActions').appendChild(demo);
+  }
+  $('drawerBody').innerHTML = `<div class="matter-sheet" id="jmSetup"><div id="jmSetupPage"></div><p id="jmSetupStatus" role="status">正在检查这台 Mac…</p></div>`;
+  $('drawerFoot').innerHTML = `<button type="button" class="btn" id="jmSetupManual">手动导入</button>
+    <button type="button" class="btn" id="jmSetupCheck">重新检测</button>
+    <button type="button" class="btn primary" id="jmSetupPrimary" hidden></button>`;
+  $('drawerMask').classList.add('show');
+  $('drawer').classList.remove('edit-wide');
+  $('drawer').classList.add('show','detail-mode');
+  const page = $('jmSetupPage'), status = $('jmSetupStatus'), check = $('jmSetupCheck'), primary = $('jmSetupPrimary');
+  const current = () => state.editing === editor && page.isConnected && $('drawer').classList.contains('show');
+  let health, result, busy = false, checking = false, actionId = 0;
+  function render(reset = false) {
+    const view = judicialSetupContent(health, result);
+    const opened = reset ? [] : Array.from(page.querySelectorAll('details[open]'), item => item.id);
+    page.innerHTML = view.html;
+    if (reset) $('drawerBody').scrollTop = 0;
+    for (const id of opened) if ($(id)) $(id).open = true;
+    primary.hidden = !view.action;
+    primary.dataset.setup = view.action || '';
+    primary.textContent = view.label || '';
+  }
+  function setBusy(value) {
+    busy = value;
+    for (const button of [check, primary, ...page.querySelectorAll('button')]) button.disabled = value;
+  }
+  async function refresh(automatic = false) {
+    if (!current() || busy || checking) return;
+    const priorAction = actionId;
+    checking = true;
+    if (!automatic) setBusy(true);
+    if (!automatic) status.textContent = '正在检查这台 Mac…';
+    try {
+      const data = await api(JM_API + '/status', {bypassOffline:true});
+      if (!current() || priorAction !== actionId) return;
+      const changed = judicialSourceStatus(data) !== judicialSourceStatus(health);
+      if (!judicialSourceStatus(data)) throw new Error('没有收到检测结果');
+      health = data;
+      if (changed) result = null;
+      if (changed || !automatic || primary.hidden) {
+        render(changed);
+        status.textContent = changed ? '' : data.source_status === 'permission'
+          ? '还不能读取。若已打开开关，请保存工作，完全退出 Stella 后重新打开。' : '已重新检测，当前状态没有变化。';
+        if (changed) page.querySelector('h3').focus({preventScroll:true});
+      }
+      if (changed && activeTab === 'judicialMessages') {
+        state.judicialMessages.statusData = data;
+        renderJudicialMessages(true);
+      }
+    } catch (error) {
+      if (current() && priorAction === actionId) {
+        primary.hidden = true;
+        status.textContent = '暂时无法检测，请确认 Stella 正在运行，稍后点「重新检测」。';
+      }
+    } finally {
+      checking = false;
+      if (!automatic && current()) setBusy(false);
+    }
+  }
+  async function act(action) {
+    if (busy || !current()) return;
+    if (action === 'done') return closeEditor();
+    if (action === 'settings') { closeEditor(); return openJudicialSettings(); }
+    actionId++;
+    setBusy(true);
+    status.textContent = '';
+    const launch = key => api(JM_API + '/setup/' + key, {method:'POST'});
+    try {
+      if (action === 'copy' || action === 'folder') {
+        const copied = await copyPlainText(action === 'copy' ? health.python_executable : '~/Library/Messages');
+        status.textContent = copied ? '路径已复制。' : '请选中上面的路径，按 ⌘C 复制。';
+      } else if (action === 'scan') {
+        status.textContent = '正在扫描，首次读取可能需要几分钟…';
+        result = await scanJudicialMessages(primary, true);
+        if (!current()) return;
+        if (!result) { status.textContent = ''; return; }
+        health = state.judicialMessages.statusData || health;
+        render(true);
+        status.textContent = '';
+      } else if (action === 'enable') {
+        await launch('enable');
+        if (!current()) return;
+        health.settings.enabled = 1;
+        render();
+        status.textContent = '已开启定时读取。';
+        if (activeTab === 'judicialMessages') await loadJudicialMessages(true);
+      } else {
+        status.textContent = '切回 Stella 后会自动检查，也可以点「重新检测」。';
+        if (action === 'access') {
+          // Put the settings window in front, with the selected file ready in Finder.
+          const found = await launch('reveal').then(() => true, () => false);
+          if (!current()) return;
+          await launch('permissions');
+          if (!found) throw new Error('没能自动选中程序。');
+        } else await launch(action);
+        // A desktop web view may stay visible while System Settings is in front.
+        if (current() && judicialSourceStatus(health) !== 'ready') {
+          clearTimeout(editor.timer);
+          const until = Date.now() + 120000;
+          function checkAgain() {
+            if (!current() || Date.now() > until || judicialSourceStatus(health) === 'ready') return;
+            resumeJudicialSetup();
+            editor.timer = setTimeout(checkAgain, 4000);
+          }
+          editor.timer = setTimeout(checkAgain, 4000);
+        }
+      }
+    } catch (error) {
+      if (!current()) return;
+      if (action === 'scan') {
+        status.textContent = '扫描未完成，请重新检测。也可以先手动导入短信。';
+      } else if ($('jmAccessHelp')) {
+        $('jmAccessHelp').open = true;
+        $('jmAccessHelp').scrollIntoView({block:'start'});
+        status.textContent = '自动打开未完成，请按上面的步骤手动添加。';
+      } else {
+        status.textContent = action === 'messages' ? '请按 ⌘ 和空格键，输入「信息」，按回车打开。' : '操作未完成，请稍后重试。';
+      }
+    } finally { if (current()) setBusy(false); }
+  }
+  editor.recheck = () => refresh(true);
+  $('jmSetupManual').onclick = () => { closeEditor(); openManualJudicialImport(); };
+  check.onclick = () => refresh();
+  primary.onclick = () => act(primary.dataset.setup);
+  page.onclick = event => {
+    const button = event.target.closest('button[data-setup]');
+    if (button) act(button.dataset.setup);
+  };
+  await refresh();
+}
+
+function resumeJudicialSetup() {
+  if (!document.hidden && window.ApexLifecycle?.active !== false && activeTab === 'judicialMessages' &&
+      state.editing?.mode === 'smsSetup') state.editing.recheck();
+}
+window.addEventListener('focus', resumeJudicialSetup);
+window.addEventListener('apex:page-visibility', resumeJudicialSetup);
+document.addEventListener('visibilitychange', resumeJudicialSetup);
+window.addEventListener('stella:platform-ready', () => {
+  if (judicialManualOnly() && activeTab === 'judicialMessages') renderJudicialMessages(true);
+});
+function judicialSettingSwitch(id, title, checked, hint, icon = '') {
+  return `<div class="jm-pref-row">
+    ${icon ? `<span class="jm-pref-icon">${icon}</span>` : ''}
+    <div class="jm-pref-copy"><label for="${id}">${title}</label><p id="${id}Help">${hint}</p></div>
+    <input class="jm-switch" type="checkbox" role="switch" id="${id}" aria-describedby="${id}Help" ${checked ? 'checked' : ''}>
+  </div>`;
+}
+
+function judicialNumberControl(id, label, value, max, unit) {
+  return `<div class="jm-pref-number">
+    <label for="${id}">${label}</label>
+    <div class="jm-stepper">
+      <button type="button" data-step="-1" aria-label="减少${label}">−</button>
+      <input id="${id}" type="number" inputmode="numeric" min="1" max="${max}" value="${Number(value)}" aria-label="${label}（${unit}）">
+      <span>${unit}</span><button type="button" data-step="1" aria-label="增加${label}">+</button>
+    </div></div>`;
+}
+
+function judicialContactRow(kind, item) {
+  const phone = kind === 'phone';
+  const fields = phone ? `<input type="tel" inputmode="tel" aria-label="收件手机号" placeholder="11 位手机号" value="${esc(item)}">` :
+    `<input data-sender aria-label="发件人" placeholder="发件人或号码" value="${esc(item.sender)}">
+     <input data-institution aria-label="机构名称" placeholder="机构名称（选填）" value="${esc(item.institution)}">
+     <label><input class="jm-switch" type="checkbox" data-verified role="switch" ${item.verified ? 'checked' : ''}>已验证</label>`;
+  return `<div class="jm-contact-row">${fields}<button class="jm-remove" type="button" aria-label="移除${phone ? '收件手机号' : '受信发件人'}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>`;
+}
+
+function judicialContactGroup(kind, items) {
+  const phone = kind === 'phone';
+  const name = phone ? '收件手机号' : '受信发件人';
+  return `<details id="${phone ? 'jmPhonesGroup' : 'jmSendersGroup'}" data-contact="${kind}">
+    <summary><span class="jm-pref-icon">${phone ? caseHomeIcon('phone') : caseDetailIcon('contacts')}</span>${name}
+      <span class="jm-contact-count"></span><i class="jm-dd-caret"></i></summary>
+    <p>${phone ? '电子送达身份核验会按这里的顺序尝试号码后四位，最多保存 3 个。' : '用于判断短信来源。请核实发件人及所属机构后再标记为已验证。关联案件时还会核对案号和当事人。'}</p>
+    <div id="${phone ? 'jmRecipientPhones' : 'jmTrustedSenders'}">${items.map(item => judicialContactRow(kind, item)).join('')}</div>
+    <button class="btn jm-add" type="button">${caseHomeIcon('plus')}添加${name}</button>
+  </details>`;
+}
+
+function bindJudicialContacts(group) {
+  const kind = group.dataset.contact;
+  const phone = kind === 'phone';
+  const add = group.querySelector('.jm-add'), list = add.previousElementSibling;
+  function update() {
+    const count = list.children.length;
+    group.querySelector('.jm-contact-count').textContent = phone ? `${count} / 3` : `${count} 个`;
+    add.hidden = phone && count >= 3;
+  }
+  update();
+  group.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (button === add) {
+      list.insertAdjacentHTML('beforeend', judicialContactRow(kind, phone ? '' : {}));
+      list.lastElementChild.querySelector('input').focus();
+    } else if (button?.classList.contains('jm-remove')) {
+      const row = button.closest('.jm-contact-row');
+      const next = row.nextElementSibling || row.previousElementSibling;
+      row.remove();
+      update();
+      (next?.querySelector('input') || add).focus();
+      return;
+    } else return;
+    update();
+  });
+}
+
+function renderJudicialModelMenu(settings, draft) {
+  const policy = settings.ai_model_policy, menu = $('jmModelDd');
+  if (!policy) {
+    // A previous service build only returns a raw catalog with no visibility information.
+    menu.innerHTML = '<p>请重新启动 Stella，加载已配置的分析模型。</p>';
+    return;
+  }
+  const groups = policy.groups;
+  const models = groups.flatMap(group => group.models);
+  const many = models.length > 8;
+  const selected = draft ?? policy.selected;
+  const normalize = text => String(text).normalize('NFKC').toLowerCase().replace(/[\s_·:/-]/g, '');
+  const option = (value, label, keywords = '') => `<button type="button" class="jm-dd-option" data-value="${esc(value)}"
+    data-search="${esc(normalize(keywords + ' ' + label + ' ' + value))}" title="${esc(value || policy.default_label)}">${esc(label)}</button>`;
+  const follow = `跟随默认 · ${policy.default_label}`;
+  menu.innerHTML = `<div class="jm-model-row"><label for="jmAiModel">分析模型</label>
+    <button type="button" id="jmAiModel" class="jm-field jm-dd-trigger" aria-expanded="false" aria-controls="jmModelPanel">
+      <span class="jm-dd-label"></span><i class="jm-dd-caret"></i>
+    </button></div>
+    <div class="jm-dd-menu" id="jmModelPanel">
+      ${option('', follow)}
+      ${models.length ? '<input type="search" id="jmModelSearch" autocomplete="off" placeholder="搜索模型或服务商" aria-label="搜索模型或服务商">' : ''}
+      <div id="jmModelList">${groups.map(group => `<details class="jm-provider" ${many ? '' : 'open'}>
+        <summary><span>${esc(group.label)}</span><small>${group.models.length} 个</small><i class="jm-dd-caret"></i></summary>
+        ${group.models.map(item => option(item.value, item.label, group.name + ' ' + group.label + ' ' + group.provider)).join('')}
+      </details>`).join('')}</div>
+      <p id="jmNoModel" hidden>没有匹配的模型。请检查下方的显示设置。</p>
+    </div>
+    <p id="jmModelNote" role="status"></p>`;
+  const trigger = $('jmAiModel'), search = $('jmModelSearch'), note = $('jmModelNote');
+  const options = [...menu.querySelectorAll('.jm-dd-option')];
+  const providers = [...menu.querySelectorAll('.jm-provider')];
+  const select = value => {
+    trigger.value = value;
+    const current = value === policy.selected;
+    const found = models.find(model => model.value === value);
+    const label = !value ? follow : found?.label || (current ? policy.current_label : value);
+    trigger.querySelector('.jm-dd-label').textContent = value ? '单独指定 · ' + label : label;
+    trigger.title = label;
+    const configured = !value ? policy.default_configured : current ? policy.configured : !!found;
+    const hidden = !value ? policy.default_hidden : current && policy.hidden;
+    note.textContent = value && !current && !found ? '所选模型已不可用，请重新选择。'
+      : current && value && value !== settings.ai_model ? '原先指定的模型不可用，当前使用默认模型。'
+      : configured === false ? '当前服务尚未配置，暂时无法分析短信。'
+      : hidden ? '当前模型已隐藏，仍用于短信分析。'
+      : !models.length ? '暂时没有可选模型，请先配置服务并勾选要显示的模型。' : '';
+    for (const item of options) {
+      const active = item.dataset.value === value;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-pressed', String(active));
+    }
+  };
+  select(selected);
+  trigger.disabled = !$('jmAiEnabled').checked || (!models.length && !selected);
+  const filter = () => {
+    const query = normalize(search?.value || '');
+    for (const group of providers) {
+      let count = 0;
+      for (const item of group.querySelectorAll('.jm-dd-option')) {
+        item.hidden = !item.dataset.search.includes(query);
+        if (!item.hidden) count++;
+      }
+      group.hidden = !count;
+      const chosen = group.querySelector('.jm-dd-option.active:not([hidden])');
+      group.querySelector('small').textContent = (chosen ? '已选 · ' : '') + count + ' 个';
+      group.open = !!query || !many;
+    }
+    $('jmNoModel').hidden = !query || providers.some(group => !group.hidden);
+    $('jmModelList').scrollTop = 0;
+  };
+  trigger.onclick = event => {
+    toggleJmCategoryDropdown(event);
+    if (menu.classList.contains('open')) {
+      if (search) search.value = '';
+      filter();
+      (search || options[0]).focus({preventScroll:true});
+      menu.scrollIntoView({block:'nearest'});
+    }
+  };
+  if (search) search.oninput = filter;
+  menu.onclick = event => {
+    const item = event.target.closest('.jm-dd-option');
+    if (!item) return;
+    select(item.dataset.value);
+    closeJmCategoryDropdown();
+    trigger.focus();
+  };
+  menu.onkeydown = event => {
+    if (event.isComposing) return;
+    if (!menu.classList.contains('open')) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); trigger.click(); }
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeJmCategoryDropdown();
+      trigger.focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const rows = [...menu.querySelectorAll('#jmModelPanel :is(input,summary,button)')].filter(el => el.getClientRects().length);
+      const index = rows.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
+      rows[(index + rows.length) % rows.length]?.focus();
+    } else if (event.key === 'Enter' && event.target === search) {
+      event.preventDefault();
+      if (normalize(search.value)) options.find(item => item.dataset.value && !item.hidden)?.click();
+    }
+  };
+}
+
+// Refresh the picker alone when AI API 管理 changes. Never replace edits to the other fields.
+async function refreshJudicialModels(event) {
+  if (event.detail?.source === 'judicial-messages' ||
+      (event.detail?.keys && !event.detail.keys.includes('judicial_messages'))) return;
+  const editor = state.editing, root = $('jmSmsSettings');
+  if (editor?.mode === 'smsSettings' && root && !root.inert && $('jmModelDd')) {
+    const refresh = editor.modelRefresh = {};
+    try {
+      const latest = await api(JM_API + '/settings', {bypassOffline:true});
+      if (!root.isConnected || root.inert || state.editing !== editor || editor.modelRefresh !== refresh) return;
+      const current = $('jmAiModel')?.value;
+      const draft = current !== editor.modelPolicy?.selected ? current : undefined;
+      editor.modelPolicy = latest.ai_model_policy;
+      renderJudicialModelMenu(latest, draft);
+    } catch (_) {
+      if (state.editing === editor && editor.modelRefresh === refresh && $('jmModelNote')) {
+        $('jmModelNote').textContent = '模型列表更新失败，请重新打开短信设置。';
+      }
+    }
+  }
+  if (activeTab === 'judicialMessages' && !state.offlineMode) loadJudicialMessages(true);
+}
+
+if (window.frameElement) {
+  const workspace = window.parent;
+  for (const name of ['apex:ai-models-changed', 'apex:ai-purpose-models-changed']) {
+    workspace.addEventListener(name, refreshJudicialModels);
+    window.addEventListener('pagehide', () => workspace.removeEventListener(name, refreshJudicialModels), {once:true});
+  }
+}
+
+function manageJudicialModels() {
+  if (window.frameElement && typeof parent.openAiApiManagerTab === 'function') {
+    parent.openAiApiManagerTab();
+  } else {
+    window.open('/ai-api-manager', '_blank', 'noopener');
+    window.addEventListener('focus', refreshJudicialModels, {once:true});
+  }
 }
 
 async function openJudicialSettings() {
+  if (!requireOnlineAction()) return;
+  const editor = state.editing = {tab:'judicialMessages', mode:'smsSettings'};
+  matterTitle('settings', '司法短信设置');
+  $('drawerHeadActions').replaceChildren();
+  $('drawerBody').innerHTML = '<div class="matter-sheet" id="jmSmsSettings"><p role="status">正在读取设置…</p></div>';
+  $('drawerFoot').innerHTML = '<button type="button" class="btn" onclick="closeEditor()">取消</button>';
+  $('drawerMask').classList.add('show');
+  $('drawer').classList.remove('edit-wide');
+  $('drawer').classList.add('show','detail-mode');
+  const root = $('jmSmsSettings');
   try {
-    const [settings, automation] = await Promise.all([api(`${JM_API}/settings`), api(JM_AUTOMATION_API)]);
+    const [settings, automation] = await Promise.all([api(JM_API + '/settings', {bypassOffline:true}), api(JM_AUTOMATION_API, {bypassOffline:true})]);
+    if (state.editing !== editor || !root.isConnected) return;
     state.judicialMessages.settings = settings;
     state.judicialMessages.automationSettings = automation;
-    const senderLines = (settings.trusted_senders || []).map(item=>`${item.sender} | ${item.institution || ''} | ${item.verified ? '是' : '否'}`).join('\n');
-    const recipientPhoneLines = (settings.recipient_phones || []).join('\n');
-    $('drawerTitle').textContent = '司法短信设置';
-    $('drawerBody').innerHTML = `<section class="detail-section jm-detail-section"><h3>案件自动处理</h3><div class="jm-confirm-grid jm-section-content">
-      <div class="full"><div class="jm-destinations"><label><input type="checkbox" role="switch" id="jmAutoWrite" aria-describedby="jmAutoWriteHelp" ${automation.sms_write ? 'checked' : ''} onchange="$('jmAutoDownload').disabled=!this.checked"> 自动关联案件并添加仲裁开庭提醒</label></div><p class="jm-help" id="jmAutoWriteHelp">关闭后仍会推荐关联案件，可在短信详情一键添加开庭或归档文书。</p></div>
-      <div class="full"><div class="jm-destinations"><label><input type="checkbox" role="switch" id="jmAutoDownload" aria-describedby="jmAutoDownloadHelp" ${automation.sms_downloads ? 'checked' : ''} ${automation.sms_write ? '' : 'disabled'}> 自动获取并归档送达文书</label></div><p class="jm-help" id="jmAutoDownloadHelp">仅在自动关联开启时生效。获取法院文书可能反馈签收回执并影响签收时间。关闭时仍可在短信详情中手动保存文书。</p></div>
-    </div></section><div class="jm-confirm-grid">
-      <div><label>启用定时读取</label><select id="jmEnabled"><option value="1" ${settings.enabled?'selected':''}>启用</option><option value="0" ${!settings.enabled?'selected':''}>停用</option></select></div>
-      <div><label>扫描间隔（分钟）</label><input class="input" id="jmInterval" type="number" min="1" max="60" value="${Math.round(Number(settings.poll_interval_seconds||300)/60)}"></div>
-      <div><label>首次补扫天数</label><input class="input" id="jmBackfill" type="number" min="1" max="3650" value="${Number(settings.backfill_days||90)}"></div>
-      <div><label>云端智能分析</label><select id="jmAiEnabled"><option value="1" ${settings.ai_enabled?'selected':''}>启用（仅候选短信）</option><option value="0" ${!settings.ai_enabled?'selected':''}>关闭</option></select></div>
-      <div class="full"><label>AI 模型</label><select id="jmAiModel">${(settings.available_models||[]).map(model=>`<option value="${esc(model)}" ${model===settings.ai_model?'selected':''}>${esc(model)}</option>`).join('')}</select></div>
-      <div class="full"><label>电子送达预置收件手机号（最多三个，每行一个）</label><textarea id="jmRecipientPhones" placeholder="每行输入一个 11 位手机号">${esc(recipientPhoneLines)}</textarea><p class="jm-help">法院身份核验将按填写顺序依次尝试前三个号码的后四位；如现有号码超过三个，请删除多余号码后保存。</p></div>
-      <div class="full"><label>受信发件人（每行：发件人 | 机构 | 是否验证）</label><textarea class="jm-settings-senders" id="jmTrustedSenders">${esc(senderLines)}</textarea><p class="jm-help">用于判断短信来源和机构。自动关联还会核对案号、当事人等案件信息。</p></div>
-    </div>`;
-    $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">取消</button><button class="btn primary" id="jmSaveSettings" onclick="saveJudicialSettings()">保存设置</button>`;
-    $('drawerMask').classList.add('show'); $('drawer').classList.add('show');
-  } catch (e) { toast(e.message || '设置加载失败'); }
+    const last = settings.last_success_at ? `上次成功扫描　${esc(fmt(settings.last_success_at))}` : 'Stella 运行时，自动查找新收到的司法短信。';
+    const spark = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true"><path d="M10 3l2.5 6.5L19 12l-6.5 2.5L10 21l-2.5-6.5L1 12l6.5-2.5Z M19 2v6m-3-3h6"/></svg>';
+    root.innerHTML = `
+      ${judicialManualOnly() ? '' : `<section class="matter-block jm-pref-source">
+        ${judicialSettingSwitch('jmEnabled','定时读取 Mac 信息',settings.enabled,last,caseDetailIcon('sync'))}
+        <div class="jm-pref-times">
+          ${judicialNumberControl('jmInterval','读取间隔',judicialInterval({settings}),60,'分钟')}
+          ${judicialNumberControl('jmBackfill','首次回溯',settings.backfill_days || 90,3650,'天')}
+        </div>
+      </section>`}
+      <section class="matter-block jm-pref-auto">
+        <h3><span class="jm-pref-icon">${caseDetailIcon('case')}</span>案件自动处理</h3>
+        ${judicialSettingSwitch('jmAutoWrite','自动关联案件并添加仲裁开庭提醒',automation.sms_write,'关闭后仍会推荐关联案件，由你确认是否写入。')}
+        ${judicialSettingSwitch('jmAutoDownload','自动获取并归档送达文书',automation.sms_downloads,
+          '<span id="jmDownloadCondition">需先开启自动关联。</span>获取法院文书可能反馈签收回执，影响签收时间。')}
+      </section>
+      <section class="matter-block">
+        ${judicialSettingSwitch('jmAiEnabled','云端智能分析',settings.ai_enabled,'仅发送初筛后的候选短信。主模型请求失败时可能使用备用模型。',spark)}
+        <div class="jm-dd" id="jmModelDd"></div>
+        <div class="jm-model-info"><span>与设置中的「司法短信分析」同步，只列出已配置且勾选显示的模型。</span>
+          <button type="button" class="jm-setup-link" onclick="manageJudicialModels()">管理模型 ${caseHomeIcon('jump', 14)}</button>
+        </div>
+      </section>
+      <section class="matter-block jm-pref-contacts">
+        ${judicialContactGroup('phone', settings.recipient_phones || [])}
+        ${judicialContactGroup('sender', settings.trusted_senders || [])}
+      </section>`;
+    $('drawerFoot').innerHTML = `<span id="jmSettingsError" role="alert"></span>
+      <button type="button" class="btn" onclick="closeEditor()">取消</button>
+      <button type="button" class="btn primary" id="jmSaveSettings" onclick="saveJudicialSettings()">保存设置</button>`;
+    root.querySelectorAll('[data-contact]').forEach(bindJudicialContacts);
+    editor.modelPolicy = settings.ai_model_policy;
+    renderJudicialModelMenu(settings);
+    $('jmModelDd').addEventListener('focusout', event => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeJmCategoryDropdown();
+    });
+    const updateSwitches = () => {
+      $('jmAutoDownload').disabled = !$('jmAutoWrite').checked;
+      $('jmDownloadCondition').hidden = $('jmAutoWrite').checked;
+      if ($('jmAiModel')) $('jmAiModel').disabled = !$('jmAiEnabled').checked ||
+        (!editor.modelPolicy.groups.length && !editor.modelPolicy.selected);
+      const interval = $('jmInterval');
+      if (interval) {
+        const off = !$('jmEnabled').checked;
+        if (off && (!interval.value || !interval.validity.valid)) interval.value = interval.defaultValue;
+        interval.disabled = off;
+        interval.parentElement.querySelectorAll('button').forEach(button => { button.disabled = off; });
+      }
+    };
+    updateSwitches();
+    root.addEventListener('change', updateSwitches);
+    const clearError = () => { $('jmSettingsError').textContent = ''; };
+    root.addEventListener('input', clearError);
+    root.addEventListener('click', event => { if (event.target.closest('.jm-remove')) clearError(); });
+    root.querySelectorAll('[data-step]').forEach(button => {
+      button.onclick = () => {
+        const input = button.parentElement.querySelector('input');
+        if (button.dataset.step === '1') input.stepUp();
+        else input.stepDown();
+        clearError();
+      };
+    });
+  } catch (error) {
+    if (state.editing !== editor || !root.isConnected) return;
+    $('drawerFoot').querySelector('.primary')?.remove();
+    root.innerHTML = '<p role="alert">未能读取完整设置，请稍后重试。</p><button type="button" class="btn" onclick="openJudicialSettings()">重新加载</button>';
+  }
 }
 
 async function saveJudicialSettings() {
-  const button = $('jmSaveSettings');
-  if (button.disabled) return;
-  const trusted_senders = ($('jmTrustedSenders')?.value || '').split(/\n/).map(line=>line.trim()).filter(Boolean).map(line=>{
-    const [sender,institution,verified] = line.split('|').map(value=>value.trim());
-    return { sender, institution, verified:/^(是|1|true|verified)$/i.test(verified || '') };
-  });
-  const recipient_phones = [...new Set(($('jmRecipientPhones')?.value || '').split(/\n/).map(value=>value.replace(/\D/g,'')).filter(Boolean))];
-  const payload = { enabled:$('jmEnabled').value==='1', poll_interval_seconds:Math.max(1,Number($('jmInterval').value||5))*60, backfill_days:Number($('jmBackfill').value||90), ai_enabled:$('jmAiEnabled').value==='1', ai_model:$('jmAiModel').value, trusted_senders, recipient_phones };
+  const button = $('jmSaveSettings'), root = $('jmSmsSettings'), editor = state.editing;
+  if (!button || button.disabled || !requireOnlineAction()) return;
+  const fail = (input, message) => {
+    $('jmSettingsError').textContent = message;
+    const group = input.closest('details');
+    if (group) group.open = true;
+    input.focus();
+    input.select();
+  };
+  const saved = state.judicialMessages.settings;
+  for (const input of root.querySelectorAll('input[type="number"]')) {
+    if (!Number.isInteger(input.valueAsNumber) || input.valueAsNumber < 1 || input.valueAsNumber > Number(input.max))
+      return fail(input, `${input.id === 'jmInterval' ? '读取间隔' : '首次回溯'}请填 1 到 ${input.max} 的整数`);
+  }
+  const recipient_phones = [], trusted_senders = [];
+  for (const input of $('jmRecipientPhones').querySelectorAll('input')) {
+    const phone = input.value.replace(/[\s-]/g,'');
+    if (!phone) continue;
+    if (!/^1\d{10}$/.test(phone)) return fail(input,'请填写 11 位手机号');
+    if (recipient_phones.includes(phone)) return fail(input,'手机号重复，请修改或移除');
+    if (recipient_phones.length >= 3) return fail(input,'最多保留 3 个手机号，请移除多余号码');
+    recipient_phones.push(phone);
+  }
+  for (const row of $('jmTrustedSenders').children) {
+    const input = row.querySelector('[data-sender]');
+    const sender = input.value.trim(), institution = row.querySelector('[data-institution]').value.trim();
+    const verified = row.querySelector('[data-verified]').checked;
+    if (!sender && !institution && !verified) continue;
+    if (!sender) return fail(input, '请填写发件人或号码');
+    if (trusted_senders.some(item => item.sender === sender)) return fail(input, '发件人重复，请修改或移除');
+    trusted_senders.push({sender, institution, verified});
+  }
+  const payload = {
+    enabled: $('jmEnabled')?.checked || false,
+    poll_interval_seconds: $('jmInterval') ? Number($('jmInterval').value) * 60 : saved.poll_interval_seconds,
+    backfill_days: $('jmBackfill') ? Number($('jmBackfill').value) : saved.backfill_days,
+    ai_enabled: $('jmAiEnabled').checked, trusted_senders, recipient_phones,
+  };
+  const choice = $('jmAiModel')?.value;
+  if (choice !== undefined && choice !== editor.modelPolicy?.selected) {
+    if (choice && !editor.modelPolicy.groups.some(group => group.models.some(item => item.value === choice))) {
+      $('jmSettingsError').textContent = '所选模型已不可用，请重新选择';
+      return;
+    }
+    payload.ai_model = choice;
+  }
   const automation = Object.fromEntries([
     ['sms_write', $('jmAutoWrite').checked], ['sms_downloads', $('jmAutoDownload').checked],
-  ].filter(([key, value]) => state.judicialMessages.automationSettings[key] !== value));
+  ].filter(([key, value]) => Boolean(state.judicialMessages.automationSettings[key]) !== value));
   let settingsSaved = false;
   button.disabled = true;
+  root.inert = true;
+  $('jmSettingsError').textContent = '';
+  button.textContent = '正在保存…';
   try {
-    await api(`${JM_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    await api(JM_API + '/settings', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     settingsSaved = true;
+    if ('ai_model' in payload && window.frameElement) {
+      parent.dispatchEvent(new parent.CustomEvent('apex:ai-purpose-models-changed', {
+        detail: {keys:['judicial_messages'], source:'judicial-messages'},
+      }));
+    }
     if (Object.keys(automation).length) {
       await api(JM_AUTOMATION_API, {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(automation)});
     }
-    if (button.isConnected) closeEditor();
+    if (state.editing === editor && button.isConnected) closeEditor();
     toast('司法短信设置已保存');
     await loadJudicialMessages();
   } catch (e) {
     toast(settingsSaved ? `自动处理设置未保存：${e.message || '请重试'}` : (e.message || '设置保存失败'));
   } finally {
+    root.inert = false;
     button.disabled = false;
+    button.textContent = '保存设置';
   }
 }
 
@@ -16940,7 +17942,7 @@ function courtOpenLoginFloat() {
         <div class="court-login-float-head">
           <span class="court-status-dot pending" id="courtLoginFloatDot"></span>
           <strong>人民法院在线服务网 · 自动登录</strong>
-          <button class="court-float-close" type="button" title="收起浮窗（登录会在后台继续）" onclick="courtCloseLoginFloat(true)">&times;</button>
+          <button class="court-float-close" type="button" title="收起浮窗（登录会在后台继续）" onclick="courtCloseLoginFloat(true)" aria-label="收起浮窗（登录会在后台继续）"><i class="apex-close-icon" aria-hidden="true"></i></button>
         </div>
         <div class="court-login-float-stage" id="courtLoginFloatStage">正在启动自动登录…</div>
         <div class="court-login-float-body">
@@ -18986,6 +19988,8 @@ function caseHomeSearch(records, rawQuery) {
       const group = String(c.raw.parent_series_id || c.id);
       if (series.has(group)) continue;
       series.add(group);
+      found.push({ c, inds: c.numbers.map((_, i) => i) });
+      continue;
     }
     // 只在搜索中放宽“某某公司”简称，不合并案件，不据此自动关联文书。
     const pending = f.parts.filter(token => !c.search.some(value => value.includes(token) ||
@@ -18996,7 +20000,6 @@ function caseHomeSearch(records, rawQuery) {
       if (pending.every(token => n.search.some(value => value.includes(token)))) inds.push(i);
     });
     if (inds.length) found.push({ c, inds });
-    if (!typed && found.length === 5) break;
   }
   return { f, found };
 }
@@ -19338,7 +20341,36 @@ function caseHomeAllDeliveries(restore) {
   caseHomeFilterPanel(dlg, restore);
 }
 
-function caseHomeShowDelivery(item, back = false) {
+function caseHomeInboxPosition(dlg, ref) {
+  return {
+    query: dlg.querySelector('input').value, filter: dlg.querySelector('[aria-pressed=true]').dataset.filter,
+    top: dlg.querySelector('.hp-list').scrollTop, bodyTop: dlg.querySelector('.hp-body').scrollTop, ref,
+  };
+}
+
+async function caseHomeRefreshSMS() {
+  // Confirming or ignoring a message can change which rows belong in the current filter.
+  await caseHomeLoadDeliveries(true);
+  const dlg = document.querySelector('#caseHomePanel.hp-inbox[open]');
+  if (!dlg) return;
+  const input = dlg.querySelector('input');
+  const searching = document.activeElement === input;
+  const position = caseHomeInboxPosition(dlg, document.activeElement?.dataset.ref);
+  caseHomeAllDeliveries(position);
+  if (searching) {
+    const next = dlg.querySelector('input');
+    next.focus({preventScroll:true});
+    next.setSelectionRange(input.selectionStart, input.selectionEnd);
+  }
+}
+
+function caseHomeOpenSMS(id, back, button) {
+  if (back) return openJudicialMessage(id, {back, button});
+  caseHomeClosePanel();
+  return openHomeReminderItem('judicialMessages', id);
+}
+
+function caseHomeShowDelivery(item, back, button) {
   if (!item) return toast('记录已更新，请重新选择');
   const row = item.raw;
   if (item.kind === 'sms') {
@@ -19350,8 +20382,7 @@ function caseHomeShowDelivery(item, back = false) {
         <div class="footctrl"><small>请核对短信原文，尚未更改日历。</small>
         ${caseHomeBtn('打开司法短信', 'deliverySMS', row.id, 'primaryq')}</div>`, {back,icon:'cal'});
     }
-    caseHomeClosePanel();
-    return openHomeReminderItem('judicialMessages', row.id);
+    return caseHomeOpenSMS(row.id, back, button);
   }
   const mail = item.kind === 'mail';
   const context = mail ? row.summary : [row.case_number, row.court_name, row.linked_case_title || row.case_name].filter(Boolean).join(' · ');
@@ -19375,14 +20406,12 @@ function caseHomeDeliveryAction(act, ref, button) {
     return caseHomeLoadDeliveries(true);
   }
   if (act === 'deliveryAll') return caseHomeAllDeliveries();
-  if (act === 'inboxBack') return caseHomeAllDeliveries($('caseHomePanel').inboxReturn);
   if (act === 'deliveryShow') {
+    const item = caseHomeInboxRows().find(item => item.ref === ref);
     const dlg = button?.closest('#caseHomePanel.hp-inbox');
-    if (dlg) dlg.inboxReturn = {
-      query: dlg.querySelector('input').value, filter: dlg.querySelector('[aria-pressed=true]').dataset.filter,
-      top: dlg.querySelector('.hp-list').scrollTop, bodyTop: dlg.querySelector('.hp-body').scrollTop, ref,
-    };
-    return caseHomeShowDelivery(caseHomeInboxRows().find(item => item.ref === ref), !!dlg);
+    const fromCard = button?.closest('[data-home-card="inbox"]') && ['sms','mail'].includes(item?.kind);
+    const back = dlg ? caseHomeInboxPosition(dlg, ref) : fromCard ? {ref, top:0, bodyTop:0} : null;
+    return caseHomeShowDelivery(item, back, button);
   }
   if (act === 'netShow') return caseHomeShowDelivery(caseHomeNetRows().find(item => item.ref === ref));
   if (act === 'filing') {
@@ -19393,9 +20422,21 @@ function caseHomeDeliveryAction(act, ref, button) {
     const fill = use ? caseHomeBtn('带入当前案件','netFiling',current.id,'primaryq') : '';
     return caseHomePanel('自动化立案', use + `<div class="footctrl">${start}${fill}</div>`,{icon:'file',subtitle:use?'当前选中案件':''});
   }
+  const back = $('caseHomePanel').inboxReturn;
+  if (act === 'deliverySMS') return caseHomeOpenSMS(Number(ref), back, button);
+  if (act === 'deliveryMail') {
+    const current = caseHomeMail().find(row => caseHomeMailRef(row) === ref);
+    if (!current) {
+      caseHomeDismissPanel();
+      return toast('邮箱记录已更新，请重新选择');
+    }
+    // Keep the search and reading position only in the originating case page.
+    caseHomeClosePanel();
+    caseHome.mailReturn = back;
+    return window.parent.sendToMailReminder(current, back ? window : null);
+  }
   caseHomeClosePanel();
   if (act === 'deliverySMSList') return switchTab('judicialMessages');
-  if (act === 'deliverySMS') return openHomeReminderItem('judicialMessages', Number(ref));
   if (act === 'deliveryCase') {
     const [source, id, number] = JSON.parse(ref);
     const records = source.startsWith('reading-') ? caseHomeNetRows() : caseHomeDeliveryRows();
@@ -19404,11 +20445,6 @@ function caseHomeDeliveryAction(act, ref, button) {
       return toast('关联记录已更新，请重新选择');
     }
     return caseHomeSelectById(id, number);
-  }
-  if (act === 'deliveryMail') {
-    const current = caseHomeMail().find(row => caseHomeMailRef(row) === ref);
-    if (current) return window.parent.sendToMailReminder(current);
-    return toast('邮箱记录已更新，请重新选择');
   }
   if (act === 'netFiling') {
     if (!requireOnlineAction()) return;
@@ -19426,11 +20462,178 @@ function caseHomeDeliveryAction(act, ref, button) {
     courtJumpToKind(kind, query);
   }
 }
-// Keep the card shells stable while mail, court and calendar data refresh.
-function caseHomeCard(key, title, html) {
-  return `<section class="panelx ${key}" data-home-card="${key}">
+// All four cards read the same snapshot as the case lookup, including unsynced edits.
+const CASE_HOME_WIDGETS = {
+  todos: { title:'待办清单', icon:'check', description:'新建待办或标记完成' },
+  hearings: { title:'开庭日程', icon:'cal', description:'查看庭期、地点和改期提示' },
+  deadlines: { title:'期限提醒', icon:'bell', description:'跟进上诉、异议和保全期限' },
+  contacts: { title:'置顶联系人', icon:'phone', description:'跨案查找并复制联系方式' },
+};
+
+function caseHomeWidgetHtml(id) {
+  const { title } = CASE_HOME_WIDGETS[id];
+  const btn = caseHomeBtn, ic = caseHomeIcon;
+  let heading = title, tools, rows;
+  if (id === 'contacts') {
+    tools = `<label class="widget-search">${ic('find',14)}
+      <input aria-label="查找置顶联系人、号码或案件" placeholder="姓名、号码或案件" autocomplete="off" spellcheck="false"></label>`;
+    rows = caseHomePinnedRows('');
+  } else if (id === 'deadlines') {
+    tools = `<div class="widget-links">${btn('上诉/异议','widgetList','appeals','ghost','查看上诉与异议期')}${btn('保全','widgetList','preservations','ghost','查看财产保全')}</div>`;
+    rows = caseHomeReminderRows(id);
+  } else {
+    heading = btn(title + ic('right',14),'widgetList',id,'nm','查看全部' + tabMeta[id].label);
+    tools = isOfflineReadonly() ? '' : btn(ic('plus',14) + '新建','widgetNew',id,'widget-new','新建' + tabMeta[id].label);
+    rows = caseHomeReminderRows(id);
+  }
+  return `<div class="head"><h2>${heading}</h2>${tools}</div><div class="home-stream widget-list">${rows}</div>`;
+}
+
+function caseHomeWidgetText(title, subtitle) {
+  return `<span class="widget-text"><b>${esc(title)}</b>${subtitle ? `<small>${esc(subtitle)}</small>` : ''}</span>`;
+}
+
+function caseHomePinnedRows(query) {
+  const words = query.trim().split(/\s+/).map(caseHomeNorm).filter(Boolean);
+  const rows = [];
+  for (const c of caseHome.records) {
+    for (const pin of c.pinnedContacts) {
+      const name = pin.name || pin.label;
+      if (words.length) {
+        const fields = [c.name, name, pin.phone, pin.email, pin.label, ...c.numbers.map(n => n.no)].map(caseHomeNorm);
+        if (!words.every(word => fields.some(field => field.includes(word)))) continue;
+      }
+      if (rows.length === 60) return rows.join('') + '<div class="home-blank">已显示前 60 条，可输入关键词筛选</div>';
+      const avatar = `<span class="widget-avatar" aria-hidden="true">${esc(Array.from(name)[0])}</span>`;
+      const open = caseHomeBtn(avatar + caseHomeWidgetText(name,c.name), 'widgetCase',c.id,'widget-item',`定位案件 · ${name} · ${c.name}`);
+      const email = pin.email && (!pin.phone || words.some(word => caseHomeNorm(pin.email).includes(word)));
+      const value = email ? pin.email : pin.phone;
+      const copy = value ? caseHomeBtn(`<span>${esc(value)}</span>${caseHomeIcon('copy',15)}`, 'copy',value,'widget-copy',
+        `复制${name}${email ? '邮箱' : '电话'} · ${value} · ${c.name}`) : '';
+      rows.push(`<div class="widget-row">${open}${copy}</div>`);
+    }
+  }
+  const message = !caseHome.ready ? caseHome.error || '正在读取联系人…'
+    : words.length ? '没有匹配的置顶联系人' : '在案件详情中置顶常用联系人，即可在这里查看';
+  return rows.join('') || `<div class="home-blank">${esc(message)}</div>`;
+}
+
+function caseHomeFilterContacts(input) {
+  const list = input.closest('.home-card-body').querySelector('.widget-list');
+  list.innerHTML = caseHomePinnedRows(input.value);
+  list.scrollTop = 0;
+}
+
+function caseHomeReminderRows(id) {
+  const snapshot = caseHome.widgetSnapshot;
+  if (!snapshot) return `<div class="home-blank">${esc(caseHome.error || '正在读取提醒…')}</div>`;
+  const tabs = id === 'deadlines' ? ['appeals','preservations'] : [id];
+  // Repeat dates belong to the calendar. Never infer another occurrence from the first reminder.
+  const next = new Map();
+  if (id === 'todos' && snapshot.todos?.some(t => t.recurrence)) {
+    const today = localTodayValue();
+    for (const e of snapshot.events || []) {
+      if (e.item_type === 'todo' && e.recurrence && dateOnly(e.due_at) >= today && !next.has(e.id)) next.set(e.id, e.due_at);
+    }
+  }
+  const rows = [];
+  for (const tab of tabs) {
+    for (const item of snapshot[tab] || []) {
+      if (tab === 'todos' && item.status === 'completed') continue;
+      const repeat = tab === 'todos' && TODO_RECURRENCE_LABELS[item.recurrence];
+      let value = item.reminder_status ? '' : getReminderSortValue(item,tab);
+      if (repeat && isItemOverdue(item,tab)) value = next.get(item.id) || '';
+      const days = reminderDaysLeft(value);
+      if (tab === 'hearings' && days === null) continue;
+      if (days < 0 && (tab !== 'todos' || state.hideOverdue)) continue;
+      rows.push({tab,item,value,days,repeat});
+    }
+  }
+  // Keep today's reminders and dates awaiting verification visible above the backlog.
+  const rank = ({days}) => days === 0 ? 0 : days === null ? 1 : days < -15 ? 4 : days < 0 ? 2 : 3;
+  rows.sort((a,b) => rank(a) - rank(b) || (a.days < 0 ? b.days - a.days : 0)
+    || fmt(a.value).localeCompare(fmt(b.value)));
+  const empty = {todos:'暂无待办事项', hearings:'暂无后续开庭安排', deadlines:'暂无待核对或即将到期的记录'};
+  if (!rows.length) return `<div class="home-blank">${empty[id]}</div>`;
+  return rows.slice(0,60).map(caseHomeReminderRow).join('') +
+    (rows.length > 60 ? '<div class="home-blank">已显示前 60 条，可从卡片顶部进入列表</div>' : '');
+}
+
+function caseHomeReminderRow({tab,item,value,days,repeat}) {
+  const btn = caseHomeBtn, ic = caseHomeIcon;
+  const ref = tab + ':' + item.id;
+  const date = dateOnly(value);
+  const day = days === 0 ? '今天' : days === 1 ? '明天' : date.slice(0,4) === localTodayValue().slice(0,4) ? date.slice(5).replace('-','/') : date;
+  const time = fmt(value).slice(11);
+  const name = item.title || item.case_no || '';
+  let title, subtitle, before = '', after = '', complete = '';
+  if (tab === 'todos') {
+    title = item.todo_title || '待办事项';
+    subtitle = [repeat, name || item.notes || '普通待办'].filter(Boolean).join(' · ');
+    if (!isOfflineReadonly()) complete = btn(ic('check',15), 'widgetComplete',ref,'widget-done',`完成待办 · ${title} · ${subtitle}`);
+    after = `<time class="widget-time${days < 0 ? ' is-past' : ''}">${esc(day || (repeat ? '重复提醒' : '未定时间'))}<small>${esc(time)}</small></time>`;
+  } else if (tab === 'hearings') {
+    const changed = caseHomeReschedule({...item, item_type:'hearing', due_at:value});
+    title = changed ? '原定开庭 · 待核对' : [item.reminder_type || '开庭', item.location || item.court].filter(Boolean).join(' · ');
+    subtitle = name;
+    before = `<time class="widget-time widget-hearing${changed ? ' is-pending' : ''}">${esc(time || '全天')}<small>${esc(day)}</small></time>`;
+    after = ic('right',13);
+  } else {
+    title = item.reminder_status || item.appeal_type || item.preservation_type || tabMeta[tab].label;
+    subtitle = name;
+    const remaining = days === null ? ic('bell',16) : days === 0 ? '今日截止' : `余 ${days} 日`;
+    before = `<span class="widget-left${days === null ? ' is-pending' : days <= 3 ? ' is-near' : ''}">${remaining}</span>`;
+    after = `<time class="widget-time">${esc(date)}</time>`;
+  }
+  const label = [fmt(value),title,subtitle,tab === 'preservations' && formatPreservationText(item.asset_content)].filter(Boolean).join(' · ');
+  const open = btn(before + caseHomeWidgetText(title,subtitle) + after, 'widgetMatter',ref,'widget-item',label);
+  return `<div class="widget-row">${complete}${open}</div>`;
+}
+
+function caseHomeWidgetAction(act, ref, button) {
+  if (act === 'widgetList') return switchTab(ref);
+  if (act === 'widgetNew') return openEditor(ref);
+  if (act === 'widgetCase') {
+    caseHomeSelectById(ref);
+    caseHomeSection('contacts');
+    $('dataView').scrollIntoView({block:'nearest'});
+    return;
+  }
+  const [tab,id] = ref.split(':');
+  const item = caseHome.widgetSnapshot?.[tab]?.find(row => String(row.id) === id);
+  if (!item) return toast('提醒已更新，请重新选择');
+  if (act === 'widgetComplete') return openCompleteTodoDialog(item);
+  if (tab === 'hearings') {
+    const change = caseHomeReschedule({...item, item_type:'hearing', due_at:item.hearing_at});
+    if (change) return caseHomeDeliveryAction(change.action,change.ref,button);
+  }
+  // The full list supplies renewal-material status that is not in the offline snapshot.
+  if (tab === 'preservations') return openHomeReminderItem(tab,item.id);
+  return openDetail(tab,item.id,encodeMobileRecord(item));
+}
+const CASE_HOME_CARDS = {
+  inbox: {title:'收件与送达', icon:'inbox', description:'核对短信、邮件和送达'},
+  sched: {title:'近期安排', icon:'cal', description:'总览未来 7 至 30 天日程'},
+  net: {title:'一张网', icon:'folder', description:'直达立案、阅卷和待办'},
+  ...CASE_HOME_WIDGETS,
+};
+const CASE_HOME_VIEWS = {
+  classic: ['经典概览', 'rows', '依次查看案号、当事人和联系人'],
+  columns: ['双栏名片', 'columns', '并排查看当事人和联系人'],
+  agenda: ['办案日程', 'cal', '查看本案未来 30 天的安排'],
+};
+const CASE_HOME_RANGES = [7, 14, 30];
+
+function caseHomeCard(key) {
+  const {title} = CASE_HOME_CARDS[key], btn = caseHomeBtn, ic = caseHomeIcon;
+  const html = key === 'inbox' ? caseHomeDeliveryHtml() : key === 'net' ? caseHomeOnlineHtml()
+    : key === 'sched' ? `<div class="head"><h2>${btn('近期安排'+ic('right',14),'plan','','nm','查看近期全部安排')}</h2>
+        <div id="ranges" role="group" aria-label="安排时间范围">${CASE_HOME_RANGES.map(d=>btn(d+' 天','range',d,'','未来 '+d+' 天')).join('')}</div>
+      </div><div class="aglist" id="nextDates"></div>` : caseHomeWidgetHtml(key);
+  return `<section class="panelx ${CASE_HOME_WIDGETS[key] ? 'home-widget' : key}" data-home-card="${key}">
     <div class="home-card-body">${html}</div>
     <button type="button" class="home-move" aria-label="移动${title}，方向键调整顺序" title="拖动或用方向键移动${title}"></button>
+    <button type="button" class="home-replace" aria-haspopup="dialog" aria-label="替换${title}">${ic('swap',15)}替换</button>
   </section>`;
 }
 
@@ -19441,7 +20644,10 @@ function caseHomeDivider() {
          title="上下拖动调整高度，点击编辑布局">
       <span class="home-grip"><span></span><output></output></span>
     </div>
-    <span class="home-layout-hint">拖动下方卡片排序，松手自动保存</span>
+    <div class="home-views" role="group" aria-label="案件卡片右侧样式">
+      ${Object.entries(CASE_HOME_VIEWS).map(([id,[title,icon,hint]]) =>
+        `<button type="button" data-home-view="${id}" title="${hint}" aria-controls="dataView">${caseHomeIcon(icon)}${title}</button>`).join('')}
+    </div>
     <div class="home-layout-actions">
       <button type="button" data-layout="reset">恢复默认</button>
       <button type="button" data-layout="cancel">取消</button>
@@ -19456,25 +20662,28 @@ function bindCaseHomeLayout(home) {
   // Embedded tabs share the host's already loaded preferences and any in-flight writes.
   const storage = window.parent.readWorkspaceValue ? window.parent : window;
   if (storage === window) standaloneLayoutReady ||= loadWorkspaceFallback([key]);
-  const top = home.querySelector('.group'), feeds = $('homeFeeds');
-  const split = home.querySelector('.home-split'), output = split.querySelector('output');
-  const cards = new Map(Array.from(feeds.children, card => [card.dataset.homeCard, card]));
+  const top = home.querySelector('.group'), feeds = $('homeFeeds'), summary = $('dataView');
+  const split = home.querySelector('.home-split'), divider = split.parentElement, output = split.querySelector('output');
+  const cards = new Map();
   const stacked = matchMedia('(max-width: 900px)');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
-  const defaults = { order: [...cards.keys()], ratio: 61, stack: null };
+  const defaults = { order: ['inbox','sched','net'], view: 'classic', ratio: 61, stack: null, range: 7 };
   let layout = defaults, editing = false, gesture = null, beforeEdit, writing;
 
   function read() {
     let value;
     try { value = JSON.parse(storage.readWorkspaceValue(key)); }
     catch (_) { return defaults; } // Invalid previous preference.
-    const order = new Set(Array.isArray(value?.order) ? value.order.filter(id => cards.has(id)) : []);
+    const order = Array.isArray(value?.order)
+      ? value.order.filter(id => typeof id === 'string' && Object.hasOwn(CASE_HOME_CARDS,id)) : [];
     return {
-      order: [...new Set([...order, ...cards.keys()])],
+      order: [...new Set([...order, ...defaults.order])].slice(0, defaults.order.length),
+      view: typeof value?.view === 'string' && Object.hasOwn(CASE_HOME_VIEWS,value.view) ? value.view : defaults.view,
       ratio: Number.isFinite(value?.ratio) ? Math.max(0, Math.min(100, value.ratio)) : defaults.ratio,
-      stack: Number.isFinite(value?.stack) ? Math.max(0, Math.min(100, value.stack)) : null
+      stack: Number.isFinite(value?.stack) ? Math.max(0, Math.min(100, value.stack)) : null,
+      range: CASE_HOME_RANGES.includes(value?.range) ? value.range : defaults.range
     };
   }
   function save() {
@@ -19499,6 +20708,7 @@ function bindCaseHomeLayout(home) {
   function measure() {
     const height = top.offsetHeight + feeds.offsetHeight;
     if (!height) return;
+    reflowSummary();
     const percent = Math.round(100 * top.offsetHeight / height);
     split.setAttribute('aria-valuemin', Math.round(100 * parseFloat(getComputedStyle(top).minHeight) / height));
     split.setAttribute('aria-valuemax', Math.round(100 - 100 * parseFloat(getComputedStyle(feeds).minHeight) / height));
@@ -19506,6 +20716,13 @@ function bindCaseHomeLayout(home) {
     split.setAttribute('aria-valuenow', percent);
     split.setAttribute('aria-valuetext', `上方 ${percent}%，下方 ${100-percent}%`);
     output.textContent = `${percent}% / ${100-percent}%`;
+  }
+  // Only the bounded summary needs a condensed layout. An unsized phone card grows with its content.
+  function reflowSummary() {
+    const height = summary.clientHeight;
+    const bounded = !stacked.matches || home.classList.contains('stack-sized');
+    const focus = bounded && (height < 276 || (home.dataset.summary === 'agenda' && height < 430) || summary.clientWidth < 530);
+    summary.classList.toggle('summary-focus', focus);
   }
   function size() {
     home.style.setProperty('--home-share', layout.ratio);
@@ -19516,11 +20733,24 @@ function bindCaseHomeLayout(home) {
     const before = new Map();
     if (editing && !reduced.matches) {
       for (const card of cards.values()) {
-        if (card !== moving) before.set(card, card.getBoundingClientRect());
+        if (card !== moving && order.includes(card.dataset.homeCard)) before.set(card, card.getBoundingClientRect());
       }
+    }
+    for (const [id, card] of cards) {
+      if (order.includes(id)) continue;
+      card.remove();
+      cards.delete(id);
     }
     dropping?.style.removeProperty('transform');
     order.forEach((id, i) => {
+      if (!cards.has(id)) {
+        feeds.insertAdjacentHTML('beforeend',caseHomeCard(id));
+        const added = feeds.lastElementChild;
+        added.querySelector('.home-card-body').inert = editing;
+        cards.set(id,added);
+        // The first render runs after the layout controller is attached.
+        if (id === 'sched' && caseHome.layout) caseHomeAgenda();
+      }
       const card = cards.get(id);
       if (card !== feeds.children[i]) feeds.insertBefore(card, feeds.children[i]);
     });
@@ -19533,27 +20763,52 @@ function bindCaseHomeLayout(home) {
         {duration:210, easing:'cubic-bezier(.2,.8,.2,1)'});
     }
   }
+  function refreshWidgets() {
+    for (const card of feeds.querySelectorAll('.home-widget')) {
+      const body = card.querySelector('.home-card-body');
+      const search = body.querySelector('.widget-search input');
+      // Keep the actual input mounted while a Chinese IME is composing a query.
+      const list = body.querySelector('.widget-list'), scroll = list.scrollTop;
+      if (search) list.innerHTML = caseHomePinnedRows(search.value);
+      else body.innerHTML = caseHomeWidgetHtml(card.dataset.homeCard);
+      if (scroll) body.querySelector('.widget-list').scrollTop = scroll;
+    }
+  }
+  function showView(view) {
+    layout = {...layout,view};
+    const changed = home.dataset.summary !== view;
+    home.dataset.summary = view;
+    if (changed) caseHomeSection();
+    reflowSummary();
+    for (const b of home.querySelectorAll('[data-home-view]')) b.setAttribute('aria-pressed',String(b.dataset.homeView === view));
+    caseHomeCaseAgenda();
+  }
   function apply(value) {
+    const rangeChanged = value.range !== layout.range;
     layout = value;
+    if (rangeChanged && cards.has('sched')) caseHomeAgenda();
     size();
     place(value.order);
+    showView(value.view);
     measure();
   }
   function sync() {
     if (!editing && !gesture && !writing && home.isConnected) {
       const next = read();
-      if (layout.order.join() !== next.order.join() || layout.ratio !== next.ratio || layout.stack !== next.stack) apply(next);
+      if (JSON.stringify(layout) !== JSON.stringify(next)) apply(next);
     }
   }
   function edit(active) {
     if (active) beforeEdit = layout;
+    const keyboard = document.activeElement?.matches(':focus-visible');
     editing = active;
     caseHomeCloseStages();
     home.classList.toggle('layout-editing', active);
     top.inert = active;
     feeds.querySelectorAll('.home-card-body').forEach(el => { el.inert = active; });
-    split.focus({preventScroll:true});
-    if (active && stacked.matches) split.scrollIntoView({block:'start'});
+    if (active || keyboard) split.focus({preventScroll:true});
+    else split.blur();
+    if (active && stacked.matches) divider.scrollIntoView({block:'start'});
     measure();
   }
   async function closeEditor(cancel) {
@@ -19594,9 +20849,9 @@ function bindCaseHomeLayout(home) {
     g.scroll = home.scrollTop;
     if (stacked.matches) {
       const bounds = home.getBoundingClientRect();
-      g.upperEdge = bounds.top + split.offsetHeight + 36;
+      g.upperEdge = bounds.top + divider.offsetHeight + 36;
       g.lowerEdge = bounds.bottom - 48;
-      g.minScroll = Math.max(0, g.scroll + feeds.getBoundingClientRect().top - split.offsetHeight - bounds.top);
+      g.minScroll = Math.max(0, g.scroll + feeds.getBoundingClientRect().top - divider.offsetHeight - bounds.top);
     }
     g.card.getAnimations().forEach(animation => animation.cancel());
     g.card.classList.add('is-lifted');
@@ -19635,6 +20890,8 @@ function bindCaseHomeLayout(home) {
     if (home.hasPointerCapture(g.id)) home.releasePointerCapture(g.id);
     if (!g.mode) return;
     home.classList.remove('is-sizing');
+    // Keep Escape available during pointer drags, then release any WebKit focus ring.
+    if (g.mode === 'size' && !editing) split.blur();
     if (g.mode === 'sort') {
       g.card.classList.remove('is-lifted');
       // Animate from the pointer's last position to the newly occupied slot.
@@ -19647,7 +20904,7 @@ function bindCaseHomeLayout(home) {
   }
   const cancelGesture = () => finish(true);
   home.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || e.button !== 0 || gesture || e.target.closest('dialog,.home-layout-actions')) return;
+    if (!e.isPrimary || e.button !== 0 || gesture || e.target.closest('dialog,.home-layout-actions,.home-views,.home-replace')) return;
     const divider = e.target.closest('.home-split');
     const card = e.target.closest('[data-home-card]');
     if (!divider && (editing ? !card : !e.target.closest('.panelx,.group') ||
@@ -19687,15 +20944,54 @@ function bindCaseHomeLayout(home) {
   window.addEventListener('resize', cancelGesture, options);
   window.addEventListener('storage', e => { if (e.key === key) sync(); }, options);
   home.addEventListener('contextmenu', e => { if (editing || gesture) e.preventDefault(); }, options);
+  home.querySelector('.home-customize').addEventListener('click', () => edit(true), options);
+  home.querySelector('.home-views').addEventListener('click', e => {
+    const view = e.target.closest('[data-home-view]')?.dataset.homeView;
+    if (!view || view === layout.view) return;
+    showView(view);
+    if (stacked.matches) {
+      // Keep the controls just below the live preview, even when the toolbar was sticky.
+      home.scrollTop += feeds.getBoundingClientRect().top - home.getBoundingClientRect().bottom;
+    }
+    void save();
+  }, options);
+  feeds.addEventListener('input', e => {
+    if (e.target.matches('.widget-search input')) caseHomeFilterContacts(e.target);
+  }, options);
+  feeds.addEventListener('click', e => {
+    const trigger = e.target.closest('.home-replace');
+    if (!editing || !trigger) return;
+    const id = trigger.closest('[data-home-card]').dataset.homeCard;
+    const available = Object.entries(CASE_HOME_CARDS).filter(([key]) => !cards.has(key));
+    const choices = available.map(([key,{title,icon,description}]) =>
+      `<button type="button" data-widget-choice="${key}"><span class="symbol">${caseHomeIcon(icon,21)}</span>
+        <span><b>${title}</b><small>${description}</small></span>${caseHomeIcon('right',13)}</button>`).join('');
+    const swaps = layout.order.filter(key => key !== id).map(key =>
+      `<button type="button" data-widget-choice="${key}">${caseHomeIcon('swap')}${CASE_HOME_CARDS[key].title}</button>`).join('');
+    caseHomePanel('替换「'+CASE_HOME_CARDS[id].title+'」',
+      `<div class="home-library" data-slot="${id}"><div class="home-options">${choices}</div>
+        <div class="home-swaps"><small>与其他卡片交换位置</small>${swaps}</div></div>`,
+      {layout:'library',icon:'grid',subtitle:'选择一张卡片放在这里'});
+  }, options);
+  $('caseHomePanel').addEventListener('click', e => {
+    const choice = e.target.closest('[data-widget-choice]');
+    if (!choice) return;
+    const id = choice.closest('[data-slot]').dataset.slot, next = choice.dataset.widgetChoice;
+    caseHomeClosePanel();
+    place(layout.order.map(key => key === id ? next : key === next ? id : key));
+    cards.get(next).querySelector('.home-replace').focus({preventScroll:true});
+    void save();
+  }, options);
   home.querySelector('.home-layout-actions').addEventListener('click', e => {
     const action = e.target.dataset.layout;
     if (!action) return;
     if (action === 'reset') {
-      apply(defaults);
+      apply({...defaults, range:layout.range});
       void save();
     } else void closeEditor(action === 'cancel');
   }, options);
   home.addEventListener('keydown', e => {
+    if (e.target.closest('dialog')) return;
     const card = e.target.closest('[data-home-card]');
     if (e.key === 'Escape' && (editing || gesture)) {
       if (gesture) cancelGesture();
@@ -19709,7 +21005,7 @@ function bindCaseHomeLayout(home) {
         100 * top.offsetHeight / total + (e.key === 'ArrowUp' ? -2 : 2);
       adjust(target,total);
       void save();
-    } else if (editing && card && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) {
+    } else if (editing && e.target.matches('.home-move') && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) {
       move(card, layout.order.indexOf(card.dataset.homeCard) + (['ArrowUp','ArrowLeft'].includes(e.key) ? -1 : 1));
       void save();
       e.target.focus();
@@ -19719,18 +21015,31 @@ function bindCaseHomeLayout(home) {
   }, {...options, capture:true});
   const observer = new ResizeObserver(measure);
   observer.observe(top);
+  observer.observe(summary);
   observer.observe(feeds);
-  sync();
+  apply(read());
   standaloneLayoutReady?.then(sync);
-  return {sync, cancelGesture, destroy() { cancelGesture(); observer.disconnect(); listeners.abort(); }};
+  return {
+    sync, cancelGesture, refreshWidgets,
+    get range() { return layout.range; },
+    setRange(range) {
+      layout = {...layout, range};
+      void save();
+    },
+    destroy() { cancelGesture(); observer.disconnect(); listeners.abort(); }
+  };
 }
-// One instance per case-manager iframe. Never share search, selection or agenda state across tabs.
+// Each iframe owns its search, selection and events. Only the agenda range is a saved preference.
 const caseHome = {
   records: [], found: [], query: '', f: {}, index: 0, proc: 0, confirmed: false, confirmedNumber: false,
-  ready: false, error: '', range: 7, events: [], day: '', agendaError: '', request: 0, limit: 60,
+  ready: false, error: '', events: [], day: '', agendaError: '', request: 0, firstRow: 0,
   lookup: null, direct: null, focusOnRender: false, refreshAt: 0,
 };
 const CASE_HOME_ICONS = {
+  grid:'M5 3h4a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2ZM15 3h4a2 2 0 0 1 2 2v4a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2v-4a1 1 0 0 1 1-1ZM17.5 14v7M14 17.5h7',
+  swap:'M3 8h17l-4-4M21 16H4l4 4',
+  rows:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 10h18M7 15h10',
+  columns:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 10h18M12 10v10',
   mail:'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 6l9 7 9-7',
   inbox:'M2 13 6 4h12l4 9v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 13h6l1.5 3h5l1.5-3h6',
   chat:'M7 19 3 21l1-5a9 9 0 1 1 3 3ZM8 10h8M8 14h5',
@@ -19753,9 +21062,10 @@ function caseHomePanel(title, html, options = {}) {
   const dlg = $('caseHomePanel');
   if (!dlg || activeTab !== 'home') return;
   caseHomeCloseStages();
-  const {layout = 'note', icon = 'doc', subtitle = '', search = '', back = false} = options;
+  const {layout = 'note', icon = 'doc', subtitle = '', search = '', back = null} = options;
+  dlg.inboxReturn = back;
   const btn = caseHomeBtn, ic = caseHomeIcon;
-  const close = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>';
+  const close = '<i class="apex-close-icon" aria-hidden="true"></i>';
   dlg.className = 'hp-' + layout;
   dlg.innerHTML = `<header class="hp-head">
     ${back ? btn(ic('right',19),'inboxBack','','hp-back','返回收件列表') : ''}
@@ -19773,12 +21083,20 @@ function caseHomePanel(title, html, options = {}) {
 function caseHomeClosePanel() {
   $('caseHomePanel')?.close();
 }
+function caseHomeDismissPanel() {
+  const back = $('caseHomePanel')?.inboxReturn;
+  if (back) return caseHomeAllDeliveries(back);
+  caseHomeClosePanel();
+}
 function leaveCaseHome() {
+  caseHome.bucketObserver?.disconnect();
+  caseHome.bucketObserver = null;
   caseHome.layout?.destroy();
   caseHome.layout = null;
   caseHome.request++;
   caseHomeCloseStages();
   caseHomeClosePanel();
+  caseHome.mailReturn = null;
   caseHome.lookup = null;
   caseHome.focusOnRender = false;
 }
@@ -19791,21 +21109,17 @@ function renderCaseHome() {
         <section class="panelx" id="homeCases">
           <div class="finder"><div class="quick">${ic('find',18)}
             <input data-apex-page-search id="searchQ" autocomplete="off" spellcheck="false" placeholder="速查案件、案号、当事人或经办人" aria-label="案件速查" value="${esc(caseHome.query)}">
-            ${btn('×','clear','','tiny','清空搜索')}<kbd>${esc(searchKey)}</kbd>
+            ${btn('<i class="apex-close-icon-sm" aria-hidden="true"></i>','clear','','tiny','清空搜索')}<kbd>${esc(searchKey)}</kbd>
           </div><div class="tips"><span><kbd>↑ ↓</kbd>切换案件</span><span id="instruction" aria-live="polite"></span></div></div>
-          <div class="head"><div class="fl" id="leftTitle"></div><div class="fl" id="allnav"></div></div>
-          <div class="casebucket" id="bucket"></div>
+          <div class="head"><div class="fl" id="leftTitle"></div><div class="fl">
+            <button class="home-customize" type="button" title="编辑首页布局" aria-label="编辑首页布局">${ic('grid',16)}<span>布局</span></button>
+            <div class="fl" id="allnav"></div></div></div>
+          <div class="casebucket" id="bucket" role="region" aria-labelledby="leftTitle"></div>
         </section>
         <section id="dataView" class="panelx details" aria-live="polite"></section>
       </div>
       ${caseHomeDivider()}
-      <div class="bottom" id="homeFeeds">
-        ${caseHomeCard('inbox', '收件与送达', caseHomeDeliveryHtml())}
-        ${caseHomeCard('sched', '近期安排', `<div class="head"><h2>${btn('近期安排'+ic('right',14),'plan','','nm','查看近期全部安排')}</h2>
-          <div id="ranges" role="group" aria-label="安排时间范围">${[7,14,30].map(d=>btn(d+' 天','range',d,'','未来 '+d+' 天')).join('')}</div>
-        </div><div class="aglist" id="nextDates"></div>`)}
-        ${caseHomeCard('net', '一张网', caseHomeOnlineHtml())}
-      </div>
+      <div class="bottom" id="homeFeeds"></div>
       <dialog id="caseHomePanel" aria-labelledby="homePanelTitle"></dialog>
     </div>`;
     caseHome.layout = bindCaseHomeLayout($('caseHome'));
@@ -19813,6 +21127,28 @@ function renderCaseHome() {
     search.addEventListener('input', e => { if (!e.isComposing) caseHomeSearchInput(); });
     search.addEventListener('compositionend', caseHomeSearchInput);
     search.addEventListener('keydown', caseHomeKeys);
+    const bucket = $('bucket');
+    bucket.addEventListener('scroll', caseHomeScrollRows, {passive:true});
+    // Only vary the number of whole rows. The virtual spacers use the same height as the rows.
+    let rowHeight = 0, rows = 0;
+    caseHome.bucketObserver = new ResizeObserver(([entry]) => {
+      const available = entry.contentRect.height;
+      if (!available || caseHome.query.trim()) return;
+      const count = Math.max(1, Math.min(Math.floor(available / 58), Math.round(available / 66)));
+      const first = rowHeight ? Math.round(bucket.scrollTop / rowHeight) : 0;
+      const selected = caseHome.index;
+      const inView = selected >= first && selected < first + rows;
+      if (count !== rows) bucket.style.setProperty('--rows',count);
+      rows = count;
+      const height = bucket.querySelector('.liner')?.getBoundingClientRect().height;
+      if (!height) return;
+      // Keep a visible selection on screen without pulling a manually scrolled list back to it.
+      const next = inView ? Math.max(first, selected - count + 1) : first;
+      if (rowHeight && (rowHeight !== height || next !== first)) bucket.scrollTop = next * height;
+      rowHeight = height;
+      caseHomeScrollRows();
+    });
+    caseHome.bucketObserver.observe(bucket);
     $('caseHome').addEventListener('keydown', e => {
       if (e.key === 'ArrowDown' && e.target.matches('.hp-switch')) {
         e.preventDefault();
@@ -19827,7 +21163,12 @@ function renderCaseHome() {
         e.currentTarget.replaceChildren();
       } });
     $('caseHomePanel').addEventListener('click', e => {
-      if (e.target === e.currentTarget) caseHomeClosePanel();
+      if (e.target === e.currentTarget) caseHomeDismissPanel();
+    });
+    $('caseHomePanel').addEventListener('cancel', e => {
+      if (!e.currentTarget.inboxReturn) return;
+      e.preventDefault();
+      caseHomeDismissPanel();
     });
     if (caseHome.focusOnRender) {
       caseHome.focusOnRender = false;
@@ -19843,16 +21184,18 @@ function caseHomeRenderRecords(snapshot = state.offlineSnapshot) {
   const h = caseHome;
   // Mail/visibility updates re-rank the same records. Never silently roll back
   // to an older cached phone number after a failed IndexedDB write.
-  if (h.onlineCases && !state.offlineMode && !pendingCaseOps().length) {
-    snapshot = { cases: { active: h.onlineCases } };
+  if (h.onlineSnapshot && !state.offlineMode && !pendingCaseOps().length) {
+    snapshot = h.onlineSnapshot;
   }
   h.ready = !!snapshot?.cases?.active;
   h.records = h.ready ? caseHomeRecords(snapshot) : [];
   h.total = snapshot?.cases?.active?.length;
+  h.widgetSnapshot = snapshot;
   caseHomeRows(true);
+  h.layout?.refreshWidgets();
 }
 function caseHomeReceiveSnapshot(snapshot, { cached = true } = {}) {
-  caseHome.onlineCases = cached ? null : snapshot.cases.active;
+  caseHome.onlineSnapshot = cached ? null : snapshot;
   caseHome.error = cached ? '' : '离线缓存未更新，请检查本机存储';
   caseHomeRenderRecords(cached ? snapshot : state.offlineSnapshot);
 }
@@ -19860,12 +21203,14 @@ function caseHomeSnapshotFailed() {
   if (!$('caseHome')) return;
   caseHome.error = caseHome.ready ? '刷新未完成，请核对缓存时间' : '案件读取失败，请刷新重试';
   caseHomeRows(true);
+  caseHome.layout?.refreshWidgets();
 }
 function caseHomeRefreshFeeds() {
   const root = $('homeFeeds');
   if (!root || activeTab !== 'home') return;
-  root.querySelector('.inbox .home-card-body').innerHTML = caseHomeDeliveryHtml();
-  root.querySelector('.net .home-card-body').innerHTML = caseHomeOnlineHtml();
+  const inbox = root.querySelector('.inbox .home-card-body'), net = root.querySelector('.net .home-card-body');
+  if (inbox) inbox.innerHTML = caseHomeDeliveryHtml();
+  if (net) net.innerHTML = caseHomeOnlineHtml();
   caseHomeRenderRecords();
   caseHomeAgenda();
 }
@@ -19879,13 +21224,16 @@ async function loadCaseHome(refresh) {
     api(`/api/case-manager/events?start=${h.day}&end=${end}&limit=3000`).then(data => {
       if (seq !== h.request) return;
       h.events = data.items || [];
+      h.agendaLoaded = true;
       h.agendaError = '';
       caseHomeAgenda();
+      caseHomeCaseAgenda();
     }, () => {
       if (seq !== h.request) return;
       h.events = [];
       h.agendaError = '近期安排读取失败，请刷新重试';
       caseHomeAgenda();
+      caseHomeCaseAgenda();
     }),
     caseHomeLoadDeliveries(refresh),
   ];
@@ -19917,6 +21265,11 @@ function caseHomeResume(event) {
     return caseHomeCloseStages();
   }
   caseHome.layout?.sync();
+  if (caseHome.mailReturn) {
+    const restore = caseHome.mailReturn;
+    caseHome.mailReturn = null;
+    if (!caseHomeHasOverlay()) caseHomeAllDeliveries(restore);
+  }
   // Another case tab may have saved changes seconds ago. Validate via ETag
   // only once the user has settled on this tab, not on every focus/click.
   const request = caseHome.request;
@@ -19942,7 +21295,6 @@ function caseHomeSearchInput() {
   const h = caseHome;
   h.direct = null;
   h.query = $('searchQ').value;
-  h.limit = 60;
   h.confirmed = h.confirmedNumber = false;
   caseHomeRows(false);
 }
@@ -19960,6 +21312,11 @@ function caseHomeRows(keep) {
     row.inds = row.inds.filter(i => caseHomeCourtNumber(row.c.numbers[i].no) === h.direct.number);
     if (row.inds.length !== 1) found.length = 0;
   }
+  // 用户正在向下浏览时，送达刷新或刚记下的访问不应把手边的案件调到顶部。
+  if (top > 0) {
+    const positions = new Map(h.found.map(({c}, i) => [c.id, i]));
+    found.sort((a, b) => (positions.get(a.c.id) ?? positions.size) - (positions.get(b.c.id) ?? positions.size));
+  }
   h.f = f;
   h.found = found;
   const index = previous ? found.findIndex(({c}) => c.id === previous.id) : -1;
@@ -19970,7 +21327,6 @@ function caseHomeRows(keep) {
   if (index < 0) h.confirmed = false;
   if (proc < 0) h.confirmedNumber = false;
   h.proc = proc < 0 ? match?.inds[0] || 0 : proc;
-  h.limit = Math.max(h.limit, h.index + 1);
   $('homeCases').classList.toggle('isSearching', typed);
   bucket.classList.toggle('isquery', typed);
   $('caseHome').querySelector('[data-act="clear"]').hidden = !typed;
@@ -19978,7 +21334,35 @@ function caseHomeRows(keep) {
     : `<h2>${caseHomeBtn('手头案件','all','','handhead','查看全部案件')}</h2>`;
   const count = h.total ?? state.dashboard?.counts?.cases;
   $('allnav').innerHTML = caseHomeBtn('全部案件 ' + esc(count ?? '') + caseHomeIcon('right',13),'all','','ghost','进入案件列表');
-  const rows = found.slice(0, h.limit).map(({c,inds},i) => {
+  caseHomeDrawRows(top > 0 ? Math.min(h.firstRow, Math.max(0, found.length - CASE_HOME_WINDOW)) : 0);
+  caseHomeShow(index >= 0 && proc >= 0);
+  bucket.scrollTop = top;
+}
+
+// Keep one screenful of cases and a generous buffer on either side. The spacer
+// heights follow the same container sizing as the rows, including divider drags.
+const CASE_HOME_WINDOW = 60;
+function caseHomeScrollRows() {
+  const h = caseHome, bucket = $('bucket');
+  if (h.found.length <= CASE_HOME_WINDOW || !bucket?.clientHeight) return;
+  const top = bucket.scrollTop;
+  const at = Math.floor(h.found.length * top / bucket.scrollHeight);
+  const first = caseHomeWindowStart(at);
+  if (first === h.firstRow) return;
+  caseHomeDrawRows(first);
+  caseHomeMarkRows();
+  // WebKit resets scrollTop while replacing the previous window of rows.
+  bucket.scrollTop = top;
+}
+function caseHomeWindowStart(index) {
+  const step = CASE_HOME_WINDOW / 3;
+  return Math.max(0, Math.min((Math.floor(index / step) - 1) * step, caseHome.found.length - CASE_HOME_WINDOW));
+}
+function caseHomeDrawRows(first) {
+  const h = caseHome, {found} = h, bucket = $('bucket'), typed = !!h.query.trim();
+  h.firstRow = first;
+  const rows = found.slice(first, first + CASE_HOME_WINDOW).map(({c,inds},offset) => {
+    const i = first + offset;
     const n = c.numbers[inds[0]], series = c.raw.case_kind === 'series';
     const reason = typed ? esc(n.no || n.court || '') : esc(c.reason) + (c.last ? `<span>·</span>${esc(c.last)}` : '');
     const stage = series ? '系列案' : n.stage;
@@ -19990,13 +21374,20 @@ function caseHomeRows(keep) {
       ${caseHomeBtn(icon + desc,'choose',i,'cardrow',c.name)}
       ${caseHomeBtn(hub + caseHomeIcon('jump',13),'hub',c.id,'hub',c.name+' · '+hub)}</div>`;
   });
-  if (found.length > h.limit) rows.push(caseHomeBtn('查看更多匹配案件','more','','ghost'));
+  const gap = count => `<div class="home-case-gap" aria-hidden="true" style="--skipped:${count}"></div>`;
+  const remaining = found.length - first - rows.length;
+  if (first) rows.unshift(gap(first));
+  if (remaining) rows.push(gap(remaining));
   const message = !h.ready ? '正在读取案件…' : h.direct ? '无法唯一定位案件或程序，请核对关联信息'
     : typed ? '未找到案件' : '暂无在办案件';
+  const button = document.activeElement?.closest('#bucket .liner button');
+  const focusedId = button?.closest('.liner').dataset.stellaCaseId;
   bucket.innerHTML = (h.error ? `<p class="home-error" role="status">${esc(h.error)}</p>` : '') +
     (rows.join('') || `<div class="empty">${esc(h.error ? '' : message)}${typed ? caseHomeBtn('返回手头案件','clear','','ghost') : ''}</div>`);
-  caseHomeShow(index >= 0 && proc >= 0);
-  bucket.scrollTop = top;
+  if (focusedId) {
+    const target = Array.from(bucket.querySelectorAll('.liner')).find(row => row.dataset.stellaCaseId === focusedId);
+    target?.querySelector(button.matches('.hub') ? '.hub' : '.cardrow').focus({preventScroll:true});
+  }
 }
 function caseHomeAnswer(n, f) {
   const value = caseHomeValue(n, f);
@@ -20222,12 +21613,10 @@ function caseHomeProcedures(trigger, focus = false) {
     if (e.target.contains(homeStageMenu.trigger)) caseHomePositionStages(e);
   }, options);
 }
-function caseHomeShow(keep = false) {
-  const h = caseHome, match = h.found[h.index], f = h.f, details = $('dataView');
-  const hint = $('instruction');
-  const partyTop = keep ? details.querySelector('.people')?.scrollTop : 0;
-  const contactTop = keep ? details.querySelector('.contacts')?.scrollTop : 0;
-  $('bucket').querySelectorAll('.liner').forEach((r,i) => {
+function caseHomeMarkRows() {
+  const h = caseHome;
+  $('bucket').querySelectorAll('.liner').forEach((r, offset) => {
+    const i = h.firstRow + offset;
     r.classList.toggle('chosen', i === h.index);
     const row = r.querySelector('.cardrow');
     row.classList.toggle('act', i === h.index);
@@ -20240,6 +21629,28 @@ function caseHomeShow(keep = false) {
       if (h.query.trim()) badge.parentElement.replaceChildren(badge, n.no || n.court || '');
     }
   });
+}
+// The compact section choice belongs to this case tab, independent of its saved layout.
+function caseHomeSection(section) {
+  const details = $('dataView');
+  if (!section) {
+    const key = caseHome.f.key;
+    if (['phones','judge','clerk','jphone','cphone'].includes(key)) section = 'contacts';
+    else if (key === 'party' || key === 'parties') section = 'parties';
+    else section = $('caseHome').dataset.summary === 'agenda' ? 'dates' : 'parties';
+  }
+  details.dataset.section = section;
+  for (const button of details.querySelectorAll('.summary-sections button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.ref === section));
+  }
+}
+function caseHomeShow(keep = false, section = null) {
+  const h = caseHome, match = h.found[h.index], f = h.f, details = $('dataView');
+  const hint = $('instruction');
+  const partyTop = keep ? details.querySelector('.people')?.scrollTop : 0;
+  const contactTop = keep ? details.querySelector('.contacts')?.scrollTop : 0;
+  const agendaTop = keep ? details.querySelector('.case-dates')?.scrollTop : 0;
+  caseHomeMarkRows();
   $('echo')?.remove();
   h.copy = '';
   if (!match) {
@@ -20271,6 +21682,12 @@ function caseHomeShow(keep = false) {
       <div class="case-actions">${folder}${caseHomeBtn('案件详情'+caseHomeIcon('jump',14),'detail',c.id,'view','查看案件详情')}</div></div>
     <div class="vdetails">
       <div class="facts">${field('案号','no',caseHomeStageSelector(c,n,h.proc))}${field(n.courtLabel,'court',courtLink)}</div>
+      <div class="summary-sections" role="group" aria-label="本案资料">
+        ${caseHomeBtn('日程','section','dates','','本案日程 · 未来 30 天 · 全部程序')}
+        ${caseHomeBtn('当事人 <small>'+partyRows.length+'</small>','section','parties')}
+        ${caseHomeBtn('联系人 <small>'+registered+'</small>','section','contacts')}
+      </div>
+      <section id="caseDates" aria-label="本案日程"></section>
       <section class="party-section">
         <div class="participants"><h3>当事人 <small>${partyRows.length}</small></h3>
           ${people ? caseHomeBtn(caseHomeIcon('copy',14)+'复制全部','copy',people,'backnote','复制全部当事人') : ''}</div>
@@ -20282,6 +21699,8 @@ function caseHomeShow(keep = false) {
         <div class="contacts">${contacts.map(p=>caseHomeContact(p,f)).join('')}</div>
       </section>
     </div>`;
+  caseHomeSection(keep ? details.dataset.section : section);
+  caseHomeCaseAgenda(agendaTop);
   if (partyTop) details.querySelector('.people').scrollTop = partyTop;
   if (contactTop) details.querySelector('.contacts').scrollTop = contactTop;
   caseHomeBindStages(details.querySelector('.hp-switch'), c, keep);
@@ -20294,39 +21713,72 @@ function caseHomeShow(keep = false) {
     $('bucket').append(extra);
   }
 }
-function caseHomeAgenda(expanded = false) {
-  if (!$('nextDates')) return;
+function caseHomeCaseAgenda(scroll) {
+  const panel = $('caseDates');
+  if (!panel || $('caseHome').dataset?.summary !== 'agenda') return;
+  const item = caseHomeSelected();
+  if (!item) return;
+  const top = scroll ?? panel.querySelector('.case-dates')?.scrollTop;
+  const {html, count} = caseHomeAgendaRows(30, false, item);
+  const add = Number(item.id) > 0 && !state.offlineMode
+    ? caseHomeBtn(caseHomeIcon('plus',14)+'待办','caseTodo',item.id,'backnote','为本案新建待办') : '';
+  panel.innerHTML = `<div class="participants"><h3>${caseHomeBtn('本案日程'+caseHomeIcon('right',13),'casePlan',item.id,'','查看本案未来 30 天日程')}</h3>${add}</div>
+    <small>未来 30 天 · 全部程序${count ? ' · '+count+' 项' : ''}</small>
+    <div class="case-dates">${html}</div>`;
+  if (top) panel.querySelector('.case-dates').scrollTop = top;
+}
+function caseHomeAgendaRows(range, expanded, item) {
   const h = caseHome, today = parseDateLoose(h.day) || new Date();
-  const end = addDays(today, h.range - 1);
+  const end = addDays(today, range - 1);
   const todayKey = formatDateInput(today), tomorrow = formatDateInput(addDays(today,1));
   const last = formatDateInput(end);
   const dayText = d => `${d.getMonth()+1}月${d.getDate()}日`;
   const rows = [];
+  let count = 0;
   for (const [i, event] of h.events.entries()) {
+    if (item && String(event.case_id) !== String(item.id) &&
+        !(item.case_kind === 'series' && String(event.series_id) === String(item.id))) continue;
     const date = dateOnly(event.due_at);
     if (date < todayKey || date > last) continue;
     const d = parseDateLoose(date);
     if (!d) continue;
+    count++;
+    if (!expanded && rows.length >= 60) continue;
     const name = date === todayKey ? '今天' : date === tomorrow ? '明天' : '周' + '日一二三四五六'[d.getDay()];
     const time = fmt(event.due_at).slice(11,16);
     const hearing = event.item_type === 'hearing';
     const changed = hearing && caseHomeReschedule(event);
     const kind = changed ? 2 : hearing ? 1 : event.item_type === 'todo' && !/截止|届满/.test(event.event_type) ? 0 : 3;
     const label = changed ? '原定开庭' : event.reminder_status || event.event_type || event.label;
-    const title = event.title || event.case_no || event.detail || event.label;
+    const title = (item ? item.case_kind === 'series' && event.child_display_name : event.title) ||
+      event.case_no || calendarEventDetailText(event) || event.label;
+    if (item && !expanded) {
+      const sub = [name, time || '全天', title === label ? '' : title].filter(Boolean).join(' · ');
+      rows.push(caseHomeBtn(`<span class="case-day"><small>${d.getMonth()+1}月</small><b>${d.getDate()}</b></span>
+        <span><strong>${changed ? '待核对 · ' : ''}${esc(label)}</strong><small>${esc(sub)}</small></span>${caseHomeIcon('right',13)}`,
+        'event',i,'case-date', [date,label,sub,changed?'待核对':''].join(' ')));
+      continue;
+    }
     const html = `<span class="when"><b>${name}</b><small>${dayText(d)}</small></span><span class="sepmark"></span>
       <span class="whenbody"><strong>${esc(label)}${changed ? '<em>待核对</em>' : ''}</strong><small>${esc(title)}</small></span>
       <time>${esc(time || '全天')}</time>${expanded ? caseHomeIcon('right',13) : ''}`;
     rows.push(caseHomeBtn(html, 'event', i, `dated type${kind} ${date===todayKey?'isToday':''}`, [date,time,label,title,changed?'待核对':''].join(' ')));
-    if (!expanded && rows.length === 60) break;
   }
-  const message = h.agendaError || (h.day ? '近期暂无安排' : '正在读取安排…');
+  if (!expanded && count > rows.length) rows.push(caseHomeBtn('查看全部 '+count+' 项',item?'casePlan':'plan',item?.id || '','ghost'));
+  const message = h.agendaError || (!h.agendaLoaded ? '正在读取安排…' : item ? '未来 30 天暂无安排' : '近期暂无安排');
   const html = rows.join('') || `<div class="home-blank">${esc(message)}</div>`;
+  return {html, count, dates:`${dayText(today)} — ${dayText(end)}`};
+}
+function caseHomeAgenda(expanded = false, item = null) {
+  if (!expanded && !$('nextDates')) return;
+  const h = caseHome;
+  const range = item ? 30 : h.layout.range;
+  const {html, count, dates} = caseHomeAgendaRows(range, expanded, item);
   if (expanded) {
     // A background refresh can change the indices while the dialog is open.
     $('caseHomePanel').agendaEvents = h.events;
-    caseHomePanel('近期安排', `<div class="aglist">${html}</div>`, {
-      layout: 'agenda', icon: 'cal', subtitle: `${dayText(today)} — ${dayText(end)} · ${rows.length} 项`
+    caseHomePanel(item ? '本案日程' : '近期安排', `<div class="aglist">${html}</div>`, {
+      layout: 'agenda', icon: 'cal', subtitle: `${dates} · ${count} 项${item ? ' · '+item.title : ''}`
     });
     return;
   }
@@ -20334,8 +21786,8 @@ function caseHomeAgenda(expanded = false) {
   host.innerHTML = html;
   host.scrollTop = scroll;
   const heading = $('caseHome').querySelector('[data-act="plan"]');
-  heading.innerHTML = '近期安排'+(rows.length>4 ? `<span class="rangeCount">${rows.length===60?'60+':rows.length}</span>` : '') + caseHomeIcon('right',14);
-  for (const b of $('ranges').children) b.setAttribute('aria-pressed',String(Number(b.dataset.ref) === h.range));
+  heading.innerHTML = '近期安排'+(count>4 ? `<span class="rangeCount">${count}</span>` : '') + caseHomeIcon('right',14);
+  for (const b of $('ranges').children) b.setAttribute('aria-pressed',String(Number(b.dataset.ref) === range));
 }
 function caseHomePick(index) {
   const h = caseHome;
@@ -20345,9 +21797,9 @@ function caseHomePick(index) {
   h.confirmedNumber = false;
   h.proc = h.found[index].inds[0];
   caseHomeTrack(h.found[index].c.id);
-  if (index >= h.limit) { h.limit += 60; caseHomeRows(true); }
-  else caseHomeShow();
-  $('bucket').children[index + Number(!!h.error)]?.scrollIntoView({block:'nearest'});
+  if (index < h.firstRow || index >= h.firstRow + CASE_HOME_WINDOW) caseHomeDrawRows(caseHomeWindowStart(index));
+  caseHomeShow();
+  $('bucket').querySelectorAll('.liner')[index - h.firstRow]?.scrollIntoView({block:'nearest'});
 }
 function caseHomeSelectById(id, caseNo) {
   const h = caseHome;
@@ -20367,6 +21819,7 @@ async function caseHomeCopy(text) {
 function caseHomeChangeStage(i) {
   const h = caseHome, match = h.found[h.index];
   if (!match?.c.numbers[i]) return;
+  const section = $('dataView').dataset.section;
   const n = match.c.numbers[i];
   if (h.direct && !match.inds.includes(i)) {
     // 手动切换后解除送达案号的限定，仍然保留关联案件。
@@ -20389,7 +21842,7 @@ function caseHomeChangeStage(i) {
   }
   h.proc = i;
   h.confirmed = h.confirmedNumber = true;
-  caseHomeShow();
+  caseHomeShow(false, section);
   $('dataView').querySelector('.chooser .active, .hp-switch')?.focus({preventScroll:true});
 }
 async function caseHomeAction(event) {
@@ -20398,12 +21851,13 @@ async function caseHomeAction(event) {
   const {act,ref} = button.dataset, k = Number(ref), h = caseHome;
   const selected = h.found[h.index]?.c;
   try {
+    if (act.startsWith('widget')) return await caseHomeWidgetAction(act,ref,button);
     switch (act) {
       case 'all': return switchTab('cases');
       case 'clear': $('searchQ').value = ''; caseHomeSearchInput(); $('searchQ').focus(); return;
-      case 'more': h.limit += 60; return caseHomeRows(true);
       case 'choose': return caseHomePick(k);
       case 'stage': return caseHomeChangeStage(k);
+      case 'section': return caseHomeSection(ref);
       case 'procedures': return caseHomeProcedures(button, true);
       case 'procedure': {
         const [id, i, label, no, court] = JSON.parse(ref);
@@ -20448,8 +21902,20 @@ async function caseHomeAction(event) {
         return;
       }
       case 'onlineCase': return await caseHomeOpenCourt(selected.raw, selected.numbers[h.proc].no);
-      case 'range': h.range = k; $('nextDates').scrollTop = 0; return caseHomeAgenda();
+      case 'range': h.layout.setRange(k); $('nextDates').scrollTop = 0; return caseHomeAgenda();
       case 'plan': return caseHomeAgenda(true);
+      case 'casePlan': if (selected?.id === ref) caseHomeAgenda(true,selected.raw); return;
+      case 'caseTodo': {
+        if (selected?.id !== ref || !requireOnlineAction()) return;
+        const editor = await openEditor('todos');
+        if (!editor || state.editing !== editor) return;
+        const picker = $('drawerBody').querySelector('.case-picker [name="title"]');
+        ApexCasePicker.get(picker).setValue(k);
+        setNamedValue('case_id',k);
+        setNamedValue('title',selected.raw.title);
+        $('drawerBody').querySelector('[name="todo_title"]').focus();
+        return;
+      }
       case 'event': {
         const entry = (button.closest('#caseHomePanel')?.agendaEvents || h.events)[k];
         if (!entry) return;
@@ -20458,7 +21924,8 @@ async function caseHomeAction(event) {
         if (change) return await caseHomeDeliveryAction(change.action, String(change.ref), button);
         return openCalendarEvent(entry);
       }
-      case 'close': return caseHomeClosePanel();
+      case 'inboxBack':
+      case 'close': return caseHomeDismissPanel();
       default: return await caseHomeDeliveryAction(act,ref,button);
     }
   } catch (error) { toast(error.message || '暂时无法打开，请重试'); }
@@ -20664,7 +22131,7 @@ async function courtReadingOfficial() { try { await api(`${CO_API}/browser/open-
 
 // Each persisted reminder owns its own local shortcuts, independent of case folders.
 function matterLocalLinksSection(tab, id) {
-  return `<section class="detail-section matter-local-links" id="matterLocalLinks" data-matter="${esc(tab)}" data-item-id="${Number(id)}"><h3>本地文件与文件夹</h3><p class="muted">正在读取绑定…</p></section>`;
+  return `<section class="matter-block matter-local-links" id="matterLocalLinks" data-matter="${esc(tab)}" data-item-id="${Number(id)}"><h3>本地文件与文件夹</h3><p class="muted">正在读取绑定…</p></section>`;
 }
 function currentMatterLinks(tab, id) {
   const host = $('matterLocalLinks');
@@ -20677,14 +22144,33 @@ async function loadMatterLocalLinks(tab, id) {
   try {
     const data = await api(`/api/case-manager/matters/${tab}/${id}/local-links`, {bypassOffline:true});
     if (currentMatterLinks(tab, id) !== host) return;
-    host.innerHTML = `<h3>本地文件与文件夹</h3><p class="muted">只关联本事项。点击打开原文件或文件夹；解除绑定保留原文件。</p>
-      <div class="record-list">${data.items.map((link, index) => {
-        const roleLabel = tab === 'preservations' && Object.hasOwn(PRESERVATION_RENEWAL_MATERIALS, link.reference_role)
-          ? PRESERVATION_RENEWAL_MATERIALS[link.reference_role] : '';
-        return `<article class="record-card" data-matter-link-index="${index}"><div class="record-card-head"><button type="button" class="btn" ${link.exists ? '' : 'disabled'} data-matter-open>${esc(roleLabel || (link.kind === 'folder' ? '文件夹' : '文件'))} · ${esc(link.name)}</button><button type="button" class="btn" data-matter-remove>解除绑定</button></div><p class="matter-local-path">${esc(link.path)}</p>${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</article>`;
-      }).join('') || '<p class="muted">尚未绑定本地文件或文件夹。</p>'}</div>
-      <div class="matter-local-bind-actions"><button class="btn" type="button" data-matter-select="file">绑定文件</button><button class="btn" type="button" data-matter-select="folder">绑定文件夹</button></div>
-      <div class="matter-local-path-entry"><label for="matterLocalPath">或粘贴本地绝对路径</label><input class="input" id="matterLocalPath" placeholder="/Users/…/文件或文件夹"><button class="btn" type="button" data-matter-save>绑定路径</button></div>`;
+    if (tab === 'preservations' && state.editing?.tab === tab && Number(state.editing.item?.id) === Number(id)) {
+      const item = state.editing.item;
+      const count = data.items.filter(link => link.reference_role && link.exists).length;
+      if (item.renewal_material_count !== count) {
+        item.renewal_material_count = count;
+        const renewal = $('preservationRenewalDetail');
+        if (renewal) renewal.innerHTML = preservationRenewalDetailContent(item);
+      }
+    }
+    host.innerHTML = `<div class="matter-files-head"><h3>${caseHomeIcon('clip',18)}本地文件与文件夹</h3>
+      <div><button class="btn" type="button" data-matter-select="file">${caseHomeIcon('plus',14)}绑定文件</button><button class="btn" type="button" data-matter-select="folder">${caseHomeIcon('folder',15)}绑定文件夹</button></div></div>
+      ${data.items.map((link, index) => {
+        const roleLabel = link.reference_role === 'judicial_preservation' ? '司法送达 · 续封参考' :
+          tab === 'preservations' && Object.hasOwn(PRESERVATION_RENEWAL_MATERIALS, link.reference_role)
+            ? PRESERVATION_RENEWAL_MATERIALS[link.reference_role] : '';
+        return `<article class="matter-file" data-matter-link-index="${index}">
+          ${caseHomeIcon(link.kind === 'folder' ? 'folder' : 'doc', 21)}
+          <div><button type="button" ${link.exists ? '' : 'disabled'} data-matter-open>${esc(link.name)}</button>
+            ${roleLabel ? `<small>${esc(roleLabel)}</small>` : ''}
+            <p>${esc(link.path)}</p>
+            ${link.exists ? '' : '<p class="danger">原位置不存在，请重新绑定。</p>'}</div>
+          <button type="button" class="btn" title="解除绑定后保留原文件" data-matter-remove>解除绑定</button>
+        </article>`;
+      }).join('') || '<p class="matter-empty">尚未绑定文件或文件夹</p>'}
+      <details class="matter-path"><summary>粘贴本地路径${caseHomeIcon('right', 13)}</summary>
+        <div class="matter-local-path-entry"><input class="input" id="matterLocalPath" aria-label="本地绝对路径" placeholder="文件或文件夹的绝对路径"><button class="btn" type="button" data-matter-save>绑定路径</button></div>
+      </details>`;
     host.querySelectorAll('[data-matter-link-index]').forEach(card => {
       const linkId = Number(data.items[Number(card.dataset.matterLinkIndex)].id);
       card.querySelector('[data-matter-open]').addEventListener('click', () => openMatterLocalLink(tab, id, linkId));

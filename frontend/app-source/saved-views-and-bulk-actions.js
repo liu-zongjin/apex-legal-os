@@ -479,7 +479,7 @@ function renderSavedViewDropdownList() {
           </div>` : `
           <div class="saved-view-item-actions">
             <button type="button" class="saved-view-pin-btn" onclick="togglePinSavedView('${v.id}', event)">${v.pinned ? '取消置顶' : '置顶'}</button>
-            <button type="button" class="saved-view-delete" onclick="deleteSavedView('${v.id}', event)" aria-label="删除视图 ${escapeHtml(v.name)}" title="删除">×</button>
+            <button type="button" class="saved-view-delete" onclick="deleteSavedView('${v.id}', event)" aria-label="删除视图 ${escapeHtml(v.name)}" title="删除"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
           </div>`) : ''}
       </div>`;
   }).join('');
@@ -689,7 +689,7 @@ function renderBulkSelectedTags() {
   container.innerHTML = bulkEditingTags.map((tag, index) => `
     <span class="tag-item custom">
       ${SIDEBAR_ICONS.tag} ${escapeHtml(tag)}
-      <button class="tag-remove" type="button" data-bulk-tag-index="${index}" aria-label="移除 ${escapeHtml(tag)}">×</button>
+      <button class="tag-remove" type="button" data-bulk-tag-index="${index}" aria-label="移除 ${escapeHtml(tag)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
     </span>
   `).join('');
   container.querySelectorAll('[data-bulk-tag-index]').forEach(button => {

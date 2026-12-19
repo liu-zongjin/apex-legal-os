@@ -5,6 +5,7 @@ from anyio import CancelScope
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from .ai_transport import DELTA
+from .ask_cancel import owns_task
 
 
 class _AskStreamingResponse(StreamingResponse):
@@ -37,23 +38,23 @@ def register_ask_stream(app, answer):
             values['focus_case_id'] = None
         queue = asyncio.Queue(maxsize=32)
         consumer_closed = False
+        async def publish(event, payload):
+            if not consumer_closed:
+                await queue.put((event, payload))
         async def emit(event, text):
-            await queue.put((event, {'text':text}))
+            await publish(event, {'text':text})
         async def produce():
             token = DELTA.set(emit)
             try:
                 result = await answer(**values)
                 if hasattr(result, 'body'):
                     result = json.loads(result.body)
-                await queue.put(('result', result))
+                await publish('result', result)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                # A disconnected consumer cannot drain the terminal error.
-                if consumer_closed:
-                    return
                 detail = exc.detail if isinstance(exc, HTTPException) else '生成中断，可检查原任务状态后重试'
-                await queue.put(('error', {'message':detail, 'status':exc.status_code if isinstance(exc, HTTPException) else 500}))
+                await publish('error', {'message':detail, 'status':exc.status_code if isinstance(exc, HTTPException) else 500})
             finally:
                 DELTA.reset(token)
         async def events():
@@ -70,8 +71,14 @@ def register_ask_stream(app, answer):
                     if event in {'result','error'}: break
             finally:
                 consumer_closed = True
-                if not task.done(): task.cancel()
-                try: await task
-                except asyncio.CancelledError: pass
+                if owns_task(values['request_id'], task):
+                    # The registered producer stores the final result for polling.
+                    # Unblock a pending put as well as discarding future deltas.
+                    while not queue.empty():
+                        queue.get_nowait()
+                else:
+                    if not task.done(): task.cancel()
+                    try: await task
+                    except asyncio.CancelledError: pass
         return _AskStreamingResponse(events(), media_type='text/event-stream',
             headers={'Cache-Control':'no-store','X-Accel-Buffering':'no','Content-Encoding':'identity'})

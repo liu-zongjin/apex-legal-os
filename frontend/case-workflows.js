@@ -1995,7 +1995,7 @@
       <header class="timeline-review-header">
         <span class="workflow-icon-tile">${icon('document')}</span>
         <div><h3 id="timelineReviewTitle">复核事件</h3><p class="note">${esc(row.date_text||'日期不明')} ${badges}</p></div>
-        <button id="closeTimelineReview" class="button icon-button" type="button" aria-label="关闭复核" title="关闭">${icon('close')}</button>
+        <button id="closeTimelineReview" class="button icon-button" type="button" aria-label="关闭复核" title="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="timeline-review-body">
         <div class="timeline-review-fields">

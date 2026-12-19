@@ -1,6 +1,73 @@
 # APEX System Map
 
-## AI enhancement context and citation reviews (2026-12-18)
+## Reader passage questions (2026-12-20)
+
+The reader shares one sidebar between notes and passage questions. Both the
+selection toolbar and context menu capture text and an anchor before focus moves.
+`article_question_routes.py` owns `/api/articles/{article_id}/questions`.
+POST verifies the passage against the current article and reads up to 1,200
+characters on either side. A follow-up takes a thread ID and uses the last three
+completed turns from that article and thread. GET lists threads or reads a
+thread by ID with an optional `before` cursor. DELETE removes one thread.
+
+`article_questions.py` uses the chosen model, preferring fast mode and supported
+native web tools. For other endpoints the optional public search receives only
+known topic terms and article numbers. Responses distinguish provider sources,
+supplemental search results, disabled search and missing evidence. A completed
+pair is written only if the article and thread still match. Migration 34 links
+`article_questions` to the article and its existing trash recovery flow.
+General chat history, conversation memory, notes and browser storage do not
+receive these turns. The existing `/api/ask-article` keeps its own scope.
+
+## AI answer checks, delivery and reconnect (2026-12-20)
+
+Local lookup binds each article number to its title and selected version.
+Only complete unambiguous matches can supply a verbatim answer. Knowledge
+citations require a match in both the visible excerpt and the source record.
+Case comparison checks the asserted facts and the court's reasoning against
+the requested proposition. Matching words alone can provide a lead.
+
+`ask_intent.finalize_answer` keeps the entire question and reviews the
+answer before generating a download. Consecutive numbered tasks use a local
+plan with a six-item check limit. Multi-source comparisons, tables and
+calculation answers of at least 240 characters can use the same bounded
+consistency check even without a numbered plan. Only predefined issue codes
+can supply a review message. Local checks in `ask_calculation_review.py`
+compare explicit decimal expressions, dated balances and counterparties.
+For multi-step calculations the answer can identify the party, event, date,
+conditions, source and equation on each row. Local review follows backward
+references within the numbered sequence, checks the inputs of explicit yuan
+sums against current excerpts and distinguishes an amount match from proof
+of the transaction. Only explicit references can cross a numbering reset.
+An unverified result stays pending even if a later formula reuses it.
+Incomplete numbered rows count against coverage. Explicit joint credits
+can prompt review when a payer allocates the full balance twice across
+linked obligations. A complete column of itemized amounts can be checked
+against its final total. None of these checks changes the stated amounts.
+Selected files share direct citation checks with other file answers.
+Conflicts and insufficient support qualify a positive consistency review.
+Single Word drafts retain these notices without adding citation markers.
+For file answers, the local evidence check flags completion claims when
+none of the cited excerpts mention that kind of performance.
+An ambiguous allocation or timeline prompts review, never reassignment. No extra
+source excerpts are added unless the user requests a second read. Coverage
+and consistency results are advisory. For calculations with an explicit
+summary-first document request, `ai_artifacts` moves a single concluding
+paragraph after the title before review, retaining its references verbatim.
+The Word renderer and the file claim
+checks share one Markdown table parser. Document text and same-cell claims
+are checked before citations are renumbered. Downloads retain the excerpts
+and location information available for the cited passages.
+
+A stream that loses its consumer keeps only a registered producer owned
+by the same request. The existing progress and result store handles recovery
+within the running process. Explicit cancellation still stops the task.
+History returns the stored request ID when available. A lost commit response
+is reconciled with the next matching conversation version and privacy flags.
+Conflicts leave the unsaved answer on the page. No automatic resubmission
+or replay after a service restart is implied.
+
+## AI enhancement context and citation reviews (2026-12-19)
 
 AI enhancement owns context preparation for ordinary questions, file Q&A
 and the combined route used by the case hub. The actual request selection
@@ -20,9 +87,56 @@ They are excluded from ordinary memory prompts. By default reviews are
 local annotations. Opt-in follow-up checks require a live source answer,
 the same case, relative path, file digest, locator and a unique occurrence
 of the cited text in an already selected span. Only a predefined check is
-sent. Free-text notes never enter the model or the local evidence text.
+sent in the system message, tied to the selected batch's source numbers.
+File blocks contain no review instructions. Before merging batch notes or
+renumbering citations, an attributed echo of an active rule is withdrawn
+unless present in a cited original. This literal check also handles adjacent
+citations. It cannot verify paraphrases. Free-text notes never enter the
+model or the local evidence text.
 Ambiguous or changed material, OCR, visual content and derived results
 cannot activate a review. The check grants no extra tools or file access.
+
+For a separate, one-turn second read, start the question with `深度复核：`.
+Only unambiguous native excerpts behind citations in the current answer
+qualify. The request scope holds at most six excerpts of 600 characters.
+`ask_intent.finish_task_review` combines them with the existing task coverage
+check in one call for answers up to 12,000 characters. The review also
+checks the consistency of the conclusion across the answer. The review
+uses the selected model once, without failover, with a 20 second timeout.
+If both fast and low are supported, low effort is capped at 4,546 output
+tokens, unless the request selects fast. Only validated status codes are
+retained. Missing support or an unavailable check produces a
+warning without replacing the answer. No file is opened for this step.
+Ordinary questions do not collect excerpts for a second read.
+
+The smart reader reuses the verified snapshot digest and the chunks made
+for the answer when indexing. It still checks original file versions.
+On the first pass it can skip another search when all selected short native
+texts fit in full and no calculation is indicated. Unread candidates,
+long documents, tables and visual pages still use the existing retrieval
+budget. File and combined Q&A can extract numbered tasks locally.
+When the selection fits the three initial slots, the reader can fill
+unused slots with small plain text files matching multiple question terms.
+This search needs no OCR or additional model request.
+Cross-domain test inputs and live model scoring stay outside the client.
+
+When comparing claims with a final ruling, smart folder reading reserves
+positions in the existing first pass for a complaint and judgments from
+different instances, within the user's selection. Filenames guide retrieval.
+Only the selected passages can support an answer.
+
+File and combined answers share a narrow check before citation numbering.
+If a cited appellate disposition affirms a numbered payment item but leaves
+the parties implicit, an additional reference can point to the matching
+trial order. Both passages must be supplied native text. The order, subject,
+amount and named parties must resolve uniquely. Conflicting directions and
+unresolved links are flagged. No extra file read or model request is made.
+An added reference is disclosed in warnings and uses the same card and
+review identity path as the other citations.
+Later comparisons can reuse a verified pair only for the same cited
+appeal and numbered order. A literal one-sided order can establish the
+payer without identifying the recipient. File answers flag apparent
+quotations missing from their cited passages for review.
 
 Run `python3 tests/benchmark_ai_context.py --json` with the project
 environment. Compare matching suite versions, routes and scenarios.
@@ -135,9 +249,12 @@ A new launch reads `legal_kb_launch_workspace` locally (knowledge by default,
 or case), reuses an idle case home or opens a separate one, and keeps existing
 tabs. Explicit navigation and reloads retain their own targets.
 The existing `return_home` action resolves the current launch preference at
-invocation time. Clicking the case group always targets case home, while
-hovering or using its chevron selects existing pages. An open drawer or
-dialog prevents reuse. The host uses the existing `data-tab-type="case_manager"`
+invocation time. The empty tab strip opens case home. An open drawer or
+dialog prevents reuse. Activating a tab group opens the existing overview
+scoped to its pages, including the case group. A notes-only group retains
+direct navigation. Hover, chevron and ArrowDown retain the page list.
+The global shortcut still shows all categories.
+The host uses the existing `data-tab-type="case_manager"`
 attribute for navigation styles shared across views. `case-home-page` still identifies home for reminders.
 Before restoration the host reads the optional IndexedDB overrides in
 `stella-local-workspace/workspace`. Launch target, delay, ready switch, keyboard shortcuts and
@@ -151,10 +268,19 @@ priority. A failed cache write leaves the newer data available online only.
 Procedure selection is local to the tab. The searchable menu opens on hover
 without moving focus, or via click or keyboard. It validates the case ID,
 stage, full case number and court again before applying a choice.
-`cm_home_layout_v1` stores the lower card order and upper height percentages
-for side-by-side and stacked layouts. The host and standalone case page share
+The hand-case list keeps a moving window of 60 rows over the ranked active
+cases. The unfiltered list groups series members. The agenda view uses the
+existing 30-day event feed across procedures and matches explicit case or
+parent series IDs. The lower reminder and contact cards read the same snapshot
+as case lookup.
+`cm_home_layout_v1` stores three distinct lower card IDs in `order`, the
+summary `view` (classic by default, columns or agenda), upper height
+percentages for side-by-side and stacked layouts, and the recent agenda
+`range` (7, 14 or 30 days, default 7). Resetting the layout preserves the
+agenda range. Older preferences keep their
+order and sizes. The host and standalone case page share
 `workspace-storage.js` and the same per-key IndexedDB fallback described above.
-Each completed drag or keyboard change saves the layout. Cancel writes back
+Each completed drag, keyboard change or card selection saves the layout. Cancel writes back
 the layout captured at edit start. Feed refreshes preserve the three card
 elements so an active drag stays on the same card.
 `cm_home_activity_v1` stores up to 240 local tuples of numeric case ID, visit
@@ -168,6 +294,16 @@ classification and sends a same-origin `apex:case-mail-updated` version 1
 invalidation signal without message data. These previews do not acknowledge
 service, fetch attachments, or submit filings.
 
+Case inbox navigation keeps the list filter, query, scroll offsets and row
+reference in the originating case page only. Its SMS reader uses the existing
+judicial drawer there. For full mail, the host associates the mailbox iframe
+with its source tab for the current visit. The reader queues a reminder until
+mail configuration loads and checks the folder scope before showing the mail.
+`apex:case-inbox-back` version 1 carries no record data. The host verifies
+the active same-origin mailbox frame and returns to its source, as it also
+does on closing that mailbox tab. The case page restores the list once on
+reactivation.
+
 ## Workspace loading and verified reuse (2026-12-08)
 
 The homepage starts reminders without waiting for knowledge sidebar counts.
@@ -178,9 +314,26 @@ snapshot. The second event replaces only the mail rows. Mail reads coalesce
 across callers within the existing cadence and account scope. Plain JSON
 clients still receive the aggregate. Mail rows stay out of offline storage.
 
-The private launcher and backend use one source sampler. The launcher restarts
-after the same changed revision is observed for the existing settle period.
-Requests read the cached status and reject stale or unavailable revisions.
+The source-connected private Mac service starts from the last working code in
+`.private/verified-service`. Imports, static files and the backend's existing
+freshness check use the same serving directory. Requests still reject stale
+or unavailable serving revisions. A separate watcher samples the canonical
+worktree. The status API adds `workspace_status` (current, checking or rejected)
+and `active_workspace_version` for this installation. The desktop can reconnect
+to a healthy serving revision while the next edit is still being checked.
+
+After three seconds of stable edits the launcher copies application code and
+resources, excluding profile paths and links. The service interpreter checks
+frontend bundles, imports, startup, status, home and shutdown in a disposable
+profile. If the tree changes during validation the candidate is discarded.
+The launcher waits for active requests, retains its loopback socket across
+exec and runs only one live scheduler set. An attempt marker prevents retrying
+a failed activation. Only successful startup replaces the active pointer.
+Post-drain cleanup and trial startup (after import and database initialization)
+each have a 30-second limit. On timeout launchd restarts the last working code.
+This changes no database rollback policy. The local shell watches the active
+pointer and refreshes only when the verified frontend content changes.
+Other installations retain their existing source sampling and launch behavior.
 The case browser opts into offline snapshot revalidation with
 `X-Stella-Snapshot-Validation`. The server still builds the complete snapshot
 under a read transaction and hashes its data without the generation timestamp.
@@ -1017,12 +1170,16 @@ Manual and scheduled scans register their task, recover interrupted database rec
 
 ## Orientation and library law checks (2026-11-23)
 
-The optional welcome guide presents clickable topics and annotated screenshots captured from the real forms with anonymous data. Screenshots are local, use one slide per substep, and can be viewed at their original size. It
-opens the existing forms for DeepSeek, shortcuts, court login, mail and judicial
-messages. The contact entry guides users to select a case before scrolling to
-its contact section. An opened destination temporarily suspends the guide, which
-resumes at the same slide when its form or tab closes, or on return home. The
-guide uses the top layer when available. Its dismissal preference remains local.
+The welcome guide in `stella-welcome.js` uses the top layer when available.
+Model setup precedes AI intake. Manual entry remains independent. Each task
+loads one local MP4 from `welcome-videos/` using a revocable blob URL for
+offline seeking in WebKit. Captions and close-ups use the video timeline.
+Reduced motion disables autoplay and close-ups. The guide pauses when hidden
+and opens a real destination only on explicit request. Returning home or
+closing the target form or tab resumes the same position. The dismissal
+preference stays local. Windows uses manual SMS import and omits Mac-only
+sync tasks. Keep the video and entry URLs in the service worker in sync.
+
 National law
 scans accept an optional explicit list of library article IDs, persist that scope
 in the scan mode and retain the existing review/apply flow. Unbound candidates
@@ -1032,7 +1189,7 @@ formal titles and promulgation evidence in the preamble. Insufficient evidence
 leaves the badge empty. Only bound records supply status and effective dates.
 Text comparison ignores formatting and whitespace; same-title search order is
 not treated as version order. Missing publication dates cannot establish a newer
-version. Shell 401 caches the updated guide and case workspace.
+version.
 
 ## Web article import structure (2026-11-23)
 
@@ -1445,7 +1602,7 @@ mail responses live in `ask_single_source.py`; their source scope, progress and
 response contracts remain unchanged. Public-case answering and file questions
 do not import the application entry point for these shared capabilities.
 `ask_citations.py` parses local article references and verifies quoted passages
-against articles in the active search scope. The application supplies its
+against the supplied text and articles in the active search scope. The application supplies its
 existing paragraph retriever and database connection factory.
 `ask_local_search.py` selects local articles, ranks paragraph evidence and
 assembles citation context in source order.
@@ -1692,8 +1849,8 @@ installer, and backup script can locate an external private environment file via
 one absolute path. The external environment sets `LEGAL_KB_RUNTIME_DIR`,
 `LEGAL_KB_CONFIG_DIR`, and `LEGAL_KB_DATA_DIR` for the private installation. The
 private server requires the configured database to exist before startup when
-storage is separate. Source monitoring and the restart program use the source
-tree.
+storage is separate. Source-connected private launches keep the original
+configuration locator and native helper paths across code changes.
 
 ## Mail and court attachment previews (2026-12-15)
 
@@ -2017,6 +2174,29 @@ Shell 387 refreshes the frontend assets while preserving offline business data.
 
 ## Automatic judicial case work
 
+Judicial SMS and AI API management share the `judicial_messages` purpose.
+GET `/api/case-manager/judicial-messages/settings` returns the effective `ai_model`
+and `ai_model_policy` with the explicit selection, default, labels, visibility
+and configured provider groups. The flat `available_models` list contains the
+same visible IDs. Hiding a model does not change an existing assignment.
+On PUT, an omitted `ai_model` leaves the purpose alone, an empty string clears
+the override and a new ID must be visible and configured. Purpose edits use
+the management access check. The two settings pages notify each other via
+`apex:ai-purpose-models-changed` and preserve drafts for unrelated settings.
+
+The Mac SMS assistant uses the read-only judicial-messages status check on
+open and on return. The source_status values are ready, empty, missing,
+permission and unavailable. Neither file age nor read access verifies iPhone
+forwarding. A check never starts a scan. The separate scheduled reader follows
+the saved switch and interval. An explicit scan still uses the regular scan
+route and existing automation preferences.
+
+POST `/api/case-manager/judicial-messages/setup/{action}` is restricted to
+direct local Mac requests. The permissions, reveal and messages actions can
+only open fixed destinations or reveal the configured service executable.
+No client path or URL is accepted. The enable action only sets the scheduled
+reader flag. Windows retains manual import. No migration is needed.
+
 Migration 32 adds local judicial automation switches and persistent homepage
 notices. Court Online uses the registered hearing saver and legal document
 folder binding. Judicial SMS retains its own matching and write flow. The
@@ -2167,6 +2347,30 @@ or actual login HTML triggers authentication navigation.
 Selection uses the existing macOS osascript picker pattern; opening uses argv without
 a shell and validates existence and saved kind. Only metadata is removed on unbind.
 
+## Judicial delivery to preservation
+
+The SMS list uses the text and filenames for classification. Local message details
+inspect up to eight available originals in `judicial_preservation.py` and expose
+`preservation_suggestion`. Reading a draft never visits a service URL. Scanned
+pages use local OCR on explicit `POST /api/case-manager/judicial-messages/{message_id}/preservation-scan`.
+A generic document confirmation that reveals a preservation also returns this
+draft. Only a user's subsequent confirmation writes those records.
+
+For `destinations` including `preservation`, the existing local confirmation
+route accepts `preservation_records` with per-asset `document_ids` and
+`preservation_document_hashes`. `judicial_preservation_writes.py` checks the
+message, case, file and digest. The handler archives only selected downloaded
+originals, without starting downloads or sending receipts. Archives remain on
+a failed write for retry. A single transaction saves records, audit and links.
+Calendar sync follows commit. Each link uses `preservation:<id>` in the existing
+unique slot and `preservation` in the client response. Repeating a confirmed
+batch preserves manual edits. Moving the matter to another case detaches these
+sources. No schema migration is required.
+
+`matter-details.js` and `matter-details.css` provide read-only projections of
+reminders and series agenda entries. `judicial.js` shares this sheet and shows
+editable preservation suggestions and their document associations.
+
 ## Preservation renewals
 
 The editor saves all groups through `POST /api/case-manager/preservations/batch`.
@@ -2180,8 +2384,10 @@ The single-record routes retain their existing contracts.
 Stella runs. It catches up within the 45 calendar days before expiry and on the
 deadline day. Migration 31 adds the original court, two optional reference roles
 on matter shortcuts, and one durable job per preservation, case and deadline.
-Only shortcuts explicitly marked as the notice or initial application enter AI
-context. Case, party and preservation facts come from the case manager. The original
+In addition to the two manual roles, `judicial_preservation` accepts multiple
+user-confirmed delivery originals for one matter. Folder recovery rebinds their
+paths. Renewal checks the archive identity before using these sources. Ordinary
+file shortcuts stay outside the model context. Case, party and preservation facts come from the case manager. The original
 court comes from the user's entry or the original preservation sources, and an
 arbitration institution or unrelated case court cannot substitute for it.
 

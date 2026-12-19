@@ -259,7 +259,7 @@ function renderTabNoteConnections(tabId) {
   const notesEl = $(`tab-detail-notes-${tabId}`);
   const paths = [];
 
-  if (bodyEl && listEl?.querySelector('.note-item.clickable') && notesEl?.clientWidth
+  if (bodyEl && listEl?.querySelector('.note-item.clickable') && listEl.clientWidth && notesEl?.clientWidth
       && !notesEl.classList.contains('reader-overlay-open')) {
     const anchors = collectBodyNoteAnchors(bodyEl);
     if (state.firstItem !== listEl.firstElementChild) {
@@ -1162,8 +1162,7 @@ function renderTabDetailSearchDropdown(tabId, keyword, maxCount) {
     items.push(
       `<div class="detail-search-dropdown-item" data-idx="${i}" onclick="onTabDetailDropdownClick('${tabId}', ${i})" onmouseenter="onTabDetailDropdownHover('${tabId}', ${i})">` +
         `<span class="result-index">${i + 1}.</span>` +
-        `<span class="result-context">${beforeEsc}<mark>${termEsc}</mark>${afterEsc}</span>` +
-        `<span class="result-section">${escapeHtml(ctx.section)}</span>` +
+        `<span class="result-context"><span class="result-before"><bdi>${beforeEsc}</bdi></span><mark>${termEsc}</mark><span class="result-after">${afterEsc}</span></span>` +
       `</div>`
     );
   }

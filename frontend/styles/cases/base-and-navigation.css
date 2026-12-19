@@ -168,7 +168,7 @@
       color: #fff;
       box-shadow: none;
     }
-    /* 下拉只在点击箭头时展开，避免悬停面板抢走主按钮的第一次点击。 */
+    /* 只响应主动操作，避免悬停面板抢走主按钮的第一次点击。 */
     .add-action-dropdown {
       position: absolute;
       top: calc(100% + 7px);
@@ -206,6 +206,39 @@
       color: var(--kb-theme-ink);
       box-shadow: none;
     }
+    /* 日历在窄屏也通过同一个加号提供四类事项。 */
+    .calendar-add #topAddDropdown {
+      display: block;
+      min-width: 180px;
+      max-height: calc(100dvh - 84px);
+      overflow-y: auto;
+      padding: var(--apex-space-1);
+      border: 1px solid var(--apex-border-subtle);
+      border-radius: var(--apex-radius-lg);
+      background: var(--panel);
+      box-shadow: var(--apex-shadow-float);
+      transition-property: opacity, transform;
+      transition-duration: var(--apex-duration-fast);
+    }
+    .calendar-add #topAddDropdown > button,
+    .add-action-menu:not(.calendar-add) #calendarAddDropdown { display: none; }
+    #calendarAddDropdown button {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      min-height: 40px;
+      gap: var(--apex-space-3);
+      padding-inline: var(--apex-space-3);
+      background: transparent;
+      color: var(--text);
+      border: 0;
+      border-radius: var(--apex-radius-md);
+      font-size: 14px;
+      font-weight: 520;
+    }
+    #calendarAddDropdown svg { color: var(--kb-theme-ink); }
+    #calendarAddDropdown button:is(:hover, :focus-visible) { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
+    #calendarAddDropdown button:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: -2px; }
     .mobile-tab-toggle,
     .mobile-filters { display: none; }
     .btn {

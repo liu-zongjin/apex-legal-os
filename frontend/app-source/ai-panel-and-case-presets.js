@@ -180,7 +180,7 @@ function renderCaseHubQuestions() {
       </div>
       <div class="ask-research-current" id="ask-case-hub-current" hidden>
         <span id="ask-case-hub-current-label"></span>
-        <button type="button" aria-label="取消使用此预置问题" onclick="clearCaseHubDraftPreset()">×</button>
+        <button type="button" aria-label="取消使用此预置问题" onclick="clearCaseHubDraftPreset()"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
       </div>
       <span id="ask-case-hub-provider-hint" class="ask-research-hint" role="status" hidden></span>`;
   }
@@ -240,7 +240,7 @@ function toggleCaseHubPresetPicker() {
   picker.innerHTML = `
     <header class="ask-research-head">
       <div><h3 id="ask-case-hub-library-title" tabindex="-1">本案研究 · 预置问题</h3><p>选一个问题填入输入框，发送前可以修改。</p></div>
-      <button type="button" class="ask-research-close" aria-label="收起预置问题" onclick="closeCaseHubPresetPicker()">×</button>
+      <button type="button" class="ask-research-close" aria-label="收起预置问题" onclick="closeCaseHubPresetPicker()"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </header>
     <div class="ask-research-categories" role="group" aria-label="问题分类">
       ${Object.entries(CASE_HUB_QUESTION_GROUPS).map(([key, title]) => `

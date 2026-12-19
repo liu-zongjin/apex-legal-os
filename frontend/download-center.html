@@ -2,8 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>下载中心</title>
-<link rel="stylesheet" href="/static/color-theme.css?v=13"><link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301"><link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301"><link rel="stylesheet" href="/static/download-center.css?v=2026121301">
-<script src="/static/color-theme.js?v=9"></script><script src="/static/apex-page-lifecycle.js?v=2026101601"></script><script src="/static/apex-case-picker.js?v=1"></script><script src="/static/apex-downloads.js?v=2026101903"></script><script defer src="/static/download-center.js?v=20261204audit"></script>
+<link rel="stylesheet" href="/static/color-theme.css?v=13"><link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c"><link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958"><link rel="stylesheet" href="/static/download-center.css?v=2026121301">
+<script src="/static/color-theme.js?v=9"></script><script src="/static/apex-page-lifecycle.js?v=2026101601"></script><script src="/static/apex-case-picker.js?v=7f166d0b011ee7b6"></script><script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script><script defer src="/static/download-center.js?v=20261204audit"></script>
 </head>
 <body><main class="dc-shell">
 <header class="dc-heading">
@@ -28,7 +28,7 @@
 <div class="dc-filter-group"><span class="dc-field-caption">下载 / 生成日期</span><div class="dc-field-range"><input id="dc-from" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" aria-label="下载或生成开始日期"><span>—</span><input id="dc-to" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" aria-label="下载或生成结束日期"></div></div>
 <div class="dc-filter-actions"><button id="dc-reset">重置</button><button id="dc-apply" class="dc-primary">应用筛选</button></div>
 </section>
-<section id="dc-analysis" class="dc-analysis" hidden aria-live="polite"><div class="dc-analysis-heading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3 7 7-9 9-7-7 9-9ZM5 12l-3 7 3 3 7-3M5 17l2 2M16 5l-6 6"/></svg><strong>失效记录检查</strong><button id="dc-close-analysis" aria-label="收起检查结果">×</button></div><p id="dc-analysis-text"></p><div class="dc-analysis-actions"><button id="dc-show-missing">筛选失效记录</button><button id="dc-clean-missing" class="dc-primary">移除失效记录</button></div></section>
+<section id="dc-analysis" class="dc-analysis" hidden aria-live="polite"><div class="dc-analysis-heading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3 7 7-9 9-7-7 9-9ZM5 12l-3 7 3 3 7-3M5 17l2 2M16 5l-6 6"/></svg><strong>失效记录检查</strong><button id="dc-close-analysis" aria-label="收起检查结果"><i class="apex-close-icon" aria-hidden="true"></i></button></div><p id="dc-analysis-text"></p><div class="dc-analysis-actions"><button id="dc-show-missing">筛选失效记录</button><button id="dc-clean-missing" class="dc-primary">移除失效记录</button></div></section>
 <p id="dc-notice" class="dc-notice" role="status"></p>
 <section class="dc-list"><div class="dc-list-head"><div class="dc-list-caption"><h2 id="dc-title">全部下载</h2><span id="dc-count"></span></div><div class="dc-selection"><label><input id="dc-select-page" type="checkbox"><span>选择本页</span></label><span id="dc-selected-count">已选 0 个文件</span><button id="dc-trash" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span>移到废纸篓</span></button></div></div><div id="dc-records" aria-live="polite"><div class="dc-empty">正在读取下载记录…</div></div></section>
 <footer class="dc-pagination"><button id="dc-prev" aria-label="上一页">←</button><span id="dc-page">第 1 页</span><button id="dc-next" aria-label="下一页">→</button></footer>

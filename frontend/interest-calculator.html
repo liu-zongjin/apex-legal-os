@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>计算工具 - 法律操作系统</title>
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
-  <link rel="stylesheet" href="/static/apex-case-picker.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
+  <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -366,7 +366,7 @@
     .rate-seg-summary { font-size: 12px; color: #64748b; }
     .rate-seg-del {
       background: none; border: none; color: #ef4444; cursor: pointer;
-      padding: 3px 6px; border-radius: 4px; font-size: 16px; line-height: 1;
+      width: var(--apex-space-6); height: var(--apex-space-6); padding: 0; border-radius: 4px;
       transition: background .15s;
     }
     .rate-seg-del:hover { background: #fee2e2; }
@@ -560,8 +560,8 @@
     }
     .modal-header-title { font-size: 15px; font-weight: 600; color: #1e293b; }
     .modal-close {
-      background: none; border: none; cursor: pointer; color: #94a3b8;
-      font-size: 20px; line-height: 1; padding: 2px 6px; border-radius: 4px; transition: color .2s;
+      background: none; border: none; cursor: pointer; color: var(--apex-text-secondary);
+      border-radius: var(--apex-radius-sm); transition: color .2s;
     }
     .modal-close:hover { color: #475569; }
     .modal-body { padding: 20px 24px; overflow-y: auto; flex: 1; }
@@ -573,7 +573,7 @@
     .lpr-table-edit td { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; }
     .lpr-table-edit input, .lpr-table-edit select { border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 8px; font-size: 13px; width: 100%; outline: none; background: #fff; }
     .lpr-table-edit input:focus, .lpr-table-edit select:focus { border-color: var(--kb-theme-primary, #8b1a1a); box-shadow: 0 0 0 2px rgba(var(--kb-theme-rgb, 139, 31, 31), .1); }
-    .lpr-del-btn { background: none; border: none; color: #ef4444; cursor: pointer; font-size: 16px; padding: 2px 6px; border-radius: 4px; transition: background .15s; }
+    .lpr-del-btn { background: none; border: none; color: #ef4444; cursor: pointer; width: var(--apex-space-6); height: var(--apex-space-6); padding: 0; border-radius: 4px; transition: background .15s; }
     .lpr-del-btn:hover { background: #fee2e2; }
     .add-lpr-btn { margin-top: 10px; font-size: 13px; }
 
@@ -797,7 +797,6 @@
     body.dark-mode .modal-box { background: #1e293b; }
     body.dark-mode .modal-header { border-color: #334155; }
     body.dark-mode .modal-header-title { color: #e2e8f0; }
-    body.dark-mode .modal-close { color: #64748b; }
     body.dark-mode .modal-close:hover { color: #e2e8f0; }
     body.dark-mode .modal-body { background: #1e293b; }
     body.dark-mode .modal-footer { border-color: #334155; }
@@ -841,11 +840,11 @@
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <script src="/static/color-theme.js?v=9"></script>
   <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
-  <link rel="stylesheet" href="/static/calculator-workspace.css?v=2026121301">
+  <link rel="stylesheet" href="/static/calculator-workspace.css?v=966d11f0a36e96f5">
   <link rel="stylesheet" href="/static/apex-glass-tabs.css?v=1">
   <script src="/static/apex-glass-tabs.js?v=1"></script>
-  <script src="/static/apex-case-picker.js?v=1"></script>
-<script src="/static/apex-downloads.js?v=2026101903"></script></head>
+  <script src="/static/apex-case-picker.js?v=7f166d0b011ee7b6"></script>
+<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script></head>
 <body>
 
 <!-- 顶部导航 -->
@@ -1190,7 +1189,7 @@
   <div class="modal-box">
     <div class="modal-header">
       <div class="modal-header-title">⚙️ 一年期贷款利率数据管理</div>
-      <button class="modal-close" onclick="closeLprSettings()">×</button>
+      <button class="modal-close" onclick="closeLprSettings()" aria-label="关闭 LPR 设置"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="modal-body">
       <p style="font-size:12px;color:#64748b;margin-bottom:14px">含 2019 年 8 月 20 日前的中国人民银行同期贷款基准利率及此后的一年期 LPR。起止日期格式：YYYY-MM-DD；利率格式：数字（如 3.85 代表 3.85%）。</p>
@@ -1429,7 +1428,7 @@ function buildSegHTML(seg, idx) {
       <span class="rate-seg-label">利率区间 ${idx + 1}</span>
       <span class="rate-seg-summary" id="seg-summary-${seg.id}"></span>
       ${segments.length > 1
-        ? `<button class="rate-seg-del" onclick="removeSegment(${seg.id})" title="删除此区间">×</button>`
+        ? `<button class="rate-seg-del" onclick="removeSegment(${seg.id})" title="删除此区间" aria-label="删除此区间"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>`
         : ''}
     </div>
     <div class="rate-seg-body">
@@ -3218,7 +3217,7 @@ function renderLprEditTable() {
         <option value="lpr" ${(row.kind || (row.from < LPR_REFORM_DATE ? 'benchmark' : 'lpr')) === 'lpr' ? 'selected' : ''}>一年期 LPR</option>
       </select></td>
       <td><input type="number" value="${row.rate}" step="0.01" min="0" onchange="editingLpr[${i}].rate=parseFloat(this.value)||0" style="width:90px" /></td>
-      <td><button class="lpr-del-btn" onclick="deleteLprRow(${i})" title="删除">×</button></td>
+      <td><button class="lpr-del-btn" onclick="deleteLprRow(${i})" title="删除" aria-label="删除"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></td>
     </tr>
   `).join('');
 }

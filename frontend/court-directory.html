@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>法院通讯录</title>
-<link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+<link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
 <script>(function(){try{var media=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)');var mode=function(){var saved=localStorage.getItem('theme');return saved==='dark'||(saved!=='light'&&!!media?.matches)};var apply=function(dark){document.documentElement.classList.toggle('dark',!!dark)};apply(mode());window.addEventListener('storage',function(event){if(event.key==='theme')apply(mode())});window.addEventListener('message',function(event){if(event.data?.type==='theme')apply(event.data.dark)});try{var channel=new BroadcastChannel('legal-kb-theme');channel.onmessage=function(event){apply(event.data==='dark')}}catch(_){}var onSystemChange=function(event){if(!['dark','light'].includes(localStorage.getItem('theme')))apply(event.matches)};if(media?.addEventListener)media.addEventListener('change',onSystemChange);else if(media?.addListener)media.addListener(onSystemChange)}catch(_){}})()</script>
 <style>
 *{box-sizing:border-box}
@@ -259,7 +259,7 @@ html.dark .import-recovery{background:#1c2531;border-color:#34404f}
 <main class="layout">
   <aside class="pane tree-pane" id="tree-pane" aria-labelledby="tree-title">
     <div class="tree-head"><span id="tree-title">全国法院</span><span class="count" id="court-count"></span>
-      <button class="dialog-close drawer-close" type="button" onclick="closeDrawer()" aria-label="关闭法院目录">✕</button>
+      <button class="dialog-close drawer-close" type="button" onclick="closeDrawer()" aria-label="关闭法院目录"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="tree" id="tree"></div>
   </aside>
@@ -285,7 +285,7 @@ html.dark .import-recovery{background:#1c2531;border-color:#34404f}
   </section>
   <aside class="pane detail-pane" id="detail-pane" aria-labelledby="detail-title">
     <div class="detail-head"><span id="detail-title">联系人详情</span>
-      <button class="dialog-close drawer-close" type="button" onclick="closeDrawer()" aria-label="关闭联系人详情">✕</button>
+      <button class="dialog-close drawer-close" type="button" onclick="closeDrawer()" aria-label="关闭联系人详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="detail" id="detail"><div class="empty">选择联系人或部门查看号码和来源。</div></div>
   </aside>
@@ -293,7 +293,7 @@ html.dark .import-recovery{background:#1c2531;border-color:#34404f}
 </main>
 <div class="modal" id="modal" onclick="if(event.target===this)closeImport()">
   <div class="dialog import-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
-    <div class="dialog-head"><h3 id="import-title">导入公开法院通讯录</h3><button class="dialog-close" onclick="closeImport()" aria-label="关闭导入窗口">✕</button></div>
+    <div class="dialog-head"><h3 id="import-title">导入公开法院通讯录</h3><button class="dialog-close" onclick="closeImport()" aria-label="关闭导入窗口"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
     <div class="discovery" id="discovery" hidden></div>
     <p class="dialog-msg">粘贴公开链接、正文，或上传通讯录照片。核对预览后确认写入。</p>
     <details class="recognition-rules">
@@ -332,7 +332,7 @@ html.dark .import-recovery{background:#1c2531;border-color:#34404f}
 </div>
 <div class="modal" id="dialog-modal" onclick="if(event.target===this)closeDialog()">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" style="max-width:520px">
-    <div class="dialog-head"><h3 id="dialog-title"></h3><button class="dialog-close" onclick="closeDialog()" aria-label="关闭">✕</button></div>
+    <div class="dialog-head"><h3 id="dialog-title"></h3><button class="dialog-close" onclick="closeDialog()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
     <div class="dialog-body" id="dialog-body"></div>
     <p class="error-tip" id="dialog-error" role="alert" hidden></p>
     <div class="dialog-actions" id="dialog-actions"></div>

@@ -6,9 +6,9 @@ const source = fs.readFileSync('frontend/app.js', 'utf8');
 const helpers = source.slice(source.indexOf('const ARTICLE_META_PERSON_ICON'), source.indexOf('async function renderArticleDetailInTab'));
 const directory = fs.readFileSync('frontend/sidebar-directory.js', 'utf8');
 const filterTransitions = directory.slice(directory.indexOf('function chooseDirectoryFilter('), directory.indexOf('selectDomain =')) + directory.slice(directory.indexOf('function clearDirectoryArticleSearch('), directory.indexOf('filterByDomain ='));
-const list = source.slice(source.indexOf('function renderArticles(articles)'), source.indexOf('let authoritativeSearchRequestId'));
+const list = source.slice(source.indexOf('function renderArticleListSummary('), source.indexOf('function renderAuthoritativeResultCard('));
 (async () => {
-  const browser = await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL || "chrome"});
+  const browser = await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL || undefined});
   const page = await browser.newPage();
   await page.setContent('<div id="page-title" hidden></div><div id="tab-page-main"><div id="article-grid"></div></div><div class="tab-article-detail"><div class="tab-article-meta" id="reader"></div></div><div id="detail-meta" class="detail-meta"></div>');
   for (const path of ['frontend/apex-design-tokens.css', 'frontend/style.css']) await page.addStyleTag({content:fs.readFileSync(path, 'utf8')});
@@ -144,6 +144,23 @@ const list = source.slice(source.indexOf('function renderArticles(articles)'), s
   await page.locator('.card-domains button.meta-link').click();
   assert.equal(await page.evaluate(()=>window.openedPath),'/anonymous/示例.docx');
   assert.equal(await page.evaluate(()=>!!window.articleOpened),false,'local source click must not open reader');
+  await page.evaluate(() => {
+    const article = {...state.articles[0], tags:['作者:示例研究中心','作者:民事研究组','作者:公司法研究组']};
+    $('reader').innerHTML = renderArticleDetailMeta(article);
+    setupArticleTagRows($('reader'));
+    window.openedPath = null;
+  });
+  for (const width of [769, 320]) {
+    await page.setViewportSize({width,height:800});
+    const info = page.locator('#reader .article-reader-provenance');
+    assert(await info.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    const authors = await info.locator('button.author span').evaluateAll(nodes => nodes.map(n => n.clientWidth));
+    assert(authors.length === 3 && authors.every(w => w >= 22), 'author names must retain visible text');
+    assert(await info.locator('.article-meta-edit-btn').isVisible());
+    assert.equal(await info.locator('.meta-localpath').innerText(), '示例.docx');
+  }
+  await page.locator('#reader .meta-localpath').click();
+  assert.equal(await page.evaluate(()=>window.openedPath),'/anonymous/示例.docx');
   await browser.close();
   console.log('PASS: list + both readers, 2:1 layout, hover/leave, keyboard/Escape, source click, tag filtering for domain/child/custom/highlighted tags, pagination and filter reset, resize, light/dark, reduced motion');
 })().catch(error=>{console.error(error);process.exit(1)});

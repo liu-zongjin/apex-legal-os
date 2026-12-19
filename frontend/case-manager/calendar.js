@@ -156,6 +156,9 @@ function calendarEventClick(event) {
 function calendarEventTitle(event) {
   return event.title || (event.item_type === 'todo' ? event.event_type || '普通待办' : '未命名案件');
 }
+function calendarEventDetailText(event) {
+  return event.item_type === 'preservation' ? formatPreservationText(event.detail) : event.detail;
+}
 function eventShortLabel(event) {
   const prefix = event.reminder_status || { todo: '待办', hearing: '开庭', preservation: '保全', appeal: '期限' }[event.item_type] || '事项';
   return `${prefix}${event.message_created_mode === 'auto' ? ' · 短信自动' : event.source_message_id ? ' · 短信' : ''}${event.series_group ? ` · ${event.group_count}项` : ''} ${calendarEventTitle(event)}`;
@@ -217,7 +220,7 @@ function mobileCalendarListHtml() {
       <div class="mobile-calendar-day-head"><strong>${esc(dayText)}</strong><span>${items.length} 项</span></div>
       <div class="mobile-calendar-events">${items.map(event => {
         const attention = calendarEventAttention(event);
-        const detail = String(event.detail || '').trim();
+        const detail = String(calendarEventDetailText(event) || '').trim();
         return `<button class="mobile-calendar-event ${esc(event.item_type || '')} ${attention}" onclick="${calendarEventClick(event)}">
           <div class="mobile-calendar-event-head"><span class="tag">${esc(event.reminder_status || typeLabels[event.item_type] || event.label || '事项')}</span>${messageSourceBadge(event)}<span class="mobile-calendar-event-time">${esc(fmt(event.due_at).slice(11) || '全天')}</span></div>
           <strong>${esc(calendarEventTitle(event))}</strong>
@@ -244,7 +247,7 @@ function calendarEventDetailHtml(event) {
   const rows = caseNoCourtRows(event.case_no, event.court);
   const field = (label, value) => String(value ?? '').trim()
     ? `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>` : '';
-  const content = field('事项内容', event.detail);
+  const content = field('事项内容', calendarEventDetailText(event));
   const caseFields = field('案件名称', event.title) + field('案件类型', event.case_type);
   const contacts = field('裁判机关经办人联系方式', event.court_contact) + field('委托方及对方联系方式', event.party_contact);
   const contactHtml = event.item_type === 'hearing'
@@ -267,9 +270,11 @@ function calendarEventDetailHtml(event) {
 function openCalendarEvent(event) {
   if (event.series_group) {
     const isHearingGroup = event.item_type === 'hearing';
-    $('drawerTitle').textContent = `${event.series_title || event.title} · ${event.group_date} · ${event.group_count}项`;
-    $('drawerBody').innerHTML = `<section class="detail-section"><h3>${esc(event.label)}汇总</h3><div class="record-list">${(event.group_items||[]).map((entry,index)=>`<article class="record-card"><div class="record-card-head"><span>${index+1}. ${esc(entry.series_code||'')} ${esc(entry.child_display_name||'')}</span></div><dl class="record-fields"><dt>事项</dt><dd>${esc(entry.event_type||'')}</dd><dt>时间</dt><dd>${esc(fmt(entry.due_at))}</dd><dt class="full-label">内容</dt><dd class="full-value">${esc(entry.detail||'')}</dd></dl>${isHearingGroup?`<div class="series-group-contact-slot" data-slot-token="calendar-series-${Number(event.series_id||0)}-${Number(entry.case_id||0)}" data-contact-case-id="${Number(entry.case_id||0)}"></div>`:''}</article>`).join('')}</div></section>`;
+    matterTitle('hearings', `${event.label}汇总`);
+    $('drawerBody').innerHTML = seriesAgendaHtml(event);
+    makeDetailFieldsCopyable($('drawerBody'));
     $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn primary" onclick="closeEditor();openSeriesWorkspace(${Number(event.series_id)})">打开系列案件</button>`;
+    $('drawer').classList.remove('edit-wide');
     $('drawerMask').classList.add('show'); $('drawer').classList.add('show','detail-mode');
     if (isHearingGroup) loadSeriesGroupChildContacts(event);
     return;

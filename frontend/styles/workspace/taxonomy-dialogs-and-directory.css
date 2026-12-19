@@ -1137,7 +1137,43 @@ html.native-shell #settings-modal-overlay .settings-section.active {
 .article-tag-toggle[hidden] { display:none !important; }
 .article-tag-toggle:hover { background:var(--accent-bg); }
 .article-tag-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.tab-article-detail .tab-article-meta:has(.article-metadata-bar),
+/* 阅读页标签只读，作者和来源保留各自的操作。 */
+.tab-article-detail .tab-article-meta:has(.article-metadata-bar) {
+  display:block !important;
+  padding-block:var(--apex-space-1) var(--apex-space-2);
+}
+/* 首帧沿用单行标签的 16px 行高和上下内边距，避免测量后整栏向上收缩。 */
+.tab-article-meta .article-tag-row { --article-tags-line-height:22px; padding-block:3px; }
+.tab-article-meta .article-tag-items .meta-tag:is(.domain,.tag) {
+  display:inline-flex;
+  align-items:center;
+  gap:var(--apex-space-1);
+  padding:3px var(--apex-space-2);
+  border:0;
+  border-radius:var(--apex-radius-sm);
+  background:var(--reader-fill);
+  color:var(--reader-quiet);
+  font-size:12px;
+  font-weight:500;
+}
+.tab-article-meta .article-tag-toggle {
+  display:inline-flex;
+  align-items:center;
+  gap:var(--apex-space-1);
+  font-size:12px;
+  color:var(--reader-quiet);
+}
+.tab-article-meta .article-tag-toggle::after {
+  content:"";
+  width:6px;
+  height:6px;
+  margin:0 var(--apex-space-1) 3px 0;
+  border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg);
+  transition:transform var(--apex-duration-fast) var(--apex-ease);
+}
+.tab-article-meta .article-tag-toggle[aria-expanded="true"]::after { transform:translateY(3px) rotate(225deg); }
 #detail-meta:has(.article-metadata-bar) { display:block !important; min-height:0; max-height:none; overflow:visible; padding-block:var(--apex-space-2); }
 .article-reader-provenance {
   display:flex; flex-wrap:nowrap; align-items:center; gap:var(--apex-space-2);
@@ -1158,7 +1194,8 @@ html.native-shell #settings-modal-overlay .settings-section.active {
   white-space:nowrap; font:inherit; color:var(--kb-theme-ink); cursor:pointer;
 }
 .reader-source-url > span:last-child { display:none; }
-:is(.tab-article-meta, #detail-meta) .article-reader-provenance {
+#detail-meta .article-reader-provenance,
+.tab-article-meta .article-reader-provenance:has(.author + .author) {
   flex-wrap:wrap;
   gap:var(--apex-space-1);
   padding-left:var(--apex-space-2);
@@ -1170,13 +1207,12 @@ html.native-shell #settings-modal-overlay .settings-section.active {
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance .meta-tag.author { max-width:6.5em; }
 }
 @media (min-width:761px) and (max-width:1000px) {
-  .tab-article-detail .tab-article-meta:has(.article-metadata-bar) { padding-block:var(--apex-space-1); }
-  :is(.tab-article-meta, #detail-meta) .article-reader-provenance {
+  #detail-meta .article-reader-provenance {
     flex-wrap:nowrap;
     padding-left:var(--apex-space-1);
   }
   :is(.tab-article-meta, #detail-meta) .article-reader-provenance .meta-tag.date { padding:0; border:none; background:none; }
-  :is(.tab-article-meta, #detail-meta) .article-reader-provenance .article-meta-edit-btn { width:26px; min-width:26px; padding:0; }
+  #detail-meta .article-reader-provenance .article-meta-edit-btn { width:26px; min-width:26px; padding:0; }
 }
 :is(.tab-article-meta, #detail-meta) .article-tag-row.is-expanded .article-tag-viewport {
   max-height:min(var(--article-tags-expanded-height), 26vh);
@@ -1241,6 +1277,49 @@ html.native-shell #settings-modal-overlay .settings-section.active {
 :is(.tab-article-meta, #detail-meta) .article-metadata-bar:has(.article-tag-items:empty) > .article-reader-provenance {
   padding-left:0;
   border-left:0;
+}
+.tab-article-detail .tab-article-meta .article-reader-provenance {
+  container-type:inline-size;
+  gap:var(--apex-space-1);
+  border:0;
+  padding:0;
+  color:var(--reader-quiet);
+  font-size:12px;
+}
+.tab-article-detail .article-reader-provenance > .meta-tag:is(.source,.date,.author) {
+  display:inline-flex;
+  align-items:center;
+  gap:var(--apex-space-1);
+  min-height:var(--apex-space-6);
+  padding:0 var(--apex-space-1);
+  border:0;
+  border-radius:var(--apex-radius-sm);
+  color:var(--reader-quiet);
+  background:transparent;
+  font:inherit;
+  font-variant-numeric:tabular-nums;
+}
+.tab-article-meta .article-reader-provenance .meta-tag.author { min-width:4em; }
+.tab-article-meta .article-reader-provenance .meta-localpath {
+  padding-inline:var(--apex-space-1);
+  border:0;
+  background:transparent;
+}
+.tab-article-meta .article-reader-provenance .meta-localpath:hover { background:var(--kb-theme-soft); }
+.tab-article-detail .article-reader-provenance button.meta-tag.author:is(:hover,:focus-visible) {
+  background:var(--kb-theme-soft);
+  color:var(--kb-theme-ink);
+}
+@media (min-width:761px) {
+  .tab-article-meta .article-metadata-bar:not(:has(.article-tag-items:empty)) .article-reader-provenance { justify-content:flex-end; }
+}
+@media (max-width:1000px) {
+  .tab-article-detail .tab-article-meta .article-reader-provenance { font-size:11px; }
+}
+@container (max-width: 330px) {
+  .tab-article-meta .article-reader-provenance .meta-tag.author .meta-tag-icon { display:none; }
+  /* 空间有限时由可打开的文件或网页本身标示来源。 */
+  .tab-article-meta .article-reader-provenance .meta-tag.source:has(~ :is(.meta-link,.meta-localpath)) { display:none; }
 }
 button.meta-link { border:0; background:transparent; padding:0; text-align:left; }
 .article-reader-provenance .article-meta-edit-btn { flex:0 0 auto; }

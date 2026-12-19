@@ -122,7 +122,7 @@ body.dark-mode .fee-arb-selects select, body.dark-mode .seg-rate-row select {
   gap: var(--apex-space-2);
 }
 .calculator-case-actions { justify-content: flex-end; }
-.calculator-link-status, #calculator-case-dialog [role="status"] {
+.calculator-link-status, #calculator-case-dialog form > [role="status"] {
   font-size: 13px;
   color: var(--apex-text-secondary);
   overflow-wrap: anywhere;
@@ -135,10 +135,25 @@ body.dark-mode .fee-arb-selects select, body.dark-mode .seg-rate-row select {
   border-radius: var(--apex-radius-xl);
   box-shadow: var(--apex-shadow-float);
   margin: auto;
-  width: min(540px, calc(100% - 32px));
-  max-height: calc(100% - 32px);
+  width: min(660px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
   overflow: auto;
-  padding: var(--apex-space-6);
+  padding: 0;
+}
+#calculator-case-dialog form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 28px);
+  padding: clamp(var(--apex-space-3), 3vmin, var(--apex-space-6));
+}
+#calculator-case-dialog form > :not(#calculator-case-options) { flex: none; }
+#calculator-case-options.apex-case-picker-inline { width: auto; min-height: min(140px, 46dvh); }
+#calculator-case-dialog .calculator-case-actions .btn { border-radius: 99px; }
+@media (max-height: 500px) {
+  #calculator-case-dialog form > h2 { margin-bottom: 0; font-size: 16px; }
+  #calculator-case-dialog form > label { position: absolute; clip-path: inset(50%); }
+  #calculator-case-dialog .calculator-case-actions { margin-top: var(--apex-space-2); }
+  #calculator-case-dialog .calculator-case-actions .btn { padding-block: var(--apex-space-2); }
 }
 #calculator-case-dialog::backdrop { background: rgba(15, 23, 42, .35); }
 #calculator-case-dialog h2 { font-size: 18px; margin-bottom: var(--apex-space-4); }

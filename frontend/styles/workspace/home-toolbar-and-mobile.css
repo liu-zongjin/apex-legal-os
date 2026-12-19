@@ -475,36 +475,7 @@ body.dark-mode .quick-tool-search-wrap input {
 
   .tab-article-toolbar-right {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) repeat(6, 34px);
-    gap: 6px;
-    align-items: center;
-  }
-
-  .tab-article-toolbar-right > div:first-child {
-    min-width: 0;
-  }
-
-  .tab-article-toolbar .detail-search-bar {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .tab-article-toolbar .btn-icon {
-    width: 34px;
-    height: 34px;
-    padding: 0;
-  }
-
-  .tab-article-title {
-    font-size: 14px;
-  }
-
-  .tab-article-meta {
-    max-height: 76px;
-    overflow-y: auto;
-    padding: 8px 12px;
-    gap: 6px;
-    flex-shrink: 0;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
 
   .tab-article-summary .summary-label {

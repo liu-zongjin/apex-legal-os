@@ -259,7 +259,8 @@ function renderArticleReaderSource(article) {
   }
   if (article.source_localpath) {
     const path = escapeHtml(article.source_localpath);
-    return `<button type="button" class="meta-localpath" title="${path}" data-path="${path}" onclick="openLocalPath(this.dataset.path)">${ARTICLE_META_FILE_ICON}<span>${path}</span></button>`;
+    const name = escapeHtml(article.source_localpath.split(/[\\/]/).pop() || article.source_localpath);
+    return `<button type="button" class="meta-localpath" title="${path}" data-path="${path}" onclick="openLocalPath(this.dataset.path)">${ARTICLE_META_FILE_ICON}<span>${name}</span></button>`;
   }
   if (article.source_filename) {
     const label = article.source_filename.replace(/^[0-9a-f]{32}--(?=.*\.xlsx?$)/i, '');
@@ -353,43 +354,43 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
       <!-- 顶部工具栏 -->
       <div class="tab-article-toolbar">
         <div class="tab-article-toolbar-left">
-          <span class="tab-article-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title)}</span>
-          <span class="article-law-info" aria-live="polite"></span>
+          <button type="button" class="btn-icon reader-close-article" aria-label="关闭文章" title="关闭当前文章" onclick="closeTab('${tabId}')"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
+          <h2 class="tab-article-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title)}</h2>
           <button class="btn-icon article-title-edit-btn" title="编辑标题" aria-label="编辑标题" onclick="enableEditTitle()">
             <svg class="reader-icon" width="17" height="17" aria-hidden="true" focusable="false"><use href="#reader-icon-edit"/></svg>
           </button>
+          <span class="article-law-info" aria-live="polite"></span>
         </div>
         <div class="tab-article-toolbar-right">
           <!-- 文章内搜索栏（带下拉列表） -->
-          <div style="position:relative;display:flex;flex:1;gap:4px;align-items:center">
-            <div class="detail-search-bar" style="flex:1">
+          <div class="reader-search" role="search" aria-label="文章内搜索">
+            <div class="detail-search-bar">
               <svg class="reader-icon detail-search-icon" width="16" height="16" aria-hidden="true" focusable="false"><use href="#reader-icon-search"/></svg>
               <input type="text" id="tab-detail-search-input-${tabId}" class="detail-search-input" placeholder="搜索正文" aria-label="搜索正文" />
-              <button class="detail-search-clear" aria-label="清除搜索" onclick="clearTabDetailSearch('${tabId}')" style="display:none">
-                <svg class="reader-icon" width="14" height="14" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
-              </button>
+              <button class="detail-search-clear" aria-label="清除搜索" onclick="clearTabDetailSearch('${tabId}')" style="display:none"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
             </div>
             <!-- 搜索结果下拉列表 -->
-            <div id="tab-detail-search-dropdown-${tabId}" class="detail-search-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;max-height:320px;overflow-y:auto;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.12);margin-top:4px"></div>
+            <div id="tab-detail-search-dropdown-${tabId}" class="detail-search-dropdown" style="display:none"></div>
           </div>
-          <button class="btn-icon btn-article-ask" aria-label="针对本文 AI 增强" title="针对本文AI增强" onclick="openArticleAskPanel(${a.id})">
-            <svg class="reader-icon" width="21" height="21" aria-hidden="true" focusable="false"><use href="#reader-icon-ai"/></svg>
-          </button>
-          <button class="btn-icon" aria-label="关联案件" title="关联案件" onclick="addArticleToResearchProject(${a.id})">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-case"/></svg>
-          </button>
-          <button class="btn-icon reader-relations-toggle" aria-label="知识关联" aria-expanded="false" aria-controls="article-relations-${tabId}" title="显示/隐藏知识关联" onclick="toggleTabRelationsPanel('${tabId}')">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-relations"/></svg>
-          </button>
-          <button class="btn-icon reader-notes-toggle" title="显示/隐藏笔记" aria-label="阅读笔记" aria-controls="tab-detail-notes-${tabId}" onclick="toggleTabNotesPanel('${tabId}')">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-notes"/></svg>
-          </button>
-          <button class="btn-icon btn-delete" aria-label="删除文章" title="删除" onclick="deleteArticleFromTab('${tabId}', ${a.id})">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-trash"/></svg>
-          </button>
-          <button class="btn-icon" aria-label="关闭文章" title="关闭" onclick="closeTab('${tabId}')">
-            <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-close"/></svg>
-          </button>
+          <div class="reader-tools" role="group" aria-label="文章操作">
+            <button class="btn-icon btn-article-ask" aria-label="针对本文 AI 增强" title="针对本文 AI 增强" onclick="openArticleAskPanel(${a.id})">
+              <svg class="reader-icon" width="21" height="21" aria-hidden="true" focusable="false"><use href="#reader-icon-ai"/></svg>
+            </button>
+            <button class="btn-icon" aria-label="关联案件" title="关联案件" onclick="addArticleToResearchProject(${a.id})">
+              <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-case"/></svg>
+            </button>
+            <button class="btn-icon btn-delete" aria-label="删除文章" title="移入回收站" onclick="deleteArticleFromTab('${tabId}', ${a.id})">
+              <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-trash"/></svg>
+            </button>
+          </div>
+          <div class="reader-tools" role="group" aria-label="阅读侧栏">
+            <button class="btn-icon reader-relations-toggle" aria-label="知识关联" aria-expanded="false" aria-controls="article-relations-${tabId}" title="显示/隐藏知识关联" onclick="toggleTabRelationsPanel('${tabId}')">
+              <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-relations"/></svg>
+            </button>
+            <button class="btn-icon reader-notes-toggle" title="显示/隐藏阅读笔记与 AI 问答" aria-label="阅读笔记与 AI 问答" aria-controls="tab-detail-notes-${tabId}" onclick="toggleTabNotesPanel('${tabId}')">
+              <svg class="reader-icon" width="19" height="19" aria-hidden="true" focusable="false"><use href="#reader-icon-notes"/></svg>
+            </button>
+          </div>
         </div>
       </div>
       <!-- 元信息 -->
@@ -429,7 +430,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
                   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 3.5v3.75H9.5m3.65 0a5.25 5.25 0 1 0-.55 3.25"/></svg>
                 </button>
               </div>
-              <div class="article-knowledge-content">正在加载…</div>
+              <div class="article-knowledge-content"><div class="article-knowledge-empty" role="status">正在加载…</div></div>
             </div>
             ${isWorkbook ? `<div class="article-workbook-host"><iframe class="article-workbook-frame" data-article-id="${Number(a.id)}" title="文章电子表格" src="/article-spreadsheet?article_id=${Number(a.id)}"></iframe></div>` : ''}
             <div class="tab-article-body-text" id="tab-detail-body-${tabId}" ${isWorkbook ? 'hidden' : ''}></div>
@@ -468,7 +469,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
             </div>
             <div class="relations-panel-actions">
               <button type="button" class="btn-icon" title="重新识别关联" onclick="scanArticleRelations(${a.id}, '${tabId}', false)">↻</button>
-              <button type="button" class="btn-icon" title="关闭知识关联" onclick="toggleTabRelationsPanel('${tabId}', false)">✕</button>
+              <button type="button" class="btn-icon" title="关闭知识关联" onclick="toggleTabRelationsPanel('${tabId}', false)" aria-label="关闭知识关联"><i class="apex-close-icon" aria-hidden="true"></i></button>
             </div>
           </div>
           <div class="relations-panel-content"><div class="relations-empty">正在加载关联…</div></div>
@@ -476,7 +477,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
         <div class="tab-article-notes" id="tab-detail-notes-${tabId}">
           <div class="notes-header">
             <h3>阅读笔记</h3>
-            ${readerCloseButton('notes', '收起阅读笔记', `toggleTabNotesPanel('${tabId}', false)`)}
+            ${readerCloseButton('notes', '收起阅读侧栏', `toggleTabNotesPanel('${tabId}', false)`)}
           </div>
           <div class="notes-list" id="tab-notes-list-${tabId}">
             ${readerEmptyNotesHtml()}
@@ -524,6 +525,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
   
   // 设置文本选中功能
   setupTabTextSelection(tabId);
+  if (!isWorkbook) setupArticleQuestions(tabId, a.id);
 
   // 不等待笔记等附属请求，避免其完成后覆盖用户刚刚执行的正文定位。
   if (restorePosition) restoreArticleReadPositionInTab(tabId, a.id);

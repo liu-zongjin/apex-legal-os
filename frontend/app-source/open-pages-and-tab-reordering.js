@@ -1,6 +1,6 @@
 
 /* ─────────────────────────────────────────────
-   已打开页面总览（长按 Command）
+   已打开页面总览（全局快捷键或点击标签组）
 ───────────────────────────────────────────── */
 const openPagesOverviewKeyState = {
   timer: null,
@@ -126,7 +126,7 @@ function renderOpenPageCard(tab, index) {
         <span class="open-page-preview-chrome">
           ${closable ? `<span class="open-page-card-close" role="button" tabindex="0"
               data-overview-close="${escapeHtml(tab.id)}"
-              aria-label="关闭${escapeHtml(title)}">×</span>`
+              aria-label="关闭${escapeHtml(title)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></span>`
             : '<i class="chrome-light-red"></i>'}
           <i></i><i></i>
         </span>
@@ -141,11 +141,7 @@ function renderOpenPageCard(tab, index) {
     </button>`;
 }
 
-function renderOpenPagesOverview(categoryId = '') {
-  const grid = document.getElementById('open-pages-overview-grid');
-  const categoryNav = document.getElementById('open-pages-overview-categories');
-  if (!grid || !categoryNav) return;
-  const pages = [...tabState.tabs];
+function renderOpenPagesCategories(categoryNav, pages, categoryId) {
   // 没有已打开页面的标签组暂不显示；有页面的分类保持固定顺序。
   const visibleCategories = OPEN_PAGE_CATEGORIES.filter(category =>
     pages.some(tab => getOpenPageCategory(tab) === category.id)
@@ -165,24 +161,46 @@ function renderOpenPagesOverview(categoryId = '') {
       <span>${category.label}</span><small>${count}</small>
     </button>`;
   }).join('');
-  const activeCategory = visibleCategories.find(category => category.id === activeOpenPagesCategoryId)
-    || OPEN_PAGE_CATEGORIES[0];
-  // 各分类统一按实际最近查看时间排列。
-  const categoryPages = sortTabsByRecentView(
-    pages.filter(tab => getOpenPageCategory(tab) === activeOpenPagesCategoryId)
-  );
+}
+
+function renderOpenPagesOverview(categoryId = '') {
+  const overview = document.getElementById('open-pages-overview');
+  const grid = document.getElementById('open-pages-overview-grid');
+  const categoryNav = document.getElementById('open-pages-overview-categories');
+  if (!overview || !grid || !categoryNav) return;
+  const pages = tabState.tabs;
+  // 标签入口限定在本组，关闭卡片或异步更新标题时也不切到其他分类。
+  const groupId = overview.dataset.group;
+  if (!groupId) renderOpenPagesCategories(categoryNav, pages, categoryId);
+  const selected = groupId || activeOpenPagesCategoryId;
+  const categoryPages = sortTabsByRecentView(pages.filter(tab => getOpenPageCategory(tab) === selected));
+  if (groupId && !categoryPages.length) {
+    closeOpenPagesOverview();
+    return;
+  }
+  const activeCategory = OPEN_PAGE_CATEGORIES.find(category => category.id === selected);
   grid.innerHTML = categoryPages.length
-    ? `<section class="open-pages-category-panel" role="tabpanel" aria-label="${activeCategory?.label || '已打开页面'}">
+    ? `<section class="open-pages-category-panel" role="${groupId ? 'group' : 'tabpanel'}" aria-label="${activeCategory?.label || '已打开页面'}">
         <div class="open-pages-category-grid">${categoryPages.map((tab, index) => renderOpenPageCard(tab, index)).join('')}</div>
       </section>`
     : `<div class="open-pages-category-empty">${activeCategory?.label || '该分类'}暂无已打开页面</div>`;
   const summary = document.getElementById('open-pages-overview-summary');
-  if (summary) summary.textContent = `共 ${pages.length} 个页面，已按类型整理`;
+  if (summary) summary.textContent = groupId
+    ? `共 ${categoryPages.length} ${groupId === 'article' ? '篇文章' : '个页面'}，按最近查看时间排列`
+    : `共 ${pages.length} 个页面，已按类型整理`;
 }
 
-function openPagesOverview() {
+function openPagesOverview(group = null) {
   const overview = document.getElementById('open-pages-overview');
   if (!overview || overview.classList.contains('open')) return;
+  if (group) {
+    overview.dataset.group = group.dataset.workspaceGroup;
+    document.getElementById('open-pages-overview-categories').replaceChildren();
+  } else {
+    delete overview.dataset.group;
+  }
+  document.getElementById('open-pages-overview-title').textContent = group
+    ? group.querySelector('.tab-title').textContent : '总览';
   overview.inert = false;
   overview.classList.add('open');
   overview.setAttribute('aria-hidden', 'false');
@@ -192,6 +210,7 @@ function openPagesOverview() {
     || { type: TAB_TYPES.MAIN };
   try {
     renderOpenPagesOverview(getOpenPageCategory(activeTab));
+    document.getElementById('open-pages-overview-grid').scrollTop = 0;
   } catch (error) {
     console.error('页面总览渲染失败', error);
     const grid = document.getElementById('open-pages-overview-grid');
@@ -207,10 +226,14 @@ function previewOpenPagesFromSettings() {
   window.setTimeout(openPagesOverview, 120);
 }
 
-function closeOpenPagesOverview() {
+function closeOpenPagesOverview(restoreFocus = true) {
   const overview = document.getElementById('open-pages-overview');
   if (!overview?.classList.contains('open')) return;
   overview.inert = true;
+  if (restoreFocus && overview.dataset.group) {
+    const trigger = document.querySelector(`#tab-bar-tabs [data-workspace-group="${overview.dataset.group}"]`);
+    trigger?.focus({ preventScroll: true });
+  }
   overview.classList.remove('open');
   overview.setAttribute('aria-hidden', 'true');
   document.body.classList.remove('open-pages-overview-active');
@@ -235,7 +258,7 @@ function toggleOpenPagesOverview() {
 
 function chooseOpenPageFromOverview(tabId) {
   const targetId = tabId === 'main' || tabState.tabs.some(tab => tab.id === tabId) ? tabId : 'main';
-  closeOpenPagesOverview();
+  closeOpenPagesOverview(false);
   requestAnimationFrame(() => switchTab(targetId));
 }
 
@@ -348,6 +371,12 @@ function initOpenPagesOverview() {
   categoryNav?.addEventListener('click', activateHoveredCategory);
 
   window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && overview.classList.contains('open')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeOpenPagesOverview();
+      return;
+    }
     if (!SHORTCUT_WINDOWS && event.key === 'Meta') {
       handleOpenPagesCommandDown({
         repeat: event.repeat,
@@ -467,6 +496,10 @@ function initOpenPagesOverview() {
       addAction('复制', () => {
         navigator.clipboard.writeText(selectedText).catch(() => showToast('复制失败，请使用复制快捷键'));
       });
+      if (frameDocument === document && typeof articleSelectionAction === 'function') {
+        const ask = articleSelectionAction(event.target?.closest?.('.tab-article-body-text'));
+        if (ask) addAction('问 AI', ask);
+      }
       [['hearings','开庭提醒'],['preservations','财产保全'],['todos','待办事项'],['appeals','上诉/异议期']].forEach(([kind,label]) => {
         addAction(`AI 智能识别新增${label}`, () => openSelectionReminderRecognition(kind, selectedText));
       });

@@ -312,7 +312,7 @@ function renderHistoryBackupsModal(files, data = {}) {
           <div style="font-size:16px;font-weight:800;color:var(--text)">选择要删除的历史备份文件</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">只删除历史快照；当前运行库 legal_kb.db、文章正文、上传文件和页面功能都不会被删除。</div>
         </div>
-        <button onclick="closeHistoryBackupsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeHistoryBackupsModal()" class="btn-icon" type="button" aria-label="关闭历史备份"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
@@ -438,7 +438,7 @@ function renderUploadFilesModal(files) {
           <div style="font-size:16px;font-weight:600;color:var(--text)">选择要清理的文件</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:2px">删除原始文件不会删除文章正文；已关联文件会同步解除原件关联</div>
         </div>
-        <button onclick="closeUploadFilesModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeUploadFilesModal()" class="btn-icon" type="button" aria-label="关闭上传文件列表"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
@@ -599,7 +599,7 @@ function renderRuntimeLogsModal(files, data = {}) {
           <div style="font-size:16px;font-weight:700;color:var(--text)">选择要清空的运行日志</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">只清空日志内容，不删除日志文件；不会影响文章、数据库、上传文件和页面功能。</div>
         </div>
-        <button onclick="closeRuntimeLogsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeRuntimeLogsModal()" class="btn-icon" type="button" aria-label="关闭运行日志"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">
@@ -683,7 +683,7 @@ function renderBridgeLogSectionsUnavailable(bridgeFile, message = '') {
           <div style="font-size:16px;font-weight:800;color:var(--text)">细分清理 bridge.log</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">当前 bridge.log 显示为 ${escapeHtml(sizeText)}。</div>
         </div>
-        <button onclick="closeBridgeLogSectionsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeBridgeLogSectionsModal()" class="btn-icon" type="button" aria-label="关闭日志详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:28px 28px 8px">
         <div style="border:1px solid rgba(183,121,31,.28);background:rgba(183,121,31,.08);border-radius:12px;padding:18px 20px;color:#92400e;line-height:1.7;font-size:14px">
@@ -746,7 +746,7 @@ function renderBridgeLogSectionsModal(data) {
           <div style="font-size:16px;font-weight:800;color:var(--text)">细分清理 bridge.log</div>
           <div style="font-size:12px;color:var(--text-muted);margin-top:4px">按日志用途清理其中某几类记录，不会删除 bridge.log 文件本身。</div>
         </div>
-        <button onclick="closeBridgeLogSectionsModal()" style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:20px;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center">✕</button>
+        <button onclick="closeBridgeLogSectionsModal()" class="btn-icon" type="button" aria-label="关闭日志详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:14px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--text)">

@@ -101,6 +101,38 @@ class FolderAsk(unittest.TestCase):
                     self.assertTrue(any('已撤回' in warning for warning in body['warnings']))
                     self.assertFalse(body['reasoning'])
 
+    def test_claims_vs_final_ruling_reads_complaint_even_among_duplicate_judgments(self):
+        complaint = '原告请求判令支付工程款及违约金共计八十万元。'
+        trial = '一审判决支持工程款及违约金。'
+        appeal = '撤销原判第二项，维持第一项工程款。'
+        (self.root / '起诉状模板.txt').write_text('模板占位符', encoding='utf8')
+        (self.root / '民事起诉状.txt').write_text(complaint, encoding='utf8')
+        for n in range(40):
+            (self.root / f'一审判决书{n}.txt').write_text(trial, encoding='utf8')
+        (self.root / '二审判决书.txt').write_text(appeal, encoding='utf8')
+        response = self.combined_request(sources='files', case_hub='true',
+            question='本案原告诉请总额、构成与终审判付有何不同？指出被撤销的是哪一项。')
+        self.assertEqual(response.status_code, 200, response.text[:200])
+        prompt = str(self.call.await_args.args[1])
+        for fact in (complaint, trial, appeal):
+            self.assertIn(fact, prompt)
+        self.assertNotIn('模板占位符', prompt)
+        reading = response.json()['file_reading']
+        self.assertEqual((reading['discovered'], reading['opened']), (43, 3))
+
+    def test_claims_comparison_respects_subfolder_and_appeal_only_questions(self):
+        (self.root / '起诉状.txt').write_text('原告主张工程款八十万元。', encoding='utf8')
+        (self.root / '裁判').mkdir()
+        (self.root / '裁判/二审判决书.txt').write_text('驳回上诉，维持原判。', encoding='utf8')
+        for options in (dict(question='原告诉请与终审判付有什么区别？', paths='["裁判/"]'),
+                        dict(question='二审判决如何处理上诉请求？')):
+            with self.subTest(options=options):
+                result = self.ask(**options)
+                self.assertEqual(result['file_reading']['opened'], 1)
+                prompt = str(self.call.await_args.args[1])
+                self.assertIn('驳回上诉', prompt)
+                self.assertNotIn('八十万元', prompt)
+
     def test_case_lookup_uses_statement_without_filename_in_both_entry_points(self):
         facts = '仓储人仍实际占有货物，双方就留置权的成立发生争议。'
         for index in range(120):
@@ -538,6 +570,28 @@ class FolderAsk(unittest.TestCase):
         self.assertNotRegex(prompt,'outside|generated|hidden')
         self.assertEqual((self.base/'秘密.txt').read_text(),'outside')
 
+    def test_folder_index_reuses_snapshot_digest_and_chunks_on_cold_and_warm_reads(self):
+        import hashlib
+        path = self.root / '租赁合同.txt'
+        path.write_text('每月租金9000元。' + '甲方须在月末前缴纳租金。' * 730, encoding='utf8')
+        prompts = []
+        for cached in (0, 1):
+            with self.subTest(cached=cached), \
+                 patch.object(case_files, '_file_sha256', wraps=case_files._file_sha256) as rehash, \
+                 patch.object(case_files, '_document_chunks', wraps=case_files._document_chunks) as split:
+                report = self.ask()['file_reading']
+                self.assertEqual(report['cached'], cached)
+                self.assertGreater(report['spans'], 1)
+                prompts.append(self.call.await_args.args[1][-1]['content'])
+                rehash.assert_not_called()
+                split.assert_called_once()
+        self.assertEqual(prompts[0], prompts[1])
+        self.assertEqual(self.parser.call_count, 1)
+        with main.get_db() as conn:
+            row = conn.execute('SELECT sha256 FROM case_manager_local_file_index WHERE case_id=? AND relative_path=?',
+                               (701, path.name)).fetchone()
+        self.assertEqual(row[0], hashlib.sha256(path.read_bytes()).hexdigest())
+
     def test_same_size_and_timestamp_replacement_and_question_asking_for_filename(self):
         target = self.root / '租赁合同.txt'
         target.write_text('每月租金9000元。')
@@ -610,9 +664,50 @@ class FolderAsk(unittest.TestCase):
         self.planner.assert_not_awaited()
         self.parser.assert_not_called()
 
+    def test_complete_short_text_skips_planning_but_not_the_answer_or_citations(self):
+        (self.root/'采购合同.txt').write_text('约定交付日期为3月10日。')
+        (self.root/'采购合同补充协议.txt').write_text('交付日期变更为4月2日。')
+        self.call.return_value = ('补充协议将交付日期改为4月2日[FILE:2]。', '', 'deepseek-flash')
+        result = self.ask(question='采购合同约定的交付日期是哪天？')
+        self.planner.assert_not_awaited()
+        self.call.assert_awaited_once()
+        self.assertIn('3月10日', str(self.call.await_args))
+        self.assertIn('4月2日', result['cited_sources'][0]['quote'])
+        self.assertEqual(result['file_reading']['opened'], 2)
+        self.assertFalse(result['file_reading']['complete'])
+        # Do not infer that an opaque third file contains no amendment.
+        (self.root/'0001.txt').write_text('双方确认最终交付时间为5月1日。')
+        self.ask(question='采购合同约定的交付日期是哪天？')
+        self.planner.assert_awaited()
+        self.assertNotIn('"tool":"table"', self.planner.await_args.args[1][0]['content'])
+
+    def test_small_selection_uses_subject_in_text_to_link_a_receipt(self):
+        (self.root/'签收清单.txt').write_text('货签甲号，签收人星湖。货签乙号，签收人鹭山。')
+        (self.root/'附件零一.txt').write_text('木棉书柜对应货签乙号。')
+        self.call.return_value = ('木棉书柜对应乙号，签收人鹭山[FILE:1][FILE:2]。', '', 'deepseek-flash')
+        result = self.ask(question='木棉书柜由谁签收？')
+        self.assertEqual(result['file_reading']['opened'], 2)
+        self.assertEqual({c['source'] for c in result['cited_sources']}, {'签收清单.txt', '附件零一.txt'})
+        self.planner.assert_not_awaited()
+        self.assertIn('对应货签乙号', str(self.call.await_args))
+        self.assertIn('签收人鹭山', str(self.call.await_args))
+
+    def test_calculation_keeps_the_planner_but_does_not_review_an_empty_shortlist(self):
+        (self.root/'押金协议.txt').write_text('押金500元。')
+        (self.root/'押金协议补充条款.txt').write_text('退还300元。')
+        self.planner.side_effect = [
+            ('{"calls":[{"tool":"review","focus":"差额"},{"tool":"calculate","expression":"500-300"}]}', '', 'm'),
+            ('{"calls":[]}', '', 'm')]
+        self.ask(question='按押金协议计算尚欠金额')
+        self.assertIn('500-300 = 200', str(self.call.await_args))
+        self.assertFalse(any('子问题仍需' in str(c) for c in self.planner.await_args_list))
+
     def test_table_tool_and_two_parallel_reviewers(self):
         (self.root/'租金流水.csv').write_text('月份,金额\n2026-01,120\n2026-01,121\n')
         (self.root/'租赁合同.txt').write_text('两笔租金')
+        # Keep actual unread alternatives in the shortlist for both reviewers.
+        for i in range(3):
+            (self.root/f'租赁合同租金补充材料{i}.txt').write_text('其他租金材料。')
         active = 0
         peak = 0
         async def plan(model, messages):

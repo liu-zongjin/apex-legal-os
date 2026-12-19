@@ -99,17 +99,18 @@ def access_credentials() -> tuple[str, str] | None:
 
 
 def status_opener() -> urllib.request.OpenerDirector:
-    """Build a local status client that can pass the configured login."""
+    """Keep the loopback status check and its login off system proxies."""
+    direct = urllib.request.ProxyHandler({})
     credentials = access_credentials()
     if not credentials:
-        return urllib.request.build_opener()
+        return urllib.request.build_opener(direct)
     username, password = credentials
     password_manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
     password_manager.add_password(
         None, f"http://127.0.0.1:{PORT}/", username, password
     )
     return urllib.request.build_opener(
-        urllib.request.HTTPBasicAuthHandler(password_manager)
+        direct, urllib.request.HTTPBasicAuthHandler(password_manager)
     )
 
 
@@ -158,12 +159,16 @@ def wait_for_verified_server(previous_pids: set[int] | None = None, timeout: flo
                 raise ValueError("Invalid status response")
             pid = int(payload.get("pid") or 0)
             source_status = payload.get("source_status")
-            if pid and pid not in previous_pids and source_status == "current":
-                print(
-                    f"已确认新服务进程 {pid} 正在运行，源码版本 {payload.get('runtime_source_version')} 与磁盘一致。"
-                )
+            if pid and pid not in previous_pids and source_status == "current" and not payload.get("restart_required"):
+                workspace = payload.get("workspace_status")
+                if workspace == "checking":
+                    print(f"新服务进程 {pid} 已启动，正在检查工作区改动。当前使用已验证版本。")
+                elif workspace == "rejected":
+                    print(f"新服务进程 {pid} 已启动，工作区改动未通过检查。当前使用已验证版本。")
+                else:
+                    print(f"已确认新服务进程 {pid} 正在运行，源码版本 {payload.get('runtime_source_version')} 与磁盘一致。")
                 return True
-            last_state = f"pid={pid}, source_status={source_status}"
+            last_state = f"pid={pid}, source_status={source_status}, restart_required={payload.get('restart_required')}"
         except urllib.error.HTTPError as exc:
             last_state = f"HTTP {exc.code}"
         except (OSError, ValueError, TypeError, urllib.error.URLError):

@@ -129,10 +129,45 @@ class CaseHomeBrowser(unittest.TestCase):
         frame.locator("#caseHome .cardrow").first.wait_for()
         return page, frame, errors, shot
 
-    def test_series_header_continues_case_background(self):
+    def assert_header_blend(self, page, x, depth=1, max_delta=3):
         from io import BytesIO
         from PIL import Image
 
+        # Sample the painted background away from buttons and selected-tab shadows.
+        edge = page.locator("#tab-content-area").bounding_box()["y"]
+        strip = page.screenshot(scale="css", clip={
+            "x": x, "y": edge - 1, "width": 4, "height": depth + 1,
+        })
+        pixels = Image.open(BytesIO(strip)).convert("RGB")
+        for col in range(pixels.width):
+            before = pixels.getpixel((col, 0))
+            for row in range(1, pixels.height):
+                after = pixels.getpixel((col, row))
+                self.assertLessEqual(max(abs(a-b) for a, b in zip(before, after)), max_delta,
+                                     (x + col, row, before, after))
+
+    def test_drawer_and_article_header_blend(self):
+        page, frame, errors, _ = self.open_home()
+        page.route(ORIGIN + "/api/articles/42", lambda route: route.fulfill(json={
+            "id": 42, "title": "示例文章", "content": "<p>示例正文</p>", "domains": [], "notes": [],
+        }))
+        for tab in ("cases", "preservations"):
+            frame.locator("body").evaluate("""(_, [tab, id]) => openDetail(tab, id,
+                encodeURIComponent(JSON.stringify({id, title:'示例案件', preservation_type:'冻结'})))""",
+                [tab, self.ids[0]])
+            frame.locator("#drawerMask.show").wait_for()
+            self.assert_header_blend(page, page.locator("#tab-content-area").bounding_box()["x"] + 8)
+            frame.locator("#drawerCloseButton").click()
+            frame.locator("#drawerMask").wait_for(state="hidden")
+
+        page.evaluate("openArticleInTab(42, '示例文章')")
+        toolbar = page.locator(".tab-page.active .tab-article-toolbar")
+        toolbar.wait_for()
+        # The old eight-pixel fade had no single hard edge but still formed a visible stripe.
+        self.assert_header_blend(page, page.viewport_size["width"] - 330, depth=8, max_delta=6)
+        self.assertEqual(errors, [])
+
+    def test_series_header_continues_case_background(self):
         series = self.client.post(API + "series", json={
             "title": "示例买卖合同系列案", "children": [{"display_name": "示例子案"}],
         }).json()
@@ -143,18 +178,11 @@ class CaseHomeBrowser(unittest.TestCase):
         self.assertFalse(loc("#drawerMask").is_visible())
         loc('[data-series-workspace-tab="children"]').click()
         loc('.series-table-wrap').wait_for()
-        # Compare adjacent rows across the iframe boundary, clear of the tab shadow and buttons.
         box = page.locator(".tab-page.active iframe.tab-iframe").bounding_box()
         for mode in ("light", "dark"):
             page.emulate_media(color_scheme=mode)
             loc("html.dark-mode" if mode == "dark" else "html:not(.dark-mode)").wait_for()
-            strip = page.screenshot(scale="css", clip={
-                "x": box["x"] + 8, "y": box["y"] - 1, "width": 4, "height": 2,
-            })
-            pixels = Image.open(BytesIO(strip)).convert("RGB")
-            for x in range(pixels.width):
-                before, after = pixels.getpixel((x, 0)), pixels.getpixel((x, 1))
-                self.assertLessEqual(max(abs(a-b) for a, b in zip(before, after)), 3, (mode, before, after))
+            self.assert_header_blend(page, box["x"] + 8)
             shot("series-header-" + mode)
         page.set_viewport_size({"width": 900, "height": 780})
         self.assertFalse(loc("#tabs").is_visible())
@@ -254,6 +282,12 @@ class CaseHomeBrowser(unittest.TestCase):
         page.reload()
         self.assertEqual(inspect_layout(), saved)
         self.assertEqual(page.evaluate("localStorage.getItem('test-cache').length"), used)
+        # A range selection alone must commit to the same fallback before a reload.
+        loc('#ranges [data-ref="30"]').click()
+        page.reload()
+        self.assertEqual(inspect_layout(), saved)
+        self.assertEqual(loc('#ranges [aria-pressed="true"]').get_attribute("data-ref"), "30")
+        self.assertEqual(loc("#nextDates .dated").count(), 7)
         # A completed drag also survives reloading before leaving layout mode.
         split.press("Enter")
         page.mouse.move(*center(cards.first))
@@ -275,7 +309,7 @@ class CaseHomeBrowser(unittest.TestCase):
         page.evaluate("""() => {
             const size = localStorage.getItem('test-cache').length;
             localStorage.removeItem('test-cache');
-            localStorage.setItem('cm_home_layout_v1', JSON.stringify({ratio:68,order:['sched','inbox','net']}));
+            localStorage.setItem('cm_home_layout_v1', JSON.stringify({ratio:68,order:['sched','inbox','net'],range:14}));
             localStorage.setItem('qqmail_cache_v2_qq_mail_inbox', JSON.stringify({
                 mails: {'1': {_detail: {body:'x'.repeat(size - 8192)}}}, order: ['1']
             }));
@@ -286,8 +320,20 @@ class CaseHomeBrowser(unittest.TestCase):
         self.assertEqual(inspect_layout(), changed)
         page.goto(ORIGIN + "/case-manager?tab=home")
         page.locator('.home-split[aria-valuenow="49"]').wait_for()
+        self.assertEqual(page.locator('#ranges [aria-pressed="true"]').get_attribute("data-ref"), "30")
         self.assertEqual(page.locator("[data-home-card]").evaluate_all(
             "els=>els.map(el=>el.dataset.homeCard)"), changed[1])
+        page.locator(".home-customize").click()
+        page.locator('[data-home-view="columns"]').click()
+        page.locator(".net .home-replace").click()
+        page.locator('[data-widget-choice="todos"]').click()
+        page.locator('[data-layout="save"]').click()
+        page.locator(".home-layout-actions").wait_for(state="hidden")
+        page.reload()
+        page.locator('#caseHome[data-summary="columns"] [data-home-card="todos"] .widget-item').first.wait_for()
+        self.assertEqual(page.locator('#ranges [aria-pressed="true"]').get_attribute("data-ref"), "30")
+        self.assertEqual(page.locator("[data-home-card]").evaluate_all(
+            "els=>els.map(el=>el.dataset.homeCard)"), ["inbox","sched","todos"])
         self.assertFalse(errors,errors)
 
     def test_home_layout_storage_failure(self):
@@ -339,6 +385,12 @@ class CaseHomeBrowser(unittest.TestCase):
             page.mouse.up()
             page.wait_for_timeout(90)
 
+        def grip_opacity():
+            return loc(".home-grip > span").evaluate("""async el => {
+                await Promise.all(el.getAnimations().map(anim => anim.finished));
+                return parseFloat(getComputedStyle(el).opacity);
+            }""")
+
         def check_fit():
             overflow = home.evaluate("""el=>[el,...el.querySelectorAll(
                 '.group,.bottom,.panelx,.head,.home-stream,.shortcuts,#nextDates,#ranges,.home-divider'
@@ -350,6 +402,12 @@ class CaseHomeBrowser(unittest.TestCase):
 
         initial = ["inbox","sched","net"]
         self.assertEqual(order(), initial)
+        self.assertEqual(loc('#ranges [aria-pressed="true"]').get_attribute("data-ref"), "7")
+        loc('#ranges [data-ref="14"]').click()
+        self.assertLess(grip_opacity(), .1)
+        x, y = center(split)
+        page.mouse.move(x, y - 6)  # Inside the gap, outside the thin visual bar.
+        self.assertGreater(grip_opacity(), .6)
         # A normal input, a brief click and a pointer moving before the hold deadline never start a drag.
         loc("#searchQ").click(delay=520)
         self.assertTrue(loc("#searchQ").evaluate("el=>el===document.activeElement"))
@@ -363,6 +421,7 @@ class CaseHomeBrowser(unittest.TestCase):
         self.assertFalse(loc(".home-layout-actions").is_visible())
         page.mouse.click(x,y,delay=540)
         loc(".home-layout-actions").wait_for()
+        self.assertGreater(grip_opacity(), .6)
         shot("edit")
         # Drag the actual panel over two neighbours. A background feed refresh must keep the lifted node.
         start = center(cards.first)
@@ -389,6 +448,8 @@ class CaseHomeBrowser(unittest.TestCase):
         loc("#nextDates .dated").first.wait_for()
         self.assertEqual(order(), ["sched","net","inbox"])
         self.assertLess(loc("#caseHome .group").bounding_box()["height"],300)
+        self.assertEqual(loc('#ranges [aria-pressed="true"]').get_attribute("data-ref"), "14")
+        self.assertEqual(loc("#nextDates .dated").count(), 6)
         loc("#ranges button").last.click()
         self.assertEqual(loc("#ranges button").last.get_attribute("aria-pressed"),"true")
         # Keep holding the lower panel and drag immediately, then cancel the entire layout draft.
@@ -406,6 +467,8 @@ class CaseHomeBrowser(unittest.TestCase):
         self.assertEqual(order(), ["sched","net","inbox"])
         self.assertLess(loc("#caseHome .group").bounding_box()["height"],300)
         resize(460)
+        page.mouse.move(*center(loc("#homeCases > .head")))
+        self.assertLess(grip_opacity(), .1)
         self.assertLess(loc("#homeFeeds").bounding_box()["height"],180)
         shot("compact-feeds")
         check_fit()
@@ -417,6 +480,7 @@ class CaseHomeBrowser(unittest.TestCase):
                 page.wait_for_timeout(100)
                 check_fit()
                 shot("limit-%d-%s"%(width,key))
+        self.assertGreater(grip_opacity(), .6)
         split.press("Enter")
         loc('[data-layout="reset"]').click()
         page.wait_for_timeout(230)
@@ -450,6 +514,142 @@ class CaseHomeBrowser(unittest.TestCase):
         page.wait_for_timeout(230)
         self.assertAlmostEqual(int(split.get_attribute("aria-valuenow")),61,delta=1)
         check_fit()
+        page.reload()
+        loc("#nextDates .dated").first.wait_for()
+        self.assertEqual(loc('#ranges [aria-pressed="true"]').get_attribute("data-ref"), "30")
+        self.assertEqual(loc("#nextDates .dated").count(), 7)
+        loc('#ranges [data-ref="7"]').click()
+        page.reload()
+        loc("#nextDates .dated").first.wait_for()
+        self.assertEqual(loc('#ranges [aria-pressed="true"]').get_attribute("data-ref"), "7")
+        self.assertEqual(loc("#nextDates .dated").count(), 4)
+        self.assertFalse(errors,errors)
+
+    def test_home_custom_cards_and_views(self):
+        with self.db() as con:
+            con.execute("""INSERT INTO case_manager_appeals(case_id,title,appeal_type,deadline_at,created_at,updated_at)
+                           VALUES(?,?,?,?,?,?)""", (self.ids[2], "青岚设计合同纠纷", "判决上诉期",
+                           str(self.today+dt.timedelta(days=3)), "old", "old"))
+        page, frame, errors, shot = self.open_home()
+        loc = frame.locator
+        loc("#nextDates .dated").first.wait_for()
+        home = loc("#caseHome")
+        def layout():
+            return home.evaluate("""el=>[el.dataset.summary,...Array.from(el.querySelectorAll('[data-home-card]'),
+                card=>card.dataset.homeCard)]""")
+
+        def replace(old, new):
+            loc(f'[data-home-card="{old}"] .home-replace').click()
+            loc(f'[data-widget-choice="{new}"]').click()
+            self.assertTrue(loc(f'[data-home-card="{new}"] .home-card-body').evaluate('el=>el.inert'))
+
+        loc(".home-customize").click()
+        loc('[data-home-view="columns"]').click()
+        loc(".inbox .home-replace").press("Enter")
+        self.assertEqual(loc(".home-options button").count(),4)
+        shot("card-library")
+        page.keyboard.press("Escape")
+        loc("#caseHomePanel").wait_for(state="hidden")
+        self.assertTrue(loc(".home-views").is_visible())
+        replace("inbox","todos")
+        replace("net","deadlines")
+        replace("sched","hearings")
+        replace("hearings","todos")
+        self.assertEqual(layout(), ["columns","hearings","todos","deadlines"])
+        loc('[data-layout="save"]').click()
+        page.reload()
+        loc('[data-home-card="todos"] .widget-item').first.wait_for()
+        self.assertEqual(layout(), ["columns","hearings","todos","deadlines"])
+        self.assertIn("余 3 日", loc('[data-home-card="deadlines"]').inner_text())
+        self.assertEqual(loc('[data-home-card="hearings"] .widget-row').count(),3)
+        self.assertLess(loc("#dataView .people").bounding_box()["x"],loc("#dataView .contacts").bounding_box()["x"])
+        loc('[data-act="widgetComplete"]').first.click()
+        loc('#completeDialogMask.show').wait_for()
+        loc('#completeDialogMask').evaluate('()=>closeCompleteTodoDialog()')
+        loc('[data-home-card="hearings"] .widget-item').first.click()
+        loc('#drawer.show').wait_for()
+        self.assertIn("白榆",loc("#drawerBody").inner_text())
+        loc('#drawer').evaluate('()=>closeEditor()')
+        shot("case-columns")
+        loc(".home-customize").click()
+        loc('[data-home-view="agenda"]').click()
+        replace("deadlines","contacts")
+        loc('[data-layout="save"]').click()
+        loc(".cardrow").filter(has_text="白榆").click()
+        loc("#caseDates .case-date").first.wait_for()
+        self.assertEqual(loc("#caseDates .case-date").count(),2)
+        self.assertNotIn("判决上诉期",loc("#caseDates").inner_text())
+        loc('#caseDates [data-act="casePlan"]').click()
+        self.assertEqual(loc("#caseHomePanel .dated").count(),2)
+        loc('#caseHomePanel [data-act="close"]').click()
+        loc('#caseDates [data-act="caseTodo"]').click()
+        self.assertEqual(loc('#drawerBody [name="case_id"]').input_value(),str(self.ids[1]))
+        loc('#drawer').evaluate('()=>closeEditor()')
+        loc("#caseDates .case-date").first.click()
+        self.assertIn("核对庭审材料",loc("#drawerBody").inner_text())
+        loc('#drawer').evaluate('()=>closeEditor()')
+        home.evaluate("""el=>{
+          const snapshot=state.offlineSnapshot;
+          const active=snapshot.cases.active.map(item=>({...item,court_contact:serializeContactGroups({
+            litigation:[{name:'示例经办人',phone:'020-0000100'+item.id,pinned:true,order:1}]
+          },'court')}));
+          caseHomeReceiveSnapshot({...snapshot,cases:{active}},{cached:false});
+        }""")
+        lookup = loc(".widget-search input")
+        lookup.fill("示例经办人 青岚")
+        home.evaluate("()=>caseHomeRefreshFeeds()")
+        self.assertTrue(lookup.evaluate("el=>el===document.activeElement"))
+        self.assertEqual(loc('[data-act="widgetCase"]').count(),1)
+        self.assertEqual(loc(".widget-copy").get_attribute("data-ref"),"020-0000100"+str(self.ids[2]))
+        shot("case-agenda")
+        loc('[data-act="widgetCase"]').click()
+        self.assertIn("青岚",loc("#dataView h2").inner_text())
+        self.assertIn("判决上诉期",loc("#caseDates").inner_text())
+        self.assertNotIn("核对庭审材料",loc("#caseDates").inner_text())
+        loc(".home-customize").click()
+        loc('[data-layout="reset"]').click()
+        self.assertEqual(layout(), ["classic","inbox","sched","net"])
+        loc('[data-layout="cancel"]').click()
+        page.reload()
+        loc(".widget-search input").wait_for()
+        self.assertEqual(layout(), ["agenda","hearings","todos","contacts"])
+        for width in (1024,390):
+            page.set_viewport_size({"width":width,"height":800})
+            loc(".home-customize").click()
+            replace("contacts","deadlines")
+            loc('[data-home-view="columns"]').click()
+            self.assertEqual(home.evaluate("""el=>[el,...el.querySelectorAll(
+              '.home-divider,.head,.vdetails,.home-widget,.widget-list,.participants'
+            )].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className)"""),[])
+            loc('[data-layout="cancel"]').click()
+        self.assertFalse(errors,errors)
+
+    def test_scroll_hand_cases(self):
+        page, frame, errors, _ = self.open_home()
+        loc = frame.locator
+        loc("#nextDates .dated").first.wait_for()
+        bucket = loc("#bucket")
+        bucket.evaluate("""el=>{
+          const active=Array.from({length:430},(_,i)=>({id:i+100,title:'示例工程合同纠纷第'+(i+1)+'件'}));
+          caseHomeReceiveSnapshot({cases:{active}},{cached:false});
+          el.scrollTop=el.scrollHeight;
+        }""")
+        loc('[data-stella-case-id="529"] .cardrow').click()
+        self.assertIn('第430件',loc("#dataView h2").inner_text())
+        self.assertLessEqual(loc('#bucket .liner').count(),60)
+        top = bucket.evaluate('el=>el.scrollTop')
+        self.assertGreater(top,0)
+        bucket.evaluate('()=>caseHomeRefreshFeeds()')
+        self.assertAlmostEqual(bucket.evaluate('el=>el.scrollTop'),top,delta=1)
+        self.assertEqual(loc('#bucket .chosen').get_attribute('data-stella-case-id'),'529')
+        self.assertEqual(loc('#caseHome').evaluate('el=>el.scrollTop'),0)
+        loc('#searchQ').press('ArrowUp')
+        self.assertIn('第429件',loc('#dataView h2').inner_text())
+        loc('#searchQ').fill("第37件")
+        self.assertEqual(loc('#bucket .liner').count(),1)
+        self.assertIn('第37件',loc('#dataView h2').inner_text())
+        loc('#searchQ').press('Escape')
+        self.assertEqual(bucket.evaluate('el=>el.scrollTop'),0)
         self.assertFalse(errors,errors)
 
     def test_home_case_folder(self):
@@ -497,18 +697,28 @@ class CaseHomeBrowser(unittest.TestCase):
         }""")
 
         def check_rows():
-            problems = card.evaluate("""el => {
+            problems = card.evaluate("""async el => {
+                await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
                 const result = [];
                 const bounds = el.getBoundingClientRect();
-                let bottom = bounds.top;
-                for (const sel of ['.head','.facts','.people','.contact-section']) {
+                const boxes = [];
+                for (const sel of ['.head','.facts','.people','.contacts','.case-dates','.summary-sections']) {
+                    if (!el.querySelector(sel)) continue;
                     const box = el.querySelector(sel).getBoundingClientRect();
-                    if (box.top < bottom - 1 || box.bottom > bounds.bottom + 1) result.push([sel, box.top, box.bottom]);
-                    bottom = box.bottom;
+                    if (!box.width) continue;
+                    if (box.top < bounds.top-1 || box.bottom > bounds.bottom+1 ||
+                        box.left < bounds.left-1 || box.right > bounds.right+1) result.push([sel, 'outside']);
+                    for (const other of boxes) {
+                        if (Math.min(other.right,box.right)-Math.max(other.left,box.left)>1 &&
+                            Math.min(other.bottom,box.bottom)-Math.max(other.top,box.top)>1) result.push([sel,'overlap']);
+                    }
+                    boxes.push(box);
                 }
+                const visible = el.querySelector('.summary-sections').offsetWidth;
                 for (const sel of ['.people','.contacts']) {
                     const list = el.querySelector(sel);
                     const box = list.getBoundingClientRect();
+                    if (visible && !box.width) continue;
                     const rows = Array.from(list.querySelectorAll('.info'), row => row.getBoundingClientRect());
                     if (box.height < rows[0].height - 1) result.push([sel, 'empty']);
                     for (const r of rows) {
@@ -516,7 +726,11 @@ class CaseHomeBrowser(unittest.TestCase):
                         if (visible > 1 && visible < r.height - 1) result.push([sel, visible, r.height]);
                     }
                 }
-                if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) result.push('card overflow');
+                if (!el.querySelector('.people').offsetHeight && !el.querySelector('.contacts').offsetHeight &&
+                    !el.querySelector('.case-dates')?.offsetHeight) result.push('empty section');
+                for (const n of [el,el.querySelector('.vdetails')]) {
+                    if (n.scrollWidth > n.clientWidth+1 || n.scrollHeight > n.clientHeight+1) result.push('card overflow');
+                }
                 return result;
             }""")
             self.assertEqual(problems, [], card.bounding_box())
@@ -526,7 +740,7 @@ class CaseHomeBrowser(unittest.TestCase):
             split.press(key)
             check_rows()
         group = loc("#caseHome .group")
-        for height in [304, 340, 386, 410, 474]:
+        for height in [282, 304, 321, 336, 340, 386, 410, 474]:
             group.evaluate("(el,h)=>el.style.flex='0 0 '+h+'px'", height)
             check_rows()
         group.evaluate("el=>el.style.removeProperty('flex')")
@@ -538,12 +752,191 @@ class CaseHomeBrowser(unittest.TestCase):
         page.set_viewport_size({"width":390,"height":844})
         split.press("Home")
         check_rows()
+        loc('.summary-sections [data-ref="contacts"]').click()
+        check_rows()
+        self.assertTrue(card.locator(".contacts .copy").first.is_visible())
         shot("short-summary")
         self.assertFalse(errors, errors)
 
+    def test_home_reflow_while_resizing(self):
+        page, frame, errors, shot = self.open_home()
+        loc = frame.locator
+        loc("#nextDates .dated").first.wait_for()
+        loc(".cardrow").filter(has_text="白榆").click()
+        home, split = loc("#caseHome"), loc(".home-split")
+        for view,percent in [("classic",41),("columns",43),("agenda",36)]:
+            loc(".home-customize").click()
+            loc(f'[data-home-view="{view}"]').click()
+            loc('[data-layout="save"]').click()
+            split.press("End")
+            r = split.bounding_box()
+            total = sum(loc(s).bounding_box()['height'] for s in ('#caseHome .group', '#homeFeeds'))
+            x,y = r['x']+r['width']/2,r['y']+r['height']/2
+            page.mouse.move(x,y)
+            page.mouse.down()
+            page.mouse.move(x,y+total*percent/100-loc('#caseHome .group').bounding_box()['height'],steps=6)
+            page.mouse.up()
+            split.evaluate("el=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))")
+            self.assertEqual(split.get_attribute('aria-valuenow'),str(percent))
+            self.assertTrue(home.evaluate("""el=>{
+                const r=n=>n.getBoundingClientRect(), b=r(el.querySelector('#bucket'));
+                const chosen=r(el.querySelector('.liner.chosen')), title=r(el.querySelector('#dataView h2'));
+                return chosen.height>=57 && chosen.top>=b.top-1 && chosen.bottom<=b.bottom+1 &&
+                    title.top-r(el.querySelector('#dataView')).top>=12 &&
+                    el.querySelector('.vdetails').scrollHeight<=el.querySelector('.vdetails').clientHeight+1;
+            }"""))
+            if view=='classic':
+                self.assertLess(loc('.facts').bounding_box()['x'],loc('.people').bounding_box()['x'])
+            if view=='columns':
+                self.assertLess(loc('.people').bounding_box()['x'],loc('.contacts').bounding_box()['x'])
+                self.assertLess(loc('.facts').bounding_box()['height'],65)
+            if view=='agenda':
+                self.assertGreaterEqual(loc('.case-dates').bounding_box()['height'],loc('.case-date').first.bounding_box()['height'])
+                loc('.summary-sections [data-ref="contacts"]').press('Enter')
+                loc('.contacts .copy').first.click(trial=True)
+                home.evaluate('()=>caseHomeShow(true)')
+                self.assertTrue(loc('.contacts').is_visible())
+                loc('.summary-sections [data-ref="dates"]').click()
+                loc('#caseDates [data-act="casePlan"]').click()
+                self.assertEqual(loc('#caseHomePanel .dated').count(),2)
+                loc('#caseHomePanel [data-act="close"]').click()
+            shot('reflow-'+view)
+            split.press('Home')
+            loc('.summary-sections [data-ref="parties"]').click()
+            loc('.people .copy').last.click(trial=True)
+            split.press('End')
+            loc('.contacts').wait_for(state='visible')
+        self.assertFalse(errors,errors)
+
+    def test_home_inbox_return(self):
+        page, frame, errors, shot = self.open_home()
+        loc = frame.locator
+        loc(".inbox .feed .action").first.wait_for()
+        source = page.evaluate("tabState.activeTabId")
+        page.route("**/qq-mail?*", lambda route: route.fulfill(path=ROOT / "qq-mail.html"))
+        scope = {"account_scope":"test-account", "cache_scope":"test-folder"}
+        mails = [{"uid":str(i), "date":"2026-12-19 14:00", "from":"office@example.test",
+                  "subject":f"示例通知 {i}", "read":True} for i in (32,33)]
+
+        def mailbox(route):
+            path = urlsplit(route.request.url).path
+            payload = {}
+            if path.endswith("/status"):
+                payload = dict(scope, ok=True, total=2, latency_ms=2)
+            elif path.endswith("/mails"):
+                payload = dict(scope, mails=mails)
+            elif path.endswith(("/32","/33")):
+                payload = dict(scope, **mails[int(path[-2:])-32], body="示例正文", body_render_version=3, attachments=[])
+            route.fulfill(json=payload)
+
+        page.route("**/api/qq-mail/**", mailbox)
+        page.route("**/judicial-messages/{1,14}", lambda route: route.fulfill(json={
+            "id":int(urlsplit(route.request.url).path.split("/")[-1]), "raw_body":"示例开庭短信", "category":"开庭通知",
+            "workflow_status":"pending", "case_numbers":[], "documents":[]}))
+        loc("#caseHome").evaluate("""() => {
+          caseHomeFeed.sms = Array.from({length:22}, (_, i) => ({
+            id:i+1, category:'示例开庭通知 '+(i+1), received_at:'2026-12-20 09:00', institution:'示例法院',
+            workflow_status:'pending'
+          }));
+          Object.assign(caseHomeFeed.sms[0],{original_hearing_at:'2026-12-21 10:00', replacement_hearing_at:'2026-12-22 10:00'});
+          window.parent.caseHomeMailReminders = () => Array.from({length:20},(_,i)=>({
+            title:'示例通知 '+(20+i), due_at:'2026-12-19 14:00', judicial:{case_numbers:[]},
+            target:{account:'netease_exmail', cache_scope:'test-folder',uid:20+i},summary:'示例机构'
+          }));
+          caseHomeRefreshFeeds();
+        }""")
+        panel = loc("#caseHomePanel.hp-inbox[open]")
+        search = panel.locator("input")
+        def select_row(kind, ref):
+            panel.locator(f'[data-filter="{kind}"]').click()
+            search.fill("示例")
+            row = panel.locator(f'[data-ref="{ref}"]')
+            row.evaluate("el=>el.scrollIntoView({block:'center'})")
+            top = panel.locator(".hp-list").evaluate("el=>el.scrollTop")
+            self.assertGreater(top, 100)
+            row.click()
+            return top
+
+        def restored(kind, ref, top):
+            panel.wait_for()
+            self.assertEqual(search.input_value(), "示例")
+            self.assertEqual(panel.locator('[aria-pressed="true"]').get_attribute("data-filter"),kind)
+            self.assertEqual(panel.evaluate("()=>document.activeElement.dataset.ref"),ref)
+            self.assertAlmostEqual(panel.locator(".hp-list").evaluate("el=>el.scrollTop"),top,delta=1)
+
+        # Direct card, reschedule preview, and full SMS drawer all return to the inbox.
+        loc('.inbox [data-ref="sms-1"]').click()
+        loc('[data-act="deliverySMS"]').click()
+        loc("#drawer.show .jm-raw").wait_for()
+        loc("#drawerCloseButton").click()
+        panel.wait_for()
+        top = select_row("sms","sms-14")
+        loc("#drawer.show .jm-raw").wait_for()
+        self.assertEqual(loc("#drawer .jm-raw").inner_text(),"示例开庭短信")
+        loc("#drawerCloseButton").press("Escape")
+        restored("sms","sms-14",top)
+        panel.locator('[data-ref="sms-14"]').click()
+        loc("#drawer.show #drawerFoot button").first.click()
+        restored("sms","sms-14",top)
+        remaining = panel.evaluate("()=>caseHomeFeed.sms.filter(row=>row.id!==14)")
+        page.route("**/judicial-messages?home=true*", lambda route: route.fulfill(json={"items":remaining}))
+        page.route("**/judicial-messages/14/ignore", lambda route: route.fulfill(json={"ok":True}))
+        panel.locator('[data-ref="sms-14"]').click()
+        page.once("dialog",lambda dialog: dialog.accept())
+        loc("#drawer.show #drawerFoot").get_by_text("忽略本条").click()
+        panel.wait_for()
+        panel.locator('[data-ref="sms-14"]').wait_for(state="detached")
+        self.assertTrue(panel.locator('[data-ref="sms-15"]').is_visible())
+        self.assertEqual(search.input_value(),"示例")
+        self.assertEqual(panel.locator('[aria-pressed="true"]').get_attribute("data-filter"),"sms")
+        self.assertAlmostEqual(panel.locator(".hp-list").evaluate("el=>el.scrollTop"),top,delta=1)
+        ref = "mail-netease_exmail-test-folder-32"
+        top = select_row("mail",ref)
+        loc('#caseHomePanel [data-act="close"]').click()
+        restored("mail",ref,top)
+        row = panel.locator(f'[data-ref="{ref}"]')
+        row.click()
+        loc('#caseHomePanel [data-act="deliveryMail"]').press("Escape")
+        restored("mail",ref,top)
+        # The iframe load event can precede completion of mailbox configuration.
+        held = []
+        page.route("**/api/mcp-servers", lambda route: held.append(route), times=1)
+        page.add_init_script("""window.addEventListener('message', event => {
+          if (event.data?.type === 'openHomeReminderMail') document.body.dataset.reminderReceived = '1';
+        })""")
+        for action in ("back","escape","switch","close"):
+            row.click()
+            loc('[data-act="deliveryMail"]').click()
+            if action == "back":
+                loc("body[data-reminder-received]").wait_for()
+                held.pop().fulfill(json={"servers":[]})
+            loc("#detail-subject").filter(has_text="示例通知 32").wait_for()
+            back = loc("#detail-back")
+            back.wait_for()
+            self.assertEqual(back.inner_text(),"返回收件与送达")
+            if action == "back":
+                shot("inbox-mail")
+                back.click()
+            elif action == "escape":
+                back.press("Escape")
+            elif action == "switch":
+                page.evaluate("activateCaseHome()")
+            else:
+                page.evaluate("closeTab(tabState.activeTabId)")
+            restored("mail",ref,top)
+            self.assertEqual(page.evaluate("tabState.activeTabId"),source)
+        panel.locator('[data-act="close"]').click()
+        loc("#caseHomePanel").wait_for(state="hidden")
+        # A normal mailbox visit has no shortcut to a previous case inbox.
+        page.evaluate("openNeteaseExmailTab()")
+        loc('[data-uid="33"] .mail-open').click()
+        loc("#detail-subject").filter(has_text="示例通知 33").wait_for()
+        self.assertFalse(loc("#detail-back").is_visible())
+        self.assertFalse(errors,errors)
+
     def test_case_home(self):
         page, frame, errors, shot = self.open_home()
-        self.assertEqual(frame.locator("#bucket .liner").count(), 5)
+        self.assertEqual(frame.locator("#bucket .liner").count(), len(self.ids))
         search = frame.locator("#searchQ")
         search.evaluate("""el=>{window.copies = []; Object.defineProperty(navigator,'clipboard',
             {value:{writeText:text=>window.copies.push(text)}})}""")
@@ -571,9 +964,11 @@ class CaseHomeBrowser(unittest.TestCase):
             # Compare the visible edges, including the embedded workspace's own top bar.
             card = loc("#content .jm-hero, #content .calendar-board").first
             card.wait_for()
-            group = page.locator("#tab-bar .workspace-tab-group.active:visible").first.bounding_box()
+            # Read the active tab in one evaluation as the iframe can update its host title.
+            group_bottom = page.locator("#tab-bar .workspace-tab-group.active:visible").first.evaluate(
+                "group => group.getBoundingClientRect().bottom")
             nav = loc("#tabs").bounding_box()
-            above = nav["y"] - group["y"] - group["height"]
+            above = nav["y"] - group_bottom
             below = card.bounding_box()["y"] - nav["y"] - nav["height"]
             self.assertGreater(above, 0)
             self.assertAlmostEqual(above, below, delta=2, msg=(tab, above, below))
@@ -648,7 +1043,7 @@ class CaseHomeBrowser(unittest.TestCase):
                 page.set_viewport_size({"width":1280,"height":800})
                 assert_card_spacing(tab)
                 page.set_viewport_size({"width":1470,"height":923})
-            self.assertEqual(loc("#topAddBtn").is_visible(), tab not in ("judicialMessages", "caseCalendar"))
+            self.assertTrue(loc("#topAddBtn").is_visible(), tab)
             if tab == "judicialMessages":
                 page.mouse.move(67,70)
                 shot("sms")
@@ -737,7 +1132,8 @@ class CaseHomeBrowser(unittest.TestCase):
             shot(str(width))
             self.assertLessEqual(metrics[0],1,(width,metrics))
             if width>=1024:
-                self.assertLessEqual(max(metrics),1,(width,metrics))
+                self.assertGreater(metrics[2],0,(width,metrics))
+                self.assertLessEqual(max(metrics[:2]+metrics[3:]),1,(width,metrics))
         page.set_viewport_size({"width":1440,"height":900})
         page.evaluate("()=>{document.documentElement.classList.add('dark-mode');document.body.classList.add('dark-mode')}")
         search.evaluate("()=>applyCaseManagerTheme(true)")
@@ -760,7 +1156,7 @@ class CaseHomeBrowser(unittest.TestCase):
         # An offline transition must not leave online-only messages or mail on screen.
         search.evaluate("()=>{noteCaseServerFailure(true); enterOfflineMode()}")
         self.assertIn("联网后查看", loc("#homeFeeds .inbox").inner_text())
-        self.assertEqual(loc("#bucket .liner").count(), 5)
+        self.assertEqual(loc("#bucket .liner").count(), len(self.ids))
         search.fill("松屿 书记员电话")
         self.assertIn("020-00001712", loc("#bucket").inner_text())
         search.press("Escape")

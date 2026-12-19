@@ -62,19 +62,11 @@ function renderTabs() {
     unit: '个页面'
   });
 
-  if (articleTabs.length) {
-    const activeArticleTab = articleTabs.find(tab => tab.id === tabState.activeTabId) || null;
-    const groupActive = activeArticleTab ? 'active' : '';
-
-    tabsHtml += `
-      <div class="tab-item article-tab-group ${groupActive}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="已打开文章，共 ${articleTabs.length} 篇" tabindex="0">
-        <span class="tab-icon">${TAB_ICONS[TAB_TYPES.ARTICLE]}</span>
-        <span class="tab-title" title="已打开文章">已打开文章</span>
-        <span class="article-tab-count" aria-hidden="true">${articleTabs.length}</span>
-        <svg class="article-tab-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </div>
-    `;
-  }
+  tabsHtml += renderWorkspaceTabGroupMarkup('article', articleTabs, {
+    label: '已打开文章',
+    icon: TAB_ICONS[TAB_TYPES.ARTICLE],
+    unit: '篇'
+  });
 
   const notesOnly = knowledgeCenterTabs.length === 1 && knowledgeCenterTabs[0].type === TAB_TYPES.MY_NOTES;
   tabsHtml += renderWorkspaceTabGroupMarkup('knowledge-center', knowledgeCenterTabs, {
@@ -97,6 +89,16 @@ function renderTabs() {
     unit: '个页面'
   });
 
+  if (!tabState.tabs.length) {
+    tabsHtml += `
+      <button type="button" class="tab-case-home-entry" aria-label="案件管理系统" title="进入案件管理系统首页">
+        <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor"
+             stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path d="M1.75 6.75V4.5a1.6 1.6 0 0 1 1.6-1.6H7L9 5h5.6a1.65 1.65 0 0 1 1.65 1.65v6.75A1.6 1.6 0 0 1 14.65 15H3.35a1.6 1.6 0 0 1-1.6-1.6zM2 7.5h14M5 11h3.5"/>
+        </svg>
+        <span>案件管理系统</span>
+      </button>`;
+  }
   tabsContainer.innerHTML = tabsHtml;
   syncWorkspaceTabFloatingMenu('case-manager', caseSystemTabs, {
     label: CASE_SYSTEM_LABEL,
@@ -150,28 +152,27 @@ function renderTabs() {
   bindWorkspaceTabGroupHover('knowledge-center');
   bindWorkspaceTabGroupHover('tools');
   bindWorkspaceTabGroupHover('settings');
-  bindArticleTabGroupHover();
+  bindWorkspaceTabGroupHover('article');
 }
 
 function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
   if (!tabs.length) return '';
   const active = tabs.some(tab => tab.id === tabState.activeTabId) ? 'active' : '';
-  const title = kind === 'case-manager'
-    ? `<span class="tab-title"><span class="case-tab-label">${config.label}</span><span class="case-home-hint">点击进入案管系统首页</span></span>`
-    : `<span class="tab-title" title="${config.label}">${config.label}</span>`;
+  const groupClass = kind === 'article' ? 'article-tab-group' : `workspace-tab-group ${kind}-tab-group`;
+  const action = config.directTabId ? '打开我的笔记' : '查看本组页面总览';
   return `
-    <div class="tab-item workspace-tab-group ${kind}-tab-group ${active}" role="button" aria-haspopup="menu" aria-expanded="false" aria-label="${config.label}，共 ${tabs.length} ${config.unit}" tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
+    <div class="tab-item ${groupClass} ${active}" role="button" aria-haspopup="menu" aria-expanded="false"
+         aria-label="${config.label}，共 ${tabs.length} ${config.unit}" aria-description="${action}，按向下键展开列表"
+         tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
       <span class="tab-icon">${config.icon}</span>
-      ${title}
+      <span class="tab-title" title="${action}">${config.label}</span>
       <span class="article-tab-count workspace-tab-count" aria-hidden="true">${tabs.length}</span>
       <svg class="article-tab-chevron workspace-tab-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5l3 3 3-3" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </div>
   `;
 }
 
-const workspaceTabMenuHideTimers = new Map();
 const workspaceTabMenusHeldOpen = new Set();
-let caseGroupHoverPaused = false;
 
 function removeWorkspaceTabMenuHoverGuard(kind) {
   document.getElementById(`${kind}-tab-menu-hover-guard`)?.remove();
@@ -185,9 +186,7 @@ function ensureWorkspaceTabMenuHoverGuard(kind) {
   guard.setAttribute('aria-hidden', 'true');
   // 只响应用户真实移动；守卫创建时即使出现在静止指针下方，也不能自动收起菜单。
   guard.addEventListener('pointermove', () => {
-    workspaceTabMenusHeldOpen.delete(kind);
-    removeWorkspaceTabMenuHoverGuard(kind);
-    scheduleWorkspaceTabMenuHide(kind);
+    hideWorkspaceTabMenu(kind);
   }, { once: true });
   document.body.appendChild(guard);
 }
@@ -197,7 +196,7 @@ function syncWorkspaceTabFloatingMenu(kind, tabs, config) {
   let menu = document.getElementById(menuId);
   const wasOpen = menu?.classList.contains('open') || false;
   if (!tabs.length) {
-    removeWorkspaceTabMenuHoverGuard(kind);
+    hideWorkspaceTabMenu(kind);
     menu?.remove();
     return;
   }
@@ -222,9 +221,7 @@ function syncWorkspaceTabFloatingMenu(kind, tabs, config) {
           <span class="article-tab-menu-title" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
           <span class="workspace-tab-menu-meta">${escapeHtml(meta)}</span>
         </span>
-        <button class="article-tab-menu-close" type="button" data-close-tab="${tab.id}" aria-label="关闭页面：${escapeHtml(label)}" title="关闭页面">
-          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-        </button>
+        <button class="article-tab-menu-close" type="button" data-close-tab="${tab.id}" aria-label="关闭页面：${escapeHtml(label)}" title="关闭页面"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
       </div>
     `;
   }).join('');
@@ -250,61 +247,71 @@ function syncWorkspaceTabFloatingMenu(kind, tabs, config) {
   }
 }
 
-function positionWorkspaceTabMenu(kind) {
-  const group = document.querySelector(`#tab-bar-tabs .${kind}-tab-group`);
-  const menu = document.getElementById(`${kind}-tab-floating-menu`);
-  if (!group || !menu) return;
-  const rect = group.getBoundingClientRect();
-  const mobile = window.matchMedia('(max-width: 760px)').matches;
-  const menuWidth = mobile
-    ? Math.max(0, window.innerWidth - 16)
-    : Math.min(480, Math.max(300, window.innerWidth - 16));
-  const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - menuWidth - 8));
-  menu.style.width = `${menuWidth}px`;
-  menu.style.left = `${mobile ? 8 : left}px`;
-  if (mobile) {
-    const tabBarTop = document.querySelector('.tab-bar')?.getBoundingClientRect().top ?? rect.top;
+// 菜单挂在 body 下，避免被横向滚动的标签栏裁切。只在展开、滚动和尺寸变化时定位。
+function positionWorkspaceTabMenu(group, menu) {
+  if (window.matchMedia('(max-width: 760px)').matches) {
+    const tabBarTop = group.closest('.tab-bar').getBoundingClientRect().top;
+    menu.style.width = `${Math.max(0, window.innerWidth - 16)}px`;
+    menu.style.left = '8px';
     menu.style.top = 'auto';
     menu.style.bottom = `${Math.max(0, window.innerHeight - tabBarTop + 4)}px`;
-  } else {
-    menu.style.top = `${Math.max(0, rect.bottom - 1)}px`;
-    menu.style.bottom = 'auto';
+    return;
   }
+
+  const rect = group.getBoundingClientRect();
+  const strip = group.parentElement.getBoundingClientRect();
+  const start = Math.max(8, strip.left, rect.left);
+  const end = Math.min(strip.right, rect.right);
+  if (end <= start) {
+    hideWorkspaceTabMenu(menu.dataset.workspaceMenu || 'article');
+    return;
+  }
+  const width = 480;
+  // 默认左边对齐。靠近窗口右侧时，为左上圆角和连接处的内弧预留空间。
+  const left = start + width <= window.innerWidth - 8
+    ? start : Math.min(start - 24, window.innerWidth - width - 8);
+  menu.style.width = `${width}px`;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${rect.bottom}px`;
+  menu.style.bottom = 'auto';
+  menu.style.setProperty('--tab-start', `${start - left}px`);
+  menu.style.setProperty('--tab-width', `${end - start}px`);
+  menu.style.setProperty('--tab-origin', `${start === left ? 0 : (start + end) / 2 - left}px`);
+}
+
+function positionOpenTabMenu() {
+  const group = document.querySelector('#tab-bar-tabs .menu-open');
+  if (!group) return;
+  const menu = document.querySelector('.article-tab-menu.open');
+  if (menu) positionWorkspaceTabMenu(group, menu);
 }
 
 function showWorkspaceTabMenu(kind, focusFirst = false) {
   const group = document.querySelector(`#tab-bar-tabs .${kind}-tab-group`);
   const menu = document.getElementById(`${kind}-tab-floating-menu`);
   if (!group || !menu) return;
-  hideAllTabGroupMenus(kind);
-  const timer = workspaceTabMenuHideTimers.get(kind);
-  if (timer) clearTimeout(timer);
-  workspaceTabMenuHideTimers.delete(kind);
-  positionWorkspaceTabMenu(kind);
-  menu.classList.add('open');
-  group.classList.add('menu-open');
-  group.setAttribute('aria-expanded', 'true');
-  if (focusFirst) menu.querySelector('.workspace-tab-menu-item')?.focus();
+  if (!group.classList.contains('menu-open')) {
+    hideAllTabGroupMenus(kind);
+    menu.inert = false;
+    menu.classList.add('open');
+    group.classList.add('menu-open');
+    group.setAttribute('aria-expanded', 'true');
+    positionWorkspaceTabMenu(group, menu);
+  }
+  if (focusFirst) menu.querySelector('.article-tab-menu-item')?.focus();
 }
 
 function hideWorkspaceTabMenu(kind) {
-  const timer = workspaceTabMenuHideTimers.get(kind);
-  if (timer) clearTimeout(timer);
-  workspaceTabMenuHideTimers.delete(kind);
   workspaceTabMenusHeldOpen.delete(kind);
   removeWorkspaceTabMenuHoverGuard(kind);
   const group = document.querySelector(`#tab-bar-tabs .${kind}-tab-group`);
   const menu = document.getElementById(`${kind}-tab-floating-menu`);
-  menu?.classList.remove('open');
+  if (menu) {
+    menu.inert = true;
+    menu.classList.remove('open');
+  }
   group?.classList.remove('menu-open');
   group?.setAttribute('aria-expanded', 'false');
-}
-
-function scheduleWorkspaceTabMenuHide(kind) {
-  if (workspaceTabMenusHeldOpen.has(kind)) return;
-  const timer = workspaceTabMenuHideTimers.get(kind);
-  if (timer) clearTimeout(timer);
-  workspaceTabMenuHideTimers.set(kind, setTimeout(() => hideWorkspaceTabMenu(kind), 140));
 }
 
 function bindWorkspaceTabGroupHover(kind) {
@@ -312,30 +319,30 @@ function bindWorkspaceTabGroupHover(kind) {
   const menu = document.getElementById(`${kind}-tab-floating-menu`);
   if (!group || !menu) return;
   const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  // 标签和浮层共用一个交互区域，在两者之间移动指针或焦点无需延时收起。
+  const leave = event => {
+    const next = event.relatedTarget;
+    if (workspaceTabMenusHeldOpen.has(kind)) return;
+    if (next instanceof Node && (group.contains(next) || menu.contains(next))) return;
+    // 在 WebKit 中点击菜单按钮可能先令标签失焦，按钮本身不接收焦点。
+    if (event.type === 'focusout' && !next && (group.matches(':hover') || menu.matches(':hover'))) return;
+    hideWorkspaceTabMenu(kind);
+  };
   if (canHover) {
-    group.addEventListener('pointerenter', () => {
-      if (kind !== 'case-manager' || !caseGroupHoverPaused) showWorkspaceTabMenu(kind);
+    // 总览退出时，静止指针下的标签也会收到 pointerenter。等鼠标真正移动再展开。
+    group.addEventListener('pointermove', () => {
+      if (!group.classList.contains('menu-open')) showWorkspaceTabMenu(kind);
     });
-    group.addEventListener('pointerleave', () => {
-      if (kind === 'case-manager') caseGroupHoverPaused = false;
-      scheduleWorkspaceTabMenuHide(kind);
-    });
+    group.addEventListener('pointerleave', leave);
   }
-  group.addEventListener('focusin', () => showWorkspaceTabMenu(kind));
-  group.addEventListener('focusout', () => scheduleWorkspaceTabMenuHide(kind));
-  menu.onpointerenter = canHover ? () => {
-    const timer = workspaceTabMenuHideTimers.get(kind);
-    if (timer) clearTimeout(timer);
-  } : null;
-  menu.onpointerleave = canHover ? () => {
-    workspaceTabMenusHeldOpen.delete(kind);
-    scheduleWorkspaceTabMenuHide(kind);
-  } : null;
-  menu.onfocusin = () => showWorkspaceTabMenu(kind);
-  menu.onfocusout = () => scheduleWorkspaceTabMenuHide(kind);
+  group.addEventListener('focusin', () => {
+    if (!document.body.classList.contains('open-pages-overview-active')) showWorkspaceTabMenu(kind);
+  });
+  group.addEventListener('focusout', leave);
+  menu.onpointerleave = canHover ? leave : null;
+  menu.onfocusout = leave;
 }
 
-let articleTabMenuHideTimer = null;
 let articleTabMenuEventsInitialized = false;
 
 function syncArticleTabFloatingMenu(articleTabs) {
@@ -361,9 +368,7 @@ function syncArticleTabFloatingMenu(articleTabs) {
       <div class="article-tab-menu-item ${itemActive}" role="menuitem" data-article-tab-id="${tab.id}" tabindex="-1">
         <span class="article-tab-menu-icon">${TAB_ICONS[TAB_TYPES.ARTICLE]}</span>
         <span class="article-tab-menu-title" title="${escapeHtml(tab.title)}">${escapeHtml(tab.title)}</span>
-        <button class="article-tab-menu-close" type="button" data-close-tab="${tab.id}" aria-label="关闭文章：${escapeHtml(tab.title)}" title="关闭文章">
-          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-        </button>
+        <button class="article-tab-menu-close" type="button" data-close-tab="${tab.id}" aria-label="关闭文章：${escapeHtml(tab.title)}" title="关闭文章"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
       </div>
     `;
   }).join('');
@@ -386,90 +391,17 @@ function syncArticleTabFloatingMenu(articleTabs) {
   }
 }
 
-function positionArticleTabMenu() {
-  const group = document.querySelector('#tab-bar-tabs .article-tab-group');
-  const menu = document.getElementById('article-tab-floating-menu');
-  if (!group || !menu) return;
-
-  const groupRect = group.getBoundingClientRect();
-  const mobile = window.matchMedia('(max-width: 760px)').matches;
-  const menuWidth = mobile
-    ? Math.max(0, window.innerWidth - 16)
-    : Math.min(480, Math.max(280, window.innerWidth - 16));
-  const left = Math.min(
-    Math.max(8, groupRect.left),
-    Math.max(8, window.innerWidth - menuWidth - 8)
-  );
-  menu.style.width = `${menuWidth}px`;
-  menu.style.left = `${mobile ? 8 : left}px`;
-  if (mobile) {
-    const tabBarTop = document.querySelector('.tab-bar')?.getBoundingClientRect().top ?? groupRect.top;
-    menu.style.top = 'auto';
-    menu.style.bottom = `${Math.max(0, window.innerHeight - tabBarTop + 4)}px`;
-  } else {
-    menu.style.top = `${Math.max(0, groupRect.bottom - 1)}px`;
-    menu.style.bottom = 'auto';
-  }
-}
-
 function showArticleTabMenu(focusFirst = false) {
-  const group = document.querySelector('#tab-bar-tabs .article-tab-group');
-  const menu = document.getElementById('article-tab-floating-menu');
-  if (!group || !menu) return;
-  hideAllTabGroupMenus('article');
-  if (articleTabMenuHideTimer) {
-    clearTimeout(articleTabMenuHideTimer);
-    articleTabMenuHideTimer = null;
-  }
-  positionArticleTabMenu();
-  menu.classList.add('open');
-  group.classList.add('menu-open');
-  group.setAttribute('aria-expanded', 'true');
-  if (focusFirst) menu.querySelector('.article-tab-menu-item')?.focus();
+  showWorkspaceTabMenu('article', focusFirst);
 }
 
 function hideArticleTabMenu() {
-  if (articleTabMenuHideTimer) {
-    clearTimeout(articleTabMenuHideTimer);
-    articleTabMenuHideTimer = null;
-  }
-  const group = document.querySelector('#tab-bar-tabs .article-tab-group');
-  const menu = document.getElementById('article-tab-floating-menu');
-  if (menu) menu.classList.remove('open');
-  if (group) {
-    group.classList.remove('menu-open');
-    group.setAttribute('aria-expanded', 'false');
-  }
-}
-
-function scheduleArticleTabMenuHide() {
-  if (articleTabMenuHideTimer) clearTimeout(articleTabMenuHideTimer);
-  articleTabMenuHideTimer = setTimeout(hideArticleTabMenu, 140);
-}
-
-function bindArticleTabGroupHover() {
-  const group = document.querySelector('#tab-bar-tabs .article-tab-group');
-  const menu = document.getElementById('article-tab-floating-menu');
-  if (!group || !menu) return;
-
-  const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-  if (canHover) {
-    group.addEventListener('pointerenter', () => showArticleTabMenu());
-    group.addEventListener('pointerleave', scheduleArticleTabMenuHide);
-  }
-  group.addEventListener('focusin', () => showArticleTabMenu());
-  group.addEventListener('focusout', scheduleArticleTabMenuHide);
-  menu.onpointerenter = canHover ? () => {
-    if (articleTabMenuHideTimer) clearTimeout(articleTabMenuHideTimer);
-  } : null;
-  menu.onpointerleave = canHover ? scheduleArticleTabMenuHide : null;
-  menu.onfocusin = () => showArticleTabMenu();
-  menu.onfocusout = scheduleArticleTabMenuHide;
+  hideWorkspaceTabMenu('article');
 }
 
 function hideAllTabGroupMenus(except = '') {
-  if (except !== 'article') hideArticleTabMenu();
-  ['case-manager', 'court-online', 'research', 'case-files', 'knowledge-center', 'tools', 'settings'].forEach(kind => {
+  document.querySelectorAll('.article-tab-menu.open').forEach(menu => {
+    const kind = menu.dataset.workspaceMenu || 'article';
     if (kind !== except) hideWorkspaceTabMenu(kind);
   });
 }
@@ -521,6 +453,8 @@ function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearc
   // 离开文章阅读页前落盘阅读位置（display:none 会把 scrollTop 压回 0）
   if (previousActiveTabId !== tabId) {
     const leavingPage = document.getElementById(previousActiveTabId);
+    const mailbox = leavingPage?.querySelector('iframe.qq-mail-frame');
+    if (mailbox) mailbox.caseInboxTabId = null;
     if (leavingPage?.dataset?.articleId) {
       flushArticleReadPositionForTab(previousActiveTabId);
     }
@@ -724,7 +658,8 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
     tab.id === closingTab.data?.sourceArticleTabId && tab.type === TAB_TYPES.ARTICLE);
   const notesReturn = closingTab.data?.notesReturnTabId && tabState.tabs.find(tab =>
     tab.id === closingTab.data.notesReturnTabId && tab.type === TAB_TYPES.MY_NOTES);
-  const returnTabId = notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
+  const inboxReturn = document.getElementById(tabId)?.querySelector('iframe.qq-mail-frame')?.caseInboxTabId;
+  const returnTabId = inboxReturn || notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
     ? (closingTab.data?.returnTabId || fallbackCaseManagerTab)
     : null);
   if (isAskWorkspaceTab(closingTab) && document.getElementById(closingTab.id)?.contains(document.getElementById('ask-panel'))) detachAskPanelFromTab();

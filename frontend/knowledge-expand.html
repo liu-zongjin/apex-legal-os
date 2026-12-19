@@ -1778,10 +1778,10 @@
 
   </style>
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <script src="/static/color-theme.js?v=9"></script>
   <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
-<script src="/static/apex-downloads.js?v=2026101903"></script>
+<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
 <link rel="stylesheet" href="/static/knowledge-explore.css?v=1">
 <link rel="stylesheet" href="/static/knowledge-expand-enterprise.css?v=1">
 <link rel="stylesheet" href="/static/knowledge-expand-monitor.css?v=1">
@@ -1903,7 +1903,7 @@
 
 <div class="filter-backdrop" id="filterBackdrop" onclick="closeFilterDrawer()"></div>
 <aside class="filter-drawer" id="filterDrawer" role="dialog" aria-modal="true" aria-hidden="true" inert aria-labelledby="filterDrawerTitle">
-  <div class="drawer-header"><div><h2 id="filterDrawerTitle">检索范围</h2><p id="exploreFilterSummary"></p></div><button class="drawer-close" onclick="closeFilterDrawer()" aria-label="关闭筛选">×</button></div>
+  <div class="drawer-header"><div><h2 id="filterDrawerTitle">检索范围</h2><p id="exploreFilterSummary"></p></div><button class="drawer-close" onclick="closeFilterDrawer()" aria-label="关闭筛选"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
   <div class="drawer-tabs" role="tablist" aria-label="检索范围" onkeydown="handleExploreFilterKeys(event)">
     <button class="drawer-tab active" id="exploreSourcesTab" role="tab" aria-selected="true" aria-controls="exploreSourcesPane" data-pane="sources" onclick="switchFilterPane('sources')">来源</button>
     <button class="drawer-tab" id="exploreDomainsTab" role="tab" aria-selected="false" aria-controls="exploreDomainsPane" tabindex="-1" data-pane="domains" onclick="switchFilterPane('domains')">领域</button>
@@ -1949,7 +1949,7 @@
 
 <div class="preview-backdrop" id="previewBackdrop" onclick="closeResultPreview()"></div>
 <aside class="preview-drawer" id="previewDrawer" role="dialog" aria-modal="true" aria-hidden="true" inert aria-labelledby="previewTitle">
-  <div class="drawer-header"><div><h2>内容预览</h2><p id="previewTrustText">判断是否值得加入知识库</p></div><button class="drawer-close" onclick="closeResultPreview()" aria-label="关闭预览">×</button></div>
+  <div class="drawer-header"><div><h2>内容预览</h2><p id="previewTrustText">判断是否值得加入知识库</p></div><button class="drawer-close" onclick="closeResultPreview()" aria-label="关闭预览"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
   <div class="preview-content"><h3 class="preview-title" id="previewTitle"></h3><div class="preview-meta" id="previewMeta"></div><div class="preview-body" id="previewBody"></div></div>
   <div class="preview-actions"><a class="workspace-btn" id="previewOriginal" target="_blank" rel="noopener">查看原文</a><button class="workspace-btn" id="previewProjectBtn" type="button" onclick="openExploreProjectPicker()">加入研究项目</button><button class="workspace-btn primary" id="previewAddBtn" type="button" onclick="addPreviewItem()">存入知识库</button></div>
 </aside>
@@ -2046,7 +2046,7 @@
   <form class="modal radar-dialog" onsubmit="event.preventDefault();submitRadarDialog()" tabindex="-1">
     <div class="modal-header">
       <h3 class="modal-title" id="radarDialogTitle"></h3>
-      <button class="modal-close" type="button" onclick="closeRadarDialog()" aria-label="关闭">×</button>
+      <button class="modal-close" type="button" onclick="closeRadarDialog()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="radar-dialog-body" id="radarDialogBody"></div>
     <p class="radar-dialog-error" id="radarDialogError" role="alert" hidden></p>
@@ -2059,7 +2059,7 @@
   <div class="modal keywords-modal">
     <div class="modal-header">
       <h3 class="modal-title" id="exploreKeywordsTitle">关键词详情</h3>
-      <button class="modal-close" type="button" onclick="closeKeywordsModal()" aria-label="关闭关键词详情">×</button>
+      <button class="modal-close" type="button" onclick="closeKeywordsModal()" aria-label="关闭关键词详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="modal-body" id="keywordsModalBody">
       <!-- 动态内容：按领域分组 -->
@@ -2076,7 +2076,7 @@
   <div class="modal">
     <div class="modal-header">
       <h3 class="modal-title" id="exploreAIKeywordsTitle">AI 关键词生成</h3>
-      <button class="modal-close" type="button" onclick="closeAIKeywordsModal()" aria-label="关闭 AI 关键词生成">×</button>
+      <button class="modal-close" type="button" onclick="closeAIKeywordsModal()" aria-label="关闭 AI 关键词生成"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="modal-body" id="aiModalBody">
       <!-- 动态内容 -->
@@ -2093,7 +2093,7 @@
   <div class="modal" style="max-width: 560px;">
     <div class="modal-header">
       <h3 class="modal-title" id="exploreSourceTitle">管理检索来源</h3>
-      <button class="modal-close" type="button" onclick="closeSourceModal()" aria-label="关闭来源管理">×</button>
+      <button class="modal-close" type="button" onclick="closeSourceModal()" aria-label="关闭来源管理"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="modal-body" id="sourceModalBody">
       <!-- 添加新来源 -->
@@ -2119,7 +2119,7 @@
   <div class="modal history-modal">
     <div class="modal-header">
       <h3 class="modal-title" id="historyTitle">检索历史</h3>
-      <button class="modal-close" type="button" onclick="closeHistoryModal()" aria-label="关闭检索历史">×</button>
+      <button class="modal-close" type="button" onclick="closeHistoryModal()" aria-label="关闭检索历史"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="modal-body" id="historyModalBody">
       <!-- 动态内容：按日期分组 -->
@@ -2131,7 +2131,7 @@
   <div class="modal">
     <div class="modal-header">
       <h3 class="modal-title" id="exploreProjectTitle">加入研究项目</h3>
-      <button class="modal-close" type="button" onclick="closeExploreDialog('exploreProjectModal')" aria-label="关闭项目选择">×</button>
+      <button class="modal-close" type="button" onclick="closeExploreDialog('exploreProjectModal')" aria-label="关闭项目选择"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="modal-body">
       <p class="explore-muted">选择项目后，这篇文章会一并存入知识库。</p>
@@ -2142,7 +2142,7 @@
 
 <div class="modal-overlay" id="exploreConfirmModal" role="dialog" aria-modal="true" aria-labelledby="exploreConfirmTitle" aria-hidden="true" inert>
   <div class="modal">
-    <div class="modal-header"><h3 class="modal-title" id="exploreConfirmTitle"></h3><button class="modal-close" type="button" onclick="finishExploreConfirm(false)" aria-label="关闭确认">×</button></div>
+    <div class="modal-header"><h3 class="modal-title" id="exploreConfirmTitle"></h3><button class="modal-close" type="button" onclick="finishExploreConfirm(false)" aria-label="关闭确认"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
     <div class="modal-footer"><button class="workspace-btn" type="button" onclick="finishExploreConfirm(false)">取消</button><button class="workspace-btn primary" type="button" id="exploreConfirmAction" onclick="finishExploreConfirm(true)"></button></div>
   </div>
 </div>
@@ -2471,7 +2471,7 @@ function renderCustomDomains() {
         <input type="checkbox" value="${escAttr(d.name)}" ${d.selected ? 'checked' : ''} onchange="toggleCustomDomain(this)" />
         <span class="domain-name">${escHtml(d.name)}</span>
       </label>
-      <button type="button" class="drawer-domain-delete" data-domain="${escAttr(d.name)}" aria-label="删除 ${escAttr(d.name)}" onclick="deleteCustomDomain(this.dataset.domain)">×</button>
+      <button type="button" class="drawer-domain-delete" data-domain="${escAttr(d.name)}" aria-label="删除 ${escAttr(d.name)}" onclick="deleteCustomDomain(this.dataset.domain)"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
     </div>
   `).join('');
 
@@ -2650,7 +2650,7 @@ function renderExploreKeywords() {
     const words = selectedDomainKeywords[domain] || [];
     const tags = words.map(word => '<span class="keyword-tag">' + escHtml(word)
       + '<button type="button" class="del" data-domain="' + escAttr(domain) + '" data-keyword="' + escAttr(word)
-      + '" aria-label="删除 ' + escAttr(word) + '" onclick="removeKeywordFromDomain(this.dataset.keyword,this.dataset.domain)">×</button></span>').join('');
+      + '" aria-label="删除 ' + escAttr(word) + '" onclick="removeKeywordFromDomain(this.dataset.keyword,this.dataset.domain)"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>').join('');
     return '<div class="keywords-group"><div class="keywords-group-title">' + escHtml(domain)
       + ' <span class="count">（' + words.length + '个）</span></div><div class="keywords-group-list">'
       + (tags || '<span class="keyword-empty">暂无关键词</span>') + '</div></div>';
@@ -3381,7 +3381,7 @@ function renderSearchInsights(meta, resultCount) {
     }
     return `<div class="diagnostic-item"><span title="${escAttr(s.source || '')}">${escHtml(s.source || '')}</span><span>${escHtml(detail)}</span></div>`;
   }).join('');
-  box.innerHTML = `<div class="insight-panel-head"><strong>来源覆盖</strong><button type="button" onclick="toggleDiagnostics(false,true)" aria-label="关闭来源覆盖">×</button></div><div class="insight-main"><span class="insight-chip">检查 ${totalCandidates} 条候选</span><span class="insight-chip">${stats.length} 个来源</span><span>保留 ${resultCount} 条 · ${issueCount} 个来源暂无结果</span></div><div class="diagnostic-grid">${rows}</div>`;
+  box.innerHTML = `<div class="insight-panel-head"><strong>来源覆盖</strong><button type="button" onclick="toggleDiagnostics(false,true)" aria-label="关闭来源覆盖"><i class="apex-close-icon" aria-hidden="true"></i></button></div><div class="insight-main"><span class="insight-chip">检查 ${totalCandidates} 条候选</span><span class="insight-chip">${stats.length} 个来源</span><span>保留 ${resultCount} 条 · ${issueCount} 个来源暂无结果</span></div><div class="diagnostic-grid">${rows}</div>`;
 }
 
 function toggleDiagnostics(force, restoreFocus = false) {
@@ -3840,7 +3840,7 @@ function chooseEnterpriseCompany(index) {
 
 function updateEnterpriseChoices() {
   const chips = document.getElementById('enterpriseSelectedChips');
-  chips.innerHTML = [...enterpriseSelectedCompanies].map(name => `<span class="enterprise-company-chip"><span>${escHtml(name)}</span><button type="button" data-company="${escAttr(name)}" onclick="removeEnterpriseCompany(this.dataset.company)" aria-label="移除 ${escAttr(name)}">×</button></span>`).join('');
+  chips.innerHTML = [...enterpriseSelectedCompanies].map(name => `<span class="enterprise-company-chip"><span>${escHtml(name)}</span><button type="button" data-company="${escAttr(name)}" onclick="removeEnterpriseCompany(this.dataset.company)" aria-label="移除 ${escAttr(name)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>`).join('');
 }
 
 function removeEnterpriseCompany(name) {

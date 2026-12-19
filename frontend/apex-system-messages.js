@@ -35,7 +35,7 @@
   const dialog=document.createElement('section');dialog.className='stella-messages';dialog.id='system-messages-dialog';
   dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.tabIndex=-1;
   dialog.setAttribute('aria-labelledby','system-messages-title');
-  dialog.innerHTML='<header class="stella-messages-head"><div><p>STELLA</p><h2 id="system-messages-title">系统消息</h2></div><button type="button" class="stella-messages-close" aria-label="关闭系统消息">✕</button></header><div class="stella-messages-tools"><span role="status" id="system-messages-status">正在检查新消息…</span><button type="button" id="system-messages-read">全部已读</button></div><div class="stella-messages-list"></div>';
+  dialog.innerHTML='<header class="stella-messages-head"><div><p>STELLA</p><h2 id="system-messages-title">系统消息</h2></div><button type="button" class="stella-messages-close" aria-label="关闭系统消息"><i class="apex-close-icon" aria-hidden="true"></i></button></header><div class="stella-messages-tools"><span role="status" id="system-messages-status">正在检查新消息…</span><button type="button" id="system-messages-read">全部已读</button></div><div class="stella-messages-list"></div>';
   mask.append(dialog);document.body.append(mask);
   const list=dialog.querySelector('.stella-messages-list'),status=dialog.querySelector('[role="status"]'),markAll=dialog.querySelector('#system-messages-read');
   function updateUnread() {

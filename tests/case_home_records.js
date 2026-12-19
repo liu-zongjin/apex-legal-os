@@ -151,7 +151,7 @@ sample[7].audit_logs = [{action:'updated', created_at:new Date().toISOString()}]
 deliveries.set('46', [Date.now() - 1000, Date.now() - 120000]);
 page.caseHomeTrack(45); page.caseHomeTrack('45');
 const top = search(project(sample), '').found;
-assert.equal(top.length, 5);
+assert.equal(top.length, sample.length);
 assert.equal(top.map(({c}) => c.id).slice(0,3).join(','), '46,47,45');
 assert.equal(top[0].c.reason, '新收送达');
 assert.equal(top[2].c.reason, '最近查看');
@@ -167,7 +167,7 @@ assert.equal(project([]).length, 0);
 console.log('PASS case home lookup, contact isolation, series membership, ranking and privacy');
 
 async function checkRefresh() {
-  const stub = {classList:{toggle(){}}, scrollTop:0, querySelector:()=>stub, querySelectorAll:()=>[], remove(){}};
+  const stub = {classList:{toggle(){}}, dataset:{}, scrollTop:0, querySelector:()=>stub, querySelectorAll:()=>[], remove(){}};
   const elements = {
     bucket:{...stub, append(el){ this.echo = el.innerHTML; }},
     searchQ:{value:'示例甲 法官电话'}, dataView:{...stub}, instruction:{...stub},

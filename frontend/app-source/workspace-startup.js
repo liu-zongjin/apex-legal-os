@@ -309,6 +309,12 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-workflows' && e.data.version === 1) {
       if (!getCaseManagerTabForMessageSource(e.source)) return;
       openCaseWorkflowsTab(e.data.caseId, e.data.caseTitle || '');
+    } else if (e.origin === location.origin && e.data?.type === 'apex:case-inbox-back' && e.data.version === 1) {
+      const mail = document.getElementById(tabState.activeTabId)?.querySelector('iframe.qq-mail-frame');
+      if (!mail?.caseInboxTabId || mail.contentWindow !== e.source) return;
+      const target = tabState.tabs.find(tab => tab.id === mail.caseInboxTabId && tab.type === TAB_TYPES.CASE_MANAGER);
+      if (target) switchTab(target.id);
+      else activateCaseHome();
     } else if (e.origin === location.origin && e.data?.type === 'apex:case-hub-back' && e.data.version === 1) {
       const hub = tabState.tabs.find(tab => tab.id === tabState.activeTabId && tab.type === TAB_TYPES.CASE_WORKFLOWS);
       if (!hub || !e.source || document.getElementById(hub.id)?.querySelector('iframe')?.contentWindow !== e.source) return;
@@ -839,6 +845,11 @@ function initTabBarEvents() {
       return;
     }
 
+    if (e.target.closest('.tab-case-home-entry')) {
+      activateCaseHome();
+      return;
+    }
+
     // 处理标签项点击
     const tabItem = e.target.closest('.tab-item');
     if (tabItem) {
@@ -848,26 +859,16 @@ function initTabBarEvents() {
         e.stopPropagation();
         const directTab = tabItem.dataset.directTabId;
         // 窄屏隐藏了箭头，保留数字作为触屏展开入口。
-        const menuOnly = e.target.closest('.workspace-tab-chevron') ||
-          (workspaceKind === 'case-manager' && window.matchMedia('(max-width: 760px)').matches &&
-            e.target.closest('.workspace-tab-count'));
-        if (workspaceKind === 'case-manager' && !menuOnly) {
-          hideWorkspaceTabMenu(workspaceKind);
-          // 切换页面会重建标签。鼠标还在原处时，别让新标签再次弹出菜单。
-          caseGroupHoverPaused = tabItem.matches(':hover');
-          activateCaseHome();
-        } else if (directTab && tabState.activeTabId !== directTab && !menuOnly) {
+        const menuOnly = e.target.closest('.article-tab-chevron') ||
+          (e.target.closest('.article-tab-count') && window.matchMedia('(max-width: 760px)').matches);
+        if (menuOnly || directTab === tabState.activeTabId) {
+          showWorkspaceTabMenu(workspaceKind);
+        } else if (directTab) {
           hideWorkspaceTabMenu(workspaceKind);
           switchTab(directTab);
         } else {
-          showWorkspaceTabMenu(workspaceKind);
+          openPagesOverview(tabItem);
         }
-        return;
-      }
-      if (tabItem.classList.contains('article-tab-group')) {
-        e.preventDefault();
-        e.stopPropagation();
-        showArticleTabMenu();
         return;
       }
       const tabId = tabItem.dataset.tabId;
@@ -876,21 +877,19 @@ function initTabBarEvents() {
   });
 
   tabsContainer.addEventListener('keydown', (e) => {
-    const group = e.target.closest('.article-tab-group, .workspace-tab-group');
+    const group = e.target.closest('[data-workspace-group]');
     if (!group) return;
-    const workspaceKind = group.dataset.workspaceGroup || '';
+    const workspaceKind = group.dataset.workspaceGroup;
 
-    if ((workspaceKind === 'case-manager' || group.dataset.directTabId) && (e.key === 'Enter' || e.key === ' ')) {
+    if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      group.click();
+      if (!e.repeat) group.click();
     } else if (e.key === 'ArrowDown' && e.target === group) {
       e.preventDefault();
-      if (workspaceKind) showWorkspaceTabMenu(workspaceKind, true);
-      else showArticleTabMenu(true);
+      showWorkspaceTabMenu(workspaceKind, true);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      if (workspaceKind) hideWorkspaceTabMenu(workspaceKind);
-      else hideArticleTabMenu();
+      hideWorkspaceTabMenu(workspaceKind);
       group.blur();
     }
   });
@@ -983,14 +982,11 @@ function initArticleTabMenuEvents() {
   articleTabMenuEventsInitialized = true;
 
   document.addEventListener('pointermove', event => {
-    // WebKit 重绘时可能已移除旧节点，未向它投递 pointerleave。
-    if (caseGroupHoverPaused && !event.target.closest?.('.case-manager-tab-group')) caseGroupHoverPaused = false;
     workspaceTabMenusHeldOpen.forEach(kind => {
       const menu = document.getElementById(`${kind}-tab-floating-menu`);
       const group = document.querySelector(`#tab-bar-tabs .${kind}-tab-group`);
       if (menu?.contains(event.target) || group?.contains(event.target)) return;
-      workspaceTabMenusHeldOpen.delete(kind);
-      scheduleWorkspaceTabMenuHide(kind);
+      hideWorkspaceTabMenu(kind);
     });
   }, { passive: true });
 
@@ -1041,12 +1037,8 @@ function initArticleTabMenuEvents() {
             // 关闭当前页会重绘整条标签栏；重绘完成后重新锁定并展开新菜单实例。
             workspaceTabMenusHeldOpen.add(kind);
             showWorkspaceTabMenu(kind);
-            requestAnimationFrame(() => {
-              if (!groupStillHasTabs()) return;
-              workspaceTabMenusHeldOpen.add(kind);
-              showWorkspaceTabMenu(kind);
-              ensureWorkspaceTabMenuHoverGuard(kind);
-            });
+            // 首次移动就可能进入 iframe，不能等到下一帧再接收指针事件。
+            ensureWorkspaceTabMenuHoverGuard(kind);
           }
         }
         return;
@@ -1127,8 +1119,8 @@ function initArticleTabMenuEvents() {
 
     if (e.key === 'Escape') {
       e.preventDefault();
-      hideArticleTabMenu();
       document.querySelector('#tab-bar-tabs .article-tab-group')?.focus();
+      hideArticleTabMenu();
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       const tabId = item.dataset.articleTabId;
@@ -1141,15 +1133,11 @@ function initArticleTabMenuEvents() {
     }
   });
 
+  const strip = document.getElementById('tab-bar-tabs');
+  strip.addEventListener('scroll', positionOpenTabMenu, { passive: true });
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(positionOpenTabMenu).observe(strip);
   window.addEventListener('resize', () => {
-    if (document.getElementById('article-tab-floating-menu')?.classList.contains('open')) {
-      positionArticleTabMenu();
-    }
-    ['case-manager', 'court-online', 'research', 'case-files', 'knowledge-center', 'tools', 'settings'].forEach(kind => {
-      if (document.getElementById(`${kind}-tab-floating-menu`)?.classList.contains('open')) {
-        positionWorkspaceTabMenu(kind);
-      }
-    });
+    positionOpenTabMenu();
     if (document.getElementById('ask-skill-menu') && !document.getElementById('ask-skill-menu').hidden) {
       closeAskSkillMenu();
     }

@@ -22,8 +22,8 @@ async function* readNdjson(response) {
 
 async function apiFetch(path, options = {}) {
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
-  console.log('apiFetch:', url, options);
   const method = String(options.method || 'GET').toUpperCase();
+  console.log('apiFetch:', method, url);
   // 单次调用可通过 options.timeoutMs 覆盖默认超时（如扫描版 PDF 需逐页 OCR，解析耗时可达数分钟）
   const timeoutOverride = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 0;
   const fetchOptions = { ...options };

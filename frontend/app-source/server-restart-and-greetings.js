@@ -18,7 +18,7 @@ async function waitForRestartedServer(previousPid) {
       const data = await response.json();
       if (data && data.status === 'running'
         && String(data.pid) !== String(previousPid)
-        && data.source_status === 'current') {
+        && data.source_status === 'current' && !data.restart_required) {
         return true;
       }
     } catch (e) {
@@ -82,6 +82,11 @@ async function checkServerStatus() {
         const appVersion = data.app_version || '未知版本';
         if (data.restart_required) {
           showToast('检测到源码已更新，服务正在自动重启，请稍候再试', 'warning');
+          return;
+        }
+        if (data.workspace_status === 'rejected' || data.workspace_status === 'checking') {
+          const reason = data.workspace_status === 'rejected' ? '新改动未通过启动检查' : '正在检查新改动';
+          showToast(`服务正常，${reason}，当前使用已验证版本`, 'warning');
           return;
         }
         const jsVersion = data.frontend_versions && data.frontend_versions['app.js'];

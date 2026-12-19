@@ -5,6 +5,8 @@
 ══════════════════════════════════════════════ */
 @media (min-width: 761px) {
   :root {
+    --workspace-tab-height: 41px;
+    --workspace-tab-tint: #d8e1fdc9;
     --bg: #f5f5f7;
     --bg-soft: #f9f9fb;
     --border: #e2e3e7;
@@ -21,6 +23,9 @@
   }
 
   body {
+    --workspace-header-depth: calc(2.5 * var(--workspace-tab-height));
+    --workspace-header: radial-gradient(ellipse 56% 100% at 102% top, var(--workspace-tab-tint), transparent)
+      left top / 100% var(--workspace-header-depth) no-repeat var(--workspace-header-base, var(--apex-surface));
     background: var(--bg);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -78,27 +83,79 @@
     border-radius: 10px;
   }
 
-  /* 顶栏沿用案件页的底色，在不同底色的内嵌页面上也平滑过渡。 */
+  /* 所有桌面页面共用同一排标签。案件页透出自己的整页背景。 */
   #tab-bar {
-    background: var(--bg-soft);
-    border-bottom: 0;
+    height: var(--workspace-tab-height);
+    padding-top: var(--apex-space-1);
+    background: var(--workspace-header);
+    border: 0;
+    box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 
-  #tab-bar::before {
+  /* 同一张背景从标签栏延续到各页工具栏，控件在背景上正常绘制。 */
+  #tab-content-area :is(#tab-page-main > .topbar, .tab-article-toolbar, .mn-head,
+                        #ask-panel.ask-tabbed > .ask-panel-header, .tab-external-header) {
+    background: var(--workspace-header) !important;
+    background-position-y: calc(-1 * var(--workspace-tab-height)) !important;
+  }
+
+  /* 文章的第二行是标签，渐变在标题行内淡完。 */
+  body:has(.tab-page.active[data-tab-type="article"]) {
+    --workspace-header-depth: calc(2 * var(--workspace-tab-height));
+  }
+
+  #tab-content-area .tab-article-detail > .tab-article-meta {
+    background: var(--apex-surface);
+  }
+
+  #ask-panel.ask-tabbed > .ask-panel-header {
+    box-shadow: none !important;
+  }
+
+  /* 独立内嵌页自带底色。让蓝色在顶栏内先变淡，只在上方留白处过渡到页面本色。 */
+  body:has(.tab-page.active > .tab-iframe) {
+    --workspace-header-base: color-mix(in srgb, var(--bg) 70%, var(--apex-surface-solid));
+    --workspace-header-depth: calc(var(--workspace-tab-height) + var(--apex-space-4));
+  }
+
+  /* 有独立工具栏的内嵌页使用面板底色。 */
+  body:has(.tab-page.active > :is(.qq-mail-frame, .invoice-center-frame, .recording-frame,
+      .ocr-settings-frame, .user-manual-frame),
+      .tab-page.active:is([data-tab-type="court_downloads"], [data-tab-type="automated_filing"],
+      [data-tab-type="interest_calc"], [data-tab-type="case_workflows"])) {
+    --workspace-header-base: var(--apex-surface-solid);
+  }
+
+  /* 归档、文件和中台的深色画布左上方有一层高光。 */
+  body.dark-mode:has(.tab-page.active:is([data-tab-type="case_archive"], [data-tab-type="case_files"],
+      [data-tab-type="case_workflows"])) #tab-bar {
+    background: linear-gradient(90deg, var(--apex-glass-border), transparent 75%), var(--workspace-header);
+  }
+
+  /* 个人中心的验证页有大面积渐变，预留更长的衔接区域。 */
+  body:has(.tab-page.active > .personal-center-frame) {
+    --workspace-header-depth: calc(var(--workspace-tab-height) + var(--apex-space-6));
+  }
+
+  body:has(.tab-page.active:not([data-tab-type="case_manager"]) > .tab-iframe) #tab-bar::before {
     content: "";
     position: absolute;
     inset: 100% 0 auto;
-    height: var(--apex-space-2);
-    background: linear-gradient(var(--bg-soft) 1px, transparent);
+    height: calc(var(--workspace-header-depth) - var(--workspace-tab-height));
+    background: inherit;
+    background-position-y: calc(-1 * var(--workspace-tab-height));
+    mask-image: linear-gradient(black, #000d 20%, #0002 70%, transparent);
     z-index: -1;
     pointer-events: none;
   }
 
   /* 横向滚动会同时裁切纵向阴影。只扩展绘制空间，让下方工具栏仍可点击。 */
   #tab-bar-tabs {
+    --tab-gap: 5px;
     box-sizing: content-box;
+    padding-left: calc(var(--apex-space-5) + 1px);
     padding-bottom: var(--apex-space-4);
     pointer-events: none;
   }
@@ -116,24 +173,198 @@
 
   #tab-bar-tabs > .tab-item {
     pointer-events: auto;
+    isolation: isolate;
+    border-radius: var(--apex-radius-xl);
+    font-size: 12.5px;
   }
 
   .tab-bar-actions {
     border-left: 0;
     padding-left: var(--apex-space-3);
+    padding-right: var(--apex-space-4);
   }
 
-  body:not(.no-open-tabs) .tab-bar-actions {
-    background: linear-gradient(transparent, var(--apex-border-subtle), transparent)
-      var(--apex-space-1) center / 1px var(--apex-space-5) no-repeat;
+  /* 保留滑动玻璃层，选中项与滑动层采用相同的胶囊轮廓。 */
+  #tab-bar-tabs.nav-glass-ready::after {
+    border-radius: var(--apex-radius-xl);
   }
 
-  .tab-item.active {
-    background: rgba(255, 255, 255, .94);
+  #tab-bar #tab-bar-tabs > .tab-item.active {
+    background: linear-gradient(170deg, #ffffffeb, #ffffff96) !important;
+    border: 1px solid #fff;
+    box-shadow: 0 1px 3px #43344d0a, 0 3px 10px -3px #43344d21 !important;
+  }
+
+  #tab-bar .article-tab-count {
+    border-radius: var(--apex-radius-lg);
+    background-color: #4f55670d;
+  }
+
+  #tab-bar .assist-island-trigger {
+    border: 1px solid #ffffffba;
+    background: rgba(255, 255, 255, .55);
+    box-shadow: 0 1px 3px #35445712;
+  }
+
+  body.dark-mode #tab-bar #tab-bar-tabs > .tab-item.active,
+  body.dark-mode #tab-bar .assist-island-trigger {
+    background: #30343dcc !important;
+    color: var(--apex-text);
+    border-color: #ffffff0e;
+  }
+
+  #tab-bar :is(.tab-item, .tab-bar-action-btn, .assist-island-trigger):focus-visible {
+    outline: 2px solid var(--text-secondary);
+    outline-offset: -2px;
+  }
+
+  @media (max-width: 1120px) {
+    #tab-bar-tabs {
+      --tab-gap: 3px;
+      padding-left: 14px;
+    }
+    #tab-bar-tabs > .tab-item {
+      padding: 0 6px !important;
+      gap: var(--apex-space-1) !important;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    body {
+      --workspace-header: var(--apex-surface-solid);
+    }
+    #tab-content-area .tab-article-detail > .tab-article-meta,
+    #tab-content-area :is(#tab-page-main > .topbar, .mn-head, #ask-panel.ask-tabbed > .ask-panel-header),
+    :is(body, body.dark-mode) #tab-bar #tab-bar-tabs > .tab-item.active,
+    :is(body, body.dark-mode) #tab-bar .assist-island-trigger {
+      background: var(--apex-surface-solid) !important;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  /* 标签与展开列表共用一条轮廓，避免选中胶囊的阴影横穿接缝。 */
+  body {
+    --tab-menu-gap: var(--apex-space-2);
+    --tab-menu-edge: color-mix(in srgb, var(--apex-text) 11%, var(--apex-surface-solid));
+    /* 系统开启减少动态效果时，两项时长均由设计令牌归零。 */
+    --tab-menu-exit: calc(var(--apex-duration-normal) / 2);
+  }
+
+  #tab-bar .article-tab-chevron {
+    transition-duration: var(--apex-duration-fast);
+  }
+
+  .workspace-tab-menu-hover-guard {
+    top: var(--workspace-tab-height);
+  }
+
+  #tab-bar-tabs.nav-glass-ready:has(> .active.menu-open)::after {
+    opacity: 0;
+  }
+
+  #tab-bar-tabs > .tab-item[aria-haspopup="menu"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin-bottom: calc(-1 * var(--tab-menu-gap));
+    z-index: -1;
+    background: var(--apex-surface-solid);
+    border: 1px solid var(--tab-menu-edge);
+    border-bottom: 0;
+    border-radius: var(--apex-radius-lg) var(--apex-radius-lg) 0 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--tab-menu-exit) ease-in;
+  }
+
+  #tab-bar-tabs > .tab-item.active[aria-haspopup="menu"]::before {
+    inset: -1px;
+  }
+
+  :is(body, body.dark-mode) #tab-bar #tab-bar-tabs > .tab-item.menu-open {
+    background: none !important;
+    border-color: transparent;
+    border-radius: var(--apex-radius-lg) var(--apex-radius-lg) 0 0;
+    box-shadow: none !important;
+    transition: none;
+  }
+
+  #tab-bar-tabs > .tab-item.menu-open[aria-haspopup="menu"]::before {
+    opacity: 1;
+    transition: none;
+  }
+
+  /* 只缩放底板，列表文字、按钮和滚动区从首帧就在最终位置。 */
+  :is(body, body.dark-mode) .article-tab-menu {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - var(--workspace-tab-height) - var(--apex-space-3));
+    padding: var(--apex-space-2);
+    background: none;
+    /* 透明上边框保留悬停区域，底板和内弧下移，只有展开标签的轮廓延伸到列表。 */
+    border: 0 solid transparent;
+    border-top-width: var(--tab-menu-gap);
+    border-top-left-radius: min(var(--tab-start), var(--apex-space-4));
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transform: none;
+    transition: opacity var(--tab-menu-exit) ease-in, visibility var(--tab-menu-exit);
+  }
+
+  .article-tab-menu::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    border: 1px solid var(--tab-menu-edge);
+    background: var(--apex-surface-solid);
+    box-shadow: var(--apex-shadow-float);
+    clip-path: inset(0 -64px -80px);
+    transform-origin: var(--tab-origin) top;
+    transform: scale(.9, .78);
+    transition: transform var(--tab-menu-exit) ease-in;
+    pointer-events: none;
+  }
+
+  :is(body, body.dark-mode) .article-tab-menu.open {
+    transition: opacity calc(var(--apex-duration-fast) / 2) ease-out;
+  }
+
+  .article-tab-menu.open::before {
+    transform: none;
+    transition: transform var(--apex-duration-normal) cubic-bezier(.2, .9, .25, 1.18);
+  }
+
+  .article-tab-menu > :is(.article-tab-menu-header, .article-tab-menu-list) {
+    opacity: 0;
+    transition: opacity calc(var(--tab-menu-exit) / 2) ease-out;
+  }
+
+  .article-tab-menu.open > :is(.article-tab-menu-header, .article-tab-menu-list) {
+    opacity: 1;
+    transition: opacity var(--apex-duration-fast) ease;
+  }
+
+  /* 两侧内弧沿标签边缘落到列表上沿。与左边缘对齐时省去左弧。 */
+  .article-tab-menu::after {
+    --curve: transparent 7.5px, var(--tab-menu-edge) 8px, var(--apex-surface-solid) 9px;
+    content: "";
+    position: absolute;
+    top: -8px;
+    left: calc(var(--tab-start) - 8px);
+    width: calc(var(--tab-width) + 16px);
+    height: 10px;
+    background:
+      radial-gradient(circle at left top, var(--curve)) left top / min(9px, var(--tab-start)) 10px no-repeat,
+      radial-gradient(circle at right top, var(--curve)) right top / 9px 10px no-repeat,
+      linear-gradient(var(--apex-surface-solid) 0 0) center bottom / calc(100% - 18px) 3px no-repeat;
+    pointer-events: none;
   }
 
   #tab-page-main > .topbar {
-    background: rgba(255, 255, 255, .92);
     border-bottom-color: rgba(15, 18, 24, .085);
     backdrop-filter: saturate(160%) blur(20px);
     -webkit-backdrop-filter: saturate(160%) blur(20px);
@@ -363,6 +594,7 @@
   }
 
   body.dark-mode {
+    --workspace-tab-tint: #212736;
     --bg: #111216;
     --bg-soft: #18191e;
     --border: #313239;

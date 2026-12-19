@@ -78,22 +78,116 @@ def _chinese_number_to_int(text: str) -> Optional[int]:
     return total + section + number
 
 
-def _legal_provision_numbers(question: str) -> list[int]:
-    """Return provision numbers mentioned as either 第100条 or 第一百条."""
-    pattern = re.compile(r'第\s*(\d{1,5}|[零〇一二两三四五六七八九十百千万]+)\s*条')
+def _find_title_spans(text: str) -> list[tuple[int, int]]:
+    """按配对的《》扫描法规名称区间，支持名称内嵌套书名号（如《关于适用《民诉法》的解释》）。"""
+    spans: list[tuple[int, int]] = []
+    depth, start = 0, -1
+    for index, ch in enumerate(text):
+        if ch == "《":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif ch == "》" and depth:
+            depth -= 1
+            if depth == 0 and start != -1:
+                spans.append((start, index + 1))
+                start = -1
+    return spans
+
+
+_NUMBER = r'(?:\d{1,5}|[零〇一二两三四五六七八九十百千万]{1,10})'
+_PROVISION = re.compile(rf'第?({_NUMBER})条')
+_LIST = r'(?:以及|[、，,和及与])'
+_RANGE = r'[至到—–-]'
+_MAX_DIRECT_PROVISIONS = 16
+
+
+def _number(raw):
+    value = int(raw) if raw.isdigit() else _chinese_number_to_int(raw)
+    if not value or value > 99999:
+        return None
+    if any(c in _CHINESE_NUMBER_UNITS for c in raw) and raw.replace('两', '二').replace('〇', '零') != _int_to_chinese_number(value):
+        return None
+    return value
+
+
+def _provision_list(expression):
+    """Parse an entire list. A bad range must not silently reduce to its endpoints."""
     numbers = []
-    for match in pattern.finditer(question or ''):
-        raw = match.group(1)
-        value = int(raw) if raw.isdigit() else _chinese_number_to_int(raw)
-        if value is not None and value not in numbers:
-            numbers.append(value)
-    # Also tolerate the common shorthand "100条原文" without 第.
-    if not numbers:
-        for match in re.finditer(r'(?<!\d)(\d{1,5})\s*条', question or ''):
-            value = int(match.group(1))
-            if value not in numbers:
-                numbers.append(value)
+    for part in re.split(_LIST, expression):
+        sequence = re.split(_RANGE, part)
+        if len(sequence) > 2:
+            return []
+        endpoints = []
+        for token in sequence:
+            match = _PROVISION.fullmatch(token)
+            if not match or not (value := _number(match[1])):
+                return []
+            endpoints.append(value)
+        start, end = endpoints[0], endpoints[-1]
+        if not start <= end < start + _MAX_DIRECT_PROVISIONS:
+            return []
+        numbers.extend(range(start, end + 1))
+        if len(numbers) > _MAX_DIRECT_PROVISIONS:
+            return []
     return numbers
+
+
+def exact_provision_requests(question: str) -> list[tuple[str, int]]:
+    """Bind each provision to its own title. Only shortcut complete lookup requests."""
+    text = re.sub(r'\s+', '', question or '').rstrip('？?。！!')
+    suffix = re.search(r'(?:的|之)?(?:(?:(?:规定)?原文|条文|内容|具体规定)(?:是什么)?|是什么|怎么规定|如何规定|是如何规定的)$', text)
+    if not suffix:
+        return []
+    text = text[:suffix.start()]
+    text = re.sub(r'^(?:请问|请查询|查询|帮我查(?:一下)?|我国|请提供|请列出|请给出)', '', text)
+    spans = _find_title_spans(text)
+    if spans:
+        if spans[0][0]:
+            return []
+        groups = [(text[start + 1:end - 1], text[end:next_start])
+                  for (start, end), (next_start, _) in zip(spans, spans[1:] + [(len(text), 0)])]
+    else:
+        # Retain plain names such as 公司法第100条. Avoid treating a question or
+        # a reference to the previous turn as the name of a missing document.
+        match = re.fullmatch(r'([\w（）()]+?(?:法典|法|条例|规定|办法|规则|解释|决定))(第.+)', text)
+        if not match:
+            return []
+        groups = [(match[1], match[2])]
+    requests = []
+    for i, (title, expression) in enumerate(groups):
+        if i + 1 < len(groups):
+            expression = re.sub(_LIST + '$', '', expression)
+        numbers = _provision_list(expression)
+        if not title or not numbers:
+            return []
+        requests.extend((title, n) for n in numbers)
+        if len(requests) > _MAX_DIRECT_PROVISIONS:
+            return []
+    return list(dict.fromkeys(requests))
+
+
+def law_title_key(title: str) -> str:
+    """Permit the national short title and typography differences, retain the version."""
+    key = re.sub(r'[\s《》〈〉<>“”"\']', '', title).replace('（', '(').replace('）', ')')
+    key = re.sub(r'\.(?:docx?|pdf|txt|html?)$', '', key, flags=re.I)
+    return key.removeprefix('中华人民共和国')
+
+
+def matches_law_title(title: str, requested_key: str) -> bool:
+    key = law_title_key(title)
+    return key == requested_key or re.sub(
+        r'\((?:19|20)\d{2}年?(?:修订|修正|公布|施行)?(?:文本|版)?\)$', '', key) == requested_key
+
+
+def _legal_provision_numbers(question: str) -> list[int]:
+    """Include mixed shorthand and bounded ranges in ordinary retrieval too."""
+    text = re.sub(r'\s+', '', question or '')
+    pattern = rf'(?:第{_NUMBER}|(?<!\d)\d{{1,5}})条(?:(?:{_LIST}|{_RANGE})第?{_NUMBER}条)*'
+    numbers = []
+    for match in re.finditer(pattern, text):
+        numbers.extend(_provision_list(match[0]))
+    return list(dict.fromkeys(numbers))
 
 
 def _legal_provision_locators(question: str) -> list[str]:

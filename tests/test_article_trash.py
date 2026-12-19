@@ -90,6 +90,24 @@ class ArticleTrashTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT payload FROM article_assets WHERE article_id=?", (article_id,)).fetchone()[0], b"\x00\xff")
         self.assertEqual(list_articles(self.conn, 20, 0)["total"], 0)
 
+    def test_selection_questions_follow_only_their_article_through_trash(self):
+        first = self.add_article("第一篇", "first")
+        second = self.add_article("第二篇", "second")
+        insert = """INSERT INTO article_questions
+            (article_id, thread_id, selected_text, selection_anchor, question, answer, model_used, web_status, created_at)
+            VALUES (?, 'thread', '正文', '{}', ?, ?, 'test', 'off', '2026-01-01')"""
+        with self.conn:
+            self.conn.executemany(insert, [(first, "问题", "回答"), (first, "追问", "补充")])
+            trash_id = move_articles(self.conn, [first])["items"][0]["id"]
+            self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM article_questions").fetchone()[0], 0)
+            self.conn.execute(insert, (second, "另一个问题", "另一篇回答"))
+            restored = restore_articles(self.conn, [trash_id])
+        self.assertEqual(restored["skipped_related_rows"], 0)
+        rows = self.conn.execute("SELECT article_id, question, answer FROM article_questions ORDER BY id")
+        self.assertEqual([tuple(row) for row in rows], [
+            (first, "问题", "回答"), (first, "追问", "补充"), (second, "另一个问题", "另一篇回答"),
+        ])
+
     def test_each_article_expires_30_days_after_its_own_deletion(self):
         first = self.add_article("第一篇", "first")
         second = self.add_article("第二篇", "second")

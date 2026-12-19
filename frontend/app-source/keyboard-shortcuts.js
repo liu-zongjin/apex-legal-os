@@ -359,7 +359,7 @@ function renderShortcutEditor() {
     <div class="shortcut-editor-actions">
       <button type="button" class="shortcut-save-button" onclick="saveShortcutEditor()">保存</button>
       <button type="button" class="shortcut-unbind-button" onclick="unbindShortcutKey()" ${binding ? '' : 'disabled'}>取消绑定</button>
-      <button type="button" class="shortcut-cancel-button" onclick="closeShortcutEditor()" aria-label="关闭编辑器">×</button>
+      <button type="button" class="shortcut-cancel-button" onclick="closeShortcutEditor()" aria-label="关闭编辑器"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>`;
 }
 

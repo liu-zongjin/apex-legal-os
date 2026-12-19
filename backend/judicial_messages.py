@@ -10,6 +10,7 @@ import ipaddress
 import json
 import mimetypes
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -26,9 +27,12 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 import httpx
 from fastapi import File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
-from .ai_client import call_ai_with_fallback, model_available
+from . import ai_config
+from .ai_client import api_config, call_ai_with_fallback, model_available
 from .ai_config import ALLOWED_MODELS, DEFAULT_AI_MODEL, effective_purpose_model
+from .case_automation import case_folder_lock
 from .apple_messages_store import (
     _apple_date,
     _attributed_text,
@@ -39,6 +43,12 @@ from .apple_messages_store import (
     full_disk_access_target,
 )
 from .judicial_download_progress import JudicialDownloadProgress
+from .judicial_preservation import is_preservation_delivery, preservation_suggestion
+from .judicial_preservation_writes import (
+    checked_sources, confirmed_records, has_docket_conflict, preservation_links, preservation_target,
+    source_path, verify_original,
+)
+from .matter_local_links import local as require_local_matter_request
 from .judicial_delivery_parsing import (
     GZAC_API_ORIGIN,
     GZAC_SEARCH_HOSTS,
@@ -515,6 +525,7 @@ def annotate_message_sources(get_db: Callable[[], Any], items: List[Dict[str, An
     if not items:
         return items
     keys = [(item_type or _norm(item.get("item_type")), int(item.get("id") or 0)) for item in items]
+    keys = [(preservation_target(item_id) if kind == "preservation" else kind, item_id) for kind, item_id in keys]
     valid = [(kind, item_id) for kind, item_id in keys if kind and item_id]
     if not valid:
         return items
@@ -533,9 +544,8 @@ def annotate_message_sources(get_db: Callable[[], Any], items: List[Dict[str, An
                          WHERE {clauses}""", args,
                 ).fetchall())
         mapping = {(row["target_type"], int(row["target_id"])): dict(row) for row in rows}
-        for item in items:
-            kind = item_type or _norm(item.get("item_type"))
-            source = mapping.get((kind, int(item.get("id") or 0)))
+        for item, key in zip(items, keys):
+            source = mapping.get(key)
             if source:
                 item["source_message_id"] = source["message_id"]
                 item["message_created_mode"] = source["creation_mode"]
@@ -543,6 +553,42 @@ def annotate_message_sources(get_db: Callable[[], Any], items: List[Dict[str, An
         return items
     except sqlite3.OperationalError:
         return items
+
+
+def _sms_model_policy(current: str) -> Dict[str, Any]:
+    """List selectable models without exposing credentials or losing a saved, hidden preference."""
+    prefs = ai_config.load_ai_prefs()
+    selected = (prefs.get("purpose_models") or {}).get("judicial_messages", "")
+    hidden = set(prefs.get("hidden_models", []))
+    default = ai_config.effective_default_model()
+    groups = []
+    configured = default_configured = False
+    for provider in ai_config.ASK_MODEL_CATALOG:
+        models = provider["models"]
+        if not models:
+            continue
+        # One credential lookup per provider, including user-defined APIs.
+        try:
+            url, key, _ = api_config(models[0][0])
+        except ValueError:  # A custom API may have just been removed.
+            continue
+        if not url or not key:
+            continue
+        if any(value == current for value, _ in models):
+            configured = True
+        if any(value == default for value, _ in models):
+            default_configured = True
+        visible = [{"value": value, "label": label} for value, label in models
+                   if value not in hidden and value in ALLOWED_MODELS]
+        if visible:
+            groups.append({"provider": provider["id"], "name": provider["name"],
+                           "label": provider["group"], "models": visible})
+    return {
+        "selected": selected, "default_model": default, "default_label": ai_config.ask_model_label(default),
+        "default_configured": default_configured, "default_hidden": default in hidden,
+        "current_label": ai_config.ask_model_label(current), "configured": configured, "hidden": current in hidden,
+        "groups": groups,
+    }
 
 
 def register_judicial_message_routes(
@@ -833,6 +879,8 @@ def register_judicial_message_routes(
             receipts = {key: row['status'] for key in hashes
                         if (row := conn.execute('SELECT status FROM judicial_court_receipts WHERE link_hash=?', (key,)).fetchone())}
         for item in items:
+            if has_docket_conflict(item):
+                item["preservation_conflict"] = True
             if _court_delivery_params(item.get('source_url') or ''):
                 link_hash = hashlib.sha256(item['source_url'].encode()).hexdigest()
                 item['court_receipt_status'] = receipts.get(link_hash, 'not_submitted')
@@ -971,6 +1019,7 @@ def register_judicial_message_routes(
         mime_type: str = "",
         *,
         automatic: bool = False,
+        preservation_hash: str = "",
     ) -> Dict[str, Any]:
         with get_db() as conn:
             row = conn.execute(
@@ -983,6 +1032,9 @@ def register_judicial_message_routes(
         if not row:
             raise HTTPException(status_code=404, detail="文书任务不存在")
         document = dict(row)
+        if preservation_hash and (document["sha256"] != preservation_hash or has_docket_conflict(document)
+                                  or document["case_id"] not in (None, case_id)):
+            raise HTTPException(409, "送达文书或关联案件已变化，请刷新短信后重试")
         if document["status"] == "archived" and document.get("file_id") and document["case_id"] == case_id:
             return next(item for item in document_rows(int(document["message_id"])) if item["id"] == document_id)
         if content is None:
@@ -998,6 +1050,8 @@ def register_judicial_message_routes(
         opening_text = document_opening_text(content, detected)
         stage, judgment_number = judgment_stage(opening_text, original, notice_numbers)
         digest = hashlib.sha256(content).hexdigest()
+        if preservation_hash and digest != preservation_hash:
+            raise HTTPException(409, "保全文书已变更，请刷新短信后重试")
         with get_db() as conn:
             duplicate = conn.execute(
                 """SELECT * FROM case_manager_files
@@ -1005,6 +1059,10 @@ def register_judicial_message_routes(
                    ORDER BY id LIMIT 1""",
                 (case_id, digest),
             ).fetchone()
+            if duplicate and preservation_hash:
+                # Do not discard an intact staged copy on a stale archive hit.
+                candidate = {"status": "archived", "case_id": case_id, "file_id": duplicate["id"], "sha256": digest}
+                verify_original(source_path(conn, candidate, JUDICIAL_STAGING_DIR), digest)
         if duplicate:
             file_item = dict(duplicate)
         else:
@@ -1044,6 +1102,10 @@ def register_judicial_message_routes(
                     document_id,
                 ),
             )
+            if is_preservation_delivery(opening_text, original):
+                conn.execute("""UPDATE case_manager_judicial_messages SET category='保全/执行'
+                    WHERE id=? AND category IN ('','材料或电子送达','裁判文书送达','其他重要通知')
+                    AND workflow_status<>'confirmed'""", (document["message_id"],))
             callbacks["add_audit_log"](
                 conn,
                 case_id,
@@ -2334,7 +2396,8 @@ def register_judicial_message_routes(
         data["ai_model"] = effective_purpose_model("judicial_messages")
         data["trusted_senders"] = senders
         data["categories"] = CATEGORIES
-        data["available_models"] = sorted(ALLOWED_MODELS)
+        policy = data["ai_model_policy"] = _sms_model_policy(data["ai_model"])
+        data["available_models"] = [item["value"] for group in policy["groups"] for item in group["models"]]
         data["python_executable"] = sys.executable
         data["messages_database"] = str(MESSAGE_DB)
         return data
@@ -2685,6 +2748,8 @@ def register_judicial_message_routes(
             return message
         discover_documents(message_id, body)
         extracted = extract_fields(body, message.get("received_at") or "", allow_inferred_year=not manual or bool(message.get('received_at')))
+        if extracted.get("category") in ("", "材料或电子送达", "裁判文书送达", "其他重要通知") and is_preservation_delivery(body):
+            extracted["category"] = "保全/执行"
         local_case_id, local_confidence, candidates, _ = case_candidates(extracted, body)
         ai: Dict[str, Any] = {}; actual_model = ""; error = ""
         if config["ai_enabled"] and model_available(config["ai_model"]):
@@ -2776,6 +2841,9 @@ def register_judicial_message_routes(
             ).fetchone()
             if not row: raise HTTPException(status_code=404, detail="短信不存在")
             links = [dict(item) for item in conn.execute("SELECT * FROM case_manager_message_links WHERE message_id=? ORDER BY id", (message_id,)).fetchall()]
+            if any(link["target_type"].startswith("preservation:") for link in links):
+                links = [link for link in links if not link["target_type"].startswith("preservation:")]
+                links.extend(preservation_links(conn, message_id))
             hearing = next((link for link in links if link["target_type"] == "hearing"), None)
             linked_hearing = conn.execute("SELECT hearing_at FROM case_manager_hearings WHERE id=?", (hearing["target_id"],)).fetchone() if hearing else None
             if hearing and linked_hearing is None:
@@ -2967,16 +3035,47 @@ def register_judicial_message_routes(
             return await _scan_once_unlocked(manual)
 
     def health() -> Dict[str, Any]:
-        permission = False; permission_error = ""; db_mtime = ""
+        exists = stale = False
+        permission_error = db_mtime = ""
+        source_status = "unavailable"
         try:
-            if not MESSAGE_DB.exists(): raise FileNotFoundError(str(MESSAGE_DB))
-            conn = sqlite3.connect(f"file:{MESSAGE_DB}?mode=ro", uri=True, timeout=2)
-            try: conn.execute("SELECT count(*) FROM message LIMIT 1").fetchone(); permission = True
-            finally: conn.close()
-            db_mtime = dt.datetime.fromtimestamp(MESSAGE_DB.stat().st_mtime).replace(microsecond=0).isoformat(sep=" ")
-        except Exception as exc: permission_error = str(exc)
+            mtime = MESSAGE_DB.stat().st_mtime
+            exists = True
+            conn = sqlite3.connect(f"{MESSAGE_DB.as_uri()}?mode=ro", uri=True, timeout=2)
+            try:
+                # Verify the two required scan columns without loading any message text.
+                row = conn.execute("SELECT date,is_from_me FROM message LIMIT 1").fetchone()
+                # Opening the database can create an empty WAL even without changes.
+                try:
+                    wal = Path(f"{MESSAGE_DB}-wal").stat()
+                    if wal.st_size:
+                        mtime = max(mtime, wal.st_mtime)
+                except OSError:
+                    pass  # The optional log can disappear after a checkpoint.
+            finally:
+                conn.close()
+            source_status = "empty" if row is None else "ready"
+            db_mtime = dt.datetime.fromtimestamp(mtime).isoformat(sep=" ", timespec="seconds")
+            stale = dt.datetime.now().timestamp() - mtime > 86400
+        except (OSError, sqlite3.Error) as exc:
+            # SQLite can hide the system's permission error behind SQLITE_CANTOPEN.
+            error = exc
+            if "unable to open database file" in str(exc).lower():
+                try:
+                    with MESSAGE_DB.open("rb"):
+                        pass
+                except OSError as cause:
+                    error = cause
+            permission_error = str(error)
+            if isinstance(error, FileNotFoundError):
+                exists = False
+                source_status = "missing"
+            elif isinstance(error, PermissionError) or any(reason in permission_error.lower() for reason in (
+                    "authorization denied", "not authorized", "permission denied", "operation not permitted")):
+                source_status = "permission"
         with get_db() as conn:
             config = dict(conn.execute("SELECT * FROM case_manager_message_settings WHERE id=1").fetchone())
+            automation = {key: automation_enabled(conn, key) for key in ("sms_write", "sms_downloads")}
             counts = {row["workflow_status"]: row["count"] for row in conn.execute("SELECT workflow_status,count(*) AS count FROM case_manager_judicial_messages WHERE COALESCE(is_deleted,0)=0 GROUP BY workflow_status").fetchall()}
             new_row = conn.execute(
                 """SELECT count(*) AS count,COALESCE(MAX(created_at),'') AS latest_at
@@ -2984,15 +3083,57 @@ def register_judicial_message_routes(
                    WHERE COALESCE(is_deleted,0)=0 AND COALESCE(is_new,0)=1"""
             ).fetchone()
         config["ai_model"] = effective_purpose_model("judicial_messages")
+        config["ai_model_label"] = ai_config.ask_model_label(config["ai_model"])
         ai_ready = bool(config["ai_enabled"] and model_available(config["ai_model"]))
-        stale = False
-        if db_mtime:
-            try: stale = dt.datetime.fromisoformat(db_mtime) < dt.datetime.now() - dt.timedelta(days=1)
-            except ValueError: pass
-        return {"permission_granted":permission,"permission_error":permission_error,"database_exists":MESSAGE_DB.exists(),"database_mtime":db_mtime,"source_stale":stale,"ai_ready":ai_ready,"counts":counts,"new_count":int(new_row["count"] or 0),"latest_new_at":new_row["latest_at"] or "","settings":{k:v for k,v in config.items() if k not in ("hmac_secret", "court_phone_suffix")},"python_executable":full_disk_access_target(),"messages_database":str(MESSAGE_DB)}
+        return {
+            "source_status": source_status, "permission_granted": source_status in ("ready", "empty"),
+            "permission_error": permission_error, "database_exists": exists, "database_mtime": db_mtime,
+            "source_stale": stale, "ai_ready": ai_ready, "counts": counts, "automation": automation,
+            "new_count": int(new_row["count"] or 0), "latest_new_at": new_row["latest_at"] or "",
+            "settings": {k: v for k, v in config.items() if k not in ("hmac_secret", "court_phone_suffix")},
+            "python_executable": full_disk_access_target(), "messages_database": str(MESSAGE_DB),
+        }
 
     @app.get("/api/case-manager/judicial-messages/status")
     def message_status(): return health()
+
+    @app.post("/api/case-manager/judicial-messages/setup/{action}")
+    def message_setup(action: str, request: Request):
+        if request.headers.get("origin") not in (None, str(request.base_url).rstrip("/")):
+            raise HTTPException(403, "请在本机 Stella 中打开短信设置")
+        require_local_matter_request(request)
+        if sys.platform != "darwin":
+            raise HTTPException(501, "仅支持在 Mac 上打开短信同步设置")
+
+        if action == "enable":
+            # The full settings form also replaces phone numbers, AI and sender preferences.
+            with get_db() as conn:
+                conn.execute("UPDATE case_manager_message_settings SET enabled=1,updated_at=? WHERE id=1", (_now(),))
+                conn.commit()
+            return {"ok": True}
+
+        # Only fixed destinations and the server's own permission target are allowed.
+        if action == "permissions":
+            major = platform.mac_ver()[0].partition(".")[0]
+            pane = "com.apple.preference.security" if major.isdigit() and int(major) < 13 else "com.apple.settings.PrivacySecurity.extension"
+            args = [f"x-apple.systempreferences:{pane}?Privacy_AllFiles"]
+            fallback = "请手动打开“系统设置”→“隐私与安全性”→“完全磁盘访问权限”。"
+        elif action == "reveal":
+            target = Path(full_disk_access_target())
+            if not target.is_absolute() or not target.exists():
+                raise HTTPException(404, "找不到需要授权的程序，请重新启动 Stella 后再试。")
+            args = ["-R", str(target)]
+            fallback = "请复制程序路径，在添加程序时按 ⇧⌘G 粘贴路径。"
+        elif action == "messages":
+            args = ["/System/Applications/Messages.app"]
+            fallback = "请在 Mac 上手动打开“信息”应用。"
+        else:
+            raise HTTPException(400, "不支持此短信设置操作")
+        try:
+            subprocess.run(["/usr/bin/open", *args], check=True, capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise HTTPException(500, "未能自动打开。" + fallback) from exc
+        return {"ok": True}
 
     @app.get("/api/case-manager/judicial-messages/settings")
     def get_message_settings(): return settings()
@@ -3000,7 +3141,6 @@ def register_judicial_message_routes(
     @app.post("/api/case-manager/judicial-messages/import-preview")
     async def preview_manual_message(request: Request):
         """Read a bounded text/image input without writing messages or case records."""
-        from starlette.concurrency import run_in_threadpool
         form = await request.form()
         text = str(form.get('text') or '')
         source = 'manual-text'
@@ -3084,10 +3224,24 @@ def register_judicial_message_routes(
             body['enabled'] = False
         interval = max(60, min(int(body.get("poll_interval_seconds") or 300), 3600))
         backfill = max(1, min(int(body.get("backfill_days") or 90), 3650))
-        model = _norm(body.get("ai_model")) or effective_purpose_model("judicial_messages")
-        if model not in ALLOWED_MODELS: raise HTTPException(status_code=400, detail="不支持的 AI 模型")
+        # Omission preserves inheritance and later edits in AI API 管理. An explicit
+        # empty selection means "follow default", even when the effective IDs match.
+        model = effective_purpose_model("judicial_messages")
+        change_model = False
+        if "ai_model" in body:
+            if not isinstance(body["ai_model"], str):
+                raise HTTPException(400, "请选择分析模型或跟随默认模型")
+            choice = body["ai_model"].strip()
+            policy = _sms_model_policy(model)
+            change_model = choice != policy["selected"]
+            if change_model:
+                if callbacks.get("require_management"):
+                    callbacks["require_management"](request)
+                if choice and not any(item["value"] == choice for group in policy["groups"] for item in group["models"]):
+                    raise HTTPException(400, "此模型已隐藏或服务未配置，请重新选择或在 AI API 管理中调整")
+                model = choice or policy["default_model"]
         recipient_phones: List[str] = []
-        suffix = str(body.get('court_phone_suffix', settings().get('court_phone_suffix', ''))).strip().upper()
+        suffix = str(body['court_phone_suffix']).strip().upper() if 'court_phone_suffix' in body else None
         if suffix and not re.fullmatch(r'[0-9]{4}', suffix):
             raise HTTPException(status_code=400, detail='手机号后四位须为四位数字')
         for raw in body.get("recipient_phones") or []:
@@ -3099,7 +3253,8 @@ def register_judicial_message_routes(
         if len(recipient_phones) > 3:
             raise HTTPException(status_code=400, detail='最多设置三个收件手机号，请删除多余号码后保存')
         with get_db() as conn:
-            conn.execute('UPDATE case_manager_message_settings SET court_phone_suffix=? WHERE id=1', (suffix,))
+            if suffix is not None:
+                conn.execute('UPDATE case_manager_message_settings SET court_phone_suffix=? WHERE id=1', (suffix,))
             conn.execute("UPDATE case_manager_message_settings SET enabled=?,poll_interval_seconds=?,backfill_days=?,ai_enabled=?,ai_model=?,recipient_phones_json=?,updated_at=? WHERE id=1", (1 if body.get("enabled", True) else 0,interval,backfill,1 if body.get("ai_enabled", True) else 0,model,_json(recipient_phones),stamp))
             if "trusted_senders" in body:
                 conn.execute("DELETE FROM case_manager_trusted_senders")
@@ -3107,30 +3262,44 @@ def register_judicial_message_routes(
                     sender = _norm(item.get("sender"))
                     if sender: conn.execute("INSERT INTO case_manager_trusted_senders(sender,institution,verified,created_at,updated_at) VALUES (?,?,?,?,?)", (sender,_norm(item.get("institution")),1 if item.get("verified") else 0,stamp,stamp))
             conn.commit()
-        from .ai_config import load_ai_prefs, save_ai_prefs
-        prefs=load_ai_prefs(); prefs['purpose_models']={**prefs.get('purpose_models',{}),'judicial_messages':model}
-        save_ai_prefs(prefs)
+        if change_model:
+            prefs = ai_config.load_ai_prefs()
+            purposes = dict(prefs.get("purpose_models") or {})
+            if choice:
+                purposes["judicial_messages"] = choice
+            else:
+                purposes.pop("judicial_messages", None)
+            ai_config.save_ai_prefs({**prefs, "purpose_models": purposes})
         return {"ok": True, "settings": settings()}
 
     @app.get("/api/case-manager/judicial-messages")
     def list_messages(q: str = "", status: str = "", category: str = "", institution: str = "", case_no: str = "", case_id: int = 0, date_from: str = "", date_to: str = "", new_only: int = 0, page: int = 1, page_size: int = 50, home: bool = False):
+        # Include historical deliveries before counting and paging. Never open
+        # files for the list or replace a classification confirmed by hand.
+        display_category = """CASE WHEN m.workflow_status<>'confirmed'
+            AND m.category IN ('','材料或电子送达','裁判文书送达','其他重要通知')
+            AND (preservation_delivery(m.raw_body,'') OR EXISTS (
+                SELECT 1 FROM case_manager_message_documents d WHERE d.message_id=m.id
+                AND preservation_delivery('',COALESCE(NULLIF(d.original_filename,''),d.final_filename,''))))
+            THEN '保全/执行' ELSE m.category END"""
         where = ["COALESCE(m.is_deleted,0)=0"]; args: List[Any] = []
         if home: where.append("m.workflow_status<>'ignored'")
         if new_only: where.append("COALESCE(m.is_new,0)=1")
         if status: where.append("m.workflow_status=?"); args.append(status)
-        if category: where.append("m.category=?"); args.append(category)
+        if category: where.append(f"{display_category}=?"); args.append(category)
         if institution: where.append("m.institution LIKE ?"); args.append(f"%{institution}%")
         if case_no: where.append("m.case_numbers_json LIKE ?"); args.append(f"%{case_no}%")
         if case_id: where.append("COALESCE(m.matched_case_id,m.suggested_case_id)=?"); args.append(case_id)
         if date_from: where.append("date(m.received_at)>=date(?)"); args.append(date_from)
         if date_to: where.append("date(m.received_at)<=date(?)"); args.append(date_to)
         if q:
-            where.append("(m.raw_body LIKE ? OR m.institution LIKE ? OR m.category LIKE ? OR m.case_numbers_json LIKE ? OR c.title LIKE ?)"); args.extend([f"%{q}%"]*5)
+            where.append(f"(m.raw_body LIKE ? OR m.institution LIKE ? OR {display_category} LIKE ? OR m.case_numbers_json LIKE ? OR c.title LIKE ?)"); args.extend([f"%{q}%"]*5)
         size = max(1,min(page_size,200)); offset = max(0,page-1)*size
         sql_where = " AND ".join(where)
         with get_db() as conn:
+            conn.create_function("preservation_delivery", 2, is_preservation_delivery, deterministic=True)
             total = conn.execute(f"SELECT count(*) FROM case_manager_judicial_messages m LEFT JOIN case_manager_cases c ON c.id=COALESCE(m.matched_case_id,m.suggested_case_id) WHERE {sql_where}", args).fetchone()[0]
-            rows = conn.execute(f"""SELECT m.*,COALESCE(c.title,'') AS case_title FROM case_manager_judicial_messages m
+            rows = conn.execute(f"""SELECT m.*,COALESCE(c.title,'') AS case_title,{display_category} AS display_category FROM case_manager_judicial_messages m
                  LEFT JOIN case_manager_cases c ON c.id=COALESCE(m.matched_case_id,m.suggested_case_id)
                  WHERE {sql_where} ORDER BY datetime(m.received_at) DESC,m.id DESC LIMIT ? OFFSET ?""", [*args,size,offset]).fetchall()
         items = []
@@ -3147,9 +3316,11 @@ def register_judicial_message_routes(
                         item["original_hearing_at"], item["replacement_hearing_at"] = times
             else:
                 item = dict(row)
+                item.pop("display_category")
                 item["raw_body_preview"] = (item.get("raw_body") or "")[:260]
                 item.pop("analysis_json", None)
                 item.pop("extracted_json", None)
+            item["category"] = row["display_category"]
             item["status_label"] = STATUS_LABELS.get(item["workflow_status"],item["workflow_status"])
             items.append(item)
         return {"items":items,"total":total,"page":page,"page_size":size,"categories":CATEGORIES,"statuses":STATUS_LABELS}
@@ -3601,7 +3772,7 @@ def register_judicial_message_routes(
         )
         if not item:
             raise HTTPException(status_code=404, detail="文书任务不存在")
-        path = item.get("absolute_path") or item.get("staging_path") or ""
+        path = item.get("absolute_path") if item["status"] == "archived" else item.get("staging_path")
         if not path or not Path(path).is_file():
             raise HTTPException(status_code=404, detail="文书文件当前不可用")
         if sys.platform != "darwin":
@@ -3609,8 +3780,42 @@ def register_judicial_message_routes(
         subprocess.Popen(["open", "-R", path])
         return {"ok": True}
 
+    def preservation_draft(message, *, scan=False):
+        if message["is_deleted"] or message["workflow_status"] == "ignored":
+            return {}
+        with get_db() as conn:
+            paths = {doc["id"]: source_path(conn, doc, JUDICIAL_STAGING_DIR) for doc in message["documents"]}
+        for doc in message["documents"]:
+            doc["preservation_available"] = bool(doc["sha256"] and paths[doc["id"]])
+        return preservation_suggestion(
+            message, message["documents"], scan=scan,
+            resolve_path=lambda doc: paths[doc["id"]] if doc["preservation_available"] else None,
+        )
+
     @app.get("/api/case-manager/judicial-messages/{message_id}")
-    def message_detail(message_id: int): return get_message(message_id)
+    def message_detail(message_id: int, request: Request = None):
+        message = get_message(message_id)
+        if request is None or any(link["target_type"] == "preservation" for link in message["links"]):
+            return message
+        try:
+            require_local_matter_request(request)
+        except HTTPException:
+            # Remote clients can still read SMS details, but never inspect host files.
+            return message
+        draft = preservation_draft(message)
+        message["preservation_suggestion"] = draft
+        if draft.get("detected"):
+            if message["workflow_status"] != "confirmed" and message["category"] in (
+                    "", "材料或电子送达", "裁判文书送达", "其他重要通知"):
+                message["category"] = "保全/执行"
+            if draft["document_ids"]:
+                message["default_destinations"].append("preservation")
+        return message
+
+    @app.post("/api/case-manager/judicial-messages/{message_id}/preservation-scan")
+    def scan_preservation_documents(message_id: int, request: Request):
+        require_local_matter_request(request)
+        return {"preservation_suggestion": preservation_draft(get_message(message_id), scan=True)}
 
     @app.post("/api/case-manager/judicial-messages/scan")
     async def scan_messages(): return await scan_once(True)
@@ -3623,22 +3828,50 @@ def register_judicial_message_routes(
         body = await request.json(); case_id = int(body.get("case_id") or 0); category = _norm(body.get("category")); destinations = body.get("destinations") or []
         if not case_id or category not in CATEGORIES:
             raise HTTPException(status_code=400, detail="请选择案件及短信类别")
-        async def run_confirmation():
-            yield {"stage": "writing"}
+        wants_preservation = "preservation" in destinations
+        if wants_preservation:
+            require_local_matter_request(request)
+
+        def confirmable_message(conn):
+            row = conn.execute("SELECT * FROM case_manager_judicial_messages WHERE id=?", (message_id,)).fetchone()
+            if not row or row["is_deleted"] or row["workflow_status"] == "ignored":
+                raise HTTPException(status_code=404, detail="短信不存在")
+            if row["matched_case_id"] and row["matched_case_id"] != case_id and (wants_preservation or conn.execute(
+                """SELECT 1 FROM case_manager_message_links WHERE message_id=?
+                   UNION ALL SELECT 1 FROM case_manager_message_documents WHERE message_id=? AND status='archived' LIMIT 1""",
+                (message_id, message_id),
+            ).fetchone()):
+                raise HTTPException(status_code=409, detail="这条短信已写入或归档至其他案件，请核对关联案件")
+            return dict(row)
+
+        def commit_outputs(records=(), source_hashes=None):
             stamp = _now()
             with get_db() as conn:
                 conn.execute("BEGIN IMMEDIATE")
-                row = conn.execute("SELECT * FROM case_manager_judicial_messages WHERE id=?", (message_id,)).fetchone()
-                if not row or row["is_deleted"] or row["workflow_status"] == "ignored":
-                    raise HTTPException(status_code=404, detail="短信不存在")
-                if row["matched_case_id"] and row["matched_case_id"] != case_id and conn.execute(
-                    """SELECT 1 FROM case_manager_message_links WHERE message_id=?
-                       UNION ALL SELECT 1 FROM case_manager_message_documents WHERE message_id=? AND status='archived' LIMIT 1""",
-                    (message_id, message_id),
-                ).fetchone():
-                    raise HTTPException(status_code=409, detail="这条短信已写入或归档至其他案件，请核对关联案件")
+                row = confirmable_message(conn)
+                if records and preservation_links(conn, message_id):
+                    return []
                 if destinations:
-                    links = create_outputs(conn, dict(row), case_id, category, destinations, body.get("fields") or {}, "manual")
+                    links = create_outputs(conn, row, case_id, category, destinations, body.get("fields") or {}, "manual")
+                    if records:
+                        ids = {i for record in records for i in record["document_ids"]}
+                        paths = checked_sources(conn, message_id, case_id, ids, source_hashes,
+                                                JUDICIAL_STAGING_DIR, archived_only=True)
+                        title = conn.execute("SELECT title FROM case_manager_cases WHERE id=?", (case_id,)).fetchone()[0]
+                        written = set()
+                        for record in records:
+                            sources = [paths[i] for i in record["document_ids"]]
+                            item_id = callbacks["save_sms_preservation"](
+                                conn, {**record, "case_id": case_id, "title": title}, sources,
+                            )
+                            if item_id in written:
+                                continue
+                            written.add(item_id)
+                            conn.execute("""INSERT INTO case_manager_message_links
+                                (message_id,case_id,target_type,target_id,creation_mode,target_created_at,created_at)
+                                VALUES (?,?,?,?,'manual',?,?)""",
+                                (message_id, case_id, preservation_target(item_id), item_id, stamp, stamp))
+                            links.append({"target_type": "preservation", "target_id": item_id})
                     conn.execute(
                         """UPDATE case_manager_judicial_messages SET matched_case_id=?,category=?,workflow_status='confirmed',
                            decision_mode='manual',confirmed_at=?,updated_at=? WHERE id=?""",
@@ -3650,11 +3883,43 @@ def register_judicial_message_routes(
                         raise HTTPException(status_code=400, detail="请选择写入目标，或先确认关联案件")
                     links = []
                 conn.commit()
+            return links
+
+        def confirm_local_preservations():
+            # Archive only explicitly selected, already downloaded originals.
+            # The existing archive is durable even when the later batch fails.
+            records = confirmed_records(body.get("preservation_records"))
+            ids = {i for record in records for i in record["document_ids"]}
+            hashes = body.get("preservation_document_hashes", {})
+            with callbacks["preservation_sync_lock"]():
+                with case_folder_lock:
+                    with get_db() as conn:
+                        confirmable_message(conn)
+                        if preservation_links(conn, message_id):
+                            return []
+                        if not conn.execute("""SELECT 1 FROM case_manager_cases
+                                WHERE id=? AND COALESCE(source_status,'active')='active'""", (case_id,)).fetchone():
+                            raise HTTPException(404, "关联案件不存在或已结案")
+                    if not case_folder_available(case_id):
+                        raise HTTPException(409, "请先在案件信息中绑定可用的本地文件夹，再重试写入财产保全")
+                    with get_db() as conn:
+                        checked_sources(conn, message_id, case_id, ids, hashes, JUDICIAL_STAGING_DIR)
+                    for doc_id in sorted(ids):
+                        archive_document(doc_id, case_id, preservation_hash=hashes[str(doc_id)])
+                    links = commit_outputs(records, hashes)
+                for link in links:
+                    if link["target_type"] == "preservation":
+                        sync_output_calendar("preservation", link["target_id"])
+            return links
+
+        async def run_confirmation():
+            yield {"stage": "writing"}
+            links = await run_in_threadpool(confirm_local_preservations) if wants_preservation else commit_outputs()
             yield {"stage": "syncing"}
             for link in links:
                 if link["target_type"] in {"hearing","todo"}:
                     sync_output_calendar(link["target_type"], link["target_id"])
-            documents = list(document_rows(message_id))
+            documents = [] if wants_preservation else list(document_rows(message_id))
             total = len(documents)
             failures = []
             yield {"stage": "documents", "completed": 0, "total": total}
@@ -3670,7 +3935,10 @@ def register_judicial_message_routes(
                 except HTTPException as exc:
                     failures.append({"id": document_id, "error": str(exc.detail)[:1000]})
                 yield {"stage": "documents", "completed": index + 1, "total": total}
-            yield {"stage": "done", "ok": True, "message": get_message(message_id), "document_failures": failures}
+            # A generic delivery URL may reveal a preservation notice only after download.
+            # Offer the draft for review without writing a new destination on this pass.
+            message = await run_in_threadpool(message_detail, message_id, request) if documents else get_message(message_id)
+            yield {"stage": "done", "ok": True, "message": message, "document_failures": failures}
 
         if request.query_params.get("stream") == "1":
             async def stream():

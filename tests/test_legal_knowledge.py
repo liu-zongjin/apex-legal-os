@@ -310,6 +310,9 @@ class LegalKnowledgeApiTests(unittest.TestCase):
         self.old_db_path = main.DB_PATH
         main.DB_PATH = Path(self.tempdir.name) / "test.db"
         main.init_db()
+        # This client does not enter lifespan. Refresh the source sample as
+        # startup would, even if an earlier test took longer than its lifetime.
+        main._SOURCE_MONITOR.refresh()
         self.client = TestClient(main.app)
         self.article_text = "案外人对执行标的享有足以排除强制执行的民事权益时，可以提起执行异议之诉。"
         with main.get_db() as conn:

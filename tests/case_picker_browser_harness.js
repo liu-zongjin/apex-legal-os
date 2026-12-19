@@ -21,11 +21,25 @@
 
     const source = [child, ...Array.from({length:85},(_,index)=>({id:100+index,title:`匿名案件 ${index+1}`,clients:[{name:index%2?'乙客户':'甲客户'}],updated_at:'2026-10-01'}))];
     const elements = make(); let picked=null;
+    elements.input.style.cssText = 'position:fixed;top:0;right:0';
     const picker=api.attach({...elements,items:query=> query==='新查询'?[{id:999,title:'新查询案件'}]:source,onSelect:item=>{picked=item;elements.input.value=item.title;}});
     await picker.open();
     assert(elements.menu.parentNode===document.body && elements.menu.querySelectorAll('[data-case-index]').length===60,'popup must portal and bound initial DOM size');
+    const below = elements.menu.getBoundingClientRect();
+    assert(below.top >= elements.input.getBoundingClientRect().bottom && below.bottom <= innerHeight && below.right <= innerWidth,
+      'a top-right input opens downwards inside the viewport');
+    elements.input.style.cssText = 'position:fixed;bottom:0;right:0';
+    window.dispatchEvent(new Event('resize'));
+    const above = elements.menu.getBoundingClientRect();
+    assert(above.top >= 0 && above.bottom <= elements.input.getBoundingClientRect().top && above.right <= innerWidth,
+      'the open popup flips above an input at the bottom');
+    const popupList = () => elements.menu.querySelector('[role="listbox"]');
+    popupList().scrollTop = popupList().scrollHeight;
+    const beforeMore = popupList().scrollTop;
     elements.menu.querySelector('[data-case-more]').click();
     assert(elements.menu.querySelectorAll('[data-case-index]').length===86,'load-more preserves all candidates');
+    assert(beforeMore > 0 && Math.abs(popupList().scrollTop - beforeMore) <= 1, 'loading more keeps the current scroll position');
+    results.push('viewport placement, flip on resize, preserved scroll after pagination');
     const title=elements.menu.querySelector('strong');
     assert(getComputedStyle(title).whiteSpace==='normal','long names must wrap');
     elements.input.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
@@ -42,6 +56,14 @@
     const multiElements=make(); const selected=new Set();
     const multi=api.attach({...multiElements,inline:true,mode:'multiple',items:source,selected:()=>selected,onSelect:(item,checked)=>{if(checked)selected.add(Number(item.id));else selected.delete(Number(item.id));}});
     await multi.open();
+    const multiList = multiElements.menu.querySelector('[role="listbox"]');
+    multiList.scrollTop = multiList.scrollHeight;
+    const beforePick = multiList.scrollTop;
+    const last = multiList.querySelector('[role="option"]:last-child');
+    last.click();
+    assert(last.isConnected && last.getAttribute('aria-selected') === 'true' && beforePick > 0 && multiList.scrollTop === beforePick,
+      'toggling a recent-sorted row updates it in place without scrolling');
+    last.click();
     multiElements.menu.querySelector('[data-case-sort="client"]').click();
     const first=multiElements.menu.querySelector('[data-case-index]');const index=Number(first.dataset.caseIndex),id=Number(multi.display[index].item.id);first.click();
     assert(selected.has(id) && multi.opened,'multiple selection stays open');
@@ -66,6 +88,29 @@
     raceElements.input.remove();await delay(0);assert(race.destroyed&&!raceElements.menu.isConnected,'removed forms must destroy their portal menus');
     results.push('request races, close, removed-form cleanup');
     [picker,multi,other,clearPicker].forEach(item=>item.destroy());
+
+    const narrow = make();
+    narrow.menu.style.width = '280px';
+    narrow.input.value = '案号:2026匿名仲字123号';
+    const original = '（2025）匿名民初456号', match = '（2026）匿名仲字123号';
+    const compact = api.attach({...narrow, inline:true, mode:'multiple', items:[{
+      ...child, clients:[{name:'甲客户'}, {name:'乙客户'}], current_stage:'再审审查',
+      case_numbers:[{case_no:original}, {case_no:match}],
+    }]});
+    await compact.open(true);
+    const rows = [...narrow.menu.querySelectorAll('[role="option"]')];
+    const fits = () => [narrow.menu, ...narrow.menu.querySelectorAll('[role="group"], [role="listbox"], button')]
+      .every(el => el.scrollWidth <= el.clientWidth + 1);
+    assert(rows.length === 2 && fits(), 'both client groups and controls fit a 280px container');
+    rows[0].click();
+    assert(rows.every(row => row.getAttribute('aria-selected') === 'true'), 'each client group reflects selection');
+    rows[1].click();
+    assert(rows.every(row => row.getAttribute('aria-selected') === 'false'), 'clearing either duplicate clears both');
+    assert(rows[0].innerText.includes(match) && !rows[0].innerText.includes(original), 'summary prioritizes the matching second case number');
+    narrow.menu.querySelector('[data-case-details]').click();
+    assert(rows[0].innerText.includes(original) && rows[0].innerText.includes(match) && fits(), 'expanded details show both numbers without horizontal overflow');
+    compact.destroy();
+    results.push('narrow layout, synchronized client groups, matching and expanded case numbers');
     document.getElementById('result').textContent=JSON.stringify({ok:true,results});
   } catch(error) { document.getElementById('result').textContent=JSON.stringify({ok:false,error:error.stack}); }
 })();

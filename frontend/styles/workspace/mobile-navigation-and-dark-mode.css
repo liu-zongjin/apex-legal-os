@@ -1183,7 +1183,7 @@ body.main-tab-active .tab-bar-tabs > .article-tab-group.active {
   justify-content: flex-start !important;
   overflow: visible !important;
   box-sizing: border-box !important;
-  cursor: default !important;
+  cursor: pointer !important;
 }
 
 body .tab-bar-tabs > .article-tab-group .tab-title,
@@ -1234,7 +1234,7 @@ body.main-tab-active .tab-bar-tabs > .workspace-tab-group.active {
   justify-content: flex-start !important;
   overflow: visible !important;
   box-sizing: border-box !important;
-  cursor: default !important;
+  cursor: pointer !important;
 }
 
 body .tab-bar-tabs > .workspace-tab-group .tab-title,
@@ -1484,12 +1484,30 @@ body.dark-mode .workspace-tab-close-all-btn:focus-visible {
     display: none !important;
   }
 
-  .article-tab-group .article-tab-count,
-  .workspace-tab-group .workspace-tab-count {
-    min-width: 17px !important;
+  /* 手机点图标看总览，点数字展开列表。 */
+  #tab-bar-tabs [data-workspace-group] .article-tab-count {
+    position: relative;
     height: 17px !important;
-    padding: 0 4px !important;
+    padding: 0 var(--apex-space-1) !important;
     font-size: 9px !important;
+    gap: var(--apex-space-1);
+    min-width: 24px !important;
+  }
+  #tab-bar-tabs [data-workspace-group] .article-tab-count::before {
+    content: "";
+    position: absolute;
+    inset: -11px -6px -11px -2px;
+  }
+  #tab-bar-tabs [data-workspace-group] .article-tab-count::after {
+    content: "";
+    width: 4px;
+    height: 4px;
+    border: solid currentColor;
+    border-width: 1.25px 1.25px 0 0;
+    transform: translateY(1px) rotate(-45deg);
+  }
+  #tab-bar-tabs [data-workspace-group].menu-open .article-tab-count::after {
+    transform: translateY(-1px) rotate(135deg);
   }
 
   #article-tab-floating-menu,

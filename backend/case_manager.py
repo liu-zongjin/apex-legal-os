@@ -34,12 +34,13 @@ from .judicial_messages import (
     is_generated_judgment_reminder, judgment_deadline_fields, judgment_deadline_key, judgment_reminder_status,
     register_judicial_message_routes,
 )
+from .judicial_preservation_writes import remove_preservation_source
 from .legal_deadlines import civil_judgment_appeal_deadline
 from .download_center import create_judicial_tracker, update_judicial_tracker
 from .prepaid_expenses import prepaid_expense_offline_snapshot, register_prepaid_expense_routes
 from .pwa import PWA_SHELL_VERSION
 from .matter_local_links import (
-    choose_local_path, local as require_local_matter_request,
+    add_renewal_notices, choose_local_path, local as require_local_matter_request,
     register_routes as register_matter_local_link_routes, renewal_material_paths, save_renewal_materials,
 )
 from .preservation_renewals import annotate_preservations, register_routes as register_preservation_renewal_routes
@@ -502,6 +503,7 @@ def register_case_manager_routes(
     get_db: Callable[[], Any],
     frontend_dir: Path,
     ai_call: Optional[Callable[..., Any]] = None,
+    require_management: Optional[Callable[..., None]] = None,
 ) -> Dict[str, Callable[..., Any]]:
     calendar = CaseCalendar(get_db)
 
@@ -1344,7 +1346,7 @@ def register_case_manager_routes(
                    SET notes=?, created_at=COALESCE(NULLIF(created_at, ''), ?), updated_at=?
                    WHERE id=?""",
                 (
-                    merge_record_text(current, item, "notes"),
+                    merge_record_text(current, item, "notes") if item.get("notes") else current["notes"],
                     item.get("created_at") or stamp,
                     item.get("updated_at") or stamp,
                     current["id"],
@@ -3280,6 +3282,7 @@ def register_case_manager_routes(
             new_id = upsert_appeal(conn, body)
         if item_type == "preservation":
             if old_case_id and old_case_id != case_id:
+                remove_preservation_source(conn, new_id)
                 conn.execute("""DELETE FROM case_manager_matter_local_links
                     WHERE preservation_id=? AND reference_role<>''""", (new_id,))
                 if "renewal_court" not in body:
@@ -3637,6 +3640,7 @@ def register_case_manager_routes(
     @app.get("/api/case-manager/preservations")
     def get_preservations(q: str = "", search_field: str = "all", due: str = "", limit: int = 300):
         items = annotate_series_reminders(list_table(get_db, "preservations", q=q, search_field=search_field, due=due, limit=limit))
+        annotate_message_sources(get_db, items, "preservation")
         with get_db() as conn:
             return {"items": annotate_preservations(conn, items)}
 
@@ -3758,6 +3762,7 @@ def register_case_manager_routes(
                         conn, int(before["case_id"]), "preservation", item_id, "deleted",
                         "删除财产保全", before, {}, ENTITY_AUDIT_FIELDS["preservation"],
                     )
+                remove_preservation_source(conn, item_id)
                 conn.execute("DELETE FROM case_manager_preservations WHERE id=?", (item_id,))
                 conn.commit()
         return {"ok": True}
@@ -3967,14 +3972,30 @@ def register_case_manager_routes(
         add_audit_log=add_audit_log,
     )
 
+    def save_sms_preservation(conn, item: dict, paths: list[Path]) -> int:
+        item_id, before, after = write_reminder_record(
+            conn, "case_manager_preservations", "preservation", item, {}, 0,
+        )
+        if before.get("renewal_court") and before["renewal_court"] != after["renewal_court"]:
+            raise HTTPException(409, "已登记的保全事项与送达文书的原保全法院不一致，请核对")
+        added = add_renewal_notices(conn, item_id, paths)
+        add_reminder_write_audit(conn, "preservation", item_id, before, after)
+        if added:
+            add_audit_log(conn, item["case_id"], "preservation", item_id, "updated",
+                          f"关联司法短信续封材料（{added} 份）", {}, {"续封材料": [p.name for p in paths]})
+        return item_id
+
     register_judicial_message_routes(
         app,
         get_db,
         {
+            "require_management": require_management,
             "download_center_start": lambda document_id: create_judicial_tracker(get_db, document_id),
             "download_center_progress": lambda identity, progress: update_judicial_tracker(identity, progress),
             "ensure_case_research_project": ensure_case_research_project,
             "sync_hearing_to_case_ledger": sync_hearing_to_case_ledger,
+            "save_sms_preservation": save_sms_preservation,
+            "preservation_sync_lock": lambda: calendar.preservation_sync_lock,
             "auto_sync_if_enabled": calendar.auto_sync_if_enabled,
             "delete_calendar_sync_record": calendar.delete_calendar_sync_record,
             "add_audit_log": add_audit_log,

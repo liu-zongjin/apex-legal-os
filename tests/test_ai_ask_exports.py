@@ -53,6 +53,39 @@ class AiAskExportTests(unittest.TestCase):
         cleaned = main._clean_ai_answer_for_word(answer)
         self.assertEqual(cleaned, '第一点；见《民法典》第五条。\n第二点。\n保留原文')
 
+    def test_word_answer_distinguishes_sparse_files_web_and_unavailable_sources(self):
+        data = {'answer_only':True, 'answer':'交付[FILE:5]。网页[WEB:5]。待查【依据1】【依据2】。',
+                'sources': [dict(id='web-5', title='网页记录', url='https://example.invalid/file'),
+                            dict(id='file-5', title='签收单', quote='原文。', locator='第3页', word_quotes=['页末文字。']),
+                            dict(citation_index=1, title='检索候选', citation_status='candidate'),
+                            dict(citation_index=2, title='重号一'), dict(citation_index=2, title='重号二')]}
+        doc = Document(io.BytesIO(main._generate_ai_ask_export_docx(data)))
+        text = '\n'.join(p.text for p in doc.paragraphs)
+        self.assertIn('交付〔文件5〕。网页〔网页5〕。待查〔依据1待核实〕〔依据2待核实〕。', text)
+        self.assertIn('〔文件5〕签收单 · 第3页\n原文。\n页末文字。', text)
+        self.assertIn('〔网页5〕网页记录 · https://example.invalid/file', text)
+        self.assertNotIn('检索候选', text)
+        self.assertNotIn('重号', text)
+
+    def test_word_uses_located_article_quote_and_avoids_duplicate_document(self):
+        from backend.ai_artifacts import ensure_requested_document
+        body = '# 归档清单\n\n12.50 元为原件金额。\n7. 核对交接时间。\n8. 核对签收。'
+        data = {'answer_only':True, 'answer':ensure_requested_document('请整理成Word清单', body),
+                'sources':[dict(article_id=7, title='归档规则', heading='第三条', paragraph_index=5,
+                                quote='移交后应复核签收。', verified=True),
+                           dict(article_id=8, title='未定位材料', quote='未知出处。', verified=True),
+                           dict(article_id=9, title='未核验材料', paragraph_index=8, quote='无关。')]}
+        doc = Document(io.BytesIO(main._generate_ai_ask_export_docx(data)))
+        text = '\n'.join(p.text for p in doc.paragraphs)
+        self.assertEqual(text.count('归档清单'), 1)
+        self.assertIn('12.50 元为原件金额。\n7. 核对交接时间。\n8. 核对签收。', text)
+        self.assertIn('〔原文1〕归档规则 · 第三条 · 第5段\n移交后应复核签收。', text)
+        for stray in ('```', '未定位材料', '未核验材料'):
+            self.assertNotIn(stray, text)
+        data['answer'] = body.split('\n', 1)[1] + '\n```md\n' + body + '\n```'
+        doc = Document(io.BytesIO(main._generate_ai_ask_export_docx(data)))
+        self.assertEqual('\n'.join(p.text for p in doc.paragraphs).count('核对交接时间'), 1)
+
     def test_answer_export_passes_saved_firm_logo_and_answer_only_mode(self):
         from PIL import Image
         import base64

@@ -217,7 +217,13 @@
 #courtLogs .court-log-item + .court-log-item { border-top: 1px solid var(--apex-border-subtle); }
 #courtLogs .court-log-time { font-variant-numeric: tabular-nums; }
 #courtLinkModal .court-link-search { padding-inline: var(--court-inset); border: none; }
-#courtLinkCaseResults.apex-case-picker-inline { border-radius: 0; border-inline: none; border-bottom: none; gap: 0; }
+#courtLinkCaseResults.apex-case-picker-inline {
+  --case-gutter: var(--court-inset);
+  width: auto;
+  border-radius: 0;
+  border-inline: none;
+  border-bottom: none;
+}
 #courtLinkCaseResults .apex-case-picker-option:focus-visible { outline-offset: -2px; }
 
 #courtReadingModalBody { gap: var(--apex-space-2); font-size: 14px; }
@@ -244,7 +250,7 @@
 .court-online-mode .court-login-float-head { padding: var(--apex-space-3) var(--apex-space-4) var(--apex-space-1); }
 .court-online-mode .court-float-close {
   height: var(--apex-close-hit); width: var(--apex-close-hit); border-radius: 50%; color: var(--court-quiet);
-  background: var(--court-well); font-size: var(--apex-close-glyph);
+  background: var(--court-well);
 }
 .court-online-mode .court-float-close:hover { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
 .court-online-mode .court-login-float-stage {
@@ -268,7 +274,9 @@
 @media (max-height: 500px) {
   .court-link-modal[id^="court"] .court-link-dialog { overflow: auto; }
   .court-link-modal[id^="court"] .court-dialog-body { flex: none; overflow: visible; }
-  #courtLinkCaseResults.apex-case-picker-inline { flex: none; max-height: 80vh; }
+  #courtLinkModal .court-link-head span { display: none; }
+  #courtLinkModal .court-link-dialog > :is(.court-link-head, .court-link-search, .court-link-foot) { padding-block: var(--apex-space-1); }
+  #courtLinkCaseResults.apex-case-picker-inline { min-height: 132px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .court-link-modal[id^="court"] *, .court-link-modal[id^="court"] { transition: none !important; }

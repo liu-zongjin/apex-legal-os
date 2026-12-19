@@ -285,6 +285,7 @@ const tabMeta = {
   preservations: { label: '财产保全', endpoint: '/api/case-manager/preservations' },
   appeals: { label: '上诉/异议期', endpoint: '/api/case-manager/appeals' },
 };
+const REMINDER_ICONS = {todos: 'todo', hearings: 'hearings', preservations: 'archive', appeals: 'history'};
 const TODO_RECURRENCE_LABELS = {
   weekly: '每星期', semimonthly: '每半个月', monthly: '每月',
   bimonthly: '每两个月', quarterly: '每三个月', semiannual: '每半年',
@@ -626,7 +627,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=560', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=567', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1062,6 +1063,7 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (path.includes('/with-resources')) return 120000;
   if (/\/matters\/[^/]+\/\d+\/local-links\/select/.test(path) || path.includes('/preservations/renewal-materials/select')) return 125000;
   if (path.includes('/api/case-manager/calendar/sync')) return 10 * 60 * 1000;
+  if (method === 'POST' && path === '/api/case-manager/judicial-messages/scan') return 10 * 60 * 1000;
   if (path.includes('/api/case-manager/calendar/')) return 120000;
   // The batch commits before the optional calendar bridge finishes syncing all groups.
   if (method === 'POST' && path === '/api/case-manager/preservations/batch') return 0;
@@ -1069,6 +1071,7 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (path.includes('/api/case-manager/opponents/recognize')) return 3 * 60 * 1000;
   if (path.includes('/documents/') && path.includes('/browser-download')) return 6 * 60 * 1000;
   // These requests are monitored by live byte progress; large bundles can exceed 30 seconds.
+  if (method === 'POST' && /\/judicial-messages\/\d+\/preservation-scan$/.test(path)) return 180000;
   if (method === 'POST' && /\/judicial-messages\/\d+\/documents\/\d+\/download$/.test(path)) return 0;
   if (method === 'POST' && /\/court-online\/records\/\d+\/archive-all$/.test(path)) return 0;
   if (method !== 'GET') return 30000;
@@ -1494,21 +1497,39 @@ function setTopAddButtonContent(btn, text, narrow) {
 
 function updateTopAdd() {
   const btn = $('topAddBtn');
-  if (!btn) return;
   const menu = $('topAddMenu');
   const caret = $('topAddCaret');
-  const visible = !!tabMeta[activeTab] || activeTab === 'home' || activeTab === 'prepaidExpenses';
-  if (menu) menu.style.display = visible ? 'inline-flex' : 'none';
+  if (!btn || !menu || !caret) return;
+  const calendar = activeTab === 'caseCalendar';
+  const visible = !!tabMeta[activeTab] || ['home', 'prepaidExpenses', 'judicialMessages', 'caseCalendar'].includes(activeTab);
+  menu.style.display = visible ? 'inline-flex' : 'none';
   const narrow = window.matchMedia('(max-width: 900px)').matches;
-  // 下拉里只有「新建系列案件」，其他标签页收起箭头，避免出现无关动作。
-  if (caret) {
-    caret.style.display = (activeTab === 'home' || activeTab === 'cases') && !narrow ? 'inline-flex' : 'none';
-    caret.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline();
-    if (caret.disabled) closeTopAddMenu();
-  }
-  btn.style.display = 'inline-flex';
+  const series = (activeTab === 'home' || activeTab === 'cases') && !narrow;
   btn.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline();
-  if (activeTab === 'prepaidExpenses') {
+  if (btn.disabled || (!series && !calendar) || menu.classList.contains('calendar-add') !== calendar) closeTopAddMenu();
+  menu.classList.toggle('calendar-add', calendar);
+  caret.style.display = series ? 'inline-flex' : 'none';
+  caret.disabled = btn.disabled;
+  btn.style.display = 'inline-flex';
+  if (calendar) {
+    if (!$('calendarAddDropdown')) {
+      $('topAddDropdown').insertAdjacentHTML('beforeend', `<div id="calendarAddDropdown" role="menu" aria-label="选择日程类型">
+        ${Object.entries(REMINDER_ICONS).map(([tab, icon]) => `<button type="button" role="menuitem" tabindex="-1" data-calendar-add="${tab}" onclick="chooseCalendarReminder('${tab}')">${courtIcon(icon)}${esc(tabMeta[tab].label)}</button>`).join('')}
+      </div>`);
+    }
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-controls', 'calendarAddDropdown');
+    btn.setAttribute('aria-expanded', String(menu.classList.contains('open')));
+  } else {
+    btn.removeAttribute('aria-haspopup');
+    btn.removeAttribute('aria-controls');
+    btn.removeAttribute('aria-expanded');
+  }
+  if (calendar || activeTab === 'judicialMessages') {
+    const text = calendar ? '新增日程' : '新增司法短信';
+    setTopAddButtonContent(btn, text, narrow);
+    btn.setAttribute('aria-label', text);
+  } else if (activeTab === 'prepaidExpenses') {
     setTopAddButtonContent(btn, '新增收支', narrow);
     btn.setAttribute('aria-label', '新增团队费用收支记录');
   } else if (tabMeta[activeTab] || activeTab === 'home') {
@@ -1520,28 +1541,31 @@ function updateTopAdd() {
 }
 
 function runTopAddAction() {
+  if (activeTab === 'caseCalendar') return toggleTopAddMenu();
+  if (activeTab === 'judicialMessages') return openManualJudicialImport();
   if (activeTab === 'prepaidExpenses') return openPrepaidEditor();
   if (activeTab === 'cases' || activeTab === 'home') return openNewCaseDetail();
   if (tabMeta[activeTab]) openEditor(activeTab);
 }
 
-// 「新建」旁边的小箭头点开下拉；主按钮始终单击即执行，不再依赖悬停。
+// 日历的主按钮选择事项类型，其他页面保留原有的单击新建和系列案件箭头。
 function toggleTopAddMenu(event) {
   event?.preventDefault();
   event?.stopPropagation();
   const menu = $('topAddMenu');
   const caret = $('topAddCaret');
-  if (!menu || !caret) return;
+  if (!menu || !caret || caret.disabled) return;
   const open = !menu.classList.contains('open');
   setTopAddMenuOpen(open);
-  if (open) $('topAddDropdown')?.querySelector('button')?.focus({ preventScroll: true });
+  if (open) $(activeTab === 'caseCalendar' ? 'calendarAddDropdown' : 'topAddDropdown').querySelector('button').focus({ preventScroll: true });
 }
 
 function setTopAddMenuOpen(open) {
   const menu = $('topAddMenu');
   const caret = $('topAddCaret');
   menu?.classList.toggle('open', !!open);
-  caret?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const trigger = menu?.classList.contains('calendar-add') ? $('topAddBtn') : caret;
+  trigger?.setAttribute('aria-expanded', String(open));
 }
 
 function closeTopAddMenu() {
@@ -1554,18 +1578,39 @@ function chooseNewSeries() {
   openNewSeries();
 }
 
+async function chooseCalendarReminder(tab) {
+  closeTopAddMenu();
+  $('topAddBtn').focus({ preventScroll: true });
+  if (activeTab !== 'caseCalendar') return;
+  const editor = await openEditor(tab);
+  if (editor && state.editing === editor) $('drawerCloseButton').focus({ preventScroll: true });
+}
+
 document.addEventListener('pointerdown', (event) => {
   const menu = $('topAddMenu');
   if (menu?.classList.contains('open') && !menu.contains(event.target)) closeTopAddMenu();
 }, true);
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape') return;
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape', 'Tab'].includes(event.key)) return;
   const menu = $('topAddMenu');
+  const calendar = menu?.classList.contains('calendar-add');
+  if (calendar && menu.contains(event.target) && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    const items = [...$('calendarAddDropdown').querySelectorAll('button')];
+    const index = items.indexOf(event.target);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : event.key === 'ArrowUp' ? (index <= 0 ? items.length - 1 : index - 1) : (index + 1) % items.length;
+    setTopAddMenuOpen(true);
+    items[next].focus();
+    return;
+  }
   if (!menu?.classList.contains('open')) return;
-  event.preventDefault();
-  event.stopPropagation();
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+  } else if (event.key !== 'Tab') return;
   closeTopAddMenu();
-  $('topAddCaret')?.focus({ preventScroll: true });
+  $(calendar ? 'topAddBtn' : 'topAddCaret')?.focus({ preventScroll: true });
 });
 
 let caseListLoadSequence = 0;
@@ -1612,8 +1657,16 @@ function compareReminderItems(a, b, tab) {
 function openSeriesReminderGroup(item) {
   const items = item.group_items || [];
   state.editing = { tab: activeTab, item, mode:'detail' };
-  $('drawerTitle').textContent = `${item.series_title || item.title} · ${item.group_date} · ${items.length}项`;
-  $('drawerBody').innerHTML = `<section class="detail-section"><h3>涉及子案</h3><div class="record-list">${items.map((entry,index)=>`<article class="record-card"><div class="record-card-head"><span>${index+1}. ${esc(entry.series_code||'')} ${esc(entry.child_display_name||entry.title||'')}</span></div><dl class="record-fields"><dt>事项</dt><dd>${esc(entry.todo_title||entry.reminder_type||entry.preservation_type||entry.appeal_type||'')}</dd><dt>时间</dt><dd>${esc(fmt(getReminderSortValue(entry,activeTab)))}</dd><dt class="full-label">详情</dt><dd class="full-value">${esc(entry.notes||entry.location||entry.asset_content||entry.case_no||'')}</dd></dl></article>`).join('')}</div></section>`;
+  matterTitle(REMINDER_ICONS[activeTab], `${tabMeta[activeTab].label}汇总`);
+  const group_items = items.map(entry => ({
+    ...entry, child_display_name: entry.child_display_name || entry.title,
+    item_type: activeTab === 'preservations' ? 'preservation' : entry.item_type,
+    event_type: entry.todo_title || entry.reminder_type || entry.preservation_type || entry.appeal_type,
+    due_at: getReminderSortValue(entry,activeTab),
+    detail: entry.notes || entry.location || entry.asset_content || entry.case_no
+  }));
+  $('drawerBody').innerHTML = seriesAgendaHtml({...item, group_items});
+  makeDetailFieldsCopyable($('drawerBody'));
   $('drawerFoot').innerHTML = `<button class="btn" onclick="closeEditor()">关闭</button><button class="btn primary" onclick="closeEditor(); openSeriesWorkspace(${Number(item.series_id)})">打开系列案件</button>`;
   $('drawerMask').classList.add('show'); $('drawer').classList.add('show','detail-mode');
 }
@@ -1677,7 +1730,7 @@ function listHeroHtml(tab) {
   const dueSegs = isCases ? '' : `<div class="jm-seg" role="tablist" aria-label="期限筛选">${LIST_DUE_OPTIONS.map(([value, label]) => `<button class="jm-seg-item ${state.due === value ? 'active' : ''}" role="tab" aria-selected="${state.due === value}" data-list-due="${value}" onclick="setListDue('${value}')">${label}</button>`).join('')}</div>`;
   const fieldLabel = (LIST_FIELD_OPTIONS.find(([value]) => value === state.searchField) || LIST_FIELD_OPTIONS[0])[1];
   const fieldDd = `<div class="jm-dd" id="listFieldDd"><button type="button" class="jm-field jm-dd-trigger" onclick="toggleListFieldDropdown(event)" aria-haspopup="listbox" aria-expanded="false"><span class="jm-dd-label">${esc(fieldLabel)}</span><i class="jm-dd-caret"></i></button><div class="jm-dd-menu" role="listbox" aria-label="筛选字段">${LIST_FIELD_OPTIONS.map(([value, label]) => `<button type="button" class="jm-dd-option${state.searchField === value ? ' active' : ''}" data-value="${value}">${esc(label)}</button>`).join('')}</div></div>`;
-  const searchField = `<div class="jm-search-field" onclick="if(event.target===this)this.querySelector('input').focus()">${listHeroIcons.search}<input data-apex-page-search aria-label="${esc(listSearchPlaceholder(tab))}" placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="updateListSearch(this,event)" onkeydown="listSearchKey(this,event)"><button type="button" class="list-search-clear" aria-label="清空搜索" title="清空搜索 (Esc)" onclick="clearListSearch(this.previousElementSibling)">×</button></div>`;
+  const searchField = `<div class="jm-search-field" onclick="if(event.target===this)this.querySelector('input').focus()">${listHeroIcons.search}<input data-apex-page-search aria-label="${esc(listSearchPlaceholder(tab))}" placeholder="${esc(listSearchPlaceholder(tab))}" value="${esc(state.q)}" oninput="updateListSearch(this,event)" onkeydown="listSearchKey(this,event)"><button type="button" class="list-search-clear" aria-label="清空搜索" title="清空搜索 (Esc)" onclick="clearListSearch(this.previousElementSibling)"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>`;
   const overdueToggle = isCases ? '' : hideOverdueToggle();
   return `<div class="jm-hero-wrap list-hero-wrap">
       <header class="jm-hero list-hero">

@@ -13,8 +13,6 @@
 .ask-case-file-back { display: inline-flex; align-items: center; gap: 5px; }
 .ask-quark-scope-addcurrent svg,
 .ask-case-file-back svg { width: 13px; height: 13px; display: block; }
-.ask-quark-scope-chip button svg,
-.strategy-keywords button svg { width: 10px; height: 10px; display: block; }
 .ask-case-choice b svg { width: 13px; height: 13px; display: block; }
 .ask-tree-icon { display: inline-flex; align-items: center; }
 .ask-tree-icon svg { width: 15px; height: 15px; display: block; }
@@ -22,10 +20,6 @@
 .ask-cited-card-verified { display: inline-flex; align-items: center; gap: 5px; }
 .ask-source-tag svg,
 .ask-cited-card-verified svg { width: 12px; height: 12px; display: block; }
-.ask-msg-del-btn svg { width: 10px; height: 10px; display: block; }
-.ask-capability-close svg,
-.ask-quark-scope-close svg,
-.ask-strategy-detail-head button svg { width: 15px; height: 15px; display: block; }
 
 /* 面板表面：玻璃 */
 body:not(.dark-mode) .ask-panel {

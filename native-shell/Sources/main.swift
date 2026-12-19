@@ -515,8 +515,9 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
     private var pendingMenuTarget: String?
     private var frontendMonitors: [DirectoryMonitor] = []
     private var frontendReloadWork: DispatchWorkItem?
-    private var frontendPath: String?
+    private let frontendPath = Bundle.main.object(forInfoDictionaryKey: "LegalKBFrontendPath") as? String
     private var frontendFingerprint: String?
+    private var monitoringVerifiedFrontend = false
     // Keep the store alive until the asynchronous macOS consent callback
     // finishes.  The same APEX bundle identity is used by the calendar helper.
     private let calendarStore = EKEventStore()
@@ -733,7 +734,7 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
     }
 
     func applicationDidBecomeActive() {
-        guard automaticFrontendRefresh else { return }
+        guard !checkVerifiedFrontend(), automaticFrontendRefresh else { return }
         let fingerprint = currentFrontendFingerprint()
         if let fingerprint = fingerprint, let previous = frontendFingerprint, fingerprint != previous {
             frontendFingerprint = fingerprint
@@ -797,12 +798,8 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
     }
 
     private func configureFrontendMonitor() {
-        guard
-            let path = Bundle.main.object(forInfoDictionaryKey: "LegalKBFrontendPath") as? String,
-            FileManager.default.fileExists(atPath: path)
-        else { return }
-
-        frontendPath = path
+        guard let path = frontendPath, !path.isEmpty, !checkVerifiedFrontend(),
+              FileManager.default.fileExists(atPath: path) else { return }
         let watchedFiles = [
             "index.html",
             "style.css",
@@ -821,6 +818,40 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
         frontendFingerprint = currentFrontendFingerprint()
     }
 
+    // The private launcher atomically replaces active only after the new service
+    // starts. Watch its parent so the descriptor survives successive replacements.
+    @discardableResult
+    private func checkVerifiedFrontend() -> Bool {
+#if STELLA_SOURCE || STELLA_PUBLIC
+        return false
+#else
+        guard let path = frontendPath, !path.isEmpty else { return false }
+        let store = URL(fileURLWithPath: path, isDirectory: true)
+            .deletingLastPathComponent().appendingPathComponent(".private/verified-service")
+        let active = store.appendingPathComponent("active")
+        if !monitoringVerifiedFrontend {
+            guard FileManager.default.fileExists(atPath: active.path) else { return false }
+            monitoringVerifiedFrontend = true
+            frontendFingerprint = nil
+            frontendMonitors = [DirectoryMonitor(path: store.path) { [weak self] in
+                self?.checkVerifiedFrontend()
+            }].compactMap { $0 }
+        }
+        // Never fall back to an unfinished working tree if a marker is unreadable.
+        guard let release = try? String(contentsOf: active, encoding: .ascii),
+              release.count == 18, release.hasPrefix("r-"), release.dropFirst(2).allSatisfy({ $0.isHexDigit }),
+              let revision = try? String(contentsOf: store.appendingPathComponent(release)
+                  .appendingPathComponent("frontend-revision"), encoding: .ascii),
+              revision.count == 16, revision.allSatisfy({ $0.isHexDigit }) else { return true }
+        let previous = frontendFingerprint
+        frontendFingerprint = revision
+        if let previous = previous, revision != previous, automaticFrontendRefresh, !isWaitingForBackend {
+            reloadApplication()
+        }
+        return true
+#endif
+    }
+
     private func currentFrontendFingerprint() -> String? {
         guard let path = frontendPath else { return nil }
         let watchedFiles = ["index.html", "style.css", "app.js", "search-shortcut.js"]
@@ -837,7 +868,7 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
     private func scheduleFrontendReload() {
         frontendReloadWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, !self.checkVerifiedFrontend() else { return }
             if self.automaticFrontendRefresh {
                 self.frontendFingerprint = self.currentFrontendFingerprint()
                 self.reloadApplication()

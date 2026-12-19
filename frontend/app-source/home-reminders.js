@@ -479,7 +479,9 @@ function sendToCaseManagerReminder(item) {
   frame.addEventListener('load', send, { once: true });
 }
 
-function sendToMailReminder(item) {
+function sendToMailReminder(item, caseSource = null) {
+  const originTab = caseSource && getCaseManagerTabForMessageSource(caseSource);
+  const fromInbox = originTab && originTab.id === tabState.activeTabId;
   const account = ['qq_mail', 'qq_exmail', 'netease_exmail'].includes(item.target?.account)
     ? item.target.account : 'qq_mail';
   if (account === 'qq_exmail') openQqExmailTab();
@@ -490,12 +492,15 @@ function sendToMailReminder(item) {
     : account === 'netease_exmail' ? TAB_TYPES.NETEASE_EXMAIL : TAB_TYPES.QQ_MAIL;
   const tab = tabState.tabs.find(entry => entry.id === tabState.activeTabId && entry.type === type);
   const frame = tab ? document.getElementById(tab.id)?.querySelector('iframe') : null;
-  if (!frame || !item.target?.uid) return;
+  if (!frame) return;
+  // Bound to this visit only. Never persist a reminder target in the tab snapshot.
+  frame.caseInboxTabId = fromInbox ? originTab.id : null;
+  if (!item.target?.uid) return;
   const send = () => frame.contentWindow?.postMessage({
     type: 'openHomeReminderMail', uid: item.target.uid, cache_scope: item.target.cache_scope,
   }, location.origin);
-  send();
-  frame.addEventListener('load', send, { once: true });
+  if (frame.contentDocument?.URL !== 'about:blank' && frame.contentDocument?.readyState === 'complete') send();
+  else frame.addEventListener('load', send, { once: true });
 }
 
 async function openHomeReminderItem(item) {

@@ -131,6 +131,91 @@ class CustomAIProviderTests(unittest.IsolatedAsyncioTestCase):
         result = response.json()
         self.assertEqual(calls,[model]);self.assertEqual(result['ai']['requested_model'],model);self.assertEqual(result['ai']['model'],model)
 
+    def test_sms_settings_filter_private_catalog_and_preserve_purpose_selection(self):
+        provider = ai_custom.save({
+            'name': '示例服务', 'api_url': 'https://example.test/v1', 'api_key': 'fixture-credential-only',
+            'models': ['general', 'notice', 'hidden'],
+        })
+        unconfigured = ai_custom.save({
+            'name': '未配置服务', 'api_url': 'https://other.example.test/v1', 'models': ['no-key'],
+        })
+        ai_config.refresh_custom_models()
+        default, notice, hidden = [provider['id'] + ':' + name for name in provider['models']]
+        no_key = unconfigured['id'] + ':no-key'
+        other = {'summary': default, 'hearing_notice': notice}
+        ai_config.save_ai_prefs({'default_provider': provider['id'], 'default_model': default,
+                                 'hidden_models': [hidden], 'purpose_models': other})
+        client, _ = case_manager_client(Path(self.directory.name) / 'sms-settings.db')
+        self.addCleanup(client.close)
+        url = '/api/case-manager/judicial-messages/settings'
+
+        def read():
+            response = client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn('fixture-credential-only', response.text)
+            self.assertNotIn('api_key', response.text)
+            self.assertNotIn('hmac_secret', response.text)
+            return response.json()
+
+        data = read()
+        policy = data['ai_model_policy']
+        self.assertEqual(policy['selected'], '')
+        self.assertEqual(data['ai_model'], policy['default_model'])
+        self.assertEqual(policy['default_model'], default)
+        self.assertEqual(policy['default_label'], ai_config.ask_model_label(default))
+        self.assertEqual(policy['current_label'], policy['default_label'])
+        self.assertTrue(policy['configured'])
+        self.assertFalse(policy['hidden'])
+        groups = {group['provider']: group for group in policy['groups']}
+        self.assertNotIn(unconfigured['id'], groups)
+        group = groups[provider['id']]
+        self.assertEqual(group['name'], provider['name'])
+        self.assertTrue(group['label'])
+        self.assertCountEqual(group['models'], [
+            {'value': model, 'label': ai_config.ask_model_label(model)} for model in (default, notice)
+        ])
+        self.assertCountEqual(data['available_models'], [
+            model['value'] for item in policy['groups'] for model in item['models']
+        ])
+        self.assertNotIn(hidden, data['available_models'])
+        self.assertNotIn(no_key, data['available_models'])
+
+        # Editing a read interval must not turn a following model into a fixed choice.
+        self.assertEqual(client.put(url, json={'poll_interval_seconds': 600}).status_code, 200)
+        self.assertEqual(ai_config.load_ai_prefs()['purpose_models'], other)
+        for invalid in (hidden, no_key):
+            with self.subTest(model=invalid):
+                rejected = client.put(url, json={'ai_model': invalid, 'poll_interval_seconds': 900})
+                self.assertEqual(rejected.status_code, 400)
+                self.assertEqual(read()['poll_interval_seconds'], 600)
+                self.assertEqual(ai_config.load_ai_prefs()['purpose_models'], other)
+
+        selected = client.put(url, json={'ai_model': notice})
+        self.assertEqual(selected.status_code, 200)
+        self.assertNotIn('fixture-credential-only', selected.text)
+        self.assertEqual(read()['ai_model_policy']['selected'], notice)
+        self.assertEqual(ai_config.effective_purpose_model('judicial_messages'), notice)
+        prefs = ai_config.load_ai_prefs()
+        self.assertEqual(prefs['purpose_models'], {**other, 'judicial_messages': notice})
+        ai_config.save_ai_prefs({**prefs, 'hidden_models': [hidden, notice]})
+        self.assertEqual(client.put(url, json={'ai_enabled': False}).status_code, 200)
+        # Older clients submit the selected ID on every save, even when unchanged.
+        self.assertEqual(client.put(url, json={'ai_model': notice}).status_code, 200)
+        saved = read()
+        self.assertTrue(saved['ai_model_policy']['hidden'])
+        self.assertEqual(saved['ai_model_policy']['selected'], notice)
+        self.assertNotIn(notice, saved['available_models'])
+        self.assertEqual(saved['ai_model'], notice)
+
+        # Pinning the current default and following it must remain distinguishable.
+        self.assertEqual(client.put(url, json={'ai_model': default}).status_code, 200)
+        self.assertEqual(read()['ai_model_policy']['selected'], default)
+        self.assertEqual(client.put(url, json={'ai_model': ''}).status_code, 200)
+        following = read()
+        self.assertEqual(following['ai_model_policy']['selected'], '')
+        self.assertEqual(following['ai_model'], default)
+        self.assertEqual(ai_config.load_ai_prefs()['purpose_models'], other)
+
     async def test_sms_analysis_uses_central_purpose_instead_of_legacy_db_model(self):
         from backend import judicial_messages as jm
 

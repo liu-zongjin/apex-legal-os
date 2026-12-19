@@ -10,35 +10,80 @@ from itertools import zip_longest
 import jieba
 
 from .article_paragraphs import _plain_article_text, rebuild_article_paragraphs
-from .legal_provisions import _int_to_chinese_number, _legal_provision_locators, _legal_provision_numbers
+from .legal_provisions import (
+    _int_to_chinese_number, _legal_provision_locators, _legal_provision_numbers,
+    exact_provision_requests, law_title_key, matches_law_title,
+)
 
 
 _PROVISION_HEADING_RE = re.compile(
-    r'(?m)^[ \t\u3000]*第(?:\d{1,5}|[零〇一二两三四五六七八九十百千万]+)条'
-    r'(?=[ \t\u3000]|$)'
+    r'(?m)^[ \t\u3000]*(第(?:\d{1,5}|[零〇一二两三四五六七八九十百千万]+)条(?:之[一二三四五六七八九十]+)?)'
+    r'(?=[ \t\u3000\r【]|$)'
 )
+
+
+def _provision_spans(content, numbers):
+    """Locate unique headings in one text pass, retaining subitems and exact offsets."""
+    plain = _plain_article_text(content)
+    wanted = {label: n for n in numbers for label in (f'第{n}条', f'第{_int_to_chinese_number(n)}条')}
+    found = {}
+    headings = list(_PROVISION_HEADING_RE.finditer(plain))
+    for i, match in enumerate(headings):
+        number = wanted.get(match[1])
+        if number is None:
+            continue
+        start = match.start(1)
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(plain)
+        text = plain[start:end].rstrip()
+        if number in found or text == match[1]:
+            found[number] = None
+        else:
+            found[number] = dict(number=number, text=text, heading=match[1],
+                                 char_start=start, char_end=start + len(text))
+    return found
 
 
 def _extract_provision_from_text(content: str, number: int) -> str:
     """Extract one complete provision, including its list items, from article text."""
-    plain = _plain_article_text(content)
-    if not plain:
-        return ""
-    locators = (f'第{number}条', f'第{_int_to_chinese_number(number)}条')
-    matches = []
-    for locator in locators:
-        pattern = re.compile(
-            rf'(?m)^[ \t\u3000]*{re.escape(locator)}(?=[ \t\u3000]|$)'
-        )
-        match = pattern.search(plain)
-        if match:
-            matches.append(match)
-    if not matches:
-        return ""
-    match = min(matches, key=lambda item: item.start())
-    next_heading = _PROVISION_HEADING_RE.search(plain, match.end())
-    end = next_heading.start() if next_heading else len(plain)
-    return plain[match.start():end].strip()
+    return (_provision_spans(content, [number]).get(number) or {}).get('text', '')
+
+
+def find_exact_provisions(question, conn, article_ids=None, *, requests=None):
+    """Resolve every (title, number) or defer. One version must cover each title."""
+    targets = requests if requests is not None else exact_provision_requests(question)
+    if not targets or article_ids == []:
+        return None
+    allowed = set(article_ids) if article_ids is not None else None
+    titles = [(row['id'], row['title']) for row in conn.execute("SELECT id,title FROM articles")
+              if allowed is None or row['id'] in allowed]
+    articles = {}
+    for title, number in targets:
+        key = law_title_key(title)
+        if key not in articles:
+            matches = [(i, t) for i, t in titles if matches_law_title(t, key)]
+            if not key or len(matches) != 1:
+                return None
+            ident, actual_title = matches[0]
+            row = conn.execute('SELECT content,source_url,source_filename FROM articles WHERE id=?', (ident,)).fetchone()
+            source = row['source_url'] or row['source_filename'] or ''
+            numbers = [n for name, n in targets if law_title_key(name) == key]
+            spans = _provision_spans(row['content'] or '', numbers)
+            articles[key] = (ident, actual_title, source, spans)
+        if not articles[key][-1].get(number):
+            return None
+
+    provisions = []
+    for title, number in targets:
+        ident, actual_title, source, spans = articles[law_title_key(title)]
+        span = spans[number]
+        paragraph = conn.execute(
+            """SELECT paragraph_index FROM article_paragraphs
+               WHERE article_id=? AND char_start<=? AND char_end>?
+               ORDER BY char_start DESC LIMIT 1""", (ident, span['char_start'], span['char_start'])).fetchone()
+        provisions.append(dict(**span, article_id=ident, title=actual_title, source=source,
+                               paragraph_index=paragraph['paragraph_index'] if paragraph else None))
+    first = provisions[0]
+    return dict(id=first['article_id'], title=first['title'], source=first['source'], provisions=provisions)
 
 
 def escape_like_pattern(pattern: str) -> str:
@@ -229,7 +274,7 @@ def _task_article_sql(score_cases, scope_clause, keywords, locators, groups):
 
 def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: list = None, *, task_queries=()):
     """Rank article excerpts within the requested scope and one shared term/result budget."""
-    if task_queries and article_ids is not None and not article_ids:
+    if article_ids is not None and not article_ids:
         return []
     if task_queries and not supports_task_article_search():
         task_queries = ()
@@ -295,11 +340,8 @@ def search_articles_for_qa(question: str, conn, top_k: int = 8, article_ids: lis
             return ""
 
         # 精确条号问题优先返回目标条文，而不是让通用滑窗被法规名称、年份等高频词带偏。
-        exact_parts = []
-        for number in numbers:
-            part = _extract_provision_from_text(content, number)
-            if part and part not in exact_parts:
-                exact_parts.append(part)
+        spans = _provision_spans(content, numbers) if numbers else {}
+        exact_parts = [spans[n]['text'] for n in numbers if spans.get(n)]
         if exact_parts:
             exact_text = "\n\n".join(exact_parts)
             return exact_text[:max_len]
@@ -451,6 +493,8 @@ def _question_keywords(question: str) -> list:
 
 def search_paragraphs_for_qa(question: str, conn, top_k: int = 10, article_ids: list = None) -> list:
     """Return paragraph-level snippets with stable REF ids for verifiable answers."""
+    if article_ids is not None and not article_ids:
+        return []
     keywords = _question_keywords(question)
     if not keywords:
         return []

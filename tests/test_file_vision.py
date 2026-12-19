@@ -114,11 +114,16 @@ class FileVisionTests(unittest.TestCase):
 
     def test_visual_batches_send_native_material_only_once_and_keep_every_page(self):
         from backend import file_vision
-        rows=[{'relative_path':'text','display_name':'匿名文字材料','chunk_index':0,'locator':'全文','chunk_text':'UNIQUE_NATIVE_ORIGINAL\n'+'原文否定条件。'*300}]
+        from backend.ai_citation_reviews import CHECKS
+        check = CHECKS['speaker']
+        rows=[{'relative_path':'text','display_name':'匿名文字材料','chunk_index':0,'locator':'全文',
+               'review_check':check, 'chunk_text':'UNIQUE_NATIVE_ORIGINAL\n'+'原文否定条件。'*300}]
         sent=[]
         async def call(model,messages):
             ai_context.guard_messages(messages,5000,model=model)
             sent.append(json.dumps(messages,ensure_ascii=False))
+            if check in messages[0]['content']:
+                return '文件开头写明“' + check + '”[FILE:1]', '', model
             return '本批已阅读，文字原文约定未经书面同意不得转让。','',model
         async def run():
             token=ai_input.SCOPE.set(ai_input.new_scope('完整阅读'))
@@ -129,6 +134,8 @@ class FileVisionTests(unittest.TestCase):
             result=asyncio.run(run())
         self.assertGreater(result[-1],1)
         self.assertEqual(sum('UNIQUE_NATIVE_ORIGINAL' in text for text in sent),1)
+        self.assertEqual(sum(check in text for text in sent), 1)
+        self.assertIn('待核实', sent[-1])
         # Eight original pages reach exactly one visual request apiece; synthesis has no images.
         self.assertEqual(sum(text.count('image_url')//2 for text in sent),8)
         self.assertEqual(len(sent),result[-1]+1)

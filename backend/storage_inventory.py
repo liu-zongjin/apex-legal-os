@@ -241,11 +241,11 @@ def _storage_db_table_group(name: str):
             "title": "知识库文章与全文检索",
             "purpose": "文章正文、摘要、段落和全文检索索引，是主数据库体积的主要来源。",
         }
-    if name in {"notes", "article_list_pins", "article_tag_pins"} or name.startswith("tag_"):
+    if name in {"notes", "article_questions", "article_list_pins", "article_tag_pins"} or name.startswith("tag_"):
         return {
             "id": "article_meta",
-            "title": "文章笔记与标签",
-            "purpose": "阅读笔记、置顶状态、标签目录和分组信息。",
+            "title": "文章笔记、问答与标签",
+            "purpose": "阅读笔记、选文问答、置顶状态、标签目录和分组信息。",
         }
     if name.startswith("case_manager_"):
         return {

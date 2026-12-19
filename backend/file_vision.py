@@ -129,9 +129,11 @@ async def read_visual_pages(files, model, call_ai, progress=None, prewarm_citati
     return output
 
 
-async def answer(question, rows, files, model, skill, call_ai, extra='', progress=None, repeat_text=False):
+async def answer(question, rows, files, model, skill, call_ai, extra='', progress=None, repeat_text=False,
+                 *, batch_warnings=None):
     from . import ai_input, ai_context
-    from .case_files import _file_question_messages, _answer_complete_files, _file_task_plan
+    from .ask_combined import guard_review_echoes
+    from .case_files import _FILE_MARKER, _file_question_messages, _answer_complete_files, _file_task_plan
     loop = asyncio.get_running_loop()
     pages, fingerprints = [], {}
     native_rows = list(rows)
@@ -154,7 +156,8 @@ async def answer(question, rows, files, model, skill, call_ai, extra='', progres
     if not pages:
         if not rows:
             raise HTTPException(400, '所选文件没有可读取的文字或视觉页面')
-        return await _answer_complete_files(question, rows, model, skill, call_ai, extra, progress)
+        return await _answer_complete_files(question, rows, model, skill, call_ai, extra, progress,
+                                            batch_warnings=batch_warnings)
     ceiling = ai_context.model_budget(model) - 9000
     scope = ai_input.SCOPE.get() or {}
     usage = scope.get('usage')
@@ -172,7 +175,9 @@ async def answer(question, rows, files, model, skill, call_ai, extra='', progres
     # first through the same complete batching path and label the resulting notes.
     text_messages = _file_question_messages(question, rows, rows, False, skill, extra)
     if ai_input.size(text_messages) + 4096 > ceiling and rows:
-        notes, _, _, rows, _ = await _answer_complete_files(question, rows, model, skill, call_ai, extra, progress)
+        notes, _, _, rows, _ = await _answer_complete_files(question, rows, model, skill, call_ai, extra, progress,
+                                                              batch_warnings=batch_warnings)
+        notes = guard_review_echoes(notes, rows, batch_warnings, file_marker=_FILE_MARKER)
         text_messages = [{'role': 'system', 'content': skill},
                          {'role': 'user', 'content': f'任务：{question}\n以下为已完整分批阅读文字文件的分析：\n{notes}\n{extra}' + _file_task_plan()}]
     all_rows = [*rows, *pages]
@@ -206,7 +211,7 @@ async def answer(question, rows, files, model, skill, call_ai, extra='', progres
         current.extend(blocks); encoded_size += len(url)
     if current:
         await flush(current)
-    answer_text = '\n\n'.join(answers)
+    answer_text = guard_review_echoes('\n\n'.join(answers), rows, batch_warnings, file_marker=_FILE_MARKER)
     if len(answers) > 1:
         synthesis = [{'role': 'system', 'content': skill + '\n以下各批均已实际读取视觉页面。按当前任务合并，保留不同文件、各页重要事实、差异与 [FILE:n] 页码引用；不得添加新事实。'},
                      {'role': 'user', 'content': f'任务：{question}\n\n逐批分析：\n{answer_text}' + _file_task_plan()}]

@@ -84,7 +84,11 @@ async def call_ai_with_fallback(
     messages: List[Dict[str, str]],
     temperature: float = 0.1,
     max_tokens: int = 1200,
+    *,
+    single_attempt: bool = False,
+    quote_review: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
+    single_attempt = single_attempt or quote_review
     async def request(selected: str):
         url, key, real_model = api_config(selected)
         if not key:
@@ -109,7 +113,7 @@ async def call_ai_with_fallback(
             headers = opencode_request_headers(key)
         # 工具规划只需很短的 JSON。网关在响应前断开时重试一次即可；
         # 不把超时重试留给这里，避免占满问答总时长。
-        for attempt, delay in enumerate((0.0, 0.8)):
+        for attempt, delay in enumerate((0.0,) if single_attempt else (0.0, 0.8)):
             if delay:
                 await asyncio.sleep(delay)
             try:
@@ -133,13 +137,13 @@ async def call_ai_with_fallback(
                         ai_input.record_response(data, attempt_cost, url)
                         return response, data
             except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError):
-                if attempt == 1:
+                if single_attempt or attempt == 1:
                     raise
         raise RuntimeError("AI 请求未返回结果")
 
     response, data = await request(model)
     actual_model = model
-    fallback = fallback_model()
+    fallback = model if single_attempt else fallback_model()
     if response.status_code in FALLBACK_STATUS_CODES and model != fallback and not has_image_input(messages):
         response, data = await request(fallback)
         actual_model = fallback

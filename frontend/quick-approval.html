@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f5f7">
   <title>快速报批</title>
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <style>
     :root {
@@ -136,7 +136,7 @@
     @media (max-width: 520px) { .card { padding: 16px; } .form-footer { align-items: stretch; flex-direction: column; } .primary-button { width: 100%; } .type-popover { max-height: 300px; } }
     @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
   </style>
-<script src="/static/apex-downloads.js?v=2026101903"></script></head>
+<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script></head>
 <body>
   <main class="page">
     <header class="head">
@@ -211,7 +211,7 @@
 
   <div id="connectionModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="connectionTitle">
     <section class="modal-card">
-      <div class="modal-head"><h2 id="connectionTitle">连接明思账号</h2><button id="closeConnectionButton" class="close-button" type="button" aria-label="关闭">×</button></div>
+      <div class="modal-head"><h2 id="connectionTitle">连接明思账号</h2><button id="closeConnectionButton" class="close-button" type="button" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
       <p id="accountHint" class="muted">账号密码仅保存在本机钥匙串，会议室预定和文书工具会共享这条登录状态。</p>
       <div id="connectedAccount" class="account-state" hidden><span>已保存账号</span><strong id="accountMasked">—</strong></div>
       <div id="credentialFields" class="credential-fields">
@@ -288,7 +288,7 @@
       }
       function renderTypeTrigger() { const category = selectedCategory(), subtype = selectedSubtype(); $('typeTrigger').textContent = subtype ? `${category.name} / ${subtype.name}` : category ? `${category.name} / 请选择子类` : '请选择'; $('typeTrigger').classList.toggle('has-value', !!category); updateSubmitState(); }
       function closeTypePopover() { $('typePopover').classList.remove('visible'); $('typeTrigger').setAttribute('aria-expanded', 'false'); }
-      function renderFiles() { $('fileList').innerHTML = state.files.map((file, index) => { const extension = file.name.includes('.') ? file.name.split('.').pop().slice(0, 4) : 'file'; return `<div class="file-row"><div class="file-badge">${escapeHtml(extension)}</div><div class="file-info"><div class="file-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</div><div class="file-size">${formatSize(file.size)}</div></div><button class="remove-file" type="button" data-file-index="${index}" aria-label="移除 ${escapeHtml(file.name)}">×</button></div>`; }).join(''); $('fileList').querySelectorAll('[data-file-index]').forEach(button => button.onclick = () => { state.files.splice(Number(button.dataset.fileIndex), 1); renderFiles(); }); updateSubmitState(); }
+      function renderFiles() { $('fileList').innerHTML = state.files.map((file, index) => { const extension = file.name.includes('.') ? file.name.split('.').pop().slice(0, 4) : 'file'; return `<div class="file-row"><div class="file-badge">${escapeHtml(extension)}</div><div class="file-info"><div class="file-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</div><div class="file-size">${formatSize(file.size)}</div></div><button class="remove-file" type="button" data-file-index="${index}" aria-label="移除 ${escapeHtml(file.name)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>`; }).join(''); $('fileList').querySelectorAll('[data-file-index]').forEach(button => button.onclick = () => { state.files.splice(Number(button.dataset.fileIndex), 1); renderFiles(); }); updateSubmitState(); }
       function renderProjects(items) { const list = Array.isArray(items) ? items : []; $('projectOptions').innerHTML = list.length ? list.map((item, index) => `<button class="project-option" type="button" data-project-index="${index}">${escapeHtml(item.name || item.id)}<small>${escapeHtml([item.casecode, item.id].filter(Boolean).join(' · '))}</small></button>`).join('') : '<span class="project-note" style="padding:8px 10px">未找到匹配项目，请更换关键词。</span>'; $('projectOptions').classList.add('visible'); $('projectOptions').querySelectorAll('[data-project-index]').forEach(button => button.onclick = () => { const item = list[Number(button.dataset.projectIndex)]; state.projectId = String(item.id || ''); state.projectName = String(item.name || item.id || ''); state.departmentId = String(item.department_id || ''); $('projectSearch').value = state.projectName; $('projectNote').textContent = `已选择：${state.projectName}${item.casecode ? `（${item.casecode}）` : ''}`; $('projectOptions').classList.remove('visible'); updateSubmitState(); }); }
       let projectSearchTimer = null;
       async function searchProjects(keyword) { if (!state.connected) return; const query = String(keyword || '').trim(); if (!query) { $('projectOptions').classList.remove('visible'); return; } clearTimeout(projectSearchTimer); projectSearchTimer = window.setTimeout(async () => { try { const result = await quickApi('/projects?keyword=' + encodeURIComponent(query) + '&page=1&limit=20'); state.projects = result.items || []; renderProjects(state.projects); } catch (error) { $('projectNote').textContent = displayError(error); } }, 260); }

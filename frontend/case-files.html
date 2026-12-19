@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>案件文件</title>
   <script src="/static/color-theme.js?v=9"></script>
@@ -146,7 +146,7 @@
   <script defer src="/static/automation-filing-menus.js?v=20261215settings"></script>
   <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
-<script src="/static/apex-downloads.js?v=2026101903"></script></head>
+<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script></head>
 <body>
 <main class="app">
   <header class="titlebar">
@@ -174,7 +174,7 @@
   <footer class="statusbar"><span class="selection-summary" id="selectionSummary">按住 Command 可跨目录多选</span><span class="path-summary" id="pathSummary"></span></footer>
 </main>
 <div class="mask" id="dialogMask"><section class="dialog"><h3 id="dialogTitle"></h3><p id="dialogText"></p><div id="dialogBody"></div><div class="dialog-actions"><button class="btn" id="dialogCancel">取消</button><button class="btn primary" id="dialogConfirm">确认</button></div></section></div>
-<div class="preview-mask" id="previewMask" aria-hidden="true"><section class="preview-panel" role="dialog" aria-modal="true" aria-labelledby="previewTitle"><header class="preview-head"><span></span><strong id="previewTitle">快速查看</strong><button class="preview-close" id="previewClose" aria-label="关闭预览">×</button></header><div class="preview-body" id="previewBody"></div><footer class="preview-foot">按空格键或 Esc 关闭快速查看</footer></section></div>
+<div class="preview-mask" id="previewMask" aria-hidden="true"><section class="preview-panel" role="dialog" aria-modal="true" aria-labelledby="previewTitle"><header class="preview-head"><span></span><strong id="previewTitle">快速查看</strong><button class="preview-close" id="previewClose" aria-label="关闭预览"><i class="apex-close-icon" aria-hidden="true"></i></button></header><div class="preview-body" id="previewBody"></div><footer class="preview-foot">按空格键或 Esc 关闭快速查看</footer></section></div>
 <div class="toast" id="toast"></div>
 <script>
   const $=id=>document.getElementById(id);const params=new URLSearchParams(location.search);const caseId=Number(params.get('case_id')||0);const suppliedTitle=params.get('title')||'案件文件';const workflowPicker=params.get('workflow_picker')==='1';let workflowActive=true,workflowAllowFolders=false,workflowFoldersOnly=false,workflowAiOnly=false,workflowMultiple=false,workflowSingle=false,hideAnalyzed=false,analyzedPaths=new Set();const archivePicker=params.get('archive_picker')==='1'||workflowPicker;function pickerEvent(type){return workflowPicker?type.replace('apex:archive-','apex:workflow-'):type;}if(workflowPicker){document.documentElement.classList.add('workflow-picker');document.getElementById('archiveAssignBtn').textContent='添加到本次任务';}
@@ -230,7 +230,7 @@
   const finderTagColors=new Set(['red','orange','blue','yellow','green','purple','gray']);
   function finderTagHtml(tags){const list=Array.isArray(tags)?tags.map(tag=>({color:String(tag?.color||''),name:String(tag?.name||'')})).filter(tag=>finderTagColors.has(tag.color)):[];if(!list.length)return'';const label=list.map(tag=>tag.name).filter(Boolean).join('、');return`<span class="finder-tags"${label?` title="访达标签：${esc(label)}" aria-label="访达标签：${esc(label)}"`:''}>${list.map(tag=>`<span class="finder-tag-dot ${tag.color}" aria-hidden="true"></span>`).join('')}</span>`}
   const finderColorOptions=[{index:6,color:'red',label:'红色'},{index:7,color:'orange',label:'橙色'},{index:3,color:'blue',label:'蓝色'},{index:5,color:'yellow',label:'黄色'},{index:4,color:'green',label:'绿色'},{index:2,color:'purple',label:'紫色'},{index:1,color:'gray',label:'灰色'}];
-  function finderColorMenuHtml(folderPath){const targetCall=folderPath===undefined?'':`,decodeURIComponent('${encodePath(folderPath)}')`,label=folderPath===undefined?'设置颜色':'设置当前文件夹及全部内容颜色';return`<div class="menu-folder-label">${label}</div><div class="menu-color-group" role="group" aria-label="设置访达颜色">${finderColorOptions.map(option=>`<button type="button" class="menu-color-option" title="${option.label}" aria-label="设置为${option.label}" onclick="setFinderColor(${option.index}${targetCall})"><span class="finder-tag-dot ${option.color}" aria-hidden="true"></span></button>`).join('')}<button type="button" class="menu-color-option clear" title="移除颜色" aria-label="移除访达颜色" onclick="setFinderColor(null${targetCall})">×</button></div>`}
+  function finderColorMenuHtml(folderPath){const targetCall=folderPath===undefined?'':`,decodeURIComponent('${encodePath(folderPath)}')`,label=folderPath===undefined?'设置颜色':'设置当前文件夹及全部内容颜色';return`<div class="menu-folder-label">${label}</div><div class="menu-color-group" role="group" aria-label="设置访达颜色">${finderColorOptions.map(option=>`<button type="button" class="menu-color-option" title="${option.label}" aria-label="设置为${option.label}" onclick="setFinderColor(${option.index}${targetCall})"><span class="finder-tag-dot ${option.color}" aria-hidden="true"></span></button>`).join('')}<button type="button" class="menu-color-option clear" title="移除颜色" aria-label="移除访达颜色" onclick="setFinderColor(null${targetCall})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>`}
   function scrollKey(path){return path||'__case_root__'}
   function captureScrollPositions(){const columns=$('columns');if(columns)state.horizontalScroll=columns.scrollLeft;document.querySelectorAll('.column[data-column-path]').forEach(column=>{const list=column.querySelector('.column-list');if(list)state.scrollPositions.set(scrollKey(column.dataset.columnPath||''),list.scrollTop)})}
   function applyScrollPositions(){document.querySelectorAll('.column[data-column-path]').forEach(column=>{const list=column.querySelector('.column-list'),saved=state.scrollPositions.get(scrollKey(column.dataset.columnPath||''));if(list&&Number.isFinite(saved))list.scrollTop=saved});const columns=$('columns');if(columns)columns.scrollLeft=state.horizontalScroll}

@@ -50,8 +50,8 @@ function detailHtml(tab, item) {
         ['起算时间', p => dateOnly(p.start_at)],
         ['截止时间', p => dateOnly(p.deadline_at)],
         ['期限（年）', p => p.period_years || ''],
-        ['保全财产内容', p => p.asset_content, true],
-        ['备注', p => p.notes, true],
+        ['保全财产内容', p => formatPreservationText(p.asset_content), true],
+        ['备注', p => formatPreservationText(p.notes), true],
         ['更新时间', p => fmt(p.updated_at)]
       ])}
       ${recordList('上诉/异议期', item.appeals || [], a => a.reminder_status || `${dateOnly(a.deadline_at)} ${a.appeal_type || ''}`, [
@@ -75,65 +75,7 @@ function detailHtml(tab, item) {
       ${courtOnlineActivityPanel(item)}
     `;
   }
-  if (tab === 'todos') {
-    return detailSection('待办事项', [
-      ['案件名称', item.title],
-      ['待办事项', item.todo_title],
-      ['首次提醒时间', fmt(item.remind_at)],
-      ['重复提醒', TODO_RECURRENCE_LABELS[item.recurrence] || '不重复'],
-      ['状态', item.status],
-      ['备注', item.notes, true],
-      ['更新时间', fmt(item.updated_at)]
-    ]);
-  }
-  if (tab === 'hearings') {
-    return `
-      ${detailSection('开庭提醒', [
-        ['案件名称', item.title],
-        ['类型', item.reminder_type],
-        ['开庭时间', fmt(item.hearing_at)],
-        ['开庭地点', item.location],
-        ['更新时间', fmt(item.updated_at)]
-      ])}
-      ${miniTable('案号及受理机构', ['案号','受理机构'], caseNoCourtRows(item.case_no, item.court))}
-      <div id="hearingContactSection" data-contact-token="drawer-hearing-${Number(item.id || 0)}" data-contact-case-id="${Number(item.case_id || 0)}"><section class="detail-section contact-section"><h3>联系与备忘</h3><div class="contact-hub"><div class="contact-hub-grid"><span class="contact-empty">正在加载联系方式…</span></div></div></section></div>
-    `;
-  }
-  if (tab === 'preservations') {
-    return preservationRenewalDetailHtml(item) + detailSection('财产保全', [
-      ['案件名称', item.title],
-      ['类型', item.preservation_type],
-      ['保全财产内容', item.asset_content],
-      ['起算时间', dateOnly(item.start_at)],
-      ['截止时间', dateOnly(item.deadline_at)],
-      ['期限（年）', item.period_years ?? ''],
-      ['原保全法院', item.renewal_court],
-      ['备注', item.notes],
-      ['更新时间', fmt(item.updated_at)]
-    ]);
-  }
-  const appealDates = item.reminder_status ? [
-    ['状态', item.reminder_status],
-    [item.reminder_status === '待核送达日' ? '短信接收日期' : '判决送达日期', dateOnly(item.start_at)],
-    ['核对说明', item.notes, true],
-  ] : [
-    ['起算时间', dateOnly(item.start_at)],
-    ['期限（天）', item.period_days ?? ''],
-    ['截止时间', dateOnly(item.deadline_at)],
-  ];
-  return `
-    ${detailSection('上诉/异议期', [
-      ['案件名称', item.title],
-      ['类型', item.appeal_type],
-      ...appealDates,
-      ['更新时间', fmt(item.updated_at)]
-    ])}
-    ${miniTable('案号及受理机构', ['案号','受理机构'], caseNoCourtRows(item.case_no, item.court))}
-    ${detailSection('联系方式', [
-      ['裁判机关经办人联系方式', item.court_contact, true],
-      ['委托方及对方联系方式', item.party_contact, true]
-    ])}
-  `;
+  return matterDetailHtml(tab, item);
 }
 
 function preservationRenewalDetailHtml(item) {
@@ -160,14 +102,19 @@ function preservationRenewalDetailContent(item) {
     ${label ? `<div class="preservation-renewal-callout" data-tone="${generated ? 'success' : item.renewal_status === 'failed' ? 'attention' : 'neutral'}">
       <div role="status" id="preservationRenewalDetailStatus" tabindex="-1"><strong>${label}</strong>${message ? `<p>${esc(message)}</p>` : ''}</div>
       ${files.map(file => `<p class="preservation-renewal-file">案件文件夹 / ${esc(file)}</p>`).join('')}
-      ${local && files.length ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
     </div>` : ''}
     ${needsMaterials && !generated ? `<div class="preservation-renewal-callout" data-tone="attention">
       <strong>建议绑定续封参考材料</strong>
       <p>${PRESERVATION_RENEWAL_BINDING_HINT}</p>
       ${local ? '<button class="btn" type="button" onclick="editPreservationRenewalMaterials()">绑定参考材料</button>' : ''}
     </div>` : ''}
-    ${canGenerate && !processing ? `<div class="preservation-renewal-detail-actions"><button class="btn" type="button" onclick="generatePreservationRenewal()">${files.length ? '重新生成续封申请书' : '立即生成续封申请书'}</button></div>` : ''}`;
+    ${!label && !needsMaterials && dateOnly(item.deadline_at) && !/解除|^(行为|证据)保全$/.test(item.preservation_type || '') ? `<div class="preservation-renewal-callout" data-tone="neutral">
+      <strong>续封申请书</strong><p>已关联 ${Number(item.renewal_material_count)} 份参考材料。Stella 运行时，在到期前 45 天内自动准备申请书。</p>
+    </div>` : ''}
+    ${(local && files.length) || (canGenerate && !processing) ? `<div class="preservation-renewal-detail-actions">
+      ${local && files.length ? '<button class="btn" type="button" onclick="openPreservationRenewalFolder()">打开文件夹</button>' : ''}
+      ${canGenerate && !processing ? `<button class="btn" type="button" onclick="generatePreservationRenewal()">${files.length ? '重新生成续封申请书' : '立即生成续封申请书'}</button>` : ''}
+    </div>` : ''}`;
 }
 
 async function editPreservationRenewalMaterials() {
@@ -579,7 +526,7 @@ function inlinePartyRow(p = {}, section = 'parties') {
     <td><input class="input" data-party-role value="${esc(p.role || '')}" placeholder="地位" autocomplete="off" oninput="lookupPartyRoles(this)" onfocus="lookupPartyRoles(this)"></td>
     <td><div class="lookup-field"><input class="input" data-party-name value="${esc(p.name || '')}" placeholder="点击选择或搜索名称" autocomplete="off" oninput="lookupPartyName(this)" onfocus="lookupPartyName(this)"><div class="lookup-results"></div></div></td>
     <td><input class="input" data-party-credit-code value="${esc(p.credit_code || '')}" placeholder="统一社会信用代码或身份证号"></td>
-    <td class="detail-edit-remove"><button class="btn" type="button" onclick="this.closest('tr').remove()" title="删除">×</button></td>
+    <td class="detail-edit-remove"><button class="btn" type="button" onclick="this.closest('tr').remove()" title="删除" aria-label="删除"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></td>
   </tr>`;
 }
 async function lookupPartyName(input) {
@@ -675,7 +622,7 @@ function clientMasterEditorHtml(item) {
     <button class="btn case-inline-add" type="button" onclick="addMasterClient()">添加客户</button>`;
 }
 function clientTableRow(client = {}) {
-  return `<tr data-client-table-row data-client-id="${Number(client.id || 0)}"><td><div class="lookup-field"><input class="input" data-client-name value="${esc(client.name || '')}" placeholder="点击选择或搜索客户名称" autocomplete="off"><div class="lookup-results"></div></div></td><td><input class="input" data-client-code value="${esc(client.identity_code || '')}" placeholder="统一社会信用代码"></td><td class="detail-edit-remove"><button class="btn" type="button" onclick="this.closest('tr').remove()">×</button></td></tr>`;
+  return `<tr data-client-table-row data-client-id="${Number(client.id || 0)}"><td><div class="lookup-field"><input class="input" data-client-name value="${esc(client.name || '')}" placeholder="点击选择或搜索客户名称" autocomplete="off"><div class="lookup-results"></div></div></td><td><input class="input" data-client-code value="${esc(client.identity_code || '')}" placeholder="统一社会信用代码"></td><td class="detail-edit-remove"><button class="btn" type="button" onclick="this.closest('tr').remove()" aria-label="删除此行"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></td></tr>`;
 }
 function addMasterClient() {
   document.querySelector('.case-client-table-body')?.insertAdjacentHTML('beforeend', clientTableRow());
@@ -1052,6 +999,7 @@ async function saveCaseSection(section) {
 
 // 所有案件详情视图共用这一套字段标记，确保复制内容为浏览器可见的纯文本。
 const DETAIL_COPYABLE_SELECTOR = [
+  '.matter-copy',
   '.detail-list dd',
   '.record-fields dd',
   '.detail-table-wrap td',
@@ -1067,12 +1015,13 @@ const DETAIL_COPYABLE_SELECTOR = [
 function makeDetailFieldsCopyable(root) {
   if (!root) return;
   root.querySelectorAll(DETAIL_COPYABLE_SELECTOR).forEach(field => {
+    if (field.matches('.matter-copy') && !field.textContent.trim()) return;
     if (field.closest('button, a, input, textarea, select, .contact-col-actions, .contact-col-pin, [data-case-number-row]')) return;
     if (field.querySelector('input, textarea, select, button, [contenteditable="true"]')) return;
     field.dataset.copyField = 'true';
     field.tabIndex = 0;
     field.setAttribute('role', 'button');
-    field.setAttribute('aria-label', '复制字段内容');
+    field.setAttribute('aria-label', field.matches('.matter-copy') ? '复制 ' + field.textContent.trim() : '复制字段内容');
     if (!field.title) field.title = '单击复制';
   });
 }

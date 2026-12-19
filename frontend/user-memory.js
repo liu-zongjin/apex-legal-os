@@ -10,7 +10,7 @@
   const panel = document.createElement('div');
   panel.className = 'modal-overlay user-memory-overlay'; panel.id = 'user-memory-panel';
   panel.innerHTML = `<section class="modal user-memory-modal" role="dialog" aria-modal="true" aria-labelledby="user-memory-title">
-    <header class="modal-header memory-sheet-header"><div><p class="memory-eyebrow">STELLA · AI</p><h2 id="user-memory-title">长期记忆</h2><p class="memory-sheet-subtitle">管理希望 AI 记住的偏好与背景。</p></div><button class="btn-icon" type="button" data-action="close" aria-label="关闭长期记忆">×</button></header>
+    <header class="modal-header memory-sheet-header"><div><p class="memory-eyebrow">STELLA · AI</p><h2 id="user-memory-title">长期记忆</h2><p class="memory-sheet-subtitle">管理希望 AI 记住的偏好与背景。</p></div><button class="btn-icon" type="button" data-action="close" aria-label="关闭长期记忆"><i class="apex-close-icon" aria-hidden="true"></i></button></header>
     <div class="memory-workspace"><nav class="memory-nav" aria-label="记忆分类">
       <div class="memory-nav-items"><button type="button" data-action="filter" data-filter="personal"><span>个人记忆<small>跨对话使用</small></span><b data-count="personal">0</b></button><button type="button" data-action="filter" data-filter="case"><span>案件背景<small>仅当前关联案件</small></span><b data-count="case">0</b></button><button type="button" data-action="filter" data-filter="pending"><span>待确认<small>确认后才会使用</small></span><b data-count="pending">0</b></button></div>
       <button class="memory-nav-settings" type="button" data-action="settings">使用设置</button><p id="memory-nav-note">按相关性选用，不会每次全部带入。</p>
@@ -261,7 +261,7 @@
   panel.className = 'modal-overlay user-memory-overlay';
   panel.id = 'ai-context-panel';
   panel.innerHTML = `<section class="modal user-memory-modal" role="dialog" aria-modal="true" aria-labelledby="ai-context-title">
-    <div class="modal-header memory-sheet-header"><div><p class="memory-eyebrow">STELLA · AI</p><h2 id="ai-context-title">上下文</h2><p class="memory-sheet-subtitle">看清这次回答，带入了哪些背景。</p></div><button type="button" class="btn-icon" data-context-action="close" aria-label="关闭上下文">×</button></div>
+    <div class="modal-header memory-sheet-header"><div><p class="memory-eyebrow">STELLA · AI</p><h2 id="ai-context-title">上下文</h2><p class="memory-sheet-subtitle">看清这次回答，带入了哪些背景。</p></div><button type="button" class="btn-icon" data-context-action="close" aria-label="关闭上下文"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
     <div class="memory-sheet-content"><p class="user-memory-description">历史和摘要用于延续工作，不能代替案件证据或法律依据。只处理升级后的新消息。</p>
     <label class="user-memory-request-toggle"><input type="checkbox" id="context-recall">在此对话召回相关历史</label>
     <p id="context-scope" class="user-memory-description"></p>

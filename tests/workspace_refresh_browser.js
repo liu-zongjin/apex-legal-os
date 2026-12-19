@@ -27,6 +27,7 @@ const delivery = {
 };
 const rail = (page, id) => page.locator('[data-work-action="' + id + '"]');
 const expectRailWidth = page => page.waitForFunction(() => {
+  if (document.querySelector('#sidebar[data-sidebar-motion]')) return false;
   const sidebar = document.querySelector('#sidebar').getBoundingClientRect();
   const content = document.querySelector('#tab-content-area').getBoundingClientRect();
   return Math.abs(sidebar.width - 60) < 1 && Math.abs(content.left - sidebar.right) < 1;
@@ -74,7 +75,7 @@ async function serve(route) {
     if (name.endsWith('/session-status')) json = { server_reachable: true, authenticated: true };
     return route.fulfill({ json });
   }
-  const pages = new Set(['/case-workflows', '/case-manager', '/qq-mail', '/invoice-center', '/personal-center',
+  const pages = new Set(['/case-workflows', '/case-manager', '/skill-manager', '/qq-mail', '/invoice-center', '/personal-center',
     '/power-attorney-generator', '/suohan-generator', '/document-bundle-generator']);
   const relative = name === '/' ? 'index.html' : pages.has(name) ? name.slice(1) + '.html' :
     name.startsWith('/static/') ? name.slice('/static/'.length) : '';
@@ -121,6 +122,210 @@ async function checkDesktopTabBar(page) {
   if (layout.shadowRoom === undefined) return;
   assert.ok(layout.shadowRoom >= 10, 'The scrolling strip must leave room for the selection shadow');
   assert.ok(layout.tabClickable && layout.contentClickable, 'The shadow must not intercept tab or workspace clicks');
+}
+
+async function expectGroupOverview(page, label, ids) {
+  const overview = page.locator('#open-pages-overview.open');
+  await overview.waitFor();
+  assert.equal(await overview.locator('#open-pages-overview-title').innerText(), label);
+  assert.equal(await overview.locator('[data-overview-category]:visible').count(), 0);
+  assert.equal(await page.locator('#tab-bar-tabs .menu-open').count(), 0);
+  const cards = await overview.locator('[data-overview-tab-id]').evaluateAll(nodes => nodes.map(n => n.dataset.overviewTabId));
+  assert.deepEqual(cards.sort(), [...ids].sort());
+}
+
+async function checkTabGroupOverviews(page) {
+  await page.goto(origin + '/?native-shell=1');
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  const entry = page.locator('#tab-bar-tabs .tab-case-home-entry');
+  assert.equal((await entry.innerText()).trim(), '案件管理系统');
+  const offsetInStrip = el => el.getBoundingClientRect().left - el.parentElement.getBoundingClientRect().left;
+  const entryOffset = await entry.evaluate(offsetInStrip);
+  const toolsAnchor = await page.locator('#tools-anchor').boundingBox();
+  const notesId = await page.evaluate(() => {
+    openMyNotesTab();
+    const id = tabState.activeTabId;
+    goToMainView();
+    return id;
+  });
+  const notesGroup = page.locator('#tab-bar-tabs .knowledge-center-tab-group');
+  assert.equal(await notesGroup.evaluate(offsetInStrip), entryOffset, 'empty strip entry aligns with the first tab');
+  assert.deepEqual(await page.locator('#tools-anchor').boundingBox(), toolsAnchor);
+  await notesGroup.click();
+  await page.waitForFunction(id => tabState.activeTabId === id, notesId);
+  await page.evaluate(id => closeTab(id), notesId);
+  const [articleId, invoiceId, documentId] = await page.evaluate(() => {
+    openArticleInTab(42, '合同审查要点');
+    const articleId = tabState.activeTabId;
+    openInvoiceCenterTab();
+    const invoiceId = tabState.activeTabId;
+    openPowerAttorneyTab();
+    return [articleId, invoiceId, tabState.activeTabId];
+  });
+  assert.equal(await entry.isVisible(), false);
+  const articles = page.locator('#tab-bar-tabs .article-tab-group');
+  const tools = page.locator('#tab-bar-tabs .tools-tab-group');
+  const overview = page.locator('#open-pages-overview.open');
+  await articles.locator('.article-tab-chevron').click();
+  const menu = page.locator('#article-tab-floating-menu.open');
+  await menu.waitFor();
+  const toolsBox = await tools.boundingBox();
+  const panelTop = await menu.evaluate(m =>
+    m.querySelector('.article-tab-menu-header').getBoundingClientRect().top - parseFloat(getComputedStyle(m).paddingTop));
+  assert.ok(panelTop >= toolsBox.y + toolsBox.height + 8, 'leave space below the neighboring selected tab');
+  const tab = await articles.boundingBox();
+  await page.mouse.move(tab.x + tab.width / 2, tab.y + tab.height + 4);
+  assert.equal(await articles.getAttribute('aria-expanded'), 'true', 'crossing the gap must keep the list open');
+  await menu.locator('.article-tab-menu-header').hover();
+  assert.equal(await overview.count(), 0);
+  await articles.locator('.tab-title').click();
+  await expectGroupOverview(page, '已打开文章', [articleId]);
+  assert.equal(await page.evaluate(() => tabState.activeTabId), documentId);
+  await overview.locator('[data-overview-tab-id]').click();
+  await page.waitForFunction(id => tabState.activeTabId === id, articleId);
+  await tools.press('Space');
+  await expectGroupOverview(page, '效率中心', [invoiceId, documentId]);
+  await page.keyboard.press('Escape');
+  await page.locator('#tab-bar-tabs .tools-tab-group:focus').waitFor();
+  assert.equal(await overview.count(), 0);
+  assert.equal(await tools.getAttribute('aria-expanded'), 'false');
+  await page.evaluate(() => openPagesOverview());
+  assert.equal(await overview.locator('#open-pages-overview-title').innerText(), '总览');
+  assert.equal(await overview.locator('[data-overview-category]:visible').count(), 2);
+  assert.equal(await overview.locator('[aria-selected="true"]').getAttribute('data-overview-category'), 'article');
+  await page.keyboard.press('Escape');
+
+  await tools.locator('.tab-title').click();
+  await expectGroupOverview(page, '效率中心', [invoiceId, documentId]);
+  await overview.locator(`[data-overview-close="${documentId}"]`).click();
+  await expectGroupOverview(page, '效率中心', [invoiceId]);
+  await overview.locator(`[data-overview-close="${invoiceId}"]`).click();
+  assert.equal(await overview.count(), 0, 'closing the last tool must not show unrelated cards');
+  assert.equal(await page.evaluate(() => tabState.activeTabId), articleId);
+  assert.equal(await entry.isVisible(), false);
+  await articles.click();
+  await overview.locator(`[data-overview-close="${articleId}"]`).click();
+  await entry.click();
+  await page.frameLocator('.tab-page.active iframe').locator('#caseHome').waitFor();
+  assert.equal(await entry.isVisible(), false);
+}
+
+async function checkSharedTabBar(page) {
+  await page.goto(origin + '/?native-shell=1');
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  const ids = await page.evaluate(() => {
+    openCaseManagerTab({ initialTab: 'home' });
+    openCourtOnlineService(0, { kind: 'delivery' });
+    openArticleInTab(42, '合同审查要点');
+    openInvoiceCenterTab();
+    openSkillManagerTab();
+    return tabState.tabs.map(tab => tab.id);
+  });
+  await expectRailWidth(page);
+  const appearance = async id => {
+    await page.evaluate(id => switchTab(id), id);
+    await page.waitForFunction(() => document.querySelector('#tab-bar-tabs.nav-glass-ready > .tab-item.active'));
+    await checkDesktopTabBar(page);
+    return page.locator('#tab-bar').evaluate(bar => {
+      const strip = bar.querySelector('#tab-bar-tabs');
+      const active = strip.querySelector('.tab-item.active');
+      const surface = el => {
+        const s = getComputedStyle(el);
+        return [s.background, s.border, s.borderRadius, s.boxShadow, s.color, s.fontWeight];
+      };
+      const box = el => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return [x, y, width, height];
+      };
+      return {
+        bar: box(bar),
+        groups: [...strip.querySelectorAll('[role="button"]')].map(group => {
+          const [x, ...rest] = box(group);
+          return [x + strip.scrollLeft, ...rest]; // Selecting an offscreen group scrolls it into view.
+        }),
+        active: surface(active),
+        count: surface(active.querySelector('.article-tab-count')),
+        tools: surface(bar.querySelector('.assist-island-trigger')),
+        actions: box(bar.querySelector('.tab-bar-actions')),
+      };
+    });
+  };
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(theme => setThemeMode(theme), theme);
+      const reference = await appearance(ids[0]);
+      assert.equal(reference.bar[3], 41);
+      assert.equal(reference.active[2], '18px');
+      for (const id of ids.slice(1)) {
+        assert.deepEqual(await appearance(id), reference, `shared tab bar at ${viewport.width} in ${theme} mode`);
+      }
+    }
+  }
+
+  const articleGroup = page.locator('#tab-bar-tabs .article-tab-group');
+  const articleMenu = page.locator('#article-tab-floating-menu');
+  await articleGroup.hover();
+  await articleMenu.locator('.article-tab-menu-header').hover();
+  assert.equal(await articleGroup.getAttribute('aria-expanded'), 'true');
+  assert.equal(await articleMenu.evaluate(m => m.getAnimations({ subtree: true }).length), 0, 'reduced motion');
+  await page.mouse.move(12, 500);
+  assert.ok(await articleMenu.evaluate(m => m.inert), 'pointer exit must close immediately');
+  await articleGroup.press('ArrowDown');
+  await articleMenu.locator('[role="menuitem"]:focus').waitFor();
+  await page.locator('#tab-bar-tabs').evaluate(strip => {
+    strip.scrollLeft = strip.scrollLeft > 0 ? 0 : strip.scrollWidth;
+  });
+  await page.waitForFunction(() => {
+    const tab = document.querySelector('#tab-bar-tabs .article-tab-group').getBoundingClientRect();
+    const menu = document.querySelector('#article-tab-floating-menu.open');
+    return menu && menu.getBoundingClientRect().left === tab.left;
+  });
+  await page.keyboard.press('Escape');
+  assert.equal(await articleGroup.getAttribute('aria-expanded'), 'false');
+  assert.ok(await articleGroup.evaluate(g => g === document.activeElement));
+
+  // Sample both directions synchronously, including hit testing before the first frame.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const menu = page.locator('#settings-tab-floating-menu');
+  const motion = await menu.evaluate(m => {
+    const group = document.querySelector('#tab-bar-tabs .settings-tab-group');
+    const tab = group.getBoundingClientRect();
+    const visibleWidth = Math.min(tab.right, group.parentElement.getBoundingClientRect().right) - tab.left;
+    const sample = () => {
+      const item = m.querySelector('[role="menuitem"]');
+      const box = item.getBoundingClientRect();
+      const target = document.elementFromPoint(box.right - 12, box.bottom - 10);
+      const animations = m.getAnimations({ subtree: true });
+      const bubble = animations.find(a => a.transitionProperty === 'transform');
+      const duration = bubble?.effect.getTiming().duration;
+      animations.forEach(a => a.finish());
+      return { duration, hit: item.contains(target), box: box.toJSON() };
+    };
+    showWorkspaceTabMenu('settings');
+    const panel = m.getBoundingClientRect();
+    const opening = sample();
+    const joined = panel.top === tab.bottom && panel.left < tab.left && panel.right <= innerWidth - 8 &&
+      panel.left + parseFloat(m.style.getPropertyValue('--tab-start')) === tab.left &&
+      parseFloat(m.style.getPropertyValue('--tab-width')) === visibleWidth &&
+      getComputedStyle(group, '::before').backgroundColor === getComputedStyle(m, '::before').backgroundColor;
+    hideWorkspaceTabMenu('settings');
+    return { joined, opening, closing: sample() };
+  });
+  assert.ok(motion.joined, 'the menu must still join the tab when shifted away from the window edge');
+  assert.ok(motion.opening.duration > 0 && motion.opening.duration <= 200);
+  assert.ok(motion.closing.duration > 0 && motion.closing.duration <= 120);
+  assert.ok(motion.opening.hit && !motion.closing.hit);
+  assert.deepEqual(motion.opening.box, motion.closing.box, 'menu targets must not move with the bubble');
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => openPowerAttorneyTab());
+  await page.locator('#tab-bar-tabs .tools-tab-group').hover();
+  const tools = page.locator('#tools-tab-floating-menu.open');
+  await tools.locator('.article-tab-menu-close').first().click();
+  assert.equal(await tools.locator('[role="menuitem"]').count(), 1);
+  await page.mouse.move(960, 505);
+  assert.equal(await tools.count(), 0, 'one move into an embedded page must release the remaining list');
 }
 
 async function checkLaunchWorkspace(page) {
@@ -367,15 +572,16 @@ async function checkCaseHomeNavigation(page) {
   const search = frame.locator('.jm-search-field [data-apex-page-search]');
   await search.fill('匿名');
   const arrow = group.locator('.workspace-tab-chevron');
-  const arrowCenter = () => arrow.evaluate(el => {
-    const rect = el.getBoundingClientRect();
+  // The embedded page can replace the group between locator resolution and evaluation.
+  const arrowCenter = () => page.evaluate(() => {
+    const rect = document.querySelector('#tab-bar-tabs .case-manager-tab-group .workspace-tab-chevron').getBoundingClientRect();
     return rect.x + rect.width / 2;
   });
   const beforeHover = await arrowCenter();
   assert.equal(await title.innerText(), '案件系统');
   await group.hover();
   await menu.waitFor();
-  assert.equal(await title.innerText(), '点击进入案管系统首页');
+  assert.equal(await title.innerText(), '案件系统');
   assert.ok(Math.abs(await arrowCenter() - beforeHover) < 1, 'hover must keep the menu arrow in place');
   const heading = menu.locator('.workspace-tab-menu-heading');
   await heading.hover();
@@ -383,26 +589,34 @@ async function checkCaseHomeNavigation(page) {
   assert.equal(await heading.textContent(), '案件系统 1');
   assert.equal(await current(), listId);
   await title.click();
+  await expectGroupOverview(page, '案件系统', [listId]);
+  assert.equal(await current(), listId);
+  await page.keyboard.press('Escape');
+  await page.locator('#tab-bar-tabs .case-manager-tab-group:focus').waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await menu.count(), 0, 'a stationary pointer must not reopen the menu after Escape');
+  await page.mouse.move(10, 600);
+  await page.keyboard.press('Meta+1');
   await home();
   const firstHome = await current();
   assert.notEqual(firstHome, listId);
-  assert.equal(await menu.count(), 0, 'rerendering under the pointer must not reopen the menu');
+  assert.equal(await menu.count(), 0);
   assert.equal(await title.innerText(), '案件系统');
   await choosePage(listId);
   assert.equal(await search.inputValue(), '匿名');
   await group.hover();
-  assert.equal(await title.innerText(), '点击进入案管系统首页', 'a background home must not suppress the hint');
+  assert.equal(await title.innerText(), '案件系统');
   await page.mouse.move(10, 600);
   await frame.locator('#tabs [data-tab="cases"]').press('Meta+1');
   await page.waitForFunction(id => tabState.activeTabId === id, firstHome);
   assert.equal(await count(), 2);
 
-  // Repeated clicks before the next iframe loads must open only one new page.
+  // Repeated requests before the next iframe loads must open only one new page.
   await frame.locator('#caseHome').evaluate(() => openEditor('todos'));
   const draft = frame.locator('#drawer.show [name="todo_title"]');
   await draft.fill('未保存的待办');
   await page.evaluate(() => {
-    for (let i = 0; i < 3; i++) document.querySelector('#tab-bar-tabs .case-manager-tab-group').click();
+    for (let i = 0; i < 3; i++) activateCaseHome();
   });
   await home();
   const nextHome = await current();
@@ -410,7 +624,7 @@ async function checkCaseHomeNavigation(page) {
   assert.equal(await count(), 3);
   await choosePage(firstHome);
   assert.equal(await draft.inputValue(), '未保存的待办');
-  await group.locator('.workspace-tab-chevron').click();
+  await arrow.click();
   await menu.waitFor();
   assert.equal(await current(), firstHome);
   await group.press('ArrowDown');
@@ -419,13 +633,17 @@ async function checkCaseHomeNavigation(page) {
   assert.equal(await menu.count(), 0);
   assert.equal(await group.evaluate(node => document.activeElement === node), true);
   await group.press('Enter');
-  assert.equal(await current(), nextHome);
+  await expectGroupOverview(page, '案件系统', [listId, firstHome, nextHome]);
+  assert.equal(await current(), firstHome);
+  await page.locator(`[data-overview-tab-id="${nextHome}"]`).click();
+  await page.waitForFunction(id => tabState.activeTabId === id, nextHome);
   await page.evaluate(() => setLaunchWorkspace('knowledge'));
   assert.equal(await action.textContent(), '返回首页');
   await group.press('Meta+1');
   await page.waitForFunction(() => tabState.activeTabId === 'main');
   await group.locator('.tab-icon').click();
-  assert.equal(await current(), nextHome, 'direct clicks always go to the case home');
+  await expectGroupOverview(page, '案件系统', [listId, firstHome, nextHome]);
+  assert.equal(await current(), 'main');
   assert.equal(await count(), 3);
   assert.deepEqual(await page.evaluate(() => loadShortcutBindings()['1']), {actionId: 'return_home', modifiers: ['meta']});
 }
@@ -439,16 +657,20 @@ async function checkCaseHomeTouch(page) {
     return tabState.activeTabId;
   });
   await page.frameLocator('.tab-page.active iframe').locator('#tabs [data-tab="cases"].active').waitFor({state:'attached'});
-  await group.locator('.tab-icon').tap();
+  await page.evaluate(() => activateCaseHome());
   await page.frameLocator('.tab-page.active iframe').locator('#caseHome').waitFor();
   const homeId = await page.evaluate(() => tabState.activeTabId);
   assert.notEqual(homeId, listId);
+  await group.locator('.tab-icon').tap();
+  await expectGroupOverview(page, '案件系统', [listId, homeId]);
+  await page.locator(`[data-overview-tab-id="${listId}"]`).tap();
+  await page.waitForFunction(id => tabState.activeTabId === id, listId);
   await group.locator('.workspace-tab-count').tap();
-  await page.locator(`#case-manager-tab-floating-menu.open [data-workspace-tab-id="${listId}"]`).tap();
-  assert.equal(await page.evaluate(() => tabState.activeTabId), listId);
+  await page.locator(`#case-manager-tab-floating-menu.open [data-workspace-tab-id="${homeId}"]`).tap();
+  assert.equal(await page.evaluate(() => tabState.activeTabId), homeId);
   await group.locator('.workspace-tab-count').tap();
   await page.locator('#case-manager-tab-floating-menu.open').waitFor();
-  assert.equal(await page.evaluate(() => tabState.activeTabId), listId);
+  assert.equal(await page.evaluate(() => tabState.activeTabId), homeId);
 }
 
 async function checkMobileWorkspaceLayout(page) {
@@ -650,7 +872,7 @@ async function checkLaunchStorage(browser) {
   for (const [name, engine, options] of browsers) {
     const browser = await engine.launch(options);
     try {
-      for (const check of [checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkMobileWorkspaceLayout, checkLaunchWorkspace]) {
+      for (const check of [checkSharedTabBar, checkTabGroupOverviews, checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkMobileWorkspaceLayout, checkLaunchWorkspace]) {
         const hasTouch = check === checkCaseHomeTouch || check === checkMobileWorkspaceLayout;
         const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1280, height: 800 };
         const startup = await browser.newContext({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce' });

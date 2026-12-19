@@ -374,7 +374,10 @@ def classify_question(question: str, config: dict, *, forced_case: bool = False,
     c = config["classification"]
     case_hits = [item for item in c["case_keywords"] if item in text]
     law_hits = [item for item in c["law_keywords"] if item in text]
+    # Requesting a supporting quote does not request a survey of every document.
     integrate_hits = [item for item in c["integrate_keywords"] if item in text]
+    if '原文' in integrate_hits and '原文' not in re.sub(r'(?:附上?|引用?|标注|注明)(?:对应|相关)?原文(?=[，。！？、；\s]|$)', '', text):
+        integrate_hits.remove('原文')
     # "逐一提炼 31 个小点"一类请求本质上要求穷尽式阅读。这个最小集合
     # 固化在代码中，保证已保存的旧策略版本即使没有新增关键词也不会退化为
     # 普通的 Top-K 段落问答。

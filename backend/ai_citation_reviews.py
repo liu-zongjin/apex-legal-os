@@ -3,13 +3,54 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, StrictBool
 
-from . import ai_context
+from . import ai_artifacts, ai_context, ai_input
 from .evidence_semantics import evidence_roles, quote_context
+
+
+CLAIM_RULES = (
+    '只答所问，事实就近引直接依据。转述一律不用引号。引号内须逐字照录连续原文，不能改词序或省略中间字句。'
+    '跨文件按主体、标的、批次和方向核对。单据编号与标的编号分开，重复记录只计一次，明确异项分开。'
+    '区分约定、陈述和实际履行，冲突逐项指出。本轮未见不等于未提交或未发生。不得将分析意见写成当事人原话。'
+    '把主张拆为可分别验证的事实逐项评价。仅日期或金额相同不能认定两事件对应。区分出具、发起和到账。'
+    '每次写期限须保留完整起止限定，勿改成确定日。')
+
+
+CALCULATION_COLUMNS = ('序号', '主体与事项', '时点与条件', '取数依据', '算式与结果')
+
+
+def calculation_instruction(question: str) -> str:
+    """Give short, conditional guidance. Never require a fact the source may lack."""
+    parts = []
+    if re.search(r'数量|件数|多少|金额|核算|结算|计算|推算|差额|余额|结余|剩余|余量|收支|合计|总计|净额|分摊|计费', question):
+        parts.append('先按原凭据确认主体、标的、时点和计入条件，再逐笔计算。本轮欠缺的凭证不证明事实未发生。只按记录区分应收付与实收付。')
+        if (len(question) >= 40 and re.search(r'核算|计算|结算|推算|算清|结账|对账|分摊|计费|差额|合计|总计|余额|各|分别|逐', question)
+                and not re.search(r'(?:不要|不用|无需|禁止)(?:使用|用|列|做)?表|不制表|只(?:给|写|报|答)(?:出)?(?:结论|结果|数字|答案|总数)|一句话|不列过程', question)):
+            parts.append('文稿保留指定标题。直接从明细表开始，不预报结果。先列决定取舍的原始记录和规则，再算分项，最后求总数。'
+                         '一笔一行，用表头|' + '|'.join(CALCULATION_COLUMNS) + '|，分隔行|---|---|---|---|---|。'
+                         '每行用短语，取数依据列写凭证号、原数及完整引用标记，中间数引用前面第几行。代入数字写等式，单位放结果后。'
+                         '按事件发生顺序逐个判断条件和例外，排除项不进本期总数。归属未定保留变量，分别代回所有限制验证。'
+                         '假设只改变指定条件，从变化处重算。每种情形反算总数减各分项应归零，按收付两端交叉核对。用户指定格式优先。')
+        else:
+            parts.append('只核对原文能证明的事项。日期或金额相同不能确定是同一行为或解释当事人本意。未证实的履行单列待核，不能据此推算迟延。')
+    if re.search(r'天数|几天|逾期|期限|早晚|迟延|迟交|按时|时间是否|付款时间|截止|送达日', question):
+        parts.append('照录完整期限。是否含当日不明时只报参照日期差。涉及分期或部分履行，每种情形分别算已履行部分早晚几天、'
+                     '余额截至核算日距到期几天。按时与足额分开判断。')
+    if re.search(r'重叠|时长|工时|时段|分钟|小时', question):
+        parts.append('对时间区间按全部端点分段，再逐段判断计入、重叠和扣除。')
+    if not parts:
+        return ''
+    if ai_artifacts.wants_summary_first(question):
+        parts.append('由系统把结论移至文首。只输出一份 Markdown，按以下顺序生成：# 标题、核算过程、最后才写独立标题「## 核算结论」，'
+                     '标题下单段写经核平的主体、数额和依据，不再续写。不要提前报数。')
+    elif not re.search(r'开头|首段|结论先行|先(?:写|给|说明|交代|列)', question):
+        parts.append('直接从依据和计算开始，最后给结论，不写开头摘要。')
+    return '\n【只答所问】' + ''.join(parts) + '表外只答争点和结论，不重列明细，不保留错误试算。'
 
 
 CHECKS = {
@@ -19,6 +60,21 @@ CHECKS = {
     'event': '核对合同编号、期次、金额及付款双方是否属于同一事项。',
     'other': '重新核对引文的上下文和限定条件，缺少依据时说明待核事项。',
 }
+
+
+def instruction(items, *, combined=False):
+    """Bind only predefined rules to the final numbers of this request or batch."""
+    groups = {}
+    for index, item in enumerate(items, 1):
+        check = item.get('review_check')
+        if check in CHECKS.values():
+            ref = f'【依据{index}】' if combined else f"[FILE:{item.get('_file_index', index)}]"
+            groups.setdefault(check, []).append(ref)
+    if not groups:
+        return ''
+    return ('\n【本案引文复核，非证据】以下仅供内部核对。不要复述这些提示或归入文件内容。'
+            '引述时逐字核对用户消息中的原文。\n'
+            + '\n'.join(''.join(refs) + ' ' + check for check, refs in groups.items()))
 
 
 class CitationReview(BaseModel):
@@ -51,6 +107,10 @@ def decorate(card, item, text):
     quote = card.get('quote')
     if not quote or text.count(quote) != 1 or item.get('unverified_text'):
         return
+    # Only an explicit request gets a bounded second look at existing native excerpts.
+    excerpts = (ai_input.SCOPE.get() or {}).get('review_quotes')
+    if excerpts is not None and len(excerpts) < 6 and card.get('citation_status') != 'candidate':
+        excerpts[card['id']] = quote[:600]
     roles = evidence_roles(quote_context(quote, text))
     if roles:
         card['evidence_roles'] = roles

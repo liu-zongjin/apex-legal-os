@@ -524,36 +524,52 @@ async function addArticleToResearchProject(articleId) {
   openArticleCaseLinkModal(articleId);
 }
 
-async function openArticleCaseLinkModal(articleId) {
-  const overlay = ensureArticleCaseLinkModal();
-  overlay.dataset.noteId = '';
-  overlay.querySelector('.case-timeline-modal-header span').textContent = '关联文章';
-  overlay.querySelector('#article-case-link-title').textContent = '选择关联案件';
-  overlay.querySelector('.case-timeline-modal-header p').textContent = '可检索并勾选一个或多个案件，确认后文章会同步出现在对应案件研究中。';
-  overlay.dataset.articleId = String(articleId);
-  overlay.dataset.selectedIds = '[]';
-  overlay.querySelector('#article-case-link-search').value = '';
-  overlay.querySelector('#article-case-link-list').innerHTML = '<div class="article-case-link-empty">正在加载案件...</div>';
-  overlay.classList.add('open');
-  await loadArticleCaseLinkCases('');
-  setTimeout(() => overlay.querySelector('#article-case-link-search')?.focus(), 0);
+let articleCaseLinkOpener = null;
+
+function openArticleCaseLinkModal(articleId) {
+  return showArticleCaseLinkModal({ articleId });
 }
 
 async function openNoteCaseLinkModal(noteId) {
   try {
     const ids = await apiFetch(`/api/reading-note-links/${noteId}`);
-    const overlay = ensureArticleCaseLinkModal();
-    overlay.dataset.articleId = '';
-    overlay.dataset.noteId = String(noteId);
-    overlay.dataset.selectedIds = JSON.stringify(ids);
-    overlay.querySelector('.case-timeline-modal-header span').textContent = '关联笔记';
-    overlay.querySelector('#article-case-link-title').textContent = '选择笔记关联案件';
-    overlay.querySelector('.case-timeline-modal-header p').textContent = '勾选一个或多个案件；取消勾选可解除关联。';
-    overlay.querySelector('#article-case-link-search').value = '';
-    overlay.classList.add('open');
-    await loadArticleCaseLinkCases('');
-    setTimeout(() => overlay.querySelector('#article-case-link-search')?.focus(), 0);
+    await showArticleCaseLinkModal({ noteId, ids });
   } catch (e) { showToast(e.message || '加载关联案件失败', 'warning'); }
+}
+
+function showArticleCaseLinkModal({ articleId = '', noteId = '', ids = [] }) {
+  const overlay = ensureArticleCaseLinkModal();
+  articleCaseLinkOpener = document.activeElement;
+  overlay.dataset.articleId = String(articleId);
+  overlay.dataset.noteId = String(noteId);
+  setArticleCaseLinkSelectedIds(ids);
+  overlay.querySelector('#article-case-link-title').textContent = noteId ? '选择笔记关联案件' : '选择关联案件';
+  overlay.querySelector('.case-timeline-modal-header p').textContent = noteId
+    ? '可多选。取消勾选即可解除笔记与案件的关联。'
+    : '文章将同步到所选案件的「案件研究」，可多选。';
+  const input = overlay.querySelector('#article-case-link-search');
+  input.value = '';
+  overlay.classList.add('open');
+  const loading = loadArticleCaseLinkCases();
+  input.focus();
+  return loading;
+}
+
+function handleCaseLinkDialogKey(event, close) {
+  if (event.isComposing || event.defaultPrevented) return;
+  if (event.key === 'Escape') {
+    event.stopPropagation();
+    event.preventDefault();
+    close();
+  } else if (event.key === 'Tab') {
+    const controls = [...event.currentTarget.querySelectorAll('button, input, textarea')]
+      .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
 }
 
 function ensureArticleCaseLinkModal() {
@@ -562,6 +578,7 @@ function ensureArticleCaseLinkModal() {
   overlay = document.createElement('div');
   overlay.id = 'article-case-link-modal-overlay';
   overlay.className = 'case-timeline-modal-overlay article-case-link-overlay';
+  overlay.addEventListener('keydown', event => handleCaseLinkDialogKey(event, closeArticleCaseLinkModal));
   overlay.onclick = (event) => {
     if (event.target === overlay) closeArticleCaseLinkModal();
   };
@@ -569,22 +586,21 @@ function ensureArticleCaseLinkModal() {
     <section class="case-timeline-modal article-case-link-modal" role="dialog" aria-modal="true" aria-labelledby="article-case-link-title">
       <header class="case-timeline-modal-header">
         <div>
-          <span>关联文章</span>
           <h2 id="article-case-link-title">选择关联案件</h2>
-          <p>可检索并勾选一个或多个案件，确认后文章会同步出现在对应案件研究中。</p>
+          <p></p>
         </div>
-        <button class="case-timeline-icon-btn" type="button" onclick="closeArticleCaseLinkModal()" aria-label="关闭">×</button>
+        <button class="case-timeline-icon-btn" type="button" onclick="closeArticleCaseLinkModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="article-case-link-toolbar">
         <div class="article-case-link-searchbox">
           <svg width="15" height="15" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          <input id="article-case-link-search" type="search" placeholder="搜索案件名称、当事人、案由、案号">
+          <input id="article-case-link-search" type="search" aria-label="搜索在办案件" placeholder="案名、案号、当事人或案由">
+          <button type="button" onclick="loadArticleCaseLinkCases()">搜索</button>
         </div>
-        <button class="case-timeline-btn" type="button" onclick="loadArticleCaseLinkCases(document.getElementById('article-case-link-search').value)">搜索</button>
       </div>
-      <div class="article-case-link-status" id="article-case-link-status">未选择案件</div>
       <div class="article-case-link-list" id="article-case-link-list"></div>
       <footer class="case-timeline-modal-footer">
+        <div class="article-case-link-status" id="article-case-link-status" role="status"></div>
         <button class="case-timeline-btn" type="button" onclick="closeArticleCaseLinkModal()">取消</button>
         <button class="case-timeline-btn primary" type="button" id="article-case-link-save-btn" onclick="saveArticleCaseLinks()">确认关联</button>
       </footer>
@@ -597,6 +613,8 @@ function closeArticleCaseLinkModal() {
   const overlay = document.getElementById('article-case-link-modal-overlay');
   if (overlay) overlay.classList.remove('open');
   ApexCasePicker.get(document.getElementById('article-case-link-search'))?.close();
+  articleCaseLinkOpener?.focus({ preventScroll: true });
+  articleCaseLinkOpener = null;
 }
 
 function articleCaseLinkSelectedIds() {
@@ -623,7 +641,7 @@ function updateArticleCaseLinkStatus() {
   if (saveBtn) saveBtn.disabled = selected.size === 0 && !document.getElementById('article-case-link-modal-overlay')?.dataset.noteId;
 }
 
-async function loadArticleCaseLinkCases(query = '') {
+async function loadArticleCaseLinkCases() {
   const input = document.getElementById('article-case-link-search');
   if (!input) return;
   const picker = ApexCasePicker.attach({ input, menu: document.getElementById('article-case-link-list'), inline: true, mode: 'multiple',
@@ -632,7 +650,6 @@ async function loadArticleCaseLinkCases(query = '') {
   picker.setValue([...articleCaseLinkSelectedIds()]);
   picker.close();
   await picker.open(true);
-  updateArticleCaseLinkStatus();
 }
 
 function toggleArticleCaseLinkSelection(caseId, checked) {
@@ -640,8 +657,6 @@ function toggleArticleCaseLinkSelection(caseId, checked) {
   if (checked) selected.add(Number(caseId));
   else selected.delete(Number(caseId));
   setArticleCaseLinkSelectedIds(selected);
-  const row = document.querySelector(`.article-case-link-item[data-case-id="${Number(caseId)}"]`);
-  if (row) row.classList.toggle('selected', checked);
 }
 
 async function saveArticleCaseLinks() {
@@ -1186,7 +1201,7 @@ function ensureCaseTimelineModal() {
           <h2 id="case-timeline-modal-title">案件记录</h2>
           <p id="case-timeline-modal-subtitle"></p>
         </div>
-        <button class="case-timeline-icon-btn" type="button" onclick="closeCaseTimelineModal()" aria-label="关闭">×</button>
+        <button class="case-timeline-icon-btn" type="button" onclick="closeCaseTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="case-timeline-modal-body" id="case-timeline-modal-body"></div>
       <footer class="case-timeline-modal-footer" id="case-timeline-modal-footer"></footer>

@@ -415,7 +415,7 @@ function mobileRecordCard(tab, item, archived = false) {
   } else if (tab === 'preservations') {
     tag = `<span class="tag">${esc(item.preservation_type || '保全')}</span>`;
     meta = `<span class="${dueClass(item.deadline_at) ? 'deadline-danger' : ''}">截止 <strong>${esc(compactRecordDate(item.deadline_at))}</strong></span>`;
-    subline = item.asset_content || '';
+    subline = formatPreservationText(item.asset_content);
   } else {
     tag = `<span class="tag">${esc(item.reminder_status || item.appeal_type || '上诉/异议')}</span>${messageSourceBadge(item)}`;
     if (!item.reminder_status) {
@@ -744,7 +744,7 @@ function rowHtml(item, archived = false) {
     return `<tr${rowCls} onclick="openDetail('preservations', ${item.id}, '${encoded}')">
       <td class="title-cell"><div class="row-title" title="${esc(item.title)}">${esc(item.title)}</div>${seriesReminderSummary(item)}</td>
       <td><span class="tag">${esc(item.preservation_type || '保全')}</span></td>
-      <td><div class="multi-text">${formatMulti(item.asset_content)}</div></td>
+      <td><div class="multi-text">${formatMulti(formatPreservationText(item.asset_content))}</div></td>
       <td>${dateBlock(item.start_at)}</td>
       <td>${dueTag(item.deadline_at)}</td>
       <td>${remainingDaysHtml(item.deadline_at)}</td>

@@ -334,7 +334,7 @@ function renderPendingKnowledgeQueue() {
             <div class="pending-knowledge-url">${escapeHtml(item.url)}</div>
             ${item.last_error ? `<div class="pending-knowledge-error">${escapeHtml(item.last_error)}</div>` : ''}
           </div>
-          <button type="button" class="btn-icon pending-knowledge-remove" aria-label="移除" onclick="removePendingKnowledgeLink('${escapeAttr(item.id)}')">×</button>
+          <button type="button" class="btn-icon pending-knowledge-remove" aria-label="移除" onclick="removePendingKnowledgeLink('${escapeAttr(item.id)}')"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
         </div>
       `).join('')}
     </div>

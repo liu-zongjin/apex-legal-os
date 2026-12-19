@@ -301,6 +301,8 @@ function caseHomeSearch(records, rawQuery) {
       const group = String(c.raw.parent_series_id || c.id);
       if (series.has(group)) continue;
       series.add(group);
+      found.push({ c, inds: c.numbers.map((_, i) => i) });
+      continue;
     }
     // 只在搜索中放宽“某某公司”简称，不合并案件，不据此自动关联文书。
     const pending = f.parts.filter(token => !c.search.some(value => value.includes(token) ||
@@ -311,7 +313,6 @@ function caseHomeSearch(records, rawQuery) {
       if (pending.every(token => n.search.some(value => value.includes(token)))) inds.push(i);
     });
     if (inds.length) found.push({ c, inds });
-    if (!typed && found.length === 5) break;
   }
   return { f, found };
 }

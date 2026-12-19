@@ -254,7 +254,7 @@ body.dark-mode .body-editor-note-composer { background: #1d2430; }
 
 /* 文章草稿允许切换标签。工作区导航只在实际显示时提供栏宽，案件记录仍用独立全屏层。 */
 .modal-overlay.body-editor-overlay:not(.record-editor) {
-  top: 36px;
+  top: var(--workspace-tab-height, 36px);
   left: var(--work-sidebar-width, 0px);
 }
 
@@ -406,32 +406,120 @@ body.dark-mode .ask-panel .ask-panel-head-left .ask-history-btn.active {
 }
 
 /* 文章阅读页最终级联收口：防止历史阅读样式在后段重新覆盖新版。 */
-.tab-article-detail .tab-article-toolbar {
-  min-height: 52px;
-  padding: var(--apex-space-2) var(--apex-space-4);
-  gap: var(--apex-space-4);
-  border-bottom-color: var(--reader-line);
-  background: rgba(255, 255, 255, .92);
-  /* 搜索结果需要浮在正文和右侧笔记面板之上，不能被后续内容层遮住。 */
-  position: relative;
-  z-index: 60;
-  overflow: visible;
+/* 标题与标签共用一层底色。窄屏将工具移到下一行，保持搜索框和按钮的命中范围。 */
+.tab-article-detail {
+  --reader-quiet: color-mix(in srgb, var(--reader-text) 70%, var(--reader-paper));
+  --reader-fill: color-mix(in srgb, var(--reader-text) 6%, var(--reader-paper));
+  --reader-title-inset: calc(var(--apex-close-hit) + var(--apex-space-2));
 }
-.tab-article-detail .tab-article-title { color:var(--reader-text); font-size:16px; font-weight:650; letter-spacing:normal; }
-.tab-article-detail .article-law-info:empty { display:none; }
-.tab-article-detail .article-law-info { flex:none; }
+.tab-article-detail .tab-article-toolbar {
+  position: relative;
+  z-index: 60; /* 搜索结果浮在标签和侧栏上方。 */
+  padding: var(--apex-space-3) var(--apex-space-4) var(--apex-space-1);
+  gap: var(--apex-space-4);
+  border: 0;
+  background: var(--reader-paper);
+}
+.tab-article-detail .tab-article-toolbar-left { gap: var(--apex-space-2); }
+.tab-article-detail .tab-article-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  color: var(--reader-text);
+  font: 650 18px/1.4 var(--apex-font-sans);
+}
+.tab-article-detail .article-law-info:empty { display: none; }
+.tab-article-detail .article-law-info { flex: none; max-width: 52%; }
+.tab-article-detail .article-law-info .article-law-badge {
+  min-height: var(--apex-space-6);
+  padding: 0 var(--apex-space-1);
+  border: 0;
+  border-radius: var(--apex-radius-sm);
+  background: transparent;
+  color: var(--reader-quiet);
+  font-weight: 500;
+}
+.tab-article-detail .article-law-info .article-law-check {
+  border-color: var(--reader-line);
+  border-radius: var(--apex-radius-sm);
+  background: var(--reader-paper);
+}
+.tab-article-detail .article-law-info .article-law-check:hover { background: var(--kb-theme-soft); }
 .tab-article-detail .article-law-info .article-law-kind {
   color: var(--kb-theme-ink);
-  border-color: var(--reader-line);
-  background: var(--accent-bg);
+  background: var(--kb-theme-soft);
 }
+.tab-article-toolbar .reader-tools {
+  display: flex;
+  gap: var(--apex-space-1);
+  padding: 2px;
+  border-radius: var(--apex-radius-xl);
+  background: var(--reader-fill);
+  box-shadow: inset 0 0 0 1px var(--reader-line);
+}
+.tab-article-detail .tab-article-toolbar .btn-icon,
+.tab-article-detail .tab-article-meta .article-meta-edit-btn {
+  width: var(--apex-close-hit);
+  height: var(--apex-close-hit);
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  color: var(--reader-quiet);
+  transition: color var(--apex-duration-fast), background var(--apex-duration-fast), box-shadow var(--apex-duration-fast);
+}
+.tab-article-toolbar .reader-icon { stroke-width: 1.7; }
+.tab-article-toolbar .article-title-edit-btn .reader-icon { width: 16px; height: 16px; }
+.tab-article-toolbar .btn-article-ask .reader-icon { color: var(--kb-theme-ink); }
+.tab-article-detail .tab-article-toolbar .reader-close-article {
+  background: var(--reader-fill);
+  border: var(--apex-space-1) solid var(--reader-paper);
+}
+.tab-article-detail .tab-article-toolbar .btn-icon:is(:hover,:focus-visible),
+.tab-article-detail .tab-article-meta .article-meta-edit-btn:is(:hover,:focus-visible) {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  transform: none;
+}
+.tab-article-detail .reader-tools .btn-icon[aria-expanded="true"] {
+  background: var(--reader-paper);
+  color: var(--kb-theme-ink);
+  box-shadow: var(--apex-shadow-sm), 0 0 0 1px var(--reader-line);
+}
+.tab-article-detail .reader-tools .btn-delete:is(:hover,:focus-visible) {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.tab-article-toolbar .reader-search { position: relative; min-width: 0; width: clamp(144px, 15vw, 208px); }
 .tab-article-detail .tab-article-toolbar .detail-search-bar {
-  width:180px; min-height:34px; box-sizing:border-box; padding:6px 11px;
-  border-color:var(--reader-line); border-radius:10px; background:#f4f4f6;
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+  padding: 0 var(--apex-space-3);
+  border: 1px solid var(--reader-line);
+  border-radius: var(--apex-radius-xl);
+  background: var(--reader-fill);
+  color: var(--reader-quiet);
+  transition: background var(--apex-duration-fast), border-color var(--apex-duration-fast);
+}
+.tab-article-detail .tab-article-toolbar .detail-search-input::placeholder { color: var(--reader-quiet); }
+.tab-article-detail .tab-article-toolbar .detail-search-bar:focus-within {
+  background: var(--reader-paper);
+  border-color: var(--kb-theme-line);
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: 1px;
 }
 .tab-article-detail .tab-article-meta {
-  min-height:40px; box-sizing:border-box; padding:var(--apex-space-1) var(--apex-space-4); gap:var(--apex-space-2);
-  border-bottom-color:var(--reader-line); background:rgba(250,250,252,.96);
+  padding-inline: calc(var(--apex-space-4) + var(--reader-title-inset)) var(--apex-space-4);
+  border-bottom-color: var(--reader-line);
+  background: var(--reader-paper);
 }
 .tab-article-detail .tab-article-summary {
   width:clamp(232px, 18.5vw, 304px);
@@ -516,10 +604,16 @@ body.dark-mode .ask-panel .ask-panel-head-left .ask-history-btn.active {
   background:var(--reader-panel);
 }
 
-body.dark-mode .tab-article-detail .tab-article-toolbar,
-body.dark-mode .tab-article-detail .tab-article-meta { border-color:var(--reader-line); background:rgba(21,28,39,.94); }
-body.dark-mode .tab-article-detail .tab-article-title { color:#eef2f7; }
-body.dark-mode .tab-article-detail .tab-article-toolbar .detail-search-bar { border-color:var(--reader-line); background:#1b2432; }
+body.dark-mode .tab-article-detail :is(.tab-article-toolbar, .tab-article-meta) {
+  border-color: var(--reader-line);
+  background: var(--reader-paper);
+}
+/* 夜间通用输入框和次按钮有固定底色。阅读页只给外层搜索栏着色。 */
+body.dark-mode .tab-article-detail .tab-article-toolbar .detail-search-bar { background: var(--reader-fill) !important; }
+body.dark-mode .tab-article-detail .reader-search .detail-search-bar input.detail-search-input { background: transparent !important; }
+body.dark-mode .reader-search .detail-search-input::placeholder { color: var(--reader-quiet) !important; }
+body.dark-mode .tab-article-meta .article-meta-edit-btn:not(:hover,:focus-visible) { background: transparent !important; }
+body.dark-mode .tab-article-toolbar .btn-delete:is(:hover,:focus-visible) { color: color-mix(in srgb, var(--danger) 35%, var(--reader-text)); }
 body.dark-mode .tab-article-detail .tab-article-summary:not(.reader-overlay-open) { background:transparent; }
 body.dark-mode .tab-article-detail .tab-article-notes { border-color:var(--reader-line); background:rgba(21,28,39,.96); }
 body.dark-mode .tab-article-detail .tab-article-summary .summary-text { color:#d7dee8; }
@@ -667,18 +761,18 @@ body.dark-mode .detail-body :is(
   }
   .tab-article-toolbar-left:has(.article-law-info:not(:empty)) {
     display:grid;
-    grid-template-columns:minmax(0, auto) auto;
+    grid-template-columns:auto minmax(0, auto) auto;
     justify-content:start;
-    gap:var(--apex-space-1);
+    row-gap:var(--apex-space-1);
   }
-  .tab-article-toolbar-left .article-law-info:not(:empty) { grid-area:2 / 1 / 3 / -1; }
+  .tab-article-toolbar-left .article-law-info:not(:empty) { grid-area:2 / 2 / 3 / -1; max-width:100%; }
   .tab-article-detail .tab-article-notes { width:248px; }
-  .tab-article-detail .tab-article-toolbar .detail-search-bar { width:144px; }
+  .tab-article-detail .tab-article-title { font-size:16px; }
 }
 @media (max-width:760px) {
-  .tab-article-detail .tab-article-toolbar { padding:var(--apex-space-2) var(--apex-space-3); gap:var(--apex-space-1); }
-  .tab-article-detail .tab-article-title { font-size:15px; }
-  .tab-article-detail .tab-article-toolbar .detail-search-bar { width:100%; }
+  .tab-article-detail .tab-article-toolbar { padding:var(--apex-space-2) var(--apex-space-3) var(--apex-space-1); gap:var(--apex-space-2); }
+  .tab-article-toolbar-left .article-law-info:not(:empty) { grid-column:1 / -1; }
+  .tab-article-toolbar .reader-search { width:100%; }
   .tab-article-detail .tab-article-meta { padding-inline:var(--apex-space-3); }
   .tab-article-detail .tab-article-body-text { padding:var(--apex-space-4) var(--apex-space-4) var(--apex-space-6); font-size:15px; }
   .tab-article-detail .tab-article-body-text > :is(h1,h2,p.body-heading,p.body-document-title):first-child {
@@ -714,31 +808,12 @@ body.dark-mode .detail-body :is(
 @media (max-width:370px) {
   .tab-article-detail .tab-article-toolbar-right { gap:var(--apex-space-1); }
   .tab-article-detail .tab-article-toolbar .detail-search-bar { padding-inline:var(--apex-space-1); }
-  .tab-article-detail .tab-article-toolbar .detail-search-icon { display:none; }
+  .tab-article-toolbar .reader-tools { gap:0; }
   .article-reading-action:not(.reader-sidebar-toggle) svg,
   .article-reading-action > span[aria-hidden] { display:none; }
 }
 
-/* 文章页图标体系：统一为轻量线性图标与系统酒红强调色。 */
-.tab-article-detail .article-title-edit-btn {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  margin-left: 2px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: #727279;
-  background: transparent;
-  box-shadow: none;
-}
-
-.tab-article-detail .article-title-edit-btn:hover {
-  border-color: rgba(var(--kb-theme-rgb), .12);
-  color: var(--kb-theme-ink);
-  background: var(--kb-theme-surface);
-}
-
-.tab-article-detail .tab-article-meta .meta-tag,
+/* 详情弹窗保留独立的标签样式。 */
 #detail-meta .meta-tag {
   gap: 5px;
 }
@@ -751,7 +826,6 @@ body.dark-mode .detail-body :is(
   flex: 0 0 auto;
 }
 
-.tab-article-detail .tab-article-meta .meta-tag:is(.author,.tag),
 #detail-meta .meta-tag:is(.author,.tag) {
   border-color: rgba(var(--kb-theme-rgb), .11);
   color: var(--kb-theme-ink);
@@ -759,7 +833,6 @@ body.dark-mode .detail-body :is(
 }
 
 
-.tab-article-detail .tab-article-meta .article-meta-edit-btn,
 #detail-meta .article-meta-edit-btn {
   display: inline-flex;
   min-height: 27px;
@@ -776,7 +849,6 @@ body.dark-mode .detail-body :is(
   font-weight: 620;
 }
 
-.tab-article-detail .tab-article-meta .article-meta-edit-btn:hover,
 #detail-meta .article-meta-edit-btn:hover {
   border-color: rgba(var(--kb-theme-rgb), .18);
   color: var(--kb-theme-ink);
@@ -803,11 +875,7 @@ body.dark-mode .detail-body :is(
   font-weight: 780;
 }
 
-body.dark-mode .tab-article-detail .article-title-edit-btn { color:#aeb7c4; }
-body.dark-mode .tab-article-detail .article-title-edit-btn:hover { border-color:rgba(var(--kb-theme-rgb), .20); color:var(--kb-theme-ink); background:rgba(var(--kb-theme-rgb), .16); }
-body.dark-mode .tab-article-detail .tab-article-meta .meta-tag:is(.author,.tag),
 body.dark-mode #detail-meta .meta-tag:is(.author,.tag) { border-color:rgba(var(--kb-theme-rgb), .16); color:var(--kb-theme-ink); background:rgba(var(--kb-theme-rgb), .12); }
-body.dark-mode .tab-article-detail .tab-article-meta .article-meta-edit-btn,
 body.dark-mode #detail-meta .article-meta-edit-btn { border-color:var(--reader-line); color:#c2cbd8; background:#1b2432; }
 body.dark-mode .quick-tool-card[data-tool-id="ai_ask"] .quick-tool-icon { border-color:rgba(var(--kb-theme-rgb), .18); background:rgba(var(--kb-theme-rgb), .16); color:var(--kb-theme-ink); box-shadow:none; }
 body.dark-mode .btn-article-ask:hover { border-color:rgba(var(--kb-theme-rgb), .34); background:rgba(var(--kb-theme-rgb), .22); color:var(--kb-theme-ink); }

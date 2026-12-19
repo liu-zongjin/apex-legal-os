@@ -124,7 +124,7 @@ function renderCurrentDomains() {
     return `
       <span class="tag-item domain">
         <span class="domain-dot"></span> ${escapeHtml(d)}
-        <button type="button" aria-label="移除领域 ${escapeHtml(d)}" class="tag-remove" onclick="removeDomain(${escapeHtml(JSON.stringify(d))})">×</button>
+        <button type="button" aria-label="移除领域 ${escapeHtml(d)}" class="tag-remove" onclick="removeDomain(${escapeHtml(JSON.stringify(d))})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
       </span>
     `;
   }).join('');
@@ -191,7 +191,7 @@ function filterDomainSuggestions(val) {
 
 function renderCurrentTags() {
   const customTags = currentEditingTags.filter(t=>!t.startsWith('作者:'));
-  $('current-tags-list').innerHTML = customTags.map(t=>`<span class="tag-item custom">${escapeHtml(t)}<button type="button" class="tag-remove" aria-label="移除标签 ${escapeHtml(t)}" onclick="removeTag(${escapeHtml(JSON.stringify(t))})">×</button></span>`).join('') || '<div class="tags-empty">还没有标签，从下方添加</div>';
+  $('current-tags-list').innerHTML = customTags.map(t=>`<span class="tag-item custom">${escapeHtml(t)}<button type="button" class="tag-remove" aria-label="移除标签 ${escapeHtml(t)}" onclick="removeTag(${escapeHtml(JSON.stringify(t))})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>`).join('') || '<div class="tags-empty">还没有标签，从下方添加</div>';
   $('article-tags-author-list').innerHTML = currentEditingTags.filter(t=>t.startsWith('作者:')).map(t=>`<span class="tag-item author">${escapeHtml(t.slice(3))}</span>`).join('') || '<span class="tags-empty">未识别作者</span>';
   renderCommonTags();
   updateArticleTagsStatus();

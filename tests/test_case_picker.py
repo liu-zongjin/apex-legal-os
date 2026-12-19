@@ -80,11 +80,14 @@ class CaseLookupTests(unittest.TestCase):
         ])
 
 
+requires_browser = unittest.skipIf(
+    sys.platform == 'darwin' and os.environ.get('STELLA_RUN_BROWSER_TESTS') != '1',
+    'On macOS, opt in with STELLA_RUN_BROWSER_TESTS=1 outside the command sandbox',
+)
+
+
 class CasePickerBrowserTests(unittest.TestCase):
-    @unittest.skipIf(
-        sys.platform == 'darwin' and os.environ.get('STELLA_RUN_BROWSER_TESTS') != '1',
-        'On macOS, opt in with STELLA_RUN_BROWSER_TESTS=1 outside the command sandbox',
-    )
+    @requires_browser
     def test_real_browser_interactions(self):
         from playwright.sync_api import sync_playwright
 
@@ -92,7 +95,7 @@ class CasePickerBrowserTests(unittest.TestCase):
         style = (ROOT / 'frontend/apex-design-tokens.css').read_text() + (ROOT / 'frontend/apex-case-picker.css').read_text()
         harness = (ROOT / 'tests/case_picker_browser_harness.js').read_text()
         fixture = (
-            f'<html><head><style>{style}</style></head><body><pre id="result">pending</pre>'
+            f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>{style}</style></head><body><pre id="result">pending</pre>'
             f'<script>{source}</script><script>{harness}</script></body></html>'
         )
         with sync_playwright() as driver:
@@ -106,6 +109,80 @@ class CasePickerBrowserTests(unittest.TestCase):
                 self.assertTrue(result.get('ok'), result)
             finally:
                 browser.close()
+
+    @requires_browser
+    def test_article_and_note_link_dialogs(self):
+        from io import BytesIO
+        from PIL import Image
+        from playwright.sync_api import expect, sync_playwright
+
+        fixture = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+            <button onclick="openArticleCaseLinkModal(1)">关联文章</button>
+            <button onclick="openNoteCaseLinkModal(2)">关联笔记</button>
+            <script>
+              async function apiFetch(url, options) { return (await fetch(url, options)).json(); }
+              function showToast() {}
+            </script></html>"""
+        cases = [{'id': i, 'title': f'匿名案件{i} · ' + '匿名建设工程施工合同纠纷' * 4,
+                  'current_stage': '再审审查', 'case_numbers': [{'case_no': f'（2026）匿名民初{i}号'}]}
+                 for i in range(1, 78)]
+        with sync_playwright() as driver, driver.chromium.launch(headless=True) as browser:
+            page = browser.new_page(reduced_motion='reduce')
+            page.set_default_timeout(5000)
+            page.route('**/*', lambda route: route.abort())
+            page.route('http://case-picker.test/', lambda r: r.fulfill(body=fixture, content_type='text/html'))
+            page.route('**/static/apex-design-tokens.css*', lambda r: r.fulfill(path=ROOT / 'frontend/apex-design-tokens.css'))
+            page.route('**/case-lookup?*', lambda r: r.fulfill(json={'items': cases}))
+            page.route('**/reading-note-links/2', lambda r: r.fulfill(json=[1]))
+            page.goto('http://case-picker.test/')
+            for name in ('style.min.css', 'apex-design-tokens.css', 'apex-case-picker.css', 'navigation-glass.css'):
+                page.add_style_tag(path=ROOT / 'frontend' / name)
+            for name in ('apex-case-picker.js', 'app-source/case-research-workbench.js'):
+                page.add_script_tag(path=ROOT / 'frontend' / name)
+
+            article = page.get_by_role('button', name='关联文章')
+            dialog = page.get_by_role('dialog')
+            results = dialog.get_by_role('listbox')
+            save = dialog.locator('#article-case-link-save-btn')
+            selected = results.get_by_role('option', selected=True)
+            for width, height in ((1024, 768), (320, 568)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    article.press('Enter')
+                    expect(save).to_be_disabled()
+                    # A centered line box can still paint a small, low cross.
+                    close = dialog.get_by_role('button', name='关闭', exact=True)
+                    pixels = Image.open(BytesIO(close.screenshot(animations='disabled'))).convert('L')
+                    ink = pixels.point(lambda luma: 255 if luma < 185 else 0).getbbox()
+                    self.assertIsNotNone(ink)
+                    left, top, right, bottom = ink
+                    for start, end, extent in ((left, right, pixels.width), (top, bottom, pixels.height)):
+                        self.assertAlmostEqual(end - start, 14, delta=1)
+                        self.assertAlmostEqual((start + end) / 2, extent / 2, delta=0.5)
+                    options = results.get_by_role('option')
+                    options.nth(14).click()
+                    options.nth(15).click()
+                    expect(selected).to_have_count(2)
+                    self.assertTrue(results.evaluate('el => el.clientHeight > 0 && el.scrollTop > 0'))
+                    self.assertTrue(dialog.evaluate('el => el.scrollWidth <= el.clientWidth + 1'))
+                    expect(save).to_be_enabled()
+                    expect(save).to_be_in_viewport(ratio=1)
+                    if width == 1024:
+                        close.press('Enter')
+                    else:
+                        page.keyboard.press('Escape')
+                    expect(article).to_be_focused()
+
+                    page.get_by_role('button', name='关联笔记').press('Enter')
+                    # The existing link (id=1) sorts beyond the first 60 results.
+                    expect(dialog.get_by_role('status').filter(has_text='已选择 1 个案件')).to_be_visible()
+                    dialog.get_by_role('button', name='显示更多').click()
+                    selected.click()
+                    expect(selected).to_have_count(0)
+                    with page.expect_request('**/reading-note-links/2') as saved:
+                        save.click()
+                    self.assertEqual(saved.value.post_data_json['case_ids'], [])
+                    expect(dialog).to_be_hidden()
 
     def test_every_registered_menu_loads_the_same_assets(self):
         registry=json.loads((ROOT/'docs/architecture/shared-capabilities.json').read_text())

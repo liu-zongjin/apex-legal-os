@@ -308,15 +308,20 @@
         "backend/case_manager.py",
         "backend/main.py",
         "frontend/case-manager/preservation-editor.js",
+        "frontend/case-manager/matter-details.js",
+        "frontend/styles/cases/matter-details.css",
         "frontend/app-source/home-reminders.js"
       ],
       "tests": [
         "tests/test_preservation_renewals.py",
+        "tests/test_preservation_renewal_manual.py",
+        "tests/test_case_folder_recovery.py",
+        "tests/test_judicial_messages.py",
         "tests/test_preservation_renewal_grouping.py",
         "tests/test_preservation_renewal_document.py",
         "tests/test_database_migrations.py"
       ],
-      "compatibility": "Additive preservation form and reminder payload. From 45 days before the local deadline through the deadline day, generate applications per preservation, case and deadline. Distinct underlying proceedings have separate source-verified applicants, dockets, assets and deadlines; ambiguous grouping fails visibly. Return renewal_files alongside the legacy renewal_file, preserving existing documents on regeneration and resuming interrupted batches. User-requested generation uses the same claim outside the automatic window. Use only explicitly designated reference links. The case-files workflow picker selects one file under the current binding; the native selector also supports files elsewhere. Resolve case-relative selections against the current case at save. Require the original preservation court for arbitration. Local file selection and opening retain direct loopback restrictions."
+      "compatibility": "Additive preservation form and reminder payload. From 45 days before the local deadline through the deadline day, generate applications per preservation, case and deadline. Distinct underlying proceedings have separate source-verified applicants, dockets, assets and deadlines; ambiguous grouping fails visibly. Return renewal_files alongside the legacy renewal_file, preserving existing documents on regeneration and resuming interrupted batches. User-requested generation uses the same claim outside the automatic window. Use only explicitly designated reference links. Confirmed judicial_preservation originals can coexist with manual references and must match their archived digests. The case-files workflow picker selects one file under the current binding; the native selector also supports files elsewhere. Resolve case-relative selections against the current case at save. Require the original preservation court for arbitration. Local file selection and opening retain direct loopback restrictions."
     },
     {
       "id": "case-material-intake",
@@ -449,7 +454,7 @@
         "DELETE /api/backup-management/files/{category}/{name}",
         "POST /api/storage/cleanup type history_backup_files",
         "localStorage legal_kb_launch_workspace (knowledge or case, per device)",
-        "localStorage cm_home_layout_v1 (card order and layout ratios per device)",
+        "localStorage cm_home_layout_v1 (three ordered card IDs, summary view, layout ratios and recent agenda range of 7, 14 or 30 days per device)",
         "IndexedDB stella-local-workspace/workspace (per-key fallback for launch preferences, shortcuts, case home layout and the tab snapshot)"
       ],
       "consumers": [
@@ -465,12 +470,13 @@
         "tests/settings_audit_ui.js",
         "tests/settings_reload_ui.js",
         "tests/settings_sections_ui.js",
+        "tests/user_manual_ui.js",
         "tests/extension_settings_ui.js",
         "tests/test_offline_app_shell.py",
         "tests/test_case_home_browser.py",
         "tests/workspace_refresh_browser.js"
       ],
-      "compatibility": "Additive display metadata and optional revision checks preserve original file identities and API paths. Backup management combines scheduled backups and rollback snapshots. The inventory counts each canonical regular-file path once by logical byte length. Browser offline data is estimated separately. Old databases and Feishu queues are protected. The local welcome guide can be dismissed and reopened from settings. Six topics remain directly selectable, and settings targets reuse their existing forms. Closing a destination or returning home resumes the guide at the same slide. Shell 401 caches the guide and case workspace."
+      "compatibility": "Additive display metadata and optional revision checks preserve original file identities and API paths. Backup management combines scheduled backups and rollback snapshots. The inventory counts each canonical regular-file path once by logical byte length. Browser offline data is estimated separately. Old databases and Feishu queues are protected. The local welcome guide can be dismissed and reopened from settings. Model setup precedes AI intake. Local video recordings support playback speed, seeking and synchronized captions. Settings targets reuse existing forms. Closing a destination or returning home resumes the same step. Mac-only sync topics are hidden on Windows."
     },
     {
       "id": "storage-output-review",
@@ -511,6 +517,9 @@
         "backend/runtime_version.py",
         "backend/private_environment.py",
         "scripts/private_env.sh",
+        "scripts/private_reload.py",
+        "scripts/private_smoke.py",
+        "native-shell/Sources/main.swift",
         "scripts/private_server.py"
       ],
       "data_source": [
@@ -520,6 +529,7 @@
       "consumers": [
         "重启法律操作系统.command",
         "backend/main.py",
+        "frontend/app-source/server-restart-and-greetings.js",
         "frontend/app.js",
         "scripts/start_private_server.sh",
         "scripts/backup_private.sh",
@@ -528,11 +538,33 @@
       ],
       "tests": [
         "tests/test_restart.py",
+        "tests/test_private_reload.py",
+        "tests/test_private_smoke.py",
+        "tests/test_native_shell_contract.py",
         "tests/test_security.py",
         "tests/test_runtime_version.py",
         "tests/test_health_remediation.py"
       ],
-      "compatibility": "Restart succeeds only after an authenticated loopback check observes a new PID serving current disk source. Environment credentials take precedence over ignored shell-escaped .env.private settings; credentials remain in memory and configuration reads are bounded. The desktop wrapper propagates verification failures and opens the configured PORT only after success, without a second unauthenticated probe. Private launch, backup, and restart can resolve an external configuration through the ignored .env.private-location file or LEGAL_KB_PRIVATE_ENV_PATH. Source status and the restart script resolve against the source tree independently of runtime storage. Health remediation: source version requests read a fail-closed background sample (1.5s normal detection window, 10s freshness ceiling), with running browser profiles, generated previews and runtime directories pruned before traversal. The private launcher consumes the same source samples as the backend and retains the stable-change restart check."
+      "rules": [
+        {
+          "id": "verified-private-reload",
+          "when": "本机私有服务在功能迭代时重启，含路由注册、Python 版本兼容和前端构建。",
+          "requirement": "使用实际启动解释器和临时资料校验完整应用，只有启动成功才更新可用版本。未完成的改动不能使现有服务退出。桌面只跟随已启用的前端内容刷新。",
+          "pitfall": "仅检查语法或在开发虚拟环境导入，漏掉旧解释器运行时类型求值错误。在文件尚未写完时停止服务会让桌面一直等待。",
+          "anchors": [
+            "scripts/private_server.py#launch_verified",
+            "scripts/private_reload.py#prepare",
+            "scripts/private_smoke.py#verify_candidate"
+          ],
+          "tests": [
+            "tests/test_private_smoke.py::PrivateSmokeTests::test_current_app_starts_serves_and_stops",
+            "tests/test_private_reload.py::PrivateReloadTests::test_invalid_edit_keeps_running_copy_through_cold_restart",
+            "tests/test_private_reload.py::PrivateReloadTests::test_activation_requires_ready_and_does_not_retry_a_crashed_version",
+            "tests/test_native_shell_contract.py::NativeShellContractTests::test_frontend_refresh_follows_verified_content_across_atomic_switches"
+          ]
+        }
+      ],
+      "compatibility": "Restart succeeds only after an authenticated loopback check observes a new PID serving current disk source. Environment credentials take precedence over ignored shell-escaped .env.private settings; credentials remain in memory and configuration reads are bounded. The desktop wrapper propagates verification failures and opens the configured PORT only after success, without a second unauthenticated probe. Private launch, backup, and restart can resolve an external configuration through the ignored .env.private-location file or LEGAL_KB_PRIVATE_ENV_PATH. Source status and the restart script resolve against the source tree independently of runtime storage. Health remediation: source version requests read a fail-closed background sample (1.5s normal detection window, 10s freshness ceiling), with running browser profiles, generated previews and runtime directories pruned before traversal. The source-connected private Mac launcher isolates the serving tree from workspace edits. The source status still verifies the actual serving tree. workspace_status reports current, checking or rejected separately. Manual restart checks bypass proxies and require a different PID."
     },
     {
       "id": "client-picker",
@@ -650,6 +682,13 @@
         "frontend/case-manager.js",
         "frontend/case-archive.html",
         "frontend/case-archive.js",
+        "frontend/case-workflows.html",
+        "frontend/case-workflows.js",
+        "frontend/interest-calculator.html",
+        "frontend/calculator-memos.js",
+        "frontend/apex-downloads.js",
+        "frontend/qq-mail.html",
+        "frontend/download-center.html",
         "frontend/personal-center.html",
         "frontend/scanner-inbox.html",
         "frontend/legal-knowledge.html"
@@ -657,6 +696,7 @@
       "tests": [
         "tests/test_shared_capabilities.py",
         "tests/test_case_picker.py",
+        "tests/case_picker_browser_harness.js",
         "tests/ask_case_whole_folder_ui.js"
       ],
       "compatibility": "The AI file picker opts into detailed rows and filters bound cases after flattening children. The AI history sidebar uses the shared inline picker when filing a conversation. All active-case candidate menus use ApexCasePicker.attach with popup or inline presentation and single or multiple selection. Keep case IDs, full series-child titles, selection callbacks, optional free-text project names, and existing business actions. Sorting and recent selections are shared across pages; client grouping lists multi-client cases under each client. The case-lookup API keeps items and adds bounded offset pagination (has_more, next_offset) plus folder_bound flags; no folder paths are disclosed. Consumers load every page before sorting and render at most 60 additional rows per expansion. Document generators consume case context from their launch URL rather than offering a separate case menu."
@@ -707,7 +747,7 @@
         "tests/control_icon_sizes_browser.js",
         "tests/display_layout_review_ui.js"
       ],
-      "compatibility": "Keep light, dark, and user color theme propagation across iframes. A saved theme value of dark or light takes priority across all pages and browser tabs; when no explicit value is saved, initialize and react to system appearance through prefers-color-scheme. The workspace and same-origin tools load apex-design-tokens.css and color-theme.js. The legal_kb_color_theme preference changes accents independently of light and dark surfaces. Use kb-theme-primary for solid actions, kb-theme-ink for foregrounds and kb-theme-soft for tinted states. Keep destructive and status colors semantic. Text dismissal controls share explicit glyph and hit-target tokens; their sizing does not affect document graphics or tab close controls. Knowledge discovery loads the same token sheet. Shared sidebar SVGs carry intrinsic dimensions and tag candidates bound their icons independently. Dismissal tokens never set display or alignment; component media rules alone determine control visibility."
+      "compatibility": "Keep light, dark, and user color theme propagation across iframes. A saved theme value of dark or light takes priority across all pages and browser tabs; when no explicit value is saved, initialize and react to system appearance through prefers-color-scheme. The workspace and same-origin tools load apex-design-tokens.css and color-theme.js. The legal_kb_color_theme preference changes accents independently of light and dark surfaces. Use kb-theme-primary for solid actions, kb-theme-ink for foregrounds and kb-theme-soft for tinted states. Keep destructive and status colors semantic. Icon-only dismissals use a centered apex-close-icon mask inside an accessible button with a minimum 32px target. Compact tab, chip and clear actions use apex-close-icon-sm. Document graphics and labeled actions remain independent. Knowledge discovery loads the same token sheet. Shared sidebar SVGs carry intrinsic dimensions and tag candidates bound their icons independently. Only the inner glyph sets display. Component rules retain control of button visibility and positioning."
     },
     {
       "id": "article-trash",
@@ -989,6 +1029,9 @@
         "backend/court_online_store.py",
         "backend/court_case_sync.py",
         "backend/judicial_messages.py",
+        "backend/judicial_preservation.py",
+        "backend/judicial_preservation_writes.py",
+        "frontend/case-manager/judicial.js",
         "backend/legal_deadlines.py",
         "backend/case_calendar.py",
         "frontend/judicial-delivery-settings.js",
@@ -998,7 +1041,9 @@
         "case_manager_judicial_automation_settings",
         "case_manager_judicial_automation_notices",
         "GET/PUT /api/case-manager/judicial-automation/delivery-archive-scope",
-        "GET /api/home/reminder-center"
+        "GET /api/home/reminder-center",
+        "POST /api/case-manager/judicial-messages/{message_id}/preservation-scan",
+        "POST /api/case-manager/judicial-messages/{message_id}/confirm"
       ],
       "consumers": [
         "frontend/index.html",
@@ -1007,12 +1052,14 @@
       "tests": [
         "tests/test_judicial_automation.py",
         "tests/test_judicial_messages.py",
+        "tests/test_judicial_preservation_recognition.py",
+        "tests/test_judicial_preservation_browser.py",
         "tests/test_court_online_service.py",
         "tests/test_legal_deadlines.py",
         "tests/test_reminder_edit_identity.py",
         "tests/test_database_migrations.py"
       ],
-      "compatibility": "Additive switches and reminder groups. The shared delivery archive scope defaults to newly served materials using a persisted first-launch cutoff. An explicit choice can include the prior 30 days at time of selection or all synced deliveries. Automatic downloads use the portal delivery time or SMS receipt time, and undated records qualify only in the all-time scope. Explicit archive actions remain compatible. Background SMS download is opt-in and may send an electronic receipt. Disabling automation preserves suggestions and explicit write actions. Homepage notices count all visible automatic hearings, delivery records and new SMS before client pagination. Each delivery keeps its notice ID and includes up to three saved basenames in delivery_files, excluded from offline snapshots. Folder actions use the current managed delivery subdirectory and require a direct loopback request. Judgment reminders share the official holiday schedule. Unverified service and unavailable holiday schedules have an empty deadline and additive reminder_status. Migration 33 corrects only identifiable generated records, preserving external calendar mappings and SMS links. Homepage clients can stream local reminders before the shared mailbox refresh. Legacy JSON retains the combined result."
+      "compatibility": "Local SMS review can offer preservation drafts. Only explicit confirmation writes the selected records and binds their verified originals without fetching other deliveries. Additive switches and reminder groups. The shared delivery archive scope defaults to newly served materials using a persisted first-launch cutoff. An explicit choice can include the prior 30 days at time of selection or all synced deliveries. Automatic downloads use the portal delivery time or SMS receipt time, and undated records qualify only in the all-time scope. Explicit archive actions remain compatible. Background SMS download is opt-in and may send an electronic receipt. Disabling automation preserves suggestions and explicit write actions. Homepage notices count all visible automatic hearings, delivery records and new SMS before client pagination. Each delivery keeps its notice ID and includes up to three saved basenames in delivery_files, excluded from offline snapshots. Folder actions use the current managed delivery subdirectory and require a direct loopback request. Judgment reminders share the official holiday schedule. Unverified service and unavailable holiday schedules have an empty deadline and additive reminder_status. Migration 33 corrects only identifiable generated records, preserving external calendar mappings and SMS links. Homepage clients can stream local reminders before the shared mailbox refresh. Legacy JSON retains the combined result."
     },
     {
       "id": "notifications",
@@ -1048,9 +1095,10 @@
       ],
       "tests": [
         "tests/test_shared_capabilities.py",
+        "tests/test_case_home_browser.py",
         "tests/test_case_home_deliveries.py"
       ],
-      "compatibility": "New events use the apex:* namespace and include a version when their payload is not trivial. apex:open-case-reading-note carries version 1, caseId, articleId and noteId; the parent validates the same origin and case-manager source frame before opening the note anchor. On article close, apex:return-case-reading-notes carries version 1 and caseId back to that source frame, which validates its parent and restores the notes panel. The archive picker inside case-files uses apex:archive-picker-ready, apex:archive-selection, and apex:archive-assign-request with version 1, caseId, and relative file paths; the archive workbench replies with apex:archive-status or apex:archive-clear-selection for the same caseId. Both frames check same origin and the expected source frame. Knowledge center uses apex:knowledge-prefill-ask with version 1 and question; the parent checks same origin and the source knowledge tab iframe before filling AI Ask. The version 1 apex:knowledge-close-article-claim event is accepted only from the active article-origin knowledge iframe. The host returns to its recorded article tab when available. apex:open-court-downloads carries version 1 and optional jobId; the main host validates same origin and a court-online or download-center source iframe before opening the progress tab. apex:personal-center-open has no payload and asks an existing personal-center frame to show its default password page; the frame checks the same origin and parent window. apex:invoice-account carries version 1 and an account identifier from the host to the existing invoice frame. The frame accepts only its same-origin parent and an available mailbox, then uses its existing account selector change handler. Document generator tabs are keyed by document type and case ID, so reopening the same case retains the current draft. The same-origin apex:case-mail-updated v1 signal tells the active case home to reread in-memory reminders without transmitting mail data. caseManagerContext includes pageKey for current view identity."
+      "compatibility": "New events use the apex:* namespace and include a version when their payload is not trivial. apex:open-case-reading-note carries version 1, caseId, articleId and noteId; the parent validates the same origin and case-manager source frame before opening the note anchor. On article close, apex:return-case-reading-notes carries version 1 and caseId back to that source frame, which validates its parent and restores the notes panel. The archive picker inside case-files uses apex:archive-picker-ready, apex:archive-selection, and apex:archive-assign-request with version 1, caseId, and relative file paths; the archive workbench replies with apex:archive-status or apex:archive-clear-selection for the same caseId. Both frames check same origin and the expected source frame. Knowledge center uses apex:knowledge-prefill-ask with version 1 and question; the parent checks same origin and the source knowledge tab iframe before filling AI Ask. The version 1 apex:knowledge-close-article-claim event is accepted only from the active article-origin knowledge iframe. The host returns to its recorded article tab when available. apex:open-court-downloads carries version 1 and optional jobId; the main host validates same origin and a court-online or download-center source iframe before opening the progress tab. apex:personal-center-open has no payload and asks an existing personal-center frame to show its default password page; the frame checks the same origin and parent window. apex:invoice-account carries version 1 and an account identifier from the host to the existing invoice frame. The frame accepts only its same-origin parent and an available mailbox, then uses its existing account selector change handler. Document generator tabs are keyed by document type and case ID, so reopening the same case retains the current draft. The same-origin apex:case-mail-updated v1 signal tells the active case home to reread in-memory reminders without transmitting mail data. The host accepts apex:case-inbox-back v1 only from the active same-origin mail iframe with a case inbox source. It uses the temporary source tab ID and receives no message data. caseManagerContext includes pageKey for current view identity."
     },
     {
       "id": "page-lifecycle",
@@ -1097,7 +1145,7 @@
         "tests/search_shortcut_browser.js",
         "tests/test_case_home_browser.py"
       ],
-      "compatibility": "The host derives its desktop rail from the active tab, manual collapse and the default-on local preference. A work tab can expand the rail until the next page switch. Modified arrow bindings use the existing same-origin shortcut bridge outside text editors. Back and forward visit open workspace tabs in session order. The rail renders its own SVG glyphs and delegates each action to the existing workspace handler. The mobile drawer and reload snapshot retain their existing state model. The case group opens case home on direct activation and lists open tabs on hover or chevron activation. The return_home shortcut follows the local launch preference without rewriting key bindings. The workspace routes search keys to the topmost dialog or the active same-origin tab, using the same resolver as standalone pages. Repeated activation blurs the field and preserves the query. The apex:page-visibility message is version 1; host tab selection is independent from document visibility, so foreground recovery resumes only selected pages; setLocalActive adds an independent local selection gate, while hostVisible and onHostChange expose the outer host visibility for nested retained pages; overview cards remain visible without CSS entry animations; inactive pages may pause work but must preserve drafts. Low-risk read-only pages may be hibernated after their state is captured; editors, recordings, uploads, CAPTCHA flows and other unsafe pages remain mounted until they implement an explicit snapshot contract. File pages close subscriptions while inactive and share backend directory watchers; automation screenshots and polling pause while inactive. Interval callbacks serialize Promise-returning work. Visibility messages validate parent and same origin."
+      "compatibility": "The host derives its desktop rail from the active tab, manual collapse and the default-on local preference. A work tab can expand the rail until the next page switch. Modified arrow bindings use the existing same-origin shortcut bridge outside text editors. Back and forward visit open workspace tabs in session order. The rail renders its own SVG glyphs and delegates each action to the existing workspace handler. The mobile drawer and reload snapshot retain their existing state model. Tab groups open the overview for their own pages, including the case group. A notes-only group opens its page directly. Hover, chevron and ArrowDown show the list. The empty tab strip opens case home. The global overview retains all categories. The return_home shortcut follows the local launch preference without rewriting key bindings. The workspace routes search keys to the topmost dialog or the active same-origin tab, using the same resolver as standalone pages. Repeated activation blurs the field and preserves the query. The apex:page-visibility message is version 1; host tab selection is independent from document visibility, so foreground recovery resumes only selected pages; setLocalActive adds an independent local selection gate, while hostVisible and onHostChange expose the outer host visibility for nested retained pages; overview cards remain visible without CSS entry animations; inactive pages may pause work but must preserve drafts. Low-risk read-only pages may be hibernated after their state is captured; editors, recordings, uploads, CAPTCHA flows and other unsafe pages remain mounted until they implement an explicit snapshot contract. File pages close subscriptions while inactive and share backend directory watchers; automation screenshots and polling pause while inactive. Interval callbacks serialize Promise-returning work. Visibility messages validate parent and same origin."
     },
     {
       "id": "mobile-offline-shell",
@@ -1263,16 +1311,21 @@
           "id": "judgment-proof-scope",
           "when": "独立类案检索逐项核对必要事实和本审裁判方向",
           "requirement": "按用户原话比对命题。必要事实须有对应原文，核对陈述主体、实际履行和审级。复核后仍发现明确方向冲突的裁判留待核对，不计入支持数或选入报告。",
-          "pitfall": "截去“原告诉称”后逐字引用也可能通过字面匹配。两次模型判断一致也可能与法院说理相反。",
+          "pitfall": "陈述不等于查明，无法证明履行不等于查明未履行。相同结论或提到条号不足以证明全部条件，不得据此补入支持报告。",
           "anchors": [
             "backend/public_case_semantics.py#validate_assessments",
             "backend/public_case_semantics.py#direction_gap",
             "backend/public_case_answer.py#answer_public_cases",
-            "backend/evidence_semantics.py#court_reason_gap"
+            "backend/evidence_semantics.py#court_reason_gap",
+            "backend/public_case_semantics.py#standard_gap",
+            "backend/public_case_semantics.py#matching_conclusion"
           ],
           "tests": [
             "tests/test_public_case_semantics.py::SemanticTests::test_verbatim_party_or_contract_quote_does_not_establish_performance",
-            "tests/test_public_case_generalization.py::OutputBoundariesTests::test_direction_mismatch_survives_model_review_but_cannot_enter_support_report"
+            "tests/test_public_case_generalization.py::OutputBoundariesTests::test_direction_mismatch_survives_model_review_but_cannot_enter_support_report",
+            "tests/test_public_case_semantics.py::SemanticTests::test_negative_performance_needs_more_than_absence_of_proof",
+            "tests/test_public_case_semantics.py::SemanticTests::test_full_standard_must_address_the_named_rule_beyond_its_number",
+            "tests/test_public_case_generalization.py::OutputBoundariesTests::test_verbatim_conclusion_lead_excludes_reversed_or_reported_positions"
           ]
         }
       ],
@@ -1448,16 +1501,21 @@
         {
           "id": "scoped-context-recall",
           "when": "AI 增强更正、停用或排除同案背景，或用户限定材料范围",
-          "requirement": "依据来源消息、文件选区与明确的合同、期次核对适用范围，保留相关个人偏好。",
+          "requirement": "依据来源消息、文件选区与明确的合同、期次核对适用范围，保留相关个人偏好。对照历史记录时区分本次所选原件与此前背景。",
           "pitfall": "只排除记忆条目，用户原话、保存回执和由此生成的摘要仍可能带入旧事实。",
           "anchors": [
             "backend/ai_context.py#prepare",
+            "backend/ai_context.py#instruction",
+            "backend/ai_context_scope.py#comparison_scope",
             "backend/ai_context.py#_blocked_sources",
             "backend/ai_context_scope.py#allow_case_background",
             "backend/ai_context.py#same_subject_scope"
           ],
           "tests": [
             "tests/test_ai_context.py::ContextTests::test_inactive_preference_does_not_return_via_receipt_or_summary",
+            "tests/test_ai_context.py::ContextTests::test_file_comparison_distinguishes_current_materials_from_prior_questions",
+            "tests/test_ai_context.py::ContextTests::test_excluding_old_answer_does_not_echo_identical_file_question_as_background",
+            "tests/test_ai_context_scope.py::BackgroundScopeTests::test_comparison_labels_are_outside_the_source_and_do_not_change_the_question",
             "tests/test_ai_context.py::ContextTests::test_same_case_explicit_selection_never_borrows_other_contract",
             "tests/test_ai_context.py::ContextTests::test_same_subject_is_independent_across_contracts_and_instalments",
             "tests/test_ai_context_benchmark.py::ContextBenchmarkTests::test_offline_context_and_evidence_across_ask_routes"
@@ -1466,15 +1524,21 @@
         {
           "id": "citation-review-scope",
           "when": "用户在案件文件引用卡保存纠正",
-          "requirement": "默认仅标注本条，主动授权后复核同案同版本同位置的原文，只提供预设核对类型。",
-          "pitfall": "仅按文件名复用旧意见会混用同名替换件。旧回复被删除或引文被替换时须阻止复用。",
+          "requirement": "默认仅标注本条，主动授权后复核同案同版本同位置的原文。预设提示只进系统消息，按本批实际编号绑定。在合并和重排前核对被误引的提示原句。",
+          "pitfall": "提示放在文件标题下会被当作正文引用。仅按文件名复用旧意见会混用同名替换件。旧回复被删除或引文被替换时须阻止复用。",
           "anchors": [
             "backend/ai_citation_reviews.py#save",
             "backend/ai_citation_reviews.py#attach_checks",
+            "backend/ai_citation_reviews.py#instruction",
+            "backend/ask_combined.py#guard_review_echoes",
             "frontend/app-source/ai-answer-rendering.js#appendAskCitationReview"
           ],
           "tests": [
             "tests/test_ai_citation_reviews.py::CitationReviews::test_same_original_rechecked_across_routes_with_only_predefined_hint",
+            "tests/test_ai_citation_reviews.py::CitationReviews::test_review_instruction_cannot_be_quoted_as_evidence",
+            "tests/test_ai_citation_reviews.py::CitationReviews::test_review_echo_matches_only_cited_originals",
+            "tests/test_ai_citation_reviews.py::CitationReviews::test_only_reviewed_batch_receives_the_rule_and_synthesis_does_not_quote_it",
+            "tests/test_file_vision.py::FileVisionTests::test_visual_batches_send_native_material_only_once_and_keep_every_page",
             "tests/test_ai_citation_reviews.py::CitationReviews::test_version_change_and_deleted_source_do_not_reactivate",
             "tests/test_ai_citation_reviews.py::CitationReviews::test_notes_require_a_saved_authorized_citation_and_explicit_repeat"
           ]
@@ -1540,6 +1604,7 @@
         "tests/test_ai_context.py",
         "tests/test_ai_context_scope.py",
         "tests/test_ai_citation_reviews.py",
+        "tests/test_file_vision.py",
         "tests/ask_case_citation_preview_ui.js",
         "tests/benchmark_ai_context.py",
         "tests/test_ai_context_benchmark.py",
@@ -1938,7 +2003,8 @@
         "frontend/style.min.css",
         "frontend/data-recovery.html",
         "backend/knowledge_center.py",
-        "backend/knowledge_jobs.py"
+        "backend/knowledge_jobs.py",
+        "backend/ask_cancel.py"
       ],
       "data_source": [
         "migration 24 integrity_recovery_records, health_revisions, case_manager_maintenance",
@@ -1951,14 +2017,42 @@
         "backend/ai_client.py",
         "frontend/index.html",
         "frontend/app.js",
-        "frontend/case-manager-sw.js"
+        "frontend/case-manager-sw.js",
+        "frontend/app-source/ai-history-storage-and-case-actions.js",
+        "frontend/app-source/ai-question-routing.js",
+        "frontend/app-source/ai-message-progress.js"
       ],
       "tests": [
         "tests/test_health_remediation.py",
         "tests/test_knowledge_relations.py",
-        "tests/statute_navigation_ui.js"
+        "tests/statute_navigation_ui.js",
+        "tests/test_ai_reliability.py",
+        "tests/test_ai_context.py",
+        "tests/ai_parallel_chats_ui.js"
       ],
-      "compatibility": "Statute source navigation uses exact normalized article numbers and rendered quote blocks before character offsets in both readers; own paragraph labels override inherited headings and node details repair old paragraph pointers. Shell 278 refreshes the reader asset without clearing stored records. Maintenance CLI requires explicit apply and a SQLite backup before lossless orphan preservation and compaction. Invalid records and cascading descendants move atomically into a recoverable archive; no invented parents or overwritten user rows. Restore requires an existing selected parent and retains the original archive. Relation inputs have durable revisions; unchanged rule scans reuse results. Pooled AI transports isolate per-request cookies/headers and reserve background capacity. Direct-AI-only streaming displays provisional final-answer content as text, never planner/reasoning data; completed result/history, cancellation and per-conversation ownership remain authoritative. Other scopes retain existing JSON APIs. Metrics include outer ASGI/body timing, categories, event-loop delay and capability flags without request content. Terminal SSE errors add an HTTP status field and retain their message; empty streaming questions fail validation before a producer starts. A provider stream must have a finish reason or DONE marker before being treated as successful. Browsers without response-stream support retain the whole-answer path. Main/lazy assets use version 2026101701 and offline shell version 258 without changing snapshot or pending mutation stores."
+      "compatibility": "Statute source navigation uses exact normalized article numbers and rendered quote blocks before character offsets in both readers; own paragraph labels override inherited headings and node details repair old paragraph pointers. Shell 278 refreshes the reader asset without clearing stored records. Maintenance CLI requires explicit apply and a SQLite backup before lossless orphan preservation and compaction. Invalid records and cascading descendants move atomically into a recoverable archive; no invented parents or overwritten user rows. Restore requires an existing selected parent and retains the original archive. Relation inputs have durable revisions; unchanged rule scans reuse results. Pooled AI transports isolate per-request cookies/headers and reserve background capacity. Direct-AI-only streaming displays provisional final-answer content as text, never planner/reasoning data; completed result/history, cancellation and per-conversation ownership remain authoritative. Other scopes retain existing JSON APIs. Metrics include outer ASGI/body timing, categories, event-loop delay and capability flags without request content. Terminal SSE errors add an HTTP status field and retain their message; empty streaming questions fail validation before a producer starts. A provider stream must have a finish reason or DONE marker before being treated as successful. Browsers without response-stream support retain the whole-answer path. Main/lazy assets use version 2026101701 and offline shell version 258 without changing snapshot or pending mutation stores.",
+      "rules": [
+        {
+          "id": "recover-registered-ask",
+          "when": "问答流连接中断或重新打开已保存的对话",
+          "requirement": "仅保留当前进程实际登记的生产任务。断线释放发送队列，主动停止仍能取消。已落库请求标识随历史回读。",
+          "pitfall": "客户端传入编号不等于登记成功。页面断开不可重复计费，进程重启后不自动重发。核对持久化版本、上下文、内容及隐私后才可接受回读，真实冲突保留本页回答并提示。",
+          "anchors": [
+            "backend/ask_stream.py#register_ask_stream",
+            "backend/ask_cancel.py#owns_task",
+            "backend/main.py#_ask_store_result",
+            "backend/main.py#get_ai_ask_history",
+            "frontend/app-source/ai-history-storage-and-case-actions.js#saveAskHistory",
+            "frontend/app-source/ai-question-routing.js#sendAskQuestion",
+            "frontend/app-source/ai-message-progress.js#appendRecoveredAskAnswer"
+          ],
+          "tests": [
+            "tests/test_ai_reliability.py::ReliabilityTests::test_registered_stream_survives_disconnect_and_can_still_be_stopped",
+            "tests/test_health_remediation.py::AsyncHealthTests::test_disconnected_stream_cancels_provider",
+            "tests/test_ai_context.py::ContextTests::test_task_cost_roundtrip_is_separate_from_context_and_private_memory"
+          ]
+        }
+      ]
     },
     {
       "id": "public-system-messages",
@@ -2757,7 +2851,7 @@
         {
           "id": "same-event-evidence",
           "when": "案件问答或事实核查用其他材料补证单笔付款、签收或送达",
-          "requirement": "区分约定、陈述、法院认定和实际履行。另一记录应与明确的合同、期次、金额、日期及收付款方向相符。允许单位换算，不自动推算分笔合计。",
+          "requirement": "区分约定、陈述、法院认定和实际履行。单方意见的标题限定本段归属。核对单笔交易的合同、期次、金额、日期及收付方向，允许单位换算。合计推算须标明依据和前提，不能当作单笔履行凭证。",
           "pitfall": "约定付100万元，另有付款10万元，不能认定已付100万元。回证的实际签收日期也不能证明文书在落款当天送达。",
           "anchors": [
             "backend/evidence_semantics.py#event_scope_values",
@@ -2773,7 +2867,14 @@
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_independent_evidence_must_concern_the_same_payment",
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_service_date_must_match_the_receipt_not_the_document_date",
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_unproved_payment_is_not_an_affirmative_finding",
-            "tests/test_ask_combined.py::AnswerFlowTests::test_one_passage_can_contain_both_promised_and_paid_amounts"
+            "tests/test_ask_combined.py::AnswerFlowTests::test_one_passage_can_contain_both_promised_and_paid_amounts",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_single_mismatched_transaction_is_not_support",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_payment_date_cannot_supply_an_issue_date",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_incoming_transfer_has_one_amount_and_two_distinct_roles",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_postposed_attribution_does_not_shield_an_independent_finding",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_unilateral_heading_qualifies_its_own_statements",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_named_reports_do_not_certify_independent_payment",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_inline_receipt_citation_warns_without_losing_later_text"
           ]
         },
         {
@@ -2784,18 +2885,20 @@
           "anchors": [
             "backend/ask_combined.py#answer_combined",
             "backend/case_material_research.py#verify_comparisons",
-            "backend/public_case_semantics.py#direction_gap"
+            "backend/public_case_semantics.py#direction_gap",
+            "backend/public_case_semantics.py#fact_condition_gap"
           ],
           "tests": [
             "tests/test_case_material_research.py::CaseRetrieval::test_direction_is_relative_to_the_original_proposition",
-            "tests/test_public_case_semantics.py::SemanticTests::test_polarity_checks_require_the_same_object_and_a_single_proposition"
+            "tests/test_public_case_semantics.py::SemanticTests::test_polarity_checks_require_the_same_object_and_a_single_proposition",
+            "tests/test_case_material_research.py::CasePlans::test_quoted_receipt_cannot_hide_incompatible_or_merely_alleged_conditions"
           ]
         },
         {
           "id": "file-evidence-scope",
           "when": "整案、单件、临时附件或组合案件问答中，事实句指向一处明确的本地原文",
-          "requirement": "在引用重排前按该条原文核对陈述归属、履行、送达和审级。明确错配时保留引用，撤回归纳和相关推理。",
-          "pitfall": "其他位置的证据不能替代当前引用。多引、表格、代码、标记为视觉识读或 OCR 的片段和派生结果不做此项自动判断。",
+          "requirement": "在引用重排前按该条原文核对陈述归属、履行、送达和审级。保留带括号名称的当事人转述。明确错配时保留引用，撤回归纳和相关推理。",
+          "pitfall": "只按当前原文核对正文、文本制品和表格单元格内的单一引用。相邻列不能代替或吞掉当前列。多引、代码、视觉识读、OCR 和派生结果不做该项自动判断。",
           "anchors": [
             "backend/ask_combined.py#guard_file_answer",
             "backend/case_files.py#_audit_folder_answer",
@@ -2803,8 +2906,125 @@
           ],
           "tests": [
             "tests/test_case_folder_agent.py::FolderAsk::test_direct_file_claims_preserve_citation_and_do_not_turn_an_allegation_into_a_finding",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_party_labels_preserve_reports_but_not_findings",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_limits_of_proof_do_not_hide_an_independent_finding",
             "tests/test_ask_combined.py::AnswerFlowTests::test_only_the_cited_original_controls_each_fact_before_renumbering",
-            "tests/test_ask_combined.py::AnswerFlowTests::test_no_file_fact_withdrawal_for_mixed_ambiguous_or_nonliteral_material"
+            "tests/test_ask_combined.py::AnswerFlowTests::test_no_file_fact_withdrawal_for_mixed_ambiguous_or_nonliteral_material",
+            "tests/test_ask_combined.py::AnswerFlowTests::test_document_and_table_claims_are_checked_inside_each_cell_only"
+          ]
+        },
+        {
+          "id": "bounded-folder-planning",
+          "when": "智能整案问答已调阅短文本或复用文件索引",
+          "requirement": "复用本轮已核验快照的摘要和分片，保留原件版本检查。多件短文本首轮全部可用且无需计算时可省略补查。并行选件复核必须有未读候选。",
+          "pitfall": "有命中片段不意味着选区内所有原文都已提供。不可跳过未读材料、长文选段或计算所需的检索。",
+          "anchors": [
+            "backend/case_folder_agent.py#_smart",
+            "backend/case_folder_materials.py#document",
+            "backend/case_files.py#_store_index"
+          ],
+          "tests": [
+            "tests/test_case_folder_agent.py::FolderAsk::test_folder_index_reuses_snapshot_digest_and_chunks_on_cold_and_warm_reads",
+            "tests/test_case_folder_agent.py::FolderAsk::test_complete_short_text_skips_planning_but_not_the_answer_or_citations",
+            "tests/test_case_folder_agent.py::FolderAsk::test_small_selection_uses_subject_in_text_to_link_a_receipt",
+            "tests/test_case_folder_agent.py::FolderAsk::test_calculation_keeps_the_planner_but_does_not_review_an_empty_shortlist"
+          ]
+        },
+        {
+          "id": "requested-quote-coverage",
+          "when": "多个编号任务、多来源对照、表格或较长核算，或指定深度核对本轮文件引文",
+          "requirement": "按用户编号取原话，完整保留原始问题。制作下载件前核对数值、方向、时间和归属，按需核对本轮引文。沿用单次模型复核。多步核算逐行列明主体、时点、条件、依据与算式。在本地按本轮引文和明确指向的前序行查找金额，区分数字命中与事实成立。核对提示保留在单份 Word 文稿中。",
+          "pitfall": "不能重复请求模型，不得用模型自行列出的金额证明自身或后续算式。表格缺列仍须计入未核行。不得把缺少凭证当作零收付，或在联动冲抵时将同一余额重复分配。独立债务和不同期次分开核对。",
+          "anchors": [
+            "backend/ask_intent.py#finish_task_review",
+            "backend/ask_intent.py#review_task_coverage",
+            "backend/main.py#_call_ai_with_fallback",
+            "backend/ai_citation_reviews.py#decorate",
+            "backend/ai_input.py#new_scope",
+            "backend/ask_intent.py#finalize_answer",
+            "backend/ai_citation_reviews.py#calculation_instruction",
+            "backend/ask_calculation_review.py#trace_calculations",
+            "backend/ask_calculation_review.py#_payment_gap",
+            "backend/ask_calculation_review.py#_row_amounts",
+            "backend/ask_combined.py#unverified_file_text",
+            "backend/ask_calculation_review.py#_total_gap",
+            "backend/ask_calculation_review.py#align_calculation_tables",
+            "backend/ask_calculation_review.py#sum_mismatch",
+            "backend/ask_calculation_review.py#timing_gap",
+            "backend/ask_calculation_review.py#table_mismatch"
+          ],
+          "tests": [
+            "tests/test_ai_intent_evidence.py::test_requested_review_uses_only_current_native_citations_once",
+            "tests/test_ai_intent_evidence.py::test_direct_file_review_is_opt_in_and_invalid_status_cannot_change_the_answer",
+            "tests/test_ai_reasoning_effort.py::ReasoningTests::test_payload_budget_timeout_and_nonfinal_isolation",
+            "tests/test_case_files.py::CaseFilesTests::test_file_ask_uses_injected_planning_without_the_main_module",
+            "tests/test_ask_boundaries.py::AskConcurrencyTests::test_long_document_review_before_wrapping_and_explicit_skip",
+            "tests/test_ask_boundaries.py::AskConcurrencyTests::test_numbered_plan_uses_substrings_without_model_or_decimal_splits",
+            "tests/test_ask_boundaries.py::AskConcurrencyTests::test_numbered_review_reports_limit_and_validates_consistency",
+            "tests/test_ask_boundaries.py::AskConcurrencyTests::test_cross_source_consistency_never_adds_excerpts_or_a_second_review",
+            "tests/test_ask_boundaries.py::AskConcurrencyTests::test_multisource_calculations_review_only_the_answer_and_expose_fixed_labels",
+            "tests/test_ask_combined.py::CitationTests::test_calculation_guidance_follows_question_not_document_contents",
+            "tests/test_ask_combined.py::CitationTests::test_trace_is_scoped_to_the_cited_inputs_and_prior_results",
+            "tests/test_ask_combined.py::CitationTests::test_unverified_literals_are_not_reusable_results",
+            "tests/test_ask_combined.py::CitationTests::test_unverified_files_cannot_become_native_when_converted_to_cards",
+            "tests/test_ask_combined.py::CitationTests::test_linked_balances_check_shared_payer_once",
+            "tests/test_ask_combined.py::CitationTests::test_missing_receipts_are_not_proof_of_zero",
+            "tests/test_ask_combined.py::CitationTests::test_ledger_coverage_includes_malformed_tail_and_skips_code",
+            "tests/test_ask_combined.py::CitationTests::test_whole_formulas_respect_lists_comments_and_number_grouping",
+            "tests/test_ask_combined.py::CitationTests::test_total_requires_a_complete_column_without_subtotals",
+            "tests/test_case_files.py::CaseFilesTests::test_explicit_files_check_literal_conflicts_in_chat_and_document",
+            "tests/test_case_files.py::CaseFilesTests::test_literal_check_only_reads_the_directly_cited_native_chunk",
+            "tests/test_ai_intent_evidence.py::test_deep_citation_disagreement_reaches_single_document_and_overrides_consistent",
+            "tests/test_ask_combined.py::CitationTests::test_trace_checks_substitutions_and_table_equations_without_guessing_units",
+            "tests/test_ask_boundaries.py::AskConcurrencyTests::test_calculation_trace_precedes_export_and_keeps_originals_local",
+            "tests/test_ask_combined.py::CitationTests::test_decimal_sums_are_bounded_and_do_not_evaluate_partial_expressions",
+            "tests/test_ask_combined.py::CitationTests::test_calculations_use_whole_expressions_and_explicit_units",
+            "tests/test_ask_combined.py::CitationTests::test_table_directions_require_counterparties_and_matching_units",
+            "tests/test_ask_combined.py::CitationTests::test_balance_tables_keep_period_and_scenario_separate",
+            "tests/test_ask_combined.py::CitationTests::test_partial_performance_between_alternative_due_dates_is_advisory",
+            "tests/test_ai_intent_evidence.py::test_local_sum_review_keeps_document_and_chat_in_sync",
+            "tests/test_ask_boundaries.py::AskConcurrencyTests::test_cited_report_includes_review_notice_without_changing_the_original"
+          ]
+        },
+        {
+          "id": "claims-ruling-coverage",
+          "when": "智能整案问答对比原告诉请和判决结果",
+          "requirement": "在用户选区和原有首读预算内优先覆盖起诉状及不同审级的判决。合述原判内容与本审处理时要求分别标注出处。",
+          "pitfall": "诉请与起诉状字面不匹配，或者同一审级的副本占满首批，都会漏掉原告诉请。仅问上诉请求不扩大检索。",
+          "anchors": [
+            "backend/case_folder_agent.py#_rank",
+            "backend/ask_combined.py#build_messages",
+            "backend/case_folder_agent.py#_claim_source"
+          ],
+          "tests": [
+            "tests/test_case_folder_agent.py::FolderAsk::test_claims_vs_final_ruling_reads_complaint_even_among_duplicate_judgments",
+            "tests/test_ask_combined.py::CitationTests::test_ruling_comparison_requests_separate_attribution_outside_evidence",
+            "tests/test_case_folder_agent.py::FolderAsk::test_claims_comparison_respects_subfolder_and_appeal_only_questions"
+          ]
+        },
+        {
+          "id": "affirmed-payment-citations",
+          "when": "裁判问答写明维持判项的给付方向，二审主文仅载明判项、给付项目和金额",
+          "requirement": "限本轮提供的原文。在引用重排前按两审判项、项目、金额和当事人核对，唯一吻合时就近补引原判并提示。方向相反须撤回。",
+          "pitfall": "原审在回答别处出现不能证明给付分句已有出处。不能凭上诉地位、当事人主张、同额记录或其他案件代为补引。",
+          "anchors": [
+            "backend/ruling_citations.py#complete_ruling_citations",
+            "backend/ruling_citations.py#focus_ruling_quote",
+            "backend/ask_combined.py#guard_file_answer",
+            "backend/case_files.py#_audit_folder_answer"
+          ],
+          "tests": [
+            "tests/test_ask_combined.py::RulingCitationsTests::test_payment_direction_is_supported_at_the_clause_before_renumbering",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_direct_sparse_numbers_and_late_original_remain_locatable",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_never_guess_direction_from_a_pleading_amount_or_other_case",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_direction_is_not_inferred_from_similar_amounts_or_another_docket",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_multiple_sources_equivalent_amounts_and_conventional_order",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_appeal_docket_links_short_recaps_and_adjacent_bullets_only",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_other_case_comparison_is_not_a_reversed_order",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_one_sided_order_is_not_described_as_naming_both_parties",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_direction_comparison_needs_a_previously_linked_ruling",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_paraphrase_between_quotes_gets_notice_without_rewriting_answer",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_leave_complete_citations_and_unrelated_text_alone"
           ]
         },
         {
@@ -2822,15 +3042,22 @@
         },
         {
           "id": "citation-amount-field",
-          "when": "组合问答核对表格中的明确金额引用",
-          "requirement": "在唯一所引材料的原文 file_span 中定位相同字段，统一单位后核对。字段有多个可能值时保留歧义。",
+          "when": "文件或组合问答核对明示金额、日期限定及逐字引用",
+          "requirement": "金额在所引原文相同字段中统一单位后核对。原文日期带限定而答复写成确定日、所引片段不含连续引文时提示核对，不据此改写原文。引用重排时同步明确指代相同依据的正文编号。",
           "pitfall": "文件名或另一个字段出现同一金额，不能证明所引字段也是该金额。见 37156526。",
           "anchors": [
             "backend/ask_combined.py#citation_warnings",
-            "backend/ask_combined.py#file_span"
+            "backend/ask_combined.py#file_span",
+            "backend/ask_combined.py#_check_cited_wording",
+            "backend/ask_combined.py#map_citations"
           ],
           "tests": [
-            "tests/test_ask_combined.py::CitationTests::test_table_amount_is_checked_against_its_own_field_not_a_filename_or_another_row"
+            "tests/test_ask_combined.py::CitationTests::test_table_amount_is_checked_against_its_own_field_not_a_filename_or_another_row",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_deadline_qualifier_is_checked_against_cited_body_only",
+            "tests/test_ask_combined.py::RulingCitationsTests::test_quotation_with_multiple_sentences_in_table",
+            "tests/test_ask_combined.py::CitationTests::test_prose_references_follow_explicit_citations_without_cascading",
+            "tests/test_ask_combined.py::CitationTests::test_prose_reference_preserves_unrelated_numbers_literals_and_uncited_sources",
+            "tests/test_ask_combined.py::CitationTests::test_reference_ranges_preserve_source_order"
           ]
         },
         {
@@ -2846,6 +3073,44 @@
           "tests": [
             "tests/test_ask_combined.py::StatementFlowTests::test_false_attribution_is_withdrawn_in_both_routes_without_another_model_call"
           ]
+        },
+        {
+          "id": "scoped-article-originals",
+          "when": "按题名及条号查询知识库原文，或引用模型检索结果",
+          "requirement": "按选区、题名和版本逐条定位，完整匹配才能直出。模型引文同时核对该文原文和本轮提供的片段。单段索引合并原始换行时，仅恢复完整、唯一、连续可见且与原始偏移相符的行。",
+          "pitfall": "不可拿解读代替原文、只取区间端点、跨文章拼接，或用目录和未提交的段落补证。",
+          "anchors": [
+            "backend/legal_provisions.py#exact_provision_requests",
+            "backend/ask_local_search.py#find_exact_provisions",
+            "backend/ask_citations.py#visible_article_text",
+            "backend/ask_citations.py#_locate_joined_lines"
+          ],
+          "tests": [
+            "tests/test_ask_local_article_tasks.py::test_exact_provisions_preserve_title_version_selection_and_each_location",
+            "tests/test_ask_local_article_tasks.py::test_visible_quotes_exclude_catalog_summary_cut_text_and_other_records",
+            "tests/test_ask_local_article_tasks.py::test_kb_checks_visible_original_and_flags_citation_mismatches",
+            "tests/test_ask_local_article_tasks.py::test_unmarked_lines_must_be_whole_unique_visible_and_in_one_paragraph"
+          ]
+        },
+        {
+          "id": "word-citation-delivery",
+          "when": "下载问答或单份 Markdown 制品为 Word",
+          "requirement": "正文保留一次，规则表格转为原生表格。依据留在引用位置，文末列明对应摘录及可用出处。",
+          "pitfall": "不能清空依据列，不能借用其他制品的出处或伪造原件位置。",
+          "anchors": [
+            "backend/ask_export_rendering.py#_word_answer",
+            "backend/ai_artifacts.py#markdown_table",
+            "backend/ai_artifacts.py#ensure_requested_document"
+          ],
+          "tests": [
+            "tests/test_ai_artifacts.py::ArtifactTests::test_word_artifact_retains_editable_rows_and_only_its_own_citations",
+            "tests/test_ai_ask_exports.py::AiAskExportTests::test_word_uses_located_article_quote_and_avoids_duplicate_document",
+            "tests/test_ai_artifacts.py::ArtifactTests::test_descriptive_document_request_keeps_body_once",
+            "tests/test_ai_artifacts.py::ArtifactTests::test_empty_or_bare_file_claim_is_not_a_success",
+            "tests/test_ai_artifacts.py::ArtifactTests::test_reviewed_preview_and_single_text_file_export_once",
+            "tests/test_ai_artifacts.py::ArtifactTests::test_review_labels_do_not_add_sources_to_word_attachment",
+            "tests/test_ai_artifacts.py::ArtifactTests::test_identical_preview_and_named_document_merge_only_on_creation"
+          ]
         }
       ],
       "kind": "service",
@@ -2853,6 +3118,9 @@
         "backend/evidence_semantics.py",
         "backend/public_case_semantics.py",
         "backend/ask_citations.py",
+        "backend/ruling_citations.py",
+        "backend/ai_citation_reviews.py",
+        "backend/ai_input.py",
         "backend/ask_combined.py",
         "backend/case_material_research.py",
         "backend/case_search_report.py",
@@ -2864,6 +3132,7 @@
         "frontend/app-source/ai-case-report.js",
         "backend/ask_context.py",
         "backend/ask_export_rendering.py",
+        "backend/ask_calculation_review.py",
         "backend/ask_intent.py",
         "backend/ask_routing.py",
         "backend/ask_prompt.py",
@@ -2879,7 +3148,9 @@
         "backend/file_vision.py",
         "backend/main.py",
         "backend/public_web_search.py",
-        "backend/search_api.py"
+        "backend/search_api.py",
+        "backend/legal_provisions.py",
+        "backend/ai_artifacts.py"
       ],
       "data_source": [
         "articles",
@@ -2899,6 +3170,7 @@
         "tests/test_evidence_semantics.py",
         "tests/test_public_case_semantics.py",
         "tests/test_ai_intent_evidence.py",
+        "tests/test_ai_reasoning_effort.py",
         "tests/test_ask_combined.py",
         "tests/test_case_material_research.py",
         "tests/test_case_search_report.py",
@@ -2922,7 +3194,10 @@
         "tests/test_file_vision.py",
         "tests/test_search_api.py",
         "tests/search_api_ui.js",
-        "tests/search_switch_ui.js"
+        "tests/search_switch_ui.js",
+        "tests/test_ask_boundaries.py",
+        "tests/test_ai_artifacts.py",
+        "tests/test_ai_ask_exports.py"
       ],
       "compatibility": "Combined ask supports knowledge, Fada, files and public cases with unified citations. Knowledge and case-file evidence is divided into contiguous citation spans; older saved citations remain readable but may only identify a broad excerpt. Case-file citations open an in-app preview with PDF page navigation or Word table and paragraph locations. Reused Word references can target distinct verbatim quotes in one source span. Legacy excerpts and nearby fields are labeled separately. Ambiguous or missing matches keep the original available for review. A single-answer Word export contains clean answer prose without citation markers or a source appendix, uses the saved firm logo in the header when available, and defaults to the bound case's Stella办案成果 folder with an alternate save location. Source citations remain available in the original answer. AI output remains excluded from whole-folder research; downloaded materials keep their existing locations. Case hub opens before a timeline exists. It prefers completed timeline paths, falls back to smart folder retrieval without a timeline, and uses knowledge_only with a notice for known unavailable folders or too many paths. Case hub explicitly adds opt-in case and legal MCPs, extracts search issues from selected case materials first, and defaults to the bound folder. The whole-folder sentinel selects a deferred scope of any file count. Relative paths ending in / select recursive directories and may be combined with individual files. This deferred union is validated per question and restricts the inventory, cache lookup, citations and OCR grants. The root sentinel must stand alone. case_read_mode defaults to smart and accepts full for explicit full review. The server reports actual coverage and accepts cloud OCR only with a single-use case_ocr_grant for the listed pages and unchanged files. Smart retrieval can report local_shape_pages for transient thumbnail comparisons. These only guide selection within the existing visual budget. Direct and combined answers preserve citations when withdrawing a clearly unsupported speaker attribution. Explicit attachments keep their existing limits and consent path. Knowledge-pack export uses full stored originals for all lexical matches, one Word document per item, with a coverage caveat. Retrieval is bounded and not a guarantee of exhaustive relevant results. Other MCP modes retain their existing isolation behavior. Direct AI enhancement may select the entire bound folder. A vision-capable selected/default model receives scanned pages directly; combined answers and knowledge packages do not silently omit them. Model transcriptions are explicitly unverified; OCR retains consent for nonvisual models. The explicit web source adds general web retrieval to the existing knowledge, Fada and file combinations, with attributed source links and no implicit network access in local-only mode. Optional applicable case preset/stance metadata supplements the original text. Structured public and professional citations retain case identification and verification metadata. Candidate-only cards remain accessible and carry an explicit citation_status in the existing citation payload. Restrictive case scope also applies to fallback results."
     }

@@ -442,21 +442,21 @@ class Materials:
         return self._matches(self._head_samples, terms)
 
     @staticmethod
-    def _matches(samples, terms):
+    def _matches(samples, terms, min_hits=1):
         matches = []
         for n, text in samples.items():
             score = sum(term in text for term in terms)
-            if score:
+            if score >= min_hits:
                 matches.append((-score, n))
         return [n for _, n in sorted(matches)]
 
-    def grep(self, terms):
+    def grep(self, terms, min_hits=1):
         from .case_visualization import _open_regular_read
         if not terms:
             return []
         self.check_binding()
         if self._text_samples is not None:
-            return self._matches(self._text_samples, terms)
+            return self._matches(self._text_samples, terms, min_hits)
         self._text_samples = {}
         used = 0
         for n, item in self.entries.items():
@@ -483,17 +483,19 @@ class Materials:
             except UnicodeDecodeError:
                 text = data.decode('gb18030', errors='replace').casefold()
             self._text_samples[n] = text
-        return self._matches(self._text_samples, terms)
+        return self._matches(self._text_samples, terms, min_hits)
 
-    def store(self, item, path, text):
+    def store(self, item, path, text, chunks):
         with case_folder_lock:
             self.verify(item)
-            cf._store_index(self.db, self.case_id, item.relative, path, text)
+            cf._store_index(self.db, self.case_id, item.relative, path, text,
+                            digest=self.digests[item.number], pieces=chunks)
             self._last_lookup = None
 
     async def document(self, item, path):
         cached = await cf._run_in_thread(cf._cached_index, self.db, self.case_id, item.relative, path)
-        if cached and cached['sha256'] == await cf._run_in_thread(cf._file_sha256, path):
+        use_cached = cached and cached['sha256'] == self.digests[item.number]
+        if use_cached:
             self.cached.add(item.number)
             text = cached['extracted_text']
         else:
@@ -512,8 +514,9 @@ class Materials:
                 raise ValueError('未获得完整可读文字')
             if len(text) > 12_000_000:
                 raise ValueError('文档正文过长')
-            await cf._run_in_thread(self.store, item, path, text)
         chunks = await cf._run_in_thread(cf._document_chunks, text, item.suffix)
+        if not use_cached:
+            await cf._run_in_thread(self.store, item, path, text, chunks)
         return [item.row(part, pos, index) for index, (part, pos) in enumerate(chunks)]
 
     def visual_remaining(self):

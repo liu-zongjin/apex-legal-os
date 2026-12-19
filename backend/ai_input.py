@@ -23,6 +23,8 @@ def new_scope(question, *, track_resources=False, track_cost=False, ocr_retry=Fa
     usage = parent.get('usage') if parent else None
     scope = {'question': question, 'sections': [], 'audit': [],
              'usage': usage if usage is not None else {'model_requests': 0, 'limit': limit}}
+    if isinstance(question, str) and re.match(r'^\s*请?深度复核\s*[:：]', question):
+        scope['review_quotes'] = {}
     if track_resources:
         scope['resources'] = {
             'started': time.monotonic(), 'initial_attempts': scope['usage']['model_requests'],

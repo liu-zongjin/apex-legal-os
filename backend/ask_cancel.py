@@ -41,6 +41,10 @@ def register_current_task(request_id: Optional[str], task: Optional["asyncio.Tas
     return key
 
 
+def owns_task(request_id: Optional[str], task: "asyncio.Task") -> bool:
+    return _AI_ASK_TASKS.get(normalize_request_id(request_id)) is task
+
+
 def unregister_task(key: str) -> None:
     if _AI_ASK_TASKS.get(key) is asyncio.current_task():
         _AI_ASK_TASKS.pop(key, None)

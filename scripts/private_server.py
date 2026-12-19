@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import logging
+import re
 import signal
 from logging.handlers import RotatingFileHandler
 import subprocess
@@ -14,6 +15,8 @@ from pathlib import Path
 
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
+STORE = ".private/verified-service"
+REVISION = re.compile(r"r-[0-9a-f]{16}")
 LOG_PART_BYTES = 5 * 1024 * 1024
 SOURCE_CHANGE_SETTLE_SECONDS = 1.0
 
@@ -100,12 +103,12 @@ def configure_bounded_logging(runtime: Path) -> None:
     sys.stderr = _LoggerWriter(logging.getLogger("legal_kb.stderr"), logging.ERROR)
 
 
-def load_private_environment() -> None:
+def load_private_environment(project: Path = PROJECT_DIR) -> None:
     from backend.private_environment import private_environment_path
 
-    env_path = private_environment_path(PROJECT_DIR)
+    env_path = private_environment_path(project)
     if not env_path.is_file():
-        if env_path != PROJECT_DIR / ".env.private":
+        if env_path != project / ".env.private":
             raise FileNotFoundError(env_path)
         return
     # The installer writes shell-escaped values with printf %q. Ask bash only
@@ -154,12 +157,61 @@ def _source_change_handler(baseline: str, restart_requested: threading.Event):
     return observe
 
 
+def _marker(store, name):
+    try:
+        value = (store / name).read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""
+    if not REVISION.fullmatch(value):
+        raise ValueError("无效的本地服务版本标识")
+    return value
+
+
+def _execute(release: Path, listener=None):
+    command = [sys.executable, "-B", str(release / "scripts/private_server.py"), "--verified-service"]
+    if listener is not None:
+        listener.set_inheritable(True)
+        command.append(str(listener.fileno()))
+    os.execv(sys.executable, command)
+
+
+def launch_verified(workspace: Path):
+    """Cold starts use the last successful startup, even during a broken edit."""
+    store = workspace / STORE
+    if store.parent.is_symlink() or store.is_symlink():
+        raise ValueError("本地运行目录不能为链接")
+    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if store.stat().st_uid != os.getuid() or store.stat().st_mode & 0o077:
+        raise PermissionError("本地运行目录需仅限当前用户访问")
+    active = _marker(store, "active")
+    if active and not (store / active).is_symlink() and (store / active / "scripts/private_server.py").is_file():
+        _execute(store / active)
+        return
+    # One-time initialization. Never open the live DB to validate a candidate.
+    from scripts.private_reload import prepare, revision
+    release = prepare(workspace, revision(workspace))
+    if release is None:
+        raise RuntimeError("首次启动检查期间源码发生变化，将重新检查")
+    _execute(release)
+
+
 def main() -> None:
     os.chdir(str(PROJECT_DIR))
     project_text = str(PROJECT_DIR)
     if project_text not in sys.path:
         sys.path.insert(0, project_text)
-    load_private_environment()
+    workspace = None
+    if os.environ.get("LEGAL_KB_PRIVATE_LAUNCHER"):
+        # The source-connected Mac launcher owns a separate private profile.
+        # Select the verified tree before Python caches any backend module.
+        if sys.argv[1:2] != ["--verified-service"]:
+            return launch_verified(PROJECT_DIR)
+        from scripts import private_reload
+        workspace = private_reload.Workspace(PROJECT_DIR)
+        os.environ.setdefault("STELLA_MACOS_HELPERS_DIR", str(workspace.root / "dist/Stella.app/Contents/MacOS"))
+    load_private_environment(workspace.root if workspace else PROJECT_DIR)
+    if workspace and not os.environ.get("LEGAL_KB_RUNTIME_DIR"):
+        raise RuntimeError("Verified service requires an external runtime directory")
     runtime = Path(os.environ.get("LEGAL_KB_RUNTIME_DIR", str(PROJECT_DIR))).expanduser().resolve()
     env_path = Path(os.environ.get("LEGAL_KB_PRIVATE_ENV_PATH", str(PROJECT_DIR / ".env.private")))
     if env_path != PROJECT_DIR / ".env.private" and runtime == PROJECT_DIR:
@@ -181,6 +233,9 @@ def main() -> None:
     port = int(os.environ.get("PORT", "8000"))
 
     configure_bounded_logging(runtime)
+
+    if workspace:
+        return private_reload.serve(workspace, host, port)
 
     import uvicorn
     from backend.runtime_version import application_source_monitor

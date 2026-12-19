@@ -284,6 +284,15 @@ class ArticleLeadsTests(unittest.TestCase):
 
 
 class OutputBoundariesTests(unittest.IsolatedAsyncioTestCase):
+    def test_verbatim_conclusion_lead_excludes_reversed_or_reported_positions(self):
+        from backend.public_case_semantics import matching_conclusion
+        claim = '对承租人的返还押金请求应予支持'
+        question = '检索支持以下命题的裁判：' + claim + '。'
+        self.assertTrue(matching_conclusion(question, '本院认为，' + claim + '。'))
+        for holding in ('本院认为，对承租人的返还押金请求不予支持。', '原告主张，' + claim,
+                        '不能认定' + claim, '原审认为，' + claim, claim + '，本院不予采纳。'):
+            self.assertFalse(matching_conclusion(question, holding))
+
     async def test_direction_mismatch_survives_model_review_but_cannot_enter_support_report(self):
         question = '检索支持以下命题的裁判：对仓储人的留置权请求应予支持。'
         fact = '仓储人实际占有该货物'

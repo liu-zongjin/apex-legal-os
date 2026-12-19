@@ -1,0 +1,265 @@
+/* Card library. Keep the selected slot in context while choosing from the four unused cards. */
+#caseHome #caseHomePanel.hp-library { width: min(640px, calc(100vw - 28px)); }
+#caseHome .home-library { padding: var(--hp-pad); }
+#caseHome .home-options {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--apex-space-3);
+}
+#caseHome .home-options button {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: var(--apex-space-3);
+  padding: var(--apex-space-4); border-radius: var(--apex-radius-xl); white-space: normal;
+  text-align: left; background: var(--hp-hover); border: var(--hp-rule);
+  transition: background var(--apex-duration-normal), border-color var(--apex-duration-normal);
+}
+#caseHome .home-options button:hover { background: var(--kb-theme-soft); border-color: var(--kb-theme-line); }
+#caseHome .home-options .symbol {
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--apex-radius-lg);
+  color: var(--j); background: var(--silk); box-shadow: var(--shine);
+}
+#caseHome .home-options [data-widget-choice="hearings"] .symbol,
+#caseHome .home-options [data-widget-choice="contacts"] .symbol { color: var(--success); }
+#caseHome .home-options b { font-size: 15px; font-weight: 610; }
+#caseHome .home-options small { display: block; margin-top: var(--apex-space-1); text-wrap: balance; }
+#caseHome .home-options button > svg { color: var(--m); }
+#caseHome .home-swaps {
+  display: flex; align-items: center; gap: var(--apex-space-2); flex-wrap: wrap;
+  padding-top: var(--apex-space-4); margin-top: var(--apex-space-5); border-top: var(--hp-rule);
+}
+#caseHome .home-swaps small { margin-right: auto; }
+#caseHome .home-swaps button { font-size: 13px; min-height: 32px; padding-inline: var(--apex-space-3); border-radius: var(--apex-radius-xl); background: var(--hp-hover); }
+#caseHome .home-swaps button:hover { background: var(--kb-theme-soft); }
+@media (max-width: 580px) {
+  #caseHome .home-options { grid-template-columns: minmax(0,1fr); gap: var(--apex-space-2); }
+  #caseHome .home-options button { padding: var(--apex-space-3); }
+  #caseHome .home-swaps small { flex-basis: 100%; }
+}
+
+/* Both alternate layouts reuse the same procedure selector, parties and copy actions. */
+#caseHome:not([data-summary="agenda"]) #caseDates { display: none; }
+#caseHome:is([data-summary="columns"],[data-summary="agenda"]) .vdetails {
+  --gutter: clamp(12px, 2.7cqw, 24px);
+  display: grid; flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin;
+  justify-content: normal; gap: var(--apex-space-4) var(--gutter);
+  grid-template-columns: minmax(0,1.08fr) minmax(0,1fr);
+  grid-template-rows: auto minmax(100px,1fr); grid-template-areas: 'facts facts' 'parties contacts';
+}
+#caseHome:not([data-summary="classic"]) .facts { grid-area: facts; column-gap: var(--gutter); }
+#caseHome:not([data-summary="classic"]) .party-section { grid-area: parties; }
+#caseHome:not([data-summary="classic"]) .contact-section { grid-area: contacts; display: flex; flex-direction: column; }
+#caseHome:not([data-summary="classic"]) :is(.party-section,.contact-section,#caseDates) {
+  min-width: 0; min-height: 0; gap: var(--apex-space-1);
+}
+#caseHome:not([data-summary="classic"]) .participants h3 { white-space: nowrap; }
+#caseHome:not([data-summary="classic"]) .participants .backnote { font-size: 12px; }
+#caseHome:not([data-summary="classic"]) .party-space { min-height: 0; }
+#caseHome:not([data-summary="classic"]) .contacts {
+  grid-template-columns: minmax(0,1fr); max-height: 100%; min-height: 0;
+}
+#caseHome:not([data-summary="classic"]) .people {
+  max-height: 100%; scrollbar-width: thin;
+}
+#caseHome:not([data-summary="classic"]) .people .info + .info { border-top: 1px solid var(--br); }
+#caseHome:not([data-summary="classic"]) .people .info label { width: auto; max-width: 28%; }
+#caseHome:not([data-summary="classic"]) .people .val { min-width: 0; }
+#caseHome:not([data-summary="classic"]) .people .copy { margin-left: auto; }
+#caseHome:not([data-summary="classic"]) .contacts .pers { flex: 1; }
+#caseHome:not([data-summary="classic"]) .contacts .phone .copy { margin-left: auto; }
+#caseHome[data-summary="columns"] .vdetails { --party-row: 48px; --contact-row: 68px; }
+#caseHome[data-summary="columns"] .facts {
+  padding: var(--apex-space-3) var(--apex-space-4); border-radius: var(--apex-radius-lg);
+  background: linear-gradient(115deg,var(--kb-theme-soft),color-mix(in srgb,var(--m) 5%,transparent));
+}
+#caseHome[data-summary="columns"] .facts .val { font-size: clamp(14px,2.2cqw,18px); font-weight: 600; }
+#caseHome[data-summary="columns"] .contact-section { padding-left: var(--gutter); border-left: 1px solid var(--br); }
+#caseHome[data-summary="columns"] .contactBlock + .contactBlock { border-top: 1px solid var(--br); }
+#caseHome[data-summary="columns"] .contactBlock .portrait { width: 40px; height: 40px; }
+#caseHome[data-summary="columns"] .contacts .phone { font-size: 15px; }
+#caseHome[data-summary="columns"] .contacts .phone .copy {
+  width: 30px; height: 30px; border-radius: 50%; background: var(--kb-theme-soft); color: var(--j);
+}
+#caseHome[data-summary="agenda"] .vdetails {
+  --party-row: 36px; --contact-row: 60px;
+  grid-template-areas: 'facts facts' 'agenda parties' 'agenda contacts';
+  grid-template-rows: auto minmax(74px, 1fr) minmax(96px,1.14fr);
+}
+#caseHome[data-summary="agenda"] .facts { border-bottom: 1px solid var(--br); padding-bottom: var(--apex-space-3); }
+#caseHome[data-summary="agenda"] .contactBlock .portrait { width: 32px; height: 32px; font-size: 15px; }
+#caseHome #caseDates {
+  grid-area: agenda; display: flex; flex-direction: column; border-radius: var(--apex-radius-xl);
+  background: linear-gradient(138deg, var(--kb-theme-soft), color-mix(in srgb,var(--m) 4%,transparent) 80%);
+  padding: var(--apex-space-3) var(--apex-space-4);
+}
+#caseHome #caseDates h3 button { gap: var(--apex-space-1); }
+#caseHome #caseDates h3 svg { color: var(--m); }
+#caseHome #caseDates .backnote { color: var(--j); }
+#caseHome #caseDates > small { margin-top: calc(-1 * var(--apex-space-1)); }
+#caseHome .case-dates { min-height: 0; flex: 1; overflow-y: auto; scrollbar-width: thin; display: flex; flex-direction: column; scroll-snap-type: y proximity; }
+#caseHome .case-date {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: var(--apex-space-3);
+  flex: none; padding-block: var(--apex-space-3); min-width: 0; text-align: left; scroll-snap-align: start;
+}
+#caseHome .case-date + .case-date { border-top: 1px solid var(--br); }
+#caseHome .case-date > svg { color: var(--m); }
+#caseHome .case-date :is(strong,small) { display: block; overflow: hidden; text-overflow: ellipsis; }
+#caseHome .case-date strong { font-weight: 590; margin-bottom: var(--apex-space-1); }
+#caseHome .case-day {
+  width: 44px; height: 48px; display: grid; place-content: center; text-align: center;
+  background: var(--silk); border-radius: var(--apex-radius-md); box-shadow: var(--shine); line-height: 1.1;
+}
+#caseHome .case-day small { color: var(--j); font-size: 11px; font-weight: 600; }
+#caseHome .case-day b { font-size: 20px; color: var(--k); font-weight: 600; }
+@container summary (min-height: 1px) {
+  #caseHome:not([data-summary="classic"]) .vdetails { flex-basis: 0; row-gap: clamp(8px, 3.5cqh, 20px); }
+  #caseHome:not([data-summary="classic"]) .party-space { flex: 1 1 0; }
+  #caseHome:not([data-summary="classic"]) .people {
+    height: 100%; max-height: max(var(--party-row),round(down, 100%, var(--party-row)));
+  }
+  #caseHome:not([data-summary="classic"]) .contacts {
+    flex: 1 1 0; max-height: max(var(--contact-row),round(down, 100% - 34px, var(--contact-row)));
+  }
+  #caseHome:not([data-summary="classic"]) .people .val {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35;
+  }
+  #caseHome[data-summary="agenda"] .people .val { display: block; white-space: nowrap; }
+  #caseHome .case-dates {
+    --day-row: 74px; max-height: round(down, 100% - 54px, var(--day-row));
+    scroll-snap-type: y mandatory;
+  }
+  #caseHome .case-date { height: var(--day-row); }
+  #caseHome .case-dates > .ghost { scroll-snap-align: end; }
+}
+@container summary (max-width: 610px) {
+  #caseHome:not([data-summary="classic"]) .unassigned { font-size: 0; gap: 0; }
+  #caseHome:not([data-summary="classic"]) .unassigned::before { content: '待核对'; font-size: 12px; }
+  #caseHome:not([data-summary="classic"]) .contacts .phone { font-size: 13px; }
+  #caseHome:not([data-summary="classic"]) .contacts .phone > svg { display: none; }
+  #caseHome:not([data-summary="classic"]) .people .info { gap: var(--apex-space-1); }
+  #caseHome #caseDates { padding-inline: var(--apex-space-3); }
+}
+@container summary (max-width: 470px) {
+  #caseHome:is([data-summary="columns"],[data-summary="agenda"]) .vdetails {
+    grid-template-columns: minmax(0,1fr); grid-template-rows: auto; grid-auto-rows: max-content;
+    grid-template-areas: 'facts' 'contacts' 'parties';
+  }
+  #caseHome[data-summary="agenda"] .vdetails { grid-template-areas: 'facts' 'agenda' 'contacts' 'parties'; }
+  #caseHome:not([data-summary="classic"]) .contact-section { border: 0; padding: 0; }
+  #caseHome:not([data-summary="classic"]) :is(.party-space,.contacts,.case-dates) { flex: none; height: auto; max-height: 220px; overflow-y: auto; }
+  #caseHome:not([data-summary="classic"]) .people { height: auto; }
+}
+
+/* Keep the columns in place. On wide cards the procedure, number and court share a single band. */
+@container summary (height < 430px) {
+  #caseHome[data-summary="columns"] .vdetails { --party-row: 40px; --contact-row: 64px; }
+  #caseHome[data-summary="columns"] .people .val { display: block; white-space: nowrap; }
+}
+@container summary (height < 430px) and (width >= 680px) {
+  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts {
+    grid-template-columns: minmax(0,1.3fr) minmax(0,1fr);
+  }
+  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts .info {
+    flex-direction: row; align-items: center; gap: var(--apex-space-3);
+  }
+  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts .info:last-child .fact-label { order: 1; margin-left: auto; }
+  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .fact-label label { display: none; }
+  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts .hp-switch small { display: none; }
+  #caseHome[data-summary="columns"] .facts .chooser button { padding-inline: var(--apex-space-2); }
+}
+
+/* At the shortest heights keep the identifying fields in view while browsing one list at a time. */
+#caseHome .summary-sections, #caseHome:not([data-summary="agenda"]) .summary-sections [data-ref="dates"] { display: none; }
+#caseHome #dataView.summary-focus .vdetails {
+  --party-row: 40px; --contact-row: 62px;
+  display: grid; flex: 1 1 0; grid-template-columns: minmax(0,.8fr) minmax(0,1fr);
+  grid-template-areas: 'facts toolbar' 'facts body'; grid-template-rows: auto minmax(0,1fr);
+  column-gap: var(--apex-space-6); row-gap: var(--apex-space-2); overflow: visible;
+}
+#caseHome #dataView.summary-focus .facts {
+  grid-area: facts; grid-template-columns: minmax(0,1fr); align-content: start;
+  row-gap: clamp(12px, 10cqh - 8px, 32px); border-right: 1px solid var(--br); padding-right: var(--apex-space-6);
+}
+#caseHome[data-summary="columns"] #dataView.summary-focus .facts {
+  padding: var(--apex-space-3) var(--apex-space-4); align-content: space-around; border: 0;
+}
+#caseHome[data-summary="agenda"] #dataView.summary-focus .facts { padding-bottom: 0; border-bottom: 0; }
+#caseHome .summary-focus .summary-sections {
+  grid-area: toolbar; justify-self: start; align-self: center; z-index: 1; display: flex;
+  padding: 3px; background: var(--br); border-radius: var(--apex-radius-xl);
+}
+#caseHome .summary-sections button {
+  font-size: 13px; font-weight: 520; color: var(--m); height: 28px; gap: var(--apex-space-1);
+  padding-inline: var(--apex-space-3); border-radius: var(--apex-radius-lg);
+}
+#caseHome .summary-sections button[aria-pressed=true] {
+  background: var(--silk); color: var(--j); box-shadow: var(--shine); font-weight: 600;
+}
+#caseHome .summary-sections small { color: inherit; font-size: 12px; }
+#caseHome #dataView.summary-focus :where(.party-section,.contact-section,#caseDates) { display: none; }
+#caseHome #dataView.summary-focus[data-section="parties"] .party-section,
+#caseHome #dataView.summary-focus[data-section="contacts"] .contact-section,
+#caseHome #dataView.summary-focus[data-section="dates"] #caseDates { display: contents; }
+#caseHome .summary-focus .participants { grid-area: toolbar; justify-self: end; gap: var(--apex-space-3); }
+#caseHome .summary-focus :is(.party-section,.contact-section) h3 { display: none; }
+#caseHome .summary-focus #caseDates > small { display: none; }
+#caseHome .summary-focus #caseDates h3 button { font-size: 0; gap: 0; color: var(--m); }
+#caseHome .summary-focus #caseDates h3 button::before { content: '全部'; font-size: 13px; font-weight: 500; }
+#caseHome #dataView.summary-focus :is(.party-space,.contacts,.case-dates) { grid-area: body; min-height: 0; }
+#caseHome #dataView.summary-focus .people {
+  height: 100%; max-height: round(down, 100%, var(--party-row)); scrollbar-width: thin;
+}
+#caseHome #dataView.summary-focus .people .info label { width: auto; max-width: 28%; }
+#caseHome #dataView.summary-focus .people .val { display: block; white-space: nowrap; }
+#caseHome .summary-focus .people .copy, #caseHome .summary-focus .phone .copy { margin-left: auto; }
+#caseHome #dataView.summary-focus .contacts {
+  grid-template-columns: minmax(0,1fr); max-height: round(down, 100%, var(--contact-row));
+}
+#caseHome .summary-focus .pers { flex: 1; }
+#caseHome #dataView.summary-focus .case-dates {
+  --day-row: 76px;
+  max-height: round(down, 100%, var(--day-row)); padding-inline: var(--apex-space-4);
+  background: linear-gradient(125deg, var(--kb-theme-soft), color-mix(in srgb,var(--m) 4%,transparent));
+  border-radius: var(--apex-radius-lg); align-self: start; width: 100%;
+}
+#caseHome .summary-focus .case-date { height: var(--day-row); }
+#caseHome .summary-focus .case-dates .home-blank { text-align: left; }
+@container summary (height < 276px) {
+  #caseHome #dataView.summary-focus > .head { padding-block: var(--apex-space-3); }
+  #caseHome #dataView.summary-focus .vdetails { padding-bottom: var(--apex-space-3); }
+  #caseHome #dataView.summary-focus .facts .info:last-child .fact-label { min-height: 26px; }
+}
+@container summary (height < 236px) {
+  #caseHome[data-summary="columns"] #dataView.summary-focus .facts {
+    padding: 0 var(--apex-space-4) 0 0; background: none; border-right: 1px solid var(--br);
+  }
+}
+@container summary (width < 660px) {
+  #caseHome #dataView.summary-focus .vdetails,
+  #caseHome[data-summary="classic"] #dataView:not(.summary-focus) .vdetails {
+    grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: var(--apex-space-4);
+  }
+  #caseHome #dataView.summary-focus .facts,
+  #caseHome[data-summary="classic"] #dataView:not(.summary-focus) .facts { padding-right: var(--apex-space-4); }
+  #caseHome .summary-sections button { padding-inline: var(--apex-space-2); }
+  #caseHome .summary-sections small { display: none; }
+  #caseHome .summary-focus .participants { gap: var(--apex-space-2); }
+  #caseHome .summary-focus #caseDates h3 button { min-width: 28px; }
+  #caseHome .summary-focus #caseDates h3 button::before { content: none; }
+  #caseHome .summary-focus #caseDates h3 svg { width: 16px; height: 16px; }
+  #caseHome .facts .chooser button { padding-inline: 6px; }
+}
+@container summary (width < 480px) and (height >= 276px) {
+  #caseHome #dataView.summary-focus .vdetails {
+    grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto minmax(0,1fr);
+    grid-template-areas: 'facts' 'toolbar' 'body'; row-gap: var(--apex-space-2);
+  }
+  #caseHome[data-summary] #dataView.summary-focus .facts {
+    grid-template-columns: auto minmax(0,1fr); grid-template-rows: auto 28px 28px;
+    gap: 0 var(--apex-space-2); align-items: center; padding: 0; border: 0; background: transparent;
+  }
+  #caseHome .summary-focus .facts :is(.info,.fact-label) { display: contents; }
+  #caseHome .summary-focus .facts .val { display: block; white-space: nowrap; text-overflow: ellipsis; }
+  #caseHome .summary-focus .fact-label > :is(.stage,.chooser,.hp-switch) {
+    grid-area: 1 / 1 / 2 / 3; justify-self: start; max-width: calc(100% - 96px);
+  }
+  #caseHome .summary-focus .facts .backnote { grid-area: 1 / 2; justify-self: end; }
+  #caseHome #dataView.summary-focus .case-dates { --day-row: 62px; }
+  #caseHome .summary-focus .case-date { padding-block: var(--apex-space-1); }
+}
