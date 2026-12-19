@@ -58,6 +58,7 @@ assert.deepEqual(openedWikiSources, [
 
 function fakeElement(tag) {
   return {tag, dataset:{}, children:[], handlers:{}, appendChild(child){this.children.push(child);},
+    setAttribute(key, value){this[key] = String(value);},
     addEventListener(event, callback){this.handlers[event] = callback;}};
 }
 context.document = {createElement:fakeElement};
@@ -70,6 +71,7 @@ const id = `匿名编号 '"<&`;
 context._renderOneMessage(chat, {id, role:'ai', content:'匿名回答', askContext:{type:'article', title:'匿名标题 <&'}});
 const message = chat.children[0];
 assert.equal(message.children[0].textContent, '针对《匿名标题 <&》');
+assert.equal(message.children.find(node => node.className === 'ask-msg-del-btn')['aria-label'], '删除消息');
 const copy = message.children[1].children.find(node => node.className === 'ask-msg-actions').children[0];
 copy.handlers.click();
 assert.deepEqual(actions, [[id, '复制回答']]);
