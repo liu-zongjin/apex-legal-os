@@ -293,7 +293,8 @@ fi
 
     def test_finder_path_finds_a_valid_user_interpreter_after_an_invalid_path_entry(self):
         with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
+            # Normalize /var vs /private/var while keeping the interpreter symlink intact.
+            home = Path(directory).resolve()
             user_python = home / '.local/bin/python3.12'
             user_python.parent.mkdir(parents=True)
             user_python.symlink_to(shutil.which('python3.12'))
@@ -312,7 +313,7 @@ fi
 
     def test_finder_path_finds_the_stella_local_python_installation(self):
         with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
+            home = Path(directory).resolve()
             user_python = home / '.local/stella-python312/bin/python3.12'
             user_python.parent.mkdir(parents=True)
             user_python.symlink_to(shutil.which('python3.12'))
@@ -325,7 +326,7 @@ fi
 
     def test_finder_path_respects_explicit_interpreter(self):
         with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
+            home = Path(directory).resolve()
             explicit_python = home / 'custom-python'
             explicit_python.symlink_to(shutil.which('python3.12'))
             env = dict(os.environ, HOME=str(home), PATH='/usr/bin:/bin:/usr/sbin:/sbin',
