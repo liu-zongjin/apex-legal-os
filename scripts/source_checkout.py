@@ -68,6 +68,25 @@ def git(*arguments, timeout=60, allow_failure=False, executable=None):
     return result
 
 
+def _stop_fetch_group(process):
+    """Give Git and its helpers the same five-second shutdown window."""
+    deadline = time.monotonic() + 5
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                # The leader has exited, but git-remote-https may still be closing files.
+                os.killpg(process.pid, 0)
+            time.sleep(.05)
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        # Darwin can report EPERM while the last exited group member is reaped.
+        if sys.platform != 'darwin' or process.poll() is None:
+            raise
+
+
 def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progress=None, http1_fallback=False):
     """Fetch with bounded retries and progress without exposing credentials."""
     executable = executable or shutil.which('git')
@@ -130,20 +149,7 @@ def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progres
                     except (OSError, subprocess.SubprocessError):
                         pass
                 elif process.poll() is None:
-                    # Git may have spawned git-remote-https; terminate the
-                    # process group started for this fetch, never other Git jobs.
-                    try:
-                        os.killpg(process.pid, signal.SIGTERM)
-                        process.wait(timeout=5)
-                    except ProcessLookupError:
-                        pass
-                    except subprocess.TimeoutExpired:
-                        pass
-                    # A child may ignore SIGTERM after Git itself has exited.
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                    _stop_fetch_group(process)
                 if process.poll() is None:
                     process.kill()
                 break

@@ -1,12 +1,13 @@
 from pathlib import Path
 import os
 import itertools
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from scripts import source_checkout
 
@@ -126,7 +127,7 @@ class SourceCheckoutTests(unittest.TestCase):
             marker, script = base / 'child-state', base / 'fake_git.py'
             child = ("import pathlib,signal,sys,time\n"
                      "p=pathlib.Path(sys.argv[1])\n"
-                     "def stop(*args):\n p.write_text('stopped'); sys.exit(0)\n"
+                     "def stop(*args):\n time.sleep(.2); p.write_text('stopped'); sys.exit(0)\n"
                      "signal.signal(signal.SIGTERM, stop)\np.write_text('started')\n"
                      "time.sleep(60)\n")
             script.write_text("import subprocess,sys,time\n"
@@ -142,6 +143,28 @@ class SourceCheckoutTests(unittest.TestCase):
             while time.monotonic() < deadline and (not marker.exists() or marker.read_text() != 'stopped'):
                 time.sleep(.05)
             self.assertEqual(marker.read_text(), 'stopped')
+
+    @unittest.skipIf(os.name == 'nt', 'requires POSIX process groups')
+    def test_timeout_still_kills_a_helper_that_ignores_termination(self):
+        process = Mock(pid=12345)
+        process.poll.return_value = 0
+        with patch.object(source_checkout.os, 'killpg') as signals, \
+             patch.object(source_checkout.time, 'monotonic', side_effect=[0, 1, 5]), \
+             patch.object(source_checkout.time, 'sleep'):
+            source_checkout._stop_fetch_group(process)
+        self.assertEqual(signals.call_args_list, [call(process.pid, signal.SIGTERM),
+                                                  call(process.pid, 0), call(process.pid, signal.SIGKILL)])
+
+    @unittest.skipIf(os.name == 'nt', 'requires POSIX process groups')
+    def test_macos_group_disappearing_after_git_exits_preserves_timeout(self):
+        process = Mock(pid=12345)
+        process.poll.return_value = 0
+        with patch.object(source_checkout.sys, 'platform', 'darwin'), \
+             patch.object(source_checkout.os, 'killpg', side_effect=[None, PermissionError(), PermissionError()]):
+            source_checkout._stop_fetch_group(process)
+            process.poll.return_value = None
+            with self.assertRaises(PermissionError):
+                source_checkout._stop_fetch_group(process)
 
     def test_slow_fetch_reports_real_git_progress_before_completion(self):
         with tempfile.TemporaryDirectory() as directory:
