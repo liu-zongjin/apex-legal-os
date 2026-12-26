@@ -104,8 +104,8 @@ jobs:
           fixture="$RUNNER_TEMP/one-click-source"
           git clone --no-hardlinks "$GITHUB_WORKSPACE" "$fixture"
           git -C "$fixture" checkout --detach "$GITHUB_SHA"
-          python3 -c 'import pathlib,sys; src=pathlib.Path(sys.argv[1]); dst=pathlib.Path(sys.argv[2]); dst.mkdir(); [(dst / p.name).symlink_to(p.resolve(),target_is_directory=p.is_dir()) for p in src.iterdir() if p.name != ".stella-source-managed"]' "$GITHUB_WORKSPACE/.venv" "$fixture/.venv"
-          cp "$GITHUB_WORKSPACE/.venv/.stella-source-managed" "$fixture/.venv/"
+          # Keep bin and pyvenv.cfg local so framework Python sees this checkout's prefix.
+          /bin/cp -cRP "$GITHUB_WORKSPACE/.venv" "$fixture/.venv"
           export STELLA_SOURCE_APP_DIR="$RUNNER_TEMP/one-click-app/Stella Source.app"
           bash "$fixture/scripts/macos/source-install.sh" client
           "$fixture/.venv/bin/python" "$fixture/scripts/macos/test_one_click_transaction.py"

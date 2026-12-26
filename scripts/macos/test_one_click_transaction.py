@@ -4,7 +4,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
 import socket
 import sqlite3
 import subprocess
@@ -100,16 +99,9 @@ with DiagnosticTemporaryDirectory(prefix='stella-real-update-', dir=RUNNER) as f
     git('-C', author, 'push', str(bare), 'HEAD:' + update.STABLE_REF)
 
     def build_using_test_environment(candidate, candidate_app, managed, log, current_root):
-        # Reuse the fixture's existing dependencies only inside this disposable
-        # integration test. Production builds its own independent environment.
-        venv = candidate / '.venv'
-        venv.mkdir()
-        for entry in (ROOT / '.venv').iterdir():
-            if entry.name == '.stella-source-managed':
-                shutil.copyfile(entry, venv / entry.name)
-            else:
-                (venv / entry.name).symlink_to(entry.resolve(), target_is_directory=entry.is_dir())
+        # Give the disposable candidate its own Python prefix, just like the initial fixture.
         env = dict(os.environ, STELLA_SOURCE_APP_DIR=str(candidate_app))
+        update.run_step(['/bin/cp', '-cRP', str(ROOT / '.venv'), str(candidate / '.venv')], env, log, 1800)
         update.run_step(['/bin/bash', str(candidate / 'scripts/macos/source-install.sh'), 'client'], env, log, 1800)
 
     real_popen, real_request, real_launch = subprocess.Popen, update.local_request, update.launch_updated
