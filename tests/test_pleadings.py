@@ -1,5 +1,8 @@
 """Anonymous local task fixtures. Never connect to a real account, Word or case database."""
 import json
+import base64
+import shutil
+import subprocess
 import unittest
 from unittest.mock import patch
 import itertools
@@ -99,6 +102,49 @@ class DraftTests(unittest.TestCase):
         self.assertIn("尚欠30元",Document(self.root/final["destination"]/path.name).paragraphs[1].text)
         self.assertEqual(len(self.post("pleading-history",case_id=1)["items"]),4)
         self.post("pleading-load",case_id=2,version_id=final["id"],status=404)
+
+    @unittest.skipUnless(shutil.which("textutil"), "macOS Word fixture")
+    def test_doc_sample_preset_duplicate_review_and_revision(self):
+        from backend import task_legacy_doc
+        def as_doc(content):
+            return subprocess.check_output(["textutil", "-convert", "doc", "-format", "txt", "-stdin", "-stdout"],
+                                           input=content.encode("utf-8"))
+        raw = as_doc("民事起诉状\n原告：甲示例公司\n诉讼请求\n请求判令支付价款。\n事实和理由\n合同签订后仍未履行义务。")
+        self.assertTrue(task_legacy_doc.is_doc(raw))
+        with patch.object(task_legacy_doc, "_office", return_value=None):
+            self.assertIn("甲示例公司", "".join(p.text for p in Document(BytesIO(task_legacy_doc.convert_doc(raw))).paragraphs))
+        ref = dict(kind="complaint", samples=[dict(sample=0), dict(sample=1)], remember=True)
+        job = self.start([ref], [("旧诉状.DOC", raw), ("重选.doc", raw)], mode="plan")
+        rule, = self.read(job)["pleadings"]["items"]
+        self.assertEqual(len(rule["samples"]), 1)
+        self.assertIn("layout",rule)
+        self.assertIn("甲示例公司", "".join(p.text for p in Document(rule["sample_copy"]).paragraphs))
+        self.finish(job,plan="按本案情况准备。")
+        preset = self.post("pleading-skills")["presets"]["complaint"]
+        self.assertEqual(preset["names"], ["旧诉状.DOC"])
+        item = dict(kind="complaint",preset=preset["stamp"],reference="layout")
+        self.pdf = self.root / "同一原件.doc"
+        self.pdf.write_bytes(raw)
+        job = self.start([item,"list"])
+        rule = self.read(job)["pleadings"]["items"][0]
+        self.assertNotIn("sample_copy",rule)
+        self.assertNotIn("甲示例公司",str(rule))
+        self.material(job,"workspace",file_id=1)
+        docs = [dict(kind="complaint",text="本次诉请依据本案合同。")]
+        for conflict in (dict(documents=docs,evidence=[dict(source="C1",name="证据",purpose="证明签收")]),
+                         dict(documents=[dict(docs[0],sources=["C1 本案合同"])])):
+            self.submit(job,status=422,result=json.dumps(conflict))
+        self.post("cancel",id=job)
+        job = self.start([item])
+        self.read(job)
+        info = self.finish(job,documents=docs)
+        dest = self.root / info["destination"] / "民事起诉状.docx"
+        before = dest.read_bytes()
+        revised = self.post("pleading-revise",case_id=1,version_id=info["id"],replacement="complaint",
+                            blob=base64.b64encode(as_doc("民事起诉状\n另行修订的新稿。")).decode())
+        self.assertEqual(dest.read_bytes(),before)
+        updated=Document(self.root / revised["destination"] / dest.name)
+        self.assertIn("另行修订的新稿。","".join(p.text for p in updated.paragraphs))
 
     def test_raw_template_plan_and_layout_only(self):
         blob = sample("机密旧案")

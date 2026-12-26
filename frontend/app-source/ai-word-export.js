@@ -173,14 +173,15 @@ function attachWordSampleImport(modal) {
     file.replaceLayout=null;
     file.value='';
     if (!sample) return;
-    if (!sample.name.toLowerCase().endsWith('.docx') || sample.size>16*1024*1024) {
-      status.textContent='请选择 16 MiB 以内的 Word .docx 范本。';
+    if (!/\.docx?$/i.test(sample.name) || !sample.size || sample.size>16*1024*1024) {
+      status.textContent='请选择 16 MiB 以内的非空 .doc 或 .docx 范本。';
       return;
     }
     const state=askWordExportState;
     const mode=modal.querySelector('.ask-word-sample-ai').checked?'ai':'local';
     upload.disabled=true;
-    status.textContent=mode==='ai'?'正在读取 Word 参数并判断段落层级…':'正在本机读取 Word 参数…';
+    status.textContent=/\.doc$/i.test(sample.name)?'正在本机转换旧版 Word 范本并识别版式…':
+      mode==='ai'?'正在读取 Word 参数并判断段落层级…':'正在本机读取 Word 参数…';
     try {
       const response=await fetch('/api/preferences/word-export-layouts/recognize',{
         method:'POST',body:sample,headers:{'X-Stella-Word-Sample':mode}
@@ -333,11 +334,11 @@ function ensureAskWordExportModal() {
         选择格式后生成新的 Word 文件，不会修改当前回答。自定义格式保存后，可在所有 AI 增强页面重复使用。
       </div>
       <div class="ask-word-export-toolbar">
-        <input type="file" class="ask-word-sample-file" accept=".docx" hidden>
+        <input type="file" class="ask-word-sample-file" accept=".doc,.docx" hidden>
         <button type="button" class="ask-word-layout-create ask-word-sample-import">上传 Word 范本</button>
         <button type="button" class="ask-word-layout-create ask-word-new">手动新建</button>
         <label><input type="checkbox" class="ask-word-sample-ai" checked> AI 辅助识别层级</label>
-        <small>支持 .docx，最多 16 MiB。范本在本机解析。开启后仅将匿名排版特征发给 Stella 默认模型，可能产生费用。</small>
+        <small>支持 .doc 和 .docx，最多 16 MiB。范本在本机解析。开启 AI 辅助后仅将匿名排版特征发给 Stella 默认模型，可能产生费用。</small>
         <small class="ask-word-sample-status" role="status"></small>
       </div>
       <div class="ask-word-export-grid"></div>

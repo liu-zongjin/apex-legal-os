@@ -95,7 +95,10 @@ class SourceReview:
 
     @staticmethod
     def _file(suffix,blob):
-        if suffix==".docx":
+        if suffix in (".doc", ".docx"):
+            if suffix == ".doc":
+                from .task_legacy_doc import convert_doc
+                blob = convert_doc(blob)
             parts = {}
             word.checked_package(blob,parts)
             return parts["正文"]
@@ -118,7 +121,7 @@ class SourceReview:
         else:
             return "",{"未调阅或编号无效"}
         suffix = Path(name).suffix.lower()
-        if suffix not in (".txt",".md",".csv",".docx",".pdf"):
+        if suffix not in (".txt",".md",".csv",".doc",".docx",".pdf"):
             return "",{"此格式需对照原件"}
         if size>self.bytes or not self.chars:
             return "",{"超出本次快速核对范围"}

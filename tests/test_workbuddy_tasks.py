@@ -97,6 +97,85 @@ class HandoffTests(unittest.TestCase):
         self.post("cancel",id=key)
         self.assertTrue(all(not f.exists() for f in copies))
 
+    def test_legacy_word_reading_preserves_names_images_and_reviews(self):
+        from docx import Document
+        from PIL import Image
+        from backend import pleading_review, task_case_scope, task_local_folders
+        image, converted = BytesIO(), BytesIO()
+        Image.new("RGB", (24,24), "white").save(image, "PNG")
+        doc = Document()
+        doc.add_paragraph("匿名凭证金额100元")
+        doc.add_picture(image)
+        doc.save(converted)
+        source = b"legacy Word fixture"
+        root = self.app.runtime / "补充"
+        root.mkdir()
+        original = root / "凭证.DOC"
+        original.write_bytes(source)
+        with patch("backend.task_legacy_doc.convert_doc", return_value=converted.getvalue()) as convert:
+            scope = task_local_folders.combine(None, [task_local_folders.scan(root)])
+            convert.assert_not_called()
+            key = self.prepare(files=[(original.name,source)])
+            first = self.read(key)
+            self.assertEqual(first["filename"], original.name)
+            self.assertIn("匿名凭证金额100元", first["text"])
+            self.assertIn("image_jpeg", self.read(key, 2))
+            self.assertEqual(self.submit(key, case_draft=DRAFT)["state"], "review")
+            self.app.action.assert_not_called()
+            result = task_case_scope.document(scope, dict(file_id=1), None, self.app.parse_file)
+            self.assertEqual(result["filename"], "补充/凭证.DOC")
+            self.assertIn("匿名凭证金额100元", result["text"])
+            self.assertIn("image_jpeg", result["_document_parts"][0])
+            task = dict(pleading=dict(files=[(original.name,source)],internal=[]),materials=scope,opened={1:original.name})
+            review = pleading_review.SourceReview(task, None)
+            for ref in ("C1", "A1"):
+                self.assertIn("100元", review._read(ref, {})[0])
+            self.assertTrue(all(call.args == (source,) for call in convert.call_args_list))
+        self.assertEqual(original.read_bytes(), source)
+
+    @unittest.skipUnless(Path("/usr/bin/textutil").exists(), "本机 Word 转换")
+    def test_legacy_word_real_doc_native_copy_isolation_and_archive(self):
+        import subprocess
+        data = subprocess.run(["/usr/bin/textutil", "-convert", "doc", "-format", "txt", "-stdin", "-stdout"],
+                              input="匿名确认书正文".encode(), capture_output=True, check=True, timeout=20).stdout
+        files = [("确认书.doc", data)]
+        key = self.prepare(files=files)
+        self.assertIn("匿名确认书正文", self.read(key)["text"])
+        self.assertEqual(self.submit(key, case_draft=DRAFT)["state"], "review")
+        self.headers["X-Stella-Materials"] = "originals-v1"
+        with patch("backend.task_legacy_doc.convert_doc", side_effect=AssertionError("unexpected conversion")):
+            key = self.prepare("custom", files)
+            item, = self.read(key)["workspace_files"]
+            copy = Path(item["workspace_file"])
+            self.assertEqual(copy.suffix, ".doc")
+            self.assertEqual(copy.read_bytes(), data)
+            self.post("cancel", id=key)
+            fixture = test_workbuddy_actions.WorkBuddyActionsTests()
+            fixture.setUp()
+            self.addCleanup(fixture.doCleanups)
+            case_id, folder = fixture.bound_case()
+            self.app.action.side_effect = lambda name, a: fixture.action(name.removeprefix("stella_"), **a)
+            key = self.prepare("archive", files, case_id=str(case_id))
+            item, = self.read(key)["files"]
+            response = self.call("stella_add_material", dict(item, case_id=case_id))
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(next(folder.rglob("确认书.doc")).read_bytes(), data)
+
+    def test_legacy_word_rejects_false_type_and_oversized_archive(self):
+        invalid = bytes.fromhex("d0cf11e0a1b11ae1") + b"not a Word document"
+        self.prepare(files=[("不匹配.doc", invalid)], status=422)
+        self.headers["X-Stella-Materials"] = "originals-v1"
+        self.prepare("custom", [("不匹配.doc", invalid)], status=422)
+        self.prepare("archive", [("不匹配.doc", invalid)], case_id="1", status=422)
+        self.prepare("archive", [("过大.doc", b"x"*(workbuddy_tasks.MAX_FILE_BYTES+1))], case_id="1", status=422)
+        fixture = test_workbuddy_actions.WorkBuddyActionsTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        case_id, folder = fixture.bound_case()
+        fixture.rejected(422, "add_material", case_id=case_id, filename="错误.doc",
+                         content_base64=base64.b64encode(invalid).decode())
+        self.assertFalse(list(folder.iterdir()))
+
     def test_pdf_split(self):
         import fitz
         path = self.app.runtime / "卷宗.pdf"

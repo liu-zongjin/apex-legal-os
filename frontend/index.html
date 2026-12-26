@@ -3623,7 +3623,7 @@
   <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
   <script defer src="/static/workbuddy-settings.js?v=124442e9f8f994eb"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=78ddbbe5c51b990d"></script>
+  <script src="/static/app-bootstrap.js?v=08c19ec53d4dac63"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=770bee2d6eac7d66"></script>
   <script src="/static/sidebar-directory.js?v=55b1851efd873fbd"></script>
@@ -3645,7 +3645,7 @@
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=616', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=618', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

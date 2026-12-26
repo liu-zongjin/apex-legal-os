@@ -356,7 +356,7 @@
     if(version!==screenVersion || !out.isConnected || !out.contains(bar)) return;
     if (enabled) {
       const files=node('input'), names=node('small');
-      files.type='file';files.multiple=true;files.hidden=true;files.accept='.pdf,.docx,.jpeg,.jpg,.png,.txt,.md,.csv';
+      files.type='file';files.multiple=true;files.hidden=true;files.accept='.pdf,.doc,.docx,.jpeg,.jpg,.png,.txt,.md,.csv';
       files.onchange=()=>{names.textContent=[...files.files].map(f=>f.name).join('、');};
       bar.append(files,button('另选附件',()=>files.click()),names,button('打开并准备交接',async b=>{
         if(!selected().length && !files.files.length) return void(msg.textContent='请先选择交接内容。');

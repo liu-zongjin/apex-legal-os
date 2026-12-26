@@ -20,17 +20,17 @@
   <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
   <script defer src="/static/workbuddy-quick.js?v=09f8a81247e96667"></script>
   <script defer src="/static/app-source/ai-markdown.js?v=c0c5f1525f238d3c"></script>
-  <script defer src="/static/app-source/ai-word-export.js?v=9518ac45d2949951"></script>
+  <script defer src="/static/app-source/ai-word-export.js?v=db02f78f401a4d51"></script>
   <script defer src="/static/filing-review.js?v=d93d8b66e7e70c98"></script>
   <script defer src="/static/task-workspace-pins.js?v=be4306c48969ced6"></script>
-  <script defer src="/static/task-workspace.js?v=dc96ea06063f2afe"></script>
+  <script defer src="/static/task-workspace.js?v=330e29788d8f9806"></script>
   <link rel="stylesheet" href="/static/task-progress.css?v=cb56419c222d0a07">
   <script defer src="/static/task-progress.js?v=f3f57fbd51948d37"></script>
   <script defer src="/static/case-task-results.js?v=f7e7d9d3f7d275b4"></script>
-  <link rel="stylesheet" href="/static/pleading-composer.css?v=cc7477c693235961">
+  <link rel="stylesheet" href="/static/pleading-composer.css?v=4684f449acbb5e71">
   <script defer src="/static/pleading-goals.js?v=6c741bd01ea60a8d"></script>
-  <script defer src="/static/pleading-composer.js?v=469e24b91821ed98"></script>
-  <script defer src="/static/workbuddy-tasks.js?v=0a55375f6ed7ee6a"></script>
+  <script defer src="/static/pleading-composer.js?v=ed900c45a27ac165"></script>
+  <script defer src="/static/workbuddy-tasks.js?v=48abdcf1d9a802d8"></script>
   <script defer src="/static/workbuddy-guide.js?v=186983e4728af0b2"></script>
   <script defer src="/static/workbuddy-settings.js?v=124442e9f8f994eb"></script>
 </head>
@@ -185,7 +185,7 @@
                   <h3>选择立案材料所在的文件夹</h3>
                   <p></p>
                   <div class="wb-filing-actions"></div>
-                  <small>支持 PDF、DOCX 和图片。选取后仅在本机列出文件，确认前不会发送。</small>
+                  <small>支持 PDF、DOC、DOCX 和图片。选取后仅在本机列出文件，确认前不会发送。</small>
                 </div>
               </template>
               <div class="wb-context">
@@ -202,7 +202,7 @@
                 <textarea rows="2" id="wb-request" aria-label="交给 WorkBuddy 的任务" aria-describedby="wb-guidance" placeholder="输入任务要求，或拖入文件、文件夹…"></textarea>
               </div>
               <div class="wb-compose-tools" id="wb-toolbar" role="group" aria-label="任务工具与发送">
-                <input type="file" id="wb-files" multiple hidden accept=".pdf,.docx,.jpg,.jpeg,.png,.txt,.md,.csv">
+                <input type="file" id="wb-files" multiple hidden accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.txt,.md,.csv">
                 <button type="button" id="wb-attach" class="wb-tool" aria-expanded="false">添加材料</button>
                 <button type="button" id="wb-relate" class="wb-tool" aria-controls="wb-case-select" aria-expanded="false">关联案件</button>
                 <div id="wb-case-select" class="wb-flyout" role="group" aria-label="选择案件" hidden>

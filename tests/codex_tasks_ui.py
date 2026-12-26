@@ -145,6 +145,14 @@ def check(browser, session, mock, engine):
         for width in (320,390,768,1024,1440):
             page.set_viewport_size({"width":width, "height":850})
             assert el("body").evaluate("()=>document.documentElement.scrollWidth<=innerWidth+1"), (prefix,width)
+            if prefix.startswith("draft"):
+                prompt=el("#wb-request").bounding_box()
+                heading=el(".pl-heading").bounding_box()
+                for control in ("#cx-models","#wb-send"):
+                    rect=el(".wb-request-line "+control).bounding_box()
+                    gap=rect["y"]-prompt["y"]-prompt["height"]
+                    assert 0<=gap<(20 if width==1440 else 130) and rect["y"]+rect["height"]<heading["y"], (width,control,rect)
+                assert abs(el("#cx-models").bounding_box()["y"]-el("#wb-send").bounding_box()["y"])<5
             if prefix == "approval":
                 el(".cx-action").evaluate("e=>e.scrollIntoView({block:'center'})")
             if prefix == "default-models":
@@ -845,6 +853,22 @@ def check(browser, session, mock, engine):
         el("#wb-pleadings").filter(has_text="继续起草").click()
         el('[data-goal=appeal] input:checked').wait_for()
         assert el("#wb-request").input_value()=="请起草民事上诉状和质证意见"
+        page.route("**/api/codex/tasks/pleading-context",lambda route:route.fulfill(json={
+            "current_stage":"一审","clients":[{"name":"甲公司","role":"原告"}],
+            "binding":"fixture","access":"agent_read_v1","output":"本案工作成果"}))
+        el("#wb-request").fill("")
+        el("#wb-relate").click()
+        el("#wb-case-options [data-case-index]").first.click()
+        el(".pl-role").filter(has_text="原告").wait_for()
+        el(".pl-materials summary").filter(has_text="整个案件文件夹").wait_for()
+        el("#wb-send:not(:disabled)").wait_for()
+        choose("#cx-models","选择模型","test-model")
+        choose("#cx-models","选择思考强度","中")
+        assert "思考强度 · 中" in el("#cx-models").inner_text()
+        sizes("draft-case")
+        position=el("#wb-send").bounding_box()["y"]-el("#wb-request").bounding_box()["y"]
+        el(".pl-writing summary").click()
+        assert el("#wb-send").bounding_box()["y"]-el("#wb-request").bounding_box()["y"]==position
         el('.wb-nav a[href="#wb-connect-title"]').click()
         el('#workbuddy-revoke').click()
         el('#wb-revoke-confirm').click()

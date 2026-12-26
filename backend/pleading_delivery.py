@@ -69,6 +69,7 @@ def _evidence(task, response, dest, product, db):
     rows = product["evidence"]
     used = {r["id"] for r in rows}
     sample_digests = {hashlib.sha256(b).hexdigest() for b in draft["originals"].values()}
+    sample_digests.update(draft.get("legacy_sizes", {}))
     for n, line in enumerate(array(response,"evidence"), 1):
         eid = text(line.get("id","E"+str(n)), 8)
         _check(re.fullmatch("E[1-9][0-9]{0,4}", eid) and eid not in used, "证据编号须唯一，如 E1。")
@@ -136,7 +137,7 @@ def _evidence(task, response, dest, product, db):
                 path.write_bytes(content)
                 product["review"].append(f"{name}采用智能体节选，请对照{filename}第{pages}页复核。{why}")
             row.update(file=path.relative_to(dest).as_posix(), sha=word.digest(path))
-        elif pages or (ext==".docx" and sample_digests):
+        elif pages or (ext in (".doc", ".docx") and sample_digests):
             with TemporaryDirectory() as temp:
                 copy_evidence(Path(temp) / ("selected"+ext))
         rows.append(row)
@@ -184,6 +185,8 @@ def _documents(task, data, folder, product, db):
     # A renamed copy in the case folder can also have a C number. Check only
     # cited, already opened files of a matching size, once per delivery.
     sizes = {len(blob) for blob in settings["originals"].values()}
+    legacy = settings.get("legacy_sizes", {})
+    sizes.update(legacy.values())
     checked = set()
     def verify_source(ref):
         if not sizes or ref in checked or not ref.startswith("C"):
@@ -193,7 +196,8 @@ def _documents(task, data, folder, product, db):
         if entry.version[3] in sizes:
             scope.verify(db,entry)
             with task_case_scope._original(scope,entry) as (path,_):
-                _check(path.read_bytes() not in settings["originals"].values(),
+                raw = path.read_bytes()
+                _check(raw not in settings["originals"].values() and hashlib.sha256(raw).hexdigest() not in legacy,
                        ref+" 与写作范本相同，请改用本案原件作为事实依据。")
             scope.verify(db,entry)
         checked.add(ref)

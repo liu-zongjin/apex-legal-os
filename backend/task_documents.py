@@ -17,8 +17,12 @@ def uploads(files, *, pleadings=False):
         _check(name and data and len(name.encode()) <= 240 and not re.search(r'[/\\\x00-\x1f]', name),
                "文件为空或文件名无效，请重新选择。")
         extra = (".msg", ".eml", ".xlsx") if pleadings else ()
-        _check(Path(name).suffix.lower() in (".pdf", ".docx", ".png", ".jpeg", ".jpg", ".txt", ".md", ".csv", *extra),
-               "请选择 PDF、DOCX、PNG、JPG 或文本材料。")
+        suffix = Path(name).suffix.lower()
+        _check(suffix in (".pdf", ".doc", ".docx", ".png", ".jpeg", ".jpg", ".txt", ".md", ".csv", *extra),
+               "请选择 PDF、DOC、DOCX、PNG、JPG 或文本材料。")
+        if suffix == ".doc":
+            from .task_legacy_doc import is_doc
+            _check(is_doc(data), "旧版 Word 文件无效，请核对原件。")
         pages.append(dict(file_id=i, filename=name, size_bytes=len(data)))
     return pages
 

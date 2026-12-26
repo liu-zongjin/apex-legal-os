@@ -1,4 +1,4 @@
-const SHELL_VERSION = '616';
+const SHELL_VERSION = '618';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -24,9 +24,9 @@ const SHELL_URLS = [
   '/static/dot-grid-loader.css?v=2',
   '/static/dot-grid-loader.js?v=3',
   '/static/case-intake-applying.css?v=2',
-  '/static/case-manager.css?v=616&rev=8fb47c7f3634be13',
+  '/static/case-manager.css?v=618&rev=8fb47c7f3634be13',
   '/static/series-table-advanced.js?v=403',
-  '/static/case-manager.js?v=616&rev=ccb62833b9bc9c25',
+  '/static/case-manager.js?v=618&rev=f7d5c7edc01b9e80',
   '/static/case-intake.js?v=22&rev=b5d69a3208d94673',
   '/static/apex-downloads.js?v=a8e5d89c238a70b6',
   '/static/apex-downloads.css?v=1',
@@ -78,15 +78,15 @@ const HOME_RESOURCES = [
   '/static/workbuddy-quick.js?v=09f8a81247e96667',
   '/static/case-question-presets.js?v=e9eeeb45bf937725',
   '/static/task-case-picker.js?v=165d4f81b1245399',
-  '/static/task-workspace.js?v=dc96ea06063f2afe',
+  '/static/task-workspace.js?v=330e29788d8f9806',
   '/static/task-progress.css?v=cb56419c222d0a07',
   '/static/task-progress.js?v=f3f57fbd51948d37',
   '/static/filing-review.js?v=d93d8b66e7e70c98',
   '/static/case-task-results.js?v=f7e7d9d3f7d275b4',
-  '/static/pleading-composer.css?v=cc7477c693235961',
+  '/static/pleading-composer.css?v=4684f449acbb5e71',
   '/static/pleading-goals.js?v=6c741bd01ea60a8d',
-  '/static/pleading-composer.js?v=469e24b91821ed98',
-  '/static/workbuddy-tasks.js?v=0a55375f6ed7ee6a',
+  '/static/pleading-composer.js?v=ed900c45a27ac165',
+  '/static/workbuddy-tasks.js?v=48abdcf1d9a802d8',
   '/static/workbuddy-settings.js?v=124442e9f8f994eb',
   '/static/workbuddy-entry.css?v=31e77b51d075fe59',
   '/static/workbuddy-entry.js?v=c423c2e03cbe0395',
@@ -101,7 +101,7 @@ const HOME_RESOURCES = [
   '/static/apex-design-tokens.css?v=0225abe298305c1c',
   '/static/apex-feature-loader.js?v=e42292f3c50df659',
   '/static/ask-reasoning-slider.js?v=20261217depth1',
-  '/static/app-bootstrap.js?v=78ddbbe5c51b990d',
+  '/static/app-bootstrap.js?v=08c19ec53d4dac63',
   '/static/search-shortcut.js?v=2',
   '/static/work-sidebar.css?v=20261217nav1',
   '/static/work-sidebar.js?v=2026121901',

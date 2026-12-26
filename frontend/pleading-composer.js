@@ -1,5 +1,5 @@
 // An in-memory composer owned by the existing task tab. No paths, sample text or case notes in browser storage.
-window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkReady,notice,prefill,isolated,getCurrent,slots,relate,casePanel,attach}) {
+window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkReady,notice,prefill,isolated,getCurrent,slots,relate,draftContext,draftRole,feedback}) {
   const {goals,stages,stage,recommend,suggested,groups,evidence,common} = window.StellaPleadingGoals;
   const make = (cls,...children) => { const el=node('div','','pl-'+cls); el.append(...children); return el; };
   const note = t=>node('small',t);
@@ -152,8 +152,8 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     const message=pending();
     if(state?.hint) {
       const empty=!state.goals.size;
-      state.hint.textContent=empty?'请点选要生成的文件，或用「自定义文书」填写名称。':message;
-      state.hint.hidden=!message || (empty && !getCurrent().notes.trim());
+      state.hint.textContent=empty?'请在下方选择文书或证据，也可以自定义文书。':message;
+      state.hint.hidden=!message || (empty && !state.edited && !state.target && !getCurrent().files.length && !getCurrent().notes.trim());
     }
     return !message;
   }
@@ -169,10 +169,12 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
   }
   function placeholder() {
     if(state.mode==='amend') return '新增了哪些证据？写下需要补充或修改的内容…';
-    if(state.goals.size) return '补充案情或写作要求，例如，按争议焦点分段，注明每项事实的证据和页码。';
+    if(state.goals.size) return state.target?.scope||getCurrent().files.length ?
+      '补充写作要求（选填），例如，按争议焦点分段，标注证据页码。' :
+      '输入案情和写作要求，或拖入文件、文件夹。';
     if(state.stage==='二审') return '例如，对方已上诉，帮我写一份二审答辩状，逐项回应上诉理由。';
     if(state.stage==='仲裁') return '例如，起草仲裁答辩状，先回应管辖问题，再论述合同履行情况。';
-    return '想写什么？例如，帮我写一份答辩状，重点回应工程款的计算依据。';
+    return '输入起草要求，例如，帮我写一份答辩状，重点回应工程款的计算依据。';
   }
   function materials(s,box,body) {
     const list=make('scroll');
@@ -350,12 +352,12 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
         s.host.querySelector('[data-document="'+id+'"] .pl-skill-trigger')?.focus({preventScroll:true});
       },closeSkills);
     }
-    const file=node('input');file.type='file';file.accept='.docx';file.multiple=true;file.hidden=true;
+    const file=node('input');file.type='file';file.accept='.doc,.docx';file.multiple=true;file.hidden=true;
     file.onchange=()=>{
       const batch=Array.from(file.files);
       if(!batch.length||!match(s)) return;
-      const bad=batch.find(f=>!/\.docx$/i.test(f.name)||f.size>16*1024**2||!f.size);
-      if(bad) return notice('「'+bad.name+'」不可用。本批尚未添加，请选择每份 16 MiB 以内的非空 DOCX。');
+      const bad=batch.find(f=>!/\.docx?$/i.test(f.name)||f.size>16*1024**2||!f.size);
+      if(bad) return notice('「'+bad.name+'」不可用。本批尚未添加，请选择每份 16 MiB 以内的非空 DOC 或 DOCX。');
       if(!samples.length) o.reference=isolated()?'layout':'both';
       samples.push(...batch.map(f=>({file:f,name:f.name})));
       notice();update();
@@ -382,6 +384,7 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
         usage+(writing?'':'，'+format));
       status.setAttribute('role','status');
       options.append(status);
+      if(samples.some(example=>/\.doc$/i.test(example.name))) options.append(note('DOC 将在本机转换副本，请核对复杂版式。'));
       const list=make('examples');
       samples.forEach((example,i)=>{
         const line=make('example',node('span',(i+1)+'　'+example.name));
@@ -418,19 +421,20 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     if(o.skill&&!chosen&&!o.skill.startsWith('named:')) panel.append(note('原技能暂不可用，请重新选择。'));
     return panel;
   }
-  function identity(s,area,header) {
+  function identity(s) {
     const adjust=act(s.identityOpen?'完成':s.identity?'调整':'设置身份',()=>{
       s.identityOpen=!s.identityOpen;
       compose();
-      const next=s.host.querySelector(s.identityOpen?'.pl-party input':'.pl-adjust');
+      const next=s.identityOpen?draftContext.querySelector('.pl-party input'):draftRole.querySelector('.pl-adjust');
       next?.focus({preventScroll:true});
     },'wb-link pl-adjust');
     adjust.setAttribute('aria-expanded',String(!!s.identityOpen));
-    const role=make('role');
-    if(s.identity) role.append(node('span','我方　'+s.identity));
-    if(s.stage) role.append(node('span',s.stage,'pl-phase'));
-    role.append(adjust);
-    header.append(role);
+    draftRole.replaceChildren();
+    if(s.identity) draftRole.append(node('span','我方　'+s.identity));
+    if(s.stage) draftRole.append(node('span',s.stage,'pl-phase'));
+    draftRole.append(adjust);
+    if(s.target || s.identity || s.stage || s.identityOpen) draftContext.append(draftRole);
+    else relate.after(draftRole);
     if(!s.identityOpen) return;
     const set=v=>{s.identity=v;s.edited=false;compose();};
     const field=input(s.identity,'我方名称和本次程序地位',v=>s.identity=v);
@@ -456,7 +460,7 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
       const name=roles.includes(partyName)||partyName==='上诉人及被上诉人'?'':partyName;
       set([name,v==='双方上诉'?'上诉人及被上诉人':v].filter(Boolean).join(' · '));
     })));
-    area.append(panel);
+    draftContext.append(panel);
   }
   function titleFor(s,id) {
     if(id==='list'&&(s.stage==='二审'||s.goals.has('appeal')||s.goals.has('response'))) return '我方二审证据清单';
@@ -483,14 +487,22 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     if(s.stage==='二审') for(const id of ['appeal','response']) visible.add(id);
     for(const id of [...common,...s.goals]) if(!evidence.includes(id)) visible.add(id);
     visible.delete('custom');
-    const title=node('strong',s.mode==='plan'?'方案包含':'本次生成');
+    const title=node('strong',s.mode==='plan'?'方案内容':'生成内容');
     const reason=s.rows.find(r=>r.selected)?.why;
     const origin=s.edited?'手动选择':reason==='本次要求'?'按要求选中':reason?.startsWith('我方为')?'按我方身份选中':'已选';
-    const count=node('span',s.goals.size?origin+' '+s.goals.size+' 项':s.edited?'点选要生成的文件':'输入要求后自动匹配，也可直接点选','pl-count');
+    const count=node('span',s.goals.size?origin+' '+s.goals.size+' 项':s.edited?'请选择文书或证据':'根据要求自动匹配，也可手动选择','pl-count');
     count.setAttribute('aria-live','polite');
     const line=make('heading',title,count);
     if(s.edited && s.recommended.size) line.append(act('恢复推荐',()=>{s.edited=false;compose();},'wb-link'));
     if(s.goals.size) line.append(act('清空选择',()=>{s.edited=true;s.goals.clear();compose();},'wb-link'));
+    const mode=choices([['draft','直接起草'],['plan','先审阅方案']],s.mode,v=>{
+      if(s.mode===v) return;
+      s.mode=v;compose();
+      s.host.querySelector('.pl-heading [aria-pressed=true]')?.focus({preventScroll:true});
+    });
+    mode.setAttribute('role','group');
+    mode.setAttribute('aria-label','生成方式');
+    line.append(mode);
     const group=(name,ids)=>{
       const row=make('picks',...ids.map(id=>pick(s,id)));
       row.setAttribute('role','group');
@@ -576,24 +588,21 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
       for(const id of editable) body.append(configure(s,id,titleFor(s,id)));
       panels.append(box);
       if(editable.some(id=>{const o=s.items[id];return o?.samples?.length&&o.reference!=='layout';}))
-        area.append(node('p',s.agent+' 将收到旧案范本的未脱敏原文副本，内容可能发送至云端。选「仅套版式」可不传正文。','pl-warning'));
+        feedback.append(node('p',s.agent+' 将收到旧案范本的未脱敏原文副本，内容可能发送至云端。选「仅套版式」可不传正文。','pl-warning'));
     }
     if(!s.ctx.binding&&s.target) area.append(note('案件尚无可用文件夹。可添加附件起草，完成后下载。'));
     if(s.error) area.append(make('row',note(s.error),act('重新核对',()=>{s.token=null;compose();}),
       act('仅用附件和说明',()=>{s.target.scope=null;compose();},'wb-link')));
     if(isolated()) area.append(note('隔离模式仅支持文字和本机排版。如需使用原文范本或客户端技能，请切至原生模式。'));
-    const bottom=make('preferences');
-    if(s.mode!=='amend') bottom.append(choices([['draft','直接生成初稿'],['plan','先审阅方案']],s.mode,v=>{s.mode=v;compose();}));
     if(s.ctx.binding) {
       const save=toggle('保存到本案',s.autosave,v=>{s.autosave=v;compose();});
       const location=s.ctx.output+' / 文书起草';
       save.title=location;
-      bottom.append(save,note(!s.autosave?'仅临时保留，请及时下载':s.mode==='plan'?'确认方案并生成后保存':location));
+      area.append(make('preferences',save,note(!s.autosave?'仅临时保留，请及时下载':s.mode==='plan'?'确认方案并生成后保存':location)));
     }
-    area.append(bottom);
     s.hint=node('span','','pl-hint');
     s.hint.setAttribute('role','status');
-    area.append(s.hint);
+    feedback.append(s.hint);
     ready();
   }
   function history(s,area) {
@@ -639,10 +648,10 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     const area=make('area');
     host.replaceChildren(area);
     history(s,area);
-    const actions=make('sources',relate,casePanel,attach);
-    const header=make('context',actions,slots.context);
-    area.append(header);
-    if(getCurrent().files.length) area.append(slots.material);
+    draftRole.remove();
+    draftContext.replaceChildren(slots.context);
+    if(getCurrent().files.length) draftContext.append(slots.material);
+    feedback.replaceChildren();
     if(s.initError) {
       area.append(note(s.initError),act('重新加载',()=>{state=null;compose();}));
       return;
@@ -652,8 +661,7 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     if(s.mode==='amend') area.append(node('strong','补充证据 · '+s.baseLabel),
       note('将根据最新正文和证据清单另存新版。编号自动更新，实质改动逐条确认。'));
     else {
-      if(!s.target && !s.identity) header.append(node('span','也可输入案情，或拖入文件、文件夹','pl-muted'));
-      identity(s,area,header);
+      identity(s);
       documents(s,area);
     }
     choicesPanel(s,area);
@@ -814,11 +822,11 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     for(const [id,doc] of Object.entries(info.documents)) {
       const row=make('row',action(doc.file,()=>download(doc.file),'wb-link'),note(doc.skill||''));
       if(info.saved) {
-        const f=node('input'); f.type='file'; f.accept='.docx'; f.hidden=true;
+        const f=node('input'); f.type='file'; f.accept='.doc,.docx'; f.hidden=true;
         f.onchange=safe(async()=>{
           const file=f.files[0];
           if(!file) return;
-          if(file.size>16*1024**2||!/\.docx$/i.test(file.name)) throw new Error('请选择 16 MiB 以内的 DOCX 手改稿。');
+          if(!file.size||file.size>16*1024**2||!/\.docx?$/i.test(file.name)) throw new Error('请选择 16 MiB 以内的非空 DOC 或 DOCX 手改稿。');
           const blob=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(file);});
           await update('revise',{replacement:id,blob});
         });

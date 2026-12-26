@@ -123,6 +123,10 @@ def local(operation, body, runtime, db, agent, lock, tasks, grant):
                     _check(len(action["blob"])<=16*1024**2,"请使用 16 MiB 以内的底稿。")
                 except (ValueError,TypeError,Error):
                     raise HTTPException(422,"请重新选择手改稿。") from None
+                if action["blob"].startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
+                    from .task_legacy_doc import convert_doc
+                    action["blob"] = convert_doc(action["blob"])
+                    _check(len(action["blob"])<=16*1024**2,"手改稿转换后超过 16 MiB，请精简图片后重试。")
             with TemporaryDirectory(prefix="stella-revision-") as temp:
                 staged = Path(temp).resolve()
                 revised = delivery.revise(info,folder,staged,action)

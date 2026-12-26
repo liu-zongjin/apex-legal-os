@@ -62,6 +62,14 @@ def exercise(engine, fixture, origin, launcher):
         def capture(name):
             if os.getenv("STELLA_UI_CAPTURE"):
                 page.screenshot(path=str(Path(os.environ["STELLA_UI_CAPTURE"])/("draft-"+engine+"-"+name+".png")))
+        def check_editor():
+            prompt=el("#wb-request").bounding_box()
+            panel=el(".pl-heading").bounding_box()
+            for control in ("#wb-attach","#wb-relate","#wb-models","#wb-send"):
+                box=el(".wb-request-line "+control).bounding_box()
+                assert box and prompt["y"]+prompt["height"]<=box["y"]<panel["y"]-box["height"], (control,box)
+                assert box["y"]-prompt["y"]-prompt["height"]<130
+            assert el("#wb-compose").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
         def add_folders():
             # Keep the picker selection outside the bound case. Only this selection
             # should be visible, never the rest of the temporary directory.
@@ -215,13 +223,10 @@ def exercise(engine, fixture, origin, launcher):
             assert el("#wb-pleadings[aria-current=page]").is_visible()
             assert el("#wb-request").evaluate("e=>e===document.activeElement")
             assert el(".pl-hint").is_hidden()
-            for width in (1440,390):
+            for width in (1440,820,320,390):
                 page.set_viewport_size({"width":width,"height":900})
-                assert el("#wb-request").bounding_box()["y"]<el(".pl-heading").bounding_box()["y"]
+                check_editor()
                 assert el("body").evaluate("()=>document.documentElement.scrollWidth<=innerWidth+1")
-                for control in ("#wb-relate","#wb-attach"):
-                    box=el(".pl-context "+control).bounding_box()
-                    assert box["y"]+box["height"] <= el(".pl-heading").bounding_box()["y"]
                 capture("start-"+str(width))
             el("#wb-relate").click()
             el("#wb-case-options [data-case-index]").first.wait_for()
@@ -259,7 +264,7 @@ def exercise(engine, fixture, origin, launcher):
             el("#wb-case-options [data-case-index]").first.click()
             el(".pl-role").filter(has_text="甲公司").wait_for()
             el(".pl-materials summary").filter(has_text="整个案件文件夹").wait_for()
-            assert "更换案件" in el(".pl-context #wb-relate").inner_text()
+            assert "更换案件" in el("#wb-toolbar #wb-relate").inner_text()
             assert el(".pl-pick input:checked").count()==1
             el("#wb-request").fill("参照答辩状，写一份质证意见")
             assert el("[data-goal=complaint] input").is_checked()
@@ -302,7 +307,7 @@ def exercise(engine, fixture, origin, launcher):
             el("body").evaluate("el=>[el,el.parentElement].forEach(x=>x.classList.remove('dark-mode'))")
             for width in (390,820,1360):
                 page.set_viewport_size({"width":width,"height":820})
-                assert el("#wb-compose").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                check_editor()
                 if width==390:
                     el("#wb-send").scroll_into_view_if_needed()
                     capture("actions")
@@ -314,7 +319,7 @@ def exercise(engine, fixture, origin, launcher):
             assert el(".pl-pick input:checked").count()==2
             el(".pl-heading").get_by_text("清空选择").click()
             assert el("#wb-send").is_disabled()
-            assert el(".pl-hint").is_hidden()
+            assert "选择文书或证据" in el(".pl-hint:visible").inner_text()
             el('[data-goal="challenge"] input').focus()
             page.keyboard.press("Space")
             assert el('[data-goal="challenge"] input').is_checked()
@@ -328,15 +333,19 @@ def exercise(engine, fixture, origin, launcher):
             el('.pl-materials [placeholder*="查找"]').fill('附件.docx')
             el('.pl-file').filter(has_text="申请材料/附件.docx").get_by_text("优先阅读").click()
             el(".pl-materials summary").filter(has_text="1 份优先").click()
-            el(".pl-area").get_by_text("调整",exact=True).click()
-            el(".pl-area").get_by_text("二审",exact=True).click()
-            el(".pl-area").get_by_text("双方上诉",exact=True).click()
-            el(".pl-area").get_by_text("完成",exact=True).click()
+            el(".pl-context").get_by_text("调整",exact=True).click()
+            assert el(".pl-party input").evaluate("e=>e===document.activeElement")
+            assert el(".pl-party [aria-pressed=true]").all_inner_texts()==["一审","原告"]
+            el(".pl-context").get_by_text("二审",exact=True).click()
+            el(".pl-context").get_by_text("双方上诉",exact=True).click()
+            el(".pl-context").get_by_text("完成",exact=True).click()
+            assert el(".pl-adjust").evaluate("e=>e===document.activeElement")
             el(".pl-area summary").filter(has_text="份优先").wait_for()
             assert el(".pl-goal input:checked").count()==2
             assert "1 份优先" in el(".pl-area").inner_text()
             capture("desktop")
             el(".pl-writing summary").click()
+            check_editor()
             capture("settings")
             response=el('[data-document="response"]')
             check_skills(response)
@@ -360,7 +369,20 @@ def exercise(engine, fixture, origin, launcher):
             response.locator(".pl-example").first.get_by_text("移除").click()
             assert response.locator(".pl-example").first.locator('[aria-pressed=true]').count()==1
             assert "按第 1 份排版" in response.inner_text()
-            picker.set_input_files(examples[:1])
+            legacy = Path("/usr/bin/textutil").is_file()
+            if legacy:
+                # Exercise a binary Word document, not a renamed OOXML package.
+                raw = subprocess.run(["/usr/bin/textutil","-convert","doc","-stdin","-stdout","-format","txt",
+                                      "-inputencoding","UTF-8"], input="民事答辩状\n旧版答辩样本\n本例仅供测试。".encode(),
+                                     capture_output=True, check=True, timeout=15).stdout
+                assert raw.startswith(bytes.fromhex("d0cf11e0a1b11ae1"))
+                assert ".doc" in {s.strip().lower() for s in picker.get_attribute("accept").split(",")}
+                picker.set_input_files({"name":"旧版.doc","mimeType":"application/msword","buffer":raw})
+                response.locator(".pl-example").filter(has_text="旧版.doc").wait_for()
+                assert "本批尚未添加" not in el("#wb-prepare-status").inner_text()
+                capture("legacy-sample")
+            else:
+                picker.set_input_files(examples[:1])
             response.get_by_text("仅套版式",exact=True).click()
             assert el(".pl-warning").count()==0
             response.get_by_text("行文与版式",exact=True).click()
@@ -381,6 +403,7 @@ def exercise(engine, fixture, origin, launcher):
             assert private.locator("input").is_checked()
             el(".pl-materials summary").click()
             el(".pl-area").get_by_text("先审阅方案",exact=True).click()
+            assert "生成方案" in el("#wb-send").inner_text()
             el("#wb-copy-task").click()
             el("#wb-prepare-status").filter(has_text="已复制").wait_for()
             task_id=el(".wb-task-row").first.get_attribute("data-id")
@@ -391,7 +414,11 @@ def exercise(engine, fixture, origin, launcher):
             assert selected["skill"]==dict(source="WorkBuddy",name="my-custom-guide")
             assert selected["layout_policy"]=="specified" and selected["layout_basis"]=="S1"
             paths=[Path(ref["sample_copy"]) for ref in selected["samples"]]
-            assert [p.read_bytes() for p in paths]==[x["buffer"] for x in (examples[1],examples[2],examples[0])]
+            assert len(paths)==3 and [p.read_bytes() for p in paths[:2]]==[x["buffer"] for x in examples[1:]]
+            if legacy:
+                assert paths[2].suffix==".docx" and "旧版答辩样本" in [p.text for p in Document(paths[2]).paragraphs]
+            else:
+                assert paths[2].read_bytes()==examples[0]["buffer"]
             assert not data["items"][0].get("samples")
             mcp("stella_submit_task",task_id=task_id,result='{"plan":"建议先核实付款"}')
             assert all(not p.exists() for p in paths)
@@ -428,6 +455,9 @@ def exercise(engine, fixture, origin, launcher):
             section=data["pleadings"]
             slot=section["items"][1]
             assert len(slot["samples"])==3 and slot["layout_basis"]=="S1"
+            if legacy:
+                restored = Document(slot["samples"][2]["sample_copy"])
+                assert "旧版答辩样本" in [p.text for p in restored.paragraphs]
             assert "法律关系" in data["instruction"] and "共同特征" in data["instruction"]
             doc=Document(slot["samples"][0]["sample_copy"])
             doc.paragraphs[0].text="二审答辩状"

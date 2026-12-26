@@ -31,6 +31,7 @@ MAX_ENCODED = 4 * ((MAX_FILE_BYTES + 2) // 3)
 TEXT_TYPES = {".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv"}
 FILE_TYPES = {
     **TEXT_TYPES, ".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".doc": "application/msword",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
@@ -375,6 +376,9 @@ def _matches_type(payload, suffix):
             return b"\0" not in payload and bool(payload.decode("utf-8-sig").strip())
         except UnicodeDecodeError:
             return False
+    if suffix == ".doc":
+        from .task_legacy_doc import is_doc
+        return is_doc(payload)
     if suffix in (".docx", ".xlsx"):
         document = "word/document.xml" if suffix == ".docx" else "xl/workbook.xml"
         try:

@@ -410,6 +410,43 @@ class CodexTests(unittest.TestCase):
         self.assertFalse(work.exists())
         self.post("download", 404, filename="结果.xlsx")
 
+    @unittest.skipUnless(Path("/usr/bin/textutil").is_file(), "macOS Word fixture")
+    def test_full_drafting_with_legacy_word_sample_and_local_project(self):
+        import subprocess
+        from docx import Document
+        from backend.task_local_folders import scan
+        self.grant()
+        self.key = ""
+        self.headers.update({"X-Stella-Codex-Mode":"full", "X-Stella-Materials":"originals-v1"})
+        root = self.fixture.runtime / "本次材料"
+        (root / "凭证").mkdir(parents=True)
+        (root / "凭证/收据.txt").write_text("已收款。",encoding="utf8")
+        with patch("backend.task_local_folders.choose",return_value=scan(root)):
+            chosen = self.post("folder-select")
+        old = subprocess.check_output(["/usr/bin/textutil","-format","txt","-convert","doc","-stdin","-stdout"],
+                                      input="民事起诉状\n原告：示例旧案公司\n请求支付款项。\n事实与理由\n已于当日签订合同。".encode())
+        options = dict(local_folders=[dict(selection=chosen["selection"])],
+                       pleadings=dict(items=[dict(kind="complaint",sample=0)]))
+        data = dict(kind="custom",text="起草本案诉状",options=json.dumps(options))
+        files = [("sample",("民事起诉状（匿名定稿）.doc",old))]
+        url = "/api/codex/tasks"
+        self.assertEqual(self.client.post(url,headers=self.headers,data=data,files=files).status_code,409)
+        ticket = self.post("full-access",**data,confirmed=True,names=[files[0][1][0]])
+        headers = {**self.headers, "X-Stella-Confirmation":ticket["confirmation"]}
+        started = self.client.post(url,headers=headers,data=data,files=files)
+        self.assertEqual(started.status_code,200,started.text[:150])
+        self.key = started.json()["id"]
+        job = self.tool_result()
+        self.assertEqual(job["case_materials"]["items"][0]["filename"],"本次材料/凭证/收据.txt")
+        work=Path(self.server.start_params["cwd"])
+        copy=work / job["pleadings"]["items"][0]["sample_copy"]
+        self.assertEqual(copy.suffix,".docx")
+        self.assertIn("示例旧案公司","".join(p.text for p in Document(copy).paragraphs))
+        self.server.tool("stella_read_case_material",task_id=self.key,action="workspace",file_id=1)
+        self.assertEqual((work/self.tool_result()["workspace_file"]).read_text(encoding="utf8"),"已收款。")
+        self.post("interrupt")
+        self.assertFalse(copy.exists())
+
     def test_full_requires_fresh_confirmation_and_checks_server(self):
         self.grant()
         self.key = ""

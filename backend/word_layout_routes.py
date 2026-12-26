@@ -200,13 +200,15 @@ def create_router(get_db, *, resolve_model, call_ai) -> LayoutRoutes:
 
     @router.post("/api/preferences/word-export-layouts/recognize")
     async def recognize_word_export_layout(request: Request):
+        from starlette.concurrency import run_in_threadpool
+        from .task_legacy_doc import convert_doc, is_doc
         from .word_sample import MAX_FILE, recognize
         length = request.headers.get("content-length", "")
         mode = request.headers.get("x-stella-word-sample")
         if mode not in ("local", "ai") or request.headers.get("sec-fetch-site") == "cross-site":
             raise HTTPException(403, "请从 Stella 的文书版式上传范本。")
-        if not length.isdigit() or len(length)>9 or int(length)>MAX_FILE:
-            raise HTTPException(413, "请选择 16 MiB 以内的 DOCX 范本。")
+        if not length.isdigit() or len(length)>9 or not 0 < int(length) <= MAX_FILE:
+            raise HTTPException(413, "请选择 16 MiB 以内的非空 DOC 或 DOCX 范本。")
 
         async def classify(messages):
             model = resolve_model("")
@@ -215,7 +217,13 @@ def create_router(get_db, *, resolve_model, call_ai) -> LayoutRoutes:
             response, _ = await call_ai(model, messages, temperature=0, max_tokens=320, single_attempt=True)
             return _extract_ai_choice(response)[0]
 
-        result = await recognize(await request.body(), classify if mode=="ai" else None)
+        data = await request.body()
+        legacy = await run_in_threadpool(is_doc, data)
+        if legacy:
+            data = await run_in_threadpool(convert_doc, data)
+        result = await recognize(data, classify if mode=="ai" else None)
+        if legacy:
+            result["warnings"].insert(0, "旧版 DOC 已在本机转换为 DOCX。复杂版式可能有变化，请对照原件核对表格、页眉和段落间距。")
         _validated_custom_word_layout(result["layout"])
         return result
 

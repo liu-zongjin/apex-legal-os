@@ -1644,11 +1644,32 @@
     }
   });
   const slots={context:chips.closest('.wb-context'),material:materials,scope:get('scope')};
-  const draftActions=get('draft-actions'), requestLine=request.parentElement;
+  const draftActions=get('draft-actions'), requestLine=request.parentElement, toolbar=get('toolbar');
+  const draftContext=node('div','','pl-context'), feedback=node('div','','pl-feedback');
+  const draftRole=node('div','','pl-role');
+  const dispatchNotes=[get('after-compose'),get('draft-panel'),status];
+  // Keep the same textarea and toolbar through live recommendations and IME input.
+  function draftingLayout(drafting) {
+    if (drafting && toolbar.parentElement!==requestLine) {
+      requestLine.prepend(draftContext);
+      requestLine.append(toolbar,feedback);
+      requestLine.after(...dispatchNotes,options);
+    } else if (!drafting && toolbar.parentElement===requestLine) {
+      draftRole.remove();
+      draftRole.replaceChildren();
+      draftContext.replaceChildren();
+      feedback.replaceChildren();
+      draftContext.remove();
+      feedback.remove();
+      requestLine.before(options);
+      requestLine.after(toolbar);
+      get('suggestions').after(...dispatchNotes);
+    }
+  }
   const draftHub=get('draft-hub');
   draftHub.prepend(icon('arrow'));
   draftHub.onclick=()=>parent.StellaOpenPleadingCase(target.case_id,target.title,workflow.hubTab);
-  const drafts=window.StellaPleadings({node,button,icon,slots,relate,casePanel,attach,api,apiBase,compose,checkReady,notice,prefill,isolated,
+  const drafts=window.StellaPleadings({node,button,icon,slots,relate,draftContext,draftRole,feedback,api,apiBase,compose,checkReady,notice,prefill,isolated,
     getCurrent:()=>({flow:workflow,target,files,notes:request.value,agent:codex?'Codex':'WorkBuddy'})});
   let layout='auto', recentArticles=[];
   function setLayout(value) {
@@ -1668,8 +1689,7 @@
     // The drafting view groups the existing case controls with their summaries.
     // Return the same nodes before rebuilding options or switching workflows.
     const drafting=workflow?.id==='pleadings';
-    if (drafting && options.nextElementSibling===requestLine) requestLine.after(options);
-    if (!drafting && requestLine.nextElementSibling===options) requestLine.before(options);
+    draftingLayout(drafting);
     if(Object.values(slots).some(el=>el.parentElement!==composer)) options.before(slots.context,materials,slots.scope);
     drafts.sync();
     draftActions.hidden=!drafting;
@@ -1712,7 +1732,7 @@
     const reference = kind==='pdf_split' || filing;
     attach.title = reference ? '添加仅供参考的文件夹，操作对象仍需单独选择' : '选择文件或本地文件夹，也可直接拖入';
     attach.childNodes[1].textContent = reference ? '添加参考材料' : '添加材料';
-    picker.accept = '.pdf,.docx,.jpeg,.jpg,.png,.txt,.md,.csv' + (drafting && !isolated() ? ',.eml,.msg,.xlsx' : kind === 'archive' ? ',.xlsx' : '');
+    picker.accept = '.pdf,.doc,.docx,.jpeg,.jpg,.png,.txt,.md,.csv' + (drafting && !isolated() ? ',.eml,.msg,.xlsx' : kind === 'archive' ? ',.xlsx' : '');
     request.placeholder = drafting ? drafts.placeholder() :
       kind === 'inventory' && !target ? '输入案号或当事人，说明要清点的材料…' : study?.article ? '针对这篇文章提问…' :
       (workflow?.prompt || examples[kind] || action?.subtitle || baseHint).replace('WorkBuddy',codex ? 'Codex' : 'WorkBuddy');
@@ -1740,7 +1760,7 @@
     fitRequest();
     const workbuddyHint = filing ? '仅将勾选且需要识别的材料以整份临时副本交给 WorkBuddy。核对后由你写入官网草稿。' :
       kind === 'archive' ? '每份原件最多 4 MiB。' :
-      kind === 'create_case' ? '支持 PDF、DOCX、图片或文本，原件不会自动归档。' :
+      kind === 'create_case' ? '支持 PDF、DOC、DOCX、图片或文本，原件不会自动归档。' :
       '所选内容交给 WorkBuddy 处理。';
     suggest();
     const folderHint = files.some(f=>f.folder) ? '文件夹含子目录，发送后按需调阅。' : '';
@@ -2553,7 +2573,7 @@
       setupPickers(pickers,choice,true);
     };
     const extra=node('input'), added=node('div','','wb-chips');
-    extra.type='file'; extra.multiple=true; extra.hidden=true; extra.accept='.pdf,.docx,.jpg,.jpeg,.png,.txt,.md,.csv';
+    extra.type='file'; extra.multiple=true; extra.hidden=true; extra.accept='.pdf,.doc,.docx,.jpg,.jpeg,.png,.txt,.md,.csv';
     extra.onchange=()=>{
       rememberReply(task,input,extra.files);
       added.replaceChildren();

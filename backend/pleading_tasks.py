@@ -173,6 +173,7 @@ def prepare(runtime, db, agent, record, case, scope, opts, files, samples, nativ
     return dict(items=selected,stage=stage,identity=identity,mode=mode,priority=priority,internal=internal,
                 autosave=autosave,binding=linked.get("binding"),output=linked.get("output"),owner=owner,
                 agent=agent,files=files,layouts=collection.layouts,originals=collection.originals,
+                legacy_sizes=collection.legacy_sizes,
                 fingerprints=collection.fingerprints,saved_presets=saved_presets,
                 chain=text(opts.get("chain",""),60), base=text(opts.get("base",""),70),
                 native=native, case_id=(case or {}).get("case_id",0))

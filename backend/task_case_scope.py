@@ -161,7 +161,7 @@ def _media(path):
 
 
 @contextmanager
-def _original(scope, item):
+def _original(scope, item, *, for_reading=False):
     """One verified, disposable copy per file operation. Never decode the original by path."""
     _check(item.version[3] <= (512 if item.suffix == ".pdf" else 100) * MiB, "该原件过大，请单独拆分。", 413)
     try:
@@ -169,6 +169,11 @@ def _original(scope, item):
             path = Path(work) / item.name
             root, source = scope.source(item)
             _copy(root, source, path)
+            if for_reading and item.suffix == ".doc":
+                from .task_legacy_doc import convert_doc
+                converted = Path(work) / "converted.docx"
+                converted.write_bytes(convert_doc(path.read_bytes()))
+                path = converted
             _check_office(path)
             if item.suffix == ".pdf":
                 import fitz
@@ -195,13 +200,13 @@ def _text(path, pdf, page, parse_file):
 
 
 def _read(scope, item, page, offset, image, parse_file):
-    with _original(scope, item) as (path, pdf):
+    with _original(scope, item, for_reading=True) as (path, pdf):
         return _page(item, path, pdf, page, offset, image, parse_file)
 
 
 def _page(item, path, pdf, page, offset, image, parse_file):
     visual = pdf is not None or item.suffix in cf.IMAGE_SUFFIXES
-    media = _media(path) if item.suffix in (".docx", ".xlsx") else []
+    media = _media(path) if path.suffix.lower() in (".docx", ".xlsx") else []
     pages = len(pdf) if pdf is not None else len(media) if image and not visual else 1
     _check(page <= pages, "页码或内嵌图片序号超出范围。")
     data = dict(file_id=item.number, filename=item.relative, source_page=page, page_count=pages,
@@ -232,9 +237,9 @@ def document(scope, args, db, parse_file):
     item = scope.entries[index]
     scope.verify(db, item)
     parts, chars, size, images = [], 0, 0, 0
-    with _original(scope, item) as (path, pdf):
+    with _original(scope, item, for_reading=True) as (path, pdf):
         # For Office documents the logical first page is text. Embedded images follow it.
-        office = item.suffix in (".docx", ".xlsx")
+        office = path.suffix.lower() in (".docx", ".xlsx")
         while True:
             embedded = office and page > 1
             piece = _page(item, path, pdf, page-1 if embedded else page, offset, embedded, parse_file)
@@ -269,7 +274,7 @@ def _search(scope, start, page, query, parse_file):
     for number in range(start, len(scope.entries) + 1):
         item = scope.entries[number]
         try:
-            with _original(scope, item) as (path, pdf):
+            with _original(scope, item, for_reading=True) as (path, pdf):
                 pages = len(pdf) if pdf is not None else 1
                 if page > pages:
                     raise HTTPException(422, "页码超出范围。")

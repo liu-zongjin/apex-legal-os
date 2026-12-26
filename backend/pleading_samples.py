@@ -39,8 +39,10 @@ def presets(root):
     return {name:record for name in word.DOCS.keys()-{"folder","custom"} if (record:=_preset(root,name))}
 
 
-def _path(root, stamp, index):
-    return root / (stamp + (f"-{index}" if index else "") + ".docx")
+def _path(root, stamp, index, filename):
+    # Keep the original format and identity for future duplicate/evidence checks.
+    suffix = ".doc" if str(filename).lower().endswith(".doc") else ".docx"
+    return root / (stamp + (f"-{index}" if index else "") + suffix)
 
 
 def save(root, name, metadata, blobs):
@@ -51,7 +53,7 @@ def save(root, name, metadata, blobs):
     created = []
     try:
         for index, blob in enumerate(blobs):
-            path = _path(root,stamp,index)
+            path = _path(root,stamp,index,metadata["names"][index])
             with path.open("xb") as output:
                 created.append(path)
                 output.write(blob)
@@ -62,8 +64,8 @@ def save(root, name, metadata, blobs):
             f.unlink(missing_ok=True)
         raise
     if old:
-        for i in range(len(old["names"])):
-            _path(root,old["stamp"],i).unlink(missing_ok=True)
+        for i, filename in enumerate(old["names"]):
+            _path(root,old["stamp"],i,filename).unlink(missing_ok=True)
     return dict(metadata,stamp=stamp)
 
 
@@ -95,7 +97,7 @@ def _selected(item, root, uploads):
                 continue
             _check(0<=i<len(preset["names"]) and (not old or len(preset["names"])==1),
                    "常用范本已变化，请刷新后重新选择。",409)
-            path = _path(root,preset["stamp"],i)
+            path = _path(root,preset["stamp"],i,preset["names"][i])
             try:
                 _check(not path.is_symlink() and path.is_file() and path.stat().st_size<=16*1024**2,
                        "常用范本不可用，请重新上传。",409)
@@ -167,6 +169,8 @@ class Collection:
         self.native = native
         self.attachments = {digest(blob) for _,blob in files}
         self.originals = {}
+        self.sources = {}
+        self.legacy_sizes = {}
         self.fingerprints = {}
         self.layouts = {}
         self.saves = {}
@@ -185,18 +189,27 @@ class Collection:
         preferred = None
         for i,(filename,blob) in enumerate(_selected(item,self.root,self.uploads)):
             _check(self.native or spec=="layout","隔离模式不能发送原文副本，请选仅套版式或切换原生模式。")
-            _check(isinstance(filename,str) and filename.lower().endswith(".docx") and len(blob)<=16*1024**2,
-                   "请使用每份 16 MiB 以内的 DOCX 范本。")
+            _check(isinstance(filename,str) and filename.lower().endswith((".doc", ".docx")) and 0<len(blob)<=16*1024**2,
+                   "请使用每份 16 MiB 以内的非空 DOC 或 DOCX 范本。")
             signature = digest(blob)
             _check(signature not in self.attachments,"同一文件同时出现在附件和写作范本中，请从附件移除旧稿。")
             sid = self.index.get(signature)
             if not sid:
-                self.size += len(blob)
+                source = blob
+                if filename.lower().endswith(".doc"):
+                    from .task_legacy_doc import convert_doc
+                    blob = convert_doc(source)
+                    self.legacy_sizes[signature] = len(source)
+                    _check(digest(blob) not in self.attachments, "同一文件同时出现在附件和写作范本中，请从附件移除旧稿。")
+                self.size += max(len(source),len(blob))
                 _check(self.size<=MAX_UPLOAD and len(self.index)<MAX_FILES,"本次范本合计超限，请减少文件数量或大小。")
                 sid = "S"+str(len(self.index)+1)
                 self.index[signature] = sid
+                self.sources[sid] = source
                 self.originals[sid] = blob
                 self.fingerprints[sid] = fingerprint(blob)
+            else:
+                blob = self.originals[sid]
             if anchor==i:
                 preferred = sid
             if sid in ids:
@@ -239,9 +252,11 @@ class Collection:
                     rule["layout_warnings"] = list(warnings[basis])
                     if len(measured)<len(ids):
                         rule["layout_warnings"].append("部分范本无法提取版式，已按可识别的范本处理。")
+            if any(filename.lower().endswith(".doc") for filename in names):
+                rule.setdefault("layout_warnings", []).append("旧版 DOC 范本已在本机转换副本，请核对页眉页脚、表格、图片及段落版式。")
         if item.get("remember") is True and name!="custom":
             metadata = dict(names=names,skill=skill,reference=spec,layout_index=ids.index(preferred) if preferred else None)
-            self.saves[name] = (metadata,[self.originals[sid] for sid in ids])
+            self.saves[name] = (metadata,[self.sources[sid] for sid in ids])
 
     def commit(self):
         return {name:save(self.root,name,*args) for name,args in self.saves.items()}

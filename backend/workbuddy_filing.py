@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import re
 
@@ -41,7 +42,6 @@ def inventory(get_db, source, case_id=None):
             continue
         stat = path.stat()
         reason = ("律所内部审批表" if civil._internal_approval(path.name) else
-                  "旧版 Word 文件" if path.suffix.lower() == ".doc" else
                   "不支持的格式" if path.suffix.lower() not in civil.ALLOWED_SUFFIXES else
                   "空文件" if not stat.st_size else "超过大小限制" if stat.st_size > civil.MAX_FILE_BYTES else "")
         if reason:
@@ -106,14 +106,18 @@ def _native_document(path):
                 text.append(body)
                 visual |= len(body.strip()) < 40 or bool(page.get_images())
             return "\n".join(text), visual, all(page.strip() for page in text)
-    if path.suffix.lower() == ".docx":
+    if path.suffix.lower() in (".doc", ".docx"):
         from zipfile import ZipFile, BadZipFile
         from .file_text import read_docx
+        document = path
+        if path.suffix.lower() == ".doc":
+            from .task_legacy_doc import convert_doc
+            document = BytesIO(convert_doc(path.read_bytes()))
         try:
-            with ZipFile(path) as doc:
+            with ZipFile(document) as doc:
                 _check(sum(i.file_size for i in doc.infolist()) <= 45 * MiB, "Word 解压后过大。")
                 visual = any(n.startswith("word/media/") for n in doc.namelist())
-            body = read_docx(path)
+            body = read_docx(document)
             return body, visual, bool(body.strip())
         except BadZipFile:
             raise HTTPException(422, "无法读取 Word 原件。") from None

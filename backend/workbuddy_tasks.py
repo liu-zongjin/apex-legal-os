@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from .file_text import read_docx
 from .intake_materials import prepare_task_intake
-from .workbuddy_actions import MAX_FILE_BYTES, NewCase, _case_rows
+from .workbuddy_actions import FILE_TYPES, MAX_FILE_BYTES, NewCase, _case_rows, _matches_type
 from .workbuddy_quick import CASE_WORKFLOWS, CENTER_TASKS, SHORTCUTS, WORKFLOWS, task_prompt
 from .workbuddy_stdio import CASE_DRAFT, MAX_SUBMISSION
 
@@ -92,7 +92,10 @@ def _parts(name, data, *, defer_scans=False):
                     pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
                     image = _jpeg(pix.tobytes("png"))
                 yield page.number + 1, text, image
-    elif suffix == ".docx":
+    elif suffix in (".doc", ".docx"):
+        if suffix == ".doc":
+            from .task_legacy_doc import convert_doc
+            data = convert_doc(data)
         with ZipFile(BytesIO(data)) as doc:
             _check(sum(i.file_size for i in doc.infolist()) <= 45 * MiB, "Word 解压后过大，请分件选择。")
             yield 1, read_docx(BytesIO(data)), None
@@ -104,7 +107,7 @@ def _parts(name, data, *, defer_scans=False):
     elif suffix in (".txt", ".md", ".csv"):
         yield 1, data.decode("utf-8-sig"), None
     else:
-        raise HTTPException(422, "请选择 PDF、DOCX、PNG、JPG 或 UTF-8 文本。旧版 Word 请另存为 DOCX。")
+        raise HTTPException(422, "请选择 PDF、DOC、DOCX、PNG、JPG 或 UTF-8 文本。")
 
 
 def _pdf_pages(data):
@@ -262,9 +265,11 @@ def prepare_files(files, archive, *, lazy_pdf=False, filing=False, intake=False)
         _check(data and name and len(name.encode()) <= 240 and not re.search(r'[/\\\x00-\x1f]', name),
                "文件为空或文件名无效，请重新选择。")
         if archive:
-            _check(len(name) <= 180 and len(data) <= MAX_FILE_BYTES and Path(name).suffix.lower() in
-                   (".txt", ".md", ".csv", ".jpg", ".jpeg", ".png", ".docx", ".xlsx", ".pdf"),
-                   "归档仅支持每份不超过 4 MiB 的 PDF、图片、DOCX、XLSX 或文本。")
+            suffix = Path(name).suffix.lower()
+            _check(len(name) <= 180 and len(data) <= MAX_FILE_BYTES and suffix in FILE_TYPES,
+                   "归档仅支持每份不超过 4 MiB 的 PDF、图片、DOC、DOCX、XLSX 或文本。")
+            if suffix == ".doc":
+                _check(_matches_type(data, suffix), "旧版 Word 文件无效，无法归档。")
             _check(name not in originals, "同名原件请分次归档。")
             originals[name] = data
             continue
