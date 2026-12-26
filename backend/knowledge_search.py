@@ -5,6 +5,7 @@ chunk vectors; it can always be deleted and rebuilt. No implicit network calls.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import heapq
 import json
@@ -151,6 +152,13 @@ class CorpusIndex:
             self.full_refresh_pending = True
             self._start_worker()
 
+    def model_installed(self):
+        """Retry sparse-only rows, even if installation finished during a sweep."""
+        with self.lock:
+            if not self.stop.is_set():
+                self.full_refresh_pending = True
+                self._start_worker()
+
     def articles_changed(self, article_ids):
         with self.lock:
             if self.stop.is_set():
@@ -203,11 +211,11 @@ class CorpusIndex:
         try:
             target = self.connect()
             queries = []
-            tables = set()
-            if article_ids is None:
-                tables = {r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            tables = {r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if {'knowledge_claims', 'knowledge_claim_issues', 'knowledge_issues', 'knowledge_claim_evidence'} <= tables:
-                queries.append(('claim', '''SELECT c.id,c.statement,c.conditions_text,c.exceptions_text,
+                # Precompute verified task center cards on import. The eligible
+                # set in knowledge_center still admits only reviewed cards.
+                claim_sql = '''SELECT c.id,c.statement,c.conditions_text,c.exceptions_text,
                     GROUP_CONCAT(DISTINCT i.title) issue_titles,
                     GROUP_CONCAT(DISTINCT CASE WHEN e.verified=1 THEN a.title END) source_titles
                     FROM knowledge_claims c
@@ -215,8 +223,13 @@ class CorpusIndex:
                     JOIN knowledge_issues i ON i.id=ci.issue_id
                     LEFT JOIN knowledge_claim_evidence e ON e.claim_id=c.id
                     LEFT JOIN articles a ON a.id=e.article_id
-                    WHERE c.review_status='approved' AND i.status='active'
-                    GROUP BY c.id''', []))
+                    WHERE i.status='active' AND (c.review_status='approved'
+                        OR (c.model IN ('WorkBuddy','Codex') AND c.review_status='pending' AND e.verified=1))'''
+                if article_ids is not None:
+                    marks = ','.join('?' for _ in article_ids)
+                    claim_sql += f''' AND c.id IN (SELECT claim_id FROM knowledge_claim_evidence
+                                     WHERE article_id IN ({marks}) AND verified=1)'''
+                queries.append(('claim', claim_sql + ' GROUP BY c.id', article_ids or []))
             # Make the compact knowledge cards available before long article bodies.
             article_sql = 'SELECT id,title,summary,content FROM articles'
             if article_ids is not None:
@@ -247,7 +260,10 @@ class CorpusIndex:
                                 raise ValueError('invalid vectors')
                             vectors.extend(vector.astype('<f4').tobytes() for vector in encoded / norms)
                         except Exception as exc:
-                            self.vector_error = type(exc).__name__; ready = False
+                            # Later chunks skipped in this sweep must retain the
+                            # original cause, such as a missing encoder.
+                            self.vector_error = self.vector_error or type(exc).__name__
+                            ready = False
                             vectors.extend([None] * len(batch))
                         self.stop.wait(.015)
                     with target:
@@ -443,13 +459,43 @@ def invalidate(conn):
         index.invalidate()
 
 
-def after_article_commit(conn, article_ids):
+def after_article_commit(conn, article_ids, *, start=False):
     """Queue committed article changes on the runtime's existing local worker."""
     if not article_ids or os.environ.get('STELLA_SEARCH_INDEX_DISABLED') == '1':
         return
-    index = index_for(conn, create=False)
+    index = index_for(conn, create=start)
     if index:
         index.articles_changed(article_ids)
+
+
+def article_vector_states(conn, article_ids):
+    """Report completed documents from the worker's cache, never inferred from a queued write."""
+    index = index_for(conn, create=False)
+    if not index:
+        return {}
+    states = {article_id: 'queued' if index.thread else 'unavailable' for article_id in article_ids}
+    if not index.path.is_file():
+        return states
+    marks = ','.join('?' for _ in article_ids)
+    cards = {article_id: [] for article_id in article_ids}
+    for article_id, claim_id in conn.execute(f"""SELECT DISTINCT e.article_id,c.id
+            FROM knowledge_claim_evidence e JOIN knowledge_claims c ON c.id=e.claim_id
+            WHERE e.article_id IN ({marks}) AND e.verified=1 AND c.model IN ('WorkBuddy','Codex')
+              AND c.review_status IN ('pending','approved')""", article_ids):
+        cards[article_id].append(claim_id)
+    with closing(sqlite3.connect(index.path.as_uri() + '?mode=ro', uri=True, timeout=.2)) as cache:
+        articles = dict(cache.execute(f"SELECT id,vector_ready FROM documents WHERE kind='article' AND id IN ({marks})",
+                                      article_ids))
+        for article_id, ids in cards.items():
+            if not articles.get(article_id):
+                continue
+            if ids:
+                query = "SELECT COUNT(*) FROM documents WHERE kind='claim' AND vector_ready=1 AND id IN ("
+                ready = cache.execute(query + ','.join('?' for _ in ids) + ')', ids).fetchone()[0]
+                if ready != len(ids):
+                    continue
+            states[article_id] = 'ready'
+    return states
 
 
 def retrieve(conn, query, kind, eligible, scope='all', *, limit=100, allow_unreranked_dense=False):

@@ -1,6 +1,7 @@
 """Anonymous extraction fixtures exercise the article web importer directly."""
 import asyncio
-from io import BytesIO
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -45,6 +46,19 @@ class WeixinImageImportTests(unittest.TestCase):
         with patch.object(article_web_import, '_ocr_weixin_images', ocr):
             self.assertEqual(article_web_import._complete_weixin_content(content, ''), content)
         ocr.assert_not_called()
+
+    def test_ocr_failure_logs_type_without_signed_url_or_exception_details(self):
+        url = 'https://example.test/image?signature=private-token'
+        error = requests.HTTPError(f'403 on {url} while reading /private/example.png')
+        stdout = StringIO()
+        with patch.object(requests, 'get', side_effect=error), redirect_stdout(stdout), \
+                self.assertLogs(article_web_import.__name__, level='DEBUG') as logs:
+            self.assertEqual(article_web_import._ocr_weixin_images(f'<img src="{url}">'), '')
+        self.assertEqual(stdout.getvalue(), '')
+        output = '\n'.join(logs.output)
+        self.assertIn('HTTPError', output)
+        self.assertNotIn('private-token', output)
+        self.assertNotIn('example.png', output)
 
     def test_ocr_includes_seventh_image_and_rejects_limit_without_truncation(self):
         buf = BytesIO()

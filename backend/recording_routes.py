@@ -5,19 +5,28 @@ from __future__ import annotations
 import asyncio
 import datetime
 import json
+import logging
+import struct
 import time
+import wave
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import BackgroundTasks, File, HTTPException, Request, UploadFile, WebSocket
+from fastapi import BackgroundTasks, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
 from . import recording_asr as rasr
 from .ai_config import DEFAULT_AI_MODEL
+from .database import quote_identifier
 from .security import check_basic_auth_header, check_session_cookie, is_loopback_client
 
 RECORDING_DIR_NAME = "recordings"
+LOG = logging.getLogger(__name__)
+_RECORDING_FIELDS = frozenset({
+    "audio_path", "duration", "status", "processed_ms", "transcript_json",
+    "polished_text", "summary", "article_id", "error",
+})
 _RECORDING_LOCK = asyncio.Lock()
 
 
@@ -53,12 +62,26 @@ def ensure_recording_schema(get_db: Callable[[], Any]) -> None:
 def _update_recording(get_db, recording_id: int, **fields) -> None:
     if not fields:
         return
-    fields["updated_at"] = _now()
-    columns = ", ".join(f"{k}=?" for k in fields)
-    values = list(fields.values()) + [recording_id]
+    columns = ", ".join(f"{quote_identifier(k, allowed=_RECORDING_FIELDS)}=?" for k in fields)
+    values = [*fields.values(), _now(), recording_id]
     with get_db() as conn:
-        conn.execute(f"UPDATE recordings SET {columns} WHERE id=?", values)
+        conn.execute(f"UPDATE recordings SET {columns}, updated_at=? WHERE id=?", values)
         conn.commit()
+
+
+def _remove_recording_file(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        LOG.warning("录音文件 %s 未能清理 (%s)", path.name, type(exc).__name__)
+
+
+def _save_live_wav(raw_path: Path, wav_path: Path) -> float:
+    with raw_path.open("rb") as source, wave.open(str(wav_path), "wb") as audio:
+        audio.setparams((1, 2, rasr.SAMPLE_RATE, 0, "NONE", "not compressed"))
+        while chunk := source.read(65536):
+            audio.writeframesraw(chunk)
+        return round(audio.getnframes() / rasr.SAMPLE_RATE, 3)
 
 
 def _get_recording(get_db, recording_id: int) -> Optional[Dict[str, Any]]:
@@ -70,7 +93,8 @@ def _get_recording(get_db, recording_id: int) -> Optional[Dict[str, Any]]:
 def _recording_to_dict(row: Dict[str, Any]) -> Dict[str, Any]:
     try:
         segments = json.loads(row.get("transcript_json") or "[]")
-    except Exception:
+    except (ValueError, TypeError):
+        LOG.warning("录音 %s 的转写记录无法解析", row["id"])
         segments = []
     return {
         "id": row["id"],
@@ -105,10 +129,11 @@ async def _transcribe_recording_file(get_db, recording_id: int, wav_path: Path) 
         sentences: List[Dict[str, Any]] = []
 
         def on_segment(segment: Dict[str, Any]) -> None:
-            sentences.append(segment)
+            if segment.get("definite", True):
+                sentences.append(segment)
 
         session = rasr.RTASRSession(on_segment=on_segment,
-                                    on_error=lambda msg: print(f"[recording {recording_id}] {msg}"))
+                                    on_error=lambda _: LOG.warning("录音 %s 转写服务报告连接异常", recording_id))
 
         async def update_progress() -> None:
             await run_in_threadpool(_update_recording, get_db, recording_id,
@@ -144,13 +169,18 @@ async def _transcribe_recording_file(get_db, recording_id: int, wav_path: Path) 
         # finish 后可能仍有结果回调，稍等片刻再落库
         await asyncio.sleep(0.6)
         await update_progress()
+        # Only replace an earlier transcription and its derived text together,
+        # once the provider has returned usable final sentences.
+        if not _segments_to_text(sentences).strip():
+            raise RuntimeError("未识别到有效语音，请检查音频或稍后重新转写。")
         await run_in_threadpool(_update_recording, get_db, recording_id,
-                                transcript_json=json.dumps(sentences, ensure_ascii=False))
+                                transcript_json=json.dumps(_dedupe_segments(sentences), ensure_ascii=False),
+                                polished_text="", summary="")
         await _run_ai_processing(get_db, recording_id)
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        print(f"[recording {recording_id}] 转写失败：{e}")
+        LOG.error("录音 %s 转写失败 (%s)", recording_id, type(e).__name__)
         await run_in_threadpool(_update_recording, get_db, recording_id, status="failed", error=str(e)[:500])
 
 
@@ -173,14 +203,14 @@ async def _run_ai_processing(get_db, recording_id: int) -> None:
         polished = await rasr.polish_transcript(raw_text, rasr.ai_call_helper, DEFAULT_AI_MODEL,
                                                 progress=progress_note)
     except Exception as e:
-        print(f"[recording {recording_id}] 规整失败：{e}")
+        LOG.warning("录音 %s 规整失败，保留转写原文 (%s)", recording_id, type(e).__name__)
     _update_recording(get_db, recording_id, polished_text=polished)
 
     summary = ""
     try:
         summary = await rasr.generate_meeting_minutes(raw_text, rasr.ai_call_helper, DEFAULT_AI_MODEL)
     except Exception as e:
-        print(f"[recording {recording_id}] 纪要失败：{e}")
+        LOG.warning("录音 %s 纪要失败 (%s)", recording_id, type(e).__name__)
     _update_recording(get_db, recording_id, summary=summary, status="completed", error="")
 
 
@@ -190,7 +220,7 @@ def _spawn_ai_processing(get_db, recording_id: int) -> None:
             try:
                 await _run_ai_processing(get_db, recording_id)
             except Exception as e:
-                print(f"[recording {recording_id}] AI 处理异常：{e}")
+                LOG.error("录音 %s AI 处理异常 (%s)", recording_id, type(e).__name__)
                 _update_recording(get_db, recording_id, status="completed", error=str(e)[:300])
 
     asyncio.create_task(_runner())
@@ -238,7 +268,7 @@ def register_recording_routes(app: Any, get_db: Callable[[], Any],
         from .main import _write_local_ai_settings
         try:
             body = await request.json()
-        except Exception:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             body = {}
         values: Dict[str, str] = {}
         for key in ("VOLCENGINE_ASR_API_KEY", "VOLCENGINE_ASR_APP_ID",
@@ -278,32 +308,42 @@ def register_recording_routes(app: Any, get_db: Callable[[], Any],
         if not authorized:
             await websocket.close(code=4401)
             return
+        await websocket.accept()
         rec = _get_recording(get_db, recording_id)
         if rec is None:
-            await websocket.accept()
             await websocket.send_json({"type": "error", "message": "录音不存在"})
             await websocket.close(code=4404)
             return
-        await websocket.accept()
 
+        if rec["status"] != "recording":
+            await websocket.send_json({"type": "error", "message": "该录音已结束，请重新开始录音。"})
+            await websocket.close(code=1008)
+            return
         raw_path = recordings_dir / f"{recording_id}.raw"
         wav_path = recordings_dir / f"{recording_id}.wav"
-        audio_file = open(raw_path, "wb")
+        try:
+            audio_file = raw_path.open("xb")
+        except FileExistsError:
+            await websocket.send_json({"type": "error", "message": "已有录音原始文件，请勿重复开始。"})
+            await websocket.close(code=1008)
+            return
+        except OSError as exc:
+            LOG.error("录音 %s 无法创建音频文件 (%s)", recording_id, type(exc).__name__)
+            message = "无法创建录音文件，请检查磁盘空间及写入权限。"
+            _update_recording(get_db, recording_id, status="failed", error=message)
+            await websocket.send_json({"type": "error", "message": message})
+            await websocket.close(code=1011)
+            return
         segments: List[Dict[str, Any]] = []
         segment_queue: asyncio.Queue = asyncio.Queue()
-        session: Optional[rasr.RTASRSession] = None
         provider_error = ""
-        finished = False
+        write_failed = False
 
         def on_segment(segment: Dict[str, Any]) -> None:
-            # 火山会持续回传同一句的临时修订稿。临时稿只用于页面实时预览，
-            # 正式录音记录仅保存 definite=true 的最终分句。
-            if segment.get("definite"):
+            # 火山标记临时稿，讯飞只返回最终分句且没有 definite 字段。
+            if segment.get("definite", True):
                 segments.append(segment)
-            try:
-                segment_queue.put_nowait(segment)
-            except Exception:
-                pass
+            segment_queue.put_nowait(segment)
 
         def on_error(msg: str) -> None:
             nonlocal provider_error
@@ -312,6 +352,7 @@ def register_recording_routes(app: Any, get_db: Callable[[], Any],
         session = rasr.RTASRSession(on_segment=on_segment, on_error=on_error)
         buffer = b""
         asr_failed = False
+        feed_failures = 0
 
         async def relay_segments_to_page() -> None:
             """将识别线程产生的片段实时推送给会议录音页面。"""
@@ -325,9 +366,9 @@ def register_recording_routes(app: Any, get_db: Callable[[], Any],
                         "start": segment.get("start", 0),
                         "end": segment.get("end", 0),
                         "text": segment.get("text", ""),
-                        "definite": bool(segment.get("definite")),
+                        "definite": bool(segment.get("definite", True)),
                     })
-                except Exception:
+                except (WebSocketDisconnect, RuntimeError, OSError):
                     return
                 finally:
                     segment_queue.task_done()
@@ -337,8 +378,8 @@ def register_recording_routes(app: Any, get_db: Callable[[], Any],
         async def relay_pending() -> None:
             nonlocal buffer
             while len(buffer) >= rasr.FRAME_BYTES:
-                frame, buffer = buffer[:rasr.FRAME_BYTES], buffer[rasr.FRAME_BYTES:]
-                await session.feed(frame)
+                await session.feed(buffer[:rasr.FRAME_BYTES])
+                buffer = buffer[rasr.FRAME_BYTES:]
 
         try:
             while True:
@@ -346,93 +387,95 @@ def register_recording_routes(app: Any, get_db: Callable[[], Any],
                 if message["type"] == "websocket.disconnect":
                     break
                 if message.get("text") == "end":
-                    finished = True
                     break
                 data = message.get("bytes")
                 if not data:
                     continue
-                audio_file.write(data)
-                buffer += data
+                try:
+                    audio_file.write(data)
+                except OSError as exc:
+                    write_failed = True
+                    LOG.error("录音 %s 音频写入中断 (%s)", recording_id, type(exc).__name__)
+                    break
                 if asr_failed:
                     continue
+                buffer += data
                 try:
                     await relay_pending()
-                except RuntimeError as e:
-                    asr_failed = True
-                    await websocket.send_json({"type": "error", "message": str(e)[:300]})
-                except Exception:
-                    pass
+                    feed_failures = 0
+                except Exception as exc:
+                    # Initial connection and reconnect can fail transiently. Keep local audio in either case.
+                    feed_failures += 1
+                    asr_failed = isinstance(exc, RuntimeError) or feed_failures >= 3
+                    LOG.warning("录音 %s 发送音频失败 (%s)", recording_id, type(exc).__name__)
+                    if asr_failed:
+                        await websocket.send_json({"type": "error", "message": "实时转写中断，仍在保存录音。"})
+                    elif feed_failures == 1:
+                        await websocket.send_json({"type": "status", "message": "转写连接中断，正在重试，录音继续保存。"})
                 if provider_error:
                     await websocket.send_json({"type": "status", "message": provider_error})
                     provider_error = ""
-        except Exception as e:
-            print(f"[recording {recording_id}] 实时转写中断：{e}")
+        except (WebSocketDisconnect, RuntimeError, OSError) as exc:
+            LOG.debug("录音 %s 页面已断开 (%s)", recording_id, type(exc).__name__)
         finally:
-            audio_file.close()
             try:
-                if session is not None:
-                    await session.finish()
-                    await asyncio.sleep(0.5)
-            except Exception:
-                pass
+                audio_file.close()
+            except OSError as exc:
+                write_failed = True
+                LOG.error("录音 %s 原始音频未完整保存 (%s)", recording_id, type(exc).__name__)
+            try:
+                await session.finish()
+                await asyncio.sleep(0.5)
+            except Exception as exc:
+                LOG.warning("录音 %s 转写服务收尾失败 (%s)", recording_id, type(exc).__name__)
             try:
                 segment_queue.put_nowait(None)
                 await asyncio.wait_for(segment_relay_task, timeout=2)
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 segment_relay_task.cancel()
-            except Exception:
-                pass
+
+        async def finish_page(message=None):
+            try:
+                if message is not None:
+                    await websocket.send_json(message)
+                await websocket.close(code=1000)
+            except (WebSocketDisconnect, RuntimeError, OSError):
+                LOG.debug("录音 %s 结束前页面已断开", recording_id)
 
         # 删除请求可能发生在录音 WebSocket 尚未完全退出时。此时不再生成 WAV、
         # 更新数据库或启动 AI 处理，并清理仍可能由打开文件句柄留下的临时文件。
         if recording_id in cancelled_recording_ids:
             for path in (raw_path, wav_path):
-                try:
-                    path.unlink(missing_ok=True)
-                except Exception:
-                    pass
+                _remove_recording_file(path)
             cancelled_recording_ids.discard(recording_id)
-            try:
-                await websocket.close(code=1000)
-            except Exception:
-                pass
+            await finish_page()
             return
 
-        # 原始 PCM 转 WAV（含 44 字节头）
-        raw_bytes = raw_path.stat().st_size if raw_path.exists() else 0
-        try:
-            import wave as _wave
-            with _wave.open(str(wav_path), "wb") as w:
-                w.setnchannels(1)
-                w.setsampwidth(2)
-                w.setframerate(rasr.SAMPLE_RATE)
-                with open(raw_path, "rb") as f:
-                    while True:
-                        chunk = f.read(65536)
-                        if not chunk:
-                            break
-                        w.writeframes(chunk)
-            duration = round(raw_bytes / (rasr.SAMPLE_RATE * 2), 3) if raw_bytes else 0
-        except Exception as e:
-            print(f"[recording {recording_id}] WAV 写入失败：{e}")
-            duration = 0
-        try:
-            raw_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-
         unique_segments = _dedupe_segments(segments)
+        transcript = json.dumps(unique_segments, ensure_ascii=False)
+        duration = None
+        if not write_failed:
+            try:
+                duration = _save_live_wav(raw_path, wav_path)
+            except (OSError, wave.Error, struct.error) as exc:
+                LOG.error("录音 %s WAV 写入失败 (%s)", recording_id, type(exc).__name__)
+                _remove_recording_file(wav_path)
+
+        if duration is None:
+            message = "录音保存失败，已保留可用的原始音频和转写内容，请检查磁盘空间及写入权限。"
+            _update_recording(get_db, recording_id, status="failed", error=message,
+                              transcript_json=transcript)
+            await finish_page({"type": "error", "message": message})
+            return
+
         _update_recording(get_db, recording_id,
                           audio_path=str(wav_path),
                           duration=duration,
                           processed_ms=int(duration * 1000),
-                          transcript_json=json.dumps(unique_segments, ensure_ascii=False),
+                          transcript_json=transcript,
                           status="ai_processing")
-        try:
-            await websocket.send_json({"type": "done", "segments_count": len(unique_segments)})
-            await websocket.close(code=1000)
-        except Exception:
-            pass
+        _remove_recording_file(raw_path)
+        await finish_page({"type": "done", "segments_count": len(unique_segments)})
         _spawn_ai_processing(get_db, recording_id)
 
     @app.post("/api/recordings")
@@ -465,19 +508,27 @@ def register_recording_routes(app: Any, get_db: Callable[[], Any],
         async def convert_and_start() -> None:
             try:
                 _update_recording(get_db, recording_id, status="converting")
-                await run_in_threadpool(rasr.convert_audio_to_pcm16k, raw_path, wav_path)
+                if raw_path == wav_path:
+                    # A WAV upload may still need resampling. Never make the
+                    # converter truncate its own input on a failed attempt.
+                    if not await run_in_threadpool(rasr._is_plain_wav_16k, raw_path):
+                        converted = wav_path.with_suffix(".converted.wav")
+                        try:
+                            await run_in_threadpool(rasr.convert_audio_to_pcm16k, raw_path, converted)
+                            converted.replace(wav_path)
+                        finally:
+                            _remove_recording_file(converted)
+                else:
+                    await run_in_threadpool(rasr.convert_audio_to_pcm16k, raw_path, wav_path)
                 if recording_id in cancelled_recording_ids:
                     for path in (raw_path, wav_path):
-                        try:
-                            path.unlink(missing_ok=True)
-                        except Exception:
-                            pass
+                        _remove_recording_file(path)
                     cancelled_recording_ids.discard(recording_id)
                     return
                 _update_recording(get_db, recording_id, audio_path=str(wav_path))
                 await _transcribe_recording_file(get_db, recording_id, wav_path)
             except Exception as e:
-                print(f"[recording {recording_id}] 上传转写失败：{e}")
+                LOG.error("录音 %s 上传转写失败 (%s)", recording_id, type(e).__name__)
                 _update_recording(get_db, recording_id, status="failed", error=str(e)[:500])
 
         background_tasks.add_task(convert_and_start)
@@ -517,10 +568,7 @@ def register_recording_routes(app: Any, get_db: Callable[[], Any],
             cancelled_recording_ids.add(recording_id)
             _update_recording(get_db, recording_id, status="cancelled")
         for path in recordings_dir.glob(f"{recording_id}.*"):
-            try:
-                path.unlink(missing_ok=True)
-            except Exception:
-                pass
+            _remove_recording_file(path)
         with get_db() as conn:
             conn.execute("DELETE FROM recordings WHERE id=?", (recording_id,))
             conn.commit()
@@ -534,10 +582,9 @@ def register_recording_routes(app: Any, get_db: Callable[[], Any],
         if rec.get("status") in {"recording", "transcribing", "ai_processing"}:
             raise HTTPException(status_code=400, detail="录音正在处理中")
         wav_path = Path(rec.get("audio_path") or "")
-        if not wav_path.exists():
+        if not wav_path.is_file():
             raise HTTPException(status_code=404, detail="音频文件不存在")
-        _update_recording(get_db, recording_id, transcript_json="[]", polished_text="", summary="",
-                          status="transcribing", error="")
+        _update_recording(get_db, recording_id, status="transcribing", error="")
 
         async def start_transcribe() -> None:
             await _transcribe_recording_file(get_db, recording_id, wav_path)

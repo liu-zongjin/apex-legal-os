@@ -51,6 +51,15 @@ class RepIdentityCertRequest(BaseModel):
     date: str        # 落款日期
 
 
+def _signature_date(value: str, gap: str = "") -> str:
+    """转换日期选择器的值，保留手工填写的落款。"""
+    try:
+        date = datetime.datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return value
+    return f"{date.year}年{gap}{date.month}月{gap}{date.day}日"
+
+
 def generate_suohan_docx(data: SuohanRequest, *, get_db: Callable[[], sqlite3.Connection]) -> bytes:
     """生成所函 Word 文档"""
     from docx import Document
@@ -644,12 +653,7 @@ def generate_power_attorney_docx(data: PowerAttorneyRequest, *, get_db: Callable
     p.paragraph_format.space_after = Pt(0)
 
     # ═══ 签名区域 - 右对齐，仿宋字体 ═══
-    date_str = ""
-    try:
-        date_obj = datetime.datetime.strptime(data.date, '%Y-%m-%d')
-        date_str = f"{date_obj.year}年{date_obj.month}月{date_obj.day}日"
-    except:
-        date_str = data.date
+    date_str = _signature_date(data.date)
 
     if is_legal:
         # 法人签名 - 右对齐，去掉下划线
@@ -771,14 +775,7 @@ def generate_rep_identity_cert_docx(data: RepIdentityCertRequest) -> bytes:
     # 日期 - 右对齐，格式：年  月  日
     para4 = doc.add_paragraph()
     para4.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    date_str = data.date
-    if date_str:
-        try:
-            date = datetime.datetime.strptime(date_str, '%Y-%m-%d')
-            date_str = f'{date.year}年  {date.month}月  {date.day}日'
-        except:
-            date_str = data.date
-    add_run(para4, date_str, size=14, font='仿宋')
+    add_run(para4, _signature_date(data.date, gap="  "), size=14, font='仿宋')
     set_paragraph_spacing(para4, before=0, after=0, line_spacing=2.0)
 
     # 保存到内存

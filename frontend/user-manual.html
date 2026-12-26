@@ -382,7 +382,7 @@
   <script>
   (function () {
     'use strict';
-    const MD_URL = '/user-manual.md?v=20261220sms3';
+    const MD_URL = '/user-manual.md?v=01fb216895e75768';
     const content = document.getElementById('doc-content');
     const tocBody = document.getElementById('toc-body');
     const tocCount = document.getElementById('toc-count');
@@ -402,7 +402,7 @@
       if (!link || !window.frameElement?.classList.contains('user-manual-frame') ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      const links = await import('/static/user-manual-links.js?v=2026121501')
+      const links = await import('/static/user-manual-links.js?v=1888ecebd61878a4')
         .catch(() => parent.showToast('未能加载说明书链接，请检查本机服务。', 'warning'));
       if (links && window.frameElement?.closest('.tab-page.active')) {
         links.openManualTarget(parent, link.dataset.manual);

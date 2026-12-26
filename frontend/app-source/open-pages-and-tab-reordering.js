@@ -42,7 +42,7 @@ function getOpenPageTypeLabel(type) {
     [TAB_TYPES.OCR_SETTINGS]: 'OCR 配置与测试',
     [TAB_TYPES.MCP_MANAGER]: 'MCP 服务管理',
     [TAB_TYPES.SKILL_MANAGER]: 'Skill 管理',
-    [TAB_TYPES.WORKBUDDY_MANAGER]: 'WorkBuddy 连接器',
+    [TAB_TYPES.WORKBUDDY_MANAGER]: window.StellaTaskCenter?.name || 'AI扩展任务中心',
     [TAB_TYPES.RECORDING]: '会议录音',
     [TAB_TYPES.SCANNER_INBOX]: '打印机扫描盘',
     [TAB_TYPES.TEAM_EXPENSES]: '团队费用管理',

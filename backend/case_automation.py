@@ -37,7 +37,10 @@ from .contract_builtin import (
     builtin_contract_template,
 )
 from .contract_document import contract_preview_anchors, render_reading_preview
-from .case_folder_recovery import find_candidates, recover_binding, pending_notice, consume_notice
+from . import case_folder_native as native
+from .case_folder_recovery import (
+    find_candidates, recover_binding, pending_notice, consume_notice, missing_original, moved_candidate,
+)
 from .matter_local_links import local as require_local_request
 from fastapi.responses import FileResponse, Response
 
@@ -451,6 +454,8 @@ def ensure_case_automation_schema(get_db: Callable[[], Any]) -> None:
             );
             """
         )
+        if 'native_locator' not in {row[1] for row in conn.execute("PRAGMA table_info(case_manager_folder_bindings)")}:
+            conn.execute("ALTER TABLE case_manager_folder_bindings ADD COLUMN native_locator TEXT")
         # Earlier versions recorded only the old and new paths. Preserve those
         # records, but do not treat them as resumable moves: their root, inode
         # and completion time were never recorded.
@@ -626,17 +631,17 @@ def bind_case_folder(
         conn.execute(
             """INSERT INTO case_manager_folder_bindings
                (case_id,folder_path,real_path,device_id,inode,status,subdirs_json,
-                last_verified_at,created_at,updated_at)
-               VALUES (?,?,?,?,?,'active',?,?,?,?)
+                last_verified_at,created_at,updated_at,native_locator)
+               VALUES (?,?,?,?,?,'active',?,?,?,?,?)
                ON CONFLICT(case_id) DO UPDATE SET
                  folder_path=excluded.folder_path,real_path=excluded.real_path,
                  device_id=excluded.device_id,inode=excluded.inode,status='active',
                  subdirs_json=excluded.subdirs_json,last_verified_at=excluded.last_verified_at,
-                 updated_at=excluded.updated_at""",
+                 updated_at=excluded.updated_at,native_locator=excluded.native_locator""",
             (
                 case_id, str(folder_path or real), str(real),
                 _folder_identity_to_db(stat_result.st_dev), _folder_identity_to_db(stat_result.st_ino),
-                _json(subdirs), stamp, stamp, stamp,
+                _json(subdirs), stamp, stamp, stamp, native.capture(real, stat_result),
             ),
         )
         if previous and str(previous["real_path"] or "") != str(real):
@@ -683,6 +688,8 @@ def _get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool,
         return {"case_id": case_id, "bound": False, "available": False}
     item = dict(row)
     path = Path(item["real_path"])
+    locator = item.pop("native_locator", None)
+    refreshed = locator
     original_device, original_inode = item.get("device_id"), item.get("inode")
     available = not path.is_symlink() and path.is_dir() and os.access(path, os.R_OK | os.W_OK | os.X_OK)
     status = "offline"
@@ -701,6 +708,11 @@ def _get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool,
                 if stored_inode
                 else (not stored_device or int(stat.st_dev) == stored_device)
             )
+            if same_identity and locator:
+                same_identity = native.matches(locator, path, stat)
+            elif same_identity and stored_inode and stored_device == stat.st_dev:
+                # Upgrade existing verified bindings at startup or first access.
+                refreshed = native.capture(path, stat)
             available = same_identity
             status = "active" if same_identity else "replaced"
             if same_identity:
@@ -709,13 +721,16 @@ def _get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool,
         except OSError:
             available = False
     recovery = None
-    # Never infer a rename when the original path exists but was replaced or
-    # is inaccessible. A missing parent (e.g. an unmounted drive) is not a rename.
-    if not available and not os.path.lexists(path):
-        recovery = find_candidates(item)
-        if recovery['parent_available'] and not recovery['truncated'] and len(recovery['exact']) == 1:
+    if not available and missing_original(path):
+        internal = dict(item, native_locator=locator)
+        candidate = moved_candidate(internal)
+        if candidate is None:
+            recovery = find_candidates(item)
+            if recovery['parent_available'] and not recovery['truncated'] and len(recovery['exact']) == 1:
+                candidate = recovery['exact'][0]
+        if candidate:
             try:
-                if recover_binding(get_db, item, recovery['exact'][0], automatic=True):
+                if recover_binding(get_db, internal, candidate, automatic=True):
                     return get_folder_binding(get_db, case_id, required=required, _retry=False)
             except (HTTPException, sqlite3.Error, OSError):
                 pass
@@ -725,20 +740,20 @@ def _get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool,
                     current = conn.execute("SELECT real_path FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)).fetchone()
                 if current and current['real_path'] != item['real_path']:
                     return get_folder_binding(get_db, case_id, required=required, _retry=False)
-    elif not available and status == 'replaced':
+    elif not available and (status == 'replaced' or not os.path.lexists(path)):
         recovery = find_candidates(item)
     stamp = _now()
     try:
         with get_db() as conn:
             updated = conn.execute(
                 """UPDATE case_manager_folder_bindings
-                   SET device_id=?,inode=?,status=?,last_verified_at=?
-                   WHERE case_id=? AND real_path=? AND device_id IS ? AND inode IS ?""",
+                   SET device_id=?,inode=?,status=?,last_verified_at=?,native_locator=?
+                   WHERE case_id=? AND real_path=? AND device_id IS ? AND inode IS ? AND native_locator IS ?""",
                 (
                     _folder_identity_to_db(item.get("device_id")),
                     _folder_identity_to_db(item.get("inode")),
                     status if available or status == "replaced" else "offline",
-                    stamp, case_id, item['real_path'], original_device, original_inode,
+                    stamp, refreshed, case_id, item['real_path'], original_device, original_inode, locator,
                 ),
             )
             conn.commit()

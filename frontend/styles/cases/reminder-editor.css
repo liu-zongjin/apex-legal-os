@@ -361,3 +361,99 @@
   .drawer.edit-wide .notice-tools .btn { padding-inline: var(--apex-space-2); }
   .drawer.edit-wide .notice-tools { gap: var(--apex-space-1); }
 }
+
+/* Inline recognition keeps the original action and its keyboard shortcut. */
+.recognition-actions { display: inline-flex; flex: none; align-items: stretch; }
+.drawer-foot .recognition-actions:has(.recognition-toggle:not([hidden])) {
+  border-radius: var(--apex-space-5);
+  box-shadow: 0 3px 8px var(--kb-theme-line);
+}
+.drawer.edit-wide .drawer-foot .recognition-actions:has(.recognition-toggle:not([hidden])) .primary {
+  box-shadow: none;
+  border-color: transparent;
+}
+.drawer-foot .recognition-actions .recognition-toggle {
+  background: var(--kb-theme-primary);
+  color: white;
+  width: var(--apex-close-hit);
+  border-radius: 0 var(--apex-space-5) var(--apex-space-5) 0;
+}
+.drawer-foot .recognition-toggle:is(:hover:enabled, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--kb-theme-primary) 90%, black);
+}
+.drawer.edit-wide .drawer-foot .recognition-actions button:focus-visible { outline-color: white; outline-offset: -3px; }
+@media (max-width: 400px) {
+  .drawer.edit-wide .drawer-foot:has(.recognition-actions) { gap: var(--apex-space-2); }
+  .drawer.edit-wide .drawer-foot:has(.recognition-actions) .btn { min-width: 0; padding-inline: var(--apex-space-3); }
+}
+.contact-smart-field .recognition-actions { grid-area: 1 / 3; }
+.recognition-actions:has(.recognition-toggle:not([hidden])) > .btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-right: var(--apex-space-2);
+}
+.recognition-actions:has(.recognition-toggle:not([hidden])) > .notice-run svg { display: none; }
+.recognition-toggle {
+  position: relative;
+  width: var(--apex-close-hit);
+  padding: 0;
+  border: 0;
+  border-radius: 0 var(--apex-radius-xl) var(--apex-radius-xl) 0;
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+}
+.recognition-toggle:not([hidden]) { display: grid; place-items: center; }
+.recognition-toggle::before {
+  content: "";
+  position: absolute;
+  inset: var(--apex-space-2) auto var(--apex-space-2) 0;
+  width: 1px;
+  background: currentColor;
+  opacity: .28;
+}
+.recognition-toggle svg { stroke-width: 2; transform: rotate(90deg); }
+.recognition-toggle[aria-expanded="true"] svg { transform: rotate(-90deg); }
+.recognition-toggle:is(:hover:enabled, [aria-expanded="true"]) { background: var(--kb-theme-line); }
+.contact-smart-field .recognition-toggle {
+  border-radius: 0 var(--apex-radius-sm) var(--apex-radius-sm) 0;
+  background: var(--kb-theme-gradient);
+  color: white;
+}
+.contact-smart-field .recognition-toggle:is(:hover:enabled, [aria-expanded="true"]) { background: var(--kb-theme-hover); }
+.contact-edit-table:has(.recognition-toggle:not([hidden])) col.contact-col-actions { width: 188px; }
+.contact-row-actions .recognition-toggle {
+  width: 26px;
+  background: var(--primary-weak);
+  border-radius: 0 var(--apex-radius-sm) var(--apex-radius-sm) 0;
+}
+.recognition-toggle:disabled { cursor: default; opacity: .52; }
+.case-folder-menu-host.recognition-menu {
+  z-index: 1800;
+  width: max-content;
+  min-width: 148px;
+  padding: var(--apex-space-1);
+  background: var(--apex-surface-solid);
+  color: var(--apex-text);
+  border-radius: var(--apex-radius-lg);
+  box-shadow: var(--apex-shadow-float);
+}
+.recognition-menu > span {
+  padding: var(--apex-space-1) var(--apex-space-3);
+  color: var(--apex-text-secondary);
+  font-size: 12px;
+}
+.recognition-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+  padding: var(--apex-space-2) var(--apex-space-3);
+  border: 0;
+  border-radius: var(--apex-radius-md);
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 550;
+}
+.recognition-menu button:is(:hover, :focus-visible) { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
+.recognition-menu button:focus-visible, .recognition-actions button:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: -2px; }
+.contact-smart-field .recognition-actions button:focus-visible { outline-color: white; outline-offset: -3px; }

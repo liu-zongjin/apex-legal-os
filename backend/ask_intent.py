@@ -117,6 +117,21 @@ def _needs_review(plan):
     return bool(plan and (len(plan.get('tasks') or []) >= 2 or plan.get('quotes') or plan.get('check_consistency')))
 
 
+def check_collection_citations(question, kind, supplied, cited, warnings):
+    """Measure traceable sources, without inferring semantic coverage from a count."""
+    pattern, label = {
+        'knowledge': (r'逐篇|每篇|各篇', '篇文章'),
+        'fada': (r'逐则|逐条|每则|每条|各则', '条答问'),
+    }[kind]
+    if not re.search(pattern, question):
+        return
+    ids = set(supplied)
+    matched = ids.intersection(cited)
+    if len(ids) > 1 and len(matched) < len(ids):
+        warnings.append(f'本轮提供的 {len(ids)} {label}中，回答仅标明 {len(matched)} {label}的可定位出处，'
+                        '尚不能确认已逐一覆盖。')
+
+
 async def finalize_answer(result, plan, question, model, review_intent, progress, request_id):
     """Review original content once, before making any downloadable copy."""
     answer = result.get('answer')

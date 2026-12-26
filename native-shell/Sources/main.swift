@@ -1170,6 +1170,11 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
         downloadMetadata[key]?["name"] = suggestedFilename
         emitDownloadProgress(download, status: "preparing")
         let panel = NSSavePanel()
+        // A prior case folder may still be remembered by the system save panel.
+        if let http = response as? HTTPURLResponse,
+           http.value(forHTTPHeaderField: "X-Stella-Save-Directory") == "downloads" {
+            panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        }
         panel.nameFieldStringValue = suggestedFilename
         panel.canCreateDirectories = true
         panel.beginSheetModal(for: window) { result in

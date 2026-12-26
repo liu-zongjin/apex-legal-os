@@ -171,7 +171,7 @@ def law_title_key(title: str) -> str:
     """Permit the national short title and typography differences, retain the version."""
     key = re.sub(r'[\s《》〈〉<>“”"\']', '', title).replace('（', '(').replace('）', ')')
     key = re.sub(r'\.(?:docx?|pdf|txt|html?)$', '', key, flags=re.I)
-    return key.removeprefix('中华人民共和国')
+    return re.sub(r'^中华人民共和国', '', key)
 
 
 def matches_law_title(title: str, requested_key: str) -> bool:

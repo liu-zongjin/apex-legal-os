@@ -524,9 +524,6 @@
     .series-lookup-note { display:block; margin-top:4px; color:var(--muted); font-size:11px; }
     .series-import-map { width:100%; border-collapse:collapse; font-size:12px; }
     .series-import-map th,.series-import-map td { padding:7px 8px; border-bottom:1px solid var(--line); text-align:left; }
-    .series-import-create { padding:14px; border:1px dashed rgba(var(--kb-theme-rgb), .38); border-radius:12px; background:rgba(var(--kb-theme-rgb), .035); }
-    .series-import-create-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
-    .series-import-preview { margin-top:10px; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--panel); }
     .series-import-safety { margin-bottom:14px; padding:12px 13px; border:1px solid color-mix(in srgb, var(--accent) 24%, var(--line)); border-radius:12px; background:color-mix(in srgb, var(--accent) 6%, var(--panel)); line-height:1.55; }
     .series-import-safety strong { color:var(--kb-theme-ink); }
     .series-import-safety.is-danger { border-color:color-mix(in srgb, var(--danger) 34%, var(--line)); background:color-mix(in srgb, var(--danger) 7%, var(--panel)); }

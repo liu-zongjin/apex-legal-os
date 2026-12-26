@@ -7,7 +7,7 @@ const engine = process.env.CASE_FOLDER_ENGINE === 'webkit' ? webkit : chromium;
 const candidate = {name:'匿名案例新名称（需要核对）', path:'/匿名父目录/匿名案例新名称（需要核对）', device_id:'14', inode:'99', reason:'名称相近，请核对'};
 const cases = {
   42: {bound:true, available:false, real_path:'/匿名父目录/匿名案例原名称', recovery:{parent_available:true,truncated:false,candidates:[candidate]}},
-  43: {bound:true, available:true, real_path:'/匿名父目录/自动恢复的新名称', recovery_notice:{token:'once',old_path:'/匿名父目录/原名称',new_path:'/匿名父目录/自动恢复的新名称'}},
+  43: {bound:true, available:true, real_path:'/新位置/自动恢复的新名称', recovery_notice:{token:'once',old_path:'/匿名父目录/原名称',new_path:'/新位置/自动恢复的新名称'}},
   44: {bound:true, available:false, real_path:'/匿名父目录/匿名案例原名称', recovery:{parent_available:true,truncated:false,candidates:[candidate]}},
   7: {bound:true, available:true, real_path:'/本地文件/示例项目/在办案件/民事诉讼/建设工程施工合同纠纷/甲方工程公司与乙方建设公司'}
 };
@@ -283,11 +283,11 @@ async function checkCaseNavigation(page) {
   await pathText.press('Space');
   assert.deepEqual(await page.evaluate(() => window.copiedPaths), [candidate.path, candidate.path]);
   await open(43);
-  await panel.getByText('Stella 已自动路由至新文件夹', {exact:false}).waitFor();
+  await panel.getByText('Stella 已核对并更新绑定路径', {exact:false}).waitFor();
   assert.equal(noticeClaims,1);
   await panel.getByRole('button',{name:'知道了'}).click();
   await page.evaluate(() => loadCaseAutomationPanel(43));
-  assert.equal(await panel.getByText('Stella 已自动路由至新文件夹', {exact:false}).count(),0);
+  assert.equal(await panel.getByText('Stella 已核对并更新绑定路径', {exact:false}).count(),0);
   assert.equal(noticeClaims,1);
   await page.evaluate(() => {state.seriesWorkspace={id:7,title:'匿名系列案',children:[{id:44,title:'匿名子案'}]};openSeriesChildFolder(44)});
   const series = page.locator('#seriesChildFolderPanel');

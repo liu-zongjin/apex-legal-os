@@ -14,7 +14,10 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from . import ai_citation_reviews
-from .ai_context_scope import _file_scope, allow_case_background, material_only, no_history, request_scope, same_selection
+from .ai_context_scope import (
+    _file_scope, allow_case_background, material_only, memory_scope, no_history,
+    quark_selection, request_scope, same_selection,
+)
 from .evidence_semantics import event_scope_values
 
 CURRENT = contextvars.ContextVar('stella_ai_context', default=None)
@@ -207,7 +210,7 @@ def start_save(conn, key, context, records, expected_version):
         if linked:
             validate_case(conn,int(linked),include_deleted=True)
     conn.execute('INSERT OR IGNORE INTO ai_context_conversations(history_key) VALUES(?)', (key,))
-    scope = json.dumps(context, ensure_ascii=False, sort_keys=True)
+    scope = json.dumps(memory_scope(context), ensure_ascii=False, sort_keys=True)
     if row and (row['case_id'] != cid or row['scope_json'] != scope):
         # Freeze the original selection on the first scope change. Older messages
         # must never acquire the new file selection when a conversation is saved.
@@ -265,6 +268,12 @@ def finish_save(conn, key, ids):
             conn.execute("UPDATE ai_context_jobs SET state='cancelled' WHERE message_id=?", (mid,))
         conn.execute("UPDATE ai_context_conversations SET summary='',summary_ids='[]',summary_manual=0,summary_version=summary_version+1 WHERE history_key=?", (key,))
     row = require_conversation(conn,key)
+    if (_file_scope(json.loads(row['scope_json'])) or {}).get('type') == 'quark_drive':
+        # Same-selection follow-ups can read these turns. Never mine them for
+        # long-term memory or make them eligible for other conversations.
+        conn.execute("""UPDATE ai_context_messages SET no_memory=1 WHERE history_key=?
+                        AND no_memory=0 AND json_type(usage_json,'$._origin_scope') IS NULL""", (key,))
+        return row['history_version']
     # Jobs are created only after the answer and original user message have both been persisted.
     messages = asdicts(conn.execute('''SELECT m.*,x.eligible,x.no_memory,x.case_id FROM ai_ask_messages m
         JOIN ai_context_messages x ON x.message_id=m.id WHERE x.history_key=? ORDER BY m.created_at_ms,m.id''',(key,)))
@@ -453,7 +462,7 @@ def same_subject_scope(conn, current, others):
 
 
 def prepare(get_db, key, mid, question, model, enabled=True, expected_case=None, *,
-            paths=None, session_id=None, file_ids=None):
+            paths=None, session_id=None, file_ids=None, quark_items=None):
     if not key:
         return None
     conn = get_db()
@@ -478,6 +487,8 @@ def prepare(get_db, key, mid, question, model, enabled=True, expected_case=None,
         excluded = set(json.loads(row['excluded_json']))
         saved_scope = json.loads(row['scope_json'])
         current_scope = request_scope(saved_scope, paths=paths, session_id=session_id, file_ids=file_ids)
+        if quark_items is not None and not same_selection(current_scope, quark_selection(quark_items)):
+            raise HTTPException(409, '夸克网盘材料范围与已保存对话不一致，请核对后重新发送')
         history_case = row['case_id']
         memories = asdicts(conn.execute("""SELECT * FROM user_memories WHERE source<>'citation'
             AND (kind='personal' OR (kind='case' AND case_id=? AND case_id>0))""",(history_case,))) if enabled else []

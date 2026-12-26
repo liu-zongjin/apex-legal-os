@@ -120,7 +120,7 @@ const state = {
   filing: { items: [], current: null, validation: null, loading: false },
   managedOptionKind: '', managedOptions: [], managedOptionQuery: '',
   seriesWorkspace: null, seriesSelectedChildIds: new Set(), seriesChildQuery: '', seriesImportPreview: null, seriesImportHistory: null, seriesHistoryPendingId: 0, seriesMobileCardLayout: null, seriesShowHiddenRows: false,
-  seriesCreateImportPreview: null, seriesColumnFilters: {}, seriesSortKey: '', seriesSortRules: [], seriesSortDirection: 'asc', seriesFilterDraft: null, seriesFilterComposing: false,
+  seriesColumnFilters: {}, seriesSortKey: '', seriesSortRules: [], seriesSortDirection: 'asc', seriesFilterDraft: null, seriesFilterComposing: false,
   seriesDraggingColumnKey: '', seriesDeletedColumnKeys: [], seriesTableEditMode: false, seriesTableFocusMode: false,
   seriesWorkspaceTab: 'children', seriesPublicEditMode: false, seriesPublicInlineEditKey: '', seriesPublicFieldOrderDraft: [], seriesCellSelection: null, seriesSelectionDragging: false, seriesTableContext: null, seriesCellMultiSelection: new Set(),
   seriesDetailMappingDraft: { sourceKey: '', targetKey: '' },
@@ -702,7 +702,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=567', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=616', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1213,7 +1213,8 @@ async function api(url, options = {}) {
     return offlineApi(url);
   }
   try {
-    const timeoutMs = caseManagerApiTimeout(method, isCaseManagerRead, urlText);
+    const timeoutMs = options.headers?.['X-Stella-Recognition-Agent'] ? 5 * 60 * 1000
+      : caseManagerApiTimeout(method, isCaseManagerRead, urlText);
     const res = await fetchWithTimeout(url, options, timeoutMs);
     const data = await parseApiResponse(res);
     noteCaseServerSuccess();
@@ -1282,7 +1283,7 @@ async function applyCaseServerConnection(online) {
   return true;
 }
 async function recoverOnlineIfPossible() {
-  if (recoveringOnline) return;
+  if (recoveringOnline || !window.__apexCaseManagerInteractive) return;
   recoveringOnline = true;
   state.lastOnlineProbeAt = 0;
   try {
@@ -4143,9 +4144,9 @@ function renderCaseDetailBody(item, folder = null) {
   scheduleCaseDetailNav();
 }
 
-function caseSectionStops() {
+function caseSectionStops(nav = $('caseDetailNav')) {
   const body = $('drawerBody');
-  const stops = [...$('caseDetailNav').children].filter(button => button.offsetWidth).map(button => ({
+  const stops = [...nav.children].filter(button => button.offsetWidth).map(button => ({
     button, section: $(button.getAttribute('aria-controls'))
   }));
   if (!stops.length) return stops;
@@ -4160,6 +4161,15 @@ function caseSectionStops() {
     limit = stop.top - step;
   }
   return stops;
+}
+
+function activeCaseSection(stops, top) {
+  let active = stops[0];
+  for (const stop of stops) {
+    if (top <= 0 || stop.top > top) break;
+    active = stop;
+  }
+  return active;
 }
 
 function markCaseSection({button, section}) {
@@ -4212,12 +4222,7 @@ function scheduleCaseDetailNav() {
       }
     }
     state.editing.caseNavTop = null;
-    let active = stops[0];
-    for (const stop of stops) {
-      if (top <= 0 || stop.top > top) break;
-      active = stop;
-    }
-    markCaseSection(active);
+    markCaseSection(activeCaseSection(stops, top));
   });
 }
 
@@ -5160,7 +5165,7 @@ async function showCaseFolderRecoveryNotice(panel, caseId, binding, context = ''
   const element = document.createElement('div');
   element.className = 'case-folder-recovery case-folder-recovery-notice';
   element.setAttribute('role', 'status');
-  element.innerHTML = `<p>检测到原路径文件夹名称变化，Stella 已自动路由至新文件夹。若路由有误，请手动修改。</p><small>${esc(notice.old_path)} → ${esc(notice.new_path)}</small><div><button class="btn" type="button" onclick="selectCaseFolder(${id}, '${context}')">手动修改</button><button class="btn" type="button" onclick="this.closest('.case-folder-recovery').remove()">知道了</button></div>`;
+  element.innerHTML = `<p>案件文件夹已移动或改名，Stella 已核对并更新绑定路径。</p><small>${esc(notice.old_path)} → ${esc(notice.new_path)}</small><div><button class="btn" type="button" onclick="selectCaseFolder(${id}, '${context}')">手动修改</button><button class="btn" type="button" onclick="this.closest('.case-folder-recovery').remove()">知道了</button></div>`;
   panel.querySelector('.case-folder-summary')?.after(element);
   caseFolderClaimedNotices.delete(id);
 }
@@ -5237,8 +5242,9 @@ function renderCaseFolderUnboundPanel() {
   const bundleAction = caseId ? `openCaseDocumentBundleTool(${caseId})` : `toast('请先保存案件后再打开文书合集')`;
   const bindAction = caseId ? `selectCaseFolder(${caseId})` : `selectIntakeFolder(true)`;
   const pendingFolder = state.editing?.intake?.folderPath || "";
-  if (!caseId && state.editing?.isNew && !pendingFolder) {
-    panel.innerHTML = caseIntakeHtml();
+  const intake = !caseId && state.editing?.isNew ? caseIntakeHtml() : '';
+  if (intake && !pendingFolder) {
+    panel.innerHTML = intake;
     return;
   }
   panel.innerHTML = `<h3>案件文件夹与文书</h3>
@@ -5251,9 +5257,9 @@ function renderCaseFolderUnboundPanel() {
         <button class="btn" type="button" onclick="${bindAction}">${pendingFolder ? '重新选择文件夹' : '绑定案件文件夹'}</button>
       </div>
     </div>
-    ${!caseId && state.editing?.isNew ? caseIntakeHtml() : ''}`;
+    ${intake}`;
   makeDetailFieldsCopyable(panel);
-  if (!caseId && state.editing?.isNew) refreshIntake();
+  if (intake) refreshIntake();
 }
 let caseFolderMenuTrigger = null;
 let caseFolderMenuMotion = null;
@@ -6832,14 +6838,32 @@ async function exportContract() {
   }
 }
 
+// Render saved requests in the ordinary case's existing memo. Never feed this
+// projection to the editor or append it to the persisted user memo on save.
+function ordinaryCaseMemoPreview(item) {
+  if (item.case_kind && item.case_kind !== 'ordinary') return '';
+  const requests = (item.claims || []).map((claim, index) => {
+    const text = String(claim.claim_text || '').trim();
+    const code = String(claim.claim_code || '').trim();
+    const number = code || String(index + 1);
+    const prefix = /^\d+[.、．)]\s*\D|^（\d+）|^[一二三四五六七八九十]+、/.test(text)
+      ? '' : (/[.、．)）]$/.test(number) ? number : number + '.') + ' ';
+    const amount = [claim.amount_text, claim.amount_text && claim.currency].filter(Boolean).join(' ');
+    const extra = [amount, claim.calculation_basis, claim.legal_basis, claim.notes].filter(Boolean);
+    const body = text && text !== number ? text : '未提供请求正文';
+    return prefix + body + (extra.length ? '（' + extra.join('，') + '）' : '');
+  });
+  return [item.memo, requests.length && '请求事项\n' + requests.join('\n')].filter(Boolean).join('\n\n');
+}
+
 function detailHtml(tab, item) {
   if (tab === 'cases') {
     const basicLocked = !hasCaseClient(item);
     const awaitingClient = state.editing?.isNew && basicLocked;
     const manualStart = awaitingClient && !state.editing.intake?.applied && state.editing.inlineSection !== 'clients';
-    const basicSection = basicLocked
-      ? `<section class="detail-section case-section-locked" data-case-nav="基础信息"><h3 class="case-section-head case-section-head-locked"><span>基础信息</span><button class="case-section-edit case-section-edit-disabled" type="button" title="先完成“客户信息”添加与保存后方可编辑" disabled>${caseEditIcon()}</button></h3><div class="case-edit-note">请先在下方“客户信息”选定并保存委托客户，随后补充<b>案由</b>与<b>案件名称</b>。</div></section>`
-      : caseDetailSection('基础信息', 'basic', item, detailListHtml([
+    const basicSection = awaitingClient ? '' : caseDetailSection('基础信息', 'basic', item,
+      (basicLocked ? '<p class="case-edit-note">尚未指定委托人。可在下方“客户信息”中补充，已保存的案情仍可查看。</p>' : '') +
+      detailListHtml([
         ['案件名称', item.title],
         ['案件类型', item.case_type],
         ['当前阶段', item.current_stage || '待补充'],
@@ -6853,7 +6877,7 @@ function detailHtml(tab, item) {
         <h3>${caseDetailIcon('folder')}案件文件夹与文书</h3>
         <p class="muted">正在读取案件文件夹和归档文件…</p>
       </section>
-      ${awaitingClient ? '' : basicSection}
+      ${basicSection}
       ${manualStart ? `
         <section class="detail-section case-manual-start" id="case-detail-clients" data-case-inline-section="clients">
           <div><h3>手动录入</h3><p>也可以手动添加委托客户，再填写当事人、案由和案件名称。</p></div>
@@ -6861,7 +6885,7 @@ function detailHtml(tab, item) {
         </section>` : caseMiniTable('客户信息', 'clients', item, ['客户名称','统一社会信用代码'], customerRows(item))}
       ${caseMiniTable('当事人', 'parties', item, ['类别','地位','名称','统一社会信用代码/公民身份号码'], (item.parties || []).map(p => [p.party_group === 'client' ? '委托人' : '其他当事人', p.role, p.name, p.credit_code]))}
       ${caseNumbersSectionHtml(item)}
-      ${caseContactHub(item, true, { inlinePins: !state.editing?.isNew })}
+      ${caseContactHub(item, true, { inlinePins: !state.editing?.isNew, memoPreview: ordinaryCaseMemoPreview(item) })}
       ${recordList('待办事项', item.todos || [], t => `${fmt(t.remind_at)} ${t.todo_title || ''}`, [
         ['待办事项', t => t.todo_title],
         ['提醒时间', t => fmt(t.remind_at)],
@@ -7232,7 +7256,8 @@ function caseSectionHead(title, section, accessory = '') {
 }
 function caseDetailSection(title, section, item, content, accessory = '') {
   const editing = state.editing?.inlineSection === section;
-  const locked = section !== 'clients' && !hasCaseClient();
+  // A saved case can have no designated client. Keep the edit guard, but show its stored data.
+  const locked = !item.id && section !== 'clients' && !hasCaseClient(item);
   return `<section class="detail-section case-editable-section${locked ? ' case-section-locked' : ''}" id="case-detail-${section}" data-case-inline-section="${section}" data-case-nav="${esc(title)}">${caseSectionHead(title, section, accessory)}${editing ? caseSectionEditorHtml(section, item) : content}</section>`;
 }
 // A compact row shows the same column labels beside its values. Keep them out of the copied text.
@@ -7483,7 +7508,7 @@ function caseSectionEditorHtml(section, item) {
   } else if (section === 'numbers') {
     body = caseNumberEditorHtml(item);
   } else if (section === 'contacts') {
-    body = contactEditorHtml(item, { includeMemo: false });
+    body = contactEditorHtml(item, { includeMemo: (!item.case_kind || item.case_kind === 'ordinary') && Boolean(item.memo) });
   }
   return `<div class="case-section-editor">${body}</div>`;
 }
@@ -8258,7 +8283,8 @@ function caseContactHub(item, editable = false, options = {}) {
   // 系列案主表映射出的联系人不是新的联系人分组；它们默认归入第一个
   // “联调/诉讼/仲裁阶段”分组，并沿用统一的联系人表格展示。
   const mappedContacts = (item._seriesDetailMappedContacts || []).filter(contactGroupHasData);
-  const content = contactTableHtml(groups, contactData, { mappedContacts, inlinePins: options.inlinePins, includeMemo: Boolean(options.includeMemo) });
+  const view = options.memoPreview ? {...contactData, memo: options.memoPreview} : contactData;
+  const content = contactTableHtml(groups, view, { mappedContacts, inlinePins: options.inlinePins, includeMemo: Boolean(options.includeMemo || options.memoPreview) });
   return editable ? caseDetailSection('联系与备忘', 'contacts', item, content) : `<section class="detail-section contact-section"><h3><span>联系与备忘</span></h3>${content}</section>`;
 }
 async function loadHearingContactSection(item) {
@@ -8552,16 +8578,19 @@ function contactDisplayOptionsHtml(group, options = {}) {
   }).join('')}</div>`;
 }
 function contactSmartAddHtml() {
+  const input = "this.closest('.contact-smart-field').querySelector('[data-contact-smart-input]')";
+  const action = `<button class="btn primary" type="button" onclick="aiAddContactRow(${input})">AI 分列并添加</button>`;
   return `<div class="contact-smart-add">
     <span class="contact-smart-icon">${contactSparkIcon()}</span>
     <span class="contact-smart-label">智能录入</span>
     <div class="contact-smart-field">
       <textarea class="input" rows="2" data-contact-smart-input placeholder="粘贴姓名、部门、电话等信息，AI 自动整理为表格；Shift+Enter 换行" aria-label="粘贴整段联系人信息" autocomplete="off" onkeydown="handleContactSmartKey(event)"></textarea>
-      <button class="btn primary" type="button" onclick="aiAddContactRow(this.closest('.contact-smart-field').querySelector('[data-contact-smart-input]'))">AI 分列并添加</button>
+      ${recognitionActions(action, `aiAddContactRow(${input}, agent)`)}
     </div>
   </div>`;
 }
 function contactEditorRowHtml(row) {
+  const split = `<button class="btn contact-icon-btn contact-ai-btn" type="button" aria-label="AI 智能分列本行信息" title="AI 智能分列本行信息" onclick="aiSplitContactRow(this)">${contactSparkIcon()}<span>AI 分列</span></button>`;
   const group = row.group || {};
   const category = row.category || CONTACT_CATEGORIES[0];
   const groupId = contactGroupId(group) || newContactGroupId();
@@ -8576,7 +8605,9 @@ function contactEditorRowHtml(row) {
     <td class="contact-col-org"><div class="lookup-field"><input class="input contact-org-input" name="contact_organization" value="${esc(group.organization || '')}" placeholder="搜索或输入单位" aria-label="单位" autocomplete="off" oninput="lookupContactOrganizations(this)" onfocus="lookupContactOrganizations(this)"><div class="lookup-results court-lookup-results"></div></div></td>
     <td class="contact-col-email"><input class="input" name="contact_email" type="email" value="${esc(group.email || '')}" placeholder="邮箱" aria-label="邮箱" autocomplete="off"></td>
     <td class="contact-col-notes"><textarea class="input contact-edit-inline contact-notes-input" name="contact_notes" rows="${notesRows}" placeholder="备注" aria-label="备注" title="${esc(group.notes || '')}" oninput="resizeContactNote(this)">${esc(group.notes || '')}</textarea></td>
-    <td class="contact-col-actions"><div class="contact-row-actions"><button class="btn contact-icon-btn contact-ai-btn" type="button" aria-label="AI 智能分列本行信息" title="AI 智能分列本行信息" onclick="aiSplitContactRow(this)">${contactSparkIcon()}<span>AI 分列</span></button><button class="btn contact-icon-btn contact-sync-btn contact-sync-icon" type="button" aria-label="同步通讯录" title="同步到 iCloud 通讯录" onclick="syncContactToICloud(this)">${contactSyncIcon()}</button><button class="btn contact-icon-btn contact-row-remove" type="button" title="删除联系人" aria-label="删除联系人" onclick="removeContactRow(this)">${contactCloseIcon()}</button></div></td>
+    <td class="contact-col-actions"><div class="contact-row-actions">
+      ${recognitionActions(split, 'aiSplitContactRow(this.previousElementSibling, agent)', {refresh: false})}
+      <button class="btn contact-icon-btn contact-sync-btn contact-sync-icon" type="button" aria-label="同步通讯录" title="同步到 iCloud 通讯录" onclick="syncContactToICloud(this)">${contactSyncIcon()}</button><button class="btn contact-icon-btn contact-row-remove" type="button" title="删除联系人" aria-label="删除联系人" onclick="removeContactRow(this)">${contactCloseIcon()}</button></div></td>
   </tr>`;
 }
 function resizeContactNote(textarea) {
@@ -8859,10 +8890,10 @@ function contactRowPointerDown(event) {
   document.addEventListener('pointercancel', finish, true);
   handle.setPointerCapture?.(pointerId);
 }
-async function contactSplitRequest(text) {
+async function contactSplitRequest(text, agent = '') {
   return api('/api/case-manager/contacts/ai-split', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...recognitionHeaders(agent) },
     body: JSON.stringify({ text }),
   });
 }
@@ -8870,7 +8901,7 @@ function contactSplitRows(result) {
   const rows = Array.isArray(result.contacts) ? result.contacts : [result.contact];
   return rows.filter(row => row && ['name', 'department', 'organization', 'phone', 'email', 'notes'].some(key => String(row[key] || '').trim()));
 }
-function previewContactSplit(text, initialResult) {
+function previewContactSplit(text, initialResult, agent = '') {
   return new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.className = 'court-link-modal contact-split-modal show';
@@ -8886,7 +8917,7 @@ function previewContactSplit(text, initialResult) {
       const rows = contactSplitRows(result).map(row => ({...row}));
       result = {...result, contacts: rows};
       const labels = [['name','联系人'],['phone','电话'],['department','审级 / 部门 / 岗位'],['organization','单位'],['email','邮箱'],['notes','备注']];
-      overlay.innerHTML = `<section class="court-link-dialog court-case-detail-dialog contact-preview-dialog"><div class="court-link-head"><strong>智能分列预览</strong></div><div class="contact-preview-source"><strong>识别原文</strong><div tabindex="0">${esc(text)}</div></div><div class="contact-preview-hint">请核对并修改识别结果，确认后才会录入。重新识别会替换当前预览修改。${result.warning ? `<p>${esc(result.warning)}</p>` : ''}</div><div class="contact-preview-results">${rows.map((row, i) => `<section class="contact-preview-row"><strong>第 ${i+1} 行</strong><div class="contact-preview-grid">${labels.map(([key,label]) => `<label class="${key === 'notes' ? 'contact-preview-notes' : ''}"><span>${label}</span><textarea class="input" rows="${key === 'notes' ? '3' : '1'}" data-preview-row="${i}" data-preview-field="${key}" aria-label="第 ${i+1} 行 ${label}">${esc(row[key] || '')}</textarea></label>`).join('')}</div></section>`).join('') || '<p>未识别到联系人，请重新识别或取消。</p>'}</div><div class="contact-preview-footer"><p data-preview-error role="status"></p><div><button class="btn" data-cancel>撤销此次分列</button><button class="btn" data-retry>AI 重新识别</button><button class="btn primary" data-confirm ${rows.length ? '' : 'disabled'}>确认录入</button></div></div></section>`;
+      overlay.innerHTML = `<section class="court-link-dialog court-case-detail-dialog contact-preview-dialog"><div class="court-link-head"><strong>智能分列预览</strong></div><div class="contact-preview-source"><strong>识别原文</strong><div tabindex="0">${esc(text)}</div></div><div class="contact-preview-hint">请核对并修改识别结果，确认后才会录入。重新识别会替换当前预览修改。${result.warning ? `<p>${esc(result.warning)}</p>` : ''}</div><div class="contact-preview-results">${rows.map((row, i) => `<section class="contact-preview-row"><strong>第 ${i+1} 行</strong><div class="contact-preview-grid">${labels.map(([key,label]) => `<label class="${key === 'notes' ? 'contact-preview-notes' : ''}"><span>${label}</span><textarea class="input" rows="${key === 'notes' ? '3' : '1'}" data-preview-row="${i}" data-preview-field="${key}" aria-label="第 ${i+1} 行 ${label}">${esc(row[key] || '')}</textarea></label>`).join('')}</div></section>`).join('') || '<p>未识别到联系人，请重新识别或取消。</p>'}</div><div class="contact-preview-footer"><p data-preview-error role="status"></p><div><button class="btn" data-cancel>撤销此次分列</button><button class="btn" data-retry>${agent ? recognitionAgentNames[agent] : 'AI'} 重新识别</button><button class="btn primary" data-confirm ${rows.length ? '' : 'disabled'}>确认录入</button></div></div></section>`;
       overlay.querySelectorAll('[data-preview-field]').forEach(input => input.addEventListener('input', () => {
         rows[Number(input.dataset.previewRow)][input.dataset.previewField] = input.value;
       }));
@@ -8896,7 +8927,7 @@ function previewContactSplit(text, initialResult) {
         busy = true;
         overlay.querySelectorAll('button').forEach(button => button.disabled = true);
         overlay.querySelector('[data-preview-error]').textContent = '正在重新识别…';
-        try { result = await contactSplitRequest(text); render(); }
+        try { result = await contactSplitRequest(text, agent); render(); }
         catch (error) { render(); overlay.querySelector('[data-preview-error]').textContent = error.message || '重新识别失败，请重试'; }
         finally { busy = false; }
       };
@@ -8923,7 +8954,7 @@ function insertSplitContactRows(row, contacts) {
   if (search) filterContactTable(search);
   else updateContactTableCount(hub);
 }
-async function aiSplitContactRow(button) {
+async function aiSplitContactRow(button, agent = '') {
   const row = button?.closest?.('.contact-row');
   if (!row || button.disabled) return;
   const fields = ['name', 'department', 'organization', 'phone', 'email', 'notes'];
@@ -8933,17 +8964,17 @@ async function aiSplitContactRow(button) {
   if (!Object.values(before).some(value => value.trim())) { toast('请先填写姓名、单位、电话等信息再智能分列'); return; }
   const text = fields.map((key, index) => `${labels[index]}：${before[key]}`).join('\n');
   const oldHtml = button.innerHTML;
-  button.disabled = true;
+  setRecognitionBusy(button, true);
   button.setAttribute('aria-busy', 'true');
   button.textContent = '…';
   try {
-    let result = await contactSplitRequest(text);
+    let result = await contactSplitRequest(text, agent);
     if (!row.isConnected) return;
     if (JSON.stringify(read()) !== JSON.stringify(before)) {
       toast('本行内容已修改，分列结果未覆盖；请重新分列');
       return;
     }
-    result = await previewContactSplit(text, result);
+    result = await previewContactSplit(text, result, agent);
     if (!result || !row.isConnected) return;
     if (JSON.stringify(read()) !== JSON.stringify(before)) { toast('本行内容已修改，分列结果未覆盖；请重新分列'); return; }
     const contacts = contactSplitRows(result);
@@ -8953,35 +8984,41 @@ async function aiSplitContactRow(button) {
   } catch (e) {
     toast(e.message);
   } finally {
-    button.disabled = false;
+    setRecognitionBusy(button, false);
     button.removeAttribute('aria-busy');
     button.innerHTML = oldHtml;
   }
 }
-async function aiAddContactRow(input) {
+async function aiAddContactRow(input, agent = '') {
   if (!input || input.disabled) return;
+  const owner = state.editing;
+  const isCurrent = () => input.isConnected && state.editing === owner;
   const text = String(input.value || '').trim();
   if (!text) { toast('请先粘贴联系人整段信息'); return; }
   const button = input.closest('.contact-smart-field')?.querySelector('button');
   const oldLabel = button?.textContent;
   input.disabled = true;
-  if (button) { button.disabled = true; button.textContent = '正在分列…'; button.setAttribute('aria-busy', 'true'); }
+  if (button) {
+    setRecognitionBusy(button, true);
+    button.textContent = agent ? `${recognitionAgentNames[agent]} 分列中…` : '正在分列…';
+    button.setAttribute('aria-busy', 'true');
+  }
   try {
-    let result = await contactSplitRequest(text);
-    if (!input.isConnected) return;
-    result = await previewContactSplit(text, result);
-    if (!result || !input.isConnected) return;
+    let result = await contactSplitRequest(text, agent);
+    if (!isCurrent()) return;
+    result = await previewContactSplit(text, result, agent);
+    if (!result || !isCurrent()) return;
     const contacts = contactSplitRows(result);
     if (!contacts.length) throw new Error('未能从这段信息中识别出联系人');
     input.value = '';
     contacts.forEach(contact => addContactRow(input, contact));
     toast(result.warning || `已添加 ${contacts.length} 行，每行一个联系电话，请核对后保存`);
   } catch (e) {
-    toast(e.message);
+    if (isCurrent()) toast(e.message);
   } finally {
     input.disabled = false;
-    if (button) { button.disabled = false; button.textContent = oldLabel; button.removeAttribute('aria-busy'); }
-    if (input.isConnected) input.focus();
+    if (button) { setRecognitionBusy(button, false); button.textContent = oldLabel; button.removeAttribute('aria-busy'); }
+    if (isCurrent()) input.focus();
   }
 }
 function handleContactSmartKey(event) {
@@ -9332,14 +9369,22 @@ async function openEditor(tab, item = null) {
   notifyCaseManagerContext(item?.title || title, currentCaseManagerPageLabel());
   return editor;
 }
-function showMatterEditor(title, symbol, body, action, submit) {
+function showMatterEditor(title, symbol, body, action, submit, {agentMenu = false} = {}) {
   $('drawerTitle').innerHTML = `<span class="event-symbol">${courtIcon(symbol)}</span>${esc(title)}`;
   $('drawerHeadActions').replaceChildren();
-  $('drawerFoot').innerHTML = `
+  const primary = `<button class="btn primary" type="button">${caseHomeIcon('check')}${esc(action)}</button>`;
+  const foot = $('drawerFoot');
+  foot.innerHTML = `
     <button class="btn" type="button" onclick="closeEditor()">取消</button>
-    <button class="btn primary" type="button">${caseHomeIcon('check')}${esc(action)}</button>
+    ${agentMenu ? recognitionActions(primary) : primary}
   `;
-  $('drawerFoot').querySelector('.primary').onclick = submit;
+  foot.querySelector('.primary').onclick = () => submit();
+  const toggle = foot.querySelector('.recognition-toggle');
+  if (toggle) {
+    toggle.title = `选择智能体，${action}`;
+    toggle.setAttribute('aria-label', toggle.title);
+    toggle.onclick = () => toggleRecognitionMenu(toggle, submit, action);
+  }
   $('drawerBody').innerHTML = body;
   $('drawerMask').classList.add('show');
   $('drawer').classList.remove('detail-mode');
@@ -9352,6 +9397,8 @@ function showIntakeClosePrompt() {
   overlay.id = 'intakeClosePrompt';
   overlay.className = 'intake-close-overlay';
   overlay.innerHTML = `<div class="intake-close-dialog" role="alertdialog" aria-modal="true" aria-labelledby="intakeCloseTitle" aria-describedby="intakeCloseText"><div class="intake-close-icon" aria-hidden="true">!</div><h3 id="intakeCloseTitle">案件尚未创建</h3><p id="intakeCloseText">关闭后，本次识别结果和未保存的案件信息将丢失。继续填写并保存基础信息，即可创建案件。</p><div class="intake-close-actions"><button class="btn" type="button" data-discard>放弃并关闭</button><button class="btn primary" type="button" data-continue>继续填写</button></div></div>`;
+  if (state.editing?.intake?.task) overlay.querySelector('#intakeCloseText').textContent =
+    '关闭后会丢失本页的修改和选择。任务有效期内，仍可从任务中心重新打开原始草稿。';
   $('drawer').appendChild(overlay);
   const dismiss = () => { overlay.remove(); $('drawerCloseButton')?.focus(); };
   overlay.querySelector('[data-continue]').onclick = dismiss;
@@ -9369,6 +9416,8 @@ function closeEditor(discardIntake = false) {
   }
   caseDetailLoadSequence += 1;
   hideCaseFolderMenu(false, true);
+  state.editing?.taskProgress?.stop();
+  state.closeRecognitionMenu?.();
   state.editing?.hearingRecognitionGlow?.finish();
   state.editing?.renewalMaterials?.folderDialog?.close();
   if (state.editing?.renewalPoll) clearInterval(state.editing.renewalPoll);
@@ -9637,16 +9686,123 @@ function lookupHearingTypes(input, filter = false) {
   renderSimpleLookup(input.closest('.field').querySelector('.lookup-results'), types, input, '');
 }
 
+// Only the direct-recognition endpoint can opt this server into agent requests.
+// Older servers ignore the header and must never display the extension menu.
+const recognitionAgentNames = {workbuddy: 'WorkBuddy', codex: 'Codex'};
+let recognitionAgents = [], recognitionRevision = 0;
+async function refreshRecognitionAgents() {
+  const revision = ++recognitionRevision;
+  let flags;
+  try {
+    const response = await fetchWithTimeout('/api/ai-task-center/recognition', {cache: 'no-store'}, 5000);
+    if (response.ok) flags = await response.json();
+  } catch { /* Original controls stay available while offline. */ }
+  if (revision !== recognitionRevision) return;
+  recognitionAgents = Object.keys(recognitionAgentNames).filter(key => flags?.[key] === true);
+  state.closeRecognitionMenu?.();
+  document.querySelectorAll('.recognition-toggle').forEach(toggle => { toggle.hidden = !recognitionAgents.length; });
+}
+window.addEventListener('storage', event => {
+  if (event.key === 'stella.taskState' && document.querySelector('.recognition-toggle')) refreshRecognitionAgents();
+});
+function recognitionActions(button, run = '', {refresh = true} = {}) {
+  if (!window.StellaTaskCenter) return button;
+  if (refresh) refreshRecognitionAgents();
+  return `<div class="recognition-actions">${button}
+    <button type="button" class="recognition-toggle" ${refresh || !recognitionAgents.length ? 'hidden' : ''} aria-haspopup="menu" aria-expanded="false"
+      aria-label="选择识别方式" title="选择识别方式" ${run ? `onclick="toggleRecognitionMenu(this, agent => ${run})"` : ''}
+      onkeydown="if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); this.click(); }">
+      ${caseHomeIcon('right', 14)}
+    </button></div>`;
+}
+function toggleRecognitionMenu(toggle, run, action = '') {
+  const open = toggle.getAttribute('aria-expanded') === 'true';
+  state.closeRecognitionMenu?.();
+  if (open || toggle.disabled || !recognitionAgents.length) return;
+  const menu = document.createElement('div');
+  menu.className = 'case-folder-menu-host show recognition-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', toggle.getAttribute('aria-label'));
+  menu.innerHTML = recognitionAgents.map(key => `<button type="button" role="menuitem" tabindex="-1" data-recognition-agent="${key}">
+    <img src="/static/${key}-brand.png" width="18" height="18" alt="">${recognitionAgentNames[key]}
+  </button>`).join('');
+  if (action) {
+    const label = document.createElement('span');
+    label.textContent = action;
+    menu.prepend(label);
+  }
+  document.body.append(menu);
+  toggle.setAttribute('aria-expanded', 'true');
+  function placeMenu() {
+    const rect = toggle.getBoundingClientRect();
+    const gap = 6;
+    menu.style.left = Math.max(gap, Math.min(innerWidth - gap, rect.right) - menu.offsetWidth) + 'px';
+    menu.style.top = Math.max(gap, rect.bottom + menu.offsetHeight + gap < innerHeight
+      ? rect.bottom + gap : rect.top - menu.offsetHeight - gap) + 'px';
+  }
+  placeMenu();
+  const controller = new AbortController();
+  const options = {capture: true, signal: controller.signal};
+  const close = state.closeRecognitionMenu = (restoreFocus = false) => {
+    controller.abort();
+    visibility.disconnect();
+    menu.remove();
+    state.closeRecognitionMenu = null;
+    toggle.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) toggle.focus({preventScroll: true});
+  };
+  const visibility = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting && !controller.signal.aborted) close();
+  });
+  visibility.observe(toggle);
+  const outside = event => {
+    if (!menu.contains(event.target) && !toggle.contains(event.target)) close();
+  };
+  document.addEventListener('pointerdown', outside, options);
+  document.addEventListener('focusin', outside, options);
+  document.addEventListener('scroll', event => { if (event.target.contains(toggle)) placeMenu(); }, options);
+  window.addEventListener('resize', () => close(), options);
+  window.addEventListener('blur', () => close(), {signal: controller.signal});
+  const items = [...menu.querySelectorAll('button')];
+  menu.onkeydown = event => {
+    if (event.key === 'Tab') return close(true);
+    if (!['ArrowDown','ArrowUp','Home','End','Escape'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') return close(true);
+    const step = event.key === 'ArrowUp' ? -1 : 1;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : (items.indexOf(event.target) + step + items.length) % items.length;
+    items[next].focus();
+  };
+  items.forEach(item => {
+    item.onclick = () => {
+      close(true);
+      if (toggle.isConnected && !toggle.disabled) run(item.dataset.recognitionAgent);
+    };
+  });
+  items[0].focus({preventScroll: true});
+}
+function recognitionHeaders(agent) {
+  return agent ? {'X-Stella-Recognition-Agent': agent} : {};
+}
+function setRecognitionBusy(button, busy) {
+  button.disabled = busy;
+  const toggle = button.nextElementSibling;
+  if (toggle?.classList.contains('recognition-toggle')) toggle.disabled = busy;
+}
+
 const reminderRecognitionLabels = {todos: '待办事项', appeals: '上诉/异议期'};
 function noticeRecognizerHtml(tab) {
-  const {prefix, label, run} = {
-    todos: {prefix: 'reminder', label: '通知、邮件或文书', run: "recognizeReminderNotice('todos')"},
-    appeals: {prefix: 'reminder', label: '通知、邮件或文书', run: "recognizeReminderNotice('appeals')"},
-    hearings: {prefix: 'hearing', label: '开庭短信、微信通知或传票', run: 'recognizeHearingNotice()'},
-    preservations: {prefix: 'preservation', label: '财产保全情况告知书或短信', run: 'recognizePreservationNotice()'},
+  const {prefix, label} = {
+    todos: {prefix: 'reminder', label: '通知、邮件或文书'},
+    appeals: {prefix: 'reminder', label: '通知、邮件或文书'},
+    hearings: {prefix: 'hearing', label: '开庭短信、微信通知或传票'},
+    preservations: {prefix: 'preservation', label: '财产保全情况告知书或短信'},
   }[tab];
   const id = prefix + 'Notice';
   const button = 'recognize' + prefix[0].toUpperCase() + prefix.slice(1) + 'Btn';
+  const action = `<button class="btn notice-run" type="button" id="${button}" onclick="recognizeNotice('${tab}')">识别并填入${caseHomeIcon('right', 13)}</button>`;
   const hint = tab === 'todos' ? '仅有日期时默认 09:00，请核对提醒时间' : '识别结果填入下方，核对后保存';
   return `<details open class="reminder-notice">
     <summary>${contactSparkIcon()}AI 智能识别<span>${hint}</span>${caseHomeIcon('right', 14)}</summary>
@@ -9658,7 +9814,7 @@ function noticeRecognizerHtml(tab) {
         <button class="btn notice-file" type="button" onclick="this.previousElementSibling.click()">${caseHomeIcon('clip')}添加文件</button>
         <span>PDF、图片、TXT · 图片在本机识别文字</span>
         <button class="btn notice-clear" type="button" title="清空识别区" onclick="clearNoticeInput()">清空</button>
-        <button class="btn notice-run" type="button" id="${button}" onclick="${run}">识别并填入${caseHomeIcon('right', 13)}</button>
+        ${recognitionActions(action, `recognizeNotice('${tab}', agent)`)}
       </div>
     </div>
     <div class="notice-ai-result" id="${id}Result" role="status"></div>
@@ -9711,18 +9867,36 @@ function noticeFormData(textId) {
   state.editing.noticeFiles.forEach(file => form.append('files', file));
   return form;
 }
-async function recognizeReminderNotice(kind) {
+function recognizeNotice(kind, agent = '') {
+  if (kind === 'hearings') return recognizeHearingNotice(agent);
+  if (kind === 'preservations') return recognizePreservationNotice(agent);
+  return recognizeReminderNotice(kind, agent);
+}
+function currentNoticeDraft(owner, result) {
+  const files = owner.noticeFiles.slice();
+  const fields = () => [...$('drawerBody').querySelectorAll('input,textarea,select')].map(el => [el.value, el.checked]);
+  const before = JSON.stringify(fields());
+  return () => {
+    if (owner !== state.editing || !result.isConnected || !result.classList.contains('show')) return false;
+    if (files.length === owner.noticeFiles.length && files.every((file, i) => owner.noticeFiles[i] === file)
+        && JSON.stringify(fields()) === before) return true;
+    result.textContent = '识别期间内容已修改，已保留当前填写内容。请重新识别。';
+    return false;
+  };
+}
+async function recognizeReminderNotice(kind, agent = '') {
   if (!requireOnlineAction() || !reminderRecognitionLabels[kind]) return;
   const owner = state.editing;
   const button = $('recognizeReminderBtn'), result = $('reminderNoticeResult');
   if (!owner || owner.tab !== kind || button.disabled) return;
   const form = noticeFormData('reminderNoticeText');
-  button.disabled = true;
+  setRecognitionBusy(button, true);
+  const isCurrent = currentNoticeDraft(owner, result);
   result.classList.add('show');
-  result.textContent = '正在识别，请稍候…';
+  result.textContent = agent ? `正在使用 ${recognitionAgentNames[agent]} 识别…` : '正在识别，请稍候…';
   try {
-    const data = await api(`/api/case-manager/${kind}/recognize`, {method: 'POST', body: form});
-    if (state.editing !== owner || !result.isConnected || !result.classList.contains('show')) return;
+    const data = await api(`/api/case-manager/${kind}/recognize`, {method: 'POST', headers: recognitionHeaders(agent), body: form});
+    if (!isCurrent()) return;
     const item = data.item || {};
     if (item.case_id) setNamedValue('case_id', item.case_id);
     if (item.title && (kind !== 'todos' || item.case_id)) setNamedValue('title', item.title);
@@ -9732,14 +9906,14 @@ async function recognizeReminderNotice(kind) {
       if (item[name] !== undefined && item[name] !== null) setNamedValue(name, name === 'remind_at' ? toInputDateTime(item[name]) : String(item[name]));
     });
     $('caseLookupResults')?.classList.remove('show');
-    result.textContent = `识别完成。${data.ai?.used ? 'AI 已提取字段。' : 'AI 暂不可用，已使用本机规则识别。' + (data.ai?.error || '')} ${data.matched_case ? '已匹配案件：' + (data.matched_case.title || '') : (kind === 'todos' ? '未关联案件，将作为普通待办保存；也可选择关联案件。' : '未能唯一匹配案件，请选择或核对关联案件。')} 请核对日期、期限及其他字段后保存。`;
+    result.textContent = `识别完成。${data.ai?.used ? (recognitionAgentNames[agent] || 'AI') + ' 已提取字段。' : 'AI 暂不可用，已使用本机规则识别。' + (data.ai?.error || '')} ${data.matched_case ? '已匹配案件：' + (data.matched_case.title || '') : (kind === 'todos' ? '未关联案件，将作为普通待办保存；也可选择关联案件。' : '未能唯一匹配案件，请选择或核对关联案件。')} 请核对日期、期限及其他字段后保存。`;
     if (data.default_time) result.textContent += ' 原文未明确时刻，暂设为当天 09:00，请核对。';
     const errors = (data.files || []).filter(file => file.error).map(file => `${file.filename}：${file.error}`);
     if (errors.length) result.textContent += '\n文件读取提示：' + errors.join('；');
     toast(`已识别并填入${reminderRecognitionLabels[kind]}，请核对后保存`);
   } catch (error) {
-    if (state.editing === owner && result.isConnected) result.textContent = `识别失败：${error.message}`;
-  } finally { button.disabled = false; }
+    if (isCurrent()) result.textContent = `识别失败：${error.message}`;
+  } finally { setRecognitionBusy(button, false); }
 }
 
 // Parent calls only after this frame's load event. Source text is transient:
@@ -9754,31 +9928,26 @@ window.openSelectedTextRecognition = async function(kind, text) {
   switchTab(kind);
   const editor = await openEditor(kind);
   if (!editor || state.editing !== editor) return;
-  const config = {
-    hearings: ['hearingNoticeText', recognizeHearingNotice],
-    preservations: ['preservationNoticeText', recognizePreservationNotice],
-    todos: ['reminderNoticeText', () => recognizeReminderNotice('todos')],
-    appeals: ['reminderNoticeText', () => recognizeReminderNotice('appeals')],
-  }[kind];
-  $(config[0]).value = text;
-  await config[1]();
+  $('drawerBody').querySelector('.reminder-notice textarea').value = text;
+  await recognizeNotice(kind);
 };
 
-async function recognizeHearingNotice() {
+async function recognizeHearingNotice(agent = '') {
   if (!requireOnlineAction()) return;
   const owner = state.editing;
   const button = $('recognizeHearingBtn');
   const result = $('hearingNoticeResult');
   if (owner?.tab !== 'hearings' || !button || button.disabled || !result) return;
   const form = noticeFormData('hearingNoticeText');
-  button.disabled = true;
+  setRecognitionBusy(button, true);
   result.replaceChildren();
   result.classList.add('show');
-  const glow = startSummaryGenerationGlow(result, '正在识别开庭通知…', '正在提取开庭信息，请稍候…');
+  const isCurrent = currentNoticeDraft(owner, result);
+  const label = agent ? `正在使用 ${recognitionAgentNames[agent]} 识别开庭通知…` : '正在识别开庭通知…';
+  const glow = startSummaryGenerationGlow(result, label, '正在提取开庭信息，请稍候…');
   owner.hearingRecognitionGlow = glow;
-  const isCurrent = () => state.editing === owner && owner.hearingRecognitionGlow === glow && result.isConnected;
   try {
-    const data = await api('/api/case-manager/hearings/recognize', { method: 'POST', body: form });
+    const data = await api('/api/case-manager/hearings/recognize', { method: 'POST', headers: recognitionHeaders(agent), body: form });
     await glow.finish();
     if (!isCurrent()) return;
     applyHearingRecognition(data, owner);
@@ -9789,7 +9958,7 @@ async function recognizeHearingNotice() {
     if (isCurrent()) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
   } finally {
     if (owner.hearingRecognitionGlow === glow) owner.hearingRecognitionGlow = null;
-    button.disabled = false;
+    setRecognitionBusy(button, false);
   }
 }
 function applyHearingRecognition(data, owner) {
@@ -9835,33 +10004,32 @@ function hearingRecognitionSummary(data) {
     <br>机构：${esc(item.court || '-')}
     ${files ? `<br>文件：${files}` : ''}`;
 }
-async function recognizePreservationNotice() {
+async function recognizePreservationNotice(agent = '') {
   if (!requireOnlineAction()) return;
   const owner = state.editing;
   const button = $('recognizePreservationBtn');
-  if (button?.disabled) return;
   const result = $('preservationNoticeResult');
+  if (owner?.tab !== 'preservations' || !button || button.disabled || !result) return;
   const form = noticeFormData('preservationNoticeText');
-  if (button) button.disabled = true;
-  if (result) {
-    result.classList.add('show');
-    result.textContent = '正在使用 DeepSeek V4.1 Flash 识别财产保全告知信息...';
-  }
+  setRecognitionBusy(button, true);
+  const isCurrent = currentNoticeDraft(owner, result);
+  result.classList.add('show');
+  result.textContent = `正在使用 ${recognitionAgentNames[agent] || 'DeepSeek V4.1 Flash'} 识别财产保全告知信息…`;
   try {
-    const data = await api('/api/case-manager/preservations/recognize', { method: 'POST', body: form });
-    if (state.editing !== owner || !result?.isConnected || !result.classList.contains('show')) return;
+    const data = await api('/api/case-manager/preservations/recognize', { method: 'POST', headers: recognitionHeaders(agent), body: form });
+    if (!isCurrent()) return;
     for (const draft of [data.item, ...(data.items || [])]) {
       if (!draft) continue;
       draft.asset_content = formatPreservationText(draft.asset_content);
       draft.notes = formatPreservationText(draft.notes);
     }
     applyPreservationRecognition(data);
-    if (result) result.innerHTML = preservationRecognitionSummary(data);
+    result.innerHTML = preservationRecognitionSummary(data);
     toast('已识别并填入财产保全信息，请核对后保存');
   } catch (e) {
-    if (result) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
+    if (isCurrent()) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
   } finally {
-    if (button) button.disabled = false;
+    setRecognitionBusy(button, false);
   }
 }
 function applyPreservationRecognition(data) {
@@ -11447,7 +11615,9 @@ async function loadSeriesLookup(input) {
   const q=String(input.value||'').split(/[、,，]/).pop().trim();
   try {
     const data=await api(`/api/case-manager/series-options?kind=${encodeURIComponent(kind)}&q=${encodeURIComponent(q)}&limit=80`);
-    renderSeriesLookup(input,data.items||[],q,kind);
+    if (input.isConnected && input===document.activeElement && input.dataset.seriesLookup===kind && input.value.split(/[、,，]/).pop().trim()===q) {
+      renderSeriesLookup(input,data.items||[],q,kind);
+    }
   } catch(e) {}
 }
 function renderSeriesLookup(input,items,query,kind) {
@@ -11474,10 +11644,12 @@ function renderSeriesLookup(input,items,query,kind) {
 }
 function seriesPartyRowHtml(party={},prefix='seriesForm') {
   const rowId=`${prefix}Party${++seriesEditorRowSeed}`; const group=party.party_group==='client'?'client':'other';
-  return `<div class="series-party-row" data-series-party-row data-public-party-id="${Number(party.id)||''}">
-    <div class="series-party-group" role="group" aria-label="当事人类别">
+  const selector=`<div class="series-party-group" role="group" aria-label="当事人类别">
       ${[['client','委托人'],['other','其他当事人']].map(([key,label])=>`<label><input type="radio" name="${rowId}Group" data-party-group value="${key}" ${group===key?'checked':''} onchange="syncSeriesPartyLookup(this)"><span>${label}</span></label>`).join('')}
-    </div>
+    </div>`;
+  if(prefix==='seriesCreateParties') return seriesCreatePartyRow(rowId,group,selector,party);
+  return `<div class="series-party-row" data-series-party-row data-public-party-id="${Number(party.id)||''}">
+    ${selector}
     ${seriesLookupInput(`${rowId}Role`,party.role||'', 'party_roles','诉讼地位')}
     ${seriesLookupInput(`${rowId}Name`,party.name||'', group==='client'?'clients':'opponents','点击选择或搜索名称')}
     <input class="input" data-party-code value="${esc(party.credit_code||'')}" placeholder="证件/信用代码">
@@ -11589,7 +11761,7 @@ function showSeriesWorkspace() {
 }
 $('seriesWorkspaceBody')?.addEventListener('scroll', scheduleSeriesViewStateSync, { passive: true });
 async function closeSeriesWorkspace() {
-  if(state.seriesClosing)return;
+  if(state.seriesClosing || state.seriesWorkspace?.submitting)return;
   const workspace=state.seriesWorkspace,ticket=state.seriesWorkspaceLoadCounter;
   state.seriesClosing=true;
   try{await flushSeriesTableEditors();}catch(e){toast(e.message);state.seriesClosing=false;return;}
@@ -11614,7 +11786,6 @@ async function closeSeriesWorkspace() {
   state.seriesStageFilter = '';
   state.seriesMobileCardLayout = null;
   state.seriesSelectedChildIds.clear();
-  state.seriesCreateImportPreview = null;
   state.seriesColumnFilters = {};
   state.seriesSortKey = '';
   state.seriesSortRules = [];
@@ -11637,33 +11808,18 @@ async function closeSeriesWorkspace() {
   // A blur save may still be in flight as the workspace closes.
   Promise.allSettled([...seriesPendingCellSaves]).then(() => loadList()).catch(error => toast(error.message));
 }
-function openNewSeries() {
-  if (!requireOnlineAction()) return;
-  clearSeriesHash();
-  state.seriesWorkspace = { creating: true };
-  state.seriesCreateImportPreview = null;
-  showSeriesWorkspace();
-  $('seriesWorkspaceNav').hidden = true;
-  $('seriesWorkspaceTitle').textContent = '新增系列案件';
-  $('seriesWorkspaceSubtitle').textContent = '先设置共同当事人，也可直接上传电子表格生成首批子案';
-  $('seriesWorkspaceActions').innerHTML = `<button class="btn series-close-btn" onclick="closeSeriesWorkspace()">取消</button><button class="btn primary" id="seriesCreateButton" onclick="createSeriesFromForm()">创建系列</button>`;
-  $('seriesWorkspaceBody').innerHTML = seriesParentFormHtml({}, true);
-  activateSeriesLookups($('seriesWorkspaceBody'));
-  notifySeriesWorkspaceContext();
-}
-function seriesParentFormHtml(data = {}, creating = false) {
+function seriesParentFormHtml(data = {}) {
   const profile = data.profile || {};
   const contactData = seriesPublicContactData(data);
   return `<div class="series-form-notice" id="seriesFormNotice" role="alert" aria-live="assertive"></div><section class="series-detail-block"><div class="series-form-grid">
-    <div class="full"><label>共同当事人</label>${seriesPartyEditorHtml(data.parties||[],'seriesFormParties',creating)}</div>
+    <div class="full"><label>共同当事人</label>${seriesPartyEditorHtml(data.parties||[],'seriesFormParties',false)}</div>
     <div class="full"><label>系列案件名称 *</label><input class="input" id="seriesFormTitle" value="${esc(data.title || '')}" placeholder="例如：某公司商品房预售合同系列纠纷"></div>
     <div><label>案件类型（案由）</label>${seriesLookupInput('seriesFormCaseType',data.case_type||'','case_types','点击选择或搜索案由')}</div>
     <div><label>当前阶段（系列层）</label>${seriesLookupInput('seriesFormStage',data.current_stage||'','stages','可留空，由子案进度汇总')}</div>
     <div class="full"><label>共同基本案情</label><textarea class="input" id="seriesFormFacts">${esc(profile.common_facts || '')}</textarea></div>
     <div class="full"><label>共同合同条款</label><textarea class="input" id="seriesFormContract">${esc(profile.common_contract_terms || '')}</textarea></div>
-    <div class="full"><label>共同诉讼/仲裁请求</label>${creating?'<textarea class="input" id="seriesFormClaims" placeholder="每行：请求编号 [Tab] 请求内容 [Tab] 金额 [Tab] 币种 [Tab] 计算口径 [Tab] 依据 [Tab] 备注"></textarea>':seriesPublicClaimEditorHtml(data.common_claims||[])}</div>
+    <div class="full"><label>共同诉讼/仲裁请求</label>${seriesPublicClaimEditorHtml(data.common_claims||[])}</div>
     <div class="full"><label>共同联系与备忘</label><div class="series-paste-help" style="margin:4px 0 9px">与普通案件使用相同的联系人分类、字段和通讯录同步能力；这里记录的是整个系列共同适用的信息。</div>${contactEditorHtml(contactData,{includeDisplayColumns:false,publicEditor:true})}</div>
-    ${creating ? `<div class="full"><label>首批子案</label><div class="series-import-create"><div class="series-import-create-head"><div><strong>上传电子表格智能识别</strong><div class="series-paste-help">自动识别表头、当事人、案号、阶段、标的金额和本系列自定义列。</div></div><button class="btn primary" type="button" onclick="$('seriesInitialImportFile').click()">选择 Excel 文件</button></div><input type="file" id="seriesInitialImportFile" accept=".xlsx" hidden onchange="previewInitialSeriesImport(this.files?.[0])"><div id="seriesInitialImportPreview"></div></div><details style="margin-top:10px"><summary class="series-paste-help" style="cursor:pointer">也可以直接从表格复制后粘贴</summary><textarea class="input" id="seriesFormChildren" style="min-height:130px;margin-top:8px" placeholder="每行：子案编号 [Tab] 子案名称 [Tab] 当前阶段 [Tab] 委托人 [Tab] 对方 [Tab] 案号 [Tab] 受理机构 [Tab] 侧重点 [Tab] 备忘"></textarea><div class="series-paste-help">多名当事人可用“、”分隔。</div></details></div>` : ''}
   </div></section>`;
 }
 function seriesAssociatedParties(data={}) {
@@ -11687,7 +11843,8 @@ function parseSeriesParties(value) {
   return tabLines(value).map(cols => ({ party_group: cols[0] === '委托人' || cols[0] === 'client' ? 'client' : 'other', role: cols[1] || '', name: cols[2] || '', credit_code: cols[3] || '' })).filter(p => p.name || p.role);
 }
 function parseSeriesCommonClaims(value) {
-  return tabLines(value).map(cols => ({ claim_code:cols[0]||'', claim_text:cols[1]||'', amount_text:cols[2]||'', currency:cols[3]||'CNY', calculation_basis:cols[4]||'', legal_basis:cols[5]||'', notes:cols[6]||'' })).filter(c => c.claim_text || c.amount_text);
+  const rows = String(value||'').split(/\r?\n/).map(line=>line.split('\t').map(cell=>cell.trim()));
+  return rows.map(cols => cols.length===1 ? ['',cols[0]] : cols).map(cols => ({ claim_code:cols[0]||'', claim_text:cols[1]||'', amount_text:cols[2]||'', currency:cols[3]||'CNY', calculation_basis:cols[4]||'', legal_basis:cols[5]||'', notes:cols[6]||'' })).filter(c => c.claim_text || c.amount_text);
 }
 const SERIES_PUBLIC_CLAIM_FIELDS = {
   claim_code:'请求编号', claim_text:'请求内容', amount_text:'金额', currency:'币种',
@@ -11748,71 +11905,6 @@ function collectSeriesPublicContactFields(root = document) {
     party_contact: serializeContactGroups(contacts, 'party'),
     memo,
   };
-}
-function collectSeriesParentForm(includeChildren = false) {
-  const contacts = collectSeriesPublicContactFields($('seriesWorkspaceBody') || document);
-  const body = {
-    title: $('seriesFormTitle')?.value.trim() || '', case_type: $('seriesFormCaseType')?.value.trim() || '', current_stage: $('seriesFormStage')?.value.trim() || '',
-    court_contact: contacts.court_contact, party_contact: contacts.party_contact, memo:contacts.memo,
-    profile: { common_facts:$('seriesFormFacts')?.value.trim() || '', common_contract_terms:$('seriesFormContract')?.value.trim() || '', series_memo:contacts.memo },
-    parties: collectSeriesPartyEditor('seriesFormParties'), common_claims: parseSeriesCommonClaims($('seriesFormClaims')?.value)
-  };
-  if (includeChildren) {
-    body.children = tabLines($('seriesFormChildren')?.value||'').map((cols, index) => {
-      const clients = String(cols[3] || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
-      const opponents = String(cols[4] || '').split(/[、,，]/).map(x => x.trim()).filter(Boolean);
-      return { series_code:cols[0] || String(index + 1).padStart(3,'0'), display_name:cols[1] || '', current_stage:cols[2] || '',
-        parties:[...clients.map(name => ({party_group:'client',role:'委托人',name})), ...opponents.map(name => ({party_group:'other',role:'对方当事人',name}))],
-        case_numbers:(cols[5] || cols[6]) ? [{case_no:cols[5]||'',court:cols[6]||''}] : [], case_focus:cols[7]||'', memo:cols[8]||'' };
-    }).filter(c => c.display_name);
-    body.initial_import_preview_id = state.seriesCreateImportPreview?.preview_id || '';
-  }
-  return body;
-}
-function renderInitialSeriesImportPreview(){const host=$('seriesInitialImportPreview');if(!host)return;const data=state.seriesCreateImportPreview;if(!data){host.innerHTML='';return;}const amountColumns=(data.columns||[]).filter(c=>c.semantic_type==='amount');const samples=(data.samples||[]).slice(0,4);const sampleColumns=(data.columns||[]).slice(0,6);host.innerHTML=`<div class="series-import-preview"><strong>已识别 ${Number(data.counts?.children||0)} 个子案、${Number(data.counts?.columns||0)} 列</strong>${amountColumns.length?`<div class="series-paste-help" style="margin-top:5px">金额汇总列：${amountColumns.map(c=>esc(c.label)).join('、')}</div>`:''}${data.errors?.length?`<div class="series-risk" style="margin-top:6px">发现 ${data.errors.length} 个错误，请修改文件后重新上传。</div>`:`<div class="series-paste-help" style="margin-top:5px">创建系列后，主表将自动采用这些列。</div>`}${samples.length?`<div style="overflow:auto;margin-top:8px"><table class="series-import-map"><thead><tr>${sampleColumns.map(c=>`<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${samples.map(row=>`<tr>${sampleColumns.map(c=>`<td>${esc(row[c.key]||'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:''}<button class="btn" type="button" style="margin-top:8px" onclick="state.seriesCreateImportPreview=null;renderInitialSeriesImportPreview()">移除该文件</button></div>`;}
-async function previewInitialSeriesImport(file){if(!file)return;const form=new FormData();form.append('file',file);try{const data=await api('/api/case-manager/series-create/import-preview',{method:'POST',body:form});state.seriesCreateImportPreview=data;renderInitialSeriesImportPreview();toast(data.errors?.length?'表格存在错误，尚不能创建':'已智能识别首批子案');}catch(e){toast(e.message);}finally{if($('seriesInitialImportFile'))$('seriesInitialImportFile').value='';}}
-function setSeriesFormNotice(message='') {
-  const notice=$('seriesFormNotice');
-  if(!notice)return;
-  notice.textContent=String(message||'');
-  notice.classList.toggle('show',!!message);
-  if(message)$('seriesWorkspaceBody')?.scrollTo({top:0,behavior:'smooth'});
-}
-function setSeriesCreateBusy(busy) {
-  const button=$('seriesCreateButton');
-  if(!button)return;
-  button.disabled=!!busy;
-  button.textContent=busy?'正在创建…':'创建系列';
-}
-async function createSeriesFromForm() {
-  const body = collectSeriesParentForm(true);
-  setSeriesFormNotice('');
-  if (!body.title) {
-    setSeriesFormNotice('请填写系列案件名称');
-    $('seriesFormTitle')?.focus();
-    return toast('请填写系列案件名称');
-  }
-  if(state.seriesCreateImportPreview?.errors?.length){
-    setSeriesFormNotice('请先修正首批子案表格中的错误');
-    return toast('请先修正首批子案表格中的错误');
-  }
-  setSeriesCreateBusy(true);
-  try {
-    const data = await api('/api/case-manager/series', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    toast('系列案件已创建');
-    await refreshAll();
-    await openSeriesWorkspace(data.id);
-  } catch (e) {
-    const message=e?.message||'系列案件创建失败，请稍后重试';
-    setSeriesFormNotice(message);
-    toast(message);
-    if(/名称|同名/.test(message)){
-      $('seriesFormTitle')?.focus();
-      $('seriesFormTitle')?.select();
-    }
-  } finally {
-    setSeriesCreateBusy(false);
-  }
 }
 function offlineSeriesData(id) {
   const item = offlineCaseById(id);
@@ -12154,7 +12246,8 @@ function seriesIcon(name) {
     back:'m14.5 5-7 7 7 7', down:'m6 9 6 6 6-6', next:'m9 5 7 7-7 7',
     edit:'m15 5 4 4M4 20l4.6-1.1L20 7.5a2.8 2.8 0 0 0-4-4L4.9 15Z',
     done:'m4 12 5 5L20 6', add:'M12 5v14M5 12h14',
-    intake:'M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M3 3h18v4H3zM12 11v6m-3-3h6',
+    upload:'M12 16V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
+    shield:'m12 3 8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6l8-3Zm-3 9 2 2 4-4',
     agenda:'M7 3v4m10-4v4M3 10h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 14h2m3 0h2m-7 3h2',
     overdue:'M12 7v5l3 2m6-2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     upcoming:'M4 4h16v16H4zM8 2v4m8-4v4M4 9h16M8.5 14l2.5 2.5 4.5-5',
@@ -12212,7 +12305,7 @@ async function filterSeriesChildren(control) {
   renderSeriesChildTable();
 }
 function seriesIntakeButtonHtml() {
-  return isOfflineReadonly() ? '' : `<button type="button" class="series-intake-entry" onclick="openSeriesIntake()">${seriesIcon('intake')}材料收案</button>`;
+  return isOfflineReadonly() ? '' : `<button type="button" class="series-intake-entry" aria-controls="seriesSide" title="用 AI 识别案件材料，也可粘贴正文或上传单份文件" onclick="openSeriesIntake()">${seriesIcon('ai')}AI 快捷收案</button>`;
 }
 function seriesWorkspaceRibbonTabsHtml() {
   if(state.seriesWorkspaceTab!=='children')return '';
@@ -12234,7 +12327,7 @@ function seriesPublicInfoHtml(data) {
       <button type="button" class="btn" onclick="cancelSeriesPublicEdit()">取消</button>
       <button type="button" class="btn primary" onclick="saveSeriesTemplate()">保存公共信息</button>
     </div>
-    ${seriesParentFormHtml(data,false)}
+    ${seriesParentFormHtml(data)}
   </div>`;
   const stats=data.stats||{}, profile=data.profile||{}, contactData=seriesPublicContactData(data);
   const offline=isOfflineReadonly();
@@ -15206,13 +15299,13 @@ function seriesImportDiffHtml(diff){
   const rows=changes.map(change=>`<tr><td><span class="series-import-change-badge ${esc(change.type||'')}">${change.type==='added'?'新增':change.type==='updated'?'修改':'删除'}</span></td><td><strong>${esc(change.code||'—')}</strong><br><span class="series-paste-help">${esc(change.name||'未命名子案')}</span></td><td>${seriesImportDiffFields(change)}</td></tr>`).join('');
   return `<section class="series-detail-block"><h3>写入前差异预览</h3><div class="series-import-summary">${stat('新增行','added','added')}${stat('修改行','updated','updated')}${stat('删除行','deleted','deleted')}${stat('保持不变','unchanged','')}</div>${summary.deleted?`<div class="series-import-safety is-danger"><strong>注意：${Number(summary.deleted)} 行在 Excel 中已不存在。</strong><br>确认后将先移入案件垃圾站，不会立即物理删除；需要时可从“导入历史”一键回退。</div>`:''}${!diff.deletions_enabled?'<div class="series-import-safety"><strong>当前文件没有可识别的编号列。</strong><br>为避免误更新，已有系列要求保留“编号/序号/子案编号”列。</div>':''}${rows?`<div class="series-import-diff"><table><thead><tr><th>动作</th><th>编号 / 子案</th><th>字段变化（当前值 → 导入值）</th></tr></thead><tbody>${rows}</tbody></table></div>${diff.truncated?'<p class="series-paste-help">变化较多，仅展示前 300 条；统计数字仍为完整结果。</p>':''}`:'<p class="series-paste-help">没有检测到字段变化，确认后仍会保存一个可回退版本。</p>'}</section>`;
 }
-function seriesImportSampleHtml(data){
+function seriesImportSampleHtml(data,compact=false){
   const samples=data?.samples||[],columns=data?.columns||[];
   if(!samples.length)return '<section class="series-detail-block"><h3>内容预览</h3><p class="series-paste-help">没有读取到有效数据行。</p></section>';
-  const tableWidth=Math.max(760,62+columns.reduce((sum,column)=>sum+Math.max(120,Math.min(260,Number(column.width)||150)),0));
+  const tableWidth=compact ? 0 : Math.max(760,62+columns.reduce((sum,column)=>sum+Math.max(120,Math.min(260,Number(column.width)||150)),0));
   const headers=columns.map(column=>`<th>${esc(column.label||column.key)}</th>`).join('');
   const rows=samples.map(row=>`<tr><td class="series-import-row-head">第 ${Number(row._row)||'—'} 行</td>${columns.map(column=>`<td>${seriesImportDiffValue(row[column.key]??'')}</td>`).join('')}</tr>`).join('');
-  return `<section class="series-detail-block"><h3>内容预览（前 ${samples.length} 行 / 全部 ${columns.length} 列）</h3><div class="series-import-sample"><div class="series-import-sample-note">已读取 Excel 第 ${Number(samples[0]._row)||'—'} 至第 ${Number(samples[samples.length-1]._row)||'—'} 行；下方保留全部字段，横向滚动可查看右侧列。</div><table style="min-width:${tableWidth}px"><thead><tr><th class="series-import-row-head">Excel行</th>${headers}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  return `<section class="series-detail-block"><h3>内容预览（前 ${samples.length} 行 / 全部 ${columns.length} 列）</h3><div class="series-import-sample"><div class="series-import-sample-note">已读取 Excel 第 ${Number(samples[0]._row)||'—'} 至第 ${Number(samples[samples.length-1]._row)||'—'} 行；下方保留全部字段，横向滚动可查看右侧列。</div><table${compact ? '' : ` style="min-width:${tableWidth}px"`}><thead><tr><th class="series-import-row-head">Excel行</th>${headers}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 function seriesImportHistoryOperationLabel(operation){return operation==='history_restore'?'回退前版本':'Excel 导入前版本';}
 function seriesImportHistorySummary(item){const summary=item.summary||{};return `新增 ${Number(summary.added||0)} · 修改 ${Number(summary.updated||0)} · 删除 ${Number(summary.deleted||0)}${summary.restored_history_id?` · 回退版本 #${Number(summary.restored_history_id)}`:''}`;}
@@ -15277,6 +15370,289 @@ function archiveSeries(){
 }
 async function openSeriesForArchive(seriesId){ await openSeriesWorkspace(seriesId); if(state.seriesWorkspace?.id===seriesId) await archiveSeries(); }
 async function deleteSeries(seriesId){openCaseActionDialog('series_delete',[Number(seriesId)],'确定删除该系列及全部子案？删除后进入垃圾站并保留原状态。');}
+// The creation draft and all pending previews belong to one opening of this workspace.
+function openNewSeries() {
+  if (!requireOnlineAction()) return;
+  clearSeriesHash();
+  state.seriesWorkspaceLoadCounter = (state.seriesWorkspaceLoadCounter || 0) + 1;
+  state.seriesWorkspace = {creating:true, file:null, submitting:false};
+  showSeriesWorkspace();
+  $('seriesWorkspaceNav').hidden = true;
+  $('seriesWorkspaceTitle').textContent = '新增系列案件';
+  $('seriesWorkspaceSubtitle').textContent = '填写系列名称即可创建，其余信息可随时补充。';
+  $('seriesWorkspaceActions').innerHTML = `
+    <button class="btn series-close-btn" onclick="closeSeriesWorkspace()">取消</button>
+    <button class="btn primary" id="seriesCreateButton" onclick="createSeriesFromForm()">创建系列</button>`;
+  const root = $('seriesWorkspaceBody');
+  root.innerHTML = seriesCreateFormHtml();
+  root.scrollTop = 0;
+  activateSeriesLookups(root);
+  root.querySelectorAll('.series-create-extra > details').forEach(section=>{
+    section.addEventListener('toggle',()=>{
+      if (section.open) return updateContactScrollHints(section);
+      const fields = section.querySelectorAll('input[name],input[data-public-claim-field],textarea');
+      const filled = [...fields].some(input=>input.value.trim() && input.dataset.publicClaimField!=='currency');
+      section.querySelector('summary small').textContent = filled ? '已填写' : '';
+    });
+  });
+  notifySeriesWorkspaceContext();
+  if (matchMedia('(pointer:fine)').matches) $('seriesFormTitle').focus({preventScroll:true});
+}
+
+function seriesCreatePartyRow(id, group, selector, party) {
+  return `<div class="series-create-party" data-series-party-row>
+    <div class="series-create-row">${selector}
+      <button type="button" class="series-create-remove" aria-label="移除当事人" title="移除当事人"
+        onclick="this.closest('[data-series-party-row]').remove()">${seriesIcon('trash')}</button>
+    </div>
+    <div class="series-form-grid">
+      <div class="full"><label for="${id}Name">当事人名称</label>
+        ${seriesLookupInput(id+'Name',party.name,group==='client'?'clients':'opponents','搜索已有档案，或直接输入新名称')}</div>
+      <div><label for="${id}Role">诉讼地位</label>${seriesLookupInput(id+'Role',party.role,'party_roles','选择或输入诉讼地位')}</div>
+      <div><label for="${id}Code">证件号码或统一社会信用代码</label>
+        <input class="input" id="${id}Code" data-party-code value="${esc(party.credit_code||'')}" placeholder="选择档案后可自动填入"></div>
+    </div>
+  </div>`;
+}
+
+function seriesCreateSection(icon, title, contents) {
+  return `<details class="series-create-section">
+    <summary>${caseDetailIcon(icon)}<span>${title}</span><small></small>${seriesIcon('down')}</summary>
+    <div class="series-form-grid"><div class="full">${contents}</div></div>
+  </details>`;
+}
+
+function seriesCreateFormHtml() {
+  return `<div class="series-form-notice" id="seriesFormNotice" role="alert"></div>
+  <div class="series-create" id="seriesCreateForm" oninput="clearSeriesCreateNotice()">
+    <div class="series-create-main">
+      <section class="series-create-card series-create-basic">
+        <h2>${caseDetailIcon('folder')}系列信息</h2>
+        <div class="series-form-grid">
+          <div class="full">
+            <label for="seriesFormTitle">系列案件名称 <span class="series-create-required">必填</span></label>
+            <input class="input" id="seriesFormTitle" required autocomplete="off" placeholder="如锦园项目商品房买卖合同系列纠纷">
+          </div>
+          <div><label for="seriesFormCaseType">案由</label>${seriesLookupInput('seriesFormCaseType','','case_types','选择或搜索案由')}</div>
+          <div><label for="seriesFormStage">系列阶段</label>${seriesLookupInput('seriesFormStage','','stages','系列阶段')}</div>
+        </div>
+      </section>
+      <section class="series-create-card series-create-parties">
+        <div class="series-create-row">
+          <h2>${caseDetailIcon('parties')}共同当事人</h2>
+          <button type="button" class="series-create-add" onclick="addSeriesPartyRow('seriesCreateParties');
+            $('seriesCreateParties').lastElementChild.querySelector('[data-series-lookup]').focus()">${seriesIcon('add')}添加当事人</button>
+        </div>
+        <div id="seriesCreateParties">${seriesPartyRowHtml({party_group:'client'},'seriesCreateParties')}</div>
+      </section>
+      <section class="series-create-card series-create-extra" aria-label="其他共同信息">
+        ${seriesCreateSection('notes','共同案情与合同条款',`<label for="seriesFormFacts">共同基本案情</label>
+          <textarea class="input" id="seriesFormFacts" placeholder="各子案共有的交易背景、履约情况和争议焦点"></textarea>
+          <label for="seriesFormContract">共同合同条款</label>
+          <textarea class="input" id="seriesFormContract" placeholder="粘贴各子案适用的合同条款"></textarea>`)}
+        ${seriesCreateSection('ledger','共同诉讼或仲裁请求',seriesPublicClaimEditorHtml([]))}
+        ${seriesCreateSection('contacts','共同联系人与备忘',contactEditorHtml({}, {includeDisplayColumns:false,publicEditor:true}))}
+      </section>
+    </div>
+    <aside class="series-create-tools" aria-label="添加子案">
+      <section class="series-create-card series-create-intake">
+        <div class="series-intake-art" aria-hidden="true"><i></i><b></b><span>${seriesIcon('ai')}</span></div>
+        <h2>AI 快捷收案</h2>
+        <p>选择通知书或传票，提取案号与当事人。核对后再生成子案。</p>
+        <label class="series-create-row">
+          <span>创建后打开 AI 快捷收案</span>
+          <input type="checkbox" role="switch" id="seriesCreateIntake" onchange="syncSeriesCreateButton()">
+        </label>
+      </section>
+      <section class="series-create-card series-create-batch">
+        <div class="series-create-row"><h2>${seriesIcon('children')}首批子案</h2><span id="seriesCreateCount" aria-live="polite">可选</span></div>
+        <p>已有子案清单时，可与系列一起创建。</p>
+        <input type="file" id="seriesInitialImportFile" accept=".xlsx" hidden
+          onchange="previewInitialSeriesImport(this.files[0]);this.value=''">
+        <button class="series-intake-drop" type="button" id="seriesCreateExcel" onclick="$('seriesInitialImportFile').click()"
+          ondragover="event.preventDefault();this.classList.add('dragging')" ondragleave="this.classList.remove('dragging')"
+          ondrop="event.preventDefault();this.classList.remove('dragging');previewInitialSeriesImport(event.dataTransfer.files[0],event.dataTransfer.files.length)">
+          <span>${seriesIcon('upload')}</span><strong>选择或拖入 Excel 表格</strong>
+          <small>支持 .xlsx，自动识别表头和金额列</small>
+        </button>
+        <div id="seriesInitialImportPreview" aria-live="polite"></div>
+        <details class="series-create-section" id="seriesCreatePaste">
+          <summary>${caseDetailIcon('memo')}<span>从表格粘贴子案</span>${seriesIcon('down')}</summary>
+          <p id="seriesCreateOrder">按以下列顺序粘贴数据行，不含表头。编号可留空，多名当事人用顿号分隔。</p>
+          <ol>${['编号','子案名称','阶段','委托人','对方','案号','受理机构','侧重点','备忘'].map(name=>`<li>${name}</li>`).join('')}</ol>
+          <textarea class="input" id="seriesFormChildren" rows="4" aria-label="粘贴子案" aria-describedby="seriesCreateOrder"
+            placeholder="从 Excel 复制后粘贴到这里" oninput="syncSeriesCreateChildren()"></textarea>
+          <p id="seriesCreatePasteStatus" aria-live="polite"></p>
+        </details>
+      </section>
+    </aside>
+  </div>`;
+}
+
+function parseSeriesCreateChildren(text, preview) {
+  const children = [];
+  const used = new Set(preview?.series_codes || preview?.samples?.map(row=>row.series_code));
+  const rows = text.split(/\r?\n/).map((line,i)=>({line:i+1, cols:line.split('\t').map(v=>v.trim())}))
+    .filter(row=>row.cols.some(Boolean));
+  if (rows.length && !preview?.series_codes && preview?.counts?.children > preview?.samples?.length) {
+    return {error:'当前服务只能核对前几行编号。请重启 Stella 后混合导入，或将子案合并到一份表格。'};
+  }
+  // Reserve explicit codes before numbering blank cells, even when the explicit row comes last.
+  for (const {line,cols} of rows) {
+    const code = cols[0];
+    if (!cols[1]) return {error:`第 ${line} 行缺少子案名称，请将名称放在第 2 列。`};
+    if (cols.slice(9).some(Boolean)) return {error:`第 ${line} 行超过 9 列，请检查列顺序或上传 Excel。`};
+    if (code && used.has(code)) return {error:`第 ${line} 行编号“${code}”重复，请修改或留空。`};
+    if (code) used.add(code);
+  }
+  let next = 1;
+  for (const {cols} of rows) {
+    let code = cols[0];
+    if (!code) {
+      do { code = String(next++).padStart(3,'0'); } while (used.has(code));
+      used.add(code);
+    }
+    const people = (value,party_group,role) => (value||'').split(/[、,，]/).map(v=>v.trim())
+      .filter(Boolean).map(name=>({name,party_group,role}));
+    children.push({
+      series_code:code, display_name:cols[1], current_stage:cols[2]||'',
+      parties:[...people(cols[3],'client','委托人'),...people(cols[4],'other','对方当事人')],
+      case_numbers:cols[5]||cols[6] ? [{case_no:cols[5]||'',court:cols[6]||''}] : [],
+      case_focus:cols[7]||'', memo:cols[8]||''
+    });
+  }
+  return {children};
+}
+
+function syncSeriesCreateChildren() {
+  const file = state.seriesWorkspace.file;
+  const result = parseSeriesCreateChildren($('seriesFormChildren').value,file?.preview);
+  const pasted = result.children?.length || 0;
+  const count = pasted + Number(file?.preview?.counts?.children || 0);
+  const status = $('seriesCreatePasteStatus');
+  status.textContent = result.error || (pasted ? `已识别 ${pasted} 个子案` : '');
+  status.classList.toggle('series-create-error',!!result.error);
+  $('seriesFormChildren').setAttribute('aria-invalid',String(!!result.error));
+  $('seriesCreateCount').textContent = file?.loading ? '正在读取…' : (file?.error || result.error)
+    ? '待修正' : count ? `将创建 ${count} 个子案` : '可选';
+  return result;
+}
+
+function renderInitialSeriesImportPreview() {
+  const file = state.seriesWorkspace.file;
+  const host = $('seriesInitialImportPreview');
+  clearSeriesCreateNotice();
+  syncSeriesCreateButton();
+  syncSeriesCreateChildren();
+  if (!file) { host.innerHTML = ''; return; }
+  const data = file.preview;
+  const amounts = data?.columns.filter(c=>c.semantic_type==='amount').map(c=>esc(c.label)) || [];
+  host.innerHTML = `<div class="series-create-row">
+    <strong title="${esc(file.name)}">${esc(file.name)}</strong>
+    <button class="series-create-remove" type="button" aria-label="移除该文件" title="移除该文件"
+      onclick="state.seriesWorkspace.file=null;renderInitialSeriesImportPreview();$('seriesCreateExcel').focus()">${seriesIcon('trash')}</button>
+    </div>
+    ${file.error ? `<p class="series-create-error">${esc(file.error)}</p>` : ''}
+    ${data ? `<p>${esc(data.sheet)} · ${Number(data.counts.children)} 个子案 · ${Number(data.counts.columns)} 列</p>
+      ${amounts.length ? `<p>金额汇总列　${amounts.join('、')}</p>` : ''}
+      ${data.samples.length ? seriesImportSampleHtml(data,true) : ''}` : ''}`;
+}
+
+async function previewInitialSeriesImport(file, count=1) {
+  const draft = state.seriesWorkspace;
+  if (!draft?.creating || draft.submitting || !file) return;
+  const current = draft.file = {name:file.name,loading:true};
+  renderInitialSeriesImportPreview();
+  try {
+    if (count!==1 || !/\.xlsx$/i.test(file.name)) throw new Error('请一次选择一份 .xlsx 表格。');
+    const form = new FormData();
+    form.append('file',file);
+    const data = await api('/api/case-manager/series-create/import-preview',{method:'POST',body:form});
+    current.preview = data;
+    current.error = data.errors?.map(e=>(e.row ? `第 ${e.row} 行 ` : '') + (e.message||e)).join('、')
+      || (!data.counts?.children ? '未读到子案，请检查表头和数据行。' : '');
+  } catch (e) {
+    current.error = e.message || '表格读取失败，请重新选择文件。';
+  } finally {
+    current.loading = false;
+    if (state.seriesWorkspace===draft && draft.file===current) renderInitialSeriesImportPreview();
+  }
+}
+
+function syncSeriesCreateButton() {
+  const {submitting,file} = state.seriesWorkspace;
+  const button = $('seriesCreateButton');
+  button.disabled = submitting || !!file?.loading;
+  button.textContent = submitting ? '正在创建…' : file?.loading ? '读取表格中…'
+    : $('seriesCreateIntake').checked ? '创建并收案' : '创建系列';
+  $('seriesWorkspaceActions').querySelector('.series-close-btn').disabled = submitting;
+  $('seriesCreateForm').inert = submitting;
+}
+
+function clearSeriesCreateNotice() {
+  $('seriesFormNotice').classList.remove('show');
+  $('seriesFormTitle').removeAttribute('aria-invalid');
+}
+
+function seriesCreateError(message, input) {
+  const notice = $('seriesFormNotice');
+  notice.textContent = message;
+  notice.classList.add('show');
+  for (let el=input; el; el=el.parentElement) {
+    if (el.tagName==='DETAILS') el.open = true;
+  }
+  input?.focus({preventScroll:true});
+  if (input && input!==$('seriesFormTitle')) input.scrollIntoView({block:'center'});
+  else $('seriesWorkspaceBody').scrollTop = 0;
+  if (input===$('seriesFormTitle')) input.setAttribute('aria-invalid','true');
+}
+
+async function createSeriesFromForm() {
+  const draft = state.seriesWorkspace;
+  if (!draft?.creating || draft.submitting || draft.file?.loading) return;
+  clearSeriesCreateNotice();
+  const title = $('seriesFormTitle').value.trim();
+  if (!title) return seriesCreateError('请填写系列案件名称。',$('seriesFormTitle'));
+  if (draft.file?.error) return seriesCreateError('请修正或移除首批子案表格。',$('seriesCreateExcel'));
+  const {children,error} = syncSeriesCreateChildren();
+  if (error) return seriesCreateError(error,$('seriesFormChildren'));
+  for (const row of $('seriesCreateParties').children) {
+    const name = row.querySelector('[data-series-lookup="clients"],[data-series-lookup="opponents"]');
+    if (!name.value.trim() && (row.querySelector('[data-party-code]').value.trim() || row.querySelector('[data-series-lookup="party_roles"]').value.trim()))
+      return seriesCreateError('请补充当事人名称，或移除这一行。',name);
+  }
+  if ($('seriesPublicClaimPaste').value.trim())
+    return seriesCreateError('还有未添加的共同请求，请先点击「添加粘贴的请求」或清空粘贴框。',$('seriesPublicClaimPaste'));
+  const pendingContact = $('seriesCreateForm').querySelector('[data-contact-smart-input]');
+  if (pendingContact?.value.trim())
+    return seriesCreateError('还有未整理的联系人信息，请先添加到联系人表格或清空输入框。',pendingContact);
+  const contacts = collectSeriesPublicContactFields($('seriesCreateForm'));
+  const intake = $('seriesCreateIntake').checked;
+  const body = {
+    title, case_type:$('seriesFormCaseType').value.trim(), current_stage:$('seriesFormStage').value.trim(),
+    ...contacts, profile:{common_facts:$('seriesFormFacts').value.trim(), common_contract_terms:$('seriesFormContract').value.trim(), series_memo:contacts.memo},
+    parties:collectSeriesPartyEditor('seriesCreateParties').map(p=>({...p,role:p.role || (p.party_group==='client' ? '委托人' : '对方当事人')})),
+    common_claims:collectSeriesPublicClaims(), children, initial_import_preview_id:draft.file?.preview?.preview_id || ''
+  };
+  draft.submitting = true;
+  syncSeriesCreateButton();
+  let data;
+  try {
+    data = await api('/api/case-manager/series',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  } catch (e) {
+    if (state.seriesWorkspace!==draft) return;
+    draft.submitting = false;
+    syncSeriesCreateButton();
+    const message = e.message || '系列案件创建失败，请稍后重试。';
+    return seriesCreateError(message,/同名|系列案件名称/.test(message) ? $('seriesFormTitle') : null);
+  }
+  // Once the POST succeeded a refresh failure must never offer to submit the draft again.
+  toast('系列案件已创建');
+  try { await refreshAll(); } catch { toast('系列已创建，案件列表稍后可刷新。'); }
+  if (state.seriesWorkspace!==draft) return;
+  await openSeriesWorkspace(data.id, intake ? 'overview' : undefined);
+  if (intake && Number(state.seriesWorkspace?.id)===Number(data.id)) openSeriesIntake();
+}
 const seriesAiInFlight = new Set();
 const SERIES_AI_FINDING_LABELS = {common: '共同信息', difference: '子案差异', check: '待核查'};
 let recentSeriesAiReview;
@@ -15505,6 +15881,7 @@ async function runSeriesAiReview() {
   }
 }
 const SERIES_INTAKE_FIELDS = {case_type:'案由', current_stage:'阶段', court:'受理机构'};
+const SERIES_INTAKE_FILE_LIMIT = 100;
 
 function currentSeriesIntake() {
   const session = state.seriesSideSession;
@@ -15513,131 +15890,274 @@ function currentSeriesIntake() {
 
 function openSeriesIntake() {
   if (!state.seriesWorkspace?.id || !requireOnlineAction()) return;
-  showSeriesSide('快捷收案', '从材料识别案号，核对后新增子案或补齐空白字段', '');
-  const draft = {seriesId:state.seriesWorkspace.id, text:'', mode:'local', busy:'', error:'', index:0, items:null};
+  const title = $('seriesWorkspaceTitle')?.textContent || state.seriesWorkspace.title || '当前系列案';
+  showSeriesSide('快捷收案', title, '');
+  $('seriesSideSubtitle').innerHTML = `<span title="${esc(title)}">${esc(title)}</span>`;
+  const draft = {seriesId:state.seriesWorkspace.id, text:'', mode:'start', busy:'', error:'', index:0, items:null};
   state.seriesSideSession.intake = draft;
-  renderSeriesIntake(draft, 'seriesIntakeText');
+  renderSeriesIntake(draft, 'seriesIntakeChoose');
 }
 
-function seriesIntakeButton(label, handler, {primary=false, disabled=false}={}) {
-  return `<button class="series-intake-action${primary ? ' primary' : ''}" type="button" onclick="${handler}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+function seriesIntakeSteps(item) {
+  const step = item?.receipt ? 2 : item ? 1 : 0;
+  return `<ol class="series-intake-steps" aria-label="收案进度">
+    ${['添加材料','核对信息','收案完成'].map((label,i) =>
+      `<li ${i===step ? 'aria-current="step"' : ''} class="${i<step ? 'complete' : ''}"><span>${i<step ? seriesIcon('done') : i+1}</span>${label}</li>`).join('')}
+  </ol>`;
 }
 
 function seriesIntakeInput(draft) {
-  if (draft.mode === 'local') return `
-    <label class="series-intake-label" for="seriesIntakeText">通知或文书正文</label>
-    <textarea class="input series-intake-text" id="seriesIntakeText" rows="7" maxlength="24000" ${draft.busy ? 'disabled' : ''} oninput="updateSeriesIntakeText(this.value)" placeholder="粘贴含案号的通知、传票或文书">${esc(draft.text)}</textarea>
-    <div class="series-intake-source-actions">
-      <input id="seriesIntakeUpload" class="series-intake-hidden" tabindex="-1" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.txt,.text" onchange="previewSeriesIntakeUpload(this.files[0])" ${draft.busy ? 'disabled' : ''}>
-      ${seriesIntakeButton('上传 PDF、截图或 TXT', "$('seriesIntakeUpload').click()", {disabled:!!draft.busy})}
-      ${seriesIntakeButton('用 AI 识别材料', "switchSeriesIntakeMode('ai')", {disabled:!!draft.busy})}
-    </div>`;
-  return `
-    <p class="series-intake-note">仅识别勾选的文件，使用 Stella 已配置的案件识别模型。</p>
-    <div class="series-intake-source-actions">
-      ${seriesIntakeButton(draft.files ? '更换文件夹' : '选择案件文件夹', 'pickSeriesIntakeFolder()', {disabled:!!draft.busy})}
-      ${seriesIntakeButton('返回本地识别', "switchSeriesIntakeMode('local')", {disabled:!!draft.busy})}
+  if (draft.mode === 'ai') return seriesIntakePicker(draft);
+  const disabled = draft.busy ? 'disabled' : '';
+  return `<section class="series-intake-hero series-intake-panel">
+    <div class="series-intake-art" aria-hidden="true"><i></i><b></b><span>${seriesIcon('ai')}</span></div>
+    <h3>AI 识别立案</h3>
+    <p>勾选通知书、传票等材料后，点击「开始 AI 识别」。AI 会提取案号、案由和当事人。</p>
+    <button type="button" class="btn primary" id="seriesIntakeChoose" ${disabled}
+      onclick="${draft.files ? "switchSeriesIntakeMode('ai')" : 'pickSeriesIntakeFolder()'}">${caseDetailIcon('folder')}${draft.files ? '继续选择材料' : '选择案件文件夹'}</button>
+    <small>${draft.files ? `已选 ${draft.selected.size} 份 · ` : ''}仅将勾选的文件发送给案件识别模型</small>
+  </section>
+  <section class="series-intake-panel series-intake-local">
+    <div class="series-intake-row"><h3>本机识别</h3><span class="series-intake-meta">无需调用 AI</span></div>
+    <input id="seriesIntakeUpload" hidden type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.txt,.text" onchange="previewSeriesIntakeUpload(this.files[0])" ${disabled}>
+    <button class="series-intake-drop" type="button" onclick="$('seriesIntakeUpload').click()" ${disabled}
+      ondragover="event.preventDefault();this.classList.add('dragging')" ondragleave="this.classList.remove('dragging')"
+      ondrop="event.preventDefault();this.classList.remove('dragging');dropSeriesIntakeFile(event.dataTransfer.files)">
+      <span>${seriesIcon('upload')}</span><strong>上传 PDF、截图或 TXT</strong>
+      <small>点击或拖入单份文件 · 最大 12 MB · PDF 读取前 3 页</small>
+    </button>
+    <div class="series-intake-row">
+      <label for="seriesIntakeText">或粘贴正文</label>
+      <span class="series-intake-meta" id="seriesIntakeCount">${draft.text.length.toLocaleString()} / 24,000</span>
     </div>
-    ${draft.files ? `<fieldset class="series-intake-files" ${draft.busy ? 'disabled' : ''}>
-      <legend>选择本次要识别的材料</legend>
-      <div id="seriesIntakeMaterials" class="apf-picker">${draft.files.map((path, index) =>
-        ApexFilePicker.row({path, is_directory:false}, {
-          checkData:{'series-intake-index':index}, checkLabel:path,
-          detail:path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '',
-          checked:draft.selected.has(index), disabled:!!draft.busy,
-        })).join('') || '<p>文件夹中没有可识别的材料。</p>'}</div>
-    </fieldset>` : ''}
-    ${draft.ocr?.length ? `<div class="series-intake-notice"><p>${esc(draft.ocr.join('、'))} 需要云端 OCR。继续后，相关页面会发送到已配置的 OCR 服务。</p>
-      ${seriesIntakeButton('同意云端 OCR 并继续', 'recognizeSeriesIntakeFiles(true)', {disabled:!!draft.busy})}</div>` : ''}`;
+    <textarea class="input series-intake-text" id="seriesIntakeText" rows="4" maxlength="24000" ${disabled}
+      oninput="updateSeriesIntakeText(this.value)" placeholder="粘贴含完整案号的通知、传票或文书正文…">${esc(draft.text)}</textarea>
+    <div class="series-intake-row">
+      <span class="series-intake-meta">一次最多核对 20 个案号</span>
+      <button type="button" class="btn" id="seriesIntakeReadText" onclick="previewSeriesIntakeText()" ${draft.busy || !draft.text.trim() ? 'disabled' : ''}>识别正文${seriesIcon('next')}</button>
+    </div>
+  </section>
+  <p class="series-intake-footnote">${seriesIcon('shield')}确认后才会新增子案，已有子案只补齐空白项。</p>`;
+}
+
+function seriesIntakeFileRows(draft) {
+  const search = draft.query.trim().toLowerCase();
+  if (!search && !draft.selectedOnly) {
+    return ApexFilePicker.tree(draft.files, draft.expanded, draft.selected, item => ({
+      checkLabel:item.path, disabled:!!draft.busy, openDisabled:!!draft.busy,
+    }));
+  }
+  return draft.files.filter(path => (!draft.selectedOnly || draft.selected.has(path)) && path.toLowerCase().includes(search))
+    .map(path => ApexFilePicker.row({path}, {
+      checkLabel:path, detail:path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '',
+      checked:draft.selected.has(path), disabled:!!draft.busy,
+    })).join('') || '<p class="series-intake-empty">没有符合条件的材料</p>';
+}
+
+function seriesIntakePicker(draft) {
+  const count = draft.selected.size, disabled = draft.busy ? 'disabled' : '';
+  const folder = draft.folderPath.split(/[\\/]/).filter(Boolean).pop() || '案件文件夹';
+  return `${draft.ocr?.length ? `<section class="series-intake-notice" role="alert">
+    <h3>需要云端 OCR</h3><p>同意后，以下文件的相关页面将发送到已配置的 OCR 服务。也可以取消勾选这些文件。</p>
+    <ul>${draft.ocr.map(path=>`<li>${esc(path)}</li>`).join('')}</ul>
+  </section>` : ''}
+  <section class="series-intake-panel series-intake-picker apf-picker">
+    <div class="series-intake-row">
+      <h3>${seriesIcon('ai')}选择 AI 识别材料</h3>
+      <button class="btn" type="button" onclick="pickSeriesIntakeFolder()" ${disabled}>更换文件夹</button>
+    </div>
+    <p class="series-intake-path" title="${esc(draft.folderPath)}">${caseDetailIcon('folder')}<span>${esc(folder)}</span> · ${draft.files.length} 份</p>
+    ${draft.files.length ? `<label class="apf-search">${seriesIcon('search')}
+      <input type="search" id="seriesIntakeSearch" placeholder="搜索文件名或路径" aria-label="搜索文件名或路径" value="${esc(draft.query)}" oninput="filterSeriesIntakeFiles(this.value)" ${disabled}>
+    </label>
+    <div class="series-intake-row">
+      <button type="button" class="series-intake-filter" id="seriesIntakeFilter" aria-pressed="${draft.selectedOnly}" onclick="toggleSeriesIntakeSelected()" ${disabled}>${seriesIcon('done')}只看已选（${count}）</button>
+      <button type="button" class="series-intake-link" onclick="clearSeriesIntakeFiles()" ${count ? disabled : 'disabled'}>清空选择</button>
+    </div>
+    <div id="seriesIntakeMaterials" role="group" aria-label="案件材料">${seriesIntakeFileRows(draft)}</div>`
+    : '<p class="series-intake-empty">文件夹中没有可识别的材料，请更换文件夹。</p>'}
+  </section>
+  <p class="series-intake-footnote">${seriesIcon('shield')}仅将勾选的材料发送给案件识别模型，每次最多 ${SERIES_INTAKE_FILE_LIMIT} 份。</p>`;
 }
 
 function seriesIntakeReview(draft) {
-  if (!draft.items.length) return '<p class="series-intake-note">未识别到完整案号。请检查正文、原件或尝试用 AI 识别材料。</p>';
   const item = draft.items[draft.index];
   const match = item.match;
   const isNew = match.status === 'new';
   const fields = isNew ? Object.keys(SERIES_INTAKE_FIELDS) : match.missing?.filter(key => item[key]) || [];
   const parties = isNew ? (item.parties || []).filter(party => !draft.commonNames.includes(party.name)).slice(0,20) : [];
   const display = item.review?.name ?? (parties[0]?.name || item.case_no);
-  const matchLabel = match.status === 'blocked' ? '需核对归属' : isNew ? '新增子案' : '已匹配子案';
-  const choices = draft.items.length > 1 ? `<fieldset class="series-intake-files" ${draft.busy ? 'disabled' : ''}>
-    <legend>核对案号</legend>
-    ${draft.items.map((candidate,index) => `<label><input type="radio" id="seriesIntakeCandidate${index}" name="seriesIntakeCandidate" ${index === draft.index ? 'checked' : ''} onchange="selectSeriesIntakeCandidate(${index})"><span>${esc(candidate.case_no)} · ${candidate.match.status === 'new' ? '待建' : candidate.match.status === 'existing' ? '已登记' : '需核对'}</span></label>`).join('')}
-    </fieldset>` : '';
-  return `${choices}<div class="series-intake-match">
-    <strong>${esc(item.case_no)}</strong><span>${matchLabel}</span>
+  const matchLabel = match.status === 'blocked' ? '需核对归属' : isNew ? '待新增子案' : fields.length ? '待补齐空白项' : '已登记';
+  const choices = draft.items.length > 1 ? `<fieldset class="series-intake-candidates" ${draft.busy ? 'disabled' : ''}>
+    <legend>逐一核对案号 · ${draft.index+1} / ${draft.items.length}</legend>
+    <div>${draft.items.map((candidate,index) => `<label><input type="radio" id="seriesIntakeCandidate${index}" name="seriesIntakeCandidate" ${index === draft.index ? 'checked' : ''} onchange="selectSeriesIntakeCandidate(${index})">
+      <span>${esc(candidate.case_no)}</span><small>${candidate.receipt || (candidate.match.status === 'new' ? '待新增' : candidate.match.status === 'existing' ? '已登记' : '需核对')}</small></label>`).join('')}</div>
+  </fieldset>` : '';
+  return `${choices}<section class="series-intake-panel series-intake-match">
+    <div class="series-intake-row"><span class="series-intake-meta">${esc(draft.source)}${item.number_type ? ` · ${esc(item.number_type)}` : ''}</span>
+      <strong class="series-intake-badge ${item.receipt ? 'saved' : ''}" role="status">${item.receipt || matchLabel}</strong></div>
+    <h3>${esc(item.case_no)}</h3>
     ${match.display_name ? `<p>子案 ${esc(match.series_code || '')} · ${esc(match.display_name)}</p>` : ''}
-    ${item.evidence?.case_no ? `<p class="series-intake-evidence">${esc(item.evidence.case_no)}</p>` : ''}
-    ${match.reason ? `<p>${esc(match.reason)}</p>` : ''}
-  </div>
-  ${match.status !== 'blocked' ? `<fieldset class="series-intake-review" ${draft.busy ? 'disabled' : ''}>
-    ${isNew ? `<label class="series-intake-field">子案名称<input class="input" id="seriesIntakeName" maxlength="200" value="${esc(display)}"></label>` : ''}
+    ${item.evidence?.case_no ? `<div class="case-intake-source"><span>识别依据</span><p>${esc(item.evidence.case_no)}</p></div>` : ''}
+    ${match.reason ? `<p class="series-intake-error">${esc(match.reason)}</p>` : ''}
+    ${!item.receipt && match.status === 'existing' ? `<p class="series-intake-meta">${fields.length ? '仅补录下方空白项，已有内容保持不变。' : '本次没有可补录的空白项。'}</p>` : ''}
+  </section>
+  ${isNew || fields.length ? `<fieldset class="series-intake-panel series-intake-review" ${draft.busy ? 'disabled' : ''}>
+    ${isNew ? `<label class="series-intake-field">子案名称<input class="input" id="seriesIntakeName" maxlength="200" required value="${esc(display)}"></label>` : ''}
     ${fields.map(key => `<label class="series-intake-field">${isNew ? '' : '补录'}${SERIES_INTAKE_FIELDS[key]}
-      <input class="input" maxlength="200" data-series-intake-field="${key}" value="${esc(item.review?.values[key] ?? (item[key] || ''))}" ${key === 'case_type' && isNew && draft.seriesCaseType ? `placeholder="沿用 ${esc(draft.seriesCaseType)}"` : ''}>
-      ${item.evidence?.[key] ? `<small class="series-intake-evidence">${esc(item.evidence[key])}</small>` : ''}
+      <input class="input" maxlength="200" data-series-intake-field="${key}" value="${esc(item.review?.values[key] ?? (item[key] || ''))}"
+        ${key === 'case_type' ? 'data-apex-cause data-manager-cause' : key === 'court' ? 'data-apex-tribunal' : ''}
+        placeholder="${key === 'case_type' && isNew && draft.seriesCaseType ? `沿用 ${esc(draft.seriesCaseType)}` : '可补充'}">
+      ${item.evidence?.[key] && item.evidence[key] !== item.evidence.case_no ? `<small>${esc(item.evidence[key])}</small>` : ''}
     </label>`).join('')}
-    ${parties.length ? `<div class="series-intake-parties"><h3>补充子案当事人</h3>
+    ${parties.length ? `<div class="series-intake-parties"><h3>子案当事人</h3>
       ${parties.map((party,index) => `<fieldset class="series-intake-party"><legend><strong>${esc(party.name)}</strong>${party.role ? ` · ${esc(party.role)}` : ''}</legend>
-        ${party.source ? `<small class="series-intake-evidence">${esc(party.source)}</small>` : ''}
-        <div class="series-intake-party-choices">${Object.entries({'':'稍后处理',other:'对方当事人',client:'委托人'}).map(([group,label]) =>
+        ${party.source ? `<small>${esc(party.source)}</small>` : ''}
+        <div class="series-intake-party-choices">${Object.entries({'':'暂不录入',other:'对方当事人',client:'委托人'}).map(([group,label]) =>
           `<label><input type="radio" name="seriesIntakeParty${index}" data-series-intake-party="${index}" value="${group}" ${(item.review?.groups[index] || '') === group ? 'checked' : ''}>${label}</label>`).join('')}</div>
         </fieldset>`).join('')}
     </div>` : ''}
   </fieldset>` : ''}`;
 }
 
+function seriesIntakeFooter(draft, item) {
+  const disabled = draft.busy ? 'disabled' : '';
+  if (!item && draft.mode !== 'ai') return '';
+  if (!item) {
+    const count = draft.selected.size, consent = !!draft.ocr?.length;
+    return `<div class="series-intake-footer">
+      <button type="button" class="series-intake-link" onclick="switchSeriesIntakeMode('start')" ${disabled}>${seriesIcon('back')}返回</button>
+      <span class="series-intake-meta" role="status">已选 ${count} 份</span>
+      <button class="btn primary" type="button" onclick="recognizeSeriesIntakeFiles(${consent})" ${count ? disabled : 'disabled'}>
+        ${seriesIcon('ai')}${consent ? '同意云端 OCR 并继续' : '开始 AI 识别'}</button>
+    </div>`;
+  }
+  const match = item.match;
+  const add = match.status === 'new';
+  const fill = match.status === 'existing' && match.missing?.some(key => item[key]);
+  return `<div class="series-intake-footer">
+    <button type="button" class="series-intake-link" onclick="resetSeriesIntakeReview()" ${disabled}>${seriesIcon('back')}更换材料</button>
+    ${match.status === 'existing' ? `<button type="button" class="btn ${fill ? '' : 'primary'}" onclick="openSeriesChildDetail(${Number(match.id)})" ${disabled}>查看子案</button>` : ''}
+    ${add || fill ? `<button class="btn primary" type="button" onclick="commitSeriesIntake()" ${disabled}>${seriesIcon('done')}${add ? '确认新增子案' : '确认补齐空白项'}</button>` : ''}
+  </div>`;
+}
+
 function renderSeriesIntake(draft, focusId='') {
   if (currentSeriesIntake() !== draft) return;
   const item = draft.items?.[draft.index];
-  const match = item?.match;
-  $('seriesSideBody').innerHTML = `<div class="series-intake-drawer">
-    ${draft.items ? seriesIntakeReview(draft) : seriesIntakeInput(draft)}
-    ${draft.busy ? `<p class="series-intake-note" role="status">${esc(draft.busy)}</p>` : ''}
-    ${draft.error ? `<p class="series-intake-error" role="alert">${esc(draft.error)}</p>` : ''}
-    ${draft.success ? `<p class="series-intake-note" role="status">${esc(draft.success)}</p>` : ''}
+  const body = $('seriesSideBody');
+  body.innerHTML = `<div class="series-intake-drawer" id="seriesIntakeContent" tabindex="-1">
+    ${seriesIntakeSteps(item)}
+    ${draft.busy ? `<p class="series-intake-notice" role="status">${esc(draft.busy)}</p>` : ''}
+    ${draft.error ? `<p class="series-intake-notice series-intake-error" role="alert">${esc(draft.error)}</p>` : ''}
+    ${item ? seriesIntakeReview(draft) : seriesIntakeInput(draft)}
   </div>`;
+  $('seriesSideFoot').innerHTML = seriesIntakeFooter(draft, item);
   const picker = $('seriesIntakeMaterials');
   if (picker) ApexFilePicker.attach(picker, {
-    change(path, checked, event) {
-      selectSeriesIntakeFile(Number(event.target.dataset.seriesIntakeIndex), checked);
+    open(path) {
+      if (draft.expanded.has(path)) draft.expanded.delete(path);
+      else draft.expanded.add(path);
+      refreshSeriesIntakeFiles(draft, path, '.apf-open');
+    },
+    change(path, checked, event, row) {
+      const directory = row.classList.contains('apf-folder');
+      const files = directory ? draft.files.filter(file => file.startsWith(path + '/')) : [path];
+      selectSeriesIntakeFiles(files, checked, path);
     },
   });
-  const disabled = !!draft.busy;
-  const back = draft.items ? seriesIntakeButton('更换材料', 'resetSeriesIntakeReview()', {disabled}) : '';
-  const open = match?.status === 'existing' ? seriesIntakeButton('查看子案', `openSeriesChildDetail(${Number(match.id)})`, {disabled}) : '';
-  let next = '';
-  if (match?.status === 'new') next = seriesIntakeButton('确认新增子案', 'commitSeriesIntake()', {primary:true,disabled});
-  if (match?.status === 'existing' && match.missing?.some(key => item[key])) next = seriesIntakeButton('确认补齐空白项', 'commitSeriesIntake()', {primary:true,disabled});
-  if (!draft.items && draft.mode === 'local') next = seriesIntakeButton('识别并核对', 'previewSeriesIntakeText()', {primary:true,disabled});
-  if (!draft.items && draft.mode === 'ai' && !draft.ocr?.length) next = seriesIntakeButton('开始 AI 识别', 'recognizeSeriesIntakeFiles(false)', {primary:true,disabled});
-  $('seriesSideFoot').innerHTML = `<div class="series-intake-footer">${back}${open}${next}</div>`;
-  if (focusId) $(focusId)?.focus();
+  body.scrollTop = 0;
+  if (focusId) $(focusId)?.focus({preventScroll:focusId === 'seriesIntakeContent'});
+}
+
+function focusSeriesIntakeFile(path, target, top) {
+  const picker = $('seriesIntakeMaterials');
+  picker.scrollTop = top;
+  const row = [...picker.children].find(row => row.dataset.path === path);
+  (row?.querySelector(target) || $('seriesIntakeFilter')).focus({preventScroll:true});
+}
+
+function refreshSeriesIntakeFiles(draft, path, target) {
+  const picker = $('seriesIntakeMaterials');
+  const top = picker.scrollTop;
+  picker.innerHTML = seriesIntakeFileRows(draft);
+  ApexFilePicker.sync(picker);
+  if (path) focusSeriesIntakeFile(path, target, top);
+  else picker.scrollTop = 0;
+}
+
+function filterSeriesIntakeFiles(query) {
+  const draft = currentSeriesIntake();
+  if (!draft || draft.busy) return;
+  draft.query = query;
+  refreshSeriesIntakeFiles(draft);
+}
+
+function toggleSeriesIntakeSelected() {
+  const draft = currentSeriesIntake();
+  if (!draft || draft.busy) return;
+  draft.selectedOnly = !draft.selectedOnly;
+  draft.query = '';
+  renderSeriesIntake(draft, 'seriesIntakeFilter');
+}
+
+function selectSeriesIntakeFiles(paths, checked, path) {
+  const draft = currentSeriesIntake();
+  if (!draft || draft.busy) return;
+  const selected = new Set(draft.selected);
+  for (const file of paths) {
+    if (checked) selected.add(file);
+    else selected.delete(file);
+  }
+  const overflow = selected.size > SERIES_INTAKE_FILE_LIMIT;
+  if (!overflow) {
+    draft.selected = selected;
+    draft.ocr = [];
+    if (!selected.size) draft.selectedOnly = false;
+  }
+  draft.error = overflow ? `每次最多识别 ${SERIES_INTAKE_FILE_LIMIT} 份材料。本次勾选未生效，请缩小选择范围。` : '';
+  const picker = $('seriesIntakeMaterials');
+  const top = picker?.scrollTop;
+  const scroll = $('seriesSideBody').scrollTop;
+  renderSeriesIntake(draft);
+  if (!picker) return;
+  if (!overflow) $('seriesSideBody').scrollTop = scroll;
+  focusSeriesIntakeFile(path, '.apf-check', top);
+}
+
+function clearSeriesIntakeFiles() {
+  const draft = currentSeriesIntake();
+  if (!draft || draft.busy) return;
+  selectSeriesIntakeFiles(draft.selected, false);
 }
 
 function updateSeriesIntakeText(text) {
   const draft = currentSeriesIntake();
-  if (draft) draft.text = text;
+  if (!draft || draft.busy) return;
+  draft.text = text;
+  $('seriesIntakeCount').textContent = `${text.length.toLocaleString()} / 24,000`;
+  $('seriesIntakeReadText').disabled = !text.trim();
 }
 
 function switchSeriesIntakeMode(mode) {
   const draft = currentSeriesIntake();
   if (!draft || draft.busy) return;
-  Object.assign(draft, {mode, error:'', success:''});
-  renderSeriesIntake(draft, mode === 'local' ? 'seriesIntakeText' : '');
+  Object.assign(draft, {mode, error:'', ocr:[]});
+  renderSeriesIntake(draft, mode === 'ai' ? 'seriesIntakeFilter' : 'seriesIntakeChoose');
 }
 
 function resetSeriesIntakeReview() {
   const draft = currentSeriesIntake();
   if (!draft || draft.busy) return;
-  Object.assign(draft, {items:null, index:0, error:'', success:''});
-  renderSeriesIntake(draft, draft.mode === 'local' ? 'seriesIntakeText' : '');
+  Object.assign(draft, {items:null, index:0, error:''});
+  renderSeriesIntake(draft, draft.mode === 'ai' ? 'seriesIntakeFilter' : 'seriesIntakeChoose');
 }
 
 function selectSeriesIntakeCandidate(index) {
   const draft = currentSeriesIntake();
   if (!draft?.items?.[index] || draft.busy) return;
   captureSeriesIntakeReview(draft.items[draft.index]);
-  Object.assign(draft, {index, error:'', success:''});
+  Object.assign(draft, {index, error:''});
   renderSeriesIntake(draft, `seriesIntakeCandidate${index}`);
 }
 
@@ -15647,39 +16167,54 @@ function seriesIntakeRequest(draft, path, body) {
   });
 }
 
-function setSeriesIntakePreview(draft, result) {
-  Object.assign(draft, {items:result.items, commonNames:result.common_names || [], seriesCaseType:result.series_case_type, index:0});
+function setSeriesIntakePreview(draft, result, source) {
+  if (!result.items.length) {
+    draft.error = draft.mode === 'ai' ? '未识别到完整案号，请改选含案号的材料，或返回粘贴正文。'
+      : '未识别到完整案号，请检查原文，或选择上方的 AI 识别立案。';
+    return;
+  }
+  Object.assign(draft, {items:result.items, commonNames:result.common_names || [], seriesCaseType:result.series_case_type, index:0, source});
 }
 
 async function runSeriesIntakeAction(note, handler) {
   const draft = currentSeriesIntake();
   if (!draft || draft.busy) return;
-  Object.assign(draft, {busy:note, error:'', success:''});
-  renderSeriesIntake(draft);
+  Object.assign(draft, {busy:note, error:''});
+  renderSeriesIntake(draft, 'seriesIntakeContent');
   try {
     await handler(draft);
   } catch (error) {
     draft.error = error.message;
   } finally {
     draft.busy = '';
-    renderSeriesIntake(draft);
+    renderSeriesIntake(draft, 'seriesIntakeContent');
   }
 }
 
 function previewSeriesIntakeText() {
   return runSeriesIntakeAction('正在核对正文与案号…', async draft => {
     if (!draft.text.trim()) throw new Error('请粘贴含案号的通知或文书正文。');
-    setSeriesIntakePreview(draft, await seriesIntakeRequest(draft, 'preview', {text:draft.text}));
+    setSeriesIntakePreview(draft, await seriesIntakeRequest(draft, 'preview', {text:draft.text}), '本机识别 · 正文');
   });
+}
+
+function dropSeriesIntakeFile(files) {
+  if (files.length === 1) return previewSeriesIntakeUpload(files[0]);
+  const draft = currentSeriesIntake();
+  if (!draft || draft.busy) return;
+  draft.error = '请一次拖入一份文件。多份材料可使用 AI 识别立案。';
+  renderSeriesIntake(draft);
 }
 
 function previewSeriesIntakeUpload(file) {
   if (!file) return;
-  return runSeriesIntakeAction('正在本机识别文件…', async draft => {
-    if (file.size > 12 * 1024 * 1024) throw new Error('请选择 12 MB 以内的文件。');
+  return runSeriesIntakeAction(`正在本机识别 ${file.name}…`, async draft => {
+    if (!file.size || file.size > 12 * 1024 * 1024) throw new Error('请选择 12 MB 以内的非空文件。');
+    if (!/\.(pdf|png|jpe?g|webp|bmp|tiff?|te?xt)$/i.test(file.name)) throw new Error('请选择 PDF、截图或 TXT 文件。');
     const data = new FormData();
     data.append('file', file);
-    setSeriesIntakePreview(draft, await api(`/api/case-manager/series/${draft.seriesId}/intake-upload`, {method:'POST',body:data}));
+    const result = await api(`/api/case-manager/series/${draft.seriesId}/intake-upload`, {method:'POST',body:data});
+    setSeriesIntakePreview(draft, result, `本机识别 · ${file.name}`);
   });
 }
 
@@ -15687,19 +16222,9 @@ function pickSeriesIntakeFolder() {
   return runSeriesIntakeAction('正在选择文件夹…', async draft => {
     const result = await api('/api/case-manager/intake/folder', {method:'POST'});
     if (result.cancelled) return;
-    Object.assign(draft, {token:result.session, files:result.files || [], selected:new Set(), ocr:[]});
+    Object.assign(draft, {mode:'ai', token:result.session, folderPath:result.folder_path || '', files:result.files || [],
+      selected:new Set(), expanded:new Set(), query:'', selectedOnly:false, ocr:[]});
   });
-}
-
-function selectSeriesIntakeFile(index, selected) {
-  const draft = currentSeriesIntake();
-  if (!draft || draft.busy) return;
-  if (selected) draft.selected.add(index);
-  else draft.selected.delete(index);
-  if (draft.ocr?.length) {
-    draft.ocr = [];
-    renderSeriesIntake(draft);
-  }
 }
 
 function seriesIntakeAICandidates(result) {
@@ -15713,9 +16238,10 @@ function seriesIntakeAICandidates(result) {
 }
 
 function recognizeSeriesIntakeFiles(allowCloudOcr) {
-  return runSeriesIntakeAction('正在识别所选材料…', async draft => {
-    const paths = [...(draft.selected || [])].map(index => draft.files[index]);
-    if (!paths.length) throw new Error('请先选择要识别的材料。');
+  const draft = currentSeriesIntake();
+  if (!draft?.selected?.size || draft.mode !== 'ai' || draft.items || allowCloudOcr !== !!draft.ocr.length) return;
+  const paths = [...draft.selected];
+  return runSeriesIntakeAction(`AI 正在阅读 ${paths.length} 份材料，提取案号和案件信息…`, async draft => {
     const result = await api('/api/case-manager/intake/recognize', {
       method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({session:draft.token,paths,allow_cloud_ocr:allowCloudOcr}),
@@ -15737,7 +16263,7 @@ function recognizeSeriesIntakeFiles(allowCloudOcr) {
         item.evidence[question.field] = question.source;
       }
     }
-    setSeriesIntakePreview(draft, preview);
+    setSeriesIntakePreview(draft, preview, `AI 识别 · ${paths.length} 份材料${result.model ? ` · ${result.model}` : ''}`);
   });
 }
 
@@ -15770,7 +16296,7 @@ function commitSeriesIntake() {
     const result = await seriesIntakeRequest(draft, 'commit', body);
     item.match = {...item.match,status:'existing',id:result.child_id,missing:[],
       series_code:result.series_code,display_name:result.display_name};
-    draft.success = result.status === 'created' ? '子案已新增' : result.status === 'updated' ? '空白字段已补齐' : '该案号已登记';
+    item.receipt = result.status === 'created' ? '子案已新增' : result.status === 'updated' ? '空白字段已补齐' : '该案号已登记';
     if (result.status === 'existing' && !requestedNew) return;
     if (state.seriesWorkspace?.id !== draft.seriesId) {
       scheduleCaseOfflineSnapshot(true,3000);
@@ -15807,16 +16333,17 @@ function openManualJudicialImport() {
     ${field('sender', '发件人', '', '', 'text', 'id="jmImportSender" maxlength="100" placeholder="号码或名称"')}
     ${field('received_at', '接收时间', '', '', 'datetime-local', 'id="jmImportReceived"')}
   </div>`, 'history');
-  showMatterEditor('新增司法短信', 'message', `<div class="reminder-fields judicial-import">${message}${metadata}</div>`, '确认导入并分析', commit);
+  showMatterEditor('新增司法短信', 'message', `<div class="reminder-fields judicial-import">${message}${metadata}</div>`, '确认导入并分析', commit, {agentMenu: true});
   const commitButton = $('drawerFoot').querySelector('.primary');
   commitButton.id = 'jmImportCommit';
   const file = $('jmImportFile'), preview = $('jmImportPreview'), text = $('jmImportText'), status = $('jmImportStatus');
-  const choose = file.nextElementSibling;
+  const choose = file.nextElementSibling, sender = $('jmImportSender'), received = $('jmImportReceived');
   let source = 'manual-text';
   const isCurrent = () => state.editing === editor && text.isConnected;
   const canPreview = () => file.files.length > 0 && file.files[0].size <= 8 * 1024 * 1024;
   function setBusy(busy) {
-    choose.disabled = commitButton.disabled = text.readOnly = busy;
+    choose.disabled = text.readOnly = sender.readOnly = received.readOnly = busy;
+    setRecognitionBusy(commitButton, busy);
     preview.disabled = busy || !canPreview();
   }
   file.onchange = () => {
@@ -15826,6 +16353,7 @@ function openManualJudicialImport() {
     status.textContent = selected && preview.disabled ? '文件不能超过 8 MB，请重新选择。' : '';
   };
   preview.onclick = async () => {
+    if (!isCurrent() || preview.disabled || !canPreview()) return;
     const form = new FormData();
     form.append('file', file.files[0]);
     setBusy(true);
@@ -15841,14 +16369,17 @@ function openManualJudicialImport() {
       if (isCurrent()) status.textContent = error.message;
     } finally { setBusy(false); }
   };
-  async function commit() {
+  async function commit(agent = '') {
+    if (!isCurrent() || commitButton.disabled) return;
     if (!text.value.trim()) return toast('请先粘贴短信或读取文件');
-    const payload = { text: text.value.trim(), source, sender: $('jmImportSender').value,
-      received_at: $('jmImportReceived').value, confirmed: true };
+    const payload = { text: text.value.trim(), source, sender: sender.value, received_at: received.value, confirmed: true };
     setBusy(true);
-    status.textContent = '正在导入并分析…';
+    status.textContent = agent ? `正在导入并使用 ${recognitionAgentNames[agent]} 分析…` : '正在导入并分析…';
     try {
-      const data = await api(JM_API + '/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      const data = await api(JM_API + '/import', {
+        method: 'POST', headers: {'Content-Type': 'application/json', ...recognitionHeaders(agent)},
+        body: JSON.stringify(payload),
+      });
       if (activeTab === 'judicialMessages') await loadJudicialMessages();
       if (!isCurrent()) return;
       closeEditor();
@@ -17638,7 +18169,11 @@ window.addEventListener('online', recoverOnlineIfPossible);
 // Safari 的 online/offline 只代表网络接口状态，不能证明 Tailscale 或桌面服务可达。
 // 两种事件都通过真实会话探针复核，避免网络切换时错误覆盖可用的离线工作区。
 window.addEventListener('offline', recoverOnlineIfPossible);
-window.addEventListener('pageshow', recoverOnlineIfPossible);
+// A new document already checks its session in boot(). Only a history restore
+// needs an extra pageshow probe.
+window.addEventListener('pageshow', event => {
+  if (event.persisted) recoverOnlineIfPossible();
+});
 window.addEventListener('focus', recoverOnlineIfPossible);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) recoverOnlineIfPossible();
@@ -17731,6 +18266,11 @@ async function refreshRestoredCaseDetail(snapshot) {
 }
 
 function beginInitialWorkspaceRestore() {
+  if (window.frameElement?.stellaTask?.kind === 'create_case') {
+    // Wait for the deferred intake and glow scripts before mounting the drawer.
+    document.addEventListener('DOMContentLoaded', () => openTaskIntake(), {once:true});
+    return true;
+  }
   if (initialPageParams.has('client_id') || initialPageParams.has('opponent_id')) return false;
   const requestedCaseId = Number(initialPageParams.get('case_id') || 0);
   if (Number.isInteger(requestedCaseId) && requestedCaseId > 0) {
@@ -17782,13 +18322,11 @@ async function boot() {
     error_kind: error?.kind || 'offline',
   }));
   await initOfflineSupport();
-  const quickStatus = await Promise.race([
-    initialSessionProbe.then(status => ({ settled: true, status })),
-    new Promise(resolve => setTimeout(() => resolve({ settled: false, status: null }), 100)),
-  ]);
   if (state.offlineReady) {
     state.serverOnline = false;
-    enterOfflineMode();
+    // refreshAll renders the cached page and its feeds once.
+    state.offlineMode = true;
+    updateOfflineStatus();
     await refreshAll(false);
     markCaseManagerInteractive('offline-cache');
     void resumeInitialWorkspace();
@@ -17799,6 +18337,11 @@ async function boot() {
     return;
   }
 
+  // Only an empty cache needs to wait for the server before choosing a screen.
+  const quickStatus = await Promise.race([
+    initialSessionProbe.then(status => ({ settled: true, status })),
+    new Promise(resolve => setTimeout(() => resolve({ settled: false, status: null }), 100)),
+  ]);
   if (!quickStatus.settled) {
     showNoOfflineSnapshot('当前未发现可用的本机缓存。正在继续检查桌面服务器…');
     initialSessionProbe.then(status => {
@@ -17854,13 +18397,19 @@ function markCaseManagerInteractive(outcome) {
 async function startOnlineCaseManager() {
   noteCaseServerSuccess();
   try {
-    await refreshAll(false);
+    // The first home list comes from the snapshot. Don't queue it behind every
+    // calendar and delivery request. Pending edits still have to sync first.
+    const loadHomeList = activeTab === 'home' && !pendingCaseOps().length;
+    const page = refreshAll(false);
+    if (loadHomeList) void syncOfflineSnapshot(true);
+    await page;
     markCaseManagerInteractive('online');
     void resumeInitialWorkspace();
-    // 同步队列和完整快照不再阻塞首屏；当前内容可操作后再在后台完成。
-    void syncPendingCaseOps()
-      .then(() => syncOfflineSnapshot(true))
-      .catch(() => {});
+    if (!loadHomeList || pendingCaseOps().length) {
+      void syncPendingCaseOps()
+        .then(() => syncOfflineSnapshot(true))
+        .catch(() => {});
+    }
   } catch (e) {
     if (e?.kind === 'unauthenticated') {
       redirectToCaseManagerLogin();
@@ -18214,6 +18763,7 @@ async function loadCourtOnline() {
       api(`${CO_API}/status`), recordsRequest, readingCountRequest,
     ]);
     if (requestSequence !== courtOnlineLoadSequence) return;
+    if (co.status?.active_account_id !== status.active_account_id) courtAdvOptions = null;
     co.status = status; co.items = records.items || []; co.total = Number(records.total || 0); co.readingWarning = records.warning || '';
     // 实体列表（案件、预约、开庭）不返回普通记录的 kind_counts；保留最近一次
     // 已知计数，避免切换标签时把待办、消息、电子送达误显示为 0。
@@ -19252,7 +19802,7 @@ function courtStatusPlain(status) {
   if (!status) return '';
   if (status.login_in_progress) return '正在登录法院官网…';
   if (status.session_active) return status.session_logged_in_at ? `已登录 · ${fmt(status.session_logged_in_at)}` : '已登录';
-  return status.credentials_configured ? '会话已失效' : '尚未配置登录';
+  return status.credentials_configured ? '未登录' : '尚未配置登录';
 }
 function courtStatusDotClass(status) {
   if (!status) return '';
@@ -19271,9 +19821,9 @@ function courtUpdateStatusButton() {
   }
   const detail = $('csStatusDetail'); if (detail) detail.textContent = courtStatusPlain(status) || '—';
   const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
-  set('csSession', status.session_active
+  set('csSession', status.login_in_progress ? '正在登录' : status.session_active
     ? `已登录${status.session_logged_in_at ? ` · ${fmt(status.session_logged_in_at)}` : ''}`
-    : (status.credentials_configured ? '会话已失效，请重新登录' : '尚未配置登录信息'));
+    : (status.credentials_configured ? '未登录，请打开法院诉讼服务网' : '尚未配置登录信息'));
   set('csLastSync', status.last_sync_at ? fmt(status.last_sync_at) : '尚未同步');
   set('csUnread', String(status.unread_count ?? 0));
   set('csInterval', status.sync_interval_minutes ? `${status.sync_interval_minutes} 分钟` : '—');
@@ -19288,17 +19838,17 @@ function courtUpdateStatusButton() {
   if (actions && !$('courtSwitchAccountBtn')) {
     const button = document.createElement('button');
     button.className = 'btn'; button.type = 'button'; button.id = 'courtSwitchAccountBtn';
-    button.textContent = '切换账号'; button.onclick = courtToggleAccountPicker;
+    button.textContent = '切换账号'; button.onclick = () => courtToggleAccountPicker();
+    button.setAttribute('aria-controls', 'courtAccountPicker');
+    button.setAttribute('aria-expanded', 'false');
     actions.prepend(button);
     const picker = document.createElement('div');
     picker.className = 'court-account-picker'; picker.id = 'courtAccountPicker'; picker.hidden = true;
     actions.parentElement.insertBefore(picker, actions);
   }
   const picker = $('courtAccountPicker');
-  if (picker) {
-    picker.innerHTML = accounts.length > 1
-      ? accounts.map(item => `<button class="court-account-option ${item.active ? 'active' : ''}" type="button" onclick="courtSwitchAccount('${esc(item.id)}')"><span>${esc(item.label)}</span><small>${item.active ? '当前使用' : (item.credentials_configured ? '切换至此账号' : '未配置密码')}</small></button>`).join('')
-      : '<div class="court-link-empty">可在“设置”中录入另一账号后，在这里切换。</div>';
+  if (picker && !picker.contains(document.activeElement)) {
+    picker.innerHTML = `<button class="court-account-option court-add-account" type="button" onclick="openCourtSettings(true)">＋ 新增账号</button>${courtAccountOptions(accounts)}`;
   }
   // 显示用户已发起的登录过程。手动收起后，本轮登录期间保持收起。
   if (status.login_in_progress) {
@@ -19314,27 +19864,75 @@ function courtToggleStatusMenu(event) {
   const open = menu.hidden;
   menu.hidden = !open;
   btn?.setAttribute('aria-expanded', String(open));
-  if (open) courtUpdateStatusButton();
+  if (open) courtRefreshLoginStatus();
 }
+async function courtRefreshLoginStatus() {
+  if (activeTab !== 'courtOnline' || state.offlineMode || !$('courtStatusBtn')) return;
+  const sequence = courtOnlineLoadSequence;
+  const previous = state.courtOnline.status;
+  try {
+    const status = await api(`${CO_API}/status`, {bypassOffline:true});
+    if (sequence !== courtOnlineLoadSequence || previous !== state.courtOnline.status || activeTab !== 'courtOnline') return;
+    if (previous?.active_account_id && status.active_account_id !== previous.active_account_id) {
+      courtResetAccountView(status);
+      await loadCourtOnline();
+      return;
+    }
+    state.courtOnline.status = status;
+    courtUpdateStatusButton();
+  } catch (e) {
+    if (sequence === courtOnlineLoadSequence && previous === state.courtOnline.status && $('courtStatusBtnText')) {
+      $('courtStatusBtnText').textContent = '状态待确认';
+      $('courtStatusDot').className = 'court-status-dot';
+      $('csStatusDetail').textContent = $('csSession').textContent = '暂时无法确认登录状态';
+    }
+  }
+}
+window.addEventListener('focus', () => {
+  if (document.visibilityState === 'visible') courtRefreshLoginStatus();
+});
 function closeCourtStatusMenu() {
   const menu = $('courtStatusMenu'); const btn = $('courtStatusBtn');
   if (menu) menu.hidden = true;
+  if ($('courtAccountPicker')) $('courtAccountPicker').hidden = true;
+  $('courtSwitchAccountBtn')?.setAttribute('aria-expanded', 'false');
   btn?.setAttribute('aria-expanded', 'false');
 }
-function courtToggleAccountPicker() {
-  const picker = $('courtAccountPicker');
+function courtAccountOptions(accounts) {
+  return accounts.map(item => `<button class="court-account-option ${item.active ? 'active' : ''}" type="button"
+    data-account-id="${esc(item.id)}" ${item.active ? 'disabled' : ''} onclick="courtSwitchAccount(this.dataset.accountId)">
+    <span>${esc(item.label)}</span><small>${item.active ? '当前使用' : (item.credentials_configured ? '切换至此账号' : '未配置密码')}</small></button>`).join('');
+}
+function courtToggleAccountPicker(id = 'courtAccountPicker') {
+  const picker = $(id);
   if (!picker) return;
   picker.hidden = !picker.hidden;
+  document.querySelector(`[aria-controls="${id}"]`)?.setAttribute('aria-expanded', String(!picker.hidden));
+}
+function courtResetAccountView(status) {
+  ++courtOnlineLoadSequence;
+  clearTimeout(window._courtSearchTimer);
+  courtAdvOptions = null;
+  courtCloseLoginFloat();
+  closeCourtStatusMenu();
+  closeCourtSettings();
+  Object.assign(state.courtOnline, {
+    status, page: 1, q: '', advSearch: {case_no:'', court:'', party:''}, counts: {}, items: [], total: 0,
+    focusRecordId: 0, sync: { phase: 'idle', message: '' },
+  });
+  // Rebuild the toolbar too, so the previous account's search and records disappear together.
+  if (activeTab === 'courtOnline') $('content').replaceChildren();
 }
 async function courtSwitchAccount(accountId) {
+  if (!accountId || accountId === state.courtOnline.status?.active_account_id) return;
+  const modal = $('courtSettingsModal');
+  if (modal && [...modal.querySelectorAll('input')].some(el => el.type === 'checkbox'
+      ? el.checked !== el.defaultChecked : el.value !== el.defaultValue)
+      && !await ApexDownloads.confirmAction('切换账号？', '尚未保存的设置会丢失。', '继续切换')) return;
   try {
-    const current = state.courtOnline.status?.active_account_id;
-    if (!accountId || accountId === current) { $('courtAccountPicker')?.setAttribute('hidden', ''); return; }
     const result = await api(`${CO_API}/accounts/switch`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({account_id:accountId})});
-    state.courtOnline.status = result;
-    state.courtOnline.page = 1; state.courtOnline.q = ''; state.courtOnline.advSearch = {case_no:'', court:'', party:''};
-    closeCourtStatusMenu();
-    toast(`已切换至 ${result.account || '所选账号'}，正在显示该账号已加载的信息`);
+    courtResetAccountView(result);
+    toast(`已切换至 ${result.account || '所选账号'}`);
     await loadCourtOnline();
   } catch (e) { toast(e.message || '账号切换失败'); }
 }
@@ -19380,8 +19978,10 @@ let courtAdvOptions = null;
 let courtAdvDropIndex = -1;
 async function courtLoadAdvOptions(force) {
   if (courtAdvOptions && !force) return courtAdvOptions;
-  try { courtAdvOptions = await api(`${CO_API}/search-options`); }
-  catch (e) { courtAdvOptions = { case_no: [], court: [], party: [] }; }
+  const accountId = state.courtOnline.status?.active_account_id;
+  const options = await api(`${CO_API}/search-options`).catch(() => ({ case_no: [], court: [], party: [] }));
+  if (accountId !== state.courtOnline.status?.active_account_id) return null;
+  courtAdvOptions = options;
   return courtAdvOptions;
 }
 function courtAdvDropEl(field) { return $(courtAsDropMap[field]); }
@@ -19494,7 +20094,10 @@ function courtOpenLoginFloat() { return courtLoginController.open(); }
 function courtCloseLoginFloat(manual) { return courtLoginController.close(manual); }
 function courtRevealLoginWindow() { return courtLoginController.reveal(); }
 function courtLoginRetry() { return courtLoginController.retry(); }
-function courtLogin() { return courtLoginController.login(); }
+async function courtLogin() {
+  await courtRefreshLoginStatus();
+  return courtLoginController.login();
+}
 async function courtLogout() {
   if (!confirm('确定退出法院官网登录吗？\n已保存的账号密码会保留，仅结束当前登录会话；需要时重新登录即可。')) return;
   try {
@@ -19504,38 +20107,108 @@ async function courtLogout() {
   await loadCourtOnline();
 }
 async function courtMarkRead(id) { try { await api(`${CO_API}/records/${id}/read`, {method:'POST'}); await loadCourtOnline(); } catch(e) { toast(e.message || '操作失败'); } }
+function courtSetAddingAccount(adding) {
+  const modal = $('courtSettingsModal');
+  const account = $('coAccount'), password = $('coPassword');
+  const current = account.defaultValue;
+  modal.dataset.adding = adding ? '1' : '0';
+  account.readOnly = Boolean(current) && !adding;
+  account.value = adding ? '' : current;
+  account.placeholder = adding ? '输入新账号' : '输入法院账号';
+  password.value = '';
+  password.placeholder = adding || !current ? '输入法院密码' : '留空则不修改';
+  $('coAccountTitle').textContent = adding ? '新增法院账号' : current ? `已保存 ${modal.dataset.count} 个账号` : '添加首个法院账号';
+  $('coAddAccount').textContent = adding ? '返回当前账号' : '＋ 新增账号';
+  $('coSwitchAccount').hidden = adding || Number(modal.dataset.count) < 2;
+  $('coSwitchAccount').setAttribute('aria-expanded', 'false');
+  $('coAccounts').hidden = true;
+  $('coClearAccount').hidden = adding || !current;
+  $('coSaveSettings').textContent = adding ? '保存并切换' : '保存设置';
+  $('coAccountHint').textContent = adding ? '保留原账号。切换时将暂停原账号的阅卷下载，结束当前登录和同步任务。' : '各账号共用同步、下载和 OCR 设置';
+  if (adding) account.focus();
+}
 async function courtSaveSettings() {
+  const modal = $('courtSettingsModal');
+  const account = $('coAccount').readOnly ? '' : $('coAccount').value.trim(), password = $('coPassword').value.trim();
+  const save = $('coSaveSettings');
+  const adding = modal.dataset.adding === '1' || (!$('coAccount').readOnly && !!(account || password));
+  if (adding) {
+    if (!account || !password) {
+      $('coAccountHint').textContent = '请填写法院账号和密码';
+      $(account ? 'coPassword' : 'coAccount').focus();
+      return;
+    }
+    if (state.courtOnline.status?.accounts?.some(item => item.label === account)) {
+      $('coAccountHint').textContent = '该账号已保存，请返回后切换账号';
+      $('coAccount').select();
+      return;
+    }
+  }
   const automation = $('coAutomationOptions');
   const updated = {};
   for (const input of automation?.querySelectorAll('input[data-automation-key]') || []) {
     if (!input.disabled && input.checked !== input.defaultChecked) updated[input.dataset.automationKey] = input.checked;
   }
+  save.disabled = true;
   try {
-    await api(`${CO_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:$('coAccount')?.value||'',password:$('coPassword')?.value||'',baidu_api_key:$('coBaiduKey')?.value||'',baidu_secret_key:$('coBaiduSecret')?.value||'',sync_interval_minutes:Number($('coInterval')?.value||5),ocr_enabled:$('coOcr')?.checked,enabled:true})});
+    const result = await api(`${CO_API}/settings`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+      expected_account_id: modal.dataset.activeId, account, password, add_account: adding,
+      baidu_api_key: $('coBaiduKey').value, baidu_secret_key: $('coBaiduSecret').value,
+      sync_interval_minutes: Number($('coInterval').value || 5), ocr_enabled: $('coOcr').checked, enabled: true,
+    })});
+    const changed = result.active_account_id !== modal.dataset.activeId;
+    if (changed) courtResetAccountView(result);
+    else closeCourtSettings();
+    let message = changed ? '已保存并切换账号，请打开法院诉讼服务网登录' : '设置已保存';
     if (Object.keys(updated).length) {
-      await api(CO_AUTOMATION_API, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(updated)});
+      try {
+        await api(CO_AUTOMATION_API, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(updated)});
+      } catch (e) { message += '。案件自动化设置保存失败，请重试'; }
     }
-    toast('设置已保存'); closeCourtSettings(); await loadCourtOnline();
-  } catch(e) { toast(e.message || '保存失败'); }
+    toast(message);
+    await loadCourtOnline();
+  } catch(e) {
+    if (modal.isConnected) $('coAccountHint').textContent = e.message || '保存失败';
+    else toast(e.message || '保存失败');
+  } finally { save.disabled = false; }
 }
 async function courtChooseDownloadDirectory() { try { const r = await api(`${CO_API}/download-directory/select`, {method:'POST'}); if (r.cancelled) return; toast('已更新文书下载目录'); await loadCourtOnline(); } catch(e) { toast(e.message || '选择目录失败'); } }
 async function courtOpenDownloadDirectory() { try { await api(`${CO_API}/download-directory/open`, {method:'POST'}); } catch(e) { toast(e.message || '无法打开文件夹'); } }
-async function courtClearCredentials() { if (!confirm('确定清除法院账号、OCR 密钥和登录会话吗？')) return; try { await api(`${CO_API}/credentials`, {method:'DELETE'}); toast('已清除凭据'); closeCourtSettings(); await loadCourtOnline(); } catch(e) { toast(e.message || '清除失败'); } }
-function openCourtSettings() {
+async function courtClearCredentials() {
+  const modal = $('courtSettingsModal');
+  const detail = Number(modal.dataset.count) > 1 ? '其他账号和共用的 OCR 密钥会保留。' : '这是最后一个账号，已保存的 OCR 密钥也会清除。';
+  if (!await ApexDownloads.confirmAction('清除当前账号的凭据和会话？', detail, '确认清除')) return;
+  try {
+    await api(`${CO_API}/credentials?expected_account_id=${encodeURIComponent(modal.dataset.activeId)}`, {method:'DELETE'});
+    courtResetAccountView(null);
+    toast('已清除当前账号凭据');
+    await loadCourtOnline();
+  } catch(e) { toast(e.message || '清除失败'); }
+}
+function openCourtSettings(adding = false) {
   const status = state.courtOnline.status || {};
-  closeCourtSettings(); closeCourtLogs();
+  const accounts = status.accounts || [];
+  closeCourtStatusMenu(); closeCourtSettings(); closeCourtLogs();
   document.body.insertAdjacentHTML('beforeend', `
-    <div class="court-link-modal" id="courtSettingsModal" role="dialog" aria-modal="true" aria-label="登录、同步与下载设置">
+    <div class="court-link-modal" id="courtSettingsModal" data-count="${accounts.length}" data-active-id="${esc(status.active_account_id || 'legacy')}" role="dialog" aria-modal="true" aria-label="登录、同步与下载设置">
       <section class="court-link-dialog court-settings-dialog">
         <div class="court-link-head">
-          <div><strong>登录、同步与下载设置</strong><span>账号、密码与 OCR 密钥仅保存在本机 macOS 钥匙串中</span></div>
+          <div><strong>登录、同步与下载设置</strong><span>账号、密码与 OCR 密钥仅加密保存在本机</span></div>
           <button class="btn" type="button" onclick="closeCourtSettings()">关闭</button>
         </div>
         <div class="court-dialog-body">
-          <div class="court-settings-note">官网会话过期后，点击“登录官网”即可恢复同步。启用 OCR 后，验证码优先使用本机 ddddocr 免费识别（不联网上传）；未识别成功时，如配置了百度密钥则自动兜底。</div>
+          <div class="court-account-bar">
+            <strong id="coAccountTitle"></strong>
+            <button class="btn" id="coSwitchAccount" type="button" aria-controls="coAccounts" aria-expanded="false" onclick="courtToggleAccountPicker('coAccounts')">切换账号</button>
+            <button class="btn court-add-account" id="coAddAccount" type="button" onclick="courtSetAddingAccount($('courtSettingsModal').dataset.adding !== '1')" ${status.account ? '' : 'hidden'}></button>
+          </div>
+          <div id="coAccounts" class="court-account-picker" hidden>${courtAccountOptions(accounts)}</div>
           <div class="court-settings-grid">
-            <label>法院账号<input class="input" id="coAccount" autocomplete="username" placeholder="${esc(status.account || '首次填写')}"></label>
-            <label>法院密码<input class="input" id="coPassword" type="password" autocomplete="current-password" placeholder="留空则不修改"></label>
+            <label>法院账号<input class="input" id="coAccount" autocomplete="username" value="${esc(status.account || '')}"></label>
+            <label>法院密码<input class="input" id="coPassword" type="password" autocomplete="current-password"></label>
+          </div>
+          <div class="court-settings-note">登录时优先在本机识别验证码。若识别失败且已配置百度密钥，将使用百度 OCR。会话过期后，请点「法院诉讼服务网」重新登录。</div>
+          <div class="court-settings-grid">
             <label>百度 API Key（可选兜底）<input class="input" id="coBaiduKey" placeholder="留空则仅用本机识别"></label>
             <label>百度 Secret Key（可选兜底）<input class="input" id="coBaiduSecret" type="password" placeholder="留空则仅用本机识别"></label>
             <label>同步间隔（分钟）<input class="input" id="coInterval" type="number" min="1" max="1440" value="${Number(status.sync_interval_minutes || 5)}"></label>
@@ -19545,14 +20218,15 @@ function openCourtSettings() {
           <div class="court-settings-note" id="coAutomationOptions" aria-live="polite">正在读取案件自动化设置…</div>
         </div>
         <div class="court-dialog-foot">
-          <span class="court-foot-hint">修改后点击“保存设置”立即生效</span>
-          <button class="btn danger" type="button" onclick="courtClearCredentials()">清除凭据与会话</button>
+          <span class="court-foot-hint" id="coAccountHint" role="status"></span>
+          <button class="btn danger" type="button" id="coClearAccount" onclick="courtClearCredentials()">清除当前账号</button>
           <button class="btn" type="button" onclick="closeCourtSettings()">取消</button>
-          <button class="btn primary" type="button" onclick="courtSaveSettings()">保存设置</button>
+          <button class="btn primary" type="button" id="coSaveSettings" onclick="courtSaveSettings()">保存设置</button>
         </div>
       </section>
     </div>`);
-  revealCourtModal();
+  courtSetAddingAccount(adding && !!status.account);
+  revealCourtModal($('coAccount').readOnly ? 'coAddAccount' : 'coAccount');
   const options = $('coAutomationOptions');
   api(CO_AUTOMATION_API, {bypassOffline:true}).then(settings => {
     if (!options?.isConnected) return;
@@ -19566,7 +20240,6 @@ function openCourtSettings() {
 async function openCourtLoginSetup() {
   if (!state.courtOnline.status) state.courtOnline.status = await api(`${CO_API}/status`);
   openCourtSettings();
-  $('coAccount')?.focus();
 }
 function closeCourtSettings() { $('courtSettingsModal')?.remove(); }
 function openCourtLogs() {
@@ -19631,10 +20304,13 @@ async function courtLinkCase(recordId, current) {
     onSelect: item => courtConfirmCaseLink(Number(item.id)) });
   await picker.open();
 }
-function revealCourtModal() {
+function revealCourtModal(focusId) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const modal = document.querySelector('.court-link-modal:not(.show)');
-    if (modal) modal.classList.add('show');
+    if (modal) {
+      modal.classList.add('show');
+      if (focusId) modal.querySelector('#' + focusId)?.focus();
+    }
   }));
 }
 function closeCourtLinkModal() {
@@ -19905,6 +20581,7 @@ function caseHomeContacts(item, numbers, rows) {
 function caseHomeDisplayContacts(c, n) {
   const contacts = [...n.contacts];
   if (!c.pinnedContacts.length) {
+    if (c.raw.case_kind === 'series') return contacts;
     if (!contacts.some(p => p.key === 'judge')) contacts.unshift({key:'judge',label:n.judgeLabel});
     if (!contacts.some(p => p.key === 'clerk')) contacts.push({key:'clerk',label:n.clerkLabel});
     return contacts;
@@ -19947,7 +20624,13 @@ function caseHomeRecords(snapshot = state.offlineSnapshot) {
       n.search = [n.stage, n.no, n.court, ...n.contacts.flatMap(c => [c.name, c.phone])].filter(Boolean).map(caseHomeNorm);
     }
     const rank = caseHomeRank(item, visits.get(id) || [], deliveries.get(id) || [], now);
-    result.push({ id, raw: item, name, numbers, pinnedContacts, search, ...rank });
+    // A series-level stage can contain a full progress note. It is not a child's procedure.
+    let seriesSummary;
+    if (item.case_kind === 'series' && !numbers.some(n => n.no || n.court)) {
+      const children = (item.series_children || []).filter(child => child.source_status !== 'deleted');
+      seriesSummary = {total:children.length, active:children.filter(child => !child.source_status || child.source_status === 'active').length};
+    }
+    result.push({ id, raw: item, name, numbers, pinnedContacts, search, seriesSummary, ...rank });
     for (const child of item.series_children || []) add(child, item);
   }
   for (const item of snapshot?.cases?.active || []) add(item);
@@ -21200,8 +21883,8 @@ function caseHomeReceiveSnapshot(snapshot, { cached = true } = {}) {
   caseHomeRenderRecords(cached ? snapshot : state.offlineSnapshot);
 }
 function caseHomeSnapshotFailed() {
-  if (!$('caseHome')) return;
   caseHome.error = caseHome.ready ? '刷新未完成，请核对缓存时间' : '案件读取失败，请刷新重试';
+  if (!$('caseHome')) return;
   caseHomeRows(true);
   caseHome.layout?.refreshWidgets();
 }
@@ -21364,7 +22047,8 @@ function caseHomeDrawRows(first) {
   const rows = found.slice(first, first + CASE_HOME_WINDOW).map(({c,inds},offset) => {
     const i = first + offset;
     const n = c.numbers[inds[0]], series = c.raw.case_kind === 'series';
-    const reason = typed ? esc(n.no || n.court || '') : esc(c.reason) + (c.last ? `<span>·</span>${esc(c.last)}` : '');
+    const reason = typed ? esc(c.seriesSummary ? `${c.seriesSummary.total} 个子案` : n.no || n.court || '')
+      : esc(c.reason) + (c.last ? `<span>·</span>${esc(c.last)}` : '');
     const stage = series ? '系列案' : n.stage;
     const tone = n.arbitration ? 2 : /执行/.test(stage) ? 3 : /二审/.test(stage) ? 1 : 0;
     const icon = `<span class="miniFolder ink${i%5}" aria-hidden="true"><span></span></span>`;
@@ -21372,7 +22056,7 @@ function caseHomeDrawRows(first) {
     const hub = series ? '系列案中台' : '案件中台';
     return `<div class="liner" data-stella-case-id="${esc(c.id)}" data-stella-case-title="${esc(c.name)}">
       ${caseHomeBtn(icon + desc,'choose',i,'cardrow',c.name)}
-      ${caseHomeBtn(hub + caseHomeIcon('jump',13),'hub',c.id,'hub',c.name+' · '+hub)}</div>`;
+      ${caseHomeBtn(caseHomeIcon('jump',16),'hub',c.id,'hub','打开'+hub+' · '+c.name)}</div>`;
   });
   const gap = count => `<div class="home-case-gap" aria-hidden="true" style="--skipped:${count}"></div>`;
   const remaining = found.length - first - rows.length;
@@ -21644,6 +22328,59 @@ function caseHomeSection(section) {
     button.setAttribute('aria-pressed', String(button.dataset.ref === section));
   }
 }
+function caseHomeSeriesFacts(c) {
+  const {total, active} = c.seriesSummary;
+  const cause = c.raw.case_type || '系列案';
+  const progress = c.raw.current_stage?.trim();
+  return `<div class="facts home-series-facts">
+    <div class="home-series-info">
+      <strong title="${esc(cause)}">${esc(cause)}</strong>
+      ${progress ? `<span title="${esc(progress)}">系列阶段 · ${esc(progress)}</span>` : ''}
+    </div>
+    <div class="home-series-counts">
+      <span>子案 <b>${total}</b></span><span>在办 <b>${active}</b></span>
+    </div>
+  </div>`;
+}
+// One set of filled symbols for the selected case. The list keeps its lightweight jump glyphs.
+const CASE_HOME_ACTION_ART = {
+  hub: `<rect x="3" y="3" width="11.5" height="15.5" rx="3.4"/>
+    <rect x="17.5" y="3" width="11.5" height="9" rx="3.4" opacity=".76"/>
+    <rect x="3" y="21.5" width="11.5" height="7.5" rx="3.2" opacity=".76"/>
+    <rect x="17.5" y="15" width="11.5" height="14" rx="3.4"/>`,
+  detail: `<rect x="5" y="3" width="20" height="25" rx="4.5" transform="rotate(-11 15 16)" opacity=".45"/>
+    <path d="M12 3h8l7 7v15q0 5-5 5H12q-5 0-5-5V8q0-5 5-5Z"/>
+    <path d="M20 3v4q0 3 3 3h4Z" fill="white" opacity=".78"/>
+    <path d="M12 14h10m-10 5h10m-10 5h6" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round"/>`,
+  folder: `<path d="M2 9q0-5 5-5h4q2 0 3 1l2 2h9q5 0 5 5v10q0 5-5 5H7q-5 0-5-5Z" fill="currentColor"/>
+    <rect x="4" y="9" width="24" height="13" rx="2" fill="white" transform="rotate(-3 16 16)"/>
+    <rect x="1.5" y="11" width="29" height="17" rx="4" stroke="white" stroke-opacity=".45" stroke-width=".65"/>`,
+  onlineCase: `<path d="M14 3q2-1 4 0l11 6q2 1.2.3 3H2.7Q1 10.2 3 9Z"/>
+    <circle cx="16" cy="8" r="1.6" fill="white" opacity=".88"/>
+    <rect x="5" y="13.5" width="3.5" height="11" rx="1.3"/><rect x="14.25" y="13.5" width="3.5" height="11" rx="1.3"/>
+    <rect x="23.5" y="13.5" width="3.5" height="11" rx="1.3"/><rect x="2" y="26" width="28" height="3.5" rx="1.75"/>`,
+  seriesTable: `<rect x="2" y="4" width="28" height="24" rx="5"/>
+    <path d="M3 11h26M3 19h26M11 11v16" fill="none" stroke="white" stroke-width="1.6"/>`,
+};
+function caseHomeActions(c, n) {
+  const series = c.raw.case_kind === 'series';
+  const action = (act, title, short, note, hint) => {
+    const icon = `<svg viewBox="0 0 32 32" fill="url(#case-art-${act})" aria-hidden="true">
+      <defs><linearGradient id="case-art-${act}" x2=".25" y2="1">
+        <stop stop-color="var(--art-light)"/><stop offset="1" stop-color="currentColor"/>
+      </linearGradient></defs>${CASE_HOME_ACTION_ART[act]}</svg>`;
+    const text = `<span><span class="action-title">${title}</span><span class="action-short">${short}</span><small>${note}</small></span>`;
+    return caseHomeBtn(icon + text, act, c.id, 'case-action', hint || title + ' · ' + note);
+  };
+  const hub = series ? action('hub','系列案中台','中台','查看子案进度')
+    : action('hub','案件中台','中台','整理时间轴与证据');
+  const detail = series ? action('detail','系列案详情','详情','打开默认页面')
+    : action('detail','案件详情','详情','查看与编辑资料','查看案件详情');
+  const folder = Number(c.id) > 0 ? action('folder','案件文件夹','文件夹','打开本地材料','打开本地案件文件夹') : '';
+  const records = series ? action('seriesTable','子案主表','子案表','查看子案信息','查看子案信息主表')
+    : !n.arbitration && n.no ? action('onlineCase','一张网记录','一张网','查看送达与阅卷') : '';
+  return `<div class="case-actions" role="group" aria-label="本案快捷操作">${hub}${detail}${folder}${records}</div>`;
+}
 function caseHomeShow(keep = false, section = null) {
   const h = caseHome, match = h.found[h.index], f = h.f, details = $('dataView');
   const hint = $('instruction');
@@ -21663,12 +22400,11 @@ function caseHomeShow(keep = false, section = null) {
   const choose = !h.confirmed && h.found.length > 1;
   const stage = !h.confirmedNumber && inds.length > 1;
   if (!choose && !stage) h.copy = caseHomeValue(n, f);
-  hint.innerHTML = choose ? '请选择案件' : stage ? '请选择办理程序' : h.copy ? `<kbd>↵</kbd>复制${esc(f.word || '案号')}` : '请核对案件详情';
-  const field = (label, key, action) => `<div class="info">
+  hint.innerHTML = choose ? '请选择案件' : stage ? '请选择办理程序' : h.copy ? `<kbd>↵</kbd>复制${esc(f.word || '案号')}` : c.seriesSummary ? '可在子案主表查看案号' : '请核对案件详情';
+  const field = (label, key, action = '') => `<div class="info">
     <div class="fact-label"><label>${esc(label)}</label>${action}</div>
-    <div class="field"><span title="${esc(n[key])}" class="val${f.key===key?' hit':''}${key==='no' && n.no.startsWith('（')?' full-width-number':''}">${esc(n[key] || '未登记')}</span>
+    <div class="field"><span title="${esc(n[key])}" class="val${key==='no'?' case-number':''}${f.key===key?' hit':''}${key==='no' && n.no.startsWith('（')?' full-width-number':''}">${esc(n[key] || '未登记')}</span>
       ${caseHomeCopyBtn(n[key],label)}</div></div>`;
-  const courtLink = !n.arbitration && n.no ? caseHomeBtn('一张网 · 本案'+caseHomeIcon('jump',13),'onlineCase',c.id,'backnote') : '';
   const people = caseHomeValue(n,{key:'parties',word:''});
   const partyRows = n.parties.map(p => {
     const hit = f.key === 'parties' || (f.key === 'party' && (f.word === '委托人' ? p.client : f.word === p.role));
@@ -21677,11 +22413,10 @@ function caseHomeShow(keep = false, section = null) {
   });
   const contacts = caseHomeDisplayContacts(c, n);
   const registered = contacts.filter(p => p.name || p.phone || p.email).length;
-  const folder = Number(c.id) > 0 ? caseHomeBtn(caseHomeIcon('folder',16)+'<span>案件文件夹</span>','folder',c.id,'view','打开本地案件文件夹') : '';
   details.innerHTML = `<div class="head"><h2 title="${esc(c.name)}">${esc(c.name)}</h2>
-      <div class="case-actions">${folder}${caseHomeBtn('案件详情'+caseHomeIcon('jump',14),'detail',c.id,'view','查看案件详情')}</div></div>
+      ${caseHomeActions(c,n)}</div>
     <div class="vdetails">
-      <div class="facts">${field('案号','no',caseHomeStageSelector(c,n,h.proc))}${field(n.courtLabel,'court',courtLink)}</div>
+      ${c.seriesSummary ? caseHomeSeriesFacts(c) : `<div class="facts">${field('案号','no',caseHomeStageSelector(c,n,h.proc))}${field(n.courtLabel,'court')}</div>`}
       <div class="summary-sections" role="group" aria-label="本案资料">
         ${caseHomeBtn('日程','section','dates','','本案日程 · 未来 30 天 · 全部程序')}
         ${caseHomeBtn('当事人 <small>'+partyRows.length+'</small>','section','parties')}
@@ -21695,8 +22430,8 @@ function caseHomeShow(keep = false, section = null) {
       </section>
       <section class="contact-section">
         <div class="participants"><h3>联系人${registered ? ` <small>${registered}</small>` : ''}</h3>
-          ${n.unassigned ? caseHomeBtn('另有联系方式待核对'+caseHomeIcon('jump',13),'detail',c.id,'backnote unassigned','另有联系方式待核对，查看案件详情') : ''}</div>
-        <div class="contacts">${contacts.map(p=>caseHomeContact(p,f)).join('')}</div>
+          ${n.unassigned ? caseHomeBtn('另有联系方式待核对'+caseHomeIcon('jump',13),'reviewContacts',c.id,'backnote unassigned','另有联系方式待核对，展开联系与备忘') : ''}</div>
+        <div class="contacts">${contacts.map(p=>caseHomeContact(p,f)).join('') || '<small class="home-series-empty">暂无公共联系人</small>'}</div>
       </section>
     </div>`;
   caseHomeSection(keep ? details.dataset.section : section);
@@ -21705,11 +22440,13 @@ function caseHomeShow(keep = false, section = null) {
   if (contactTop) details.querySelector('.contacts').scrollTop = contactTop;
   caseHomeBindStages(details.querySelector('.hp-switch'), c, keep);
   if (h.query.trim() && h.found.length === 1) {
+    if (c.seriesSummary && !h.copy) return;
     const opts = ['案号', n.arbitration?'仲裁机构':'法院', '当事人', n.arbitration?'仲裁员电话':'法官电话', n.arbitration?'秘书电话':'书记员电话'];
     const extra = document.createElement('div');
     extra.id = 'echo';
-    extra.innerHTML = (h.confirmedNumber ? [h.proc] : inds).map(i => caseHomeAnswer(c.numbers[i],f)).join('') +
-      `<div class="try">${opts.map(t=>caseHomeBtn(t,'shortcut',t,t===f.word?'on':'')).join('')}</div>`;
+    extra.innerHTML = c.seriesSummary ? caseHomeAnswer({...n,label:'系列案'},f)
+      : (h.confirmedNumber ? [h.proc] : inds).map(i => caseHomeAnswer(c.numbers[i],f)).join('') +
+        `<div class="try">${opts.map(t=>caseHomeBtn(t,'shortcut',t,t===f.word?'on':'')).join('')}</div>`;
     $('bucket').append(extra);
   }
 }
@@ -21845,6 +22582,30 @@ function caseHomeChangeStage(i) {
   caseHomeShow(false, section);
   $('dataView').querySelector('.chooser .active, .hp-switch')?.focus({preventScroll:true});
 }
+async function caseHomeReviewContacts(id, series) {
+  let section;
+  if (series) {
+    await openSeriesWorkspace(id, 'public');
+    if (Number(state.seriesWorkspace?.id) !== id) return;
+    section = $('seriesWorkspaceBody').querySelector('.series-public-contact');
+  } else {
+    await openDetail('cases', id);
+    if (state.editing?.tab !== 'cases' || Number(state.editing.item?.id) !== id) return;
+    section = $('case-detail-contacts');
+  }
+  if (!section) return;
+  const expand = section.querySelector('[data-contact-expand][aria-expanded="false"]');
+  if (expand) toggleContactTable(expand);
+  // Use the section's own navigation after layout so late folder loads keep the heading in place.
+  const nav = series ? $('seriesWorkspaceBody').querySelector('.series-public-index') : $('caseDetailNav');
+  const target = nav?.querySelector(`[aria-controls="${section.id}"]`);
+  const jump = () => {
+    if (target?.offsetWidth && $(series ? 'seriesWorkspace' : 'drawer').classList.contains('show')) target.click();
+  };
+  // The series workspace restores its saved scroll position on the second frame.
+  if (series) requestAnimationFrame(() => requestAnimationFrame(jump));
+  else requestAnimationFrame(jump);
+}
 async function caseHomeAction(event) {
   const button = event.target.closest('button[data-act]');
   if (!button) return;
@@ -21879,6 +22640,10 @@ async function caseHomeAction(event) {
         return;
       }
       case 'detail': return await openDetail('cases', k);
+      case 'reviewContacts':
+        if (selected?.id === ref) return await caseHomeReviewContacts(k, selected.raw.case_kind === 'series');
+        return;
+      case 'seriesTable': return await openSeriesWorkspace(k,'children');
       case 'folder':
         if (state.offlineMode) return toast('连接本地服务后可打开案件文件夹');
         return await openCaseFolder(k);
@@ -21990,7 +22755,7 @@ boot().catch(error => {
   else if (state.editing?.tab === 'cases' && state.editing?.item) {
     const item = state.editing.item;
     notifyCaseManagerContext(
-      item.title || '当前案件',
+      item.title || (state.editing.isNew ? '新建案件' : '当前案件'),
       currentCaseManagerPageLabel(),
       { id: item.id, title: item.title }
     );

@@ -1,7 +1,7 @@
 import json
 import shlex
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,6 +36,15 @@ class SharedCapabilityRegistryTests(unittest.TestCase):
 
 
 class RuleLookupTests(unittest.TestCase):
+    def test_old_python_stops_before_updating_api_snapshot(self):
+        with patch.object(apex_guard.sys, "version_info", (3, 11)), \
+                patch.object(apex_guard.sys, "argv", ["apex_guard.py", "api-update"]), \
+                patch.object(apex_guard, "api_snapshot") as snapshot, redirect_stderr(StringIO()) as error:
+            self.assertEqual(apex_guard.main(), 2)
+        snapshot.assert_not_called()
+        self.assertIn("3.12", error.getvalue())
+        self.assertIn(".venv", error.getvalue())
+
     def test_business_term_symbol_and_regression_find_the_same_rule(self):
         for term in ("阶段留空", "stage_selection_explicit", r".\backend\case_manager.py",
                      "blank_does_not_inherit_a_historical_number", "8fdf88f0"):

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
-from backend import ai_context, main
+from backend import ask_company_evidence, ask_legal_evidence, ai_context, main
 from backend.ai_strategy import DEFAULT_STRATEGY
 
 
@@ -108,7 +108,9 @@ class AutoMCPRoutingTests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(main, "_case_search_source_preference", return_value="mcp"))
             stack.enter_context(patch.object(main, "_plan_ask_intent", new=AsyncMock(return_value={"status": "skipped"})))
             stack.enter_context(patch.object(main, "_call_ai_answer_with_continuation", new=AsyncMock(return_value=("测试回答", None, "fixture"))))
-            unselected = [stack.enter_context(patch.object(main, provider, new=AsyncMock(return_value=""))) for provider in providers]
+            unselected = [stack.enter_context(patch.object(
+                main if provider.startswith("_") else ask_legal_evidence, provider, new=AsyncMock(return_value="")
+            )) for provider in providers]
             main.init_db()
             self.assertEqual(await main._plan_auto_mcp_sources("查询甲公司和乙公司的工商信息", allowed_sources=set()), set())
             result = await main.ask_question(
@@ -131,12 +133,14 @@ class AutoMCPRoutingTests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(main, "_case_search_source_preference", return_value="public_web"))
             stack.enter_context(patch.object(main, "_plan_ask_intent", new=AsyncMock(return_value={"status": "skipped"})))
             stack.enter_context(patch.object(main, "_plan_enterprise_mcp_query", new=AsyncMock(return_value={"company_name": "甲有限公司"})))
-            stack.enter_context(patch.object(main, "qcc_extract_company_names", return_value=["甲有限公司", "乙有限公司"]))
+            stack.enter_context(patch.object(ask_company_evidence, "qcc_extract_company_names", return_value=["甲有限公司", "乙有限公司"]))
             stack.enter_context(patch.object(main, "_call_ai_answer_with_continuation", new=AsyncMock(return_value=("测试回答", None, "fixture"))))
-            cases = stack.enter_context(patch.object(main, "search_cases_structured", new=AsyncMock(return_value={"result": "模拟案例"})))
-            company = stack.enter_context(patch.object(main, "search_qcc_mcp_company", new=AsyncMock(return_value="模拟工商信息")))
+            cases = stack.enter_context(patch.object(ask_legal_evidence, "search_cases_structured", new=AsyncMock(return_value={"result": "模拟案例"})))
+            company = stack.enter_context(patch.object(ask_company_evidence, "search_qcc_mcp_company", new=AsyncMock(return_value="模拟工商信息")))
             automatic_providers = ("_plan_auto_mcp_sources", "search_qcc_mcp_history", "search_qcc_mcp_executive", "search_qcc_mcp_risk")
-            unselected = [stack.enter_context(patch.object(main, provider, new=AsyncMock(return_value=""))) for provider in automatic_providers]
+            unselected = [stack.enter_context(patch.object(
+                main if provider == "_plan_auto_mcp_sources" else ask_company_evidence, provider, new=AsyncMock(return_value="")
+            )) for provider in automatic_providers]
             main.init_db()
             result = await main.ask_question(
                 question="对比甲有限公司和乙有限公司的工商登记信息、历史沿革和交叉任职人员",
@@ -162,8 +166,8 @@ class AutoMCPRoutingTests(unittest.IsolatedAsyncioTestCase):
                 stack.enter_context(patch.object(main, "_case_search_source_preference", return_value=preference))
                 stack.enter_context(patch.object(main, "_plan_ask_intent", new=AsyncMock(return_value=intent)))
                 stack.enter_context(patch.object(main, "_call_ai_answer_with_continuation", new=AsyncMock(return_value=("测试回答", None, "fixture"))))
-                cases = stack.enter_context(patch.object(main, "search_cases_structured", new=AsyncMock(return_value={"result": "模拟案例"})))
-                qcc_cases = stack.enter_context(patch.object(main, "search_qcc_mcp_cases", new=AsyncMock(return_value="")))
+                cases = stack.enter_context(patch.object(ask_legal_evidence, "search_cases_structured", new=AsyncMock(return_value={"result": "模拟案例"})))
+                qcc_cases = stack.enter_context(patch.object(ask_company_evidence, "search_qcc_mcp_cases", new=AsyncMock(return_value="")))
                 main.init_db()
                 result = await main.ask_question(question="检索建设工程相关案例", source_mode="hybrid", case_search=True, memory_enabled=False)
                 cases.assert_awaited_once()

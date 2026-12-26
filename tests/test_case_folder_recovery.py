@@ -1,8 +1,12 @@
 import asyncio
 import concurrent.futures
 import sqlite3
+import sys
+import json
+import shutil
 import tempfile
 import unittest
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,11 +29,13 @@ class CaseFolderRecoveryTests(unittest.TestCase):
         self.old.mkdir()
         self.database = self.root / 'test.db'
 
+        @contextmanager
         def get_db():
-            conn = sqlite3.connect(self.database, timeout=10)
-            conn.row_factory = sqlite3.Row
-            conn.execute('PRAGMA foreign_keys=ON')
-            return conn
+            # SQLite's transaction context alone leaves test.db open on Windows.
+            with closing(sqlite3.connect(self.database, timeout=10)) as conn, conn:
+                conn.row_factory = sqlite3.Row
+                conn.execute('PRAGMA foreign_keys=ON')
+                yield conn
         self.get_db = get_db
         with self.get_db() as conn:
             conn.execute('CREATE TABLE case_manager_cases(id INTEGER PRIMARY KEY,title TEXT)')
@@ -114,6 +120,9 @@ class CaseFolderRecoveryTests(unittest.TestCase):
         self.assertEqual(result['recovery']['candidates'][0]['path'], str(new))
 
     def test_unavailable_parent_and_symlinks_are_not_automatic_candidates(self):
+        # A legacy binding with no native reference cannot follow a symlink.
+        with self.get_db() as conn:
+            conn.execute('UPDATE case_manager_folder_bindings SET native_locator=NULL')
         elsewhere = self.root / '别处'
         self.old.rename(elsewhere)
         (self.parent / '示例案件快捷方式').symlink_to(elsewhere, target_is_directory=True)
@@ -184,6 +193,92 @@ class CaseFolderRecoveryTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             asyncio.run(confirm(1, fixture_helpers.CaseAutomationTests._json_request({'old_path': str(self.old), **candidate})))
         self.assertEqual(get_folder_binding(self.get_db, 1)['real_path'], str(self.old))
+
+
+@unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'Requires local OS directory tracking')
+class NativeFolderTrackingTests(unittest.TestCase):
+    setUp = CaseFolderRecoveryTests.setUp
+    tearDown = CaseFolderRecoveryTests.tearDown
+
+    def test_upgrade_move_then_rename_parent_without_marker_or_sibling_scan(self):
+        with self.get_db() as conn:
+            conn.execute('UPDATE case_manager_folder_bindings SET native_locator=NULL')
+        self.assertNotIn('native_locator', get_folder_binding(self.get_db, 1, required=True))
+        self.assertEqual(list(self.old.iterdir()), [])
+        archived = store_case_file(self.get_db, 1, 'court_document', '材料.pdf', b'original')
+        relative = Path(archived['absolute_path']).relative_to(self.old)
+        files = {p.relative_to(self.old) for p in self.old.rglob('*')}
+        copy = self.parent / '示例案件原名称副本'
+        shutil.copytree(self.old, copy)
+        new = self.root / '另一位置' / '子目录' / '新名称'
+        new.parent.mkdir(parents=True)
+        self.old.rename(new)
+        for target in (new, self.root / '第二次改名' / '子目录' / new.name):
+            if target != new:
+                new.parent.parent.rename(target.parent.parent)
+            with patch('backend.case_automation.find_candidates', side_effect=AssertionError('unexpected scan')):
+                result = get_folder_binding(self.get_db, 1, required=True)
+            self.assertEqual(Path(result['real_path']), target)
+            self.assertEqual(Path(result['recovery_notice']['new_path']), target)
+            self.assertNotIn('native_locator', result)
+            self.assertEqual({p.relative_to(target) for p in target.rglob('*')}, files)
+            with self.get_db() as conn:
+                actual = conn.execute('SELECT absolute_path FROM case_manager_files').fetchone()[0]
+            self.assertEqual(Path(actual), target / relative)
+            self.assertEqual(Path(actual).read_bytes(), b'original')
+
+    def test_wrong_volume_birth_or_resolved_copy_cannot_redirect_binding(self):
+        with self.get_db() as conn:
+            locator = conn.execute('SELECT native_locator FROM case_manager_folder_bindings').fetchone()[0]
+        self.assertTrue(locator)
+        new = self.root / '移走'
+        self.old.rename(new)
+        copy = self.root / '副本'
+        shutil.copytree(new, copy)
+        with patch('backend.case_folder_native.locate', return_value=copy):
+            self.assertFalse(get_folder_binding(self.get_db, 1)['available'])
+        for index, wrong in ((1, 'other-volume'), (3, 1)):
+            data = json.loads(locator)
+            data[index] = wrong
+            with self.get_db() as conn:
+                conn.execute('UPDATE case_manager_folder_bindings SET native_locator=?', (json.dumps(data),))
+            with patch('backend.case_folder_native.locate', return_value=new):
+                result = get_folder_binding(self.get_db, 1)
+            self.assertFalse(result['available'])
+            self.assertEqual(result['real_path'], str(self.old))
+            self.assertIsNone(result['recovery_notice'])
+
+    def test_trash_and_occupied_original_do_not_rebind(self):
+        for name in ('.Trash', '$Recycle.Bin'):
+            trash = self.root / name
+            trash.mkdir()
+            target = self.old.rename(trash / self.old.name)
+            self.assertFalse(get_folder_binding(self.get_db, 1)['available'])
+            target.rename(self.old)
+        self.old.rename(self.root / '原目录')
+        self.old.mkdir()
+        result = get_folder_binding(self.get_db, 1)
+        self.assertEqual(result['status'], 'replaced')
+        self.assertIsNone(result['recovery_notice'])
+
+    def test_original_reappearing_during_native_lookup_cancels_recovery(self):
+        new = self.old.rename(self.root / '已移动')
+        def redirect(locator):
+            self.old.mkdir()
+            return new
+        with patch('backend.case_folder_native.locate', side_effect=redirect):
+            result = get_folder_binding(self.get_db, 1)
+        self.assertFalse(result['available'])
+        self.assertEqual(result['real_path'], str(self.old))
+        self.assertIsNone(result['recovery_notice'])
+
+    def test_manual_rebind_replaces_old_reference(self):
+        second = self.root / '新选择'
+        second.mkdir()
+        bind_case_folder(self.get_db, 1, str(second), second, second.stat())
+        self.old.rename(self.root / '旧绑定已移动')
+        target = second.rename(self.parent / '新绑定已移动')
+        self.assertEqual(Path(get_folder_binding(self.get_db, 1, required=True)['real_path']), target)
 
 
 class JudicialPreservationRecoveryTests(unittest.TestCase):

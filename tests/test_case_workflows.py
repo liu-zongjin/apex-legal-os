@@ -87,6 +87,103 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.text)
         return self.done(response.json())
 
+    def test_delivered_records_use_native_review_and_save(self):
+        from backend.task_case_output import checked_output, native_record
+        from tests.test_task_case_output import examples
+        for index, (kind, payload) in enumerate(examples().items()):
+            task = dict(id='task-'+str(index), case=dict(case_id=1),state='done',created_at='2026-12-23T14:00:00',
+                        workflow=kind,case_output=checked_output(kind,json.dumps(payload)))
+            preview = native_record(task,'WorkBuddy',self.service)
+            self.assertNotIn(preview['id'],self.service.task_records(self.root))
+            job = native_record(task,'WorkBuddy',self.service,True)
+            self.assertEqual(job['id'],preview['id'])
+            self.assertTrue(job['artifacts'])
+            if kind!='evidence_book':
+                self.assertEqual([a['name'] for a in preview['artifacts']], [a['name'] for a in job['artifacts']])
+            self.assertNotIn('delivery',job)
+            self.assertEqual(job['generated_by'],'WorkBuddy')
+            endpoint = '/api/case-workflows/cases/1/tasks/'+job['id']
+            if kind=='timeline':
+                result=self.client.put(endpoint+'/timeline',json=dict(revision=1,events=[
+                    dict(id=r['id'],status='confirmed',note='已人工核对') for r in job['timeline_events']]))
+                self.assertTrue(self.client.post(endpoint+'/timeline-export-files',json=dict(
+                    revision=2,formats=['docx','xlsx','pdf'],style='axis')).is_success)
+            elif kind=='fact_check':
+                result=self.client.put(endpoint+'/review',json=dict(revision=1,reviews=[
+                    dict(id=r['id'],status='amended',note='核对意见') for r in job['results']]))
+            elif kind=='evidence_book':
+                result=self.client.put(endpoint+'/plan',json=dict(revision=1,entries=job['plan_entries']))
+            else:
+                continue
+            self.assertEqual(result.status_code,200,result.text[:120])
+            self.assertEqual(native_record(task,'WorkBuddy',self.service,True)['revision'],2)
+
+    def test_delivery_binds_only_selected_unchanged_sources(self):
+        from types import SimpleNamespace
+        from backend.task_case_output import checked_output, native_record, source_bindings, material_preview
+        from backend.case_visualization import _stat_version, CaseVisualizationService
+        from backend.task_visualization import checked_result
+        from tests.test_task_case_output import examples
+        path=self.root/'授权'/'合同.pdf'
+        path.parent.mkdir()
+        pdf(path)
+        entry=SimpleNamespace(relative='授权/合同.pdf',version=_stat_version(path.stat()))
+        task=dict(id='source-test',case=dict(case_id=1),state='done',created_at='2026-12-23T14:00:00',
+                  workflow='timeline',case_output=checked_output('timeline',json.dumps(examples()['timeline'])),
+                  materials=SimpleNamespace(entries={1:entry,2:entry}))
+        source_bindings(task)
+        self.assertFalse(native_record(task,'WorkBuddy',self.service)['sources'])
+        del task['materials'].entries[2]
+        source_bindings(task)
+        ready=native_record(task,'WorkBuddy',self.service)
+        self.assertEqual(ready['sources'][0]['path'],'授权/合同.pdf')
+        self.assertFalse(ready['timeline_events'][0]['evidence'][0]['verified'])
+        request=dict(material='授权/合同.pdf')
+        self.assertEqual(material_preview(self.service,ready,request)['pages'],1)
+        image=material_preview(self.service,ready,dict(request,page=1))
+        self.assertTrue(image.body.startswith(b'\x89PNG'))
+        self.assertFalse(self.service.directory(self.root,ready['id']).exists())
+        saved=native_record(task,'WorkBuddy',self.service,True)
+        ref=saved['timeline_events'][0]['evidence'][0]
+        self.assertEqual(self.service.reference_source(self.root,ref),path)
+        path.write_bytes(b'changed')
+        self.assertFalse(native_record(task,'WorkBuddy',self.service)['sources'])
+        with self.assertRaises(HTTPException):
+            material_preview(self.service,ready,request)
+        graph=dict(template_id='party-relationships',document=dict(title='租赁关系',layout='network',
+            nodes=[dict(id='a',label='甲'),dict(id='b',label='乙')],
+            edges=[dict(id='e',label='租赁',source_ids=['s'],**{'from':'a','to':'b'})],
+            sources=[dict(id='s',path='合同.pdf',locator='第一页',quote='甲出租房屋给乙')]))
+        task.update(id='chart-test',workflow='case_visualization',
+                    result=checked_result(json.dumps(dict(diagrams=[graph])),['party-relationships']))
+        doc=native_record(task,'Codex',self.service)['diagrams'][0]
+        for _ in range(2):
+            native_record(task,'Codex',self.service,True,doc['id'])
+        diagrams=CaseVisualizationService(self.service).catalog(1)['diagrams']
+        self.assertEqual([row['generated_by'] for row in diagrams],['Codex'])
+
+    def test_delivery_article_requires_unique_title_and_exact_quote(self):
+        from backend.task_case_output import checked_output, native_record
+        from tests.test_task_case_output import examples
+        payload=examples()['knowledge_match']
+        task=dict(id='knowledge-test',case=dict(case_id=1),state='done',created_at='2026-12-23T14:00:00',
+                  workflow='knowledge_match',case_output=checked_output('knowledge_match',json.dumps(payload)))
+        def candidate():
+            return native_record(task,'Codex',self.service)['knowledge_recommendations'][0]['article_id']
+        with self.service.get_db() as conn:
+            conn.execute('CREATE TABLE articles(id INTEGER PRIMARY KEY,title TEXT,content TEXT)')
+            conn.execute("INSERT INTO articles VALUES(42,'交付争议','签收可作为交付凭证。')")
+            conn.commit()
+            self.assertLess(candidate(),0)
+            task['can_match_articles']=True
+            self.assertEqual(candidate(),42)
+            conn.execute("INSERT INTO articles VALUES(43,'交付争议','另一份文章')")
+            conn.commit()
+            self.assertLess(candidate(),0)
+            conn.execute('DELETE FROM articles WHERE id=42')
+            conn.commit()
+            self.assertLess(candidate(),0)
+
     def test_fact_candidates_share_agent_ranking_without_expanding_scope(self):
         claim = '甲方已支付货款100万元。'
         repeating = '原告主张' + claim * 5

@@ -575,6 +575,23 @@ class LegalKnowledgeApiTests(unittest.TestCase):
         self.assertIn("Stella 正在更新", page_response.text)
         self.assertIn("/api/server-status", page_response.text)
 
+    def test_word_export_shares_the_bounded_image_proxy(self):
+        from io import BytesIO
+        from docx import Document
+        from PIL import Image
+        from fastapi import Response
+
+        picture = BytesIO()
+        Image.new("RGB", (2, 2), "blue").save(picture, format="PNG")
+        url = "https://example.test/illustration.png"
+        with patch("backend.article_proxy_routes._proxy_image_sync",
+                   return_value=Response(picture.getvalue(), media_type="image/png")) as fetch:
+            response = self.client.post(f"/api/articles/{self.article_id}/export.docx",
+                                        json={"content": f'<p><img src="{url}"></p>'})
+        self.assertEqual(response.status_code, 200)
+        fetch.assert_called_once_with(url)
+        self.assertEqual(len(Document(BytesIO(response.content)).inline_shapes), 1)
+
     def test_url_import_returns_fallback_summary_while_ai_runs_in_background(self):
         content = "\n\n".join([
             "融资租赁合同的所有权安排具有担保功能，应当结合交易结构判断其效力。",
@@ -639,6 +656,95 @@ class LegalKnowledgeApiTests(unittest.TestCase):
         self.assertIn("example unavailable", events[1]["error"])
         self.assertEqual(len(events), 2)
         save.assert_not_called()
+
+    def test_feishu_retry_awaits_summary_for_the_original_article(self):
+        url = "https://example.test/feishu-retry"
+        page = {"title": "匿名检索资料", "content": self.article_text * 5}
+        summary = "重新生成的匿名摘要"
+        with patch.object(main, "fetch_webpage", return_value=page), \
+                patch.object(main, "generate_ai_summary", new=AsyncMock(side_effect=[None, summary])) as generate:
+            first = asyncio.run(main._import_feishu_article_url(url))
+            retry = asyncio.run(main._import_feishu_article_url(url))
+        self.assertTrue(first["ai_summary_pending"])
+        self.assertTrue(retry["duplicate"])
+        self.assertEqual(retry["id"], first["id"])
+        self.assertTrue(retry["ai_summary"])
+        self.assertFalse(retry["ai_summary_pending"])
+        self.assertEqual(retry["summary"], summary)
+        self.assertEqual(generate.await_count, 2)
+
+    def test_missing_local_article_does_not_import_similarly_named_file(self):
+        directory = Path(self.tempdir.name)
+        (directory / "匿名材料附件.txt").write_text(self.article_text, encoding="utf-8")
+        other = directory / "匿名案10"
+        other.mkdir()
+        (other / "合同.txt").write_text(self.article_text, encoding="utf-8")
+        with patch.object(main, "require_remote_management_enabled"), patch.object(main, "save_article") as save, \
+             patch("backend.article_import_routes._open_article_file") as opener:
+            for missing in ("匿名材料.txt", "匿名案1/合同.txt", "匿名 案10/合同附件.txt", "匿名 案10/合同.pdf"):
+                path = str(directory / missing)
+                with self.subTest(path=missing):
+                    response = self.client.post("/api/submit/localpath", data={"path": path})
+                    self.assertEqual(response.status_code, 404, response.text)
+                    self.assertIn("文件不存在", response.json()["detail"])
+                    self.assertEqual(self.client.get("/api/files/open_localpath", params={"path": path}).status_code, 404)
+        save.assert_not_called()
+        opener.assert_not_called()
+
+    def test_local_article_requires_unambiguous_folder_and_file(self):
+        directory = Path(self.tempdir.name)
+        for folder in ("匿名 案1", "匿 名案1"):
+            location = directory / folder
+            location.mkdir()
+            (location / "合同.txt").write_text(self.article_text, encoding="utf-8")
+        for name in ("材料.txt", "材料.pdf", "副 本.txt", "副  本.txt"):
+            (directory / name).write_text(self.article_text, encoding="utf-8")
+        with patch.object(main, "require_remote_management_enabled"), patch.object(main, "save_article") as save, \
+             patch("backend.article_import_routes._open_article_file") as opener:
+            for missing in ("匿名案1/合同.txt", "材料", "副本.txt"):
+                path = str(directory / missing)
+                with self.subTest(path=missing):
+                    response = self.client.post("/api/submit/localpath", data={"path": path})
+                    self.assertEqual(response.status_code, 409, response.text)
+                    self.assertEqual(self.client.get("/api/files/open_localpath", params={"path": path}).status_code, 409)
+        save.assert_not_called()
+        opener.assert_not_called()
+
+    def test_local_article_import_and_open_resolve_omitted_extension(self):
+        directory = Path(self.tempdir.name)
+        (directory / "匿名 案1").mkdir()
+        (directory / "指定 材料.txt").write_text("其他内容", encoding="utf-8")
+        for requested, filename in (
+            ("匿名材料", "匿名材料.txt"),
+            ("匿名案1/材料12.26", "匿名 案1/材 料12.26.TXT"),
+            ("指定材料.txt", "指定材料.txt"),
+        ):
+            source = directory / filename
+            source.write_text(self.article_text * 3, encoding="utf-8")
+            path = str(directory / requested)
+            with self.subTest(path=requested), patch.object(main, "require_remote_management_enabled"), \
+                 patch.object(main, "_generate_and_store_ai_summary", new=AsyncMock()) as summary, \
+                 patch.object(main, "save_article", return_value=42) as save, \
+                 patch("backend.article_import_routes._open_article_file") as opener:
+                imported = self.client.post("/api/submit/localpath", data={"path": path})
+                self.assertEqual(imported.status_code, 200, imported.text)
+                self.assertEqual(save.call_args.kwargs["source_localpath"], str(source))
+                summary.assert_awaited_once()
+                opened = self.client.get("/api/files/open_localpath", params={"path": path})
+                self.assertEqual(opened.status_code, 200, opened.text)
+                self.assertEqual(opened.json()["message"], "已打开：" + source.name)
+                opener.assert_called_once_with(source)
+
+    def test_article_file_actions_check_management_access_before_filesystem(self):
+        path = str(Path(self.tempdir.name) / "missing.txt")
+        with patch.object(main, "require_remote_management_enabled", side_effect=HTTPException(403, "管理受限")):
+            for response in (
+                self.client.get("/api/files/open", params={"filename": "missing.txt"}),
+                self.client.post("/api/submit/localpath", data={"path": path}),
+                self.client.get("/api/files/open_localpath", params={"path": path}),
+            ):
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertEqual(response.json()["detail"], "管理受限")
 
     def test_background_summary_does_not_overwrite_manual_edit(self):
         fallback_summary = "入库时的规则摘要"

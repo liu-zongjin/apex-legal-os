@@ -1,6 +1,6 @@
 const fs=require('node:fs'),assert=require('node:assert/strict'),acorn=require('acorn');
 const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
-const source=['ai-answer-rendering','ai-conversations','ai-panel-and-case-presets','statistics-navigation-and-shared-ui']
+const source=['ai-markdown','ai-answer-rendering','ai-conversations','ai-panel-and-case-presets','statistics-navigation-and-shared-ui']
  .map(name=>fs.readFileSync(`frontend/app-source/${name}.js`,'utf8')).join('\n');
 const tree=acorn.parse(source,{ecmaVersion:'latest'});
 const names=['openAskCaseCitationPreview','syncAskConversationView','closeCaseHubPresetPicker','appendAskCitationReview'];

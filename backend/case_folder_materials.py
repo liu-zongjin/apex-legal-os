@@ -16,13 +16,19 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import ai_context, case_files as cf
+from . import ai_context, ai_input, case_files as cf
 from .case_automation import case_folder_lock, case_work_product_names, get_case_folder_names
 from .case_visualization import _copy_verified_source, _stat_version
 from .file_vision import VISUAL_SUFFIXES
 
 SUPPORTED = cf.SUPPORTED_AI_SUFFIXES | {'.csv'}
 MiB = 1024 * 1024
+INITIAL_IMAGES = 5
+FOLLOWUP_IMAGES = 4
+MAX_SMART_IMAGES = 12
+FOLLOWUP_SECONDS = 60
+# Soft stops for automatic expansion, not a quote for the final answer or OCR.
+FOLLOWUP_COST = {'CNY': .10, 'USD': .015}
 # A short-lived, one-use challenge, scoped to the actual files and pages shown.
 # Never accept the explicit-selection route's general OCR flag for a whole folder.
 _pending = {}
@@ -51,7 +57,7 @@ def _key(name):
     return unicodedata.normalize('NFC', name).casefold()
 
 
-def selection(root, output, paths):
+def selection(root, output, paths, *, supported=SUPPORTED):
     """Validate each explicit selection without enumerating any directory.
 
     None is reserved for the exact whole-case sentinel. A trailing slash
@@ -90,7 +96,7 @@ def selection(root, output, paths):
         if folder:
             if not stat.S_ISDIR(info.st_mode):
                 raise HTTPException(400, '所选文件夹无效，请重新选择')
-        elif not stat.S_ISREG(info.st_mode) or path.suffix.lower() not in SUPPORTED:
+        elif not stat.S_ISREG(info.st_mode) or path.suffix.lower() not in supported:
             raise HTTPException(400, '所选文件格式不支持或缺少文件夹标记，请重新选择')
         selected.setdefault(ancestry[-1], (token, _stat_version(info), ancestry[:-1]))
     # Check every submitted item before removing redundancies, independent of order.
@@ -98,8 +104,9 @@ def selection(root, output, paths):
                  if not any(parent in selected for parent in parents))
 
 
-def _manifest(root, output, selected=None):
-    excluded = {_key(s) for s in case_work_product_names(output)}
+def _manifest(root, output, selected=None, *, supported=SUPPORTED):
+    # A separately selected local directory has no reserved case output folders.
+    excluded = {_key(s) for s in case_work_product_names(output)} if output is not None else set()
     entries, unreadable, unsupported = [], 0, 0
     pending = [root] if selected is None else []
     for token, version in selected or ():
@@ -120,11 +127,16 @@ def _manifest(root, output, selected=None):
                     try:
                         if item.is_symlink() or getattr(os.path, 'isjunction', lambda path: False)(item.path):
                             continue
+                        if output is None:
+                            info = item.stat(follow_symlinks=False)
+                            if (getattr(info, 'st_file_attributes', 0) & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                                    or getattr(info, 'st_flags', 0) & stat.UF_HIDDEN):
+                                continue
                         if item.is_dir(follow_symlinks=False):
                             pending.append(Path(item.path))
                         elif item.is_file(follow_symlinks=False):
                             path = Path(item.path)
-                            if path.suffix.lower() not in SUPPORTED:
+                            if path.suffix.lower() not in supported:
                                 unsupported += 1
                                 continue
                             relative = path.relative_to(root).as_posix()
@@ -196,13 +208,20 @@ class Materials:
                       hashlib.sha256(question.encode()).digest())
         self.authorized, self.pending = {}, {}
         self.failures, self.inspected = {}, {}
+        self.deferred = {}
+        self.started = time.monotonic()
+        self.visual_limit = 100 if self.full else INITIAL_IMAGES
+        self.followup = False
+        self.stop_reason = ''
         self.page_counts, self.warnings, self.trace = {}, [], []
         self.opened, self.cached, self.probed = set(), set(), set()
-        self.vision = self.ocr = self.visual_attempts = self.skipped = 0
+        self.vision = self.ocr = self.visual_attempts = self.skipped = self.partial = 0
         self.checked_pages = self.copied_bytes = self.indexed = self.grep_count = self.head_count = 0
         self.clues = {}
         self.issue_terms = []
         self.spread_pages = False
+        self.date_source = None
+        self.date_labels = ''
         self.scan_probes = 0
         self.scan_phrase = ''
         self.shape_pages = 0
@@ -226,6 +245,7 @@ class Materials:
                 raise HTTPException(409, '待识读文件已变更，请重新确认扫描页')
             self.authorized[current.number] = pages
         self.shape_pages, self.shape_selection = proposal[3]
+        self.visual_limit = max(self.visual_limit, sum(map(len, self.authorized.values())))
 
     def confirm(self):
         if not self.pending:
@@ -519,11 +539,36 @@ class Materials:
             await cf._run_in_thread(self.store, item, path, text, chunks)
         return [item.row(part, pos, index) for index, (part, pos) in enumerate(chunks)]
 
+    def visual_spent(self):
+        return self.visual_attempts + sum(map(len, self.pending.values()))
+
     def visual_remaining(self):
-        return max(0, (100 if self.full else 5) - self.visual_attempts - sum(map(len, self.pending.values())))
+        return max(0, self.visual_limit - self.visual_spent())
+
+    def followup_allowance(self):
+        # A consent retry cannot authorize another upload, even if the
+        # planner now sees a new lead in the approved pages.
+        if self.grant or self.stop_reason:
+            return 0
+        return max(0, min(FOLLOWUP_IMAGES, MAX_SMART_IMAGES - self.visual_spent()))
+
+    def allow_followup(self):
+        if not self.followup:
+            return True
+        if self.stop_reason:
+            return False
+        scope = ai_input.SCOPE.get() or {}
+        started = (scope.get('resources') or {}).get('started', self.started)
+        if time.monotonic() - started >= FOLLOWUP_SECONDS:
+            self.stop_reason = '已达到自动补读的时间限制'
+        elif scope.get('meter'):
+            amounts = ai_input.task_cost(scope['meter'])['amounts']
+            if any(amounts.get(unit, 0) >= limit for unit, limit in FOLLOWUP_COST.items()):
+                self.stop_reason = '本轮已估算的模型费用达到自动补读阈值'
+        return not self.stop_reason
 
     async def paged(self, item, path, pages, terms, locate_scan):
-        from .case_page_reader import read_pages, search_pdf, scan_page_leads
+        from .case_page_reader import document_date_pages, read_pages, search_pdf, scan_page_leads
 
         # Rendering and network calls can take long enough for the original
         # file or binding to change between two uploads of the same snapshot.
@@ -537,12 +582,15 @@ class Materials:
 
         n = item.number
         done = self.inspected.setdefault(n, set())
+        deferred = self.deferred.setdefault(n, set())
+        sample = False
         initial_limit = 2
         if not self.full and not pages and item.suffix == '.pdf' and terms:
             hits, count = [], 0
             if self.checked_pages < 300:
                 keys = self.issue_terms if locate_scan and self.issue_terms else terms
-                hits, count = await cf._run_in_thread(search_pdf, path, keys, min(100, 300 - self.checked_pages))
+                hits, count = await cf._run_in_thread(search_pdf, path, keys, min(100, 300 - self.checked_pages),
+                                                      date_labels=self.date_labels if n == self.date_source else '')
                 self.checked_pages += count
             leads, checked_shapes = [], 0
             if (not hits and count >= 6 and not done and locate_scan and self.scan_phrase
@@ -553,7 +601,14 @@ class Materials:
                     if leads:
                         self.shape_target = (n, self.scan_phrase)
                     self.scan_phrase = ''
-            if self.spread_pages or checked_shapes:
+            if n == self.date_source and not done:
+                initial_limit = 4
+                if self.shape_selection and self.shape_selection[0] == item.relative:
+                    pages = self.shape_selection[1]
+                else:
+                    pages = await cf._run_in_thread(document_date_pages, path, hits)
+                    self.shape_selection = item.relative, pages
+            elif self.spread_pages or checked_shapes:
                 from .file_vision import page_count
                 total = await cf._run_in_thread(page_count, path)
                 # Native hits first, then the heading and signature. On an
@@ -561,6 +616,7 @@ class Materials:
                 pages = list(dict.fromkeys([*hits[:6], *leads, 1, total]))
                 if not self.spread_pages and not leads:
                     pages = list(dict.fromkeys([1, 2, (total + 1) // 2, 3 * total // 4, total]))
+                    sample = not self.followup
                 if total == 3 and 2 not in pages:
                     pages.append(2)
                     initial_limit = 3
@@ -568,9 +624,11 @@ class Materials:
                     self.shape_selection = item.relative, pages
             elif hits:
                 pages = list(dict.fromkeys([*hits[:7], 1]))
+            elif not done and not self.followup:
+                # No native match or page lead. Start small and let the
+                # planner decide from the actual text whether to read on.
+                sample = True
         remaining = 64 - sum(map(len, self.inspected.values()))
-        if not self.full and remaining <= 0:
-            raise ValueError('已达本轮选页额度')
         limit = 32 if self.full else min(8, remaining)
         if not self.full:
             if n in self.authorized and not done:
@@ -579,20 +637,43 @@ class Materials:
                 if self.shape_selection and self.shape_selection[0] == item.relative:
                     pages = self.shape_selection[1]
                 pages = list(dict.fromkeys([*self.authorized[n], *(pages or range(1, limit + 1))]))
-            pages = [v for v in (pages or range(1, limit + 1)) if v not in done]
+            candidates = pages or range(1, 9)
+            # Charge the 64-page budget once per physical page. Previously
+            # deferred images may be read even when that budget is full.
+            pages = []
+            for v in dict.fromkeys(candidates):
+                if v not in done and remaining > 0:
+                    remaining -= 1
+                elif v not in deferred:
+                    continue
+                pages.append(v)
+            if not pages and not remaining:
+                raise ValueError('已达本轮选页额度')
             if not pages:
                 return []
+            limit = min(8, len(pages))
         rows = []
         remaining_tokens = getattr(self, 'full_remaining', None)
         while True:
             allowance = self.visual_remaining()
-            if self.spread_pages:
+            if self.spread_pages or sample:
                 allowance = min(max(initial_limit, len(self.authorized.get(n, ()))), allowance)
+
+            def allow_visual(used):
+                return used < allowance and self.allow_followup()
+
             part = await read_pages(path, item.relative, self.question, self.model,
                                     checked_ocr, checked_vision if self.call_ai else None,
                                     pages=pages, limit=limit, visual_limit=max(0, allowance),
+                                    allow_visual=None if self.full else allow_visual,
                                     ocr_pages=self.authorized.get(n, ()), progress=self.progress)
             done.update(part['pages'])
+            deferred.difference_update(part['pages'])
+            if self.grant and self.followup and part['deferred']:
+                # confirm() reports unapproved pages as skipped on a retry.
+                self.pending.setdefault(n, set()).update(part['deferred'])
+            else:
+                deferred.update(part['deferred'])
             self.page_counts[n] = part['page_count']
             if remaining_tokens is not None:
                 remaining_tokens -= sum(ai_context.tokens(cf._file_block(99999, row)) + 48 for row in part['rows'])
@@ -604,6 +685,7 @@ class Materials:
             self.ocr += len(part['ocr_used'])
             self.visual_attempts += part['attempts']
             self.skipped += len(part['skipped'])
+            self.partial += len(set(part['skipped']).intersection(part['vision_pages'] + part['ocr_used']))
             if len(self.warnings) < 20:
                 self.warnings.extend(f'材料 {n} {w}' for w in part['warnings'][:2])
             if part['needs_ocr']:

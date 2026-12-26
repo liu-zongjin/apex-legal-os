@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from . import ai_capabilities, ai_input, file_vision
 from .case_files import _chunks, _parse_ai_file, _run_in_thread
+from .case_folder_focus import document_date_hit
 
 _UNREADABLE = re.compile(r'[\[［【]\s*(?:无法辨认|无法识别|字迹不清)\s*[\]］】]')
 
@@ -20,7 +21,7 @@ def _search_key(text):
     return ''.join(unicodedata.normalize('NFKC', text).casefold().split())
 
 
-def search_pdf(path: Path, terms: list[str], limit: int) -> tuple[list[int], int]:
+def search_pdf(path: Path, terms: list[str], limit: int, *, date_labels='') -> tuple[list[int], int]:
     """Search a bounded prefix of the native text, never rendering or transcribing."""
     import fitz
     keys = {_search_key(term) for term in terms if term.strip()}
@@ -30,11 +31,46 @@ def search_pdf(path: Path, terms: list[str], limit: int) -> tuple[list[int], int
     with fitz.open(path) as doc:
         checked = min(len(doc), limit)
         for index in range(checked):
-            text = _search_key(doc[index].get_text(sort=True))
+            native = doc[index].get_text(sort=True)
+            text = _search_key(native)
             score = sum(key in text for key in keys)
+            if date_labels:
+                rank, _ = document_date_hit(native, date_labels)
+                score += rank * (len(keys) + 1)
             if score:
                 hits.append((-score, index + 1))
     return [page for _, page in sorted(hits)], checked
+
+
+def document_date_pages(path, hits):
+    """Allow for a notice and cover letter preceding the actual title page.
+
+    Red ink is only a local page-selection hint. Never infer a signature,
+    a seal or a date from the thumbnail. Preserve monochrome fallbacks.
+    """
+    import fitz
+    with fitz.open(path) as doc:
+        total = len(doc)
+        marked, blank = [], set()
+        deadline = time.monotonic() + .35
+        candidates = dict.fromkeys([*range(1, min(6, total) + 1), *range(total, max(0, total - 3), -1)])
+        for number in candidates:
+            if time.monotonic() > deadline:
+                break
+            page = doc[number - 1]
+            images = page.get_images()
+            if not images or sum(img[2] * img[3] for img in images) > 16_000_000:
+                continue
+            scale = 180 / max(page.rect.width, page.rect.height, 1)
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csRGB)
+            rgb = pix.samples
+            if (sum(v < 245 for v in rgb) < len(rgb) // 200 and min(rgb, default=0) > 200
+                    and not page.get_text().strip()):
+                blank.add(number)
+            elif sum(r - max(g, b) > 40 for r, g, b in zip(rgb[::3], rgb[1::3], rgb[2::3])) > 30:
+                marked.append(number)
+        order = [*hits[:2], 1, *marked, total, 2, 3, 4, *hits[2:]]
+        return [n for n in dict.fromkeys(order) if 1 <= n <= total and n not in blank]
 
 
 def scan_page_leads(path: Path, phrase: str, limit: int) -> tuple[list[int], int]:
@@ -175,6 +211,14 @@ def _inspect(path, question, pages, limit):
         for number in selected(len(doc)):
             page = doc[number - 1]
             text, needs_image = file_vision.profile_page(page, question)
+            # Broken character maps can turn a Chinese scan into hundreds of
+            # unrelated scripts. Its text length is not evidence of readability.
+            if len(text) >= 50 and page.get_images():
+                letters = [unicodedata.name(c, '').split(' ', 1)[0] for c in text[:1500] if c.isalpha()]
+                if (len(set(letters)) >= 10 and letters.count('CJK') + letters.count('LATIN') < len(letters) // 2
+                        and any(fitz.Rect(i['bbox']).get_area() >= page.rect.get_area() * .75
+                                for i in page.get_image_info())):
+                    text, needs_image = None, True
             # PDF inline images have no resource entry in get_images(). Include
             # them when the page is a scan or a short caption over a large image.
             if not needs_image and len(text.strip()) < 300:
@@ -216,12 +260,13 @@ async def _ocr_page(path, number, parse_file):
 
 
 async def read_pages(path: Path, relative: str, question: str, model: str, parse_file, call_ai, *,
-                     pages=None, limit=8, visual_limit=3, ocr_pages=(), progress=None) -> dict:
+                     pages=None, limit=8, visual_limit=3, ocr_pages=(), progress=None,
+                     allow_visual=None) -> dict:
     """Page numbers, including consent and reporting, are one-based throughout."""
     total, inspected = await _run_in_thread(_inspect, path, question, pages, limit)
     result = {'rows': [], 'page_count': total, 'pages': [p for p, _, _ in inspected],
               'vision_pages': [], 'ocr_used': [], 'needs_ocr': [], 'skipped': [],
-              'attempts': 0, 'warnings': []}
+              'attempts': 0, 'warnings': [], 'deferred': []}
     name = Path(relative).name
     approved = {p for p in ocr_pages if type(p) is int}
     vision = None
@@ -242,11 +287,19 @@ async def read_pages(path: Path, relative: str, question: str, model: str, parse
                 })
                 chunk_index += 1
 
-        append_text(native)
+        if native is None:
+            result['warnings'].append(f'第 {number} 页文字层疑似乱码，仅按原页图像识读。')
+        else:
+            append_text(native)
         if not needs_image:
             if not native.strip():
                 result['skipped'].append(number)
                 result['warnings'].append(f'第 {number} 页未取得文字或图像。')
+            continue
+        if allow_visual and not allow_visual(result['attempts'] + len(result['needs_ocr'])):
+            # Local inspection can still supply native text. No image request
+            # has been made, so a subsequent targeted read remains possible.
+            result['deferred'].append(number)
             continue
         if result['attempts'] + len(result['needs_ocr']) >= visual_limit:
             result['skipped'].append(number)

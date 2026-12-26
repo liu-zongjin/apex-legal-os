@@ -8,17 +8,30 @@ from __future__ import annotations
 from . import qq_mail_mcp, quark_drive_mcp
 
 
-async def answer_drive(question, request_id, source_mode, strategy, strategy_version_id, classification, progress):
+def drive_scope_label(result):
+    folders = int(result.get("scope_folders") or 0)
+    files = int(result.get("scope_files") or 0)
+    if not folders and not files:
+        return f"按问题检索命中的 {int(result.get('matched_files') or 0)} 项材料"
+    counts = [f"{count} 个{kind}" for count, kind in ((folders, "文件夹"), (files, "文件")) if count]
+    names = result.get("scope_names") or []
+    return "仅限所选 " + "、".join(counts) + ("（" + "、".join(names) + "）" if names else "")
+
+
+async def answer_drive(question, request_id, source_mode, strategy, strategy_version_id, classification, progress, *, items=None):
     progress(
-        request_id, "quark_drive_search", "正在夸克网盘中定位与问题相关的文件"
+        request_id, "quark_drive_search", "正在读取所选夸克网盘材料" if items else "正在夸克网盘中定位与问题相关的文件"
     )
     try:
-        quark_result = await quark_drive_mcp.answer_from_drive(question)
+        quark_result = await quark_drive_mcp.answer_from_drive(question, items=items)
     except quark_drive_mcp.QuarkDriveMCPError as exc:
         # 夸克助手会用业务状态表示“文件仍在分析”等可恢复情况。
         # 按官方 Skill 约定直接展示原始提示，不把它升级成 HTTP 500/502。
         message = str(exc)
         is_analysis_pending = "分析你的网盘" in message or "24小时" in message
+        requested = items or []
+        folders = sum(item["is_folder"] for item in requested)
+        names = [item["name"] for item in requested]
         progress(request_id, "complete", message[:180], status="complete")
         return {
             "answer": message,
@@ -28,18 +41,21 @@ async def answer_drive(question, request_id, source_mode, strategy, strategy_ver
             "cited_sources": None,
             "external_sources": [{
                 "name": "夸克网盘 MCP",
-                "title": "已授权的夸克网盘文件",
+                "title": "夸克网盘材料" + ("（" + "、".join(names) + "）" if names else ""),
                 "url": "https://pan.quark.cn",
             }],
             "articles_found": 0,
             "approved_knowledge_used": 0,
             "quark_drive_used": False,
             "quark_drive_error": message,
+            "quark_drive_scope_folders": folders,
+            "quark_drive_scope_files": len(requested) - folders,
+            "quark_drive_scope_names": names,
             "source_mode": source_mode,
             "case_search_enabled": False,
             "model_used": "夸克网盘 AI 助手",
             "research_trace": [
-                "夸克网盘正在建立所选文件夹的内容理解索引，已返回官方处理状态"
+                "夸克网盘正在为材料建立内容索引，已返回官方处理状态"
                 if is_analysis_pending else
                 "夸克网盘未能完成本次文件问答，已返回具体原因"
             ],
@@ -49,34 +65,26 @@ async def answer_drive(question, request_id, source_mode, strategy, strategy_ver
         }
     matched_files = int(quark_result.get("matched_files") or 0)
     scope_folders = int(quark_result.get("scope_folders") or 0)
+    scope_files = int(quark_result.get("scope_files") or 0)
     scope_names = [str(item) for item in (quark_result.get("scope_names") or [])]
-    scope_summary = (
-        f"用户预设的 {scope_folders} 个文件夹"
-        if scope_folders else f"按问题命中的 {matched_files} 个文件"
-    )
-    research_trace = [
-        (
-            "夸克网盘：严格限定到用户预设文件夹（未检索其他目录）"
-            if scope_folders else "夸克网盘：按用户问题检索相关文件"
-        ),
-        f"夸克网盘：仅基于{scope_summary}完成内容问答",
-    ]
+    scope_summary = drive_scope_label(quark_result)
+    research_trace = ["夸克网盘：" + scope_summary]
     progress(
         request_id,
         "quark_drive_qa",
-        f"夸克网盘文件问答完成，范围为{scope_summary}",
-        data={"matched_file_count": matched_files, "scope_folder_count": scope_folders},
+        "夸克网盘文件问答完成",
+        data={"matched_file_count": matched_files, "scope_folder_count": scope_folders, "scope_file_count": scope_files},
     )
     progress(request_id, "complete", "问答完成", status="complete")
     return {
-        "answer": str(quark_result.get("answer") or ""),
+        "answer": "\n\n".join([str(quark_result.get("answer") or ""), *(quark_result.get("notices") or [])]),
         "reasoning": None,
         "is_reasoning_model": False,
         "sources": [],
         "cited_sources": None,
         "external_sources": [{
             "name": "夸克网盘 MCP",
-            "title": "已授权的夸克网盘文件",
+            "title": scope_summary,
             "url": "https://pan.quark.cn",
         }],
         "articles_found": 0,
@@ -84,6 +92,7 @@ async def answer_drive(question, request_id, source_mode, strategy, strategy_ver
         "quark_drive_used": True,
         "quark_drive_matched_files": matched_files,
         "quark_drive_scope_folders": scope_folders,
+        "quark_drive_scope_files": scope_files,
         "quark_drive_scope_names": scope_names,
         "source_mode": source_mode,
         "case_search_enabled": False,

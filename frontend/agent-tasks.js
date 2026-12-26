@@ -90,20 +90,35 @@
     try {
       // The saved result is available independently of the model catalogue.
       const modelRequest = models().catch(error=>{availabilityError=error.message;});
-      const data=await api(`${base()}?offset=${state.offset}`);
+      const records=window.StellaCaseTaskResults;
+      const [data,rows]=await Promise.all([api(`${base()}?offset=${state.offset}`).catch(error=>({error})),
+        state.offset ? [] : records?.list(id,'material_analysis')]);
+      if (data.error && !rows?.length) throw data.error;
+      if (rows?.length) data.items=records.merge(data.items||[],rows.map(row=>({...row,status:'succeeded'})));
       if(id!==state.caseId||sequence!==state.sequence)return;
-      const selected=state.selectedId||state.job?.id||recalled()||data.items[0]?.id;
-      const historyRows=data.items.map(item=>`<div class="task-row"><div><strong>${esc(item.goal||'材料分析')}</strong><small>${esc(time(item.created_at))} · ${esc(names[item.status]||item.status)}</small></div><button class="button small" type="button" data-agent-task="${esc(item.id)}"${item.id===selected?' aria-current="true"':''}>${['queued','running'].includes(item.status)?'查看进度':'打开记录'}</button></div>`).join('')||'<p class="note">暂无分析记录。</p>';
+      const requested=data.items.find(row=>row.requested);
+      const recent=data.items[0];
+      const selected=requested?.id || state.selectedId || state.job?.id || (recent?.delivery ? recent.id : recalled()) || recent?.id;
+      if(requested)state.screen='result';
+      const read=async key=>{
+        const row=data.items.find(item=>item.id===key);
+        if(!row?.delivery)return api(`${base()}/${key}`);
+        const child=await records.read(row);
+        if(!child)return null;
+        return {...row,child,child_id:child.id,updated_at:child.updated_at,steps:[],
+          sources:child.sources,config:{goal:child.analysis_goal,model:state.model,max_calls:40,draft:''}};
+      };
+      const historyRows=data.items.map(item=>`<div class="task-row"><div><strong>${esc(item.goal||'材料分析')}</strong><small>${esc(time(item.created_at))} · ${esc(names[item.status]||item.status)}${item.generated_by?' · 由 '+esc(item.generated_by)+' 生成':''}</small></div><button class="button small" type="button" data-agent-task="${esc(item.id)}"${item.id===selected?' aria-current="true"':''}>${['queued','running'].includes(item.status)?'查看进度':'打开记录'}</button></div>`).join('')||'<p class="note">暂无分析记录。</p>';
       $('agentHistoryCount').textContent=data.items.length?(state.offset?`第 ${state.offset+1}—${state.offset+data.items.length} 条`:`${data.items.length}${data.has_more?'+':''} 条`):'暂无';
       const historyHtml=`${historyRows}<div class="entry-controls">${state.offset?'<button class="button" type="button" data-agent-page="previous">较新记录</button>':''}${data.has_more?'<button class="button" type="button" data-agent-page="next">更早记录</button>':''}</div>`;
       if(state.historyHtml!==historyHtml){$('agentHistory').innerHTML=historyHtml;state.historyHtml=historyHtml;}
       if(selected) {
         let job;
-        try {job=await api(`${base()}/${selected}`);}
+        try {job=await read(selected);}
         catch(error){
           if(error.status!==404)throw error;
           const fallback=data.items[0]?.id;
-          job=fallback&&fallback!==selected?await api(`${base()}/${fallback}`):null;
+          job=fallback&&fallback!==selected?await read(fallback):null;
         }
         if(id!==state.caseId||sequence!==state.sequence)return;
         if(job?.id!==state.job?.id)resetReview();
@@ -162,7 +177,7 @@
       <div class="agent-reference">
         <div class="agent-source-title">${icon('document')}<div><strong title="${esc(ref.path)}">${esc(filename(ref.path))}</strong><p class="note">${esc(ref.locator)}</p></div></div>
         <blockquote class="quote">${esc(ref.quote)}</blockquote>
-        <a class="button workflow-tool" href="${url}" target="_blank" rel="noopener" data-agent-open-source>${icon('external')}核对关联原文</a>
+        ${ref.verified===false && !ref.bound ? '' : `<a class="button workflow-tool" href="${url}" target="_blank" rel="noopener" data-agent-open-source>${icon('external')}核对关联原文</a>`}
       </div>
     </aside>`;
   }
@@ -249,6 +264,9 @@
   }
   function jobAudit(job,hasText) {
     const child=job.child;
+    if(job.delivery)return `<details class="agent-audit" data-agent-disclosure="audit"><summary>分析范围与运行记录</summary>
+      <div class="agent-audit-body"><section><h3>本次材料</h3><ul>${job.sources.map(source=>`<li>${esc(filename(source.path))}</li>`).join('')}</ul></section>
+      <section><h3>办理步骤</h3><p class="note">${esc(child.coverage.method)}</p></section></div></details>`;
     return `<details class="agent-audit" data-agent-disclosure="audit"><summary>分析范围与运行记录</summary>
       <div class="agent-audit-body">
         <section><h3>本次材料</h3><ul>${job.sources.map(source=>`<li title="${esc(source.path)}">${esc(filename(source.path))}</li>`).join('')}${hasText?`<li>补充文字 · ${job.config.draft.length} 字</li>`:''}</ul>
@@ -278,7 +296,7 @@
     const hasText=job.config.material_input_version===1&&!!job.config.draft;
     detail.innerHTML=`<header class="agent-result-header">
       <div><h2 tabindex="-1">${job.status==='succeeded'?'本次分析':'分析进度'} <span class="agent-status" data-status="${esc(job.status)}">${esc(names[job.status]||job.status)}</span></h2>
-      <p class="note">${esc(time(job.created_at))} · ${job.sources.length} 份文件${hasText?' · 含补充文字':''}</p>
+      <p class="note">${esc(time(job.created_at))}${job.generated_by?' · 由 '+esc(job.generated_by)+' 生成':''} · ${job.child?.source_count ?? job.sources.length} 份文件${hasText?' · 含补充文字':''}</p>
       ${job.config.goal?`<p class="agent-goal">${esc(job.config.goal)}</p>`:''}</div>
       <div class="agent-result-actions"><button class="button workflow-tool" type="button" data-agent-copy>${icon('refresh')}沿用材料再分析</button>${resultDownloads(job)}</div>
     </header>
@@ -353,11 +371,19 @@
     state.viewChosen=true;state.query=event.target.value;state.entry=0;state.reference=0;state.limit=listPageSize;refreshReading();
   };
   $('agentDetail').onclick=async event=>{
+    const download=event.target.closest('.agent-exports a');
+    if(download && state.job?.child?.delivery){
+      event.preventDefault();
+      event.stopPropagation();
+      try { await window.StellaCaseTaskResults.download(state.job.child,download.textContent); }
+      catch(error){ notice(error.message); }
+      return;
+    }
     const source=event.target.closest('[data-agent-open-source]');
     if(state.busy||state.selectionPending||!state.job){if(source)event.preventDefault();return;}
     if(source&&window.StellaAgentSource&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){
       const ref=references(entries(groups(state.job))[state.entry])[state.reference];
-      event.preventDefault();window.StellaAgentSource(ref,source,state.job.child_id);return;
+      event.preventDefault();window.StellaAgentSource(ref,source,state.job.child_id,state.job.child.delivery);return;
     }
     const option=event.target.closest('[data-agent-view], [data-agent-filter]');
     if(option){
@@ -388,7 +414,7 @@
       const job=state.job;state.project=job.project_id;if(!state.models.length||state.models.some(item=>item.value===job.config.model))state.model=job.config.model;
       $('agentGoal').value=job.config.goal;$('agentMaxCalls').value=job.config.max_calls;$('ocrConsent').checked=false;
       state.composerHasSubmitted=false;clearPending();menus();
-      document.dispatchEvent(new CustomEvent('stella-agent-copy',{detail:{caseId:state.caseId,paths:job.sources.map(row=>row.path),draft:job.config.draft}}));
+      document.dispatchEvent(new CustomEvent('stella-agent-copy',{detail:{caseId:state.caseId,paths:job.sources.filter(row=>!job.delivery||row.bound).map(row=>row.path),draft:job.config.draft}}));
       $('draftOptions').open=Boolean(job.config.draft);notice('');showComposer();return;
     }
     const button=event.target.closest('[data-agent-action]');if(!button||state.busy||!state.job)return;
@@ -398,6 +424,13 @@
     finally{state.busy=false;syncControls();if(id===state.caseId)render();await refresh();}
   };
   window.StellaAgentTasks={submit,refresh,currentModel:()=>state.model,
+    showDelivery(child) {
+      resetReview();
+      state.screen='result';
+      state.job={...child,child,child_id:child.id,status:'succeeded',steps:[],
+        config:{goal:child.analysis_goal,model:state.model,max_calls:40,draft:''}};
+      render();
+    },
     setCase(id){
       if(id===state.caseId)return;
       if(state.caseId)drafts.set(state.caseId,{goal:$('agentGoal').value,project:state.project,calls:$('agentMaxCalls').value,submitted:state.composerHasSubmitted});

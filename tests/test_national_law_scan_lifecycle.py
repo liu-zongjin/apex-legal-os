@@ -13,15 +13,15 @@ class NationalLawScanLifecycleTests(unittest.IsolatedAsyncioTestCase):
    async def stalled(*args,**kwargs):
     entered.set();await asyncio.Event().wait()
    with patch.object(main._national_law_workflow,'get_db',db),patch.object(national_law_workflow,'search_national_laws',stalled):
-    item=await main.create_national_law_update_scan({'article_ids':[1]})
+    item=await main._national_law_workflow.create_scan({'article_ids':[1]})
     assert item['scan_id']==2
     await asyncio.wait_for(entered.wait(),5)
-    assert (await main.stop_national_law_scan(2))['status']=='stopped'
+    assert (await main._national_law_workflow.stop_scan(2))['status']=='stopped'
     await asyncio.sleep(0)
-    assert main.get_national_law_update_scan(2)['scan']['status']=='stopped'
-    item=await main.create_national_law_update_scan({'article_ids':[1]})
+    assert main._national_law_workflow.get_scan(2)['scan']['status']=='stopped'
+    item=await main._national_law_workflow.create_scan({'article_ids':[1]})
     assert item['scan_id']==3
-    await main.stop_national_law_scan(3)
+    await main._national_law_workflow.stop_scan(3)
     await asyncio.sleep(0)
     with db() as c: assert c.execute('select status from national_law_update_scans where id=1').fetchone()[0]=='interrupted'
  

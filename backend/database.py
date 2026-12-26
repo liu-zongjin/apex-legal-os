@@ -6,13 +6,26 @@ import os
 import sqlite3
 import threading
 import contextvars
+from collections.abc import Set
 from contextlib import closing, contextmanager
 from pathlib import Path
 
 
 _RUNTIME_CONFIG_LOCK = threading.Lock()
 _RUNTIME_CONFIGURED_PATHS: set[str] = set()
-_READ_SNAPSHOT = contextvars.ContextVar('stella_read_snapshot', default=None)
+_READ_SNAPSHOT: contextvars.ContextVar[tuple[str, _BorrowedConnection] | None] = contextvars.ContextVar(
+    'stella_read_snapshot', default=None
+)
+
+
+def quote_identifier(name: str, *, allowed: Set[str] | None = None) -> str:
+    """Quote one SQLite identifier. Omit allowed only for trusted schema names.
+
+    Use a per-operation allowlist for selectable names and bind values with ?.
+    """
+    if allowed is not None and name not in allowed:
+        raise ValueError("未允许的数据库表名或列名")
+    return '"' + name.replace('"', '""') + '"'
 
 
 class _RequestConnection(sqlite3.Connection):
@@ -60,7 +73,7 @@ def read_snapshot(get_db):
             connection.rollback()
 
 
-def connect_database(path: str | os.PathLike[str], *, close_on_exit: bool = False) -> sqlite3.Connection:
+def connect_database(path: str | os.PathLike[str], *, close_on_exit: bool = False) -> sqlite3.Connection | _BorrowedConnection:
     """Open one short-lived application connection with consistent safety.
 
     Request factories opt in to closing the connection after its transaction

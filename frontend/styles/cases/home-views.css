@@ -65,16 +65,19 @@
 #caseHome:not([data-summary="classic"]) .contacts .phone .copy { margin-left: auto; }
 #caseHome[data-summary="columns"] .vdetails { --party-row: 48px; --contact-row: 68px; }
 #caseHome[data-summary="columns"] .facts {
-  padding: var(--apex-space-3) var(--apex-space-4); border-radius: var(--apex-radius-lg);
-  background: linear-gradient(115deg,var(--kb-theme-soft),color-mix(in srgb,var(--m) 5%,transparent));
+  padding-bottom: var(--apex-space-3); border-bottom: 1px solid var(--br);
 }
-#caseHome[data-summary="columns"] .facts .val { font-size: clamp(14px,2.2cqw,18px); font-weight: 600; }
+#caseHome[data-summary="columns"] .facts .val { font-size: clamp(14px,2.2cqw,18px); font-weight: 580; }
+@container summary (width >= 680px) and (height >= 430px) {
+  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts { grid-template-columns: subgrid; }
+  #caseHome[data-summary="columns"] .facts .info:last-child { padding-left: var(--gutter); }
+}
 #caseHome[data-summary="columns"] .contact-section { padding-left: var(--gutter); border-left: 1px solid var(--br); }
 #caseHome[data-summary="columns"] .contactBlock + .contactBlock { border-top: 1px solid var(--br); }
 #caseHome[data-summary="columns"] .contactBlock .portrait { width: 40px; height: 40px; }
 #caseHome[data-summary="columns"] .contacts .phone { font-size: 15px; }
 #caseHome[data-summary="columns"] .contacts .phone .copy {
-  width: 30px; height: 30px; border-radius: 50%; background: var(--kb-theme-soft); color: var(--j);
+  width: var(--apex-close-hit); height: var(--apex-close-hit); border-radius: 50%;
 }
 #caseHome[data-summary="agenda"] .vdetails {
   --party-row: 36px; --contact-row: 60px;
@@ -153,12 +156,14 @@
 }
 @container summary (height < 430px) and (width >= 680px) {
   #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts {
-    grid-template-columns: minmax(0,1.3fr) minmax(0,1fr);
+    /* Size to the actual procedure buttons and number before giving the court the remainder. */
+    grid-template-columns: minmax(54%,max-content) minmax(30%,1fr);
   }
   #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts .info {
     flex-direction: row; align-items: center; gap: var(--apex-space-3);
   }
-  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts .info:last-child .fact-label { order: 1; margin-left: auto; }
+  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts .fact-label { flex: none; max-width: 44%; }
+  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts .info:last-child .fact-label { display: none; }
   #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .fact-label label { display: none; }
   #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .facts .hp-switch small { display: none; }
   #caseHome[data-summary="columns"] .facts .chooser button { padding-inline: var(--apex-space-2); }
@@ -226,6 +231,9 @@
   #caseHome #dataView.summary-focus .facts .info:last-child .fact-label { min-height: 26px; }
 }
 @container summary (height < 236px) {
+  #caseHome #dataView.summary-focus .facts { row-gap: var(--apex-space-1); }
+  #caseHome #dataView.summary-focus .facts .info { gap: 0; }
+  #caseHome #dataView.summary-focus .facts .info:last-child .fact-label { min-height: var(--apex-space-5); }
   #caseHome[data-summary="columns"] #dataView.summary-focus .facts {
     padding: 0 var(--apex-space-4) 0 0; background: none; border-right: 1px solid var(--br);
   }
@@ -245,21 +253,63 @@
   #caseHome .summary-focus #caseDates h3 svg { width: 16px; height: 16px; }
   #caseHome .facts .chooser button { padding-inline: 6px; }
 }
+@container summary (width < 480px) and (height < 350px) {
+  #caseHome #dataView.summary-focus > .head { padding-block: var(--apex-space-2); gap: var(--apex-space-1); }
+  #caseHome #dataView.summary-focus .vdetails { padding-bottom: var(--apex-space-2); row-gap: var(--apex-space-1); }
+}
 @container summary (width < 480px) and (height >= 276px) {
   #caseHome #dataView.summary-focus .vdetails {
     grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto minmax(0,1fr);
     grid-template-areas: 'facts' 'toolbar' 'body'; row-gap: var(--apex-space-2);
   }
   #caseHome[data-summary] #dataView.summary-focus .facts {
-    grid-template-columns: auto minmax(0,1fr); grid-template-rows: auto 28px 28px;
+    grid-template-columns: auto minmax(0,1fr); grid-template-rows: auto minmax(28px,auto) 28px;
     gap: 0 var(--apex-space-2); align-items: center; padding: 0; border: 0; background: transparent;
   }
   #caseHome .summary-focus .facts :is(.info,.fact-label) { display: contents; }
   #caseHome .summary-focus .facts .val { display: block; white-space: nowrap; text-overflow: ellipsis; }
   #caseHome .summary-focus .fact-label > :is(.stage,.chooser,.hp-switch) {
-    grid-area: 1 / 1 / 2 / 3; justify-self: start; max-width: calc(100% - 96px);
+    grid-area: 1 / 1 / 2 / 3; justify-self: start; max-width: 100%;
   }
-  #caseHome .summary-focus .facts .backnote { grid-area: 1 / 2; justify-self: end; }
   #caseHome #dataView.summary-focus .case-dates { --day-row: 62px; }
   #caseHome .summary-focus .case-date { padding-block: var(--apex-space-1); }
+}
+
+/* Keep the serial digits and the copy action visible even when the facts stack. */
+#caseHome #dataView .facts .field .case-number {
+  display: block; white-space: normal; text-wrap: balance; overflow: visible; min-width: 0;
+}
+
+/* A parent series has common facts and child counts in place of a procedure. */
+#caseHome .facts.home-series-facts {
+  display: flex; align-items: center; min-width: 0; justify-content: space-between;
+  gap: var(--apex-space-2) var(--apex-space-5);
+}
+#caseHome .home-series-info { display: grid; min-width: 0; gap: var(--apex-space-1); }
+#caseHome .home-series-info > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#caseHome .home-series-info strong { font-size: 16px; font-weight: 600; }
+#caseHome .home-series-info span, #caseHome .home-series-counts, #caseHome .home-series-empty {
+  color: var(--secondaryInk); font-size: 13px;
+}
+#caseHome .home-series-counts {
+  display: flex; align-items: center; flex: none; gap: var(--apex-space-4); white-space: nowrap;
+}
+#caseHome .home-series-counts b { font-size: 16px; color: var(--primaryInk); font-weight: 600; font-variant-numeric: tabular-nums; }
+#caseHome .home-series-empty { grid-column: 1 / -1; padding-top: var(--apex-space-2); }
+#caseHome #dataView.summary-focus .home-series-facts {
+  flex-direction: column; align-items: stretch; justify-content: center; min-width: 0;
+}
+@container summary (max-width: 620px) {
+  #caseHome .facts.home-series-facts { flex-direction: column; align-items: stretch; }
+  #caseHome .home-series-counts { flex-wrap: wrap; gap: var(--apex-space-1) var(--apex-space-3); }
+}
+@container summary (height < 386px) {
+  #caseHome[data-summary="classic"] #dataView .home-series-facts {
+    flex-direction: column; align-items: stretch; justify-content: center;
+  }
+}
+@container summary (height < 430px) and (width >= 680px) {
+  #caseHome[data-summary="columns"] #dataView:not(.summary-focus) .fact-label:has(> .stage) {
+    min-width: 0; max-width: 40%;
+  }
 }

@@ -12,7 +12,7 @@ boot().catch(error => {
   else if (state.editing?.tab === 'cases' && state.editing?.item) {
     const item = state.editing.item;
     notifyCaseManagerContext(
-      item.title || '当前案件',
+      item.title || (state.editing.isNew ? '新建案件' : '当前案件'),
       currentCaseManagerPageLabel(),
       { id: item.id, title: item.title }
     );

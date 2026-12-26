@@ -137,6 +137,16 @@
   font-weight: 500;
 }
 .welcome-topic svg { color: var(--muted); }
+.welcome-topic img { flex: none; }
+@media (max-width: 960px) {
+  .welcome-dialog .welcome-topic[data-topic="workbuddy"] {
+    gap: 5px; padding-inline: var(--apex-space-2); font-size: 13px; letter-spacing: -.02em;
+    white-space: normal; text-align: left; line-height: 1.25;
+  }
+}
+@media (max-width: 370px) {
+  .welcome-dialog .welcome-topic[data-topic="workbuddy"] { text-wrap: balance; }
+}
 .welcome-dialog .welcome-topic[aria-current] {
   color: var(--kb-theme-ink);
   font-weight: 650;

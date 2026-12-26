@@ -65,7 +65,7 @@ macOS 用 AppKit 与 WKWebView 显示工作台，Windows 源码版在本机浏�
 | 自动化测试 | [`tests/`](tests/) |
 | 架构、设计与部署文档 | [`docs/`](docs/)，先读[系统地图](docs/architecture/SYSTEM_MAP.md) |
 
-早期图片排障记录见[历史归档](docs/history/README.md)。[`windows-installer/`](windows-installer/) 保留旧版 Windows 原生客户端源码。首次安装或更新请从上方「快速导航」进入，以当前平台的源码部署说明为准。
+旧版安装、飞书文章抓取和阅读排障记录见[历史归档](docs/history/README.md)。[`windows-installer/`](windows-installer/) 保留旧版 Windows 原生客户端源码。首次安装或更新请从上方「快速导航」进入，以当前平台的源码部署说明为准。
 
 本地启动服务的基本方式：
 

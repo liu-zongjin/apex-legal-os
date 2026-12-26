@@ -138,8 +138,7 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
 .case-home .liner:hover { background: #f7f7f9; }
 .case-home .liner.chosen { background: #f9efed; }
 .case-home .liner button.cardrow { width: auto; min-width: 0; flex: 1; min-height: unset; padding: 5px 6px 5px 12px; background: transparent; }
-.case-home button.hub { color: #61616c; font-size: 12.5px; align-self: center; padding: 5px 8px; margin-right: 5px; gap: 4px; border-radius: 7px; }
-.case-home .hub:hover,.case-home .chosen .hub { color: var(--j); background: #ffffffb3; }
+.case-home button.hub { align-self: center; margin-right: var(--apex-space-1); }
 .case-home .cardrow small .stage { font-size: 11.5px; padding: 0 6px; line-height: 18px; }
 .case-home .head .nm { font-size: 16px; font-weight: 635; gap: 4px; }
 .case-home .bottom .head { min-height: 52px; }
@@ -179,7 +178,6 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
   .case-home .net .shortcuts button svg { display: none; }
   .case-home .bottom .head { padding: 0 13px; }
   .case-home .cardrow .descr b { font-size: 14px; }
-  .case-home .liner .hub { font-size: 12px; }
   .case-home .head .fl { gap: 8px; }
 }
 @media(max-width:1060px){
@@ -199,8 +197,6 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
   .case-home .bottom .head { padding: 6px 12px; }
   .case-home .finder input { font-size: 13px; }
   .case-home .panelx .cardrow .descr b { font-size: 13px; }
-  .case-home .liner .hub { font-size: 11px; }
-  .case-home button.hub { padding: 4px; }
   .case-home .quick input { font-size: 16px; }
 }
 .case-home #echo { margin: 17px 10px 0; padding: 0; min-width: 0; }
@@ -234,7 +230,6 @@ html:not(.case-workspace) .top-refresh-btn svg { width: 17px; height: 17px; }
 }
 .case-home .liner .cardrow .descr b { letter-spacing: .002em; }
 .case-home .casebucket .cardrow .stage { flex-shrink: 0; }
-.case-home .casebucket button.hub { font-weight: 500; }
 .case-home .field,.case-home .info,.case-home .ansrow { user-select: text; -webkit-user-select: text; }
 .case-home .net .feed .des { flex: 1; }
 html.case-workspace { --wine: var(--kb-theme-ink); --primaryInk: #202128; --secondaryInk: #626675; --hair: rgba(43,52,77,.092); --capsule: rgba(255,255,255,.66); --shine: inset 0 1px 1px #ffffffed,inset 0 -1px 1px #ffffff88,0 0 0 .55px #45506119,0 2px 5px -2px #3838551c,0 6px 19px -10px #26345732; --pane: rgba(255,255,255,.84); --silk: linear-gradient(143deg,#ffffffea,#ffffffaa); --drop: 0 1px 2.5px #17234006,0 9px 26px -13px #34426224,inset 0 1px 1px #fff9; }
@@ -285,7 +280,7 @@ html.case-workspace .topbar #topAddCaret svg { width: 12px; height: 12px; }
 #caseHome .head { border: none; }
 #caseHome .panelx:not(.details)>.head { padding: 0 21px; min-height: 55px; }
 #caseHome h2,#caseHome .nm { font-size: 16.5px; color: var(--k); font-weight: 635; letter-spacing: .01em; }
-#caseHome .head .ghost,#caseHome .info .backnote,#caseHome .head .view,#caseHome .participants .backnote { color: var(--m); font-weight: 450; font-size: 12.5px; }
+#caseHome .head .ghost,#caseHome .info .backnote,#caseHome .participants .backnote { color: var(--m); font-weight: 450; font-size: 12.5px; }
 #caseHome #leftTitle .handhead { font-weight: 630; }
 #caseHome .casebucket { padding: 0 10px 11px; display: flex; min-height: 0; max-height: none; }
 #caseHome #homeCases:not(.isSearching) { padding-bottom: var(--apex-space-2); }
@@ -308,14 +303,20 @@ html.case-workspace .topbar #topAddCaret svg { width: 12px; height: 12px; }
 #caseHome .cardrow .descr small { display: block; font-size: 12.5px; color: var(--m); margin-top: 5px; white-space: nowrap; text-overflow: ellipsis; }
 #caseHome .cardrow .descr small>span { margin: 0 6px; font-size: 12px; }
 #caseHome .cardrow .descr .stage { font-weight: 500; color: inherit; padding: 0 8px 0 0; margin: 0 8px 0 0; border-radius: 0; border-right: 1px solid var(--hair); line-height: 1; background: none; }
-#caseHome .liner .hub { font-size: 12.5px; font-weight: 440; color: #626776; gap: 3px; border-radius: 13px; padding: 6px 8px; transition: color .15s, background-color .15s; }
-#caseHome .chosen .hub { background: #9f362d0d; color: var(--wine); font-weight: 500; }
-#caseHome .liner .hub:hover { background: #a0343017; color: var(--wine); }
+#caseHome .liner button.hub {
+  width: var(--apex-close-hit); height: var(--apex-close-hit); color: var(--m);
+  border-radius: 50%; padding: 0; transition: color .15s, background-color .15s;
+}
+#caseHome .chosen button.hub { color: var(--j); }
+#caseHome .liner button.hub:is(:hover,:focus-visible) { background: var(--kb-theme-soft); color: var(--j); }
+#caseHome .group {
+  --case-blue: #609bcf; --case-violet: #8583ce; --case-jade: #3e9e95;
+}
 #caseHome .miniFolder { --f: #6b94c4; position: relative; display: block; flex: none; width: 33px; height: 27px; filter: drop-shadow(0 2px 2px color-mix(in srgb,var(--f) 20%,transparent)); }
 #caseHome .miniFolder.ink0 { --f: #bc6355; }
-#caseHome .miniFolder.ink1 { --f: #609bcf; }
-#caseHome .miniFolder.ink2 { --f: #8583ce; }
-#caseHome .miniFolder.ink3 { --f: #3e9e95; }
+#caseHome .miniFolder.ink1 { --f: var(--case-blue); }
+#caseHome .miniFolder.ink2 { --f: var(--case-violet); }
+#caseHome .miniFolder.ink3 { --f: var(--case-jade); }
 #caseHome .miniFolder.ink4 { --f: #d39a54; }
 #caseHome .miniFolder:before { content: ""; position: absolute; inset: 0 0 1px; border-radius: 5px; background: linear-gradient(165deg,var(--f) 14%,color-mix(in srgb,var(--f) 90%,#152a54)); clip-path: polygon(0 0,35% 0,40% 2%,49% 12%,99% 12%,100% 100%,0 100%); }
 #caseHome .miniFolder>span { position: absolute; top: 5px; left: 2px; right: 2px; height: 60%; border-radius: 3px; background: #fffffff2; transform: rotate(-2deg); box-shadow: 0 -1px 0 #ffffff88; }
@@ -329,31 +330,72 @@ html.case-workspace .topbar #topAddCaret svg { width: 12px; height: 12px; }
 #caseHome .details .head { flex: none; padding: 0; gap: var(--apex-space-4); flex-wrap: nowrap; }
 #caseHome .details .head h2 {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  white-space: normal; overflow-wrap: anywhere; font-size: clamp(17px, 2.6cqw, 21px); line-height: 1.4; font-weight: 650;
+  white-space: normal; overflow-wrap: anywhere; font-size: clamp(17px, 2.7cqw, 22px); line-height: 1.35; font-weight: 640; letter-spacing: .004em; text-wrap: pretty;
 }
-#caseHome .case-actions { display: flex; flex: none; gap: var(--apex-space-4); }
-#caseHome .details :is(.view,.backnote) { min-height: 26px; gap: var(--apex-space-1); font-weight: 500; border-radius: var(--apex-radius-sm); }
-#caseHome .details .view { min-width: var(--apex-close-hit); min-height: var(--apex-close-hit); }
-#caseHome .details .view svg { color: inherit; }
-#caseHome .details .view[data-act="folder"] svg, #caseHome .facts .backnote { color: var(--kb-theme-ink); }
-#caseHome .details .view:hover { background: var(--kb-theme-soft); box-shadow: 0 0 0 var(--apex-space-1) var(--kb-theme-soft); }
+#caseHome .details .backnote { min-height: 26px; gap: var(--apex-space-1); font-weight: 500; border-radius: var(--apex-radius-sm); }
+/* A continuous toolbar with a single light edge, separate from the data below. */
+#caseHome .case-actions {
+  --tray-radius: var(--apex-radius-lg);
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr);
+  border-radius: var(--tray-radius); box-shadow: var(--shine);
+  background: linear-gradient(112deg, color-mix(in srgb,var(--j) 6%,transparent), transparent 38%,
+      color-mix(in srgb,var(--case-blue) 6%,transparent) 75%, color-mix(in srgb,var(--case-jade) 5%,transparent)),
+    linear-gradient(175deg, var(--apex-glass), color-mix(in srgb,var(--apex-glass) 65%,transparent)), var(--br);
+}
+#caseHome .case-action {
+  position: relative; isolation: isolate; min-height: 44px; gap: var(--apex-space-2); border-radius: var(--tray-radius);
+  color: var(--k); font-size: 14px; font-weight: 590; text-align: left;
+  transition: scale var(--apex-duration-fast) var(--apex-ease);
+}
+#caseHome .case-action + .case-action::before {
+  content: ""; position: absolute; left: 0; height: 50%; width: 1px; background: var(--br);
+}
+#caseHome .case-action::after {
+  content: ""; position: absolute; inset: var(--apex-space-1); z-index: -1;
+  border-radius: calc(var(--tray-radius) - var(--apex-space-1)); background: var(--silk); box-shadow: var(--shine);
+  opacity: 0; transition: opacity var(--apex-duration-normal);
+}
+#caseHome .case-action:is(:hover,:focus-visible)::after { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  #caseHome .case-action:is(:hover,:focus-visible) svg { transform: translateY(-1px) scale(1.055); }
+  #caseHome .case-action:active svg { transform: scale(.96); }
+}
+#caseHome .case-action[data-act="hub"] { --art: var(--kb-theme-light); color: var(--j); }
+.dark-mode #caseHome .case-action[data-act="hub"] { --art: color-mix(in srgb,var(--kb-theme-light) 68%,var(--j)); }
+#caseHome .case-action[data-act="detail"] { --art: var(--case-violet); }
+#caseHome .case-action[data-act="folder"] { --art: var(--case-blue); }
+#caseHome .case-action:is([data-act="onlineCase"],[data-act="seriesTable"]) { --art: var(--case-jade); }
+#caseHome .case-actions .case-action svg {
+  color: var(--art); --art-light: color-mix(in srgb,var(--art) 58%,white);
+  width: var(--apex-space-6); height: auto;
+  filter: drop-shadow(0 2px 2px color-mix(in srgb,var(--art) 19%,transparent));
+  transition: transform var(--apex-duration-normal) var(--apex-ease);
+}
+@media (prefers-reduced-transparency: reduce) {
+  #caseHome .case-actions { background: var(--apex-surface-muted); }
+  #caseHome .case-action::after { background: var(--apex-surface-solid); }
+}
+#caseHome .case-action small, #caseHome .case-action .action-short { display: none; }
 #caseHome .facts, #caseHome .contacts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 5%; }
 #caseHome .info label { min-width: 0; font-size: 13px; font-weight: 430; color: var(--secondaryInk); }
 #caseHome .facts .info { flex-direction: column; align-items: stretch; gap: var(--apex-space-1); }
 #caseHome .fact-label, #caseHome .participants { display: flex; align-items: center; gap: var(--apex-space-2); min-height: 30px; }
 #caseHome .fact-label .stage { flex: 0 1 auto; }
-#caseHome .facts .backnote { margin-left: auto; }
 #caseHome .facts .field { gap: var(--apex-space-2); min-height: 26px; }
 #caseHome .facts .val { font-size: 15px; font-weight: 560; line-height: 1.4; letter-spacing: .01em; }
 #caseHome .facts .full-width-number { margin-left: -.54em; padding-left: .54em; text-indent: -.54em; letter-spacing: 0; }
 #caseHome .participants { justify-content: space-between; }
 #caseHome .participants h3 { font-size: 15px; font-weight: 620; }
-#caseHome .participants small { margin-left: var(--apex-space-1); }
+#caseHome .participants small {
+  display: inline-block; margin-left: var(--apex-space-1); padding-inline: var(--apex-space-1);
+  min-width: var(--apex-space-5); text-align: center; font-size: 12px; font-weight: 530;
+  border-radius: var(--apex-radius-md); background: color-mix(in srgb, var(--m) 8%, transparent);
+}
 #caseHome .people .info label { width: clamp(54px, 8cqw, 80px); overflow-wrap: anywhere; }
 #caseHome .people .info { gap: var(--apex-space-2); }
 #caseHome .people .val { font-size: 14.5px; font-weight: 480; }
-#caseHome .people .client { padding: 1px 7px; background: #eaf6f2; border-radius: 6px; color: #207262; }
-#caseHome .copy { width: 26px; height: 26px; color: #888e9f; border-radius: 8px; transition: color .18s,background .18s; cursor: pointer; }
+#caseHome .people .client { padding: 1px 7px; background: #eaf6f2; border-radius: var(--apex-radius-sm); color: #207262; }
+#caseHome .copy { width: 26px; height: 26px; color: color-mix(in srgb,var(--m) 78%,transparent); border-radius: var(--apex-radius-sm); transition: color .18s,background .18s; cursor: pointer; }
 #caseHome .copy:hover { color: var(--j); background: #a6383010; }
 #caseHome .contactBlock { gap: var(--apex-space-3); }
 #caseHome .contacts .pers { min-width: 0; }
@@ -363,7 +405,7 @@ html.case-workspace .topbar #topAddCaret svg { width: 12px; height: 12px; }
 #caseHome .contacts .phone { gap: var(--apex-space-1); font-size: 14px; color: #414957; font-weight: 490; letter-spacing: .018em; }
 #caseHome .contactBlock .portrait { display: grid; place-content: center; flex-shrink: 0; width: 43px; height: 43px; border-radius: 50%; background: linear-gradient(148deg,#a2bde0,#5a7da8); color: white; font-size: 18px; font-weight: 510; text-shadow: 0 1px 1px #0001; box-shadow: inset 0 1px 1px #fff7,inset 0 -1px 1px #22385a11,0 2px 6px -3px #446b9e47; }
 #caseHome .contactBlock.clerk .portrait { background: linear-gradient(148deg,#acbebc,#548981); }
-#caseHome .contacts .phone svg { color: #5f6c7d; }
+#caseHome .contacts .phone svg { color: var(--m); }
 #caseHome .info.rowhit { box-shadow: 0 0 0 8px #fff5e4; background: #fff5e4; border-radius: 9px; }
 #caseHome .hit { background: #ffedca; box-shadow: 0 0 0 3px #ffedca; border-radius: 5px; }
 #caseHome #echo { margin: 12px 14px 0; }
@@ -468,7 +510,6 @@ html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
   #caseHome .net .shortcuts button svg { display: none; }
   #caseHome .cardrow .descr b { font-size: 13.5px; }
   #caseHome .cardrow .descr small { font-size: 11.5px; }
-  #caseHome .liner .hub { padding: 5px 6px; font-size: 11.5px; }
   #caseHome .liner button.cardrow { gap: 9px; padding-inline: 8px 0; }
   #caseHome .miniFolder { width: 27px; height: 23px; }
   #caseHome .panelx .head { flex-wrap: nowrap; }
@@ -536,7 +577,6 @@ html.case-workspace .topbar nav#tabs.tabs .tab svg { flex: none; }
   #caseHome .finder .quick input { font-size: 14px; }
   #caseHome .liner button.cardrow { gap: 8px; padding-left: 4px; }
   #caseHome .cardrow .descr b { font-size: 13px; }
-  #caseHome .liner .hub { gap: 1px; margin-right: 1px; font-size: 11.5px; }
   #caseHome .inbox .feed button.action { font-size: 12px; }
   #caseHome .bottom .head h2,#caseHome .bottom .head .nm { font-size: 16px; }
   #caseHome .bottom>.panelx>.head { min-height: 52px; }
@@ -668,7 +708,7 @@ html.case-workspace.dark-mode {
   background: #444856; box-shadow: inset 0 1px 0 #ffffff09, 0 2px 12px #0f111728;
 }
 .dark-mode #caseHome .quick input, .dark-mode #caseHome #ranges button[aria-pressed=true], .dark-mode #caseHome .contacts .phone, .dark-mode #caseHome .ansname, .dark-mode #caseHome .dated time, .dark-mode #caseHome .inbox .feed button.action, .dark-mode #caseHome .net .shortcuts button, .dark-mode #caseHome .try button { color: var(--primaryInk); }
-.dark-mode #caseHome .head svg, .dark-mode #caseHome #ranges button, .dark-mode #caseHome .chooser button,
+.dark-mode #caseHome .head :where(button:not(.case-action)) svg, .dark-mode #caseHome #ranges button, .dark-mode #caseHome .chooser button,
 .dark-mode #caseHome .net .shortcuts button svg, .dark-mode #caseHome .copy, .dark-mode #caseHome .liner .hub,
 .dark-mode #caseHome .info .backnote, .dark-mode #caseHome .quick input::placeholder { color: var(--secondaryInk); }
 .dark-mode #caseHome :is(.empty,.ghost,.contacts .phone svg,.cardrow small span) { color: var(--m); }

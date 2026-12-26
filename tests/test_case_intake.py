@@ -47,6 +47,36 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual([x['field'] for x in response.json()['questions']], ['case_type'])
         self.assertEqual(response.json()['case_numbers'], [])
         self.assertEqual(response.json()['parties'][0]['name'], '甲公司')
+        self.assertEqual(response.json()['parties'][0]['role'], '')
+
+    def test_contract_labels_and_numbers_stay_out_of_procedure(self):
+        text = '工程款确认书（编号：DEMO-01）甲方一：甲公司。乙方：乙公司。双方签订建设工程施工合同，乙公司完成施工，甲公司确认尚欠工程款。'
+        (self.root / 'contract.txt').write_text(text, encoding='utf-8')
+        proof = dict(file='contract.txt', source=text)
+        reply = dict(parties=[dict(proof, name='甲公司', role='甲方一（甲方）'),
+                              dict(proof, name='乙公司', material_role='乙方', role='原告')],
+                     case_numbers=[dict(proof, case_no='DEMO-01')])
+        with patch.object(case_intake, '_answer_complete_files', new_callable=AsyncMock) as ai:
+            ai.return_value = json.dumps(reply, ensure_ascii=False), None, 'fixture', None, None
+            result = self.client.post('/api/case-manager/intake/recognize', json={'session':self.token,'paths':['contract.txt']}).json()
+            self.assertIn('主要义务', ai.call_args.args[0])
+        self.assertEqual([(p['role'],p['material_role']) for p in result['parties']], [('', '甲方一（甲方）'), ('', '乙方')])
+        self.assertEqual(result['case_numbers'], [])
+        self.assertEqual([q['value'] for q in result['questions']], ['建设工程施工合同纠纷'])
+        self.assertIn('文字层核对', result['questions'][0]['source'])
+
+    def test_contract_hint_requires_unambiguous_content(self):
+        for text in ('工程款确认书', '房屋租赁合同和买卖合同', '起诉状：前案涉及建设工程施工合同。',
+                     '施工单位采购建材，供应商催收材料款，按工程款结算。'):
+            with self.subTest(text=text):
+                self.assertIsNone(case_intake.contract_cause_hint(text))
+        self.assertEqual(case_intake.contract_cause_hint('双方签订房屋租赁合同。')[0], '房屋租赁合同纠纷')
+        self.assertIsNone(case_intake.contract_cause_hint('建设工程施工合同', '建设工程分包合同纠纷'))
+        for role, expected in [('原告（甲方）','原告'),('承包人（被告一）','被告一'),('原告（保全申请人）','原告（保全申请人）'),
+                               ('案外人','案外人'),('仲裁被申请人','仲裁被申请人'),('出借人',''),('拟被告','')]:
+            party = dict(role=role)
+            case_intake.separate_intake_role(party)
+            self.assertEqual(party['role'], expected)
 
     def test_multiple_recognized_case_numbers_are_returned_as_separate_entries(self):
         quote = '甲公司与乙公司签署合同。广州仲裁委员会、广州市越秀区人民法院处理：（2026）穗仲案字第7213号、（2026）粤0104民初14215号、（2026）粤0106民初28118号'

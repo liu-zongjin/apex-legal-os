@@ -32,7 +32,7 @@ from .platform_files import run as run_desktop, has_picker
 import time
 import urllib.parse
 import uuid
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Dict
@@ -425,12 +425,29 @@ def _write_keychain_payload(value: dict[str, Any]) -> None:
         raise CourtOnlineError("无法写入 macOS 钥匙串")
 
 
+def _court_session_conflict(store: dict[str, Any], active: str, token: str) -> bool:
+    """Never rebind another profile's session, even if the portal still accepts it."""
+    accounts = store.get("accounts") or {}
+    current = accounts.get(active) or {}
+    bound_here = current.get("session_token") == token and current.get("session_account_id") == active
+    # An unverified duplicate left by older builds must not lock out its verified owner.
+    return any(owner != active and entry.get("session_token") == token
+               and (not bound_here or entry.get("session_account_id") == owner)
+               for owner, entry in accounts.items())
+
+
 def _read_secret() -> dict[str, str]:
     store = _read_secret_store()
     active = str(store.get("active_account_id") or "legacy")
     account = dict((store.get("accounts") or {}).get(active) or {})
     secret = {str(k): str(v) for k, v in (store.get("shared") or {}).items()}
     secret.update({str(k): str(v) for k, v in account.items()})
+    # Older multi-account builds could save another profile's token under this
+    # login. Keep the credentials, but only reuse sessions bound at login.
+    if account.get("session_token") and (account.get("session_account_id") != active
+                                         or _court_session_conflict(store, active, account["session_token"])):
+        secret.pop("session_token", None)
+        secret["_needs_verification"] = "1"
     secret["_account_id"] = active
     return secret
 
@@ -439,11 +456,17 @@ def _write_secret(value: dict[str, str]) -> None:
     """Persist fields for the active account without touching other accounts."""
     store = _read_secret_store()
     active = str(value.get("_account_id") or store.get("active_account_id") or "legacy")
+    if active != (store.get("active_account_id") or "legacy"):
+        raise CourtOnlineError("法院账号已切换，请重新登录", 409)
+    if value.get("session_token") and _court_session_conflict(store, active, value["session_token"]):
+        raise CourtOnlineError("浏览器会话与其他法院账号冲突，请重新登录当前账号", 409)
     accounts = store.setdefault("accounts", {})
     personal = dict(accounts.get(active) or {})
     for key in ("account", "password", "session_token"):
         if key in value:
             personal[key] = str(value[key] or "")
+    if "session_token" in value:
+        personal["session_account_id"] = active if value["session_token"] else ""
     if personal.get("account"):
         accounts[active] = personal
     shared = store.setdefault("shared", {})
@@ -730,6 +753,15 @@ def _court_browser_endpoint(profile_dir: Path) -> str:
     return f"ws://127.0.0.1:{port}{path}"
 
 
+def _court_login_page(page: Any) -> bool:
+    return "/login/" in str(page.url or "").lower()
+
+
+def _court_authenticated_page(page: Any) -> bool:
+    return bool(page and not page.is_closed() and str(page.url).startswith(COURT_ORIGIN + "/")
+                and not _court_login_page(page))
+
+
 def _open_court_page(context: Any) -> Any:
     """Find a surviving portal tab without taking over a document or unrelated tab."""
     return next((page for page in context.pages if not page.is_closed()
@@ -877,7 +909,6 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     def account_summaries() -> list[dict[str, Any]]:
         store = _read_secret_store()
         active = str(store.get("active_account_id") or "legacy")
-        active_profile = _profile_dir_for_active_account()
         return [{
             "id": account_id,
             "label": _display_account(str(secret.get("account") or "")) or "未命名账号",
@@ -913,11 +944,13 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         # 旧 token 或近期同步记录仍不能把停在登录页的窗口判为登录成功。
         page = scheduler.get("browser_page")
         page_open = bool(page and not page.is_closed())
-        page_on_login = page_open and "/pagesGrxx/pc/login/index" in str(page.url or "")
+        if secret.get("_needs_verification"):
+            row.update(session_logged_in_at="", last_sync_at="")
+        login_running = bool(scheduler["login_task"] and not scheduler["login_task"].done())
         login_error = bool(row.get("last_error") and not str(row["last_error"]).startswith("同步失败："))
-        session_active = bool(secret.get("session_token") and page_open and not page_on_login
+        session_active = bool(secret.get("session_token") and _court_authenticated_page(page)
                               and not login_error)
-        if not session_active and secret.get("session_token") and not page_open and not login_error:
+        if secret.get("session_token") and not page_open and not scheduler.get("browser_context") and not login_error:
             try:
                 last_sync = str(row.get("last_sync_at") or "")
                 if last_sync and time.time() - dt.datetime.fromisoformat(last_sync.replace("Z", "+00:00")).timestamp() < 1800:
@@ -930,11 +963,12 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             "credentials_configured": bool(secret.get("account") and secret.get("password")),
             "ocr_configured": _ddddocr_ready() or bool(secret.get("baidu_api_key") and secret.get("baidu_secret_key")),
             # 仅保存的 token 不能代表会话可用：官网还校验浏览器 Cookie。
-            "session_active": session_active, "login_in_progress": bool(scheduler["login_task"] and not scheduler["login_task"].done()),
+            "session_active": session_active and not login_running and not scheduler["account_switching"],
+            "login_in_progress": login_running,
             "active_account_id": secret.get("_account_id") or "legacy", "accounts": account_summaries(),
         }
 
-    async def backend_session_probe(secret: dict[str, str] | None = None) -> int:
+    async def backend_session_probe(secret: dict[str, str] | None = None, *, cookie: str = "") -> int:
         """纯后端会话探测：仅凭钥匙串 token 请求官网鉴权接口，不依赖浏览器窗口。
 
         返回 HTTP 状态码；token 缺失或网络异常返回 -1。
@@ -948,8 +982,12 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
                 response = await client.get(
                     _validate_court_url(f"{COURT_API}/yzw-zxfw-ajfw/api/v1/ajListByUserId"),
-                    headers={"Authorization": token, "Accept": "application/json"},
+                    headers={"Authorization": token, "Accept": "application/json", **({"Cookie": cookie} if cookie else {})},
                 )
+            if response.status_code == 200:
+                data = response.json()
+                if not isinstance(data, dict) or str(data.get("code")) != "200" or "data" not in data:
+                    return 401
             return response.status_code
         except Exception:
             return -1
@@ -964,33 +1002,46 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         target.mkdir(parents=True, exist_ok=True)
         return target
 
-    def save_settings(body: dict[str, Any]) -> dict[str, Any]:
+    async def save_settings(body: dict[str, Any]) -> dict[str, Any]:
         interval = int(body.get("sync_interval_minutes", 5) or 5)
         if not 1 <= interval <= 1440:
             raise HTTPException(status_code=422, detail="同步间隔必须介于 1 到 1440 分钟")
-        with get_db() as conn:
-            current = conn.execute("SELECT download_directory, auto_login_enabled FROM case_manager_court_online_settings WHERE id=1").fetchone()
-            directory = str(body["download_directory"]).strip() if "download_directory" in body else str(current[0] or "")
-            conn.execute("""UPDATE case_manager_court_online_settings SET enabled=?,sync_interval_minutes=?,auto_login_enabled=?,ocr_enabled=?,download_directory=?,updated_at=? WHERE id=1""", (
-                int(bool(body.get("enabled", True))), interval, int(bool(body.get("auto_login_enabled", current[1]))),
-                int(bool(body.get("ocr_enabled", True))), directory, _now()))
-            conn.commit()
-        old = _read_secret()
-        supplied_account = str(body.get("account") or "").strip()
-        if supplied_account and supplied_account != old.get("account"):
+        account = str(body.get("account") or "").strip()
+        password = str(body.get("password") or "").strip()
+        adding = body.get("add_account") is True
+        if adding and not (account and password):
+            raise HTTPException(status_code=422, detail="请填写新账号和密码")
+        async with scheduler["account_switch_lock"]:
             store = _read_secret_store()
-            next_id = _account_id(supplied_account)
-            entry = dict((store.get("accounts") or {}).get(next_id) or {})
-            entry["account"] = supplied_account
-            if str(body.get("password") or "").strip():
-                entry["password"] = str(body["password"]).strip()
-            store.setdefault("accounts", {})[next_id] = entry
-            store["active_account_id"] = next_id
-            _write_secret_store(store)
-            old = _read_secret()
-        for key in ("account", "password", "baidu_api_key", "baidu_secret_key"):
-            if key in body and str(body[key]).strip() and not (key == "account" and supplied_account): old[key] = str(body[key]).strip()
-        _write_secret(old)
+            active = store.get("active_account_id") or "legacy"
+            if body.get("expected_account_id") and body["expected_account_id"] != active:
+                raise HTTPException(status_code=409, detail="当前账号已变化，请重新打开设置")
+            target = _account_id(account) if account else active
+            if adding and target in store.get("accounts", {}):
+                raise HTTPException(status_code=409, detail="该账号已保存，请直接切换账号")
+            async with changing_account(target != active):
+                if target != active:
+                    # Old login/sync tasks may have updated their session while stopping.
+                    store = _read_secret_store()
+                    if (store.get("active_account_id") or "legacy") != active:
+                        raise HTTPException(status_code=409, detail="无法确认原账号，请重新打开设置")
+                accounts = store.setdefault("accounts", {})
+                if account:
+                    accounts.setdefault(target, {})["account"] = account
+                if password and target in accounts:
+                    accounts[target]["password"] = password
+                for key in ("baidu_api_key", "baidu_secret_key"):
+                    if value := str(body.get(key) or "").strip():
+                        store.setdefault("shared", {})[key] = value
+                store["active_account_id"] = target
+                _write_secret_store(store)
+                with get_db() as conn:
+                    current = conn.execute("SELECT download_directory, auto_login_enabled FROM case_manager_court_online_settings WHERE id=1").fetchone()
+                    directory = str(body["download_directory"]).strip() if "download_directory" in body else str(current[0] or "")
+                    conn.execute("""UPDATE case_manager_court_online_settings SET enabled=?,sync_interval_minutes=?,auto_login_enabled=?,ocr_enabled=?,download_directory=?,updated_at=? WHERE id=1""", (
+                        int(bool(body.get("enabled", True))), interval, int(bool(body.get("auto_login_enabled", current[1]))),
+                        int(bool(body.get("ocr_enabled", True))), directory, _now()))
+                    conn.commit()
         return settings()
 
     def set_error(message: str) -> None:
@@ -1087,15 +1138,15 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     async def current_browser_token() -> str:
         """读取仍在运行的法院页面会话；页面被用户关闭时安全降级。"""
         page = scheduler.get("browser_page")
-        if not page:
+        if not _court_authenticated_page(page):
             return ""
         try:
-            if page.is_closed():
-                return ""
             token = await page.evaluate("""() => {
                 const value = localStorage.getItem('zxfwtoken') || '';
                 return String(value).replace(/^\\\"|\\\"$/g, '');
             }""")
+            if page is not scheduler.get("browser_page") or not _court_authenticated_page(page):
+                return ""
             return str(token or "").strip()
         except Exception:
             return ""
@@ -1104,9 +1155,16 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         token = await current_browser_token()
         if token:
             secret = _read_secret()
-            if secret.get("session_token") != token:
+            if not secret.get("session_token") or scheduler["account_switching"]:
+                return ""
+            if secret["session_token"] != token:
                 secret["session_token"] = token
-                _write_secret(secret)
+                try:
+                    _write_secret(secret)
+                except CourtOnlineError as exc:
+                    if exc.status_code == 409:
+                        set_error(exc.detail)
+                    raise
         return token
 
     async def browser_cookie_header() -> str:
@@ -1373,37 +1431,31 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                     if await login_page_ready():
                         return
                 raise CourtOnlineError("法院登录页未能加载，请检查网络后重新登录")
-            # 扩展实际使用的是 pagesGrxx 这一路由；旧路由会留下旧 token，
-            # 但并不会进入可提交的密码登录页，因而会造成“登录成功”的假象。
-            # 有效会话继续停在当前材料页。只有新建的空白页或登录页需要进入工作台。
-            cached_token = await current_browser_token()
-            if not cached_token:
-                cached_token = secret.get("session_token", "")
-            session_valid = False
-            if cached_token:
-                try:
-                    probe_headers = {"Authorization": cached_token, "Accept": "application/json"}
-                    probe_cookie = await browser_cookie_header()
-                    if probe_cookie: probe_headers["Cookie"] = probe_cookie
-                    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
-                        probe = await client.get(_validate_court_url(f"{COURT_API}/yzw-zxfw-ajfw/api/v1/ajListByUserId"), headers=probe_headers)
-                        session_valid = probe.status_code == 200
-                except Exception:
-                    session_valid = False
-            login_or_blank = (page.url in ("about:blank", "chrome://newtab/") or
-                              page.url.startswith(COURT_ORIGIN + "/zxfw/#/pagesGrxx/pc/login/index"))
-            if session_valid:
-                if login_or_blank:
-                    await page.goto(f"{COURT_ORIGIN}/zxfw/#/pagesGrxx", wait_until="domcontentloaded", timeout=30000)
-                if not scheduler.get("browser_on_screen", False):
-                    await _set_browser_window_visibility(page, on_screen=False)
-                secret["session_token"] = cached_token
+            async def confirm_session(token: str) -> bool:
+                # A token in Keychain alone can authorize an API call while this
+                # browser is still on the portal login screen.
+                if not token or not _court_authenticated_page(page):
+                    return False
+                if _court_session_conflict(_read_secret_store(), secret.get("_account_id", "legacy"), token):
+                    return False
+                code = await backend_session_probe({"session_token": token}, cookie=await browser_cookie_header())
+                if code != 200 or not _court_authenticated_page(page) or token != await current_browser_token():
+                    return False
+                secret["session_token"] = token
                 _write_secret(secret)
                 with get_db() as conn:
                     conn.execute("UPDATE case_manager_court_online_settings SET session_logged_in_at=?,last_error='',updated_at=? WHERE id=1", (_now(), _now()))
                     conn.commit()
-                log("info", "法院官网会话有效，已跳过登录")
                 start_sync_job(manual=True)
+                return True
+
+            login_or_blank = page.url in ("about:blank", "chrome://newtab/") or _court_login_page(page)
+            if page.url in ("about:blank", "chrome://newtab/") and secret.get("session_token"):
+                await page.goto(f"{COURT_ORIGIN}/zxfw/#/pagesGrxx", wait_until="domcontentloaded", timeout=30000)
+            if await confirm_session(await current_browser_token()):
+                if not scheduler.get("browser_on_screen", False):
+                    await _set_browser_window_visibility(page, on_screen=False)
+                log("info", "已验证当前法院浏览器会话，已跳过登录")
                 return
             if existing_session_only:
                 raise CourtOnlineError("法院官网会话已失效，请重新登录")
@@ -1483,17 +1535,11 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             # 等待人工接管或自动登录完成；读取 localStorage 中的 token，不向网页 API 暴露。
             for _ in range(300):
                 token = await current_browser_token()
-                still_on_login = await page.evaluate("() => location.hash.includes('/pagesGrxx/pc/login/index')")
-                if token and not still_on_login:
-                    secret["session_token"] = str(token)
-                    _write_secret(secret)
-                    with get_db() as conn:
-                        conn.execute("UPDATE case_manager_court_online_settings SET session_logged_in_at=?,last_error='',updated_at=? WHERE id=1", (_now(), _now()))
-                        conn.commit()
-                    log("info", "法院官网登录成功")
-                    # 登录完成立即用刚续期的 token 与 Cookie 同步一次，避免再等一个同步周期。
-                    start_sync_job(manual=True)
-                    return
+                if token:
+                    if await confirm_session(token):
+                        log("info", "法院官网登录成功")
+                        return
+                    raise CourtOnlineError("未能验证当前账号的官网会话，请重新登录")
                 await page.wait_for_timeout(500)
             raise CourtOnlineError("登录等待超时，请在浮窗中重试或打开原生窗口手动登录")
         except Exception as exc:
@@ -1521,7 +1567,9 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         return data.get("data", data) if isinstance(data, dict) else data
 
     async def dossier_session_headers():
-        token = await current_browser_token() or _read_secret().get("session_token", "")
+        token = _read_secret().get("session_token", "")
+        if scheduler.get("browser_page") and _court_login_page(scheduler["browser_page"]):
+            token = ""
         if not token:
             raise HTTPException(status_code=401, detail="请先登录人民法院在线服务")
         headers = {"Authorization": token, "Accept": "application/json", "Origin": COURT_ORIGIN, "Referer": COURT_ORIGIN + "/zxfw/"}
@@ -1781,7 +1829,8 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             secret = _read_secret()
             token = await persist_browser_token() or secret.get("session_token", "")
             needs_login = {"ok": False, "needs_login": True, "message": "请点击“登录官网”恢复一张网同步"}
-            if not token:
+            page = scheduler.get("browser_page")
+            if not token or (page and not page.is_closed() and _court_login_page(page)):
                 return needs_login
             # Without browser cookies, try the saved token without starting Chrome.
             if not scheduler.get("browser_context"):
@@ -2219,7 +2268,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     def get_settings(): return settings()
 
     @app.put("/api/case-manager/court-online/settings")
-    def put_settings(body: Dict[str, Any]): return save_settings(body)
+    async def put_settings(body: Dict[str, Any]): return await save_settings(body)
 
     async def disconnect_browser() -> None:
         """Drop only Stella's CDP connection. The browser owns its windows."""
@@ -2262,47 +2311,57 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     if app_state is not None:
         app_state.prepare_court_browser_runtime_cache_cleanup = prepare_browser_runtime_cache_cleanup
 
+    @asynccontextmanager
+    async def changing_account(changing: bool = True):
+        """Called under account_switch_lock, including when settings add a new account."""
+        if not changing:
+            yield
+            return
+        if pause_jobs := getattr(getattr(app, "state", None), "pause_court_dossier_jobs", None):
+            await pause_jobs()
+        scheduler["account_switching"] = True
+        restart_loops = [key for key in ("task", "keepalive_task")
+                         if scheduler.get(key) and not scheduler[key].done()]
+        try:
+            tasks = set(scheduler["sync_tasks"])
+            tasks.update(scheduler[key] for key in ("task", "keepalive_task", "login_task", "sync_job")
+                         if scheduler.get(key) and not scheduler[key].done())
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            for key in ("task", "keepalive_task", "login_task", "sync_job"):
+                scheduler[key] = None
+            # All old-account writers have stopped before changing the
+            # active credential store or closing its browser profile.
+            async with scheduler["sync_lock"]:
+                await close_active_browser_session()
+                yield
+                with get_db() as conn:
+                    conn.execute("UPDATE case_manager_court_online_settings SET session_logged_in_at='',last_sync_at='',last_error='' WHERE id=1")
+                    conn.commit()
+                scheduler.update({"sync_result": None, "sync_started_at": "", "sync_finished_at": "",
+                                  "sync_stage": "", "last_login_launch_at": 0})
+        finally:
+            scheduler["account_switching"] = False
+            for key in restart_loops:
+                scheduler[key] = asyncio.create_task(scheduler_loop() if key == "task" else keepalive_loop())
+
     @app.post("/api/case-manager/court-online/accounts/switch")
     async def switch_account(body: Dict[str, Any]):
         target = str(body.get("account_id") or "")
-        store = _read_secret_store()
-        if target not in (store.get("accounts") or {}):
-            raise HTTPException(status_code=404, detail="法院账号不存在")
         async with scheduler["account_switch_lock"]:
             store = _read_secret_store()
             if target not in (store.get("accounts") or {}):
                 raise HTTPException(status_code=404, detail="法院账号不存在")
-            if target == str(store.get("active_account_id") or "legacy"):
-                return {"ok": True, **settings()}
-            if pause_jobs := getattr(getattr(app, "state", None), "pause_court_dossier_jobs", None):
-                await pause_jobs()
-            scheduler["account_switching"] = True
-            restart_loops = [key for key in ("task", "keepalive_task")
-                             if scheduler.get(key) and not scheduler[key].done()]
-            try:
-                tasks = set(scheduler["sync_tasks"])
-                tasks.update(scheduler[key] for key in ("task", "keepalive_task", "login_task", "sync_job")
-                             if scheduler.get(key) and not scheduler[key].done())
-                for task in tasks:
-                    task.cancel()
-                if tasks:
-                    await asyncio.gather(*tasks, return_exceptions=True)
-                for key in ("task", "keepalive_task", "login_task", "sync_job"):
-                    scheduler[key] = None
-                # All old-account writers have stopped before changing the
-                # active credential store or closing its browser profile.
-                async with scheduler["sync_lock"]:
-                    await close_active_browser_session()
+            if target != str(store.get("active_account_id") or "legacy"):
+                async with changing_account():
                     store = _read_secret_store()
+                    if target not in (store.get("accounts") or {}):
+                        raise HTTPException(status_code=404, detail="法院账号不存在")
                     store["active_account_id"] = target
                     _write_secret_store(store)
-                    scheduler.update({"sync_result": None, "sync_started_at": "", "sync_finished_at": "",
-                                      "sync_stage": "", "last_login_launch_at": 0})
                     log("info", f"已切换法院账号：{_redact_account(str(store['accounts'][target].get('account') or ''))}")
-            finally:
-                scheduler["account_switching"] = False
-                for key in restart_loops:
-                    scheduler[key] = asyncio.create_task(scheduler_loop() if key == "task" else keepalive_loop())
         return {"ok": True, **settings()}
 
     @app.post("/api/case-manager/court-online/download-directory/select")
@@ -2332,18 +2391,24 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         return {"ok": True, "download_directory": str(path)}
 
     @app.delete("/api/case-manager/court-online/credentials")
-    def delete_credentials():
-        store = _read_secret_store()
-        active = str(store.get("active_account_id") or "legacy")
-        accounts = store.get("accounts") or {}
-        accounts.pop(active, None)
-        if accounts:
-            store["accounts"] = accounts
-            store["active_account_id"] = next(iter(accounts))
-            _write_secret_store(store)
-        else:
-            _delete_secret()
-        shutil.rmtree(active_profile, ignore_errors=True)
+    async def delete_credentials(expected_account_id: str = ""):
+        async with scheduler["account_switch_lock"]:
+            active = _active_account_id()
+            if expected_account_id and expected_account_id != active:
+                raise HTTPException(status_code=409, detail="当前账号已变化，请重新打开设置")
+            async with changing_account():
+                active_profile = _profile_dir_for_active_account()
+                store = _read_secret_store()
+                accounts = store.get("accounts") or {}
+                if active not in accounts:
+                    raise HTTPException(status_code=404, detail="法院账号不存在")
+                accounts.pop(active)
+                if accounts:
+                    store["active_account_id"] = next(iter(accounts))
+                    _write_secret_store(store)
+                else:
+                    _delete_secret()
+                shutil.rmtree(active_profile, ignore_errors=True)
         log("info", "已清除当前法院账号的凭据和会话")
         return {"ok": True}
 
@@ -2414,6 +2479,8 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             page = scheduler.get("browser_page")
             if not page or page.is_closed():
                 raise HTTPException(status_code=409, detail="一张网浏览器未能恢复，请重新登录")
+        if _court_login_page(page) and not settings()["login_in_progress"]:
+            raise HTTPException(status_code=409, detail="法院官网正在等待登录")
         moved = await _set_browser_window_visibility(page, on_screen=True)
         if moved:
             try:
@@ -2661,28 +2728,29 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     def search_options():
         """高级搜索下拉候选值：聚合一张网记录、我的案件、立案预约、开庭扫描与本地案件库中
         可选的案号、法院、当事人，按最近更新时间优先、数量受限。"""
+        owner = _active_account_id()
         with get_db() as conn:
             case_no_rows = conn.execute(
                 """SELECT v FROM (
-                       SELECT case_number AS v, MAX(updated_at) AS t FROM case_manager_court_online_records WHERE case_number<>'' GROUP BY case_number
-                       UNION ALL SELECT case_number, MAX(updated_at) FROM case_manager_court_online_cases WHERE case_number<>'' GROUP BY case_number
-                       UNION ALL SELECT case_number, MAX(updated_at) FROM case_manager_court_online_hearings WHERE case_number<>'' GROUP BY case_number
-                   ) ORDER BY t DESC LIMIT 300"""
+                       SELECT case_number AS v, MAX(updated_at) AS t FROM case_manager_court_online_records WHERE account_id=:owner AND case_number<>'' GROUP BY case_number
+                       UNION ALL SELECT case_number, MAX(updated_at) FROM case_manager_court_online_cases WHERE account_id=:owner AND case_number<>'' GROUP BY case_number
+                       UNION ALL SELECT case_number, MAX(updated_at) FROM case_manager_court_online_hearings WHERE account_id=:owner AND case_number<>'' GROUP BY case_number
+                   ) ORDER BY t DESC LIMIT 300""", {"owner": owner}
             ).fetchall()
             court_rows = conn.execute(
                 """SELECT v FROM (
-                       SELECT court_name AS v, MAX(updated_at) AS t FROM case_manager_court_online_records WHERE court_name<>'' GROUP BY court_name
-                       UNION ALL SELECT court_name, MAX(updated_at) FROM case_manager_court_online_cases WHERE court_name<>'' GROUP BY court_name
-                       UNION ALL SELECT court_name, MAX(updated_at) FROM case_manager_court_online_layy WHERE court_name<>'' GROUP BY court_name
-                       UNION ALL SELECT court_name, MAX(updated_at) FROM case_manager_court_online_hearings WHERE court_name<>'' GROUP BY court_name
-                   ) ORDER BY t DESC LIMIT 200"""
+                       SELECT court_name AS v, MAX(updated_at) AS t FROM case_manager_court_online_records WHERE account_id=:owner AND court_name<>'' GROUP BY court_name
+                       UNION ALL SELECT court_name, MAX(updated_at) FROM case_manager_court_online_cases WHERE account_id=:owner AND court_name<>'' GROUP BY court_name
+                       UNION ALL SELECT court_name, MAX(updated_at) FROM case_manager_court_online_layy WHERE account_id=:owner AND court_name<>'' GROUP BY court_name
+                       UNION ALL SELECT court_name, MAX(updated_at) FROM case_manager_court_online_hearings WHERE account_id=:owner AND court_name<>'' GROUP BY court_name
+                   ) ORDER BY t DESC LIMIT 200""", {"owner": owner}
             ).fetchall()
             party_rows = conn.execute(
                 """SELECT v, n FROM (
-                       SELECT parties AS v, 1 AS n FROM case_manager_court_online_cases WHERE parties<>''
-                       UNION ALL SELECT parties, 1 FROM case_manager_court_online_layy WHERE parties<>''
+                       SELECT parties AS v, 1 AS n FROM case_manager_court_online_cases WHERE account_id=:owner AND parties<>''
+                       UNION ALL SELECT parties, 1 FROM case_manager_court_online_layy WHERE account_id=:owner AND parties<>''
                        UNION ALL SELECT name AS v, COUNT(*) AS n FROM case_manager_parties GROUP BY name
-                   )"""
+                   )""", {"owner": owner}
             ).fetchall()
         party_count: Dict[str, int] = {}
         for row in party_rows:

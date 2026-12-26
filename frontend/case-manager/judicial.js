@@ -19,16 +19,17 @@ function openManualJudicialImport() {
     ${field('sender', '发件人', '', '', 'text', 'id="jmImportSender" maxlength="100" placeholder="号码或名称"')}
     ${field('received_at', '接收时间', '', '', 'datetime-local', 'id="jmImportReceived"')}
   </div>`, 'history');
-  showMatterEditor('新增司法短信', 'message', `<div class="reminder-fields judicial-import">${message}${metadata}</div>`, '确认导入并分析', commit);
+  showMatterEditor('新增司法短信', 'message', `<div class="reminder-fields judicial-import">${message}${metadata}</div>`, '确认导入并分析', commit, {agentMenu: true});
   const commitButton = $('drawerFoot').querySelector('.primary');
   commitButton.id = 'jmImportCommit';
   const file = $('jmImportFile'), preview = $('jmImportPreview'), text = $('jmImportText'), status = $('jmImportStatus');
-  const choose = file.nextElementSibling;
+  const choose = file.nextElementSibling, sender = $('jmImportSender'), received = $('jmImportReceived');
   let source = 'manual-text';
   const isCurrent = () => state.editing === editor && text.isConnected;
   const canPreview = () => file.files.length > 0 && file.files[0].size <= 8 * 1024 * 1024;
   function setBusy(busy) {
-    choose.disabled = commitButton.disabled = text.readOnly = busy;
+    choose.disabled = text.readOnly = sender.readOnly = received.readOnly = busy;
+    setRecognitionBusy(commitButton, busy);
     preview.disabled = busy || !canPreview();
   }
   file.onchange = () => {
@@ -38,6 +39,7 @@ function openManualJudicialImport() {
     status.textContent = selected && preview.disabled ? '文件不能超过 8 MB，请重新选择。' : '';
   };
   preview.onclick = async () => {
+    if (!isCurrent() || preview.disabled || !canPreview()) return;
     const form = new FormData();
     form.append('file', file.files[0]);
     setBusy(true);
@@ -53,14 +55,17 @@ function openManualJudicialImport() {
       if (isCurrent()) status.textContent = error.message;
     } finally { setBusy(false); }
   };
-  async function commit() {
+  async function commit(agent = '') {
+    if (!isCurrent() || commitButton.disabled) return;
     if (!text.value.trim()) return toast('请先粘贴短信或读取文件');
-    const payload = { text: text.value.trim(), source, sender: $('jmImportSender').value,
-      received_at: $('jmImportReceived').value, confirmed: true };
+    const payload = { text: text.value.trim(), source, sender: sender.value, received_at: received.value, confirmed: true };
     setBusy(true);
-    status.textContent = '正在导入并分析…';
+    status.textContent = agent ? `正在导入并使用 ${recognitionAgentNames[agent]} 分析…` : '正在导入并分析…';
     try {
-      const data = await api(JM_API + '/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      const data = await api(JM_API + '/import', {
+        method: 'POST', headers: {'Content-Type': 'application/json', ...recognitionHeaders(agent)},
+        body: JSON.stringify(payload),
+      });
       if (activeTab === 'judicialMessages') await loadJudicialMessages();
       if (!isCurrent()) return;
       closeEditor();

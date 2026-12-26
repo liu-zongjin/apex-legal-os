@@ -1,8 +1,60 @@
 import json
+import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from backend import yuandian_mcp
+from backend import ai_config, yuandian_mcp
+
+
+class YuandianCredentialTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        self.local = SimpleNamespace()
+        local = patch.object(ai_config, "_local_ai_secrets", self.local)
+        local.start()
+        self.addCleanup(local.stop)
+        codex = patch.object(yuandian_mcp, "_codex_server_config",
+                             return_value=("https://profile.example.test/", "profile-key"))
+        self.profile = codex.start()
+        self.addCleanup(codex.stop)
+
+    def test_legacy_profile_keeps_its_own_endpoint(self):
+        self.assertEqual(yuandian_mcp.server_config("case"), self.profile.return_value)
+        self.profile.assert_called_once_with("yuandian-case")
+        # The old manager also wrote empty keys when saving unrelated accounts.
+        self.local.YUANDIAN_MCP_AUTHORIZATION = ""
+        self.local.YUANDIAN_LAW_MCP_URL = yuandian_mcp._DEFAULT_URLS["law"]
+        self.profile.return_value = (self.local.YUANDIAN_LAW_MCP_URL, "profile-key")
+        self.assertEqual(yuandian_mcp.server_config("law"), self.profile.return_value)
+
+    def test_stella_credential_never_inherits_a_profile_endpoint(self):
+        self.local.YUANDIAN_MCP_AUTHORIZATION = "stella-key"
+        self.assertEqual(yuandian_mcp.server_config("case"),
+                         (yuandian_mcp._DEFAULT_URLS["case"], "stella-key"))
+        os.environ["YUANDIAN_MCP_AUTHORIZATION"] = "managed-key"
+        self.assertEqual(yuandian_mcp.server_config("law"),
+                         (yuandian_mcp._DEFAULT_URLS["law"], "managed-key"))
+        self.profile.assert_not_called()
+
+    def test_different_stella_endpoint_never_inherits_profile_credential(self):
+        custom = "https://example.test/custom"
+        os.environ["YUANDIAN_CASE_MCP_URL"] = custom
+        self.local.YUANDIAN_LAW_MCP_URL = custom
+        for kind in ("case", "law"):
+            self.assertEqual(yuandian_mcp.server_config(kind), (custom, ""))
+            self.assertFalse(yuandian_mcp.source_status(kind)["enabled"])
+
+    def test_clearing_a_key_does_not_reactivate_a_different_account(self):
+        os.environ["YUANDIAN_MCP_AUTHORIZATION"] = ""
+        self.assertFalse(yuandian_mcp.source_status("case")["enabled"])
+        del os.environ["YUANDIAN_MCP_AUTHORIZATION"]
+        self.local.YUANDIAN_MCP_AUTHORIZATION = ""
+        self.local.YUANDIAN_MCP_DISABLE_CODEX_FALLBACK = "1"
+        self.assertFalse(yuandian_mcp.source_status("law")["enabled"])
+        self.profile.assert_not_called()
 
 
 class YuandianQueryPlanTests(unittest.TestCase):

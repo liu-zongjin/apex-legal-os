@@ -991,7 +991,16 @@ class SeriesManagerTests(unittest.TestCase):
         self.assertEqual(preview.status_code, 200, preview.text)
         preview_data = preview.json()
         self.assertEqual(preview_data["counts"]["children"], 2)
+        self.assertEqual(preview_data["series_codes"], ["001", "002"])
         self.assertTrue(any(item["semantic_type"] == "amount" for item in preview_data["columns"]))
+        # A pasted child must not get overwritten by a row from the first workbook.
+        conflict = self.client.post("/api/case-manager/series", json={
+            "title": "创建时导入系列", "initial_import_preview_id": preview_data["preview_id"],
+            "children": [{"series_code": "002", "display_name": "手动粘贴的另一子案"}],
+        })
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.assertIn("002", conflict.json()["detail"])
+        # The rejected transaction must leave both the title and preview available for retry.
         created = self.client.post(
             "/api/case-manager/series",
             json={

@@ -1080,13 +1080,15 @@ def _referenced_file_indexes(answer, selected):
 
 def _file_citation_cards(answer, selected, **scope):
     from .ask_combined import file_claims, focus_file_citation, unverified_file_text
+    from .case_folder_focus import date_excerpt
     claims = file_claims(answer, _FILE_MARKER)
     cards = []
     for index in sorted(_referenced_file_indexes(answer, selected)):
         row = selected[index - 1]
         card = {
             "id": f"file-{index}", "title": row["display_name"], "source": row["relative_path"],
-            "locator": row["locator"], "heading": row["locator"], "quote": row["chunk_text"][:600],
+            "locator": row["locator"], "heading": row["locator"],
+            "quote": date_excerpt(row["chunk_text"], 600, row.get('date_labels')),
             **scope,
         }
         if scope['source_type'] == 'local_file':

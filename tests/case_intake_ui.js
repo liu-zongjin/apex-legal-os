@@ -5,7 +5,7 @@ const root = path.resolve(__dirname, '..');
  const browser = await chromium.launch({headless:true,...(process.env.STELLA_TEST_BROWSER_PATH?{executablePath:process.env.STELLA_TEST_BROWSER_PATH}:{})});
  const page = await browser.newPage({viewport:{width:1000,height:800}});
  const errors=[]; page.on('pageerror', error => errors.push(error.message));
- await page.setContent(`<style>${fs.readFileSync(path.join(root,'frontend/case-manager.css'),'utf8')}</style><div id="drawer" class="drawer show" style="position:static;transform:none;width:100%;height:auto;overflow:visible"><div class="drawer-body"><main class="case-detail-main" id="mount"></main></div></div>`);
+ await page.setContent(`<style>${fs.readFileSync(path.join(root,'frontend/case-manager.css'),'utf8')}</style><div id="drawer" class="drawer show" style="position:static;transform:none;width:100%;height:auto;overflow:visible"><div class="drawer-body"><main class="case-detail-main" id="mount"></main></div><footer id="drawerFoot"></footer></div>`);
  await page.addScriptTag({content:`
  const state={editing:{isNew:true,item:{parties:[],case_numbers:[],client_profiles:[],case_type:'之前的案由',current_stage:''},inlineSection:''}};
  let notices=[], requests=[], created=[], existingMode=false, updated=null, slowRecognize=false, resolveRecognize=null;
@@ -14,7 +14,7 @@ const root = path.resolve(__dirname, '..');
  function toast(v){notices.push(v)}
  function hasCaseClient(item){return !!item.parties.find(p=>p.party_group==='client')}
  async function editCaseSection(){}
- function renderCaseFolderUnboundPanel(){document.getElementById('mount').innerHTML='<section class="detail-section" id="caseAutomationPanel">'+caseIntakeHtml()+'</section>'}
+ function renderCaseFolderUnboundPanel(){document.getElementById('mount').innerHTML='<section class="detail-section" id="caseAutomationPanel">'+caseIntakeHtml()+'</section>'; refreshIntake()}
  function renderOpenCaseDetail(){renderCaseFolderUnboundPanel()}
  async function api(url,opts={}){requests.push({url,body:opts.body?JSON.parse(opts.body):null});
   if(url.endsWith('/intake/folder'))return {session:'session',folder_path:'/tmp/案例',files:['合同.txt','材料/通知.txt']};
@@ -70,15 +70,16 @@ const root = path.resolve(__dirname, '..');
  await page.getByLabel('诉讼地位').fill('上诉人');
  await page.getByLabel('案件类型（案由）').fill('合同纠纷');
  await page.getByRole('button',{name:'委托人',exact:true}).click();
+ assert.equal(await page.getByRole('button',{name:'确认填入'}).getAttribute('aria-pressed'),'false','保留案件中原有的案由');
  await page.getByRole('button',{name:'确认填入'}).click();
- await page.getByRole('button',{name:'填入并继续创建案件'}).click();
+ await page.getByRole('button',{name:'确认建案'}).click();
  assert.equal(await page.evaluate(()=>created[0].identity_code),'TEST01');
  assert.equal(await page.evaluate(()=>state.editing.item.parties[0].name),'甲公司');
  assert.equal(await page.evaluate(()=>state.editing.item.parties[0].role),'上诉人');
  assert.equal(await page.evaluate(()=>state.editing.item.case_type),'合同纠纷');
  assert.equal(await page.evaluate(()=>state.editing.intake.folderPath),'/tmp/案例');
  await page.evaluate(()=>{existingMode=true;state.editing.item={parties:[],case_numbers:[],client_profiles:[]};state.editing.intake={folderPath:'/tmp/案例',files:[],selected:[],result:{},parties:[{name:'甲公司',role:'原告',type:'单位',group:'client',source:'合同：甲公司',profile:{name:'甲公司',identity_code:'TEST01',address:'工商地址',registration_status:'存续'}}],questions:[]};renderOpenCaseDetail();});
- await page.getByRole('button',{name:'填入并继续创建案件'}).click();
+ await page.getByRole('button',{name:'确认建案'}).click();
  assert.equal(await page.evaluate(()=>updated.address),'原有地址');
  assert.equal(await page.evaluate(()=>updated.registration_status),'存续');
  assert.equal(await page.evaluate(()=>updated.contacts[0].phone),'10000');

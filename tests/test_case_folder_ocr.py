@@ -1,5 +1,6 @@
 """Question-scoped whole-folder OCR grants, using a bound anonymous case."""
 import io
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -80,6 +81,101 @@ class CaseFolderOCRTests(unittest.IsolatedAsyncioTestCase):
         self.question = case.question
         write_source(self.root, self.pdf.relative_to(self.root), case.scan_packet, range(1, 15), {})
 
+    async def test_smart_follows_page_leads_without_repeating_scans(self):
+        self.scanned_packet()
+        self.capability.return_value = True
+        self.question = '租赁合同的租金是多少？'
+        seen, plans = [], []
+
+        async def provider(model, messages):
+            content = messages[-1]['content']
+            if isinstance(content, list):
+                page = int(content[0]['text'].split('第 ')[1].split(' 页')[0])
+                seen.append(page)
+                text = {1: '租金调整详见第6页。', 6: '最终租金详见第10页。', 10: '最终租金为1800元。'}
+                return text.get(page, '租赁合同续页'), '', model
+            plans.append(json.loads(content))
+            calls = [] if 10 in seen else [{'tool': 'read', 'id': 1, 'pages':
+                                          [2, 3, 4, 5, 6] if 6 not in seen else [6, 10]}]
+            return json.dumps({'calls': calls}), '', model
+
+        self.call_ai = provider
+        with patch('backend.case_page_reader.scan_page_leads', return_value=([], 0)):
+            rows, _ = await self.retrieve()
+        self.assertEqual(seen, [1, 2, 3, 4, 5, 6, 10])
+        self.assertIn(6, plans[0]['暂未识图（编号,页码）'][0][1])
+        self.assertIn('最终租金为1800元。', [r['chunk_text'] for r in rows])
+        self.assertEqual(self.scope['file_reading']['vision_pages'], 7)
+        self.assertTrue(any('补读' in note for note in self.scope['trace']))
+        self.parse.assert_not_called()
+
+    async def test_sufficient_first_pass_stops_after_two_images(self):
+        self.scanned_packet()
+        self.capability.return_value = True
+        self.question = '租赁合同的租金是多少？'
+        vision = AsyncMock(return_value=[{'chunk_text': '租赁合同每月租金为1200元。'}])
+        with patch('backend.case_page_reader.scan_page_leads', return_value=([], 12)), \
+             patch('backend.file_vision.read_visual_pages', vision):
+            await self.retrieve()
+        self.assertEqual(vision.await_count, 2)
+        self.call_ai.assert_awaited_once()
+
+    async def test_multiple_calls_share_each_round_and_the_question_ceiling(self):
+        self.scanned_packet()
+        self.capability.return_value = True
+        self.question = '租赁合同的租金是多少？'
+        self.call_ai.side_effect = [
+            (json.dumps({'calls': [{'tool': 'read', 'id': 1, 'pages': pages} for pages in batch]}), '', self.model)
+            for batch in ([[3, 4], [5, 6, 7, 8]], [[7, 8, 9, 10]], [[11, 12, 13, 14]])]
+        vision = AsyncMock(return_value=[{'chunk_text': '租赁合同续页'}])
+        with patch('backend.case_page_reader.scan_page_leads', return_value=([], 0)), \
+             patch('backend.file_vision.read_visual_pages', vision):
+            _, warnings = await self.retrieve()
+        self.assertEqual([c.args[0][0]['visual_pages'][0] for c in vision.await_args_list], list(range(12)))
+        self.assertEqual([json.loads(c.args[1][-1]['content'])['剩余可识图页数']
+                          for c in self.call_ai.await_args_list], [4, 4, 2])
+        self.assertEqual(self.scope['file_reading']['inspected_pages'], 14)
+        self.assertTrue(any('识图上限' in msg for msg in warnings))
+        self.parse.assert_not_called()
+
+    async def test_time_and_cost_stop_optional_reads_between_pages(self):
+        self.scanned_packet()
+        self.capability.return_value = True
+        self.question = '租赁合同的租金是多少？'
+        self.call_ai.return_value = ('{"calls":[{"tool":"read","id":1,"pages":[3,4,5,6]}]}', '', self.model)
+        for label, amounts in [('时间', {}), ('费用', {'CNY': .10}), ('费用', {'USD': .015})]:
+            with self.subTest(label=label, amounts=amounts):
+                scope = ai_input.new_scope(self.question, track_resources=True, track_cost=True)
+                token = ai_input.SCOPE.set(scope)
+                seen = []
+
+                async def vision(items, *_):
+                    seen.append(items[0]['visual_pages'][0] + 1)
+                    if len(seen) == 3 and not amounts:
+                        scope['resources']['started'] -= 65
+                    return [{'chunk_text': '租赁合同续页'}]
+
+                try:
+                    with patch('backend.case_page_reader.scan_page_leads', return_value=([], 0)), \
+                         patch('backend.file_vision.read_visual_pages', vision), \
+                         patch.object(ai_input, 'task_cost', side_effect=lambda _: {
+                             'amounts': amounts if len(seen) >= 3 else {}}):
+                        _, warnings = await self.retrieve()
+                finally:
+                    ai_input.SCOPE.reset(token)
+                self.assertEqual(seen, [1, 2, 3])
+                self.assertTrue(any(label in msg for msg in warnings))
+                self.parse.assert_not_called()
+
+    async def test_explicit_eight_pages_keep_exact_consent(self):
+        self.scanned_packet()
+        self.question = '只读《租赁合同.pdf》第3至10页，逐页列明租金。'
+        grant = await self.challenge(list(range(3, 11)))
+        self.parse = Mock(return_value={'content': '租赁合同正文。'})
+        await self.retrieve(grant)
+        self.assertEqual([Path(c.args[0]).name for c in self.parse.call_args_list],
+                         [f'page-{n}.png' for n in range(3, 11)])
+
     async def test_page_hints_require_exact_consent_even_on_retry(self):
         self.scanned_packet()
         with patch('backend.case_page_reader.scan_page_leads', return_value=([9], 12)) as probe:
@@ -103,6 +199,29 @@ class CaseFolderOCRTests(unittest.IsolatedAsyncioTestCase):
         self.parse.assert_not_called()
         self.call_ai.assert_not_awaited()
 
+    async def test_date_lookup_keeps_marked_signature_in_exact_grant_and_obeys_page_limits(self):
+        self.question = '租赁合同什么时候签订的？'
+        with fitz.open() as doc:
+            for i in range(12):
+                page = doc.new_page()
+                with Image.new('RGB', (64, 80), 'white' if i == 11 else '#eeeeee') as img:
+                    if i == 5:
+                        img.paste('red', (22, 50, 42, 66))
+                    image = io.BytesIO()
+                    img.save(image, format='PNG')
+                    page.insert_image(page.rect, stream=image.getvalue())
+            doc.save(self.pdf)
+        grant = await self.challenge([1, 2, 3, 4, 6])
+        self.parse = Mock(side_effect=lambda path, consent: {
+            'content': '签订日期：2024年3月2日' if Path(path).stem == 'page-6' else '租赁合同'})
+        with patch('backend.case_page_reader.document_date_pages', side_effect=AssertionError('repeat')):
+            rows, _ = await self.retrieve(grant)
+            self.assertEqual(self.parse.call_count, 5)
+            self.assertIn('第 6 页', rows[0]['locator'])
+            self.parse.reset_mock()
+            self.question = '只看《租赁合同.pdf》第2页，合同什么时候签的？'
+            await self.challenge([2])
+
     async def test_lookalike_word_rechecked_within_remaining_visual_allowance(self):
         self.scanned_packet()
         self.capability.return_value = True
@@ -122,6 +241,18 @@ class CaseFolderOCRTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.scope['file_reading']['vision_pages'], 5)
         self.assertTrue(any('剩余额度' in step for step in self.scope['trace']))
         self.parse.assert_not_called()
+
+    async def test_lookalike_fallback_cannot_bypass_the_time_limit(self):
+        self.scanned_packet()
+        self.capability.return_value = True
+        vision = AsyncMock(return_value=[{'chunk_text': '其他防水维护费'}])
+        with patch('backend.case_page_reader.scan_page_leads', return_value=([9], 12)), \
+             patch('backend.file_vision.read_visual_pages', vision), \
+             patch.object(case_folder_materials, 'FOLLOWUP_SECONDS', 0):
+            _, warnings = await self.retrieve()
+        self.assertEqual(vision.await_count, 3)
+        self.assertTrue(any('时间限制' in msg for msg in warnings))
+        self.assertFalse(any('另查其他页' in step for step in self.scope['trace']))
 
     async def test_page_restriction_and_full_review_bypass_shape_selection(self):
         self.scanned_packet()
@@ -349,6 +480,9 @@ class CaseFolderOCRTests(unittest.IsolatedAsyncioTestCase):
         report = self.scope['file_reading']
         self.assertFalse(report['complete'])
         self.assertEqual(report['skipped_pages'], 2)
+        self.assertEqual(report['partial_pages'], 1)
+        self.assertIn('1 页仅部分识读，可辨认内容已保留。', warnings)
+        self.assertIn('1 页未完成识读。', warnings)
         self.assertTrue(any('无法辨认' in w for w in warnings))
         self.assertTrue(any('月租金' in r['chunk_text'] for r in rows))
         self.assertFalse(any(r['chunk_text'] == '［无法辨认］' for r in rows))

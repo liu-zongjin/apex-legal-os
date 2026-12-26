@@ -1223,6 +1223,8 @@ body.has-bulk-selection .article-grid.list-view {
 /* 列表视图卡片 */
 .article-card-list {
   display: grid;
+  /* Paint the list immediately, including when returning from a hidden tab. */
+  animation: none;
   grid-template-columns: minmax(0, 1fr) 170px;
   align-items: start;
   padding: 24px 30px;

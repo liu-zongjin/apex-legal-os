@@ -230,6 +230,10 @@ class CourtOnlineServiceTests(unittest.TestCase):
         # the macOS Keychain. Keep all fixture rows inside the anonymous legacy scope.
         self.active_account_patch = patch.object(court, "_active_account_id", return_value="legacy")
         self.active_account_patch.start()
+        # Status reads the account list separately, including when _read_secret is mocked.
+        account_store = patch.object(court, "_read_secret_store", return_value={})
+        account_store.start()
+        self.addCleanup(account_store.stop)
         self.directory = tempfile.TemporaryDirectory()
         # Fallbacks must stay inside the same anonymous test profile too.
         temporary_root = Path(self.directory.name)
@@ -516,6 +520,67 @@ class CourtOnlineServiceTests(unittest.TestCase):
         self.assertEqual(created, [True])
         self.assertEqual(commands, [])
 
+    def test_add_court_accounts_preserves_existing_logins_and_rejects_overwrites(self):
+        app = CourtAppStub()
+        court.register_court_online_service_routes(app, self.get_db)
+        api = "/api/case-manager/court-online"
+        save = app.routes["PUT", api + "/settings"]
+        switch = app.routes[api + "/accounts/switch"]
+        clear = app.routes[api + "/credentials"]
+        app.state.pause_court_dossier_jobs = AsyncMock()
+        store = {}
+        def read():
+            return json.loads(json.dumps(store))
+
+        async def exercise():
+            first = await save({"account": "first", "password": "original", "baidu_api_key": "shared"})
+            original = first["active_account_id"]
+            court._write_secret({**court._read_secret(), "session_token": "session"})
+            first_profile = court._profile_dir_for_active_account()
+            first_profile.mkdir()
+            for index in range(12):
+                result = await save({"account": f"extra-{index}", "password": "new-password", "add_account": True})
+                self.assertEqual(len(result["accounts"]), index + 2)
+                self.assertEqual(result["account"], f"extra-{index}")
+                self.assertEqual(sum(a["active"] for a in result["accounts"]), 1)
+                self.assertNotIn("new-password", json.dumps(result))
+                self.assertNotIn("session_token", result)
+                self.assertNotIn("session_token", court._read_secret())
+            current = result["active_account_id"]
+            before = read()
+            for body, code in [
+                ({"add_account": True, "account": " first ", "password": "changed"}, 409),
+                ({"add_account": True, "account": "extra-11", "password": "changed"}, 409),
+                ({"add_account": True, "account": "missing-password"}, 422),
+                ({"expected_account_id": original, "password": "changed"}, 409),
+            ]:
+                with self.assertRaises(court.HTTPException) as error:
+                    await save(body)
+                self.assertEqual(error.exception.status_code, code)
+                self.assertEqual(store, before)
+            self.assertEqual(app.state.pause_court_dossier_jobs.await_count, 13)
+            await switch({"account_id": original})
+            await save({"expected_account_id": original, "password": ""})
+            self.assertEqual(court._read_secret()["password"], "original")
+            self.assertEqual(court._read_secret()["session_token"], "session")
+            self.assertEqual(court._read_secret()["baidu_api_key"], "shared")
+            await switch({"account_id": current})
+            last_profile = court._profile_dir_for_active_account()
+            last_profile.mkdir()
+            with self.assertRaises(court.HTTPException):
+                await clear(original)
+            await clear(current)
+            self.assertNotIn(current, store["accounts"])
+            self.assertEqual(len(store["accounts"]), 12)
+            self.assertFalse(last_profile.exists())
+            self.assertTrue(first_profile.exists())
+            self.assertEqual(store["accounts"][original]["password"], "original")
+
+        with patch.object(court, "_read_secret_store", side_effect=read), \
+             patch.object(court, "_write_secret_store", side_effect=store.update), \
+             patch.object(court, "_active_account_id", side_effect=lambda: store.get("active_account_id", "legacy")):
+            asyncio.run(exercise())
+
     def test_switch_account_preempts_login_and_sync_before_changing_credentials(self):
         class FakeApp(LifecycleAppStub):
             def __init__(self): self.routes = {}
@@ -530,6 +595,8 @@ class CourtOnlineServiceTests(unittest.TestCase):
         switch = app.routes["/api/case-manager/court-online/accounts/switch"]
         cells = dict(zip(switch.__code__.co_freevars, switch.__closure__))
         scheduler = cells["scheduler"].cell_contents
+        transition = cells["changing_account"].cell_contents.__wrapped__
+        transition_cells = dict(zip(transition.__code__.co_freevars, transition.__closure__))
         store = {"active_account_id": "legacy", "accounts": {"legacy": {}, "other": {"account": "anonymous"}}}
         events = []
 
@@ -550,7 +617,7 @@ class CourtOnlineServiceTests(unittest.TestCase):
                 self.assertEqual(store["active_account_id"], "legacy")
                 self.assertTrue(scheduler["sync_job"] is None)
                 events.append("closed")
-            cells["close_active_browser_session"].cell_contents = close
+            transition_cells["close_active_browser_session"].cell_contents = close
             cells["settings"].cell_contents = lambda: {"active_account_id": store["active_account_id"]}
             def write(updated):
                 self.assertEqual(set(events), {"sync-stopped", "login-stopped", "closed"})
@@ -629,8 +696,11 @@ class CourtOnlineServiceTests(unittest.TestCase):
             profile = court.PROFILE_DIR
             profile.mkdir()
             async with async_playwright() as playwright:
+                # Direct CDP startup bypasses Playwright's normal test keychain
+                # flags. Keep this disposable profile off the macOS login keychain.
                 process = await asyncio.create_subprocess_exec(
                     playwright.chromium.executable_path, "--headless=new", "--disable-background-networking",
+                    "--use-mock-keychain", "--password-store=basic",
                     "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0",
                     "--user-data-dir=" + str(profile), "about:blank",
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
@@ -811,6 +881,7 @@ class CourtOnlineServiceTests(unittest.TestCase):
             def on_event(self, _event): return lambda fn: fn
 
         class FakePage:
+            url = court.COURT_ORIGIN + "/zxfw/#/pagesGrxx"
             def is_closed(self): return False
             async def bring_to_front(self): pass
             async def goto(self, *_args, **_kwargs): pass
@@ -925,6 +996,73 @@ class CourtOnlineServiceTests(unittest.TestCase):
         self.assertTrue(context.pages[1].lawyer_clicked)
         self.assertTrue(FakeCDP.bounds)
         self.assertTrue(all(bounds["windowState"] == "normal" for bounds in FakeCDP.bounds))
+
+    def test_login_page_and_unbound_session_never_authorize_a_new_account(self):
+        app = CourtAppStub()
+        court.register_court_online_service_routes(app, self.get_db)
+        api = "/api/case-manager/court-online"
+        status = app.routes[api + "/status"]
+        sync = app.routes[api + "/sync"]
+        original, current = court._account_id("first"), court._account_id("second")
+        store = {"active_account_id": current, "accounts": {
+            original: {"account": "first", "session_token": "old", "session_account_id": original},
+            current: {"account": "second", "password": "fixture", "session_token": "old"},
+        }}
+        with self.get_db() as conn:
+            conn.execute("UPDATE case_manager_court_online_settings SET session_logged_in_at=?, last_sync_at=?",
+                         (court._now(), court._now()))
+        page = types.SimpleNamespace(url=court.COURT_ORIGIN + "/zxfw/#/pagesGrxx/pc/login/index",
+                                     is_closed=lambda: False, evaluate=AsyncMock(return_value="old"))
+        async def exercise():
+            self.assertFalse(status()["session_active"])
+            self.assertFalse(status()["last_sync_at"])
+            self.assertTrue((await sync())["needs_login"])
+            app.scheduler.update(browser_page=page, browser_context=object())
+            self.assertFalse(status()["session_active"])
+            self.assertTrue((await sync())["needs_login"])
+            page.evaluate.assert_not_awaited()
+            with self.assertRaises(court.HTTPException) as error:
+                await app.routes[api + "/browser/reveal"]()
+            self.assertEqual(error.exception.status_code, 409)
+            with self.assertRaises(court.CourtOnlineError):
+                court._write_secret({"_account_id": original, "session_token": "stale"})
+            store["accounts"][current].update(session_token="second-token", session_account_id=current)
+            self.assertFalse(status()["session_active"])
+            self.assertTrue((await sync())["needs_login"])
+            page.url = court.COURT_ORIGIN + "/zxfw/#/pagesGrxx"
+            self.assertTrue(status()["session_active"])
+            # The page is on a valid portal URL, but its session belongs to the first login.
+            with self.assertRaises(court.CourtOnlineError) as conflict:
+                await sync()
+            self.assertEqual(conflict.exception.status_code, 409)
+            self.assertFalse(status()["session_active"])
+            self.assertEqual(court._read_secret()["session_token"], "second-token")
+        with patch.object(court, "_read_secret_store", return_value=store), \
+             patch.object(court, "_write_secret_store") as write, patch.object(court.httpx, "AsyncClient") as client:
+            asyncio.run(exercise())
+            write.assert_not_called()
+            client.assert_not_called()
+
+    def test_duplicate_court_session_preserves_verified_owner_and_allows_fresh_login(self):
+        store = {"active_account_id": "first", "accounts": {
+            "first": {"account": "first", "session_token": "shared", "session_account_id": "first"},
+            "second": {"account": "second", "session_token": "shared"},
+        }}
+        with patch.object(court, "_read_secret_store", side_effect=lambda: json.loads(json.dumps(store))), \
+             patch.object(court, "_write_secret_store", side_effect=store.update):
+            # A stale, unbound copy on a different profile cannot block the original login.
+            self.assertEqual(court._read_secret()["session_token"], "shared")
+            court._write_secret(court._read_secret())
+            store["accounts"]["second"]["session_account_id"] = "second"
+            self.assertNotIn("session_token", court._read_secret())
+            store["active_account_id"] = "second"
+            self.assertNotIn("session_token", court._read_secret())
+            with self.assertRaises(court.CourtOnlineError):
+                court._write_secret({"_account_id": "second", "session_token": "shared"})
+            court._write_secret({"_account_id": "second", "session_token": "renewed"})
+            self.assertEqual(court._read_secret()["session_token"], "renewed")
+            store["active_account_id"] = "first"
+            self.assertEqual(court._read_secret()["session_token"], "shared")
 
     def test_failed_login_does_not_report_old_token_as_active(self):
         class FakeApp(LifecycleAppStub):

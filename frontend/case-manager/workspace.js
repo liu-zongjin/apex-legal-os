@@ -45,7 +45,7 @@ const state = {
   filing: { items: [], current: null, validation: null, loading: false },
   managedOptionKind: '', managedOptions: [], managedOptionQuery: '',
   seriesWorkspace: null, seriesSelectedChildIds: new Set(), seriesChildQuery: '', seriesImportPreview: null, seriesImportHistory: null, seriesHistoryPendingId: 0, seriesMobileCardLayout: null, seriesShowHiddenRows: false,
-  seriesCreateImportPreview: null, seriesColumnFilters: {}, seriesSortKey: '', seriesSortRules: [], seriesSortDirection: 'asc', seriesFilterDraft: null, seriesFilterComposing: false,
+  seriesColumnFilters: {}, seriesSortKey: '', seriesSortRules: [], seriesSortDirection: 'asc', seriesFilterDraft: null, seriesFilterComposing: false,
   seriesDraggingColumnKey: '', seriesDeletedColumnKeys: [], seriesTableEditMode: false, seriesTableFocusMode: false,
   seriesWorkspaceTab: 'children', seriesPublicEditMode: false, seriesPublicInlineEditKey: '', seriesPublicFieldOrderDraft: [], seriesCellSelection: null, seriesSelectionDragging: false, seriesTableContext: null, seriesCellMultiSelection: new Set(),
   seriesDetailMappingDraft: { sourceKey: '', targetKey: '' },
@@ -627,7 +627,7 @@ function canOfflineEditCase() {
 async function initOfflineSupport() {
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=567', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=616', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1138,7 +1138,8 @@ async function api(url, options = {}) {
     return offlineApi(url);
   }
   try {
-    const timeoutMs = caseManagerApiTimeout(method, isCaseManagerRead, urlText);
+    const timeoutMs = options.headers?.['X-Stella-Recognition-Agent'] ? 5 * 60 * 1000
+      : caseManagerApiTimeout(method, isCaseManagerRead, urlText);
     const res = await fetchWithTimeout(url, options, timeoutMs);
     const data = await parseApiResponse(res);
     noteCaseServerSuccess();
@@ -1207,7 +1208,7 @@ async function applyCaseServerConnection(online) {
   return true;
 }
 async function recoverOnlineIfPossible() {
-  if (recoveringOnline) return;
+  if (recoveringOnline || !window.__apexCaseManagerInteractive) return;
   recoveringOnline = true;
   state.lastOnlineProbeAt = 0;
   try {

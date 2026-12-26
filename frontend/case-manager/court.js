@@ -106,6 +106,7 @@ async function loadCourtOnline() {
       api(`${CO_API}/status`), recordsRequest, readingCountRequest,
     ]);
     if (requestSequence !== courtOnlineLoadSequence) return;
+    if (co.status?.active_account_id !== status.active_account_id) courtAdvOptions = null;
     co.status = status; co.items = records.items || []; co.total = Number(records.total || 0); co.readingWarning = records.warning || '';
     // 实体列表（案件、预约、开庭）不返回普通记录的 kind_counts；保留最近一次
     // 已知计数，避免切换标签时把待办、消息、电子送达误显示为 0。
@@ -1144,7 +1145,7 @@ function courtStatusPlain(status) {
   if (!status) return '';
   if (status.login_in_progress) return '正在登录法院官网…';
   if (status.session_active) return status.session_logged_in_at ? `已登录 · ${fmt(status.session_logged_in_at)}` : '已登录';
-  return status.credentials_configured ? '会话已失效' : '尚未配置登录';
+  return status.credentials_configured ? '未登录' : '尚未配置登录';
 }
 function courtStatusDotClass(status) {
   if (!status) return '';
@@ -1163,9 +1164,9 @@ function courtUpdateStatusButton() {
   }
   const detail = $('csStatusDetail'); if (detail) detail.textContent = courtStatusPlain(status) || '—';
   const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
-  set('csSession', status.session_active
+  set('csSession', status.login_in_progress ? '正在登录' : status.session_active
     ? `已登录${status.session_logged_in_at ? ` · ${fmt(status.session_logged_in_at)}` : ''}`
-    : (status.credentials_configured ? '会话已失效，请重新登录' : '尚未配置登录信息'));
+    : (status.credentials_configured ? '未登录，请打开法院诉讼服务网' : '尚未配置登录信息'));
   set('csLastSync', status.last_sync_at ? fmt(status.last_sync_at) : '尚未同步');
   set('csUnread', String(status.unread_count ?? 0));
   set('csInterval', status.sync_interval_minutes ? `${status.sync_interval_minutes} 分钟` : '—');
@@ -1180,17 +1181,17 @@ function courtUpdateStatusButton() {
   if (actions && !$('courtSwitchAccountBtn')) {
     const button = document.createElement('button');
     button.className = 'btn'; button.type = 'button'; button.id = 'courtSwitchAccountBtn';
-    button.textContent = '切换账号'; button.onclick = courtToggleAccountPicker;
+    button.textContent = '切换账号'; button.onclick = () => courtToggleAccountPicker();
+    button.setAttribute('aria-controls', 'courtAccountPicker');
+    button.setAttribute('aria-expanded', 'false');
     actions.prepend(button);
     const picker = document.createElement('div');
     picker.className = 'court-account-picker'; picker.id = 'courtAccountPicker'; picker.hidden = true;
     actions.parentElement.insertBefore(picker, actions);
   }
   const picker = $('courtAccountPicker');
-  if (picker) {
-    picker.innerHTML = accounts.length > 1
-      ? accounts.map(item => `<button class="court-account-option ${item.active ? 'active' : ''}" type="button" onclick="courtSwitchAccount('${esc(item.id)}')"><span>${esc(item.label)}</span><small>${item.active ? '当前使用' : (item.credentials_configured ? '切换至此账号' : '未配置密码')}</small></button>`).join('')
-      : '<div class="court-link-empty">可在“设置”中录入另一账号后，在这里切换。</div>';
+  if (picker && !picker.contains(document.activeElement)) {
+    picker.innerHTML = `<button class="court-account-option court-add-account" type="button" onclick="openCourtSettings(true)">＋ 新增账号</button>${courtAccountOptions(accounts)}`;
   }
   // 显示用户已发起的登录过程。手动收起后，本轮登录期间保持收起。
   if (status.login_in_progress) {
@@ -1206,27 +1207,75 @@ function courtToggleStatusMenu(event) {
   const open = menu.hidden;
   menu.hidden = !open;
   btn?.setAttribute('aria-expanded', String(open));
-  if (open) courtUpdateStatusButton();
+  if (open) courtRefreshLoginStatus();
 }
+async function courtRefreshLoginStatus() {
+  if (activeTab !== 'courtOnline' || state.offlineMode || !$('courtStatusBtn')) return;
+  const sequence = courtOnlineLoadSequence;
+  const previous = state.courtOnline.status;
+  try {
+    const status = await api(`${CO_API}/status`, {bypassOffline:true});
+    if (sequence !== courtOnlineLoadSequence || previous !== state.courtOnline.status || activeTab !== 'courtOnline') return;
+    if (previous?.active_account_id && status.active_account_id !== previous.active_account_id) {
+      courtResetAccountView(status);
+      await loadCourtOnline();
+      return;
+    }
+    state.courtOnline.status = status;
+    courtUpdateStatusButton();
+  } catch (e) {
+    if (sequence === courtOnlineLoadSequence && previous === state.courtOnline.status && $('courtStatusBtnText')) {
+      $('courtStatusBtnText').textContent = '状态待确认';
+      $('courtStatusDot').className = 'court-status-dot';
+      $('csStatusDetail').textContent = $('csSession').textContent = '暂时无法确认登录状态';
+    }
+  }
+}
+window.addEventListener('focus', () => {
+  if (document.visibilityState === 'visible') courtRefreshLoginStatus();
+});
 function closeCourtStatusMenu() {
   const menu = $('courtStatusMenu'); const btn = $('courtStatusBtn');
   if (menu) menu.hidden = true;
+  if ($('courtAccountPicker')) $('courtAccountPicker').hidden = true;
+  $('courtSwitchAccountBtn')?.setAttribute('aria-expanded', 'false');
   btn?.setAttribute('aria-expanded', 'false');
 }
-function courtToggleAccountPicker() {
-  const picker = $('courtAccountPicker');
+function courtAccountOptions(accounts) {
+  return accounts.map(item => `<button class="court-account-option ${item.active ? 'active' : ''}" type="button"
+    data-account-id="${esc(item.id)}" ${item.active ? 'disabled' : ''} onclick="courtSwitchAccount(this.dataset.accountId)">
+    <span>${esc(item.label)}</span><small>${item.active ? '当前使用' : (item.credentials_configured ? '切换至此账号' : '未配置密码')}</small></button>`).join('');
+}
+function courtToggleAccountPicker(id = 'courtAccountPicker') {
+  const picker = $(id);
   if (!picker) return;
   picker.hidden = !picker.hidden;
+  document.querySelector(`[aria-controls="${id}"]`)?.setAttribute('aria-expanded', String(!picker.hidden));
+}
+function courtResetAccountView(status) {
+  ++courtOnlineLoadSequence;
+  clearTimeout(window._courtSearchTimer);
+  courtAdvOptions = null;
+  courtCloseLoginFloat();
+  closeCourtStatusMenu();
+  closeCourtSettings();
+  Object.assign(state.courtOnline, {
+    status, page: 1, q: '', advSearch: {case_no:'', court:'', party:''}, counts: {}, items: [], total: 0,
+    focusRecordId: 0, sync: { phase: 'idle', message: '' },
+  });
+  // Rebuild the toolbar too, so the previous account's search and records disappear together.
+  if (activeTab === 'courtOnline') $('content').replaceChildren();
 }
 async function courtSwitchAccount(accountId) {
+  if (!accountId || accountId === state.courtOnline.status?.active_account_id) return;
+  const modal = $('courtSettingsModal');
+  if (modal && [...modal.querySelectorAll('input')].some(el => el.type === 'checkbox'
+      ? el.checked !== el.defaultChecked : el.value !== el.defaultValue)
+      && !await ApexDownloads.confirmAction('切换账号？', '尚未保存的设置会丢失。', '继续切换')) return;
   try {
-    const current = state.courtOnline.status?.active_account_id;
-    if (!accountId || accountId === current) { $('courtAccountPicker')?.setAttribute('hidden', ''); return; }
     const result = await api(`${CO_API}/accounts/switch`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({account_id:accountId})});
-    state.courtOnline.status = result;
-    state.courtOnline.page = 1; state.courtOnline.q = ''; state.courtOnline.advSearch = {case_no:'', court:'', party:''};
-    closeCourtStatusMenu();
-    toast(`已切换至 ${result.account || '所选账号'}，正在显示该账号已加载的信息`);
+    courtResetAccountView(result);
+    toast(`已切换至 ${result.account || '所选账号'}`);
     await loadCourtOnline();
   } catch (e) { toast(e.message || '账号切换失败'); }
 }
@@ -1272,8 +1321,10 @@ let courtAdvOptions = null;
 let courtAdvDropIndex = -1;
 async function courtLoadAdvOptions(force) {
   if (courtAdvOptions && !force) return courtAdvOptions;
-  try { courtAdvOptions = await api(`${CO_API}/search-options`); }
-  catch (e) { courtAdvOptions = { case_no: [], court: [], party: [] }; }
+  const accountId = state.courtOnline.status?.active_account_id;
+  const options = await api(`${CO_API}/search-options`).catch(() => ({ case_no: [], court: [], party: [] }));
+  if (accountId !== state.courtOnline.status?.active_account_id) return null;
+  courtAdvOptions = options;
   return courtAdvOptions;
 }
 function courtAdvDropEl(field) { return $(courtAsDropMap[field]); }
@@ -1386,7 +1437,10 @@ function courtOpenLoginFloat() { return courtLoginController.open(); }
 function courtCloseLoginFloat(manual) { return courtLoginController.close(manual); }
 function courtRevealLoginWindow() { return courtLoginController.reveal(); }
 function courtLoginRetry() { return courtLoginController.retry(); }
-function courtLogin() { return courtLoginController.login(); }
+async function courtLogin() {
+  await courtRefreshLoginStatus();
+  return courtLoginController.login();
+}
 async function courtLogout() {
   if (!confirm('确定退出法院官网登录吗？\n已保存的账号密码会保留，仅结束当前登录会话；需要时重新登录即可。')) return;
   try {
@@ -1396,38 +1450,108 @@ async function courtLogout() {
   await loadCourtOnline();
 }
 async function courtMarkRead(id) { try { await api(`${CO_API}/records/${id}/read`, {method:'POST'}); await loadCourtOnline(); } catch(e) { toast(e.message || '操作失败'); } }
+function courtSetAddingAccount(adding) {
+  const modal = $('courtSettingsModal');
+  const account = $('coAccount'), password = $('coPassword');
+  const current = account.defaultValue;
+  modal.dataset.adding = adding ? '1' : '0';
+  account.readOnly = Boolean(current) && !adding;
+  account.value = adding ? '' : current;
+  account.placeholder = adding ? '输入新账号' : '输入法院账号';
+  password.value = '';
+  password.placeholder = adding || !current ? '输入法院密码' : '留空则不修改';
+  $('coAccountTitle').textContent = adding ? '新增法院账号' : current ? `已保存 ${modal.dataset.count} 个账号` : '添加首个法院账号';
+  $('coAddAccount').textContent = adding ? '返回当前账号' : '＋ 新增账号';
+  $('coSwitchAccount').hidden = adding || Number(modal.dataset.count) < 2;
+  $('coSwitchAccount').setAttribute('aria-expanded', 'false');
+  $('coAccounts').hidden = true;
+  $('coClearAccount').hidden = adding || !current;
+  $('coSaveSettings').textContent = adding ? '保存并切换' : '保存设置';
+  $('coAccountHint').textContent = adding ? '保留原账号。切换时将暂停原账号的阅卷下载，结束当前登录和同步任务。' : '各账号共用同步、下载和 OCR 设置';
+  if (adding) account.focus();
+}
 async function courtSaveSettings() {
+  const modal = $('courtSettingsModal');
+  const account = $('coAccount').readOnly ? '' : $('coAccount').value.trim(), password = $('coPassword').value.trim();
+  const save = $('coSaveSettings');
+  const adding = modal.dataset.adding === '1' || (!$('coAccount').readOnly && !!(account || password));
+  if (adding) {
+    if (!account || !password) {
+      $('coAccountHint').textContent = '请填写法院账号和密码';
+      $(account ? 'coPassword' : 'coAccount').focus();
+      return;
+    }
+    if (state.courtOnline.status?.accounts?.some(item => item.label === account)) {
+      $('coAccountHint').textContent = '该账号已保存，请返回后切换账号';
+      $('coAccount').select();
+      return;
+    }
+  }
   const automation = $('coAutomationOptions');
   const updated = {};
   for (const input of automation?.querySelectorAll('input[data-automation-key]') || []) {
     if (!input.disabled && input.checked !== input.defaultChecked) updated[input.dataset.automationKey] = input.checked;
   }
+  save.disabled = true;
   try {
-    await api(`${CO_API}/settings`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:$('coAccount')?.value||'',password:$('coPassword')?.value||'',baidu_api_key:$('coBaiduKey')?.value||'',baidu_secret_key:$('coBaiduSecret')?.value||'',sync_interval_minutes:Number($('coInterval')?.value||5),ocr_enabled:$('coOcr')?.checked,enabled:true})});
+    const result = await api(`${CO_API}/settings`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+      expected_account_id: modal.dataset.activeId, account, password, add_account: adding,
+      baidu_api_key: $('coBaiduKey').value, baidu_secret_key: $('coBaiduSecret').value,
+      sync_interval_minutes: Number($('coInterval').value || 5), ocr_enabled: $('coOcr').checked, enabled: true,
+    })});
+    const changed = result.active_account_id !== modal.dataset.activeId;
+    if (changed) courtResetAccountView(result);
+    else closeCourtSettings();
+    let message = changed ? '已保存并切换账号，请打开法院诉讼服务网登录' : '设置已保存';
     if (Object.keys(updated).length) {
-      await api(CO_AUTOMATION_API, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(updated)});
+      try {
+        await api(CO_AUTOMATION_API, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(updated)});
+      } catch (e) { message += '。案件自动化设置保存失败，请重试'; }
     }
-    toast('设置已保存'); closeCourtSettings(); await loadCourtOnline();
-  } catch(e) { toast(e.message || '保存失败'); }
+    toast(message);
+    await loadCourtOnline();
+  } catch(e) {
+    if (modal.isConnected) $('coAccountHint').textContent = e.message || '保存失败';
+    else toast(e.message || '保存失败');
+  } finally { save.disabled = false; }
 }
 async function courtChooseDownloadDirectory() { try { const r = await api(`${CO_API}/download-directory/select`, {method:'POST'}); if (r.cancelled) return; toast('已更新文书下载目录'); await loadCourtOnline(); } catch(e) { toast(e.message || '选择目录失败'); } }
 async function courtOpenDownloadDirectory() { try { await api(`${CO_API}/download-directory/open`, {method:'POST'}); } catch(e) { toast(e.message || '无法打开文件夹'); } }
-async function courtClearCredentials() { if (!confirm('确定清除法院账号、OCR 密钥和登录会话吗？')) return; try { await api(`${CO_API}/credentials`, {method:'DELETE'}); toast('已清除凭据'); closeCourtSettings(); await loadCourtOnline(); } catch(e) { toast(e.message || '清除失败'); } }
-function openCourtSettings() {
+async function courtClearCredentials() {
+  const modal = $('courtSettingsModal');
+  const detail = Number(modal.dataset.count) > 1 ? '其他账号和共用的 OCR 密钥会保留。' : '这是最后一个账号，已保存的 OCR 密钥也会清除。';
+  if (!await ApexDownloads.confirmAction('清除当前账号的凭据和会话？', detail, '确认清除')) return;
+  try {
+    await api(`${CO_API}/credentials?expected_account_id=${encodeURIComponent(modal.dataset.activeId)}`, {method:'DELETE'});
+    courtResetAccountView(null);
+    toast('已清除当前账号凭据');
+    await loadCourtOnline();
+  } catch(e) { toast(e.message || '清除失败'); }
+}
+function openCourtSettings(adding = false) {
   const status = state.courtOnline.status || {};
-  closeCourtSettings(); closeCourtLogs();
+  const accounts = status.accounts || [];
+  closeCourtStatusMenu(); closeCourtSettings(); closeCourtLogs();
   document.body.insertAdjacentHTML('beforeend', `
-    <div class="court-link-modal" id="courtSettingsModal" role="dialog" aria-modal="true" aria-label="登录、同步与下载设置">
+    <div class="court-link-modal" id="courtSettingsModal" data-count="${accounts.length}" data-active-id="${esc(status.active_account_id || 'legacy')}" role="dialog" aria-modal="true" aria-label="登录、同步与下载设置">
       <section class="court-link-dialog court-settings-dialog">
         <div class="court-link-head">
-          <div><strong>登录、同步与下载设置</strong><span>账号、密码与 OCR 密钥仅保存在本机 macOS 钥匙串中</span></div>
+          <div><strong>登录、同步与下载设置</strong><span>账号、密码与 OCR 密钥仅加密保存在本机</span></div>
           <button class="btn" type="button" onclick="closeCourtSettings()">关闭</button>
         </div>
         <div class="court-dialog-body">
-          <div class="court-settings-note">官网会话过期后，点击“登录官网”即可恢复同步。启用 OCR 后，验证码优先使用本机 ddddocr 免费识别（不联网上传）；未识别成功时，如配置了百度密钥则自动兜底。</div>
+          <div class="court-account-bar">
+            <strong id="coAccountTitle"></strong>
+            <button class="btn" id="coSwitchAccount" type="button" aria-controls="coAccounts" aria-expanded="false" onclick="courtToggleAccountPicker('coAccounts')">切换账号</button>
+            <button class="btn court-add-account" id="coAddAccount" type="button" onclick="courtSetAddingAccount($('courtSettingsModal').dataset.adding !== '1')" ${status.account ? '' : 'hidden'}></button>
+          </div>
+          <div id="coAccounts" class="court-account-picker" hidden>${courtAccountOptions(accounts)}</div>
           <div class="court-settings-grid">
-            <label>法院账号<input class="input" id="coAccount" autocomplete="username" placeholder="${esc(status.account || '首次填写')}"></label>
-            <label>法院密码<input class="input" id="coPassword" type="password" autocomplete="current-password" placeholder="留空则不修改"></label>
+            <label>法院账号<input class="input" id="coAccount" autocomplete="username" value="${esc(status.account || '')}"></label>
+            <label>法院密码<input class="input" id="coPassword" type="password" autocomplete="current-password"></label>
+          </div>
+          <div class="court-settings-note">登录时优先在本机识别验证码。若识别失败且已配置百度密钥，将使用百度 OCR。会话过期后，请点「法院诉讼服务网」重新登录。</div>
+          <div class="court-settings-grid">
             <label>百度 API Key（可选兜底）<input class="input" id="coBaiduKey" placeholder="留空则仅用本机识别"></label>
             <label>百度 Secret Key（可选兜底）<input class="input" id="coBaiduSecret" type="password" placeholder="留空则仅用本机识别"></label>
             <label>同步间隔（分钟）<input class="input" id="coInterval" type="number" min="1" max="1440" value="${Number(status.sync_interval_minutes || 5)}"></label>
@@ -1437,14 +1561,15 @@ function openCourtSettings() {
           <div class="court-settings-note" id="coAutomationOptions" aria-live="polite">正在读取案件自动化设置…</div>
         </div>
         <div class="court-dialog-foot">
-          <span class="court-foot-hint">修改后点击“保存设置”立即生效</span>
-          <button class="btn danger" type="button" onclick="courtClearCredentials()">清除凭据与会话</button>
+          <span class="court-foot-hint" id="coAccountHint" role="status"></span>
+          <button class="btn danger" type="button" id="coClearAccount" onclick="courtClearCredentials()">清除当前账号</button>
           <button class="btn" type="button" onclick="closeCourtSettings()">取消</button>
-          <button class="btn primary" type="button" onclick="courtSaveSettings()">保存设置</button>
+          <button class="btn primary" type="button" id="coSaveSettings" onclick="courtSaveSettings()">保存设置</button>
         </div>
       </section>
     </div>`);
-  revealCourtModal();
+  courtSetAddingAccount(adding && !!status.account);
+  revealCourtModal($('coAccount').readOnly ? 'coAddAccount' : 'coAccount');
   const options = $('coAutomationOptions');
   api(CO_AUTOMATION_API, {bypassOffline:true}).then(settings => {
     if (!options?.isConnected) return;
@@ -1458,7 +1583,6 @@ function openCourtSettings() {
 async function openCourtLoginSetup() {
   if (!state.courtOnline.status) state.courtOnline.status = await api(`${CO_API}/status`);
   openCourtSettings();
-  $('coAccount')?.focus();
 }
 function closeCourtSettings() { $('courtSettingsModal')?.remove(); }
 function openCourtLogs() {
@@ -1523,10 +1647,13 @@ async function courtLinkCase(recordId, current) {
     onSelect: item => courtConfirmCaseLink(Number(item.id)) });
   await picker.open();
 }
-function revealCourtModal() {
+function revealCourtModal(focusId) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const modal = document.querySelector('.court-link-modal:not(.show)');
-    if (modal) modal.classList.add('show');
+    if (modal) {
+      modal.classList.add('show');
+      if (focusId) modal.querySelector('#' + focusId)?.focus();
+    }
   }));
 }
 function closeCourtLinkModal() {

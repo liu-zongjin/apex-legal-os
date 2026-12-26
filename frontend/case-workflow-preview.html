@@ -86,8 +86,20 @@
         position.textContent = '第 ' + config.page + ' / ' + config.count + ' 页';
         previous.disabled = config.page === 1;
         next.disabled = config.page === config.count;
+        if (config.selected && (!config.citation || !locate)) {
+          const current = request = new AbortController();
+          try {
+            const response = await parent.StellaCaseTaskResults.materialPage(frameElement,config.page,false,current.signal);
+            const blob = await response.blob();
+            if (!current.signal.aborted) image.src = objectUrl = URL.createObjectURL(blob);
+          } catch {
+            if (!current.signal.aborted) error.hidden = false;
+          }
+          return;
+        }
         const address = config.url + '&page=' + config.page;
         const showOriginal = () => {
+          if (config.selected) { render(false); return; }
           if (!image.hasAttribute('src')) image.src = address + '&locate=false';
         };
         if (!config.citation || !locate) {
@@ -99,9 +111,11 @@
         const current = new AbortController();
         request = current;
         // A quick result can show the highlighted page without rendering the plain page first.
-        originalTimer = setTimeout(showOriginal, 160);
+        if (!config.selected) originalTimer = setTimeout(showOriginal, 160);
         try {
-          const response = await fetch(address + '&locate=true', {signal: current.signal});
+          const response = config.selected ?
+            await parent.StellaCaseTaskResults.materialPage(frameElement,config.page,true,current.signal) :
+            await fetch(address + '&locate=true', {signal: current.signal});
           if (!response.ok) throw new Error('预览读取失败');
           if (current.signal.aborted) return;
           const status = response.headers.get('X-Stella-Citation-Status');

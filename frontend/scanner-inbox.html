@@ -82,13 +82,13 @@
   <div id="note-overlay" class="note-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="note-title"><section class="note-dialog"><header><div><h2 id="note-title">添加备注</h2><p id="note-subtitle"></p></div><button aria-label="关闭备注" onclick="closeNote()"><i class="apex-close-icon" aria-hidden="true"></i></button></header><textarea id="note-editor" placeholder="记录案件关联、文件内容或后续处理事项…"></textarea><footer><button onclick="closeNote()">取消</button><button id="note-clear" onclick="clearNote()">清空</button><button id="note-save" class="primary" onclick="saveOpenNote()">保存备注</button></footer></section></div>
   <div id="preview-overlay" class="note-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="preview-title"><section class="note-dialog preview-dialog"><header><div><h2 id="preview-title">在线预览</h2><p id="preview-subtitle">正在从扫描盘读取 PDF…</p></div><button aria-label="关闭预览" onclick="closePreview()"><i class="apex-close-icon" aria-hidden="true"></i></button></header><iframe id="preview-frame" class="preview-frame" title="扫描件在线预览" onload="if(typeof previewReady==='function')previewReady()"></iframe></section></div>
   <script>
-    let items=[],cases=[],selectedCaseId=null,activeNoteId=null,importingCase=false,transferring=false;
+    let items=[],selectedCase=null,activeNoteId=null,transferring=false;
     const $=id=>document.getElementById(id);
     const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const caseTitle=item=>item.title||item.case_name||`案件 ${item.id}`;
     async function api(path,options={}){const response=await fetch(path,options);if(!response.ok){const data=await response.json().catch(()=>({})),error=new Error(typeof data.detail==='string'?data.detail:'请求失败');error.detail=data.detail;error.status=response.status;throw error;}return response;}
     function selected(){return [...document.querySelectorAll('input[data-source]:checked:not(:disabled)')].map(node=>node.dataset.source);}
-    function currentCase(){return cases.find(item=>Number(item.id)===Number(selectedCaseId))||null;}
+    const usableBinding=binding=>binding?.bound&&binding.available!==false;
     let ocrScope = '';
     function askModel(){
       try{return parent.document.getElementById('ask-model-select')?.value||'';}catch(_){return '';}
@@ -97,7 +97,13 @@
     function resetOcrConsent(){
       ocrScope='';$('allow-ocr').checked=false;$('ocr-consent').classList.add('hidden');
     }
-    function syncSelection(){const sourceIds=selected(),n=sourceIds.length;if(ocrScope&&ocrScope!==scopeFor(sourceIds,askModel()))resetOcrConsent();$('selection-note').textContent=n?`已选择 ${n} 个扫描件`:'未选择文件';['import-case','send-ai','download'].forEach(id=>$(id).disabled=!n||importingCase||transferring);}
+    function syncSelection(){
+      const sourceIds=selected(),n=sourceIds.length;
+      if(ocrScope&&ocrScope!==scopeFor(sourceIds,askModel()))resetOcrConsent();
+      $('selection-note').textContent=n?`已选择 ${n} 个扫描件`:'未选择文件';
+      $('import-case').disabled=$('send-ai').disabled=!n||transferring;
+      $('download').disabled=!n||transferring||(selectedCase?!usableBinding(selectedCase.binding):!!$('case-search').value.trim());
+    }
     function visibleItems(){const q=$('file-search').value.trim().toLocaleLowerCase();return q?items.filter(item=>[item.name,item.source_id,item.scanned_at,item.note,item.imported_to?.join(' ')].join(' ').toLocaleLowerCase().includes(q)):items;}
     function render(){const rows=$('rows'),shown=visibleItems();$('select-all').checked=false;if(!shown.length){rows.innerHTML='<tr><td colspan="8" class="empty">没有匹配的扫描件</td></tr>';syncSelection();return;}rows.innerHTML=shown.map(item=>{const deleted=item.status==='deleted';const preview=deleted?'<button class="preview-button" disabled title="该文件已从服务器端删除，无法预览">在线预览</button>':`<button class="preview-button" onclick="openPreview('${esc(item.source_id)}')">在线预览</button>`;const imported=item.imported_to?.length?`<span class="badge">${esc(item.imported_to.join('、'))}</span>`:'';const statusCell=deleted?`<span class="badge deleted">已从服务器端删除</span>${imported}`:(item.status==='new'?`<span class="badge new">新增</span>${imported}`:(imported||'<span class="muted">未导入</span>'));return `<tr class="${deleted?'row-deleted':''}"><td><input type="checkbox" data-source="${esc(item.source_id)}" ${deleted?'disabled':''} onchange="syncSelection()"></td><td><div class="doc-name">${esc(item.name)}</div><div class="doc-meta">设备文件 #${esc(item.source_id)}</div></td><td>${esc(item.scanned_at||'—')}</td><td>${item.pages??'—'}</td><td>${esc(item.compression||'—')}</td><td>${preview}</td><td><button class="note-button ${item.note?'has-note':''}" title="${esc(item.note||'添加备注')}" onclick="openNote('${esc(item.source_id)}')">${esc(item.note||'添加备注')}</button></td><td>${statusCell}</td></tr>`;}).join('');syncSelection();}
     function toggleAll(checked){document.querySelectorAll('input[data-source]:not(:disabled)').forEach(node=>node.checked=checked);syncSelection();}
@@ -105,18 +111,57 @@
     function setCaseStatus(text,error=false){const node=$('case-status');node.textContent=text||'';node.className='status '+(error?'error':'ok');}
     function setSyncing(on){$('sync-progress').classList.toggle('hidden',!on);}
     async function loadDocuments(refresh=false){setSyncing(true);let showedSnapshot=false;if(!refresh){try{const snap=await (await api('/api/scanner-inbox/documents?snapshot=1')).json(),snapshotItems=snap.items||[];if(snapshotItems.length){items=snapshotItems;$('fetched-at').textContent=snap.fetched_at?`上次列表更新于 ${snap.fetched_at}`:'';render();setStatus('正在连接扫描盘，检查新增文件…');showedSnapshot=true;}}catch(error){}}else{setStatus('正在连接扫描盘，检查新增文件…');}try{const data=await (await api(`/api/scanner-inbox/documents${refresh?'?refresh=1':''}`)).json();items=data.items||[];$('fetched-at').textContent=data.fetched_at?`更新于 ${data.fetched_at}`:'';render();if(data.sync_error){setStatus(`无法连接扫描盘，已显示上次列表：${data.sync_error}`,true);}else{const hints=[];if(data.new_count>0)hints.push(`发现 ${data.new_count} 个新增文件`);if(data.deleted_count>0)hints.push(`${data.deleted_count} 个文件已从服务器端删除`);setStatus(hints.length?`已同步：${hints.join('，')}`:`已同步 ${items.length} 个文件`);}}catch(error){if(showedSnapshot)setStatus(`无法连接扫描盘：${error.message}`,true);else setStatus(error.message,true);}finally{setSyncing(false);}}
-    async function loadCases(){try{cases=ApexCasePicker.flatten(await ApexCasePicker.load());renderSelectedCase();}catch(error){setCaseStatus(`无法读取案件：${error.message}`,true);}}
     async function chooseCase(item){
-      const id=Number(item.id); if(!cases.some(row=>Number(row.id)===id))cases.push(item);
-      selectedCaseId=id; setCaseStatus('正在读取案件文件夹…'); $('case-search').value=item.title||'';
-      const selected=currentCase();
-      try{selected.binding=await(await api(`/api/case-manager/cases/${id}/folder-binding`)).json();}catch(_){selected.binding={bound:false,available:false};}
-      if(selectedCaseId===id){renderSelectedCase();setCaseStatus(selected.binding?.bound&&selected.binding.available!==false?'归入后将直接保存到该案件的下载与扫描材料文件夹。':'请先为该案件绑定可用的本地文件夹。',!selected.binding?.bound||selected.binding.available===false);}
+      const choice={...item,binding:null};
+      selectedCase=choice;
+      $('case-search').value=caseTitle(choice);
+      renderSelectedCase();
+      try{
+        choice.binding=await(await api(`/api/case-manager/cases/${choice.id}/folder-binding`)).json();
+        if(selectedCase===choice)renderSelectedCase();
+      }catch(error){
+        if(selectedCase===choice){
+          $('selected-case').querySelector('span').textContent='无法读取案件文件夹';
+          setCaseStatus(`${error.message}，请重新选择案件。`,true);
+        }
+      }
     }
-    const scannerCasePicker=ApexCasePicker.attach({input:$('case-search'),menu:$('case-results'),onSelect:chooseCase});
-    function clearCase(){selectedCaseId=null;scannerCasePicker.setValue(null);$('case-search').value='';renderSelectedCase();$('case-search').focus();}
-    function renderSelectedCase(){const host=$('selected-case'),item=currentCase(),bind=$('bind-folder');if(!item){host.classList.add('hidden');bind.classList.add('hidden');return;}const binding=item.binding||{},usable=binding.bound&&binding.available!==false;host.classList.remove('hidden');host.innerHTML=`<div><strong>${esc(caseTitle(item))}</strong><span>${usable?`已绑定：${esc(binding.real_path||binding.folder_path||'本地文件夹')}`:binding.bound?'已绑定的本地文件夹当前不可用':'尚未绑定本地文件夹'}</span></div><button type="button" onclick="clearCase()">更换</button>`;bind.classList.toggle('hidden',usable);}
-    async function bindSelectedCase(){const item=currentCase();if(!item)return;const button=$('bind-folder');button.disabled=true;setCaseStatus('请选择该案件的本地文件夹…');try{const picked=await (await api(`/api/case-manager/cases/${item.id}/folder-binding/select`,{method:'POST'})).json();if(picked.cancelled){setCaseStatus('已取消选择');return;}item.binding=await (await api(`/api/case-manager/cases/${item.id}/folder-binding`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder_path:picked.folder_path})})).json();renderSelectedCase();setCaseStatus('已绑定本地文件夹');}catch(error){setCaseStatus(error.message,true);}finally{button.disabled=false;}}
+    const scannerCasePicker=ApexCasePicker.attach({
+      input:$('case-search'),menu:$('case-results'),onSelect:chooseCase,
+      onInput:()=>{selectedCase=null;renderSelectedCase();},onClear:clearCase
+    });
+    function clearCase(){
+      selectedCase=null;scannerCasePicker.setValue(null);$('case-search').value='';
+      renderSelectedCase();$('case-search').focus();
+    }
+    function renderSelectedCase(){
+      const host=$('selected-case'),item=selectedCase,binding=item?.binding,usable=usableBinding(binding);
+      const choosing=!item&&!!$('case-search').value.trim();
+      $('download').textContent=item?'保存到案件':'下载到本机';
+      $('download-mode').closest('label').classList.toggle('hidden',!!item);
+      $('import-case').classList.toggle('hidden',!!item);
+      $('bind-folder').classList.toggle('hidden',!binding||usable);
+      host.classList.toggle('hidden',!item);
+      syncSelection();
+      if(!item){setCaseStatus(choosing?'请从列表中选择案件，或清空搜索后下载到本机。':'');return;}
+      const folder=usable?binding.real_path||binding.folder_path||'本地文件夹':'';
+      const info=usable?`已绑定：${folder}`:!binding?'正在读取案件文件夹…':binding.bound?'已绑定的本地文件夹当前不可用':'尚未绑定本地文件夹';
+      host.innerHTML=`<div><strong>${esc(caseTitle(item))}</strong><span title="${esc(info)}">${esc(info)}</span></div><button type="button" onclick="clearCase()">更换</button>`;
+      const directory=binding?.subdirs?.download_material||'下载与扫描材料文件夹';
+      setCaseStatus(!binding?'':usable?`将以独立 PDF 保存到本案的「${directory}」。`:'请先为该案件绑定可用的本地文件夹。',!!binding&&!usable);
+    }
+    async function bindSelectedCase(){
+      const item=selectedCase;if(!item)return;
+      const button=$('bind-folder');button.disabled=true;setCaseStatus('请选择该案件的本地文件夹…');
+      try{
+        const picked=await (await api(`/api/case-manager/cases/${item.id}/folder-binding/select`,{method:'POST'})).json();
+        if(selectedCase!==item)return;
+        if(picked.cancelled){setCaseStatus('已取消选择');return;}
+        item.binding=await (await api(`/api/case-manager/cases/${item.id}/folder-binding`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder_path:picked.folder_path})})).json();
+        if(selectedCase===item)renderSelectedCase();
+      }catch(error){if(selectedCase===item)setCaseStatus(error.message,true);}
+      finally{button.disabled=false;}
+    }
     function openNote(sourceId){const item=items.find(value=>value.source_id===sourceId);if(!item)return;activeNoteId=sourceId;$('note-title').textContent=item.note?'编辑备注':'添加备注';$('note-subtitle').textContent=`${item.name} · 设备文件 #${item.source_id}`;$('note-editor').value=item.note||'';$('note-clear').classList.toggle('hidden',!item.note);$('note-overlay').classList.remove('hidden');setTimeout(()=>$('note-editor').focus(),30);}
     function closeNote(){activeNoteId=null;$('note-overlay').classList.add('hidden');}
     function openPreview(sourceId){const item=items.find(value=>value.source_id===sourceId);if(!item)return;$('preview-title').textContent='在线预览';$('preview-subtitle').textContent=`${item.name} · 正在从扫描盘临时读取 PDF`;$('preview-frame').src=`/api/scanner-inbox/preview/${encodeURIComponent(sourceId)}`;$('preview-overlay').classList.remove('hidden');}
@@ -149,16 +194,17 @@
       if(!source_ids.length)return;
       setStatus('正在从扫描盘取出 PDF…');
       const body={source_ids,destination};
-      if(destination==='case')body.case_id=Number(selectedCaseId||0);
+      if(destination==='case')body.case_id=Number(selectedCase.id);
       else Object.assign(body,{model,allow_cloud_ocr:ocrScope===scopeFor(source_ids,model)&&$('allow-ocr').checked});
       return (await api('/api/scanner-inbox/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
     }
     async function importCase(){
-      if(importingCase||transferring||!selected().length)return;
-      const item=currentCase();if(!item)return setCaseStatus('请先搜索并选择案件。',true);
-      if(!item.binding?.bound||item.binding.available===false)return setCaseStatus('请先为该案件绑定可用的本地文件夹。',true);
+      if(transferring||!selected().length)return;
+      const item=selectedCase;
+      if(!item){$('case-search').focus();return setCaseStatus('请先搜索并选择案件。',true);}
+      if(!usableBinding(item.binding))return setCaseStatus('请先为该案件绑定可用的本地文件夹。',true);
       if(!beginTransfer('正在取出 PDF 并归入案件…',selected()))return;
-      importingCase=true;syncSelection();$('import-case').textContent='正在归入…';setCaseStatus('正在下载到案件文件夹…');
+      setCaseStatus('正在下载到案件文件夹…');
       try{
         const data=await importCall('case');
         const directories=[...new Set(data.items.map(file=>String(file.path||'').split(/[\\/]/).at(-2)).filter(Boolean))];
@@ -166,10 +212,9 @@
         await loadDocuments();
         finishTransfer(`已将 ${data.items.length} 个 PDF 保存到案件文件夹`);
         const destination=directories.length===1?`（${directories[0]}）`:'';
-        setCaseStatus(`已将 ${data.items.length} 个 PDF 保存到 ${caseTitle(item)} 的案件文件夹${destination}。`);
+        if(selectedCase===item)setCaseStatus(`已将 ${data.items.length} 个 PDF 保存到 ${caseTitle(item)} 的案件文件夹${destination}。`);
       }
-      catch(error){finishTransfer(error.message,true);setCaseStatus(error.message,true);}
-      finally{importingCase=false;$('import-case').textContent='归入案件';syncSelection();}
+      catch(error){finishTransfer(error.message,true);setStatus(error.message,true);if(selectedCase===item)setCaseStatus(error.message,true);}
     }
     async function sendToAi(){
       const sourceIds=selected(),model=askModel(),scope=scopeFor(sourceIds,model);
@@ -188,6 +233,7 @@
       }
     }
     async function downloadSelected(){
+      if(selectedCase||$('case-search').value.trim())return importCase();
       const sourceIds=selected(),mode=$('download-mode').value;
       if(!beginTransfer(mode==='files'?'正在取出 PDF…':'正在取出 PDF 并生成压缩包…',sourceIds))return;
       setStatus(mode==='files'?'正在取出 PDF…':'正在生成压缩包…');
@@ -203,13 +249,13 @@
           message=`已开始下载 ${files.length} 个文件`;
         }else{
           transferStage('正在接收压缩包…','PDF 已取出，正在准备本机下载。');
-          const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='Stella扫描件.zip';link.click();setTimeout(()=>URL.revokeObjectURL(url),5000);message='压缩包下载已开始';
+          const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.dataset.downloadCategory='scanner';link.dataset.downloadSource='扫描件';link.download='Stella扫描件.zip';link.click();setTimeout(()=>URL.revokeObjectURL(url),5000);message='压缩包下载已开始';
         }
         transferStage(message,'正在更新扫描件列表…');await loadDocuments();finishTransfer(message);setStatus(message);
       }catch(error){finishTransfer(error.message,true);setStatus(error.message,true);}
     }
     function openOriginal(){window.open('http://192.168.20.253/scan.htm','_blank','noopener');}
-    async function init(){const data=await (await api('/api/scanner-inbox/status')).json();$('setup-card').classList.toggle('hidden',data.configured);$('inbox-card').classList.toggle('hidden',!data.configured);$('inbox-header-summary').classList.toggle('hidden',!data.configured);$('inbox-header-actions').classList.toggle('hidden',!data.configured);if(data.configured)await Promise.all([loadCases(),loadDocuments()]);else $('setup-status').textContent='尚未配置 001 信箱';}
+    async function init(){const data=await (await api('/api/scanner-inbox/status')).json();$('setup-card').classList.toggle('hidden',data.configured);$('inbox-card').classList.toggle('hidden',!data.configured);$('inbox-header-summary').classList.toggle('hidden',!data.configured);$('inbox-header-actions').classList.toggle('hidden',!data.configured);if(data.configured)await loadDocuments();else $('setup-status').textContent='尚未配置 001 信箱';}
     init().catch(error=>{$('setup-status').textContent=error.message;$('setup-status').className='status error';});
   </script>
 <script src="/static/search-shortcut.js?v=2"></script>

@@ -187,7 +187,7 @@ const TAB_TYPES = {
   OCR_SETTINGS: 'ocr_settings', // OCR 配置与测试
   MCP_MANAGER: 'mcp_manager', // MCP 服务管理
   SKILL_MANAGER: 'skill_manager', // Skill 管理
-  WORKBUDDY_MANAGER: 'workbuddy_manager', // WorkBuddy 连接器
+  WORKBUDDY_MANAGER: 'workbuddy_manager', // AI 扩展任务中心
   RECORDING: 'recording',     // 会议录音 · 实时转写
   EMAIL: 'email',             // 统一电子邮箱入口
   QQ_MAIL: 'qq_mail',        // QQ 邮箱邮件管理
@@ -313,7 +313,6 @@ const SETTINGS_TAB_TYPES = new Set([
   TAB_TYPES.OCR_SETTINGS,
   TAB_TYPES.MCP_MANAGER,
   TAB_TYPES.SKILL_MANAGER,
-  TAB_TYPES.WORKBUDDY_MANAGER,
   TAB_TYPES.USER_MANUAL,
 ]);
 
@@ -340,6 +339,7 @@ const CASE_SYSTEM_TAB_TYPES = new Set([
 // 已打开的效率工具页面统一收纳到顶部“效率中心”标签组下拉菜单中。
 // 后续新增效率工具页时只需在这里登记，即可同步进入标签组与总览分类。
 const TOOL_TAB_TYPES = new Set([
+  TAB_TYPES.WORKBUDDY_MANAGER,
   TAB_TYPES.FADA_WANG,
   TAB_TYPES.INTEREST_CALC,
   TAB_TYPES.SUOHAN,
@@ -483,6 +483,8 @@ const CASE_DOCUMENT_TAB_TYPES = new Set([
 function openTab(type, title, data = {}, articleSearchMatch = null) {
   // 从保存视图传来的检索条件只在本次激活时使用，避免将查询写到工作区快照里。
   const switchOptions = { articleSearchMatch };
+  const liveTask = data.liveTask;
+  if (liveTask) { data = {...data}; delete data.liveTask; }
   if (type === TAB_TYPES.MY_NOTES) {
     switchOptions.notesOptions = data;
     data = {};
@@ -529,7 +531,9 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
        (type === TAB_TYPES.TEAM_EXPENSES) ||
        (type === TAB_TYPES.COURT_DIRECTORY) ||
        (type === TAB_TYPES.COURT_ONLINE) ||
-       (type === TAB_TYPES.AUTOMATED_FILING && Number(t.data?.caseId || 0) === Number(data.caseId || 0)) ||
+       (type === TAB_TYPES.AUTOMATED_FILING && !liveTask && !$(t.id)?.querySelector('iframe')?.stellaTask
+          && Number(t.data?.caseId || 0) === Number(data.caseId || 0)
+          && Number(t.data?.jobId || 0) === Number(data.jobId || 0)) ||
         (type === TAB_TYPES.USER_MANUAL) ||
         (type === TAB_TYPES.PERSONAL_CENTER) ||
        ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI].includes(type)))
@@ -597,6 +601,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
   
   // 创建标签页内容
   createTabPage(tab, articleSearchMatch);
+  if (liveTask) $(tab.id).querySelector('iframe').stellaTask = liveTask;
   
   // 渲染标签
   renderTabs();
@@ -748,7 +753,7 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.AUTOMATED_FILING:
-      pageEl.innerHTML = `<iframe src="/automation-filing?case_id=${encodeURIComponent(tab.data?.caseId || '')}" class="tab-iframe" frameborder="0" title="自动化立案"></iframe>`;
+      pageEl.innerHTML = `<iframe src="/automation-filing?case_id=${encodeURIComponent(tab.data?.caseId || '')}${tab.data?.jobId ? '&amp;job_id=' + encodeURIComponent(tab.data.jobId) : ''}" class="tab-iframe" frameborder="0" title="自动化立案"></iframe>`;
       break;
 
     case TAB_TYPES.CASE_FILES:
@@ -789,7 +794,8 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.WORKBUDDY_MANAGER:
-      pageEl.innerHTML = '<iframe src="/workbuddy-manager" class="tab-iframe" frameborder="0" title="WorkBuddy 连接器"></iframe>';
+      pageEl.innerHTML = '<iframe src="/workbuddy-manager" class="tab-iframe workbuddy-frame" data-task-entry frameborder="0" title="AI扩展任务中心"></iframe>';
+      pageEl.firstElementChild.title = window.StellaTaskCenter?.name || tab.title;
       break;
 
     case TAB_TYPES.RECORDING:

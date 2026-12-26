@@ -134,6 +134,22 @@ class FocusedScopeTests(unittest.TestCase):
 
 
 class MaterialGraphTests(QueryTests):
+    def test_quarantined_court_rows_and_children_are_not_evidence(self):
+        self.conn.executescript("""
+            ALTER TABLE case_manager_court_online_layy ADD COLUMN account_id TEXT DEFAULT 'acct_first';
+            INSERT INTO case_manager_court_online_layy VALUES(2,251,'待补正','隔离副本','2026-10-10','{}','quarantine_fixture');
+            CREATE TABLE case_manager_court_online_layy_audits(id INTEGER,layy_id INTEGER,
+                FOREIGN KEY(layy_id) REFERENCES case_manager_court_online_layy(id));
+            INSERT INTO case_manager_court_online_layy_audits VALUES(1,1),(2,2);
+        """)
+        for focus in (None,251):
+            scoped, schema, _ = focused_snapshot(self.conn, database_schema(self.conn), focus)
+            try:
+                for name in ('layy', 'layy_audits'):
+                    self.assertEqual(schema['case_manager_court_online_' + name]['rows'], 1)
+            finally:
+                scoped.close()
+
     def test_multi_hop_materials_articles_and_all_case_snapshot(self):
         self.conn.executescript("""
             CREATE TABLE research_projects(id INTEGER PRIMARY KEY,case_id INTEGER,name TEXT);

@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import shlex
 import sqlite3
 import subprocess
@@ -150,6 +151,40 @@ class BackupManagementTests(unittest.TestCase):
             backups.delete_backup_file("databases", path.name, self.request)
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(path.read_bytes(), b"modified backup")
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("rsync"), "Mac deployment uses rsync")
+    def test_deployment_preserves_runtime_and_stops_on_backup_failure(self):
+        source, destination = self.root / "source", self.root / "destination"
+        script = source / "scripts/deploy_to_private_mac.sh"
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts" / script.name, script)
+        (source / "code.py").write_text("updated")
+        for name in ("data", "uploads", "article_images", "backend/court_online_service", ".private"):
+            folder = destination / name
+            folder.mkdir(parents=True)
+            (folder / "local").write_text("remote")
+            link = source / name
+            link.parent.mkdir(exist_ok=True)
+            link.symlink_to(self.root / "local-runtime")
+        (source / "legal_kb.db-wal").write_text("local")
+        (destination / "legal_kb.db-wal").write_text("remote")
+        # Replace all network commands. Only run rsync between the two temporary directories.
+        for name, body in {
+            "ssh": 'if [[ "$*" == *backup_private.sh* ]]; then exit "$BACKUP_STATUS"; fi',
+            "rsync": 'args=("$@"); unset "args[$#-1]"; exec /usr/bin/rsync "${args[@]}" "$TARGET/"',
+            "curl": 'echo 200', "sleep": "exit 0",
+        }.items():
+            stub = self.root / name
+            stub.write_text("#!/bin/bash\n" + body + "\n")
+            stub.chmod(0o700)
+        env = dict(PATH=f"{self.root}:/usr/bin:/bin", TARGET=str(destination), LEGAL_KB_DEPLOY_HOST="test.invalid",
+                   LEGAL_KB_DEPLOY_USER="tester", LEGAL_KB_DEPLOY_DIR="/project", LEGAL_KB_DEPLOY_URL="https://test.invalid")
+        for status in ("1", "0"):
+            result = subprocess.run(["bash", str(script)], env=dict(env, BACKUP_STATUS=status), capture_output=True)
+            self.assertEqual(result.returncode, int(status), result.stderr)
+            self.assertEqual((destination / "code.py").exists(), status == "0")
+        self.assertEqual((destination / "legal_kb.db-wal").read_text(), "remote")
+        self.assertEqual(len(list(destination.rglob("local"))), 5)
 
     @unittest.skipUnless(sys.platform == "darwin", "private service uses macOS bsdtar")
     def test_private_script_snapshots_wal_and_preserves_archive_root(self):

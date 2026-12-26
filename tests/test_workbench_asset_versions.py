@@ -12,6 +12,8 @@ class WorkbenchAssetVersionsTests(unittest.TestCase):
         for name in (
             'case-workflows.css', 'case-workflows.js', 'case-workflow-evidence.js',
             'case-workflow-timeline-delivery.js', 'agent-tasks.js',
+            'case-task-diagram.js', 'case-task-results.js', 'case-task-results.css',
+            'app-source/ai-markdown.js', 'app-source/article-rendering.js',
             'case-research-workbench.js', 'case-knowledge.js', 'case-workspace.css',
             'case-workspace-analysis.css', 'case-workspace-evidence.css',
             'case-visualization.css', 'case-visualization-renderer.js', 'case-visualization.js',

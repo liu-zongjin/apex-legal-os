@@ -55,7 +55,18 @@
       -webkit-box-orient: vertical;
       overflow: hidden;
     }
-    /* 只有已保存案件使用悬浮玻璃面板。与新建、提醒和合同共用的抽屉保持原布局。 */
+    /* 新建案件与已保存的案件沿用相同的桌面浮层边距。 */
+    @media (min-width: 901px) {
+      .drawer.detail-mode:has(.case-detail-layout:not(.case-detail-view) #caseAutomationPanel) {
+        inset: var(--apex-space-2) var(--apex-space-2) auto auto;
+        width: calc(76vw - var(--apex-space-2));
+        height: calc(100dvh - 2 * var(--apex-space-2));
+        border-radius: var(--apex-space-6);
+        border: 1px solid var(--apex-glass-border);
+        box-shadow: inset 0 1px var(--apex-glass-border), var(--apex-shadow-float);
+        overflow: hidden;
+      }
+    }
     #drawerCloseButton .apex-close-icon, .case-detail-icon { display: none; }
     .drawer:has(> .drawer-body > .case-detail-view) {
       --case-sheen: inset 0 1px 0 var(--apex-glass-border);
@@ -318,11 +329,26 @@
       text-align: center;
     }
 
-    .drawer #caseAutomationPanel > .intake-welcome {
-      margin: 0;
-      padding-inline: var(--apex-space-5);
-      border: 0;
-      border-radius: inherit;
+    .drawer #caseAutomationPanel:has(> .case-intake-entry) { container: case-intake / inline-size; }
+    .drawer #caseAutomationPanel:has(> .intake-welcome) {
+      background: linear-gradient(135deg, var(--primary-weak), transparent 55%), var(--panel);
+    }
+    .drawer .case-intake-entry {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      gap: var(--apex-space-3);
+      margin-inline: var(--apex-space-5);
+      padding-block: var(--apex-space-4);
+    }
+    .drawer .intake-material-icon {
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      border-radius: var(--apex-radius-md);
+      color: var(--case-accent-ink);
+      background: var(--kb-theme-soft);
     }
     .drawer .case-manual-start {
       display: flex;
@@ -331,7 +357,7 @@
       gap: var(--apex-space-3);
       padding: var(--apex-space-4) var(--apex-space-5);
     }
-    .drawer #case-detail-clients.case-manual-start h3 {
+    .drawer :is(#case-detail-clients.case-manual-start, .case-intake-entry) h3 {
       margin: 0;
       padding: 0;
       border: 0;
@@ -339,26 +365,39 @@
       font-size: 15px;
       color: var(--text);
     }
-    .drawer .case-manual-start p {
+    .drawer :is(.case-manual-start, .case-intake-entry) p {
       margin: var(--apex-space-1) 0 0;
       color: var(--drawer-secondary);
       font-size: 13px;
       line-height: 1.6;
     }
-    .drawer :is(.case-manual-start, .intake-welcome) > .btn {
+    .drawer :is(.case-manual-start, .case-intake-entry) > .btn {
       flex: none;
       min-width: 8.5em;
       justify-content: center;
       text-align: center;
     }
-    @media (max-width: 600px) {
-      .drawer #caseAutomationPanel > .intake-welcome {
-      margin: 0;
-      padding-inline: var(--apex-space-5);
-      border: 0;
-      border-radius: inherit;
+    .drawer .case-intake-entry > .btn { min-width: 10em; }
+    .drawer .case-manual-start > .btn {
+      color: var(--text);
+      background: var(--panel);
+      border-color: var(--border);
+      box-shadow: none;
     }
-    .drawer .case-manual-start { flex-direction: column; align-items: stretch; }
+    .drawer .case-manual-start > .btn:hover {
+      background: var(--primary-weak);
+      border-color: var(--case-accent-ink);
+    }
+    @media (max-width: 600px) {
+      .drawer .case-manual-start { flex-direction: column; align-items: stretch; }
+    }
+    @container case-intake (max-width: 479px) {
+      .drawer .case-intake-entry {
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: start;
+        margin-inline: var(--apex-space-4);
+      }
+      .drawer .case-intake-entry > .btn { grid-column: 1 / -1; }
     }
     .drawer .case-add-client-empty { min-height: 0; padding: var(--apex-space-5); }
     .drawer .case-add-client-btn {

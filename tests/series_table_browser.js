@@ -1,7 +1,7 @@
 /* Anonymous production-render checks; no live case data or backend writes. */
 const fs=require('fs'),path=require('path'),assert=require('assert'),acorn=require('acorn');
 const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE||'playwright');
-const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'frontend/case-manager/series.js'),'utf8');
+const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'frontend/case-manager.js'),'utf8');
 const tree=acorn.parse(source,{ecmaVersion:'latest'});
 const names=['seriesIcon','seriesTableViewport','captureSeriesTablePosition','restoreSeriesTablePosition','toggleSeriesTableEditMode','cancelSeriesTableClipboard','renderSeriesChildTable','mountSeriesBrowseRows','toggleSeriesCompleteBrowse','seriesStickyColumnStyle','seriesFrozenRowStyle','prepareSeriesCellLayout','seriesAutoGrowCell','seriesCellHtml','seriesCellVerticalAlignStyle','seriesCellBackgroundClass','seriesRichTextHtml','seriesRichFormatSegments','seriesPlainTextFromFragment','seriesRichEditorValue','saveSeriesRichCell','persistSeriesRichCell','handleSeriesEditorKeydown','flushSeriesTableEditors','closeSeriesWorkspace'];
 names.push('seriesWorkspaceMainToolsHtml','seriesWorkspaceRibbonTabsHtml','seriesIntakeButtonHtml','filterSeriesChildren',

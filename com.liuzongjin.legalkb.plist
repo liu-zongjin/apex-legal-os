@@ -2,23 +2,24 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- 旧版模板。仅在本机副本中将 /path/to/legal-kb 替换为项目的绝对路径。 -->
     <key>Label</key>
     <string>com.liuzongjin.legalkb</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.8/bin/python3</string>
-        <string>/Users/liuzongjin/WorkBuddy/20260320224654/legal-kb/scripts/private_server.py</string>
+        <string>/path/to/legal-kb/scripts/private_server.py</string>
     </array>
 
     <key>WorkingDirectory</key>
-    <string>/Users/liuzongjin/WorkBuddy/20260320224654/legal-kb</string>
+    <string>/path/to/legal-kb</string>
 
     <key>StandardOutPath</key>
-    <string>/Users/liuzongjin/WorkBuddy/20260320224654/legal-kb/server.log</string>
+    <string>/path/to/legal-kb/server.log</string>
 
     <key>StandardErrorPath</key>
-    <string>/Users/liuzongjin/WorkBuddy/20260320224654/legal-kb/server.log</string>
+    <string>/path/to/legal-kb/server.log</string>
 
     <key>RunAtLoad</key>
     <true/>

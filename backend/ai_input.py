@@ -265,7 +265,7 @@ def excerpt(text, budget, question):
     if allowance <= 0:
         return ''
     # Stable paragraph IDs and explicit record headings are safe selection units.
-    records = re.split(r'(?m)(?=^\[REF:\d+:\d+\]|^【相关文章\d+】|^#{1,4} \d+[.、 ]|^\d+[.、] [《【])', text)
+    records = re.split(r'(?m)(?=^\[REF:\d+:\d+\]|^\[#\d+\]【|^【相关文章\d+】|^#{1,4} \d+[.、 ]|^\d+[.、] [《【])', text)
     records = [r for r in records if r.strip()]
     if len(records) > 1:
         chosen, remaining = [], allowance

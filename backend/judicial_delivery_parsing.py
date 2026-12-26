@@ -327,6 +327,36 @@ def document_opening_text(content: bytes, suffix: str) -> str:
     return ""
 
 
+def dismissal_appeal_number(opening_text: str, content: bytes, suffix: str) -> str:
+    """Require the ruling's own docket, operative dismissal and ten-day appeal notice."""
+    heading = re.search(r"民事裁定书([（(]\d{4}[）)][\u4e00-\u9fff]{1,3}\d*民初\d+号)",
+                        re.sub(r"\s+", "", opening_text)[:300])
+    if not heading:
+        return ""
+    try:
+        if suffix == ".pdf":
+            try:
+                from pypdf import PdfReader
+            except ImportError:
+                from PyPDF2 import PdfReader
+            pages = PdfReader(BytesIO(content)).pages
+            text = "".join(page.extract_text() or "" for page in pages[-3:])
+        elif suffix == ".docx":
+            from docx import Document
+            text = "".join(p.text for p in Document(BytesIO(content)).paragraphs[-60:])
+        else:
+            return ""
+    except Exception:
+        # A damaged text layer must not prevent archival or imply an appeal right.
+        return ""
+    _, marker, order = re.sub(r"\s+", "", text).rpartition("裁定如下")
+    if not marker or not re.match(r"[：:]?(?:一、)?驳回[^。；]{0,500}起诉", order):
+        return ""
+    if not re.search(r"如不服本裁定[^。；]{0,60}送达之日起(?:十|10)日内[^。；]{0,160}上诉", order):
+        return ""
+    return normalize_case_no(heading[1])
+
+
 def judgment_stage(opening_text: str, filename: str, notice_numbers: List[str]) -> tuple[str, str]:
     """Recognize a civil or administrative judgment and its own case number."""
     number_pattern = re.compile(r"^（\d{4}）[\u4e00-\u9fff]{1,3}\d*(民初|行初|民终|行终)\d+号$")

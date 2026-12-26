@@ -1,12 +1,30 @@
 
+// Render saved requests in the ordinary case's existing memo. Never feed this
+// projection to the editor or append it to the persisted user memo on save.
+function ordinaryCaseMemoPreview(item) {
+  if (item.case_kind && item.case_kind !== 'ordinary') return '';
+  const requests = (item.claims || []).map((claim, index) => {
+    const text = String(claim.claim_text || '').trim();
+    const code = String(claim.claim_code || '').trim();
+    const number = code || String(index + 1);
+    const prefix = /^\d+[.、．)]\s*\D|^（\d+）|^[一二三四五六七八九十]+、/.test(text)
+      ? '' : (/[.、．)）]$/.test(number) ? number : number + '.') + ' ';
+    const amount = [claim.amount_text, claim.amount_text && claim.currency].filter(Boolean).join(' ');
+    const extra = [amount, claim.calculation_basis, claim.legal_basis, claim.notes].filter(Boolean);
+    const body = text && text !== number ? text : '未提供请求正文';
+    return prefix + body + (extra.length ? '（' + extra.join('，') + '）' : '');
+  });
+  return [item.memo, requests.length && '请求事项\n' + requests.join('\n')].filter(Boolean).join('\n\n');
+}
+
 function detailHtml(tab, item) {
   if (tab === 'cases') {
     const basicLocked = !hasCaseClient(item);
     const awaitingClient = state.editing?.isNew && basicLocked;
     const manualStart = awaitingClient && !state.editing.intake?.applied && state.editing.inlineSection !== 'clients';
-    const basicSection = basicLocked
-      ? `<section class="detail-section case-section-locked" data-case-nav="基础信息"><h3 class="case-section-head case-section-head-locked"><span>基础信息</span><button class="case-section-edit case-section-edit-disabled" type="button" title="先完成“客户信息”添加与保存后方可编辑" disabled>${caseEditIcon()}</button></h3><div class="case-edit-note">请先在下方“客户信息”选定并保存委托客户，随后补充<b>案由</b>与<b>案件名称</b>。</div></section>`
-      : caseDetailSection('基础信息', 'basic', item, detailListHtml([
+    const basicSection = awaitingClient ? '' : caseDetailSection('基础信息', 'basic', item,
+      (basicLocked ? '<p class="case-edit-note">尚未指定委托人。可在下方“客户信息”中补充，已保存的案情仍可查看。</p>' : '') +
+      detailListHtml([
         ['案件名称', item.title],
         ['案件类型', item.case_type],
         ['当前阶段', item.current_stage || '待补充'],
@@ -20,7 +38,7 @@ function detailHtml(tab, item) {
         <h3>${caseDetailIcon('folder')}案件文件夹与文书</h3>
         <p class="muted">正在读取案件文件夹和归档文件…</p>
       </section>
-      ${awaitingClient ? '' : basicSection}
+      ${basicSection}
       ${manualStart ? `
         <section class="detail-section case-manual-start" id="case-detail-clients" data-case-inline-section="clients">
           <div><h3>手动录入</h3><p>也可以手动添加委托客户，再填写当事人、案由和案件名称。</p></div>
@@ -28,7 +46,7 @@ function detailHtml(tab, item) {
         </section>` : caseMiniTable('客户信息', 'clients', item, ['客户名称','统一社会信用代码'], customerRows(item))}
       ${caseMiniTable('当事人', 'parties', item, ['类别','地位','名称','统一社会信用代码/公民身份号码'], (item.parties || []).map(p => [p.party_group === 'client' ? '委托人' : '其他当事人', p.role, p.name, p.credit_code]))}
       ${caseNumbersSectionHtml(item)}
-      ${caseContactHub(item, true, { inlinePins: !state.editing?.isNew })}
+      ${caseContactHub(item, true, { inlinePins: !state.editing?.isNew, memoPreview: ordinaryCaseMemoPreview(item) })}
       ${recordList('待办事项', item.todos || [], t => `${fmt(t.remind_at)} ${t.todo_title || ''}`, [
         ['待办事项', t => t.todo_title],
         ['提醒时间', t => fmt(t.remind_at)],
@@ -399,7 +417,8 @@ function caseSectionHead(title, section, accessory = '') {
 }
 function caseDetailSection(title, section, item, content, accessory = '') {
   const editing = state.editing?.inlineSection === section;
-  const locked = section !== 'clients' && !hasCaseClient();
+  // A saved case can have no designated client. Keep the edit guard, but show its stored data.
+  const locked = !item.id && section !== 'clients' && !hasCaseClient(item);
   return `<section class="detail-section case-editable-section${locked ? ' case-section-locked' : ''}" id="case-detail-${section}" data-case-inline-section="${section}" data-case-nav="${esc(title)}">${caseSectionHead(title, section, accessory)}${editing ? caseSectionEditorHtml(section, item) : content}</section>`;
 }
 // A compact row shows the same column labels beside its values. Keep them out of the copied text.
@@ -650,7 +669,7 @@ function caseSectionEditorHtml(section, item) {
   } else if (section === 'numbers') {
     body = caseNumberEditorHtml(item);
   } else if (section === 'contacts') {
-    body = contactEditorHtml(item, { includeMemo: false });
+    body = contactEditorHtml(item, { includeMemo: (!item.case_kind || item.case_kind === 'ordinary') && Boolean(item.memo) });
   }
   return `<div class="case-section-editor">${body}</div>`;
 }

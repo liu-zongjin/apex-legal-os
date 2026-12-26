@@ -11,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .backup_management import backup_retention_note, backup_revision, backup_root, backup_timestamp, scheduled_backup_files
+from .database import quote_identifier
 
 
 def _storage_is_runtime_log_file(path: Path) -> bool:
@@ -282,10 +283,6 @@ def _storage_db_table_group(name: str):
         "title": "其它业务数据",
         "purpose": "其它体积较小的业务表或索引。",
     }
-
-
-def _storage_quote_identifier(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
 
 
 class StorageInventory:
@@ -813,7 +810,7 @@ class StorageInventory:
             try:
                 for row in conn.execute("SELECT name, SUM(pgsize) AS size FROM dbstat GROUP BY name"):
                     object_sizes[row["name"]] = int(row["size"] or 0)
-            except Exception:
+            except sqlite3.DatabaseError:
                 dbstat_available = False
 
             tables = [name for name, meta in objects.items() if meta["type"] == "table"]
@@ -841,8 +838,8 @@ class StorageInventory:
             for table in table_buckets.values():
                 name = table["name"]
                 try:
-                    table["row_count"] = conn.execute(f"SELECT COUNT(*) FROM {_storage_quote_identifier(name)}").fetchone()[0]
-                except Exception:
+                    table["row_count"] = conn.execute(f"SELECT COUNT(*) FROM {quote_identifier(name)}").fetchone()[0]
+                except sqlite3.DatabaseError:
                     table["row_count"] = None
 
             group_map = {}

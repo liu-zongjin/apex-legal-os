@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.responses import Response
 
-from backend import main, security
+from backend import access_routes, main, security
 
 ROOT = Path(__file__).resolve().parents[1]
 AUTH_FIXTURE = {
@@ -68,6 +68,16 @@ class AccessHttpTests(unittest.TestCase):
         self.client = TestClient(main.app)
         self.addCleanup(self.client.close)
 
+    def test_desktop_history_requires_a_loopback_bearer_even_in_private_mode(self):
+        path = "/api/codex/history-call"
+        self.assertEqual(self.client.post(path,json={}).status_code,403)
+        local = TestClient(main.app, base_url="http://127.0.0.1:17650", client=("127.0.0.1",1234))
+        self.addCleanup(local.close)
+        for extra in ({},{"Origin":"http://127.0.0.1:17650"},{"X-Forwarded-For":"10.1.2.3"}):
+            response = local.post(path,headers={"Authorization":"Bearer invalid",**extra},json={})
+            self.assertEqual(response.status_code,403)
+        self.assertEqual(local.post("/api/codex/tasks/history",json={}).status_code,401)
+
     def test_access_bookmark_uses_relative_login_without_credentials(self):
         response = self.client.get('/access-link', auth=AUTH)
         self.assertEqual(response.status_code, 200)
@@ -107,7 +117,7 @@ class AccessHttpTests(unittest.TestCase):
                 self.assertEqual(security.check_session_cookie(cookie.value), valid)
 
     def test_password_change_uses_same_session_lifetime(self):
-        with patch.object(main, '_persist_private_environment') as save:
+        with patch.object(access_routes, '_persist_private_environment') as save:
             response = self.client.post('/api/access-user/password', auth=AUTH, json={
                 'current_password': AUTH[1], 'new_password': 'another-anonymous-password',
             })

@@ -28,11 +28,41 @@ from .article_trash import (
 )
 from .domain_taxonomy import domain_membership_sql, is_visible_domain, visible_article_subcategories, visible_domains
 from .library_law_review import LAW_BRANCHES, law_directory_branch
+from .legal_knowledge import content_hash
 from .search_index import case_order_expression, search_article_ids
 
 
 ARTICLE_OFFLINE_MAX_CONTENT_BYTES = 800 * 1024
 LAW_DIRECTORY_ORDER_KEY = "law_directory_branch_order"
+
+
+def _article_outlines(conn, article_ids):
+    if not article_ids:
+        return {}
+    keys = [f"article_toc:{i}" for i in article_ids]
+    marks = ",".join("?" for _ in keys)
+    try:
+        return dict(conn.execute(
+            f"SELECT preference_key,value_json FROM app_preferences WHERE preference_key IN ({marks})", keys))
+    except sqlite3.OperationalError as exc:
+        # Minimal article databases can be read without a preferences store.
+        if str(exc) != "no such table: app_preferences":
+            raise
+        return {}
+
+
+def _attach_outline(article, outlines):
+    raw = outlines.get(f"article_toc:{article['id']}")
+    if not raw:
+        return
+    try:
+        outline = json.loads(raw)
+    except (TypeError, ValueError):
+        return
+    # Any edit invalidates the source positions. The reader then uses its usual rules.
+    if (isinstance(outline, dict) and isinstance(outline.get("positions"), list)
+            and outline.get("hash") == content_hash(article["content"])):
+        article["toc_positions"] = outline["positions"]
 
 
 class ArticleTrashSelection(BaseModel):
@@ -340,7 +370,10 @@ def create_router(
         # ── 置顶状态计算逻辑 ──
         # pin_scope 表示当前文章列表；置顶只在该列表作用域内生效。
         if pin_scope:
-            select_cols = "articles.id, articles.title, articles.summary, articles.content, articles.domains, articles.excluded_auto_domains, articles.source_type, articles.source_url, articles.source_filename, articles.source_localpath, articles.created_at, articles.tags, articles.pinned"
+            select_cols = "articles.id, articles.title, articles.summary, articles.domains, articles.excluded_auto_domains, articles.source_type, articles.source_url, articles.source_filename, articles.source_localpath, articles.created_at, articles.tags, articles.pinned"
+            # Only body searches need full text to produce match snippets.
+            if q and scope in ("all", "content"):
+                select_cols += ", articles.content"
             query = f"""
             SELECT {select_cols},
                    COALESCE(list_pin.pinned, 0) AS effective_pinned
@@ -403,13 +436,7 @@ def create_router(
                 a["pinned"] = bool(a.pop("effective_pinned"))
             else:
                 a["pinned"] = bool(a.get("pinned", 0))
-            # 当有搜索词且正文命中时，附加上下文片段
-            # 仅在搜索范围包含"正文"（scope=all 或 scope=content）时提取
-            if q and a.get("content") and scope in ("all", "content"):
-                a["content_snippets"] = extract_content_snippets(a["content"], q)
-            else:
-                a["content_snippets"] = []
-            del a["content"]  # 不在列表接口中返回全文
+            a["content_snippets"] = extract_content_snippets(a.pop("content", ""), q)
             articles.append(a)
 
         return {"total": total, "page": page, "page_size": page_size, "articles": articles, "search_info": search_info}
@@ -436,6 +463,7 @@ def create_router(
         snapshot_ids = [row["id"] for row in rows]
         placeholders = ",".join("?" for _ in snapshot_ids) or "NULL"
         children = article_subcategory_labels(conn, snapshot_ids)
+        outlines = _article_outlines(conn, snapshot_ids)
         statuses = {row[0]: row[1] for row in conn.execute(f"SELECT article_id,status FROM domain_classification_jobs WHERE article_id IN ({placeholders})", snapshot_ids)}
         conn.close()
         articles = []
@@ -455,6 +483,7 @@ def create_router(
         for row in rows:
             raw = dict(row)
             a = {key: raw.get(key) for key in allowed_fields}
+            _attach_outline(a, outlines)
             a["law_branch"] = law_directory_branch(raw)
             if raw["official_title"]:
                 a["law_official_title"] = raw["official_title"]
@@ -572,6 +601,7 @@ def create_router(
             conn.close()
             raise HTTPException(status_code=404, detail="文章不存在")
         a = dict(row)
+        _attach_outline(a, _article_outlines(conn, [article_id]))
         a["domains"] = visible_domains(row)
         a["tags"] = json.loads(a["tags"] or "[]")
         a["subcategories"] = article_subcategory_labels(conn, [article_id])[article_id]

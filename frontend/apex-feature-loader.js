@@ -6,7 +6,7 @@
       if (pending) return pending;
       pending = new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = '/static/app-ai-lazy.js?v=d25ca8e43ae888a5';
+        script.src = '/static/app-ai-lazy.js?v=02abaa5800a7204b';
         script.onload = resolve;
         script.onerror = () => {
           pending = null;

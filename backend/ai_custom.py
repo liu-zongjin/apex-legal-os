@@ -75,6 +75,8 @@ def save(value,identifier=None):
         record['api_url']=urlunsplit((url.scheme,url.netloc,api_path,'',''));record['name']=name.strip();record['protocol']=protocol
         models=record.get('models')
         if not isinstance(models,list) or not 1<=len(models)<=50 or any(not isinstance(m,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}',m) for m in models):raise ValueError('请填写 1–50 个有效模型 ID（每行一个）')
+        if any(m.startswith('sk-') or (url.hostname == 'api.openai.com' and m.startswith('key_')) for m in models):
+            raise ValueError('模型 ID 不能填写密钥或密钥编号，请从服务商模型列表复制模型 ID')
         record['models']=list(dict.fromkeys(models))
         vision=record.get('vision_models',[])
         if not isinstance(vision,list) or any(not isinstance(m,str) or m not in models for m in vision):raise ValueError('图像模型必须是上方模型 ID 列表中的模型')
@@ -102,6 +104,25 @@ def save(value,identifier=None):
         else:items=[record if item['id']==identifier else item for item in items]
         _write(items)
     return record
+
+
+def test_http_error(response):
+    # Never expose provider error text, which can echo credentials.
+    try:
+        code = response.json().get('error', {}).get('code')
+    except (ValueError, AttributeError):
+        code = None
+    if code == 'model_not_found':
+        return '模型不存在或未获授权，请核对模型 ID'
+    if code in ('insufficient_quota', 'credit_balance_exhausted', 'billing_hard_limit_reached'):
+        return 'API 额度不足，请检查服务商账单与用量限制'
+    return {
+        400: '请求参数不受支持，请核对模型 ID 和协议',
+        401: '密钥验证失败，请检查 API 密钥',
+        403: '服务拒绝访问，请检查项目权限和服务可用地区',
+        404: '接口或模型不存在，请检查地址和模型 ID',
+        429: '请求受限，请检查额度或稍后重试',
+    }.get(response.status_code, '服务返回 HTTP %s' % response.status_code)
 
 
 def remove(identifier):

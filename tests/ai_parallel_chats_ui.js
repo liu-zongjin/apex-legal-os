@@ -33,6 +33,7 @@ function extract(name){
  await page.goto('http://parallel.test/');
  const names=['loadAskSkillList','updateAskSkillUI','selectAskSkill','setAskSourceMode','handleAskLocalFiles','confirmAskCaseFiles','cloneAskContext','saveAskDraft','restoreAskDraft','getStableAskHistoryHash','getAskBaseHistoryKey','getAskHistoryKey','activateAskHistoryKey','loadPendingAskTasks','loadPendingAskTask','savePendingAskTask','clearPendingAskTask','syncAskConversationView','finishAskConversationTask','startFreshAskConversation','getAskHistoryWorkspace','createNewAskConversation','openAskHistoryEntry','genAskId','saveAskHistory','pushAskRecord','appendAskMessage','showAskLoading','removeAskLoading','startAskProgressPolling','stopAskTask','appendRecoveredAskAnswer','recoverPendingAskTask','readAskStream','deleteAskRecord','regenerateAskAnswer','sendAskQuestion'];
  let bootstrap=`var askHistorySelections={enhance:"temporary",caseAI:"temporary"},askHistoryFiledCases=new Map(),askConversationTasks=new Map(),askDraftInitialized=false,askDraftStorageWarningShown=false,ASK_DRAFT_STORAGE_KEY='stella-ai-ask-draft-v1',ASK_DRAFT_MAX_AGE_MS=30*24*60*60*1000,askIsLoading=false,askActiveRequestId=null,askActiveRequestContext=null,askActiveRequestHistoryKey='',askAbortController=null,askContext=null,askActiveHistoryKey='ask_history_a',askActiveHistoryBaseKey='ask_history_global',askHistoryCache=new Map([['ask_history_a',[]],['ask_history_b',[]]]),askHistoryVersions=new Map(),askHistorySaveQueues=new Map(),askEmptyConversationCreatedAt=new Map(),askHistorySaveWarningAt=0,askSourceMode='direct_ai',askSkillId='',askSkillList=null,askSkillListLoaded=false,ASK_SKILL_EXCLUDED_IDS=new Set(),ASK_PENDING_TASK_KEY='parallel_pending',askResearchProgressTimer=null,askResearchProgressPollTimer=null,DEFAULT_AI_ASK_MODEL='fixture',ASK_MODEL_LABELS={},ASK_SLOW_MODELS=new Set(),ASK_MCP_SOURCE_LABELS={};
+ var askLocalSourceMemory=null,askInputComposing=false;
  var askSearchSelectionPending=false,askSearchProviderState=null;
  function getUnavailableSelectedAskMcpSources(){return [];} function getCaseHubPresetSourceIssue(){return '';}
  function ensureAskHistoryLoaded(){return Promise.resolve();} function loadAskHistory(ctx=askContext,key=getAskHistoryKey(ctx)){return askHistoryCache.get(key)||[];}
@@ -48,6 +49,7 @@ function extract(name){
  names.push('renderAskTaskCost','getAskContextCaseLink','askCaseReadMode','askAnswerWithCoverage');
  names.push('askReadingOffset','followAskLiveOutput');
  names.push('renderAskSelectedFiles','askCaseScopeLabel','askCurrentFilesContext');
+ bootstrap += ['ai-quark-chat','ai-quark-intent'].map(name=>fs.readFileSync('frontend/app-source/'+name+'.js','utf8')).join('\n');
  await page.addScriptTag({content:bootstrap+names.map(extract).join('\n')});
  // The current composer follows scope changes and survives refresh byte-for-byte.
  const draft='  未完成的匿名问题\n第二行  ';

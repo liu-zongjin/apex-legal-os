@@ -85,7 +85,7 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.OCR_SETTINGS]: { id: 'ocr_settings', label: 'OCR 配置与测试', category: '界面与管理' },
   [TAB_TYPES.MCP_MANAGER]: { id: 'mcp_manager', label: 'MCP 服务管理', category: '界面与管理' },
   [TAB_TYPES.SKILL_MANAGER]: { id: 'skill_manager', label: 'Skill 管理', category: '界面与管理' },
-  [TAB_TYPES.WORKBUDDY_MANAGER]: { id: 'workbuddy_manager', label: 'WorkBuddy 连接器', category: '界面与管理' },
+  [TAB_TYPES.WORKBUDDY_MANAGER]: { id: 'workbuddy_manager', get label() { return window.StellaTaskCenter?.name || 'AI扩展任务中心'; }, category: '界面与管理', run: () => openWorkbuddyTaskCenter() },
   [TAB_TYPES.USER_MANUAL]: { id: 'user_manual', label: '使用说明书', category: '界面与管理' },
   [TAB_TYPES.PERSONAL_CENTER]: { id: 'personal_center', label: '个人中心', category: '界面与管理' },
 });

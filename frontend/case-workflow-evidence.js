@@ -21,6 +21,7 @@
 
     function reset() {
       evidenceLoad?.abort();
+      $('inlinePreview').removeAttribute('srcdoc');
       evidenceLoad = null;
       plan = null;
       entries = [];
@@ -62,6 +63,7 @@
       $('entries').replaceChildren();
       $('evidenceRail').replaceChildren();
       $('inlinePreview').removeAttribute('src');
+      $('inlinePreview').removeAttribute('srcdoc');
       $('addEvidence').open = false;
       $('bookConfirmed').checked = false;
       $('gapsAcknowledged').checked = false;
@@ -102,7 +104,11 @@
         await Promise.all(paths.slice(start, start + 3).map(async path => {
           let info;
           try {
-            info = await api(`${base(caseId)}/${job.id}/material-info?path=${encodeURIComponent(path)}`, {signal});
+            if (job.generated_by && !job.sources.some(item=>item.path===path)) {
+              throw Error('尚未关联原件，请核对材料名称和版本。');
+            }
+            info = job.delivery ? await window.StellaCaseTaskResults.materialInfo(job.delivery,path,signal) :
+              await api(`${base(caseId)}/${job.id}/material-info?path=${encodeURIComponent(path)}`, {signal});
           } catch (error) {
             info = {error:error.message};
           }
@@ -154,6 +160,7 @@
       if (!info || info.error) {
         frame.hidden = true;
         frame.removeAttribute('src');
+        frame.removeAttribute('srcdoc');
         empty.hidden = false;
         empty.textContent = !material ? '从目录选择一项证据，即可查看原件。' : info?.error || '正在读取原件页数…';
         return;
@@ -163,6 +170,8 @@
       catch { /* An invalid selection remains editable while page one is available. */ }
       empty.hidden = true;
       frame.hidden = false;
+      if (plan.delivery) return window.StellaCaseTaskResults.showMaterial(frame,plan.delivery,material.path,info,page);
+      frame.removeAttribute('srcdoc');
       const url = `${base()}/${plan.id}/material-preview?path=${encodeURIComponent(material.path)}&page=${page}`;
       if (frame.getAttribute('src') !== url) frame.src = url;
     }
@@ -508,7 +517,7 @@
       if (workspace.busy || !plan) return;
       busy(true);
       try {
-        const job = await api(`${base()}/${plan.id}`);
+        const job = plan.delivery ? await window.StellaCaseTaskResults.read({...plan,revision:null}) : await api(`${base()}/${plan.id}`);
         openWorkspaceJob(job);
         $('evidenceTitle').focus({preventScroll:true});
         toast('已载入最后保存的编排草稿');
@@ -523,7 +532,7 @@
         const job = await saveEvidencePlan();
         workspace.job = job;
         entries = structuredClone(job.plan_entries);
-        renderEntries();
+        loadPlan(job);
         toast('编排草稿已保存');
         await refresh();
       } catch (error) { toast(error.message); }

@@ -660,6 +660,7 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         self.assertEqual(applicant['fddbrgddh'], "13800000001")
         self.assertNotIn("sjhm", applicant)
         self.assertNotIn("fddbrgddh", respondent)
+        self.assertFalse(respondent["fddbrsjhm"])
         self.assertFalse(self.facts["applicants"][0].get("mobile"))
         self.facts["_execution_company_phone_preset"] = "13800000002"
         result = self.run_writer(result)
@@ -804,22 +805,54 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         self.assertTrue(any(issue['kind'] == 'unavailable_slot' and authority.name in issue['message']
                             for issue in review['review_issues']))
 
+    clue_a = {"document_number": "TEST002", "content": "示例一银行甲支行，账号00000001，应冻结100元，已冻结23元。", "pages": "2、5"}
+    clue_b = {"document_number": "TEST003", "content": "示例二银行乙支行，账号00000002，应冻结100元，已冻结45元。", "pages": "2、4"}
+
+    def test_property_clue_requires_content_before_writing_and_rejects_filename_readback(self):
+        clue = Path(self.temp.name) / "模拟续封裁定.pdf"
+        clue.write_bytes(b"scan")
+        item = {"name": clue.name, "path": str(clue), "selected": True, "readable": True,
+                "category": "property_clues", "property_respondents": ["TEST002"]}
+        self.materials.append(item)
+        for content in ("", clue.name, clue.stem, "详见附件。", f"详见附件《{clue.name}》第2页"):
+            item["property_clues"] = [dict(self.clue_a, content=content)]
+            with self.assertRaises(HTTPException) as missing:
+                self.run_writer()
+            self.assertEqual(missing.exception.status_code, 422)
+            self.assertIn("具体财产线索", str(missing.exception.detail))
+        self.assertFalse(self.calls)
+        item["property_clues"] = [self.clue_a]
+        state = self.run_writer()
+        self.detail["zxxses"][0]["xsnr"] = clue.name
+        review = execution_official_check(self.facts, self.materials, state, self.detail)
+        self.assertTrue(any("线索内容" in issue["message"] for issue in review["review_issues"]))
+        with self.assertRaises(HTTPException) as changed:
+            self.run_writer(state)
+        self.assertEqual(changed.exception.status_code, 409)
+        self.assertEqual(len(self.detail["zxxses"]), 1)
+
     def test_property_clue_is_linked_to_the_respondent_and_resumes_without_duplicates(self):
         existing = self.run_writer()
         clue = Path(self.temp.name) / "示例续封清单.pdf"
         clue.write_bytes(b"clue")
         self.materials.append({"name": clue.name, "path": str(clue), "selected": True, "readable": True,
-                               "category": "property_clues", "property_respondent": "TEST002"})
+                               "category": "property_clues", "property_respondent": "TEST002", "property_clues": [self.clue_a]})
         self.fail_after_material = True
         with self.assertRaises(TimeoutError):
             self.run_writer(existing)
         self.assertEqual(self.saved['pending']['kind'], 'property_clue')
+        self.detail['zxxses'][0]['xsnr'] = clue.name
+        with self.assertRaises(HTTPException) as changed:
+            self.run_writer(self.saved)
+        self.assertEqual(changed.exception.status_code, 409)
+        self.detail['zxxses'][0]['xsnr'] = self.clue_a['content']
         result = self.run_writer(self.saved)
         self.assertEqual(result['phase'], 'complete')
         self.assertEqual(self.uploads, [self.application, self.basis_file, clue])
         [official_clue] = self.detail['zxxses']
         self.assertEqual(official_clue['bzxrId'], self.detail['dsrs'][1]['id'])
         self.assertEqual(official_clue['wjs'][0]['name'], clue.name)
+        self.assertEqual(official_clue['xsnr'], self.clue_a['content'])
         review = execution_official_check(self.facts, self.materials, result, self.detail)
         self.assertEqual(review['material_count'], 3)
         self.assertFalse(any(clue.name in warning for warning in review['field_warnings']))
@@ -830,7 +863,7 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         clue = Path(self.temp.name) / "示例续封清单.pdf"
         clue.write_bytes(b"clue")
         self.materials.append({"name": clue.name, "path": str(clue), "selected": True,
-                               "readable": True, "category": "property_clues"})
+                               "readable": True, "category": "property_clues", "property_clues": [self.clue_b]})
         with patch('backend.automated_filing._read_text',
                    return_value='案件当事人包括示例乙公司、示例丙公司。继续查封示例丙公司名下财产'):
             result = self.run_writer()
@@ -843,7 +876,7 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         clue = Path(self.temp.name) / "示例续封裁定及清单.pdf"
         clue.write_bytes(b"clue")
         self.materials.append({"name": clue.name, "path": str(clue), "selected": True,
-                               "readable": True, "category": "property_clues"})
+                               "readable": True, "category": "property_clues", "property_clues": [self.clue_b]})
         text = ('被执行人：示例乙公司、示例丙公司。裁定如下：\n'
                 '一、对被执行人示例乙公司的房产不予继续查封。\n'
                 '二、对被执行人示例丙公司持有的下列不动产继续予以查封。')
@@ -865,7 +898,7 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         self.assertEqual(evidence, ['对被保全人示例丙公司继续 冻结'])
         item = {"name": clue.name, "path": str(clue), "selected": True, "readable": True,
                 "category": "property_clues", "size_bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns,
-                "property_owner_evidence": evidence}
+                "property_owner_evidence": evidence, "property_clues": [self.clue_b]}
         self.materials.append(item)
         matched = [{'name': '示例丙公司', 'document_number': 'TEST003'}]
         self.assertEqual(execution_property_matches(self.facts, self.materials), {
@@ -889,10 +922,11 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         clue = Path(self.temp.name) / "示例多方续封裁定.pdf"
         clue.write_bytes(b"clue")
         item = {"name": clue.name, "path": str(clue), "selected": True, "readable": True,
-                "category": "property_clues", "property_respondent": "TEST002"}
+                "category": "property_clues", "property_respondent": "TEST002", "property_clues": [self.clue_a]}
         self.materials.append(item)
         first = self.run_writer()
         item["property_respondents"] = ["TEST002", "TEST003", " TEST003 "]
+        item["property_clues"] = [self.clue_b, self.clue_a]
         self.fail_after_material = True
         with self.assertRaises(TimeoutError):
             self.run_writer(first)
@@ -901,6 +935,11 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         self.assertEqual(self.saved['pending']['respondent_id'], second_id)
         finished = self.run_writer(self.saved)
         self.assertEqual([row['bzxrId'] for row in self.detail['zxxses']], [first_id, second_id])
+        self.assertEqual([row['xsnr'] for row in self.detail['zxxses']], [self.clue_a['content'], self.clue_b['content']])
+        swapped = copy.deepcopy(self.detail)
+        swapped['zxxses'][1]['xsnr'] = self.clue_a['content']
+        check = execution_official_check(self.facts, self.materials, finished, swapped)
+        self.assertTrue(any('线索内容' in issue['message'] for issue in check['review_issues']))
         self.assertEqual([entry['respondent_id'] for entry in finished['uploaded'] if entry.get('clue_id')],
                          [first_id, second_id])
         self.assertEqual(self.uploads, [self.application, self.basis_file, clue, clue])
@@ -927,7 +966,8 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         stat = clue.stat()
         self.materials.append({"name": clue.name, "path": str(clue), "selected": True, "readable": True,
                                "category": "property_clues", "size_bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns,
-                               "property_owner_evidence": ["继续查封示例乙公司、示例丙公司名下"]})
+                               "property_owner_evidence": ["继续查封示例乙公司、示例丙公司名下"],
+                               "property_clues": [self.clue_a, self.clue_b]})
         result = self.run_writer()
         self.assertEqual([row['bzxrId'] for row in self.detail['zxxses']],
                          [self.detail['dsrs'][1]['id'], self.detail['dsrs'][2]['id']])
@@ -951,12 +991,12 @@ class ExecutionDraftWorkflowTests(unittest.TestCase):
         verified = Path(self.temp.name) / "示例清单.pdf"
         verified.write_bytes(b"verified")
         self.materials.append({"name": verified.name, "path": str(verified), "selected": True, "readable": True,
-                               "category": "property_clues", "property_respondents": ["TEST003"]})
+                               "category": "property_clues", "property_respondents": ["TEST003"], "property_clues": [self.clue_b]})
         with patch('backend.automated_filing._read_text', return_value='案情提到示例乙公司和示例丙公司。'):
             result = self.run_writer()
         self.assertEqual(result['phase'], 'complete')
         self.assertIn(clue.name, result['message'])
-        self.assertEqual([row['xsnr'] for row in self.detail['zxxses']], [verified.name])
+        self.assertEqual([row['xsnr'] for row in self.detail['zxxses']], [self.clue_b['content']])
 
     def test_resumes_existing_draft_and_links_the_effective_appellate_case(self):
         draft_id = asyncio.run(self.api('POST', '/layy'))

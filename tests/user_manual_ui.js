@@ -6,7 +6,7 @@ const { chromium, webkit } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'pl
 const root = path.resolve(__dirname, '../frontend');
 const origin = 'http://127.0.0.1:18089';
 const web = process.argv.includes('--webkit');
-const screens = new Set(['/user-manual', '/case-manager', '/case-workflows', '/interest-calculator',
+const screens = new Set(['/workbuddy-manager', '/user-manual', '/case-manager', '/case-workflows', '/interest-calculator',
   '/legal-knowledge', '/knowledge-expand', '/mcp-manager']);
 const fixtures = {
   '/api/articles': { articles: [{ id: 1, title: '示例文章', domains: [], tags: [] }], total: 1 },
@@ -62,9 +62,35 @@ async function checkWelcome(page) {
   const model = await ready();
   assert.equal(await activeTopic.getAttribute('data-topic'), 'model');
   assert.equal(await guide.locator('#welcome-title').innerText(), '接入 AI 模型');
-  assert(await video.evaluate(v => v.muted && v.paused && v.playbackRate === 1.5));
+  assert(await video.evaluate(v => v.muted && v.paused && v.playbackRate === 1));
+  await guide.locator('.welcome-next').click();
+  assert.equal(await activeTopic.getAttribute('data-topic'), 'workbuddy');
+  const diagram = guide.locator('.wb-connector-map');
+  await diagram.getByText('stella-local', {exact:true}).waitFor();
+  assert(await video.isHidden() && await play.isHidden());
+  assert(await video.evaluate(v => v.paused && !v.hasAttribute('src')));
+  assert.match(await diagram.innerText(), /自定义连接器/);
+  assert.match(await title.innerText(), /stella-local/);
+  const desktop = page.viewportSize();
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:780});
+    if (width === 390) await page.evaluate(() => { state.darkMode = true; applyTheme(); });
+    assert(await guide.locator('.welcome-main').evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+    assert(await diagram.evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+    if (process.env.STELLA_MANUAL_QA_OUTPUT) await page.screenshot({path:path.join(process.env.STELLA_MANUAL_QA_OUTPUT, 'connector-' + width + '.png')});
+  }
+  await page.evaluate(() => { state.darkMode = false; applyTheme(); });
+  await page.setViewportSize(desktop);
+  await guide.locator('.welcome-visit').click();
+  const task = page.frameLocator('iframe.workbuddy-frame');
+  await task.locator('#workbuddy-connect').waitFor();
+  assert(await task.locator('.apex-settings-return').isHidden());
+  await page.evaluate(() => closeTab(tabState.activeTabId));
+  await title.filter({hasText:'stella-local'}).waitFor();
+  assert(await page.locator('#settings-modal-overlay').isHidden());
   await guide.locator('.welcome-next').click();
   const folder = await ready(model);
+  assert(await diagram.isHidden() && await play.isVisible());
   assert.equal(await activeTopic.getAttribute('data-topic'), 'folder');
   await guide.locator('.welcome-topic[data-topic="book"]').click();
   const book = await ready(folder);
@@ -119,10 +145,10 @@ async function checkWelcome(page) {
   await ready();
   await playing();
   const rate = guide.locator('select.welcome-rate');
-  assert.equal(await rate.inputValue(), '1.5');
-  await rate.selectOption('1');
+  assert.equal(await rate.inputValue(), '1');
+  await rate.selectOption('1.5');
   await playing(await video.evaluate(v => v.currentTime));
-  assert(await video.evaluate(v => v.muted && v.playbackRate === 1));
+  assert(await video.evaluate(v => v.muted && v.playbackRate === 1.5));
   await guide.locator('.welcome-close').click();
   await page.emulateMedia({ reducedMotion: 'reduce' });
 }

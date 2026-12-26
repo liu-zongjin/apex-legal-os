@@ -30,8 +30,8 @@ let askSkillListLoaded = false;
 const ASK_SKILL_EXCLUDED_IDS = new Set(['personal---book-law-firm-meeting-room']);
 const ASK_SKILL_QUARK_DRIVE_ID = 'personal---quarkclouddrive';
 let askYuandianBalanceLoadedAt = 0;
-let askQuarkFolderScopes = [];
-let askQuarkScopesLoaded = false;
+// Never let a remembered Skill enable private cloud access in a new chat.
+if (askSkillId === ASK_SKILL_QUARK_DRIVE_ID) askSkillId = '';
 let askResearchProgressTimer = null;
 let askResearchProgressPollTimer = null;
 let askPendingLocalFiles = [];
@@ -542,6 +542,7 @@ function syncAskContextToActiveTab() {
     historyBaseKey: getAskBaseHistoryKey(askContext),
     historySection: askHistorySelections[getAskHistoryWorkspace()],
     emptyCreatedAt: askEmptyConversationCreatedAt.get(historyKey) || 0,
+    quarkScope: askEmptyConversationCreatedAt.has(historyKey) ? askQuarkChats.get(historyKey) : undefined,
   };
   saveTabsState();
 }

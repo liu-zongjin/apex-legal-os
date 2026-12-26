@@ -19,6 +19,7 @@ from .file_vision import VISUAL_SUFFIXES, profile as visual_profile
 from .platform_files import has_picker, run as run_desktop
 from .case_stages import normalize_stage
 from .cause_catalog import _cause_from_document_roles, material_cause_label
+from .intake_materials import MATERIAL_GUIDE, contract_cause_hint, document_number, separate_intake_role
 from .court_directory import GUANGDONG_BASIC, GUANGDONG_COURTS, PROVINCES
 
 _SESSIONS = {}
@@ -289,12 +290,13 @@ def register_case_intake_routes(app, *, parse_file, call_ai, require_management,
         if needs_ocr:
             return {'consent_required': needs_ocr}
         question = '''完整阅读材料，提取用于新建案件的信息，只依据材料，不猜测。返回一个完整 JSON 对象，不要 Markdown：
-{"parties":[{"name":"名称","role":"材料中的诉讼地位或空","type":"单位或个人","file":"材料相对路径","page":1,"source":"原文逐字摘录"}],
+{"parties":[{"name":"名称","role":"材料中的诉讼地位或空","material_role":"合同等材料中的称谓或空","type":"单位或个人","file":"材料相对路径","page":1,"source":"原文逐字摘录"}],
  "case_numbers":[{"case_no":"完整案号","court":"受理机构，不确定时为空","number_type":"一审/二审/再审/执行/仲裁等，不确定时为空","file":"材料相对路径","page":1,"source":"原文逐字摘录"}],
  "questions":[{"field":"case_type/current_stage/court_contact/party_contact/memo 中之一","question":"根据材料提出的确认问题","value":"材料支持的候选值","file":"材料相对路径","page":1,"source":"原文逐字摘录"}]}。
 file 必须是所选材料的完整相对路径，source 必须是该文件中连续的原文逐字摘录。
 视觉页面必须准确提供 page 页码，文字文件没有页码时 page 可以为空。识别不清的内容不得猜测。
 当事人仅列确实出现的主体，不判断委托关系。案号一律放入 case_numbers：识别到几个案号就输出几条，每条只写一个完整案号，禁止把多个案号合并进一个字符串或一条记录；受理机构须写材料中可确认的法院或仲裁机构全称，不能确认全称时留空。案件类型填写当前拟新建案件的规范、具体案由或罪名，不要把事实中提及的基础合同案件、此前裁判或关联案件案由当作本案案由；结合当前起诉状中的当事人诉讼地位、诉讼请求和提起本案的原因判断。执行异议之诉应区分申请执行人和案外人提起的诉讼；不能确定时不要猜测。case_type 的 source 应摘录支持本案而非关联案件的原文。名称不要添加括号备注；诉讼阶段填写简洁的程序名称，不要附解释或括号备注。每个非空字段最多一题（案号除外），缺少依据的字段不要出题。联系方式仅在有明确原文时提出，不要推断。'''
+        question += MATERIAL_GUIDE + '建议案由放入 questions 的 case_type，source 摘录体现交易性质或诉请的原文。'
         from . import ai_context, ai_input
         context_token = ai_context.CURRENT.set(None)
         input_token = ai_input.SCOPE.set(ai_input.new_scope(question))
@@ -348,7 +350,7 @@ file 必须是所选材料的完整相对路径，source 必须是该文件中�
         def add_number(item, proof, case_no, court='', number_type=''):
             case_no = str(case_no or '').strip()
             key = re.sub(r'\s+', '', case_no)
-            if not key or key in seen_numbers:
+            if not key or key in seen_numbers or document_number(key, reference(proof)):
                 return
             seen_numbers.add(key)
             raw_court, raw_type = str(court or '').strip(), str(number_type or '').strip()
@@ -434,8 +436,26 @@ file 必须是所选材料的完整相对路径，source 必须是该文件中�
             if not proof or re.sub(r'\s+', '', str(item['name'])) not in (proof['quote'] if proof['mode'] == 'vision' else source_texts[proof['file']]):
                 continue
             party = {k: str(item.get(k) or '').strip()[:500] for k in ('name', 'role', 'type')}
+            label = str(item.get('material_role') or '').strip()[:100]
+            if label and re.sub(r'\s+', '', label) in reference(proof):
+                party['material_role'] = label
+            separate_intake_role(party, reference(proof))
             party['source'] = source_label(item, proof)
             party['source_mode'] = proof['mode']
             clean_parties.append(party)
+        cause = next((q for q in clean_questions if q['field'] == 'case_type'), None)
+        if (len(source_texts) == 1 and not clean_numbers and not any(p['role'] for p in clean_parties)
+                and not any(visual_pages.values()) and 'current_stage' not in seen and not (cause and cause['unmatched_value'])):
+            file, text = next(iter(source_texts.items()))
+            hint = contract_cause_hint(text, cause['value'] if cause else '')
+            if hint:
+                item = {'file': file, 'source': hint[1]}
+                proof = evidence(item)
+                if proof:
+                    if not cause:
+                        cause = {'field': 'case_type', 'unmatched_value': ''}
+                        clean_questions.append(cause)
+                    cause.update(question='建议案由', value=hint[0], source=source_label(item, proof),
+                                 source_mode=proof['mode'])
         return {'parties': clean_parties, 'case_numbers': clean_numbers, 'questions': clean_questions,
                 'model': model, 'files': list(dict.fromkeys(paths))}

@@ -44,8 +44,8 @@ class ContactTableContractTests(unittest.TestCase):
 
     def test_contact_ai_split_and_organization_lookup_contracts(self):
         self.assertIn("'/api/case-manager/contacts/ai-split'", self.page)
-        self.assertIn("function aiSplitContactRow(button)", self.page)
-        self.assertIn("function aiAddContactRow(input)", self.page)
+        self.assertIn("function aiSplitContactRow(button, agent = '')", self.page)
+        self.assertIn("function aiAddContactRow(input, agent = '')", self.page)
         self.assertIn("include_contacts=1", self.page)
         self.assertIn("'使用当前单位并新建'", self.page)
 

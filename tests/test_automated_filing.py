@@ -252,7 +252,9 @@ class AutomatedFilingTests(unittest.TestCase):
 
     def test_amount_conversion_does_not_round_or_strip_malformed_grouping(self):
         for value, expected in (("人民币３.５０万元整", "35000"), ("￥ 1,008.00元", "1008"),
-                                ("1，0，08", ""), ("3.00001万元", ""), ("1.00000000000000000000000000001万", ""),
+                                ("1，0，08", ""), ("3.00001万元", "30000.1"), ("1.234567万元", "12345.67"),
+                                ("12,345.60元", "12345.6"), ("0.01", "0.01"), ("0.001", ""),
+                                ("1.0000001万元", ""), ("1.00000000000000000000000000001万", ""),
                                 ("3万元至5万元", ""), ("负20元", "")):
             self.assertEqual(filing._official_claim_amount(value), expected, value)
 
@@ -361,15 +363,73 @@ class AutomatedFilingTests(unittest.TestCase):
         for role in ("plaintiffs", "defendants", "third_parties"):
             facts["party_details"] = {role: [party]}
             row = filing._party_payload(party, role, draft, facts=facts)
-            self.assertEqual(row["fddbrsjhm"], "13800000001")
+            self.assertEqual(row["fddbrsjhm"], "13800000001" if role == "plaintiffs" else "")
             self.assertFalse(party["legal_representative"]["mobile"])
             self.assertEqual(filing._filing_party_warnings(facts, [row]), [])
             row["fddbrsjhm"] = ""
-            self.assertTrue(any("负责人电话" in message for message in filing._filing_party_warnings(facts, [row])))
+            self.assertEqual(any("负责人电话" in message for message in filing._filing_party_warnings(facts, [row])), role == "plaintiffs")
             row["fddbrsjhm"] = "13800000003"
             self.assertEqual(filing._party_payload(party, role, draft, facts=facts, existing=row)["fddbrsjhm"], "13800000003")
         facts["representation_mode"] = "self"
         self.assertEqual(filing._party_payload(party, "plaintiffs", draft, facts=facts)["fddbrsjhm"], "")
+
+    def test_keep_first_phone_per_contact(self):
+        from backend.execution_court import execution_party_payload, EXECUTION_CASE_TYPE
+        draft = {"id": "draft", "fyid": "court", "ajlx": EXECUTION_CASE_TYPE}
+        party = {"name": "示例公司", "identity_type": "legal_entity", "document_number": "919999000000000002",
+                 "mobile": "020-12345678、020-12345679", "legal_representative": {"mobile": "13800000001、13800000002"}}
+        for row in (filing._party_payload(party, "defendants", draft),
+                    execution_party_payload(party, "respondents", draft)):
+            self.assertEqual(row["fddbrgddh"], "020-12345678")
+            self.assertEqual(row["fddbrsjhm"], "13800000001")
+        for separator in (" ", "，", ";", "；", "/", "、", "或", "", chr(10)):
+            self.assertEqual(filing._first_phone("13800000001" + separator + "13800000002"), "13800000001")
+        self.assertEqual(filing._first_phone("138 0000 0001 13800000002"), "138 0000 0001")
+        self.assertEqual(filing._first_phone("020-12345678-123"), "020-12345678-123")
+        self.assertEqual(filing._first_phone("138 0000 0001"), "138 0000 0001")
+        facts = {"respondents": [party], "agents": [{"mobile": "13800000003 13800000004"}],
+                 "service_contact": {"mobile": "13800000005/13800000006"}}
+        filing._filing_phones(facts)
+        self.assertEqual(facts["agents"][0]["mobile"], "13800000003")
+        self.assertEqual(facts["service_contact"]["mobile"], "13800000005")
+        self.assertEqual(party["legal_representative"]["mobile"], "13800000001")
+
+    def test_company_contact_is_written_and_checked_separately(self):
+        party = {"name": "示例公司", "identity_type": "legal_entity", "document_number": "919999000000000002",
+                 "mobile": "02012345678"}
+        facts = {"party_details": {"defendants": [party]}}
+        row = filing._party_payload(party, "defendants", {"id": "draft", "fyid": "court"}, facts=facts)
+        self.assertEqual(row["fddbrgddh"], party["mobile"])
+        self.assertEqual(row["fddbrsjhm"], "")
+        row["fddbrgddh"] = ""
+        self.assertTrue(any("单位电话" in warning for warning in filing._filing_party_warnings(facts, [row])))
+
+    def test_opponent_phone_reuse_is_limited_to_current_case(self):
+        archived = {"mobile": "13800000001", "legal_representative": {"mobile": "13800000001", "name": "甲"}}
+        self.assertEqual(filing._opponent_profile(archived), {"legal_representative": {"name": "甲"}})
+        self.assertIn("mobile", archived["legal_representative"])
+        facts = {"agents": [{"mobile": "13800000001"}], "party_details": {"third_parties": [
+            {"name": "乙", "identity_type": "natural_person", "mobile": "１３８-００００ ０００１"}]}}
+        with patch.object(filing, "_filing_phone_presets", return_value=[{"mobile":"13800000002"}]):
+            for value in ("１３８-００００ ０００１", "13800000002", ""):
+                facts["party_details"]["third_parties"][0]["mobile"] = value
+                with self.assertRaisesRegex(HTTPException, "对方当事人电话"):
+                    filing._require_opponent_phones(None, facts, False)
+            facts["party_details"]["third_parties"][0]["mobile"] = "13800000003"
+            filing._require_opponent_phones(None, facts, False)
+
+    def test_civil_review_rejects_phone_in_representative_id(self):
+        rep = dict(name="代表甲", document_type="居民身份证", document_number="138 0000 0001")
+        party = dict(name="单位甲", identity_type="legal_entity", document_number="EXAMPLE",
+                     legal_representative=rep)
+        facts = dict(case_name="１", party_details=dict(third_parties=[party]))
+        missing = filing._missing_official_required_fields(facts)
+        self.assertIn("案件名称不能仅填数字", missing)
+        self.assertTrue(any("第三人" in s and "手机号" in s for s in missing))
+        with self.assertRaisesRegex(HTTPException, "手机号"):
+            filing._party_payload(party,"third_parties",dict(id="1",fyid="demo"))
+        rep["document_number"] = ""
+        self.assertFalse(filing._civil_identity_issue(party))
 
     def test_party_payload_rejects_unreviewed_identity(self):
         with self.assertRaises(Exception) as blocked:
@@ -636,7 +696,12 @@ class FilingCertificateRegressionTests(unittest.TestCase):
                     return task
 
                 async def run():
-                    self.assertTrue((await start(job_id))["started"])
+                    with self.get_db() as db:
+                        revision = filing._execution_revision(db.execute("SELECT * FROM automated_filing_jobs WHERE id=?", (job_id,)).fetchone())
+                    with self.assertRaisesRegex(HTTPException, "对方当事人电话"):
+                        await start(job_id, revision)
+                    self.assertFalse(tasks)
+                    self.assertTrue((await start(job_id, revision, opponent_phones_confirmed=True))["started"])
                     await asyncio.wait_for(tasks[-1], timeout=5)
 
                 with patch.object(filing, "automated_filing_api_call", side_effect=api), \
@@ -1087,9 +1152,24 @@ class FilingCertificateRegressionTests(unittest.TestCase):
         self.assertTrue(checked["field_warnings"])
         self.assertEqual(checked["revision"], result["revision"])
 
+    def test_postal_address_comparison_only_reads_current_account_addresses(self):
+        job_id = self.create_job([], {"api_account_id": "owner"})
+        route = self.routes["/api/automated-filing/jobs/{job_id}/postal-addresses"]
+        record = {"bh": "id", "dzMc": "示例省示例市示例区", "xxdz": "示例市示例区示例路8号A座16楼", "sjhm": "13800000001"}
+        api = AsyncMock(return_value={"data": {"records": [record]}})
+        with patch.object(filing, "automated_filing_api_call", api):
+            with patch.object(filing, "_active_account_id", return_value="other"):
+                with self.assertRaises(HTTPException) as error:
+                    asyncio.run(route(job_id))
+                self.assertEqual(error.exception.status_code, 409)
+                api.assert_not_awaited()
+            with patch.object(filing, "_active_account_id", return_value="owner"):
+                self.assertEqual(asyncio.run(route(job_id)), {"addresses": ["示例省示例市示例区示例路8号A座16楼"]})
+        api.assert_awaited_once_with("POST", "/yzw-zxfw-yhfw/api/v1/grxx/yjsd/list", {"pageNum": 1, "pageSize": 1000})
+
     def test_direct_basic_info_writer_excludes_delete_and_parallel_write(self):
         facts = {"api_draft_id": "example-draft", "cause": "买卖合同纠纷", "api_cause_for": "买卖合同纠纷",
-                 "api_cause_code": "test", "api_cause_label": "买卖合同纠纷", "claim_amount": "1.2345万元"}
+                 "api_cause_code": "test", "api_cause_label": "买卖合同纠纷", "claim_amount": "1.234567万元"}
         job_id = self.create_job([], facts)
         route = self.routes["/api/automated-filing/jobs/{job_id}/api-execute/basic-info"]
 
@@ -1098,10 +1178,10 @@ class FilingCertificateRegressionTests(unittest.TestCase):
 
             async def api(method, path, payload=None):
                 if method == "PATCH":
-                    self.assertEqual(payload["sqbdje"], "12345")
+                    self.assertEqual(payload["sqbdje"], "12345.67")
                     started.set()
                     await release.wait()
-                return {"layy": {"id": "example-draft", "laayMz": "test", "sqbdje": 12345}}
+                return {"layy": {"id": "example-draft", "laayMz": "test", "sqbdje": 12345.67}}
 
             with patch.object(filing, "automated_filing_api_call", side_effect=api):
                 write = asyncio.create_task(route(job_id))

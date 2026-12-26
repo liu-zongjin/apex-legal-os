@@ -19,6 +19,40 @@ pair is written only if the article and thread still match. Migration 34 links
 General chat history, conversation memory, notes and browser storage do not
 receive these turns. The existing `/api/ask-article` keeps its own scope.
 
+## Single-article answers (2026-12-24)
+
+`/api/ask-article` supplies ordered, compact paragraph references within
+the article budget before considering ranked retrieval. For longer texts,
+a ranked hit on a numbered list can bring its lead and siblings into the
+selection. Model quotations still require visible text and source verification.
+Simple unambiguous list lookups can return the original directly. The local
+path checks sequence, boundaries and contiguous source offsets and retains
+the lead and each item as separate citations. An incomplete model list can
+be replaced with this original only when verified citations identify the
+group. The response then carries a warning.
+
+## AI Enhancement question entry points (2026-12-24)
+
+- The front end dispatches through `ai-question-routing.js`. The API retains
+  each existing form. Tag, category, domain and author endpoints resolve their
+  IDs through `article_ids_for_scope`. They reuse the request plan and run
+  locally. Empty selections never expand to the full library.
+- Search results and research projects pass their ID allowlists to `/api/ask`.
+  Ordinary single-document requests use the reader's paragraph checks.
+  Main, scoped and combined knowledge searches share bounded task ranking,
+  with scoped subqueries on older SQLite. Whole-set questions read short
+  selections in full. Topical library searches can expand only ranked hits.
+- Standalone and combined Fada retrieval use `rank_fada_answers`. The standalone
+  citation verifier checks the visible record number and original. Combined
+  source cards retain their evidence numbers. Per-document coverage warnings
+  count distinct cited records and exclude uncited candidates.
+- Direct chat and streaming, public case research, case database queries,
+  file retrieval and the case hub retain their dedicated adapters. The
+  local inventory shortcut matches only a pure count. Mixed MCP contexts
+  use `ai_input.fit` and report empty and failed providers separately.
+  Single-source drive and exact official lookups retain their native paths.
+  No provider or additional material access is granted by task planning.
+
 ## AI answer checks, delivery and reconnect (2026-12-20)
 
 Local lookup binds each article number to its title and selected version.
@@ -250,9 +284,10 @@ or case), reuses an idle case home or opens a separate one, and keeps existing
 tabs. Explicit navigation and reloads retain their own targets.
 The existing `return_home` action resolves the current launch preference at
 invocation time. The empty tab strip opens case home. An open drawer or
-dialog prevents reuse. Activating a tab group opens the existing overview
-scoped to its pages, including the case group. A notes-only group retains
-direct navigation. Hover, chevron and ArrowDown retain the page list.
+dialog prevents reuse. Activating a tab group by click, Enter or Space
+selects its only open page directly. With two or more pages it opens the
+group overview. Hover, the chevron, the narrow-screen count and ArrowDown
+still open the page list.
 The global shortcut still shows all categories.
 The host uses the existing `data-tab-type="case_manager"`
 attribute for navigation styles shared across views. `case-home-page` still identifies home for reminders.
@@ -263,6 +298,10 @@ IndexedDB copy takes priority on subsequent launches. The current window
 still checks sessionStorage first for its own tab snapshot.
 
 The case home projects the existing offline snapshot and calendar events.
+Boot owns the initial session check. A fresh page does not start a second
+recovery request on pageshow. On an authenticated first visit without a
+snapshot or pending edits, the case list can load alongside the dashboard,
+calendar and delivery feeds. Cached startup renders the local page once.
 Returning to a tab validates its snapshot via ETag. Unsynced edits take
 priority. A failed cache write leaves the newer data available online only.
 Procedure selection is local to the tab. The searchable menu opens on hover
@@ -307,8 +346,10 @@ reactivation.
 ## Workspace loading and verified reuse (2026-12-08)
 
 The homepage starts reminders without waiting for knowledge sidebar counts.
-`apex:app-ready` follows the initial article load and workspace setup, while sidebar
-counts finish independently. Reminder clients can request NDJSON on the existing
+`apex:app-ready` follows workspace setup and, when opening the knowledge
+homepage, the initial article list render. Restored work tabs and direct
+article links can proceed while the hidden list loads. Sidebar counts finish
+independently. Reminder clients can request NDJSON on the existing
 route. The first event includes the local deadlines and any matching mailbox
 snapshot. The second event replaces only the mail rows. Mail reads coalesce
 across callers within the existing cadence and account scope. Plain JSON
@@ -358,11 +399,12 @@ specifies a function, arbitrary URL, record ID or form submission.
 
 ## AI and extension settings navigation (2026-12-01)
 
-The extension settings menu is a responsive two-column grid. WorkBuddy opens in
-its own settings tab while retaining the existing localhost-only authorization
-flow and linked-article entry. Each extension page supplies the shared return
-control; the host accepts its message only from the active, same-origin settings
-iframe, closes that tab and reopens the extension settings menu. Standalone page
+The extension settings menu is a responsive two-column grid. The localhost-only
+WorkBuddy task center is immediately left of the efficiency menu. Its toolbar,
+welcome lesson, manual, shortcut and settings entries reuse one efficiency tab.
+Only opening from settings sets a pending settings return. The host accepts the
+shared return message only from the active same-origin extension frame, closes
+that tab and reopens the extension settings menu. Standalone page
 navigation returns through the same menu after the application starts.
 
 ## Search engine APIs (2026-12-01)
@@ -455,15 +497,20 @@ post-verification cleanup refuses caches while Git processes exist. Explicit
 manual adoption and disposable bootstrap cleanup require verified identity,
 unchanged source and no known references, with auditable size totals.
 
-## Case folder rename recovery (2026-11-29)
+## Case folder move and rename recovery (2026-12-20)
 
-The shared case-folder binding checks a missing directory against bounded direct
-siblings in its original parent. A complete scan with one matching device and
-directory identifier repairs the binding and its owned archive paths atomically;
-on macOS a creation time later than the original binding blocks inode reuse.
-Name similarity is only a suggestion, with explicit confirmation and fresh
-identity/binding checks. Replaced paths, unavailable parents, symlinks and
-truncated scans do not auto-bind. A persistent single-use notice survives
+The binding stores a private native_locator in local SQLite, captured at bind
+time or on verification of a still-accessible legacy binding. It never enters
+the binding API or creates marker files. A missing folder can be located across
+parents on macOS via a CoreFoundation bookmark (no UI or volume mounting) and
+on Windows via OpenFileById on the stored volume GUID. Only the OS may supply
+a cross-parent target. Verify the device, file ID, stable volume and birth time,
+then recheck the target and original binding under the write lock before updating
+the binding, native reference and owned archive paths together. A moved directory
+in the trash, an occupied original path or an identity conflict blocks automatic
+recovery. The bounded direct-sibling search still covers same-parent renames
+with a unique identity and a complete scan, including legacy rows without a
+native reference. Name similarity requires explicit confirmation. A persistent single-use notice survives
 background verification until the case panel displays it. Ordinary and series
 child panels share the behavior, and relative file indexes remain intact.
 The case hub also uses the same binding and verified recovery endpoints when
@@ -638,11 +685,14 @@ The court does not require separate request or facts/reasons text fields; the
 review asks the lawyer to check the uploaded pleading, without treating those
 fields as read-back failures. Hearing procedure and related cases remain flagged
 for court review because the existing basic-info API does not write them separately.
-Both writers preserve supplied and existing portal representative contacts.
-For an empty legal-entity representative phone, the current matter's first
-named lawyer supplies a filing-only mobile. The form labels this default
-separately and keeps it out of client and opponent archives. Existing phone
-presets remain available when the lawyer's number is unavailable.
+Both writers preserve supplied contacts and retain portal numbers for blank
+fields. Only plaintiffs and applicants can receive an automatic filing contact
+from the primary lawyer or presets. Opposing parties and their representatives
+never inherit phones from the lawyer, presets or past profiles. Before writing,
+the shared workbench lists opposing parties with no phone or a number matching
+an agent or preset. Ordinary and task-center drafts require explicit checkbox
+consent for these cases. Both start routes check consent for the current
+revision, without saving it in the draft or accepting it from AI facts.
 Service confirmation respects the material selection. It uses an unambiguous
 saved court address and flags an opaque sole address for review.
 
@@ -755,10 +805,30 @@ may rank source paths but cannot serve as original evidence.
 `case_folder_agent.py` ranks filenames and existing text, follows attachment
 references and permits three rounds of constrained tool calls, with up to two
 parallel subquestion reviews per round. Smart mode limits opened files (18),
-selected pages (64), visual or OCR pages (5), copied bytes and context. These
-are per-question budgets, independent of directory size. The computational
+distinct selected pages (64), image attempts (12), copied bytes and context.
+The first pass usually reads two images on an unanchored scan. Date, heading,
+signature and competing-source selections share up to five first-pass images.
+An explicit selection can use all eight requested pages. Each further planning
+round shares up to four more image attempts across its tools. A page checked
+only for native text remains eligible for a targeted image read. Pending OCR
+pages count against the same allowance. A consent retry cannot expand it.
+
+Before each additional image, smart retrieval checks elapsed time (60 seconds)
+and available model cost estimates (CNY 0.10 or USD 0.015, checked separately).
+These thresholds stop automatic expansion. In-flight calls, unpriced services,
+OCR and final synthesis can still affect elapsed time and cost. The computational
 tools in `case_local_compute.py` interpret a restricted arithmetic expression
 and support read-only table queries. No system command runner is available.
+
+For a document's own date, the initial shortlist reserves a matching title
+before cached objections or lists can crowd it out. Native day expressions,
+the first pages of a packet and signature pages guide retrieval. Up to nine
+local thumbnails from the beginning and end of one PDF can help locate red
+marks and skip nearly blank pages. Only the selected pages are read. The
+marks carry no evidentiary weight. Smart-mode excerpts preserve the date in
+context. In coverage reports, `partial_pages` counts the subset of
+`skipped_pages` with a partially legible transcription. Both prevent a
+claim of complete coverage.
 
 When several scans compete, smart retrieval shares the visual budget across
 documents. If all initial matches are lists, secondary references or rebuttals,
@@ -1066,6 +1136,16 @@ Automatic MCP is an explicit `hybrid` mode and the strategy allow-list applies
 to both planning and fallback. The default case-search preference is used for
 automatic searches without an explicit case source.
 
+Quark in ordinary AI chats uses one per-conversation selection. Explicit names,
+inline mentions and the shared file picker all use the same selection. Only a
+unique exact match can be accepted automatically. The conversation stores the
+full IDs in context.quarkScope. The memory engine compares a digest and excludes
+drive turns from cross-chat recall. The ask form includes quark_items (an empty
+array requests topic search). Legacy clients without that field retain their
+previous defaults. Local setup detects available dependencies and separates
+installation, browser authorization and verification. No web-supplied command
+or installation path is accepted.
+
 Send captures the input, model, reasoning, memory, sources and search engine
 before waiting for history persistence. Fixed presets can store source kinds
 and supplemental case MCP provider IDs. On application they use the current
@@ -1091,9 +1171,60 @@ navigation share the glass selection. Shell 417 refreshes the calculator and mem
 views, and merges old calculator tabs on session restore.
 
 
+## AI 扩展任务中心（2026-12-22）
+
+- Codex 临时任务的 `chat` 以原始下标定位导出。公开消息可带 `phase`，工具行只附类别 `kind`、已知的 `outcome` 和 `duration_ms`。首次交回普通正文的 `result_ready` 行在 64 条状态上限内保留，便于在后续追问之前显示成果。运行中返回本轮 `run_seconds`。工具参数、输出和推理不进入进度行，审批仍单独核对。长期保存的对话仅含用户与 Codex 消息，保留公开消息阶段，并用 `result_position` 记录正文交回前的消息数。
+
+- 案件中台案名旁、任务中心侧栏和案件快捷操作共用 `pleading-goals.js` 与 `pleading-composer.js`。中台通过同源草稿交接携带案件和优先材料，返回时核对来源标签类型与案件。输入时在本机按明确要求、程序地位和文件名匹配，手动选择优先，不调用模型和 OCR。
+- `task-workspace-pins.js` 将快捷操作 ID 按智能体存入本机 `stella.workspacePins.<agent>`，与六项常用卡片分开。固定入口复用任务权限、草稿冲突和本地预览检查，点击只打开对应功能。任务与历史位于独立滚动的固定列表上方。
+- 切回快捷操作时，未发送的文书草稿仅在任务页内存暂存，普通输入框清空关联、附件和要求。恢复时重新读取目录，发送前复核材料。切换智能体重新选技能和范本。禁止跨案沿用选材、范本或权限。已保存版本从本案文稿进入。
+- 传输使用 `custom` 的 `options.pleadings`。范本通过独立的 `sample` 字段传递。原生模式由智能体写入任务目录，再通过 `stella_submit_task` 交回文件名、选证和待核清单。隔离模式仅允许正文、Stella 技能说明和本地版式参数。授权按智能体及账号分开，智能体没有本机版本管理接口。
+- 每种文书的 `samples` 引用上传序号或本机常用搭配中的成员，兼容旧单份记录。按内容去重，行文参考用 `style-only-*/S序号.docx` 临时副本，S 不属于附件 A 或案卷 C。版式默认按多份测量值逐项取共识，`layout_index` 仅覆盖排版。仅套版式不提供该用途的原文。智能体以 `style_samples` 回报实际阅读的原文编号，漏报提示复核。跨文书核对所有范本的正文和旧案特征，硬性拒绝原稿、相同正文及将范本列作来源，不依据案由或文种匹配限制参考资格。
+- 单份或已指定排版的文书在交回副本上按首节及段落角色应用可识别样式，正文和证据引用保持原位。复杂页眉、旧案签章不整段复制。仅仿行文不套版。交付前以最终 DOCX 核对版式及各份旧案特征。`pleading_review.py` 只比对该文书引用的 A 附件和已实际调阅且重新验证的 C 原件。优先使用原生文字，指定扫描页可限量本机识别，不调用云端。没有原文的摘要不作为核实依据。结果的 `checks` 按类别返回交回当时需复核的差异，兼容旧客户端的扁平 `review`。核对不会修改事实、金额、引文或法律结论。
+- `pleading_actions.py` 复核任务授权，`pleading_delivery.py` 接收原格式文书并按原件编号和页段从本机整理证据。临时成果支持下载或重试保存。已存版本只写入本案实际工作成果目录的文书起草子目录，文件齐备才整体移入。对应关系存放在本机运行目录，常用搭配需主动保存。历史查看与续改重新校验绑定。编辑仅在副本上进行，`pleading_files.py` 依稳定证据标识和原段落定位我方引用，无法唯一定位时交律师核实。修改主张须逐项采纳，禁止全局替换裸数字。
+
+- 一审外部任务在 `checked_draft` 归一案由、当事人后调用 `_civil_case_name` 补空，旧的未确认核对稿在 `_job_dict` 只读补空并标注来源。纯数字案名和居民身份证栏内的手机号由核对页和后端分别检查。标的额不从事实段推算，单位电话和负责人证件不使用代理人电话。
+- 立案选材由 `_filing_folder_files` 遍历所选目录，跳过隐藏项，目录读取失败时中止并提示。两种任务中心共用 `inventory` 返回的相对路径、原件版本键和未纳入原因。`filingScope` 按所在目录列出文件数，重新扫描只保留版本一致的勾选项。路径及排除原因仅在本机核对。
+- Codex 立案工具校验通过即返回 review，任务保持 reading 和“待核对草稿”，预览及随机审批键只在临时任务中保留。模型结束本轮或断线不会撤回预览。仅本机 approve 按匹配的键和明确同意保存已核对的那份草稿，重验账号、连接权限和原件，成功后才返回 filing_id。未交回草稿的正常结束轮次可用 reply 的 retry_filing 指定当前 revision，在原会话重试。原生工具仍逐次等待授权。
+- Codex 和 WorkBuddy 交回立案草稿时，跨文件核对后只列影响填报的实质问题。Codex 在审批前运行 checked_draft，保存时重验材料。两条路径均在本机通过 complete_filing_profiles 按唯一匹配和身份佐证补空，再交给工作台检查。档案来源与人工判断分开，工具回执不返回档案，账户确认与官网操作继续由用户决定。
+- 任务中心使用 X-Stella-Materials: originals-v1。WorkBuddy 与 Codex 原生、完全访问模式通过 task_documents.py 在各任务独立目录提供完整副本。stella_read_task 返回 workspace_files、原名称及 file_id，一次交付全部所选材料。目录只给本次选材，原件路径不进入启动 URL。归档仍由本机处理。未升级客户端兼容原分段协议。临时文件按任务生命周期清理，客户端交接单独限时。
+- 所有新建任务通过 options.local_folders 增加本次材料，沿用完全访问签名，保留原任务工具和权限。立案、拆分另选主材料。归档仅在明确勾选 archive_folders 时将目录成员加入原件清单，沿用单件和总量限制。folder-select 只接受本机选择器返回的目录，按连接保留两小时的选择编号与清单摘要，发送时重新核对。浏览器拖入的目录在发送时用 X-Stella-Folder-Drop、相对路径和 folder_file 传入，task_folder_drop.py 按组建立临时目录，随任务清理。task_local_folders.py 将目录追加到原有案件范围后，保留案件编号和权限核验。未绑定案件也可调阅用户选定的文件夹，不授予案件索引权限。两种来源均按 stella_read_case_material 的任务编号与文件编号读取。起草使用 internal_folders 标记仅供分析的文件夹。
+- 智能拆分 PDF 使用 pdf-select 的单次本机凭据。WorkBuddy 与 Codex 原生工具取得整份 PDF 副本。隔离模式通过 task_pdf_split.preview_sheet 自动接收带页号的四页预览，可按物理页号复核高清原页。智能体仅提交连续页码和标题。Stella 验证原件版本、页码覆盖和分件页数，重新校验权限后在原件旁发布新目录。pdf-open 仅按所属任务和目录身份打开。保存结果时目录绑定单独写入 split_folders，随成果删除，不进入可分享内容。
+- 立案准备期间，StellaBeginFiling 只在同源工作台 iframe 暂存选中名称和请求状态。创建成功后按任务编号跟踪。已提供仅表示交付，原件版本验证和本地草稿审批保持不变。
+- 外部 AI 申请执行先处理申请书、证照和其他材料。能明确归类的裁判文书只作附件，保留版本、文件序号与勾选状态，不在模型清单、识别分段和已提供数量中。保存本地草稿时，缺少执行依据字段才按申请书引用或已知文号匹配 PDF 首页文字，不转图片或 OCR。通用裁定、保全续封和财产线索继续识别。只有裁判文书可用时仍按原流程识别。
+- 财产线索材料的 property_clues 按 document_number 保存每名被执行人的 content 和本地页码 pages，property_respondents 仍表示关联选择。换版清除旧明细。官网使用独立线索表时按人写入 xsnr，文件名只用于附件。恢复和复核检查被执行人、正文及附件引用。旧稿仅有文件名或官网已有不同内容时，提示核对原记录，不覆盖或另建。
+- Codex 隔离模式的建案和自动化立案共用分批投递。按实际报文大小、图数、字数及段数尽量一次送齐。turn/start 返回后记交付，当前轮成功结束后自动续批，中途不接受提前交回。长裁判文书可按原段号复核页图。其他隔离附件按文件聚合图文，超出单次预算可按 next_page 续读。
+- Codex 设置可提供最近的本地可见模型预览。菜单后台更新，模型与档位组合由同一账号和 App Server 的实时目录校验，发送时最多复用 30 秒内的校验目录。
+
+- 本机速览由同一按钮展开和收起，过期响应不重新展开。案件选择用统一 ApexFilePicker 和案件原件目录接口。任务页调用 case-scope 校验材料权限并绑定本次目录，本机 case-review 先展示指定接收方、每份原件相对路径及云端处理提示。提交须显式确认接收方，携带 agent_read_v1 和单次五分钟凭据，绑定本连接及全清单路径与版本摘要。取消不会发送。task_case_scope.py 只建立选定范围的相对路径和版本清单，不用 AI 增强的检索、排名、片段预算或云 OCR。stella_read_task 返回首页目录，stella_read_case_material 支持 list、search、read、image，整份副本用 workspace，隔离模式用 document 按文件批量读取，由智能体决定查词、跳页和续读。工具仅接收本任务编号和清单内文件编号，不接收路径。每次调用校验任务、授权和案件绑定，按需读取临时验证副本，变更文件须重新选材。目录和搜索不计入调阅数。WorkBuddy 交回后结束调阅。Codex 仅在原临时会话执行追问时可以继续读取，不能扩大清单。任务来源与全案索引互斥。选材路径仅在临时会话保留，不写入指令或长期成果。
+- POST /api/preferences/word-export-layouts/recognize 将 DOCX 解析为有界的排版参数和匿名分组。AI 只可指定分组编号，正文、文件名和样式名称不进入模型。保存沿用自定义版式偏好，新增可选 sample 和 document_type，保留旧版式。导出按标题、提问匹配，显式选择优先。sample.version=2 复用有序段落分类，区分当事人、请求、事实理由、致送语、签字和附件。仅保存白名单数值、字体及对齐等版式参数。连续请求编号按原序重建，同列附表仅合并空白延续格。页眉图像只测量尺寸，选择启用时从本机外观设置取律所标识。旧版仍可用，重新识别需用户选取文件并确认更新原 ID。
+
+- 案管六处表单通过 `GET /api/ai-task-center/recognition` 读取本机已连接项。原 POST 只在用户点选菜单项时携带 `X-Stella-Recognition-Agent`（`workbuddy` 或 `codex`）。服务端检查同源、回环、端口及独立连接，在本机提取文件文字，再以固定任务和本次文本调用 WorkBuddy 桌面版内置 CLI 或 Codex 隔离临时会话。两者均禁用工具，识别期间不读取案件目录，不创建任务中心会话。显式选择失败不转给其他模型。案件关联与原文校验留在本机。短信文件预览只在本机读取。底部确认导入使用 `POST /api/case-manager/judicial-messages/import`，显式选择时先查重再分析，只发送本条短信和本机提取字段。分析成功后将原文与分析结果一起入库，案件匹配在本机完成，不自动关联或创建事项。联系人分列重试沿用所选智能体。
+- `frontend/ai-task-center.js` 从本机 `GET /api/ai-task-center` 读取两项配置状态。两项相同时显示双标识，只接入一个时显示对应名称和图标。各页共用的转交泡泡仅显示「或交给 AI任务中心」，图标跟随接入状态，原操作由主按钮执行。沿用 `workbuddy_manager` 标签和 `/workbuddy-manager`。打开入口或切换智能体不会发送材料。两者都可用时优先上次选择。
+- `backend/workbuddy_connector.py` 复用任务解析、交回、确认、导出及业务写入。WorkBuddy 仍由原本机连接器领取，Codex 的授权、任务池、回执和操作记录单独保存。Codex 默认无资料库权限。新任务及补充要求由 Stella 本机页面发起，禁止将一个智能体的任务交给另一个执行。
+- `backend/codex_client.py` 通过本机 Codex App Server 的标准输入输出通信。发送材料前核对临时会话与所选权限。隔离会话不加载客户端的历史连接器，不代为保存账号凭据。`backend/codex_tasks.py` 只公开任务与授权范围内的 Stella 工具。对话和输入最多在内存中保留两小时，重启服务、变更授权或撤销连接后清除。持久化的业务记录、操作摘要和用户选择保存的结果独立保留。
+- `frontend/task-workspace.js` 和 `workbuddy-tasks.js` 复用工作区、任务详情与历史。常用排序、保存偏好和用户主动保存的指令按智能体保存在本机浏览器。建议仅匹配当前输入及文件名，切换保留草稿，仍须用户发送。两个 `/tasks/preview` 接口使用当前智能体的日程、文章或期限读取权限。期限速览合并保全、上诉和异议记录，按到期日升序分页，只查本机今天至第七天，有案件概况权限才附案名。速览只返回列表，分析文章时按用户点选的 ID 读取正文，避免入库顺序变化导致错发。
+- 「任务与历史」默认合并当前智能体的临时任务和已保存问答，临时任务在前，按同一任务的保存键在历史分页前去重。沿用本机同源任务接口，`search` 搜索用户要求、公开问答和材料名，`X-Stella-History` 仅在列表需要时提供短摘要。按原位置还原交回结果，原线程可回复时才可继续。带上问答新建只预填可核对的文字附件，不继承原材料权限。通过 `trace` 和 `activity` 按准确绑定往返，推测关联不取正文。回执只保留必要的展示信息和本地编号。`activity-file` 点击后根据操作编号、清单位置复核材料权限、所属案件、文件记录及摘要，调用既有案件文件定位入口。案管识别按表单区分，跳转功能页不代表识别已保存。
+- `backend/task_results.py` 按智能体在各自的连接器目录维护可选 `results.sqlite3`。Codex 临时会话只在内存中。WorkBuddy 临时恢复记录与成果库独立。用户可通过 `X-Stella-Retention` 选择 7、30 天或长期保存，`X-Stella-Layout` 记录 Word 版式。只保存结果、任务要求、允许的对话与必要的元数据。原件、任务令牌、工具参数、审批对象不入成果库。查询、启动及定时清理过期副本。复用已有任务操作路由的 save、history、saved、modify、saved-export。操作明细仅按任务摘要键关联，无法推断旧记录正文。
+- `backend/codex_history.py` 仅在用户开启客户端接续时调用 Codex CLI 注册本机 `stella-history`。独立的 `codex_history_stdio.py` 只访问 `POST /api/codex/history-call`，此端点与 WorkBuddy 传输一样使用回环地址和独立凭据校验，拒绝浏览器及转发请求。在同一账号和授权下只读逐条分享的结果或按随机编号领取的临时内容。内容更新后需再次分享。更改连接权限、断开连接、关闭读取均使旧授权失效。交接内容留在内存，按页取完、来源到期或最多 10 分钟后清除。打开新对话仅预填通用指令和编号，不恢复隔离线程。补充材料与交接通过 multipart 的 supplement、handoff 提交。
+- 任务中心在展开模型菜单时按需读取当前连接器的目录。Codex 追问和思考强度菜单共用同一刷新流程。关闭菜单、切换智能体后忽略迟到的响应。目录没有后台轮询。
+- WorkBuddy 的 handoff_models 可附带白名单字段 credit_multiplier、efforts、default_effort、context_windows 和 default_window。缺少窗口档位时可单列 max_input_tokens 输入上限。以上仅用于展示目录信息。繁忙程度、实际消耗和会话档位由客户端提供，任务仅保留模型标识及名称。
+- 快捷操作中心以快捷操作 ID（案件工作流使用 workflow ID）区分默认模型。两个智能体的 settings 和 Codex 连接检查返回 model_defaults。本机 POST /api/{agent}/tasks/model-default 逐项校验并原子更新各自连接器目录的 quick-models.json，只保存操作和模型标识，空模型清除该项。已指定时发送区改选仅本次生效，未指定时沿用浏览器原有偏好。显式复用的 Codex 指令可携带当次模型。发送仍走原有模型请求头与权限检查。
+- 已连接的 WorkBuddy 设置以 handoff_models 返回本机产品缓存中任务模型的标识与名称。浏览器按建案、立案、其他任务分别保存偏好。WorkBuddy 新任务可带 X-Stella-Model，后端对照目录校验并绑定到该任务。指定模型时先打开 workbuddy://home，短暂等待后重新检查授权和待领取状态，再打开唯一一条携带任务编号及 model 的链接。跟随 WorkBuddy 时直接打开任务。requested_model 仅表示预选名称。复制指令不含模型或思考强度。实际选择以 WorkBuddy 发送时为准。
+- Codex 任务中心通过 `POST /api/codex/check?models_only=1` 读取 `model/list`，保留旧的 `models` 列表并提供 `model_options` 中的模型名称、可用思考强度和默认档位。新任务使用可选的 `X-Stella-Model` 与 `X-Stella-Effort`，本机只记忆新任务偏好。继续对话可通过 `reply` 的 `model`、`effort` 调整后续轮次，执行中的补充要求沿用当前参数。
+- stella_read_task 的 overview 返回附件页码范围，find 可按原生文字定位并续查，不计作已读。普通分析 PDF 仅登记物理页，按请求解析文字或页图，在锁外渲染后复核任务和授权。普通结果可随时交回，写入和结构化草稿按实际已读页集合核对。临时附件仅供本次任务，Codex 活跃追问沿用原授权。研究来源为可选范围，检索结果可分页，Codex 的研究正文读取须同时满足权限和同类命中。
+- backend/codex_modes.py 为任务中心新建的 Codex 任务默认请求原生能力，在独立临时目录中使用工作区写入、网页检索和按需审批。隔离模式仍适用于旧客户端。完全访问须经同源页面单独确认，凭证绑定授权、任务内容和选材信息，两分钟内单次使用。续问沿用线程权限。原生工具可以读取工作目录以外的文件，Stella 接口授权仅约束 Stella 数据入口。命令和插件确认只接受单次，权限扩展最多本轮。用户选择的普通附件和按需调阅的原件只提供副本。交回文件只按任务临时下载，不进保存的回答或历史连接。
+- Codex 隔离会话要求显式传入 baseInstructions 和 developerInstructions。前者仅标明智能体并尊重用户偏好，后者说明任务协议与授权。用户和智能体消息完整保留，进度独立淘汰。单次任务要求最多 1 MiB，普通结果不按字数截断，连接器按报文大小拒绝超限传输。
+- 任务中心导入文章时，clean_ai_summary 只复用内容清理和异常检测。摘要不受 AI 增强的编号和长度模板限制。原文引文、重复结论、智能目录和待审核状态仍按知识库写入接口核验。
+- 从任务中心发送建案或立案任务后，工作区仅在对应 iframe 内存中关联智能体与任务编号，复用同一任务页，保留其他表单。原页通过各自授权的任务详情接口读取进度。隐藏时暂停轮询，重新显示时刷新。只统计成功返回的不同材料片段，目录与检索不计入阅读量。最近十份读完的材料保留时间，Codex 可显示公开消息。
+- 新建案件抽屉复用 case-intake.js 的原生核对卡片。点选委托人后仅预选未手动决定的项目，任务中心跳回同一页。保存时按保留的当事人重算委托人下标，reviewed_draft 通过原草稿校验和同一任务的幂等确认，独立页旧版选择仍兼容。
+- 建案材料使用 stella_read_task 原授权和审计通道。交付进度与委托人选择、最终建案确认分开。
+- 立案复用原有保存审批和本地任务回执，按回执编号载入原生表单并逐项回填。此路径不调用 Stella 的识别模型，不启动官网写入。
+- Codex 建案沿用委托人选择和确认流程，其他业务写入逐次审批。立案仅回填待核对的本地草稿。手机接入、定时任务和外部研究来源仍走 WorkBuddy。
+
 ## WorkBuddy local connector (2026-11-24)
 
-The Settings entry explicitly registers a local stdio MCP tool with WorkBuddy.
+The explicit connect action registers a local stdio MCP tool with WorkBuddy.
 A small version-independent launcher uses the existing Python installation and
 the already-running Stella service. Supported desktop launchers can wake
 Stella on connection refusal. The service binds every tool call to the current
@@ -1104,12 +1235,243 @@ library logic inside a read-only snapshot. Case and schedule queries return
 only their allowed fields. The settings list uses the shared extension card.
 First successful registration can request the installed WorkBuddy desktop app
 through a same-origin, loopback-only launch route with a fixed app identity.
+GET and PUT settings report the local grant (`enabled`) separately from the
+matching WorkBuddy entry (`registered`). The read-only check distinguishes
+`registered`, `missing`, `unavailable`, `conflict` and `invalid` in `connection_state`.
+A match does not verify trust or login inside WorkBuddy. A revoked grant with a
+matching entry opens permission selection. A browser preference can remember
+that the user chose limited access. It never authorizes a tool.
 Shell 410 caches the guide to finding, pinning and using the separately installed
-Skill, and the custom MCP setup guide. The 11 opt-in scopes govern the custom
-MCP; new scopes default to off for existing profiles. Expanded resources use
+Skill, and the custom MCP setup guide. Eleven read scopes and four independently opt-in add operations govern the custom
+MCP. New scopes default to off for existing profiles. Expanded resources use
 fixed read-only queries and paginated results, with index-only file text and
 saved local invoice export metadata. Personal Center remains independently
 locked. Schedule aggregation groups complete results by type or month.
+Schedule details keep the 12-row default and expose `next_offset` for continuation.
+The article-details grant includes `recent_articles` in `stella_read_records`.
+It projects collection metadata ordered by timestamp and ID, ignoring UI pins.
+`article_text` accepts `article_id` or the legacy `record_id`. Registration
+recognizes an older directory alias only when it identifies the same launcher
+filename and runtime connector directory. The independently installed Skill
+uses its own login and is outside the MCP permission and revocation boundary.
+
+The local task center lists reads, writes and connection changes. The Skill's
+client identifier is an attribution hint on authenticated local requests only.
+It confers no authorization. The history route is restricted to the local UI.
+The runtime connector directory stores summaries and write receipts in a
+separate SQLite file. A unique per-grant, per-tool request key is reserved
+before execution. Identical successful retries return the original IDs. A
+conflict, failure or interrupted execution does not silently retry a write.
+No request body, attachment, prompt, query string or credential is retained.
+Read and connection history is periodically trimmed to 5,000 unkeyed rows.
+The browser-only history groups events before pagination. An additive
+activity_task table in the connector database maps receipt IDs to opaque
+handoff keys and optional linked case IDs. Standalone write retries share
+the same per-grant operation key. A read-only fallback marks inferred
+legacy groups only after a matching handoff and pickup within the task
+lifetime. Overlapping starts stay separate. Independent shortcut launches
+are folded per day and label, never counted as executions.
+Category and operation kind can match an intermediate step. Status uses
+the last step. POST /api/{workbuddy,codex}/activity/search accepts keywords
+and/or an exact positive case_id in the request body. A matching task binding,
+case link, linked todo or returned case ID on any step selects the complete
+group before pagination. Keywords search only projected local metadata.
+The task center keeps the selected case across temporary tasks, saved results,
+favorites and operation history. For a confirmed intake, the write receipt
+supplies the new case ID before local result retention. Task type filters use
+the fixed catalog title for actions sharing the custom task kind, independently
+of the workflow keys used for workbench delivery.
+A read snapshot combines connector receipts
+with existing local filing jobs in the server-assigned WorkBuddy namespaces.
+Filing rows identify local form preparation only. The court submission state
+is outside this history. Page details use the saved summary and bounded local
+lookups for linked titles, file names, case numbers and filing metadata.
+Raw receipts, filing facts and credentials stay off the response. The temporary
+browser task list can also show the associated or proposed case title.
+The four tools directly add cases, text or public URL articles, todos and individual files
+without an approval queue. They cannot replace a folder binding or change an
+existing record. The read-only bulk action preserves saved writes and pending
+write selections. A separate explicit full-access action describes and saves
+all eleven reads and four additions together in one request. Submissions allow 6 MiB transport frames for up to 4 MiB of file bytes.
+Ordinary reads and responses retain the 64 KiB limit. A selected task page can
+return up to 2 MiB including one JPEG. Submission frames can contain a case draft.
+
+The task center and new-case drawer share the same local shortcut catalog. Browser
+requests to /api/workbuddy/tasks create or inspect temporary work. The launcher
+prefills a short instruction and a random task identifier. Free text, paths,
+filenames and case data stay out of launch URLs. Users send the draft themselves.
+Copying a shortcut alone retains direct conversation behavior. Copying the
+composer short sentence carries the task identifier without launching WorkBuddy.
+
+WorkBuddy tasks last up to 30 minutes from creation, with at most six
+active and sixteen total. Only the browser can list, cancel or confirm them.
+The connector checks the original grant and identifier for stella_read_task
+and stella_submit_task. Updated clients expose complete temporary copies of selected
+uploads. Older clients retain the text and image protocol. Archive requests bind the supplied originals to the selected
+case and file identifiers. Existing write tools use the request key and actual
+receipts. A staged case becomes a draft. Saving it requires an explicit browser
+choice of clients or an unassigned decision and confirmation.
+
+WorkBuddy recovery uses sealed local manifests and a separate material file in
+the connector runtime. Revalidate the grant, original deadline and temporary
+directory identities on restart. Do not replay interrupted writes. Revocation,
+cancellation and expiry invalidate recovery. Ordinary file copies and draft
+documents remain in task-owned OS temporary directories. A separately sealed
+directory receipt lets the service check folder identity and clean up these copies
+even after grant loss. Unverified directories are left untouched. Codex sessions remain
+process-local. Both agents keep separate recent indexes in activity.sqlite3
+with only digest, owner, fixed task type/title and creation time. A same-origin
+list with X-Stella-Recent=1 adds past metadata keyed by exact task digest.
+Show eight rows and link to history for older work. Saved bodies are fetched
+on demand with the original account check. Never infer a task from similar names.
+
+The existing workspace watcher uses a per-tab launch timestamp, never a stored
+task ID, to resume after reload. On first successful stella_read_task pickup,
+workbuddy_return.py requests OS focus only from a foreground WorkBuddy instance.
+The same-origin apex:workbuddy-tasks event carries {items, past}. The frame also
+accepts the previous live array. Show only matched operation receipts, including
+optional task_id on supported standalone reads. Keep notifications generic and
+out of the public message feed. The bridge retries only refused connections and
+the explicit pre-dispatch runtime restart gate.
+
+On loopback, the workspace accepts version 1 `apex:workbuddy-draft` only
+from its active same-origin case, file, archive, workflow or filing tab. The
+payload is a draft with an allowed kind and, for case-scoped tools, the tab's
+caseId. Filing includes filingType, path, subfolders, browse, bound and optional
+selected relative paths. The host's own AI and knowledge controls pass text
+and supported sources directly. An in-memory slot on the single task frame
+holds the latest request until the composer is ready. No source data enters
+a launch URL or saved tab data. Opening an entry does not run an instant
+shortcut or create a task. Changed drafts require an explicit replacement.
+The filing inventory rechecks the case binding and selected directory scope.
+Existing checkmarks transfer by relative path, excluding newly discovered files.
+
+Case workbench AI actions send an in-memory `case_workflow` draft with workflow,
+caseId, caseTitle, paths, text and an optional plain-text attachment. The task
+center and its seven case shortcuts use the same editable goals. They submit as
+`custom`, without AI Enhance presets, native ranking, OCR settings or model
+budgets. Explicit paths go through case-scope and recipient-specific case-review.
+An automatic file choice in the native diagram tool grants no folder access.
+The server validates options.workflow against CASE_WORKFLOWS. It labels the
+handoff without placing case titles or request text in the launch URL. The local
+case-results operation lists live and saved summaries by agent, current grant or
+owner, case ID and workflow. The case-record operation rechecks grant or owner,
+scope and workflow on every read and promotion. task_case_output.py validates
+structured replies and supplies the same records and file writers as native AI.
+Each business page owns the only result view and toolbar, with inline author
+attribution. Never add a separate task card or embed another workbench for
+an extension. General answers open in AI Enhanced with the normal attachments.
+Filing, intake and write actions use their original review and receipt flows.
+Viewing does not save, overwrite existing work or call a model again. Explicit
+edits or case exports can create a separate normal record under a stable ID.
+Temporary replies expire or disappear on restart. Only structured workbench
+outputs enter the business pages. Never infer events from Markdown tables.
+For case_visualization, options.diagram_templates carries explicit template IDs.
+An empty array requests automatic choice. A recommendation-only request returns
+ranked entries for the native template selector. task_visualization.py supplies
+template guidance, checks one result per template and reuses the native layout
+validator. The stella-visualization-v1 result is a JSON string containing
+diagrams or explicit material gaps. Source names and quotes are display-only,
+never trusted as native verified citations or file handles. Only a unique match
+to an authorized, unchanged local source can enable its preview. The native
+visualization page owns the diagram canvas and file export controls.
+Native submissions, reviews and exports keep their existing routes.
+
+AI Enhance passes a selected article's ID and display title in the in-memory
+study draft. On explicit submission, both agents accept `article` in
+`options.sources` with a positive `article_id`, mutually exclusive with
+`knowledge`. The server checks `article_details`, looks up the title and plain
+body by ID and delivers the text through sequential task pages. The agent
+cannot use this source to query other articles. An unavailable or empty article
+stops preparation. Removing the selection leaves full-library search off.
+
+Recent task results and Codex messages use the AI panel's Markdown renderer
+without interactive AI-history citation markers. Copy preserves the source.
+The existing per-agent export operation checks task access and exports a stored
+result or a revision-matched Codex reply as Markdown or formatted Word. It
+never needs a new AI conversation. The AI panel's Word picker and saved layouts
+are shared. Download-center case saves require an explicit destination choice.
+Knowledge packages retain their original ZIP behavior.
+
+The composer uses ApexCasePicker and the same question definitions as the
+AI panel. Study tasks record the user's source choices. A scoped task read
+can retrieve knowledge snippets, published Fada answers and indexed passages
+from the selected case. The connector checks the grant on each read, requires
+each selected searchable source to be queried, and keeps references to hits for
+the optional Word package. WorkBuddy handles analysis and any external search.
+Study and custom tasks direct external searches to authorized WorkBuddy MCP
+tools without forwarding Stella provider settings. Only selected local sources
+are valid for stella_read_task. Stella cannot verify external tool execution.
+
+For filing, only the local browser selects folders, lists files and chooses
+the versioned entries for a new task. The task center defaults to automatic
+selection of the civil or enforcement template. Only selected documents inform
+this decision. A linked objection-suit case type can resolve an otherwise
+unknown automatic selection. Mixed or unclear selections require a choice.
+A complaint without an enforcement application corrects the former enforcement
+default. The server rechecks main document categories and scanned application
+transcripts before saving. The connector receives file identifiers
+and selected content. It can return reviewed fields and classifications, never
+paths, payment confirmations, court identifiers or submission commands. The
+server checks the file versions and maps each identifier exactly once into a
+new local automated_filing_jobs record. A receipt opens the corresponding
+review tab by job_id. The job persists after the temporary task expires.
+Execution applications retain the filing workbench's original-section and
+version checks. The user initiates any official draft write in the workbench.
+
+Mobile instructions use
+WorkBuddy's same-account desktop connection and a user-pinned conversation.
+Stella does not create a remote endpoint or change the device's permissions.
+The Stella capture conversation treats public legal links as knowledge and
+private pleadings as case intake, with choices for ambiguous shares. Article
+creation accepts a URL under the existing grant. Public retrieval checks every
+hop, pins public addresses and never opens an authenticated browser. Missing
+text and uncertain intent fail before insertion and allow a corrected retry.
+
+Desktop, phone and standalone callers use Stella's web importer to parse
+the public response. The WeChat fetch budget allows 12 MiB for its page shell.
+No embedded image fetch, JavaScript execution or authenticated session is
+needed. The sanitized HTML and byline stay in the local request cache. Only
+text and a bounded list of heading hints reach the WorkBuddy conversation.
+These responses are transient, scoped to the grant and operation, limited to
+eight sources with a 20-minute validity period and excluded from receipts.
+Final submission reuses the source and request IDs. The managed launcher
+requires WorkBuddy's outline, summary and knowledge extraction. Verified
+headings bind to blocks and line breaks in source order. Positions and the
+content hash in app_preferences let the reader and offline snapshot use those
+levels without modifying the HTML, citation offsets or duplicate key. Edits
+invalidate the positions. Plain text is identified in receipts. The article,
+outline, paragraphs, verified evidence, pending claims and completed WorkBuddy
+job commit together. A rejected analysis
+can be corrected under the same operation ID. No provider fallback is scheduled,
+including for unresolved taxonomy matches on this imported revision.
+
+The WorkBuddy stdio launcher advertises article_worker=stdio-v1 to the local
+service and runs a one-shot BGE worker after commit. Only a successful receipt
+under the current grant and request can select the article. The worker uses
+the shared CorpusIndex with read-only business data, writes to the disposable
+local cache and verifies article and card readiness before returning success.
+Retrying a receipt can finish indexing without repeating the insert. Legacy
+launchers keep the local queue and rule-based outlines until refreshed.
+Pending cards remain ineligible for approved-knowledge search.
+The same-origin settings action explicitly installs the pinned BGE encoder if
+needed, then requeues the local sweep. No article is sent to the model host.
+On startup the generated standalone launcher can be upgraded in place without
+changing the existing WorkBuddy registration or grants.
+
+The case tool records parties with explicit representation or an intentional
+unassigned choice. Direct WorkBuddy conversations obtain any missing decision
+in the conversation. Staged intake obtains it in Stella.
+The ordinary case transaction inserts new profiles or links existing profiles
+without updating them, checks supplied case data and records each claim.
+The contact array uses the normal contact editor's six groups and one row per
+contact. Older free-text inputs require unambiguous attribution. Ordinary case
+details display existing claims in the memo preview without copying them into
+the editable memo. Series claim editors and storage remain unchanged.
+The receipt reports counts of verified fields, never raw party details. A 422
+during case input validation leaves a failed activity but allows a corrected
+submission with the original operation ID. Saved cases expose their basic
+details even before client selection. The existing edit guard remains in place.
 No business migration, second index, or result cache.
 
 ## Unmatched law review (2026-11-24)
@@ -1171,8 +1533,9 @@ Manual and scheduled scans register their task, recover interrupted database rec
 ## Orientation and library law checks (2026-11-23)
 
 The welcome guide in `stella-welcome.js` uses the top layer when available.
-Model setup precedes AI intake. Manual entry remains independent. Each task
-loads one local MP4 from `welcome-videos/` using a revocable blob URL for
+Model setup precedes AI intake. Manual entry remains independent. The WorkBuddy lesson
+shares the static `stella-local` diagram in `workbuddy-guide.js` with the connection guide.
+Each other lesson loads one local MP4 from `welcome-videos/` using a revocable blob URL for
 offline seeking in WebKit. Captions and close-ups use the video timeline.
 Reduced motion disables autoplay and close-ups. The guide pauses when hidden
 and opens a real destination only on explicit request. Returning home or
@@ -1409,6 +1772,18 @@ Messages and GenerateContent. The catalog cannot set an endpoint.
 streaming and ordinary calls. Custom Chat Completions and
 Responses providers can declare `reasoning_models` by exact model ID.
 
+## First AI connection (2026-12-20)
+
+The AI API page uses the provider catalog's `setup_supported` flag for official
+DeepSeek and Qianwen addresses. On explicit submission, the same-origin
+management action `POST /api/ai-providers/{provider_id}/setup` verifies the
+selected model with a short test before saving a new local key. It reuses an
+existing key without replacing it. Redirects and arbitrary endpoints are
+disallowed. Only `enable_model` may unhide the recommended model and only
+`make_default` changes the global default. A changed configuration during
+verification aborts the save. The existing API manager handles custom
+endpoints, key replacement, purpose overrides and model visibility.
+
 ## AI model discovery (2026-12-16)
 
 The settings and AI workspace read the shared catalog immediately. The same-origin
@@ -1561,6 +1936,19 @@ relief and an objection ruling to the present suit. The review shows separate
 verbatim excerpts for that decision; OCR retains its original-review warning.
 Visual-only material continues through the model and its marked visual citation.
 
+Native recognition and task drafts share the material guidance in
+`backend/intake_materials.py`. A transaction can support a suggested cause
+without establishing a procedural role. Contract labels (`material_role`) and
+task excerpts (`case_type_basis`) are review-only. A single textual agreement
+can supply a missing or broad cause when the relationship is unambiguous.
+The shared review derives an editable title from the parties and cause.
+Both review paths keep the heading, selection count and section navigation
+outside the scrolling drawer body. Choices update in place. The first client
+selection preselects named nonclients and populated rows, respecting prior
+decisions and existing native field values. Unmatched empty values remain
+unselected. Task confirmation preserves the original selection and approval
+checks. Neither path persists review metadata as party roles or case notes.
+
 ## Runtime
 
 APEX is a single-user hybrid macOS application distributed as `dist/Stella.app`. The AppKit shell
@@ -1619,8 +2007,11 @@ splitting and registers the contact split endpoint at its original position.
 `case_manager.py` keeps its existing contact parsing exports;
 saved records and the contact response shapes are unchanged.
 `case_notice_recognition.py` owns text and upload recognition for hearing and
-preservation notices and opposing-party documents. `case_manager.py` still
-registers the endpoints and matches recognized fields with existing cases.
+preservation notices and opposing-party documents. `case_manager.py`
+registers the endpoints. `case_notice_matching.py` matches notices to active
+cases. `case_manager_audit.py` records changes in the caller's transaction.
+`case_reminder_records.py` reconciles reminders and judgment deadlines, and
+`case_hearing_ledger.py` links hearings to case research records.
 `case_manager_statistics.py` builds the `/api/case-stats` response with the
 same SQLite adapter. Both modules share the case value normalization in
 `case_manager_values.py`. `case_manager_queries.py` supplies the case list,
@@ -1632,6 +2023,70 @@ initialization. Numbered migrations remain the application schema baseline.
 the macOS Calendar and Contacts adapters. Case and series routes call it through
 the existing per-case lifecycle hooks. First-judgment appeal creation stays in
 the case ledger.
+
+The application mounts routers in request matching order. Domain modules
+own request models, handlers and their own dependencies. New endpoints for
+these domains belong in the corresponding router. Keep startup and shutdown,
+middleware and shared runtime configuration in `main.py`. Pass live adapters
+to routers that use application services instead of importing the entry point.
+The API contract records the source file for each method and path.
+
+- `access_routes.py` manages login, biometrics, access links and sessions.
+  `server_routes.py` handles status and restart requests. The home reminder
+  center uses `home_reminder_routes.py` for totals, pagination and links.
+  `interest_routes.py` handles recognition for the interest calculator.
+- `ai_provider_routes.py` manages provider settings. Read the current default
+  model when handling each request. `ask_ai_runtime.py` handles fallback,
+  streaming and continuation. `ask_progress_routes.py` owns progress,
+  cancellation and result recovery for a request.
+- `ask_routes.py` and `ask_combined_routes.py` expose the knowledge and
+  combined question workflows. `ask_knowledge.py` coordinates source selection,
+  exact lookups and evidence collection. The local, legal, company and personal
+  collectors use the scope and evidence types in `ask_evidence.py`.
+  `ask_research_answer.py` builds the answer and verifies citations.
+  `ask_history_routes.py`, `ask_export_routes.py` and `word_layout_routes.py`
+  manage history, downloads and reusable document layouts.
+- `case_file_parser.py` reads local files and enforces the cloud OCR choice.
+  `research_records.py` saves project records and attachments.
+  `research_exports.py` renders questions and article packages.
+- `article_store.py` owns article insertion, deduplication, indexing and
+  filtered lists. `article_summary.py` refreshes summaries. `domain_jobs.py`
+  runs background classification against the current taxonomy.
+- `preference_routes.py` provides saved views, tool order and search defaults.
+  `case_library_routes.py` uses the same default case sources as the question workflow.
+  `national_law_routes.py` shares the scan workflow with the scheduler.
+- `search_provider_routes.py` and `ai_strategy_routes.py` handle search settings
+  and versioned AI strategies. The debug route calls the production question handler.
+- `article_import_routes.py` mounts the submission and local file endpoints
+  on either side of the catalog. Feishu uses the same URL importer.
+  `article_proxy_routes.py` shares the bounded image fetcher with Word export.
+  `author_routes.py` manages author names and tags.
+- `explore_routes.py` handles search and verified imports, `radar_routes.py`
+  handles monitoring and digests, and `explore_workspace_routes.py` handles
+  saved searches, sources and keywords. The Explore page loads its styles and
+  classic scripts in document order.
+- `brand_routes.py` and `page_routes.py` serve brand assets and standalone pages.
+  `document_schema.py` holds the legacy document initialization.
+  `document_authorization_routes.py` shares renderers with document generators.
+- Case option lists and party records live in `case_manager_options.py` and
+  `case_party_directory.py`. Judicial inbox, judgment reminders and case
+  outputs live in `judicial_inbox.py`, `judicial_judgment_reminders.py` and
+  `judicial_message_outputs.py`. Series definitions, schema, queries, record
+  edits, bulk actions and workbook handling live in the corresponding `series_*`
+  modules. The series table scripts are assembled by `frontend/source-bundles.json`.
+- `judicial_document_routes.py` calls `judicial_documents.py` to stage and
+  archive files. Court, Guangdong electronic delivery and Guangzhou
+  arbitration use separate `judicial_delivery_*` adapters.
+- `automated_filing.py` coordinates intake and review. `filing_jobs.py`
+  manages job state, progress and recovery. `filing_profiles.py` applies
+  contact defaults and `filing_payloads.py` maps reviewed fields to court
+  values. `filing_reference_routes.py` exposes local reference data and
+  `filing_court_routes.py` manages court drafts under the job's account.
+  `filing_documents.py` owns recognition and local OCR. `filing_causes.py`,
+  `filing_parties.py`, `filing_materials.py` and `filing_readback.py` handle
+  cause selection, identity matching, attachments and draft reconciliation.
+  Existing imports from `automated_filing.py` remain available to execution
+  filing and task services.
 
 Article-library domain and custom-tag HTTP routes live in `domain_routes.py`
 and `tag_routes.py`. Domain review and the background classifier reuse the
@@ -1645,7 +2100,7 @@ watch requests to the current radar runner and shares article import with
 the radar inbox. Both surfaces use the existing SQLite adapter.
 `radar_tasks.py` owns task records and the SQLite claim, retry and result
 transactions. `radar_digest.py` builds and stores the daily brief and handles
-Feishu delivery. `main.py` keeps the scheduler lifecycle and route registration.
+Feishu delivery. `main.py` keeps the scheduler lifecycle and mounts the monitoring routers.
 `national_law_workflow.py` handles the regulation library, scan lifecycle,
 review, apply and rollback operations. `national_law_documents.py` loads the
 official Word documents and court minutes used by that workflow.
@@ -1819,18 +2274,12 @@ partial checkpoints are visibly distinct from delivered and professionally revie
 results. UI shell 279 and bootstrap 2026102302 publish the additive entry without
 clearing business data or offline queues.
 
-Windows development uses the same FastAPI/frontend implementation with a Tauri/NSIS
-bootstrap under `windows-installer/`. A small frozen worker validates signed,
-content-indexed components before activation; runtime data remains in a separate
-LocalAppData profile. Platform-only capabilities are explicit and leave Mac
-behavior intact. Manual SMS preview/confirmation reuses existing analysis without
-automatic case writes. The shared public message feed is unchanged. Development
-CI is not a public release or a completed Windows acceptance test; see
-`docs/WINDOWS_BOOTSTRAP.md` for trust boundaries and remaining release gates.
-The separate production candidate workflow uses a stable public trust root, builds
-all four clean components and verifies NSIS paths, native dependencies and an
-actual component upgrade. Local signing and explicit public publication remain
-separate from CI; private release signing material never enters the runner.
+Windows runs the shared FastAPI/frontend implementation in the browser from
+source. The maintained deployment checks are Windows browser and source storage
+safety, and the macOS source desktop on Apple Silicon and Intel. See
+`docs/SOURCE_UPDATE_CHANNEL.md`. The historical Tauri/NSIS installer and frozen
+components in `docs/WINDOWS_BOOTSTRAP.md` are retired. Retain existing user data.
+No installer build, signing or diagnostic report branch is part of source updates.
 
 - `native-shell/`: window lifecycle, macOS menus and shortcuts, notifications,
   permissions, downloads, clipboard, biometric bridge, and WebKit recovery.
@@ -2058,6 +2507,20 @@ Shell v245 refreshes these assets while retaining offline records and drafts.
   launchd agent. File deletion accepts only generated names directly inside the
   configured database or uploads backup directory.
 
+## Court accounts
+
+The court settings PUT accepts optional `add_account` to reject duplicate accounts
+and `expected_account_id` to reject stale edits. In the same account switch lock,
+adding and activating an account, switching accounts and clearing credentials
+pause dossier jobs and stop the old login, sync and browser before changing
+the active account. Passwords and sessions are per account. OCR credentials,
+sync settings and the download directory remain shared. Browser login success
+requires a portal page outside the login flow, a live token and a successful
+authenticated response. Old tokens without a verified account binding cannot
+start background sync. Offline court lists and search suggestions use the
+active account. Quarantined copies (account IDs prefixed with `quarantine_`)
+and their attachment/audit rows are excluded from case AI snapshots.
+
 ## Online reading downloads
 
 `backend/court_dossiers.py` owns `/api/case-manager/court-online/readings`
@@ -2215,6 +2678,12 @@ first launch of this version. Changing the setting starts a new window, with a
 archive workers compare the portal's delivery timestamp and the SMS receipt
 timestamp before selecting automatic work. Explicit archive actions keep their
 existing behavior.
+
+SMS archival checks first-instance civil dismissal rulings for both an operative
+dismissal and an explicit ten-day appeal notice in native text. A distinct ruling
+source key preserves the ten-day period on case edits. Without a recorded date,
+only a confirmed receipt on the SMS day for the same link permits a provisional
+ruling deadline, labeled for verification. The case service field stays unchanged.
 
 Judgment reminders share the State Council holiday calendar in
 `backend/legal_deadlines.py`. Case-number saves and confirmed Court Online
@@ -2581,7 +3050,14 @@ exports invoke only their requested renderers.
 Its picker messages are version-1 `apex:workflow-status`, `-assign`, `-selection`,
 `-clear-selection` and `-picker-ready` (same caseId/paths/itemCode shape as archive
 picker messages). Source pickers can set `allowMultiple` in `-status` for checkboxes
-that retain their state across folder navigation and search. Host opening uses
+that retain their state across folder navigation and search. Timeline intake
+opts into direct selection with `timelineSelection: {paths, folders}` in
+`apex:workflow-status`. The picker includes `changes: {added, removed, folders}`
+in its selection message. After local classification the workbench sends
+`apex:workflow-selection` back to that frame with the resolved file paths and
+checked folders, without echoing a new change. Only individual file paths go
+to the task. Inherited files count towards the 40-file limit on append.
+Other pickers retain explicit assignment. Host opening uses
 `apex:open-case-workflows`, accepted only from
 a case-manager frame; case changes use `apex:case-workflow-case-selected` from the
 registered workflow frame. Hidden pages pause bounded serial polling.
@@ -2650,10 +3126,31 @@ case folder/`#下载材料`. It registers source metadata in `case_manager_files
 checks folder availability and duplicate imports before contacting the printer,
 and revalidates the binding at each write. The scanner page shows save progress
 and the destination after completion. Device originals remain read-only.
+Local scanner PDF and ZIP downloads use unassigned download records. Their file
+responses carry `X-Stella-Save-Directory: downloads` so the macOS save panel
+starts in Downloads even after a case folder was used.
 
 ### Case fact timeline
 
+Cancelling a failed or interrupted timeline records `cancelled` with
+`timeline_dismissed`. The workbench returns to the completed parent or latest
+completed timeline, or reopens material selection if none exists. History
+remains accessible. A confirmed selection posts `reselect_timeline_id` and
+selected paths to the existing task creation route. It snapshots the current
+files, carries forward exclusions and omits unchecked files from later automatic
+addition. For an append it validates the original parent revision and inherits
+only that parent's reviewed events. Resume still verifies the original hashes.
+
 `backend/case_timeline.py` provides literal-citation validation, date precision, review normalization and deterministic chronological exports. `timeline` jobs reuse workflow material snapshots and parsed-source hashes, process every chunk in checkpointed batches, and optionally compare a reference legal document using the existing fact-check engine. Sorting bounds for month/year/ranges are internal only; unknown and relative dates are not inferred. Date differences and duplicate candidates require human review.
+
+The timeline tab lists only this case's timeline jobs, including completed
+agent deliveries. Hovering from a different workspace reads history without
+activating discovery or consuming pending agent navigation. The case-scoped
+`PUT .../tasks/{job_id}/timeline-name` compares `previous_name` (initially
+empty) and writes only `timeline_name` on completed records under the workflow
+and case-folder locks. This label is independent of review revisions and
+export filenames. Naming an unsaved delivery uses the existing explicit
+save-to-case flow before setting the label.
 
 Current and historical timeline records are normalized on read without changing
 their saved dates or records. Whitespace, full-width digits, Chinese numerals and
@@ -2895,7 +3392,8 @@ hidden preferences and Chat Completions routes are retained.
 
 ## Storage output review
 
-The cleanup endpoint in `main.py` authorizes the request and delegates to
+The cleanup endpoint in `storage_routes.py` uses the management gate from
+`main.py` and delegates to
 `storage_cleanup.py`. Each existing cleanup type has its own operation, using
 the same paths and classifications as the storage inventory.
 
@@ -2984,6 +3482,29 @@ retention advice, metadata revisions and selected cleanup. Unknown, SQL, databas
 and sensitive files are protected. Only recognized generated artifacts can be
 selected, with a second confirmation, all-selection validation and fail-closed
 open-file inspection. Legacy requests without explicit items never empty `.tmp`.
+
+## MCP service setup (2026-12-20)
+
+`GET /api/mcp-servers` exposes `setup_group` and `setup_supported` for the manager.
+The built-in law and case services need no key. Existing mail and drive flows keep
+their own controls. With no shared key, the page opens the task guide first.
+`POST /api/mcp-servers/{server_id}/setup` accepts an optional `api_key` via the
+same-origin management gate. Empty input checks the existing credential. New
+credentials require official endpoints throughout the group and a matching
+initialize result from the selected endpoint before an atomic local save.
+The response contains `ok`, `latency_ms` and `shared_count`. Only the tested
+endpoint gets a test result. The original PUT remains available in advanced
+settings. The local QCC helper uses its own authorization and
+`QCC_DOCUMENT_STDIO_COMMAND`, separate from the online document endpoint.
+`openAskFromMcpSetup(serverId)` locates an available source without selecting it,
+replacing a conversation or sending a prompt.
+
+When only the national law database is selected, a complete title-and-number
+or count request skips LLM planning. `backend/national_law_qa.py` matches one
+effective edition, validates sequential article headings for counts and extracts
+requested provisions from the official body. The optional form flag
+`national_lookup_only` on `POST /api/ask` rejects unsupported requests instead
+of using a default model. The health check probes both title and article search.
 
 ## Mail account setup (2026-10-20)
 

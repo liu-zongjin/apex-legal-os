@@ -161,6 +161,110 @@ class FolderAsk(unittest.TestCase):
                 self.assertEqual(search.await_args.kwargs['rank_issue_groups'], [('实际占有', '留置权')])
                 self.assertEqual(len(search.await_args.kwargs['query_plan']['queries']), 3)
 
+    def test_followup_scan_reaches_both_answers_and_cites_the_physical_page(self):
+        self.scan('租赁合同.pdf', 14)
+        fact = '租赁合同约定每月租金为1800元。'
+        seen = []
+
+        async def vision(items, *_):
+            page = items[0]['visual_pages'][0] + 1
+            seen.append(page)
+            return [{'chunk_text': {1: '详见第三至六页。', 6: '见第十页。', 10: fact}.get(page, '续页')}]
+
+        with patch('backend.ai_capabilities.resolve_image_input', AsyncMock(return_value=True)), \
+             patch('backend.case_page_reader.scan_page_leads', return_value=([], 0)), \
+             patch('backend.file_vision.read_visual_pages', vision):
+            for combined in (False, True):
+                with self.subTest(combined=combined):
+                    seen.clear()
+                    self.planner.side_effect = [
+                        ('{"calls":[{"tool":"read","id":1,"pages":[3,4,5,6]}]}', '', 'deepseek-flash'),
+                        ('{"calls":[{"tool":"read","id":1,"pages":[10]}]}', '', 'deepseek-flash'),
+                        ('{"calls":[]}', '', 'deepseek-flash')]
+                    cite = '【依据1】' if combined else '[FILE:7]'
+                    self.call.return_value = (fact + cite, '', 'deepseek-flash')
+                    result = self.combined_request().json() if combined else self.ask()
+                    self.assertEqual(seen, [1, 2, 3, 4, 5, 6, 10])
+                    self.assertEqual(result['file_reading']['vision_pages'], 7)
+                    self.assertFalse(result['file_reading']['complete'])
+                    self.assertIn(fact, self.call.await_args.args[1][1]['content'])
+                    card = result['cited_sources'][0]
+                    self.assertIn('第 10 页', card['locator'])
+                    self.assertIn(fact, card['quote'])
+
+    def test_issuance_date_reaches_both_prompts_despite_objections_and_a_misleading_filename(self):
+        report = '鉴定报告征求意见稿_20250328.pdf'
+        self.scan('原始材料/' + report, 45)
+        self.scan('对鉴定征求意见稿的异议/4.pdf', 3)
+        for index in range(42):
+            (self.root / f'工程造价鉴定意见书征求意见稿异议{index}.txt').write_text(
+                '附件4。' + '工程造价鉴定意见书征求意见稿的异议。' * 1100)
+        question = '工程造价鉴定报告征求意见稿是什么时候出的？'
+        seen = []
+
+        async def vision(items, *_):
+            page = items[0]['visual_pages'][0] + 1
+            seen.append((items[0]['name'], page))
+            return [{'chunk_text': {
+                1: '法院通知，2025年3月25日收到鉴定报告。',
+                2: '工程造价鉴定意见书征求意见函。附件4。',
+                3: '反馈期限十五日。［无法辨认］',
+                4: '工程造价鉴定意见书（征求意见稿）\n星河造价咨询中心\n2025 年 3 月 21 日',
+            }.get(page, '附件表格')}]
+
+        with patch('backend.ai_capabilities.resolve_image_input', AsyncMock(return_value=True)), \
+             patch('backend.file_vision.read_visual_pages', vision):
+            for combined in (False, True):
+                with self.subTest(combined=combined):
+                    seen.clear()
+                    if combined:
+                        self.call.return_value = ('封面日期见【依据1】。', '', 'deepseek-flash')
+                        result = self.combined_request(question=question).json()
+                        self.assertIn('第 4 页', result['cited_sources'][0]['locator'])
+                    else:
+                        result = self.ask(question=question)
+                    self.assertIn((report, 4), seen)
+                    self.assertLessEqual(len(seen), 5)
+                    self.assertNotIn('4.pdf', [name for name, _ in seen])
+                    self.assertIn('2025 年 3 月 21 日', self.planner.await_args.args[1][1]['content'])
+                    self.assertIn('2025 年 3 月 21 日', self.call.await_args.args[1][1]['content'])
+                    self.assertTrue(any('第 3 页' in msg for msg in result['warnings']))
+
+    def test_long_native_signature_beats_repeated_titles_and_keeps_the_date_in_the_card(self):
+        self.scan('其他材料/采购合同的异议.pdf', 10)
+        with fitz.open() as doc:
+            for _ in range(14):
+                doc.new_page().insert_text((30, 60), '采购合同 交付日期：2025年1月1日', fontname='china-s')
+            doc[10].insert_text((30, 90), '其他事项按双方商定的方案履行。\n' * 40 +
+                                '签订日期：二〇二四年十二月三日', fontname='china-s')
+            doc.save(self.root / '采购合同.pdf')
+        self.call.return_value = ('签订日见【依据1】。', '', 'deepseek-flash')
+        with patch('backend.ai_capabilities.resolve_image_input', AsyncMock(return_value=True)), \
+             patch('backend.file_vision.read_visual_pages', AsyncMock(return_value=[{'chunk_text':'异议'}])):
+            result = self.combined_request(question='采购合同是哪天签的？').json()
+        self.assertIn('二〇二四年十二月三日', self.planner.await_args.args[1][1]['content'])
+        card = result['cited_sources'][0]
+        self.assertIn('第 11 页', card['locator'])
+        self.assertIn('二〇二四年十二月三日', card['quote'])
+
+    def test_date_lookup_uses_parent_of_numbered_original_and_requested_act(self):
+        self.scan('工程鉴定报告/01.pdf', 1)
+        (self.root / '报告台账.txt').write_text('登记日期：2024年5月2日')
+        (self.root / '工程鉴定报告异议.txt').write_text('异议出具日期：2024年6月8日')
+        page = '原合同签订日期：2023年1月1日。' + '工程鉴定事项。' * 110 + '本报告出具日期：2024年4月30日。'
+        self.call.return_value = ('出具日期见 [FILE:1]。', '', 'deepseek-flash')
+        with patch('backend.ai_capabilities.resolve_image_input', AsyncMock(return_value=True)), \
+             patch('backend.file_vision.read_visual_pages', AsyncMock(return_value=[{'chunk_text': page}])):
+            result = self.ask(question='工程鉴定报告何时出具？')
+            self.assertIn('本报告出具日期：2024年4月30日', self.planner.await_args.args[1][1]['content'])
+            card = result['cited_sources'][0]
+            self.assertEqual(card['source'], '工程鉴定报告/01.pdf')
+            self.assertIn('2024年4月30日', card['quote'])
+            self.assertNotIn('2023年1月1日', card['quote'])
+            self.assertTrue(card['unverified_text'])
+            self.ask(question='工程鉴定报告异议何时出具？')
+            self.assertIn('异议出具日期：2024年6月8日', self.call.await_args.args[1][1]['content'])
+
     def test_party_account_survives_pleading_copies_and_reaches_combined_prompt(self):
         # An unlabelled two-page statement after a large run of matching titles.
         for index in range(105):

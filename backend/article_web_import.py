@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, ParserRejectedMarkup
 from starlette.concurrency import run_in_threadpool
 
 from .article_authors import byline_selectors, identify_author, page_byline, sanitize_author_name
@@ -25,6 +26,8 @@ from .article_text import (
 )
 from .web_article_html import extract_web_article_html, select_web_article
 
+
+logger = logging.getLogger(__name__)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -45,8 +48,7 @@ async def _rendered_byline(page, url: str) -> dict:
 async def fetch_toutiao_article_async(url: str) -> dict:
     """使用Playwright抓取今日头条文章内容（异步版本）"""
     try:
-        from playwright.async_api import async_playwright
-        from bs4 import BeautifulSoup
+        from playwright.async_api import Error as PlaywrightError, async_playwright
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=True)
@@ -59,7 +61,7 @@ async def fetch_toutiao_article_async(url: str) -> dict:
             # 等待网络空闲，确保动态资源加载完成
             try:
                 await page.goto(url, wait_until='networkidle', timeout=45000)
-            except Exception:
+            except PlaywrightError:
                 # networkidle 超时时回退到 domcontentloaded
                 await page.goto(url, wait_until='domcontentloaded', timeout=30000)
                 await asyncio.sleep(4)
@@ -83,14 +85,14 @@ async def fetch_toutiao_article_async(url: str) -> dict:
                     })
                 """)
                 await asyncio.sleep(2)
-            except Exception:
+            except PlaywrightError:
                 await asyncio.sleep(3)
 
             # 提取标题
             try:
                 title = await page.title()
                 title = title.replace(' - 今日头条', '').replace('- 头条', '').strip()
-            except Exception:
+            except PlaywrightError:
                 title = "今日头条文章"
 
             # 今日头条正文容器选择器（按优先级）
@@ -125,9 +127,9 @@ async def fetch_toutiao_article_async(url: str) -> dict:
                         html = await element.evaluate('(node) => node.outerHTML')
                         if html and len(html) > 100:
                             html_content = html
-                            print(f"[DEBUG] toutiao: matched selector '{selector}', html length={len(html)}")
+                            logger.debug("Toutiao matched %s, HTML length=%d", selector, len(html))
                             break
-                except Exception:
+                except PlaywrightError:
                     continue
 
             # 如果没有找到特定容器，尝试从 body 提取
@@ -145,8 +147,8 @@ async def fetch_toutiao_article_async(url: str) -> dict:
                         }
                     """)
                     html_content = await page.evaluate('() => document.body.innerHTML')
-                    print(f"[DEBUG] toutiao: using body fallback, html length={len(html_content) if html_content else 0}")
-                except Exception:
+                    logger.debug("Toutiao body fallback, HTML length=%d", len(html_content or ""))
+                except PlaywrightError:
                     html_content = ""
 
             if not html_content:
@@ -175,7 +177,7 @@ async def fetch_toutiao_article_async(url: str) -> dict:
                     img_tags_to_fetch.append(img_tag)
 
             if img_tags_to_fetch:
-                print(f"[DEBUG] toutiao: fetching {len(img_tags_to_fetch)} images via browser session")
+                logger.debug("Toutiao images to fetch=%d", len(img_tags_to_fetch))
                 # 重新打开页面（browser 还未关闭），利用同一 context 下载图片
                 for img_tag in img_tags_to_fetch:
                     src = img_tag['src']
@@ -186,11 +188,12 @@ async def fetch_toutiao_article_async(url: str) -> dict:
                             content_type = resp.headers.get('content-type', 'image/jpeg').split(';')[0].strip()
                             b64 = base64.b64encode(img_bytes).decode('ascii')
                             img_tag['src'] = f"data:{content_type};base64,{b64}"
-                            print(f"[DEBUG] toutiao: image converted to base64, size={len(img_bytes)}B")
+                            logger.debug("Toutiao image embedded, bytes=%d", len(img_bytes))
                         else:
-                            print(f"[DEBUG] toutiao: image fetch failed {resp.status}: {src[:80]}")
-                    except Exception as img_e:
-                        print(f"[DEBUG] toutiao: image fetch exception: {img_e}")
+                            logger.debug("Toutiao image request failed, HTTP status=%d", resp.status)
+                    except (PlaywrightError, OSError, ValueError) as img_e:
+                        # Both the signed image URL and the exception message can contain tokens.
+                        logger.debug("Toutiao image request failed (%s)", type(img_e).__name__)
 
             await browser.close()
 
@@ -216,8 +219,8 @@ def _ocr_weixin_images(content: str, page_url: str = "", max_images: int = 40) -
     try:
         from io import BytesIO
         from PIL import Image, ImageOps, ImageEnhance
-    except Exception as e:
-        print(f"[DEBUG] weixin OCR unavailable: {e}")
+    except (ImportError, OSError) as e:
+        logger.debug("Weixin OCR unavailable (%s)", type(e).__name__)
         return ""
     from backend.court_directory import _vision_ocr_image
     try:
@@ -281,7 +284,7 @@ def _ocr_weixin_images(content: str, page_url: str = "", max_images: int = 40) -
                 for config in ('--psm 6 -c preserve_interword_spaces=1', '--psm 4 -c preserve_interword_spaces=1'):
                     try:
                         text = pytesseract.image_to_string(gray, lang='chi_sim+eng', config=config, timeout=20)
-                    except Exception:
+                    except (OSError, RuntimeError, ValueError):
                         text = ""
                     text = clean_article_text_noise(text)
                     if is_meaningful_article_text(text, min_len=20):
@@ -316,7 +319,7 @@ def _ocr_weixin_images(content: str, page_url: str = "", max_images: int = 40) -
                 src = 'https:' + src
             if src not in srcs:
                 srcs.append(src)
-    except Exception:
+    except (ParserRejectedMarkup, ValueError, RecursionError):
         return ""
 
     if len(srcs) > max_images:
@@ -343,7 +346,8 @@ def _ocr_weixin_images(content: str, page_url: str = "", max_images: int = 40) -
             if is_meaningful_article_text(text, min_len=80):
                 ocr_blocks.append(text)
         except Exception as e:
-            print(f"[DEBUG] weixin OCR image failed: {e}")
+            # A broken image or OCR provider must not discard the other pages.
+            logger.debug("Weixin image OCR failed (%s)", type(e).__name__)
 
     if not ocr_blocks:
         return ""
@@ -389,8 +393,7 @@ async def _launch_weixin_browser(chromium):
 async def fetch_weixin_article_async(url: str) -> dict:
     """使用浏览器动态加载微信公众号文章，静态解析不足时自动 OCR 图片文字。"""
     try:
-        from playwright.async_api import async_playwright
-        from bs4 import BeautifulSoup
+        from playwright.async_api import Error as PlaywrightError, async_playwright
 
         async with async_playwright() as p:
             browser = await _launch_weixin_browser(p.chromium)
@@ -402,7 +405,7 @@ async def fetch_weixin_article_async(url: str) -> dict:
             page = await context.new_page()
             try:
                 await page.goto(url, wait_until='networkidle', timeout=45000)
-            except Exception:
+            except PlaywrightError:
                 await page.goto(url, wait_until='domcontentloaded', timeout=30000)
                 await asyncio.sleep(3)
 
@@ -432,16 +435,16 @@ async def fetch_weixin_article_async(url: str) -> dict:
                         });
                     }
                 """)
-            except Exception:
-                pass
+            except PlaywrightError as exc:
+                logger.debug("Weixin image lazy loading failed (%s)", type(exc).__name__)
 
             title = ""
             try:
                 title = (await page.locator('#activity-name').inner_text(timeout=3000)).strip()
-            except Exception:
+            except PlaywrightError:
                 try:
                     title = (await page.title()).replace('微信公众平台', '').strip()
-                except Exception:
+                except PlaywrightError:
                     title = "微信公众号文章"
 
             publish_time = ""
@@ -454,7 +457,7 @@ async def fetch_weixin_article_async(url: str) -> dict:
                     if value and str(value).strip():
                         publish_time = str(value).strip()
                         break
-                except Exception:
+                except PlaywrightError:
                     continue
 
             metadata = await _rendered_byline(page, url)
@@ -471,7 +474,7 @@ async def fetch_weixin_article_async(url: str) -> dict:
                         ).filter(row => row.length >= 2)
                     )
                 """)
-            except Exception:
+            except PlaywrightError:
                 directory_rows = []
 
             html_content = ""
@@ -480,11 +483,10 @@ async def fetch_weixin_article_async(url: str) -> dict:
                 try:
                     element = await page.query_selector(selector)
                     if element:
-                        text = ""
                         try:
                             text = await element.inner_text()
-                        except Exception:
-                            pass
+                        except PlaywrightError:
+                            text = ""
                         html = await element.evaluate('(node) => node.outerHTML')
                         if not html:
                             continue
@@ -496,7 +498,7 @@ async def fetch_weixin_article_async(url: str) -> dict:
                             # 最后兜底才使用 body，避免封面、头像、推荐区混入正文。
                             html_content = html
                             rendered_text = text or ""
-                except Exception:
+                except PlaywrightError:
                     continue
             await browser.close()
 
@@ -547,7 +549,7 @@ async def fetch_weixin_article_async(url: str) -> dict:
     except ImportError:
         raise Exception("微信公众号动态抓取需要Playwright支持，请运行: pip install playwright && playwright install chromium")
     except Exception as e:
-        raise Exception(f"微信公众号文章抓取失败: {str(e)}")
+        raise Exception(f"微信公众号文章抓取失败: {str(e)}") from e
 
 
 def fetch_webpage(url: str, *, read_pdf) -> dict:
@@ -583,7 +585,17 @@ def fetch_webpage(url: str, *, read_pdf) -> dict:
     else:
         resp.encoding = resp.apparent_encoding
 
-    soup = BeautifulSoup(resp.text, 'lxml')
+    return parse_webpage_html(resp.text, final_url, original_url=url)
+
+
+def parse_webpage_html(markup, final_url, *, original_url=None, public_share=False):
+    """Use the same DOM, formatting and byline rules with either fetch transport.
+
+    The scoped connector may only parse the supplied page. It must not start
+    another request for image OCR or substitute the surrounding page shell.
+    """
+    is_weixin = urlparse(final_url).hostname == 'mp.weixin.qq.com'
+    soup = BeautifulSoup(markup, 'lxml')
     if is_weixin:
         # 纯图片正文没有足够文字参与通用容器评分，必须直接选正文容器。
         weixin_body = soup.select_one('#js_content, .rich_media_content')
@@ -592,7 +604,12 @@ def fetch_webpage(url: str, *, read_pdf) -> dict:
         title_element = soup.select_one('#activity-name, h1') or soup.title
         title = title_element.get_text(strip=True) if title_element else "微信公众号文章"
         metadata = page_byline(soup, final_url)
-        content = _complete_weixin_content(extract_web_article_html(weixin_body, final_url), url)
+        content = extract_web_article_html(weixin_body, final_url)
+        if not public_share:
+            content = _complete_weixin_content(content, original_url or final_url)
+        elif not title_element or ('<img' in content and not is_meaningful_article_text(
+                html_to_processing_text(content), min_len=180)):
+            raise ValueError("未取得完整的公众号图文")
         author = identify_author(title, html_to_processing_text(content), final_url, **metadata)
         return {"title": title, "content": content, "author": author.name, "account": metadata["account"]}
     # 部分中国政府网旧模板把正文放在 </body></html> 之后，lxml 会把这段
@@ -600,19 +617,21 @@ def fetch_webpage(url: str, *, read_pdf) -> dict:
     # html.parser 重新解析，保留这些位于根节点的有效正文。
     gov_body_text = soup.body.get_text(' ', strip=True) if soup.body else ''
     if (
-        'gov.cn' in (urlparse(url).hostname or '').lower()
+        'gov.cn' in (urlparse(original_url or final_url).hostname or '').lower()
         and (
             len(gov_body_text) < 200
             or not soup.select_one('#UCAP-CONTENT, .pages_content, .trs_editor_view')
         )
     ):
-        soup = BeautifulSoup(resp.text, 'html.parser')
+        soup = BeautifulSoup(markup, 'html.parser')
 
     metadata = page_byline(soup, final_url)
     body, title, byline = select_web_article(soup)
+    if public_share and (body is None or not title):
+        raise ValueError("未取得完整的文章")
     if body is not None:
         content = extract_web_article_html(body, final_url, split_br_paragraphs=bool(byline))
-        if not content:
+        if not content and not public_share:
             content = normalize_content(extract_text_with_structure(body))
     else:
         body = soup.find('body') or soup

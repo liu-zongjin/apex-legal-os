@@ -84,6 +84,81 @@ async function serve(route) {
   return route.fulfill({ path: file });
 }
 
+async function checkCourtAccounts(page) {
+  const saved = ['fixture-primary'];
+  let active = saved[0], loggedIn = true;
+  const status = () => ({
+    account: active, active_account_id: active, session_active: loggedIn, credentials_configured: true,
+    accounts: saved.map(id => ({ id, label: id, active: id === active, credentials_configured: true })),
+  });
+  await page.route('**/court-online/status', route => route.fulfill({ json: status() }));
+  await page.route('**/court-online/settings', route => {
+    const body = route.request().postDataJSON();
+    assert.equal(body.expected_account_id, active);
+    assert.equal(body.add_account, true);
+    assert.equal(body.account, 'fixture-new');
+    saved.push(active = body.account);
+    loggedIn = false;
+    return route.fulfill({ json: status() });
+  });
+  await page.route('**/court-online/accounts/switch', route => {
+    active = route.request().postDataJSON().account_id;
+    return route.fulfill({ json: status() });
+  });
+  await page.goto(origin + '/case-manager?mode=court-online&tab=courtOnline');
+  const settings = page.locator('.court-tools [aria-label="设置"]');
+  await settings.waitFor();
+  assert.equal(await page.locator('#courtStatusBtnText').textContent(), '已登录');
+  loggedIn = false;
+  await page.locator('#courtStatusBtn').click();
+  await page.locator('#courtStatusBtnText:text-is("未登录")').waitFor();
+  await page.locator('#courtSwitchAccountBtn').click();
+  await page.locator('#courtAccountPicker .court-add-account').click();
+  await page.locator('#coAccount:focus').waitFor();
+  await page.locator('#coAddAccount').click();
+  assert.equal(await page.locator('#coAccount').inputValue(), saved[0]);
+  assert.equal(await page.locator('#coAccount').isEditable(), false);
+  await page.locator('#coAddAccount').click();
+  assert.equal(await page.locator('#coAccount').inputValue(), '');
+  assert.equal(await page.locator('#coClearAccount').isVisible(), false);
+  await page.locator('#coAccount').fill(saved[0]);
+  await page.locator('#coPassword').fill('test-only');
+  await page.locator('#coSaveSettings').click();
+  assert.match(await page.locator('#coAccountHint').textContent(), /已保存/);
+  await page.locator('#coAccount').fill('fixture-new');
+  // Hold a search from the original account until the new account has loaded.
+  let releaseOptions;
+  const pending = new Promise(resolve => { releaseOptions = resolve; });
+  await page.route('**/court-online/search-options', async route => {
+    const owner = active;
+    if (owner === saved[0]) await pending;
+    await route.fulfill({ json: { case_no: [owner], court: [], party: [] } });
+  });
+  const requested = page.waitForRequest('**/court-online/search-options');
+  const previousSearch = page.evaluate(() => courtLoadAdvOptions());
+  await requested;
+  await page.locator('#coSaveSettings').click();
+  await page.locator('#courtSettingsModal').waitFor({state:'detached'});
+  await settings.click();
+  releaseOptions();
+  await previousSearch;
+  assert.deepEqual(await page.evaluate(async () => (await courtLoadAdvOptions()).case_no), ['fixture-new']);
+  assert.equal(await page.locator('#coAccount').inputValue(), 'fixture-new');
+  assert.match(await page.locator('#coAccountTitle').textContent(), /2 个账号/);
+  assert.equal(await page.locator('#courtStatusBtnText').textContent(), '未登录');
+  await page.locator('#coSwitchAccount').click();
+  await page.locator('#coAccounts button:not([disabled])').click();
+  await page.locator('#courtSettingsModal').waitFor({state:'detached'});
+  assert.equal(active, saved[0]);
+  await settings.click();
+  for (const width of [1470, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    await page.locator('#coAddAccount').waitFor();
+    assert.ok(await page.locator('.court-settings-dialog').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    if (process.env.STELLA_SIDEBAR_PREVIEWS) await page.screenshot({path:path.join(process.env.STELLA_SIDEBAR_PREVIEWS, 'accounts-' + width + '.png')});
+  }
+}
+
 async function checkWorkspace(page, type, id, collapsed = true) {
   await page.waitForFunction(({ type, id }) => typeof appStartupComplete !== 'undefined' && appStartupComplete &&
     tabState.tabs.some(tab => tab.id === id && tab.type === type) &&
@@ -124,6 +199,12 @@ async function checkDesktopTabBar(page) {
   assert.ok(layout.tabClickable && layout.contentClickable, 'The shadow must not intercept tab or workspace clicks');
 }
 
+async function expectDirectTab(page, id) {
+  assert.equal(await page.locator('#open-pages-overview.open').count(), 0, 'a single page needs no overview');
+  assert.equal(await page.locator('#tab-bar-tabs .menu-open').count(), 0);
+  assert.equal(await page.locator('.tab-page.active').getAttribute('id'), id);
+}
+
 async function expectGroupOverview(page, label, ids) {
   const overview = page.locator('#open-pages-overview.open');
   await overview.waitFor();
@@ -152,7 +233,7 @@ async function checkTabGroupOverviews(page) {
   assert.equal(await notesGroup.evaluate(offsetInStrip), entryOffset, 'empty strip entry aligns with the first tab');
   assert.deepEqual(await page.locator('#tools-anchor').boundingBox(), toolsAnchor);
   await notesGroup.click();
-  await page.waitForFunction(id => tabState.activeTabId === id, notesId);
+  await expectDirectTab(page, notesId);
   await page.evaluate(id => closeTab(id), notesId);
   const [articleId, invoiceId, documentId] = await page.evaluate(() => {
     openArticleInTab(42, '合同审查要点');
@@ -179,17 +260,16 @@ async function checkTabGroupOverviews(page) {
   await menu.locator('.article-tab-menu-header').hover();
   assert.equal(await overview.count(), 0);
   await articles.locator('.tab-title').click();
-  await expectGroupOverview(page, '已打开文章', [articleId]);
-  assert.equal(await page.evaluate(() => tabState.activeTabId), documentId);
-  await overview.locator('[data-overview-tab-id]').click();
-  await page.waitForFunction(id => tabState.activeTabId === id, articleId);
+  await expectDirectTab(page, articleId);
+  await tools.hover();
   await tools.press('Space');
   await expectGroupOverview(page, '效率中心', [invoiceId, documentId]);
   await page.keyboard.press('Escape');
   await page.locator('#tab-bar-tabs .tools-tab-group:focus').waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await overview.count(), 0);
-  assert.equal(await tools.getAttribute('aria-expanded'), 'false');
-  await page.evaluate(() => openPagesOverview());
+  assert.equal(await tools.getAttribute('aria-expanded'), 'false', 'a stationary pointer must not reopen the menu after Escape');
+  await page.keyboard.press('Alt+i');
   assert.equal(await overview.locator('#open-pages-overview-title').innerText(), '总览');
   assert.equal(await overview.locator('[data-overview-category]:visible').count(), 2);
   assert.equal(await overview.locator('[aria-selected="true"]').getAttribute('data-overview-category'), 'article');
@@ -204,7 +284,9 @@ async function checkTabGroupOverviews(page) {
   assert.equal(await page.evaluate(() => tabState.activeTabId), articleId);
   assert.equal(await entry.isVisible(), false);
   await articles.click();
-  await overview.locator(`[data-overview-close="${articleId}"]`).click();
+  await expectDirectTab(page, articleId);
+  await articles.locator('.article-tab-chevron').click();
+  await menu.locator(`[data-close-tab="${articleId}"]`).click();
   await entry.click();
   await page.frameLocator('.tab-page.active iframe').locator('#caseHome').waitFor();
   assert.equal(await entry.isVisible(), false);
@@ -326,6 +408,105 @@ async function checkSharedTabBar(page) {
   assert.equal(await tools.locator('[role="menuitem"]').count(), 1);
   await page.mouse.move(960, 505);
   assert.equal(await tools.count(), 0, 'one move into an embedded page must release the remaining list');
+  const court = page.locator('#tab-bar-tabs .court-online-tab-group');
+  await court.hover();
+  await page.locator('#court-online-tab-floating-menu.open').waitFor();
+  await court.locator('.tab-title').click();
+  await expectDirectTab(page, ids[1]);
+  await page.locator('#tab-bar-tabs .tools-tab-group').press('Enter');
+  await expectDirectTab(page, ids[3]); // The tools group shrank from two pages to one.
+}
+
+async function checkHomeStartup(page) {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    localStorage.setItem('stella.homeWorkbench.v1', JSON.stringify({
+      mode: 'case', images: {case: {type: 'bundled', name: 'current.png', tone: 'dark'}, knowledge: {type: 'none'}},
+    }));
+    window.addEventListener('apex:app-ready', () => {
+      window.readyCards = document.querySelectorAll('#article-grid [data-article-id]').length;
+    });
+  });
+  const backgrounds = [];
+  await page.route('**/api/home-backgrounds', route => route.fulfill({json: {
+    items: ['current.png', 'other.png'].map(name => ({name, version: '1'})),
+  }}));
+  await page.route('**/static/home-backgrounds/**', route => {
+    backgrounds.push(new URL(route.request().url()).pathname.split('/').pop());
+    return route.fulfill({path: path.join(root, 'stella-brand.png')});
+  });
+  // Hold the list, sidebar and stats separately. The latter two must not block the first screen.
+  let releaseList, releaseMetadata, statsRequests = 0;
+  const list = new Promise(resolve => { releaseList = resolve; });
+  const metadata = new Promise(resolve => { releaseMetadata = resolve; });
+  await page.route('**/api/articles?*', async route => { await list; await serve(route); });
+  await page.route('**/api/domains', async route => { await metadata; await serve(route); });
+  await page.route('**/api/case-stats?*', async route => {
+    statsRequests++;
+    await metadata;
+    await route.fulfill({json: {overview: {all_count: 17}}});
+  });
+  const requested = Promise.all(['**/api/articles?*', '**/api/domains', '**/static/home-backgrounds/current.png*']
+    .map(url => page.waitForRequest(url)));
+  await page.goto(origin + '/?native-shell=1&launch=1', {waitUntil: 'domcontentloaded'});
+  await requested;
+  assert.equal(await page.evaluate(() => window.readyCards), undefined);
+  releaseList();
+  await page.waitForFunction(() => window.readyCards !== undefined);
+  assert.equal(await page.evaluate(() => window.readyCards), 1);
+  assert.equal(await page.locator('#home-background-gallery img').count(), 0);
+  assert.deepEqual(backgrounds, ['current.png']);
+  assert.equal(statsRequests, 1);
+  releaseMetadata();
+  await page.waitForFunction(() => document.querySelector('.home-case-overview [data-stat="all_count"]').textContent === '17');
+  await page.evaluate(() => openSettingsModal('appearance'));
+  await page.locator('#settings-home-workbench .settings-section-head').click();
+  await page.locator('[data-home-image-target="case"]').click();
+  const gallery = page.locator('#home-background-gallery');
+  assert.equal(await gallery.locator('img').count(), 2);
+  assert.equal(await gallery.locator('[aria-label="current"]').getAttribute('aria-pressed'), 'true');
+  await gallery.locator('[aria-label="other"]').click();
+  await gallery.locator('[aria-label="other"][aria-pressed="true"]').waitFor();
+  await page.evaluate(() => closeSettingsModal());
+  assert.match(await page.locator('.kb-home-grid').evaluate(grid => grid.style.getPropertyValue('--home-image')), /other\.png/);
+}
+
+async function checkCaseStartup(page) {
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem('legal_kb_launch_workspace', 'case');
+  });
+  const calls = [];
+  page.on('request', request => calls.push(new URL(request.url()).pathname));
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  // Both the hidden knowledge list and a slow court feed can finish after the case list.
+  for (const url of ['**/api/articles?*', '**/api/case-manager/court-online/records?*']) {
+    await page.route(url, async route => { await pending; await serve(route); });
+  }
+  await page.goto(origin + '/?native-shell=1&launch=1');
+  const frame = page.frameLocator('.tab-page.active > iframe.tab-iframe');
+  await frame.locator('#caseHome .cardrow').first().waitFor();
+  assert.equal(await page.evaluate(() => appStartupComplete), true);
+  release();
+  await page.waitForFunction(() => document.querySelector('.tab-page.active > iframe').contentWindow.__apexCaseManagerInteractive);
+  for (const path of ['/api/pwa/session-status', '/api/case-manager/dashboard', '/api/case-manager/events',
+    '/api/case-manager/court-online/records', '/api/case-manager/offline-snapshot']) {
+    assert.equal(calls.filter(value => value === path).length, 1, path);
+  }
+
+  // A cached launch can display the last committed list before the session check returns.
+  let resumeSession;
+  const session = new Promise(resolve => { resumeSession = resolve; });
+  await page.route('**/api/pwa/session-status?*', async route => { await session; await serve(route); });
+  await page.reload();
+  await frame.locator('#caseHome .cardrow').first().waitFor();
+  assert.ok(await frame.locator('#caseHome').evaluate(() =>
+    window.__apexStartupEvents.some(event => event.stage === 'offline-cache')));
+  resumeSession();
+  await frame.locator('#offlineStatus:not(.offline)').waitFor({state: 'attached'});
+  await page.evaluate(() => switchTab('main'));
+  await page.locator('#article-grid .article-card-list').first().waitFor();
+  await page.waitForFunction(() => Number(document.querySelector('#article-grid .article-tag-row')?.dataset.measuredWidth) > 0);
 }
 
 async function checkLaunchWorkspace(page) {
@@ -589,12 +770,10 @@ async function checkCaseHomeNavigation(page) {
   assert.equal(await heading.textContent(), '案件系统 1');
   assert.equal(await current(), listId);
   await title.click();
-  await expectGroupOverview(page, '案件系统', [listId]);
-  assert.equal(await current(), listId);
-  await page.keyboard.press('Escape');
-  await page.locator('#tab-bar-tabs .case-manager-tab-group:focus').waitFor();
+  await expectDirectTab(page, listId);
+  assert.equal(await search.inputValue(), '匿名');
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  assert.equal(await menu.count(), 0, 'a stationary pointer must not reopen the menu after Escape');
+  assert.equal(await menu.count(), 0, 'a stationary pointer must not reopen the menu after activation');
   await page.mouse.move(10, 600);
   await page.keyboard.press('Meta+1');
   await home();
@@ -657,6 +836,9 @@ async function checkCaseHomeTouch(page) {
     return tabState.activeTabId;
   });
   await page.frameLocator('.tab-page.active iframe').locator('#tabs [data-tab="cases"].active').waitFor({state:'attached'});
+  await page.evaluate(() => goToMainView());
+  await group.locator('.tab-icon').tap();
+  await expectDirectTab(page, listId);
   await page.evaluate(() => activateCaseHome());
   await page.frameLocator('.tab-page.active iframe').locator('#caseHome').waitFor();
   const homeId = await page.evaluate(() => tabState.activeTabId);
@@ -872,7 +1054,7 @@ async function checkLaunchStorage(browser) {
   for (const [name, engine, options] of browsers) {
     const browser = await engine.launch(options);
     try {
-      for (const check of [checkSharedTabBar, checkTabGroupOverviews, checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkMobileWorkspaceLayout, checkLaunchWorkspace]) {
+      for (const check of process.env.STELLA_COURT_ACCOUNTS_ONLY ? [checkCourtAccounts] : [checkCourtAccounts, checkHomeStartup, checkCaseStartup, checkSharedTabBar, checkTabGroupOverviews, checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkMobileWorkspaceLayout, checkLaunchWorkspace]) {
         const hasTouch = check === checkCaseHomeTouch || check === checkMobileWorkspaceLayout;
         const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1280, height: 800 };
         const startup = await browser.newContext({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce' });
@@ -884,6 +1066,7 @@ async function checkLaunchStorage(browser) {
         await startup.close();
       }
 
+      if (process.env.STELLA_COURT_ACCOUNTS_ONLY) { console.log(name + ' court accounts passed'); continue; }
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
       await context.addInitScript(() => {
         if (location.origin === 'http://workspace-refresh.test') localStorage.setItem('stella.welcome.dismissed.v1', '1');

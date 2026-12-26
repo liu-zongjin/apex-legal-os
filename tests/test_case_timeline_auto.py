@@ -71,6 +71,24 @@ class AutoTimelineTests(unittest.TestCase):
         second=self.client.post('/api/case-workflows/cases/1/timeline-auto',json={}).json()
         self.assertFalse(second['created']);self.assertEqual(second['job']['id'],job['id'])
         self.assertEqual(len(self.service.list(1)['items']),1)
+    def test_rename_timeline_changes_only_name_and_rejects_stale_edits(self):
+        case = '/api/case-workflows/cases/1'
+        (self.root/'原告起诉状.pdf').write_bytes(b'fixture')
+        job = self.done(self.client.post(case+'/timeline-auto', json={}).json()['job'])
+        self.assertEqual(job['status'], 'completed')
+        record = self.service.directory(self.root,job['id'])/'task.json'
+        original = json.loads(record.read_text())
+        endpoint = case+'/tasks/'+job['id']+'/timeline-name'
+        for name in (' ', 'x'*81, '甲\n乙', 1):
+            self.assertEqual(self.client.put(endpoint, json={'name':name}).status_code, 422)
+        self.assertEqual(self.client.put(endpoint.replace('/cases/1/', '/cases/2/'), json={'name':'其他'}).status_code, 404)
+        self.assertEqual(self.client.put(endpoint, json={'name':'  第一版  '}).status_code, 200)
+        self.assertEqual(self.client.put(endpoint, json={'name':'冲突'}).status_code, 409)
+        self.assertEqual(self.client.put(endpoint, json={'name':'庭审版','previous_name':'第一版'}).status_code, 200)
+        self.assertEqual(json.loads(record.read_text()),dict(original,timeline_name='庭审版'))
+        self.assertEqual(self.client.get(case+'/tasks').json()['items'][0]['timeline_name'],'庭审版')
+        self.assertEqual(self.client.get(case+'/timeline-context').json()['job']['timeline_name'],'庭审版')
+
     def test_simultaneous_auto_requests_start_only_one_task(self):
         from concurrent.futures import ThreadPoolExecutor
         (self.root/'原告起诉状.docx').write_text('fixture')
@@ -122,6 +140,54 @@ class AutoTimelineTests(unittest.TestCase):
         new_job=self.done(regenerated.json())
         self.assertEqual({row['path'] for row in new_job['sources']},{'原告起诉状.pdf','合同.txt'})
         self.assertFalse(self.client.post(endpoint,json={}).json()['created'])
+
+    def test_failed_timeline_cancel_and_reselect_preserve_history_and_exclusions(self):
+        case = '/api/case-workflows/cases/1'
+        tasks = case + '/tasks'
+        good, bad = '起诉状.docx', '答辩状.docx'
+        for name in (good, bad):
+            (self.root / name).write_text('匿名材料')
+        with patch.object(self.service, 'parse', side_effect=HTTPException(422, 'Word包含未确认修订')):
+            failed = self.done(self.client.post(case + '/timeline-auto', json={}).json()['job'])
+        self.assertEqual(failed['status'], 'failed')
+        prefix = tasks + '/' + failed['id']
+        stopped = self.client.post(prefix + '/cancel').json()
+        self.assertEqual(stopped['status'], 'cancelled')
+        self.assertEqual(stopped['error'], failed['error'])
+        self.assertEqual(self.client.post(prefix + '/cancel').json()['steps'], stopped['steps'])
+        self.assertFalse(self.client.post(case + '/timeline-auto', json={}).json()['created'])
+        body = {'kind':'timeline', 'paths':[good], 'reselect_timeline_id':failed['id']}
+        recovered = self.done(self.client.post(tasks, json=body).json())
+        self.assertEqual(recovered['status'], 'completed')
+        self.assertNotEqual(recovered['id'], failed['id'])
+        self.assertEqual(recovered['auto_discovery']['excluded_paths'], [bad])
+        self.assertFalse(self.client.post(case + '/timeline-auto', json={}).json()['created'])
+        self.assertEqual(self.client.get(prefix).json(), stopped)
+        self.assertEqual(self.client.post(tasks + '/' + recovered['id'] + '/cancel').json()['status'], 'completed')
+        body['reselect_timeline_id'] = recovered['id']
+        self.assertEqual(self.client.post(tasks, json=body).status_code, 409)
+
+    def test_failed_append_reselect_keeps_parent_review_and_skips_removed_input(self):
+        case = '/api/case-workflows/cases/1'
+        (self.root/'起诉状.docx').write_text('匿名原件')
+        parent = self.done(self.client.post(case+'/timeline-auto', json={}).json()['job'])
+        event_id = parent['timeline_events'][0]['id']
+        review = {'id':event_id, 'status':'excluded', 'note':'已核对并移出'}
+        saved = self.client.put(case+'/tasks/'+parent['id']+'/timeline',
+                                json={'revision':1, 'events':[review]}).json()
+        (self.root/'答辩状.docx').write_text('匿名修订稿')
+        with patch.object(self.service, 'parse', side_effect=HTTPException(422, 'Word包含未确认修订')):
+            failed = self.done(self.client.post(case+'/timeline-auto', json={}).json()['job'])
+        self.assertEqual(failed['status'], 'failed')
+        (self.root/'清洁稿.txt').write_text('匿名清洁稿')
+        body = {'kind':'timeline', 'paths':['清洁稿.txt'], 'reselect_timeline_id':failed['id']}
+        result = self.done(self.client.post(case+'/tasks', json=body).json())
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['parent_revision'], saved['revision'])
+        self.assertEqual(result['inherited_paths'], ['起诉状.docx'])
+        self.assertEqual(next(e for e in result['timeline_events'] if e['id']==event_id)['review_status'], 'excluded')
+        self.assertEqual(result['auto_discovery']['excluded_paths'], ['答辩状.docx'])
+        self.assertFalse(self.client.post(case+'/timeline-auto', json={}).json()['created'])
 
     def test_three_pleadings_including_pdf_start_automatically(self):
         endpoint='/api/case-workflows/cases/1/timeline-auto'

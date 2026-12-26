@@ -156,6 +156,7 @@ async function ensureAskHistoryLoaded() {
     askHistoryCache.clear();
     askHistoryFiledCases.clear();
     (data.conversations || []).forEach(item => {
+      restoreAskQuarkScope(item.history_key, item.context?.quarkScope);
       askHistoryCache.set(item.history_key, Array.isArray(item.records) ? item.records : []);
       askHistoryVersions.set(item.history_key, Number(item.version || 0));
       if (item.filed_case?.caseId) askHistoryFiledCases.set(item.history_key, item.filed_case);
@@ -225,6 +226,7 @@ function getAskHistoryIndexes(filterText = '') {
   const currentKey = getAskHistoryKey(askContext);
   for (const [key, records] of askHistoryCache.entries()) {
     try {
+      if (temporaryTaskAnswers.has(records)) continue;
       const isCurrentEmpty = key === currentKey && Array.isArray(records) && !records.length;
       if (!Array.isArray(records) || (!records.length && !isCurrentEmpty)) continue;
       const firstQuestion = records.find(item => item.role === 'user')?.content || (isCurrentEmpty ? '新建对话' : '未命名问答');
@@ -647,6 +649,49 @@ function toggleAskHistorySidebar(force) {
   if (shouldOpen) renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
 }
 
+// Reuse the normal conversation, answer controls and artifact renderer. Opening a
+// delivery must not save a second copy in AI history or modify the current thread.
+const temporaryTaskAnswers = new WeakSet();
+window.addEventListener('apex:app-ready', async ()=>{
+  try {
+    const ref = sessionStorage.getItem('apex:open-task-answer');
+    if (!ref) return;
+    sessionStorage.removeItem('apex:open-task-answer');
+    const {agent,id,archived} = JSON.parse(ref);
+    if (!['workbuddy','codex'].includes(agent) || typeof id!=='string') return;
+    const result = await apiFetch(`/api/${agent}/tasks/${archived?'saved':'details'}`, {
+      method:'POST',headers:{'Content-Type':'application/json','X-Stella-Tasks':'1'},body:JSON.stringify({id})
+    });
+    if (!result.result || result.workflow || result.state!=='done') return;
+    await openTaskAnswer({agent,question:result.request || result.title,answer:result.result,
+      artifacts:result.artifacts,createdAt:result.created_at});
+  } catch { showToast('请在任务中心重新打开回答。','error'); }
+},{once:true});
+async function openTaskAnswer({question,answer,agent,artifacts,createdAt}) {
+  await ensureAskHistoryLoaded();
+  const model = agent === 'codex' ? 'Codex' : 'WorkBuddy';
+  const ts = Date.parse(createdAt) || Date.now();
+  let key = '';
+  for (const [candidate, messages] of askHistoryCache) {
+    if (!temporaryTaskAnswers.has(messages) || askConversationTasks.has(candidate)) continue;
+    if (messages[0]?.content===question && messages[1]?.content===answer && messages[1].generatedBy===model) {
+      key = candidate;
+    } else askHistoryCache.delete(candidate);
+  }
+  if (!key) key = 'ask_history_global__chat_' + genAskId();
+  const records = [
+    {id:genAskId(),role:'user',content:question,ts,noMemory:true},
+    {id:genAskId(),role:'ai',content:answer,model,generatedBy:model,artifacts:artifacts||[],ts,noMemory:true},
+  ];
+  temporaryTaskAnswers.add(records);
+  askHistoryCache.set(key,records);
+  askContext = null;
+  openAskPanel({noFresh:true});
+  await ensureAskHistoryLoaded();
+  openAskHistoryEntry(encodeURIComponent(key));
+  document.getElementById('ask-chat-area').scrollTop=0;
+}
+
 function openAskHistoryEntry(encodedKey) {
   const key = decodeURIComponent(encodedKey);
   try {
@@ -657,8 +702,10 @@ function openAskHistoryEntry(encodedKey) {
     const emptyContext = !records.length && key === previousKey ? askContext : null;
     askContext = cloneAskContext(records.find(item => item.askContext)?.askContext || emptyContext);
     askSourceMode = sourceModeForAskContext(askContext);
-    updateAskSourceModeUI();
     activateAskHistoryKey(key, askContext);
+    if (leavesEmptyDraft) askQuarkChats.delete(previousKey);
+    activateAskQuarkChat(key);
+    updateAskSourceModeUI();
     syncAskContextToActiveTab();
     _updateAskContextBar();
     renderAskSelectedFiles();
@@ -686,12 +733,12 @@ async function deleteAskHistoryEntry(event, encodedKey) {
     return;
   }
   askHistoryCache.delete(key);
+  askQuarkChats.delete(key);
   askHistoryFiledCases.delete(key);
   askEmptyConversationCreatedAt.delete(key);
   if (key === getAskHistoryKey(askContext)) {
-    askActiveHistoryKey = '';
-    askActiveHistoryBaseKey = '';
-    syncAskContextToActiveTab();
+    startFreshAskConversation();
+    renderAskSelectedFiles();
     renderAskHistory();
   }
   renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
@@ -701,6 +748,7 @@ async function deleteAskHistoryEntry(event, encodedKey) {
 function startFreshAskConversation() {
   if (askActiveHistoryKey && !(askHistoryCache.get(askActiveHistoryKey) || []).length) {
     askHistoryCache.delete(askActiveHistoryKey);
+    askQuarkChats.delete(askActiveHistoryKey);
     askEmptyConversationCreatedAt.delete(askActiveHistoryKey);
   }
   restoreAskDraft();
@@ -710,6 +758,7 @@ function startFreshAskConversation() {
   askActiveHistoryBaseKey = baseKey;
   askHistoryCache.set(newKey, []);
   askEmptyConversationCreatedAt.set(newKey, Date.now());
+  activateAskQuarkChat(newKey);
   syncAskContextToActiveTab();
 }
 

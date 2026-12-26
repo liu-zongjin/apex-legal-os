@@ -218,12 +218,22 @@ async def route_ask_sources(
     resolve_follow_up,
     plan_auto_mcp,
     progress,
+    exact_law_lookup=False,
+    prepared_plan=None,
 ) -> AskSourceRoute:
     """Resolve the retrieval question and the providers allowed to answer it."""
     allowed = set(routing["allowed_sources"])
     if not quark_enabled:
         allowed.discard("quark_drive")
     source_mode, selected = _selected_sources(source_mode, allowed)
+    if selected == {"quark_drive"} or (selected == {"national_law"} and exact_law_lookup):
+        # Both direct adapters use the original request. An unrelated earlier
+        # turn must not change the requested title, article or drive material.
+        return AskSourceRoute(
+            source_mode=source_mode, question=question, intent_plan={"status": "skipped"},
+            allowed_mcp_sources=allowed, selected_mcp_sources=selected, auto_mcp_sources=set(),
+            automatic_case_sources=[], mcp_auto_allowed=False, direct_task_kind=None,
+        )
     auto_allowed = auto_mcp_allowed(source_mode, bool(selected))
     automatic_case_sources = default_case_sources() if auto_allowed else []
     auto_candidates = allowed & AUTO_MCP_SOURCE_CATALOG.keys()
@@ -236,10 +246,10 @@ async def route_ask_sources(
     else:
         permitted_for_plan = auto_candidates
 
-    if needs_intent_plan(question):
+    if prepared_plan is None and needs_intent_plan(question):
         progress("intent_start", "正在分析用户原话和当前任务范围")
-    intent_plan = await plan_intent(question, history, model, permitted_for_plan)
-    if intent_plan["status"] != "skipped":
+    intent_plan = prepared_plan or await plan_intent(question, history, model, permitted_for_plan)
+    if prepared_plan is None and intent_plan["status"] != "skipped":
         progress(
             "intent_plan",
             "已提取原话中的任务要点，继续核对资料范围" if intent_plan["status"] == "ready"

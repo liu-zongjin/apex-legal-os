@@ -1,0 +1,230 @@
+/* Like the workspace tabs, leave the controls in place and grow the surface behind them. */
+.wb-context-action {
+  --wb-edge: color-mix(in srgb, var(--apex-text) 11%, var(--apex-surface-solid));
+  --wb-gap: var(--apex-space-2);
+  --wb-top: min(var(--wb-inset), var(--apex-space-3));
+  --wb-head-height: calc(var(--wb-height) + var(--wb-top));
+  --wb-head-width: calc(var(--wb-width) + 2 * var(--wb-inset));
+  --wb-left: min(var(--wb-start), var(--apex-radius-lg));
+  --wb-right: min(var(--wb-end), var(--apex-radius-lg));
+  --wb-pivot: var(--wb-origin) top;
+  position: fixed;
+  z-index: 10000;
+  padding-top: var(--wb-gap);
+  width: max-content;
+  min-width: min(var(--wb-head-width), 100vw - 16px);
+  max-width: calc(100vw - 16px);
+  color: var(--apex-text);
+  font: 500 13px/1.4 var(--apex-font-sans);
+}
+.wb-context-action[hidden], .wb-context-action img[hidden] { display: none !important; }
+.wb-context-action::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: var(--wb-gap) 0 0;
+  background: var(--apex-surface-solid);
+  border: 1px solid var(--wb-edge);
+  border-radius: var(--wb-left) var(--wb-right) var(--apex-radius-lg) var(--apex-radius-lg);
+  box-shadow: var(--apex-shadow-float);
+  clip-path: inset(0 -64px -80px);
+  transform-origin: var(--wb-pivot);
+  pointer-events: none;
+}
+.wb-context-join {
+  position: absolute;
+  left: var(--wb-start);
+  right: var(--wb-end);
+  top: calc(-1 * var(--wb-head-height));
+  height: calc(var(--wb-head-height) + var(--wb-gap) + 2px);
+  pointer-events: none;
+}
+/* The open centre lets the original button, focus ring and split caret stay live. */
+.wb-context-join > div {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border: 1px solid var(--wb-edge);
+  border-bottom: 0;
+  border-radius: var(--apex-radius-lg) var(--apex-radius-lg) 0 0;
+}
+.wb-context-join > div::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--wb-top) - 1px);
+  left: calc(var(--wb-inset) - 1px);
+  width: var(--wb-width);
+  height: var(--wb-height);
+  border-radius: var(--wb-head-radius);
+  box-shadow: 0 0 0 64px var(--apex-surface-solid);
+}
+.wb-context-join::before, .wb-context-join::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  bottom: 0;
+  width: 9px;
+  height: 10px;
+  background: radial-gradient(circle at left top, transparent 7.5px, var(--wb-edge) 8px, var(--apex-surface-solid) 9px);
+}
+.wb-context-join::before { right: calc(100% - 1px); max-width: var(--wb-start); }
+.wb-context-join::after { left: calc(100% - 1px); max-width: var(--wb-end); transform: scaleX(-1); }
+.wb-context-action.wb-above {
+  --wb-pivot: var(--wb-origin) bottom;
+  padding: 0 0 var(--wb-gap);
+}
+.wb-above::before {
+  inset: 0 0 var(--wb-gap);
+  border-radius: var(--apex-radius-lg) var(--apex-radius-lg) var(--wb-right) var(--wb-left);
+  clip-path: inset(-64px -64px 0);
+}
+.wb-above .wb-context-join { top: auto; bottom: calc(-1 * var(--wb-head-height)); transform: scaleY(-1); }
+#knowledgePlus.wb-context-open,
+#ask-panel #ask-send-btn.wb-context-open,
+#topAddMenu .add-action-split:has(.wb-context-open) {
+  background: var(--apex-surface-solid) !important;
+  color: var(--kb-theme-ink) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  transition: none;
+}
+#topAddMenu .add-action-split:has(.wb-context-open) .btn { color: var(--kb-theme-ink) !important; }
+#topAddMenu .add-action-split:has(.wb-context-open) .add-action-caret::before { background: var(--apex-border-subtle); }
+#topAddMenu .add-action-split:has(.wb-context-open) .add-action-caret:hover { background: var(--kb-theme-soft) !important; }
+.wb-context-action.wb-beside {
+  --wb-pivot: left center;
+  padding: 0 0 0 var(--wb-gap);
+}
+.wb-beside::before {
+  inset: 0;
+  border-left: 0;
+  border-radius: 0 var(--apex-radius-lg) var(--apex-radius-lg) 0;
+  clip-path: inset(-64px -64px -80px 0);
+}
+.wb-beside .wb-context-join {
+  inset: 0 100% 0 auto;
+  width: calc(var(--wb-width) + var(--wb-inset));
+  height: auto;
+}
+.wb-beside .wb-context-join > div {
+  border-radius: var(--apex-radius-lg) 0 0 var(--apex-radius-lg);
+  border-right: 0;
+  border-bottom: 1px solid var(--wb-edge);
+}
+.wb-beside .wb-context-join > div::before { top: calc((100% - var(--wb-height)) / 2); }
+.wb-beside .wb-context-join::before { display: none; }
+.wb-beside .wb-context-join::after {
+  left: 100%;
+  top: 30%;
+  height: 40%;
+  width: 1px;
+  max-width: none;
+  background: var(--apex-border-subtle);
+}
+.button.wb-hub-trigger {
+  position: relative;
+  padding-right: 36px !important;
+}
+.button.wb-hub-trigger::after {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: calc(50% - 5px);
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.button.wb-hub-trigger[aria-expanded="true"]::after { transform: translateY(3px) rotate(225deg); }
+
+.wb-context-choices {
+  position: relative;
+  padding: calc(var(--apex-space-1) + 1px);
+}
+.wb-context-choices > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  gap: var(--apex-space-2);
+  padding: var(--apex-space-2);
+  border-radius: var(--apex-radius-md);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-context-mark {
+  display: inline-flex;
+  width: 28px;
+  justify-content: center;
+  align-items: center;
+  color: var(--kb-theme-ink);
+}
+.wb-context-mark img:not([hidden]) + img:not([hidden]) { margin-left: calc(-1 * var(--apex-space-2)); }
+.wb-context-label { flex: 1; white-space: nowrap; }
+.wb-context-choices > button > svg { color: var(--apex-text-secondary); }
+.wb-context-choices > button:is(:hover,:focus-visible) {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+}
+.wb-context-choices > button:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: -2px; }
+.wb-context-open:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: -2px; }
+
+/* The filing title is the heading of a single compact menu, clear of the kind switch. */
+.filing-chrome .filing-heading[tabindex] { width: max-content; }
+@media (min-width: 721px) {
+  .filing-chrome .filing-heading[tabindex] { margin-inline: var(--apex-space-1); }
+}
+@media (min-width: 851px) and (max-width: 1070px) {
+  .filing-chrome .filing-heading[tabindex] { margin-inline: var(--apex-space-2) var(--apex-space-3); }
+}
+@media (min-width: 721px) and (max-width: 850px) {
+  .filing-chrome .filing-heading[tabindex] { margin-inline: var(--apex-space-3) 32px; }
+}
+.filing-heading.wb-context-open { background: var(--apex-surface-solid); }
+.wb-context-action.wb-heading { --wb-gap: var(--apex-space-3); }
+.wb-heading::before, .wb-beside::before { box-shadow: none; }
+.wb-heading::after, .wb-beside::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--wb-head-height)) 0 0;
+  border-radius: var(--apex-radius-lg);
+  box-shadow: var(--apex-shadow-float);
+  pointer-events: none;
+}
+.wb-beside::after { inset: 0 0 0 calc(-1 * (var(--wb-width) + var(--wb-inset))); }
+.wb-heading .wb-context-choices > button > svg { display: none; }
+.wb-heading .wb-context-choices > button { padding-inline: var(--apex-space-1); }
+.wb-heading .wb-context-mark { width: 24px; }
+.wb-heading .wb-context-choices::before {
+  content: "";
+  display: block;
+  margin: calc(-1 * var(--apex-space-1)) var(--apex-space-2) var(--apex-space-1);
+  height: 1px;
+  background: var(--apex-border-subtle);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wb-context-action {
+    --wb-exit: calc(var(--apex-duration-normal) / 2);
+    opacity: 0;
+    transition: opacity var(--wb-exit) ease-in;
+  }
+  .wb-context-action::before {
+    transform: scale(.9,.72);
+    transition: transform var(--wb-exit) ease-in;
+  }
+  .wb-heading::before { transform: scaleY(.72); }
+  .wb-beside::before { transform: scaleX(.68); }
+  .wb-context-choices { opacity: 0; transition: opacity calc(var(--wb-exit) / 2) ease-out; }
+  .wb-context-action.wb-expanded { opacity: 1; transition: opacity calc(var(--apex-duration-fast) / 2) ease-out; }
+  .wb-context-action.wb-expanded::before {
+    transform: none;
+    transition: transform var(--apex-duration-normal) cubic-bezier(.2,.9,.25,1.18);
+  }
+  .wb-expanded .wb-context-choices { opacity: 1; transition: opacity var(--apex-duration-fast) ease 30ms; }
+}

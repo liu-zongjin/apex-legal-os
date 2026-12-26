@@ -8,6 +8,8 @@ import json
 import sqlite3
 from typing import Any, Iterable
 
+from .database import quote_identifier
+
 
 RETENTION_DAYS = 30
 
@@ -22,10 +24,6 @@ def _utc_now() -> dt.datetime:
 
 def _stamp(value: dt.datetime) -> str:
     return value.astimezone(dt.timezone.utc).isoformat(timespec="seconds")
-
-
-def _quote(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
 
 
 def _encode_value(value: Any) -> Any:
@@ -50,20 +48,21 @@ def _cascade_tables(connection: sqlite3.Connection) -> list[tuple[str, str]]:
     for (table,) in connection.execute("SELECT name FROM sqlite_master WHERE type='table'"):
         if table.startswith("sqlite_"):
             continue
-        for fk in connection.execute(f"PRAGMA foreign_key_list({_quote(table)})"):
+        for fk in connection.execute(f"PRAGMA foreign_key_list({quote_identifier(table)})"):
             if fk[2] == "articles" and fk[4] == "id" and fk[6].upper() == "CASCADE":
                 relations.append((table, fk[3]))
     return relations
 
 
 def _insert_row(connection: sqlite3.Connection, table: str, values: dict[str, Any]) -> None:
-    available = {row[1] for row in connection.execute(f"PRAGMA table_info({_quote(table)})")}
+    table_sql = quote_identifier(table)
+    available = {row[1] for row in connection.execute(f"PRAGMA table_info({table_sql})")}
     columns = [column for column in values if column in available]
     if not columns:
         return
     placeholders = ",".join("?" for _ in columns)
     connection.execute(
-        f"INSERT INTO {_quote(table)} ({','.join(_quote(column) for column in columns)}) "
+        f"INSERT INTO {table_sql} ({','.join(map(quote_identifier, columns))}) "
         f"VALUES ({placeholders})",
         [_decode_value(values[column]) for column in columns],
     )
@@ -90,10 +89,10 @@ def move_articles(
         if article is None:
             missing.append(article_id)
             continue
-        snapshot = {"version": 1, "article": _row_dict(article), "related": {}}
+        snapshot: dict[str, Any] = {"version": 1, "article": _row_dict(article), "related": {}}
         for table, column in relations:
             rows = connection.execute(
-                f"SELECT * FROM {_quote(table)} WHERE {_quote(column)}=?", (article_id,)
+                f"SELECT * FROM {quote_identifier(table)} WHERE {quote_identifier(column)}=?", (article_id,)
             ).fetchall()
             if rows:
                 snapshot["related"][table] = [_row_dict(row) for row in rows]

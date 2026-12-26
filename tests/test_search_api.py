@@ -6,8 +6,6 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from fastapi import HTTPException
-from starlette.requests import Request
 
 from backend import ai_config, ask_combined, main, public_web_search, search_api
 
@@ -269,17 +267,16 @@ class SearchTransportTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(ai_config, 'configuration_directory', return_value=Path(directory)), \
              patch.dict(os.environ, {'TENCENTCLOUD_WSA_APIKEY':''}):
-            def request(origin=None):
-                headers = [(b'origin', origin.encode())] if origin else []
-                return Request({'type':'http','method':'PUT','path':'/','headers':headers,
-                                'client':('127.0.0.1',1234),'scheme':'http','server':('test',80)})
-            payload = main.SearchProviderUpdate(api_key='fixture-secret-value', enable=True)
-            result = await main.save_search_provider('yuanbao', payload, request())
-            self.assertEqual(result['selected'], 'yuanbao')
-            self.assertNotIn('fixture-secret-value', json.dumps(result))
-            with self.assertRaises(HTTPException) as error:
-                await main.save_search_provider('yuanbao', payload, request('https://foreign.example'))
-            self.assertEqual(error.exception.status_code, 403)
+            transport = httpx.ASGITransport(app=main.app, client=("127.0.0.1", 1234))
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                payload = {"api_key": "fixture-secret-value", "enable": True}
+                path = "/api/search-providers/yuanbao"
+                saved = await client.put(path, json=payload)
+                self.assertEqual(saved.status_code, 200, saved.text)
+                self.assertEqual(saved.json()["selected"], "yuanbao")
+                self.assertNotIn("fixture-secret-value", saved.text)
+                denied = await client.put(path, json=payload, headers={"Origin": "https://foreign.example"})
+                self.assertEqual(denied.status_code, 403)
 
 
 if __name__ == '__main__':

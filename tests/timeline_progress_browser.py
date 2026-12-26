@@ -155,9 +155,8 @@ def run(output: Path) -> None:
                         assert page.locator('#cancelJob').is_visible()
                         assert page.locator('#timelineProgressFile').inner_text() == long_path
                         progress_box = page.locator('.timeline-progress-card').bounding_box()
-                        history_box = page.locator('.history-panel').bounding_box()
-                        assert abs(progress_box['x'] - history_box['x']) < 1
-                        assert abs(progress_box['width'] - history_box['width']) < 1
+                        assert progress_box['width'] <= 1041
+                        assert page.locator('#timelineHistory').is_hidden()
                         page.screenshot(path=str(output / f'progress-{width}-{"dark" if dark else "light"}.png'), full_page=True)
 
                 # Hidden tabs release the canvas, stop polling and recreate only one glow on return.
@@ -197,16 +196,20 @@ def run(output: Path) -> None:
                 older.update(id='anonymous-older-task', message='另一个匿名任务')
                 extra_jobs.append(older)
                 page.locator('#refresh').click()
-                page.locator('[data-job="anonymous-older-task"]').wait_for()
+                page.locator('[data-job="anonymous-older-task"]').wait_for(state='attached')
                 page.evaluate('window.__holdNextTimelineAuto = true')
                 page.locator('#factMode').click()
                 page.locator('#timelineMode').click()
                 page.wait_for_function('window.__timelineAutoPending === true')
+                # Move off the tab just clicked, then re-enter while discovery is pending.
+                page.locator('#factMode').hover()
+                page.locator('#timelineMode').hover()
                 page.locator('[data-job="anonymous-older-task"]').click()
                 assert page.locator('.timeline-progress-card').get_attribute('data-job-id') == 'anonymous-older-task'
                 page.evaluate('window.__releaseTimelineAuto()')
                 page.wait_for_timeout(300)
                 assert page.locator('.timeline-progress-card').get_attribute('data-job-id') == 'anonymous-older-task'
+                page.locator('#timelineMode').hover()
                 page.locator('[data-job="anonymous-progress"]').click()
                 page.locator('.summary-generation-glow.is-visible').wait_for()
 

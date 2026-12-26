@@ -273,7 +273,7 @@ def _word_answer(data):
     return clean_answer_for_word(answer), references
 
 
-def add_firm_header_logo(header, logo):
+def add_firm_header_logo(header, logo, width_twips=None):
     """Use only the configured firm mark, with the same bounds on every Word export."""
     from io import BytesIO
     from PIL import Image
@@ -281,7 +281,8 @@ def add_firm_header_logo(header, logo):
     from docx.shared import Cm, Pt
 
     with Image.open(BytesIO(logo)) as image:
-        width_cm = min(10.0, 1.2 * image.width / max(1, image.height))
+        ratio = image.width / max(1, image.height)
+        width_cm = min(width_twips*2.54/1440, 1.6*ratio) if width_twips else min(10.0, 1.2*ratio)
     header.alignment = WD_ALIGN_PARAGRAPH.CENTER
     header.paragraph_format.first_line_indent = Pt(0)
     header.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
@@ -301,7 +302,7 @@ def render_docx(
     from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
-    from docx.shared import Cm, Pt, RGBColor
+    from docx.shared import Cm, Pt, RGBColor, Twips
 
     preset = resolve_layout(layout)
 
@@ -313,6 +314,9 @@ def render_docx(
     section.top_margin, section.bottom_margin = Cm(top), Cm(bottom)
     section.left_margin, section.right_margin = Cm(left), Cm(right)
     section.header_distance = section.footer_distance = Cm(1.25)
+    if preset.get("sample"):
+        from .word_sample import apply_page, export_plan, format_block
+        apply_page(doc, section, preset["sample"])
 
     def set_font(run, size=11, color=None, bold=None, font_name=None):
         selected_font = font_name or preset["body_font"]
@@ -370,22 +374,39 @@ def render_docx(
     answer_only = bool(data.get("answer_only"))
     header.text = "" if artifact_only or answer_only else (data.get("header_title") or "法律操作系统 · AI增强导出")
     header.alignment = WD_ALIGN_PARAGRAPH.CENTER if answer_only else WD_ALIGN_PARAGRAPH.RIGHT
-    if answer_only and logo:
-        add_firm_header_logo(header, logo)
+    sample_page = preset.get("sample",{}).get("page",{}) if answer_only else {}
+    if "normalSize" in sample_page:
+        # Word resolves character-based indents against the Normal style.
+        doc.styles["Normal"].font.size = Pt(sample_page["normalSize"]/2)
+    if answer_only and logo and sample_page.get("useLogo",True):
+        add_firm_header_logo(header, logo, sample_page.get("logoWidth"))
+        if "logoWidth" in sample_page:
+            header.paragraph_format.space_before = Twips(sample_page.get("logoOffset",0))
+            header.paragraph_format.space_after = Pt(0)
     for run in header.runs:
         set_font(run, 9, (110, 110, 110), font_name=preset["body_font"])
     footer = section.footer.paragraphs[0]
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    set_font(footer.add_run("第 "), 8.5, (120, 120, 120), font_name=preset["body_font"])
-    page_run = footer.add_run()
-    field_begin = OxmlElement("w:fldChar"); field_begin.set(qn("w:fldCharType"), "begin")
-    field_code = OxmlElement("w:instrText"); field_code.set(qn("xml:space"), "preserve"); field_code.text = " PAGE "
-    field_separate = OxmlElement("w:fldChar"); field_separate.set(qn("w:fldCharType"), "separate")
-    field_value = OxmlElement("w:t"); field_value.text = "1"
-    field_end = OxmlElement("w:fldChar"); field_end.set(qn("w:fldCharType"), "end")
-    page_run._r.extend((field_begin, field_code, field_separate, field_value, field_end))
-    set_font(page_run, 8.5, (120, 120, 120), font_name=preset["body_font"])
-    set_font(footer.add_run(" 页" if artifact_only or answer_only else " 页 · AI 生成内容请核实"), 8.5, (120, 120, 120), font_name=preset["body_font"])
+    numbering = sample_page.get("footerNumber","default")
+    if numbering != "none":
+        if numbering == "default":
+            set_font(footer.add_run("第 "), 8.5, (120, 120, 120), font_name=preset["body_font"])
+        else:
+            footer.paragraph_format.first_line_indent = Pt(0)
+            footer.paragraph_format.space_before = footer.paragraph_format.space_after = Pt(0)
+            footer.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        page_run = footer.add_run()
+        field_begin = OxmlElement("w:fldChar"); field_begin.set(qn("w:fldCharType"), "begin")
+        field_code = OxmlElement("w:instrText"); field_code.set(qn("xml:space"), "preserve"); field_code.text = " PAGE "
+        field_separate = OxmlElement("w:fldChar"); field_separate.set(qn("w:fldCharType"), "separate")
+        field_value = OxmlElement("w:t"); field_value.text = "1"
+        field_end = OxmlElement("w:fldChar"); field_end.set(qn("w:fldCharType"), "end")
+        page_run._r.extend((field_begin, field_code, field_separate, field_value, field_end))
+        set_font(page_run, 8.5, (120, 120, 120), font_name=preset["body_font"])
+        if numbering == "default":
+            set_font(footer.add_run(" 页" if artifact_only or answer_only else " 页 · AI 生成内容请核实"), 8.5, (120, 120, 120), font_name=preset["body_font"])
+        else:
+            set_font(page_run, 9, (0,0,0), font_name=preset["body_font"])
 
     if not artifact_only and not answer_only:
         title = doc.add_paragraph()
@@ -404,7 +425,7 @@ def render_docx(
             meta += f"    关联案件：{data['case_title']}"
         set_font(subtitle.add_run(meta), 9.5, (100, 100, 100), font_name=preset["body_font"])
 
-    def add_table(rows):
+    def add_table(rows, shape=None):
         table = doc.add_table(rows=0, cols=len(rows[0]), style="Table Grid")
         # Give long excerpts more room than row numbers and short status labels.
         available = section.page_width - section.left_margin - section.right_margin
@@ -415,6 +436,9 @@ def render_docx(
         table.autofit = False
         for column, width, weight in zip(table.columns, minimum, weights):
             column.width = int(width * scale + extra * weight / max(1, sum(weights)))
+        if shape:
+            for column, width in zip(table.columns, shape["widths"]):
+                column.width = Twips(width)
         for index, values in enumerate(rows):
             row = table.add_row()
             row._tr.get_or_add_trPr().append(OxmlElement('w:cantSplit'))
@@ -434,8 +458,13 @@ def render_docx(
                     for run in p.runs:
                         run.bold = True
 
+        if shape:
+            from .word_sample_table import restore_table
+            restore_table(table,shape,rows,preset)
+
     def add_markdown_block(markdown: str, *, reasoning: bool = False):
         lines = (markdown or "").splitlines()
+        plan = export_plan(doc, lines, preset) if preset.get("sample") and not reasoning else {}
         index = 0
         fence = ''
         while index < len(lines):
@@ -444,13 +473,27 @@ def render_docx(
                 fence = '' if fence and line.startswith(fence) else line[:3]
             rows = markdown_table(lines, index) if answer_only and not fence else []
             if rows:
-                add_table(rows)
                 index += len(rows) + 1
+                shape = preset.get("sample",{}).get("table")
+                if shape and len(rows[0]) == len(shape["widths"]):
+                    from .word_sample_table import collect_totals
+                    index = collect_totals(shape,rows,lines,index)
+                    add_table(rows,shape)
+                else:
+                    add_table(rows)
                 continue
             index += 1
             if not line or re.fullmatch(r'-{3,}', line):
                 continue
-            if line.startswith("### "):
+            if index-1 in plan and not re.match(r'^[-*•]\s+',line):
+                role,number = plan[index-1]
+                style = {"heading1":"Heading 1","factsHeading":"Heading 1","heading2":"Heading 2",
+                         "review":"Heading 1"}.get(role)
+                p = doc.add_paragraph(style=style)
+                value = re.sub(r"^#{1,6}\s+", "", line.lstrip("> ")).strip()
+                _add_ai_export_inline_markdown(p, value, font_name=preset["body_font"])
+                format_block(p,role,preset,number)
+            elif line.startswith("### "):
                 p = doc.add_paragraph(style="Heading 3")
                 _add_ai_export_inline_markdown(p, line[4:], font_name=preset["heading2_font"])
             elif line.startswith("## "):

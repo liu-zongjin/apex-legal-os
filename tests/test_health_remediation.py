@@ -172,10 +172,10 @@ class AsyncHealthTests(unittest.IsolatedAsyncioTestCase):
         streaming = Request({"type": "http", "headers": [(b"accept", b"application/x-ndjson")]})
         legacy = Request({"type": "http", "headers": []})
         with patch.dict(main._HOME_REMINDER_CACHE, clear=True), patch.object(
-            main, "_home_reminder_local", return_value=local
+            main.home_reminder_routes, "_home_reminder_local", return_value=local
         ) as read_local, patch.object(
-            main, "_home_reminder_mail_accounts", return_value=("one", "two", "three")
-        ), patch.object(main, "_read_home_reminder_mail", side_effect=fetch_mail) as read_mail:
+            main.home_reminder_routes, "_home_reminder_mail_accounts", return_value=("one", "two", "three")
+        ), patch.object(main.home_reminder_routes, "_read_home_reminder_mail", side_effect=fetch_mail) as read_mail:
             response = await main.home_reminder_center(streaming)
             body = response.body_iterator
             first = json.loads(await anext(body))

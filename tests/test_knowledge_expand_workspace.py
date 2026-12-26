@@ -11,7 +11,14 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 from fastapi import BackgroundTasks, HTTPException
 
-from backend import finchina_mcp, main
+from backend import explore_workspace_routes, finchina_mcp, main
+from backend.explore_article import _EXPLORE_PUBLICATION_TZ
+from backend.radar_routes import RadarReadScope
+
+
+# Use the actual registered handlers so these async tests can control task scheduling.
+endpoints = {route.name: route.endpoint for route in main.app.routes
+             if route.path.startswith("/api/knowledge-expand/")}
 
 
 class JsonRequest:
@@ -30,40 +37,40 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         contexts.enter_context(patch.object(main, "DB_PATH", Path(temporary) / "anonymous.db"))
         main.init_db()
         with main.get_db() as conn:
-            main._init_power_attorney_tables(conn)
+            explore_workspace_routes.init_workspace_tables(conn)
 
     async def test_domain_keyword_exclusions_and_cleanup(self):
         domain = "建设工程"
         keyword = "施工合同"
-        await main.delete_domain_keyword(JsonRequest({"domain": domain, "keyword": keyword, "exclude_default": True}))
-        entries = (await main.get_domain_keywords())["keywords"]
+        await endpoints["delete_domain_keyword"](JsonRequest({"domain": domain, "keyword": keyword, "exclude_default": True}))
+        entries = (await endpoints["get_domain_keywords"]())["keywords"]
         self.assertEqual(entries[domain], [{"keyword": keyword, "source": "excluded"}])
-        await main.save_domain_keywords(JsonRequest({"keywords": {domain: [keyword]}, "source": "ai"}))
-        entries = (await main.get_domain_keywords())["keywords"]
+        await endpoints["save_domain_keywords"](JsonRequest({"keywords": {domain: [keyword]}, "source": "ai"}))
+        entries = (await endpoints["get_domain_keywords"]())["keywords"]
         self.assertEqual(entries[domain], [{"keyword": keyword, "source": "ai"}])
         with self.assertRaises(HTTPException) as malformed:
-            await main.save_domain_keywords(JsonRequest({"keywords": {domain: "错误示例"}}))
+            await endpoints["save_domain_keywords"](JsonRequest({"keywords": {domain: "错误示例"}}))
         self.assertEqual(malformed.exception.status_code, 400)
 
         custom = "匿名领域"
-        row = await main.add_custom_domain(JsonRequest({"name": custom}))
-        await main.save_domain_keywords(JsonRequest({"keywords": {custom: ["匿名关键词"]}}))
-        await main.delete_custom_domain(row["id"])
-        self.assertNotIn(custom, (await main.get_domain_keywords())["keywords"])
+        row = await endpoints["add_custom_domain"](JsonRequest({"name": custom}))
+        await endpoints["save_domain_keywords"](JsonRequest({"keywords": {custom: ["匿名关键词"]}}))
+        await endpoints["delete_custom_domain"](row["id"])
+        self.assertNotIn(custom, (await endpoints["get_domain_keywords"]())["keywords"])
 
     async def test_expand_sources_reject_ambiguous_effective_names(self):
-        default = (await main.get_sources())["sources"][0]
+        default = (await endpoints["get_sources"]())["sources"][0]
         alternative = {"name": "匿名来源", "url": "https://example.test/publication"}
-        custom = await main.add_source(JsonRequest(alternative))
+        custom = await endpoints["add_source"](JsonRequest(alternative))
         with self.assertRaises(HTTPException) as ambiguous:
-            await main.update_source(default["id"], JsonRequest(alternative))
+            await endpoints["update_source"](default["id"], JsonRequest(alternative))
         self.assertEqual(ambiguous.exception.status_code, 409)
-        await main.update_source(default["id"], JsonRequest({**alternative, "name": "匿名官方发布"}))
-        await main.update_source(custom["id"], JsonRequest({**alternative, "name": default["name"]}))
+        await endpoints["update_source"](default["id"], JsonRequest({**alternative, "name": "匿名官方发布"}))
+        await endpoints["update_source"](custom["id"], JsonRequest({**alternative, "name": default["name"]}))
         with self.assertRaises(HTTPException) as reset:
-            await main.reset_source(default["id"])
+            await endpoints["reset_source"](default["id"])
         self.assertEqual(reset.exception.status_code, 409)
-        sources = {source["id"]: source for source in (await main.get_sources())["sources"]}
+        sources = {source["id"]: source for source in (await endpoints["get_sources"]())["sources"]}
         self.assertEqual(sources[default["id"]]["name"], "匿名官方发布")
 
     async def test_explore_single_and_batch_link_existing_text_and_reject_thin_copy(self):
@@ -80,7 +87,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                       "verification_level": "content_verified", "article_id": 999999}
         new_body = body.replace("合同纠纷", "租赁纠纷")
         tasks = BackgroundTasks()
-        batch = await main.knowledge_expand_import_batch(JsonRequest({"items": [
+        batch = await endpoints["knowledge_expand_import_batch"](JsonRequest({"items": [
             batch_item, {**batch_item, "url": "https://example.test/new", "body_text": new_body},
         ]}), tasks)
         self.assertEqual([item["status"] for item in batch["results"]], ["duplicate", "imported"])
@@ -95,7 +102,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(thin.exception.status_code, 400)
 
     async def test_topic_search_filters_title_and_body_and_restores_history(self):
-        today = datetime.datetime.now(main._EXPLORE_PUBLICATION_TZ).date().isoformat()
+        today = datetime.datetime.now(_EXPLORE_PUBLICATION_TZ).date().isoformat()
         base = "https://example.test"
         pages = {
             "/index.html": "".join(
@@ -141,7 +148,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main.httpx, "AsyncClient", side_effect=lambda **kwargs: client_factory(
             transport=httpx.MockTransport(respond), **kwargs,
         )):
-            response = await main.knowledge_expand_search(JsonRequest(payload))
+            response = await endpoints["knowledge_expand_search"](JsonRequest(payload))
 
         items = {item["url"]: item for item in response["results"]}
         self.assertEqual(set(items), {f"{base}/cases/10001.html", f"{base}/cases/10002.html"})
@@ -150,7 +157,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         statuses = {item["source"]: item["status"] for item in response["sourceStats"]}
         self.assertEqual(statuses["无法访问的来源"], "failed")
         history_id = response["history_id"]
-        detail = await main.get_expand_search_history_detail(history_id)
+        detail = await endpoints["get_expand_search_history_detail"](history_id)
         self.assertEqual(detail["search_config"]["query"], payload["query"])
         self.assertEqual(detail["search_config"]["days"], 7)
         self.assertEqual(detail["source_stats"], response["sourceStats"])
@@ -159,7 +166,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         with main.get_db() as conn:
             conn.execute("UPDATE expand_search_history SET searched_at='2026-11-30 17:00:00' WHERE id=?", (history_id,))
             conn.commit()
-        summary = main.knowledge_expand_workspace()
+        summary = endpoints["knowledge_expand_workspace"]()
         self.assertEqual(summary["recent_history"][0]["id"], history_id)
         self.assertEqual(summary["recent_history"][0]["searched_at"], "2026-12-01 01:00:00")
         self.assertNotIn("source_stats", summary["recent_history"][0])
@@ -173,16 +180,16 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main.httpx, "AsyncClient", side_effect=AssertionError("Unexpected external request")):
             for params in invalid:
                 with self.subTest(params=params), self.assertRaises(HTTPException) as raised:
-                    await main.knowledge_expand_search(JsonRequest({**payload, **params}))
+                    await endpoints["knowledge_expand_search"](JsonRequest({**payload, **params}))
                 self.assertEqual(raised.exception.status_code, 400)
-            result = await main.knowledge_expand_search(JsonRequest({
+            result = await endpoints["knowledge_expand_search"](JsonRequest({
                 **payload, "date_from": "2026-2-1", "date_to": "2026-2-3", "days": "obsolete",
             }))
         self.assertEqual(result["search_config"]["date_from"], "2026-02-01")
         self.assertEqual(result["search_config"]["date_to"], "2026-02-03")
         self.assertNotIn("days", result["search_config"])
         self.assertIsNotNone(result["history_id"])
-        detail = await main.get_expand_search_history_detail(result["history_id"])
+        detail = await endpoints["get_expand_search_history_detail"](result["history_id"])
         self.assertEqual(detail["source_stats"], [{"source": "已停用的匿名来源", "status": "unavailable"}])
 
     async def test_recent_body_match_beats_expired_title_hits(self):
@@ -214,7 +221,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main.httpx, "AsyncClient", side_effect=lambda **kwargs: client_factory(
             transport=httpx.MockTransport(respond), **kwargs,
         )):
-            result = await main.knowledge_expand_search(JsonRequest({
+            result = await endpoints["knowledge_expand_search"](JsonRequest({
                 "query": "匿名争点", "sources": ["匿名发布日期列表"],
                 "date_from": "2026-11-25", "date_to": "2026-12-02",
             }))
@@ -259,9 +266,9 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main.httpx, "AsyncClient", side_effect=lambda **kwargs: client_factory(
             transport=httpx.MockTransport(respond), **kwargs,
         )):
-            result = await main.knowledge_expand_search(JsonRequest({**payload, "keywords": {"建设工程": ["工程价款"]}}))
-            empty = await main.knowledge_expand_search(JsonRequest({**payload, "keywords": {"建设工程": []}}))
-            fallback = await main.knowledge_expand_search(JsonRequest(payload))
+            result = await endpoints["knowledge_expand_search"](JsonRequest({**payload, "keywords": {"建设工程": ["工程价款"]}}))
+            empty = await endpoints["knowledge_expand_search"](JsonRequest({**payload, "keywords": {"建设工程": []}}))
+            fallback = await endpoints["knowledge_expand_search"](JsonRequest(payload))
         self.assertEqual([(item["url"], item["domain"], item["date"], item["verification_level"])
                           for item in result["results"]],
                          [("https://example.test" + dated, "建设工程", "2026-12-01", "content_verified")])
@@ -303,7 +310,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main.httpx, "AsyncClient", side_effect=lambda **kwargs: client_factory(
             transport=httpx.MockTransport(respond), **kwargs,
         )):
-            result = await main.knowledge_expand_search(JsonRequest({
+            result = await endpoints["knowledge_expand_search"](JsonRequest({
                 "query": "匿名争点", "sources": ["列表来源", "静态自定义来源"],
                 "date_from": "2026-11-25", "date_to": "2026-12-02",
             }))
@@ -346,7 +353,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         )), patch.dict("sys.modules", {
             "playwright.async_api": SimpleNamespace(async_playwright=browser_fallback),
         }):
-            result = await main.knowledge_expand_search(JsonRequest({
+            result = await endpoints["knowledge_expand_search"](JsonRequest({
                 "query": "匿名裁判争点", "sources": ["匿名入口"],
                 "date_from": "2026-12-01", "date_to": "2026-12-01",
             }))
@@ -393,7 +400,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(main.httpx, "AsyncClient", side_effect=lambda **kwargs: client_factory(
             transport=httpx.MockTransport(respond), **kwargs,
         )):
-            result = await main.knowledge_expand_search(JsonRequest({
+            result = await endpoints["knowledge_expand_search"](JsonRequest({
                 "query": "匿名裁判争点", "sources": ["匿名入口"],
                 "date_from": "2026-12-01", "date_to": "2026-12-01",
             }))
@@ -402,8 +409,8 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_radar_read_scope_remains_exact_across_pages_and_deleted_tasks(self):
         config = {"query": "监测示例"}
-        first = await main.create_knowledge_radar(JsonRequest({"name": "含逗号, 的任务", "search_config": config}))
-        second = await main.create_knowledge_radar(JsonRequest({"name": "另一项监测", "search_config": config}))
+        first = await endpoints["create_knowledge_radar"](JsonRequest({"name": "含逗号, 的任务", "search_config": config}))
+        second = await endpoints["create_knowledge_radar"](JsonRequest({"name": "另一项监测", "search_config": config}))
         stamp = main._radar_now().isoformat()
         with main.get_db() as conn:
             for index, title in enumerate(("讨论 100% 赔付", "不匹配", "另一条 100% 更新"), 1):
@@ -419,22 +426,22 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             )
             conn.commit()
 
-        first_page = main.radar_inbox(task_id=first["id"], q="100%", limit=1, brief=True)
+        first_page = endpoints["radar_inbox"](task_id=first["id"], q="100%", limit=1, brief=True)
         self.assertEqual((first_page["total"], first_page["unread"], first_page["next_offset"]), (2, 3, 1))
         self.assertEqual(first_page["results"][0]["radar_names"], [first["name"], second["name"]])
         self.assertNotIn("body_text", first_page["results"][0])
-        read = main.mark_radar_inbox_read(main.RadarReadScope(task_id=first["id"], q="100%"))
+        read = endpoints["mark_radar_inbox_read"](RadarReadScope(task_id=first["id"], q="100%"))
         self.assertEqual((read["updated"], read["unread"]), (2, 1))
-        self.assertEqual(main.radar_inbox(status="read")["total"], 2)
-        main.delete_knowledge_radar(first["id"])
-        self.assertEqual(main.radar_inbox(status="all")["total"], 3)
-        self.assertEqual(main.radar_inbox(status="unread")["results"][0]["radar_names"], [])
-        summary = main.knowledge_expand_workspace()
+        self.assertEqual(endpoints["radar_inbox"](status="read")["total"], 2)
+        endpoints["delete_knowledge_radar"](first["id"])
+        self.assertEqual(endpoints["radar_inbox"](status="all")["total"], 3)
+        self.assertEqual(endpoints["radar_inbox"](status="unread")["results"][0]["radar_names"], [])
+        summary = endpoints["knowledge_expand_workspace"]()
         self.assertEqual((summary["unread"], summary["latest_digest"]["result_count"]), (1, 2))
-        self.assertNotIn("markdown", main.list_radar_digests(brief=True)["digests"][0])
+        self.assertNotIn("markdown", endpoints["list_radar_digests"](brief=True)["digests"][0])
 
     async def test_radar_partial_coverage_and_concurrent_check(self):
-        task = await main.create_knowledge_radar(JsonRequest({"name": "示例监测", "search_config": {"query": "裁判规则"}}))
+        task = await endpoints["create_knowledge_radar"](JsonRequest({"name": "示例监测", "search_config": {"query": "裁判规则"}}))
         started, release = asyncio.Event(), asyncio.Event()
 
         async def collect(config):
@@ -445,16 +452,16 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             ]}
 
         with patch.object(main, "_run_knowledge_expand_internal", side_effect=collect):
-            first = asyncio.create_task(main.run_knowledge_radar(task["id"]))
+            first = asyncio.create_task(endpoints["run_knowledge_radar"](task["id"]))
             await started.wait()
             with self.assertRaises(HTTPException) as raised:
-                await main.run_knowledge_radar(task["id"])
+                await endpoints["run_knowledge_radar"](task["id"])
             self.assertEqual(raised.exception.status_code, 409)
             release.set()
             result = await first
         self.assertEqual(result["status"], "partial")
         self.assertIn("故障来源", result["warning"])
-        self.assertEqual(main.list_knowledge_radars()["radars"][0]["last_status"], "partial")
+        self.assertEqual(endpoints["list_knowledge_radars"]()["radars"][0]["last_status"], "partial")
 
     async def test_cancelled_radar_check_can_be_reclaimed_by_scheduler(self):
         now = datetime.datetime(2026, 12, 2, 10, 0)
@@ -465,18 +472,18 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Future()
 
         with patch.object(main, "_radar_now", return_value=now):
-            task = await main.create_knowledge_radar(JsonRequest({
+            task = await endpoints["create_knowledge_radar"](JsonRequest({
                 "name": "示例取消检查", "search_config": {"query": "裁判规则"},
             }))
             with patch.object(main, "_run_knowledge_expand_internal", side_effect=collect):
-                running = asyncio.create_task(main.run_knowledge_radar(task["id"]))
+                running = asyncio.create_task(endpoints["run_knowledge_radar"](task["id"]))
                 try:
                     await asyncio.wait_for(started.wait(), timeout=2)
                 finally:
                     running.cancel()
                     with self.assertRaises(asyncio.CancelledError):
                         await running
-            current = main.list_knowledge_radars()["radars"][0]
+            current = endpoints["list_knowledge_radars"]()["radars"][0]
             self.assertEqual((current["last_status"], current["next_run_at"]), ("idle", now.isoformat()))
             with patch.object(main, "_run_knowledge_expand_internal", new=AsyncMock(return_value={"results": []})):
                 retried = await main._run_radar_task(task["id"], scheduled=True)
@@ -505,11 +512,11 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(imported.json()["article_id"], article_id)
         self.assertTrue(imported.json()["already_imported"])
         self.assertEqual(failed.status_code, 422)
-        self.assertEqual(main.radar_inbox(status="imported")["total"], 1)
-        self.assertEqual(main.radar_inbox(status="unread")["total"], 1)
+        self.assertEqual(endpoints["radar_inbox"](status="imported")["total"], 1)
+        self.assertEqual(endpoints["radar_inbox"](status="unread")["total"], 1)
 
     async def test_scheduled_radar_rechecks_due_and_legacy_cannot_delete_running_task(self):
-        task = await main.create_knowledge_radar(JsonRequest({
+        task = await endpoints["create_knowledge_radar"](JsonRequest({
             "name": "示例关注", "search_config": {"query": "裁判规则"},
         }))
         task_id = task["id"]
@@ -521,23 +528,23 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             return {"results": []}
 
         with patch.object(main, "_run_knowledge_expand_internal", side_effect=collect) as fetch:
-            await main.update_knowledge_radar(task_id, JsonRequest({"enabled": False}))
+            await endpoints["update_knowledge_radar"](task_id, JsonRequest({"enabled": False}))
             self.assertIsNone(await main._run_radar_task(task_id, scheduled=True))
             fetch.assert_not_called()
-            await main.update_knowledge_radar(task_id, JsonRequest({"enabled": True}))
-            running = asyncio.create_task(main.run_knowledge_radar(task_id))
+            await endpoints["update_knowledge_radar"](task_id, JsonRequest({"enabled": True}))
+            running = asyncio.create_task(endpoints["run_knowledge_radar"](task_id))
             await started.wait()
             try:
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://localhost") as client:
                     response = await client.delete(f"/api/authority-watch/tasks/{task_id}")
                 self.assertEqual(response.status_code, 409)
-                await main.update_knowledge_radar(task_id, JsonRequest({"frequency_hours": 48}))
+                await endpoints["update_knowledge_radar"](task_id, JsonRequest({"frequency_hours": 48}))
             finally:
                 release.set()
                 await running
             self.assertIsNone(await main._run_radar_task(task_id, scheduled=True))
             fetch.assert_awaited_once()
-        current = main.list_knowledge_radars()["radars"][0]
+        current = endpoints["list_knowledge_radars"]()["radars"][0]
         last_check = datetime.datetime.fromisoformat(current["last_checked_at"])
         due = datetime.datetime.fromisoformat(current["next_run_at"])
         self.assertAlmostEqual((due - last_check).total_seconds(), 48 * 3600, delta=5)
@@ -545,10 +552,10 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             response = await client.delete(f"/api/authority-watch/tasks/{task_id}")
             self.assertEqual(response.status_code, 200)
             self.assertEqual((await client.get("/api/authority-watch/tasks")).json()["tasks"], [])
-        self.assertEqual(main.list_knowledge_radars()["radars"], [])
+        self.assertEqual(endpoints["list_knowledge_radars"]()["radars"], [])
 
     async def test_replaced_run_cannot_store_results_or_change_new_run_state(self):
-        task = await main.create_knowledge_radar(JsonRequest({
+        task = await endpoints["create_knowledge_radar"](JsonRequest({
             "name": "示例任务", "search_config": {"query": "审查意见"},
         }))
         started, release = asyncio.Event(), asyncio.Event()
@@ -559,7 +566,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             return {"results": [{"url": "https://example.test/superseded", "title": "上次检查的结果"}]}
 
         with patch.object(main, "_run_knowledge_expand_internal", side_effect=collect):
-            running = asyncio.create_task(main.run_knowledge_radar(task["id"]))
+            running = asyncio.create_task(endpoints["run_knowledge_radar"](task["id"]))
             await started.wait()
             with main.get_db() as conn:
                 conn.execute(
@@ -571,11 +578,11 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as raised:
                 await running
         self.assertEqual(raised.exception.status_code, 409)
-        self.assertEqual(main.radar_inbox(status="all")["total"], 0)
-        self.assertEqual(main.list_knowledge_radars()["radars"][0]["last_status"], "running")
+        self.assertEqual(endpoints["radar_inbox"](status="all")["total"], 0)
+        self.assertEqual(endpoints["list_knowledge_radars"]()["radars"][0]["last_status"], "running")
 
     async def test_distinct_company_events_can_share_an_original_url(self):
-        task = await main.create_knowledge_radar(JsonRequest({
+        task = await endpoints["create_knowledge_radar"](JsonRequest({
             "name": "示例企业", "search_config": {"mode": "finchina", "companies": ["匿名示例有限公司"]},
         }))
         url = "https://example.test/disclosure"
@@ -592,9 +599,9 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             previous_id = cur.lastrowid
             conn.commit()
         with patch.object(main, "query_company_intelligence", new=AsyncMock(return_value={"results": items})):
-            self.assertEqual((await main.run_knowledge_radar(task["id"]))["inserted"], 1)
-            self.assertEqual((await main.run_knowledge_radar(task["id"]))["inserted"], 0)
-        archived = {row["title"]: row["id"] for row in main.radar_inbox(status="all")["results"]}
+            self.assertEqual((await endpoints["run_knowledge_radar"](task["id"]))["inserted"], 1)
+            self.assertEqual((await endpoints["run_knowledge_radar"](task["id"]))["inserted"], 0)
+        archived = {row["title"]: row["id"] for row in endpoints["radar_inbox"](status="all")["results"]}
         self.assertEqual(set(archived), {"披露 A", "披露 B"})
         self.assertEqual(archived["披露 A"], previous_id)
 
@@ -608,18 +615,18 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 conn.commit()
 
             add("第一条动态")
-            snapshot = main.radar_inbox()
+            snapshot = endpoints["radar_inbox"]()
             add("第二条动态")
-        read = main.mark_radar_inbox_read(main.RadarReadScope(through_result_id=snapshot["newest_id"]))
+        read = endpoints["mark_radar_inbox_read"](RadarReadScope(through_result_id=snapshot["newest_id"]))
         self.assertEqual((read["updated"], read["unread"]), (1, 1))
-        self.assertEqual(main.radar_inbox()["results"][0]["title"], "第二条动态")
+        self.assertEqual(endpoints["radar_inbox"]()["results"][0]["title"], "第二条动态")
 
     async def test_digest_covers_delayed_schedule_and_only_sends_once_after_accepted(self):
         now = datetime.datetime(2026, 12, 2, 14, 0)
-        first = await main.create_knowledge_radar(JsonRequest({
+        first = await endpoints["create_knowledge_radar"](JsonRequest({
             "name": "可发送的任务", "search_config": {"query": "示例一"}, "delivery_channels": ["in_app", "feishu"],
         }))
-        second = await main.create_knowledge_radar(JsonRequest({
+        second = await endpoints["create_knowledge_radar"](JsonRequest({
             "name": "应用内任务", "search_config": {"query": "示例二"},
         }))
         morning = "2026-12-01T09:00:00"
@@ -640,7 +647,7 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
         def response(request):
             self.assertEqual(request.url.host, "example.test")
-            saved = main.list_radar_digests(brief=True)["digests"][0]
+            saved = endpoints["list_radar_digests"](brief=True)["digests"][0]
             self.assertEqual(saved["feishu_status"], "sending")
             sent.append(json.loads(request.content)["content"]["text"])
             return httpx.Response(200, json={"code": 9499 if len(sent) == 1 else 0})
@@ -655,23 +662,23 @@ class ExploreWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             rejected = await main._store_daily_radar_digest(force=True)
             self.assertEqual(rejected["feishu_status"], "failed")
             self.assertEqual(len(json.loads(rejected["result_ids_json"])), 2)
-            main.mark_radar_digest_read(rejected["id"])
+            endpoints["mark_radar_digest_read"](rejected["id"])
             accepted = await main._store_daily_radar_digest(force=True)
             self.assertEqual((accepted["feishu_status"], accepted["is_read"]), ("sent", 1))
             repeated = await main._store_daily_radar_digest(force=True)
             self.assertEqual((repeated["id"], repeated["is_read"]), (accepted["id"], 1))
         self.assertEqual(len(sent), 2)
         self.assertTrue(all("可外发的动态" in payload and "应用内专属动态" not in payload for payload in sent))
-        detail = main.get_radar_digest(accepted["id"], brief=True)
+        detail = endpoints["get_radar_digest"](accepted["id"], brief=True)
         self.assertNotIn("body_text", detail["results"][0])
-        self.assertIn("body_text", main.get_radar_digest(accepted["id"])["results"][0])
+        self.assertIn("body_text", endpoints["get_radar_digest"](accepted["id"])["results"][0])
         with main.get_db() as conn:
             conn.execute("UPDATE radar_digests SET created_at=?,is_read=0 WHERE id=?", ("2026-12-02T17:00:00", accepted["id"]))
             conn.commit()
         with self.assertRaises(HTTPException) as stale:
-            main.mark_radar_digest_read(accepted["id"], through_created_at=detail["created_at"])
+            endpoints["mark_radar_digest_read"](accepted["id"], through_created_at=detail["created_at"])
         self.assertEqual(stale.exception.status_code, 409)
-        self.assertEqual(main.get_radar_digest(accepted["id"], brief=True)["is_read"], 0)
+        self.assertEqual(endpoints["get_radar_digest"](accepted["id"], brief=True)["is_read"], 0)
 
 
 class ExploreEnterpriseCoverageTests(unittest.IsolatedAsyncioTestCase):
@@ -725,7 +732,7 @@ class ExploreEnterpriseCoverageTests(unittest.IsolatedAsyncioTestCase):
     async def test_explicitly_empty_project_selection_does_not_call_default_projects(self):
         with patch.object(finchina_mcp, "_execute_tool", new_callable=AsyncMock) as execute, \
              self.assertRaises(HTTPException) as failure:
-            await main.knowledge_expand_enterprise_intelligence(JsonRequest({"companies": ["匿名公司"], "categories": []}))
+            await endpoints["knowledge_expand_enterprise_intelligence"](JsonRequest({"companies": ["匿名公司"], "categories": []}))
 
         self.assertEqual(failure.exception.status_code, 400)
         execute.assert_not_awaited()
@@ -751,11 +758,11 @@ class ExploreEnterpriseCoverageTests(unittest.IsolatedAsyncioTestCase):
                 1, "匿名示例有限公司", " " + code.lower() + " ", "", "", "2026-11-01", "单位",
             ))
             conn.commit()
-        recent = main.knowledge_expand_enterprise_options()
+        recent = endpoints["knowledge_expand_enterprise_options"]()
         self.assertEqual(recent["total"], 1)
         self.assertEqual(recent["companies"][0]["identity_code"], code)
         self.assertEqual(recent["companies"][0]["library"], "客户信息库、对方信息库")
-        exact = main.knowledge_expand_enterprise_options(code.lower())
+        exact = endpoints["knowledge_expand_enterprise_options"](code.lower())
         self.assertEqual([company["name"] for company in exact["companies"]], ["匿名示例有限公司"])
 
     def test_provider_stream_progress_and_tool_failure_are_distinct(self):

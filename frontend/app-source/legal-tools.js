@@ -274,14 +274,16 @@ function openCourtOnlineService(recordId = 0, options = {}) {
   openTab(TAB_TYPES.COURT_ONLINE, '一张网', { recordId: targetRecordId, courtKind: kind, courtQuery: query });
 }
 
-function openAutomatedFilingTab(caseId = 0) {
+function openAutomatedFilingTab(caseId = 0, jobId = 0) {
   const id = Number(caseId) || 0;
-  openTab(TAB_TYPES.AUTOMATED_FILING, '自动化立案', {caseId: id});
+  const data = {caseId: id};
+  if (Number.isSafeInteger(jobId) && jobId > 0) data.jobId = jobId;
+  openTab(TAB_TYPES.AUTOMATED_FILING, '自动化立案', data);
 }
 
 function openCaseWorkflowsTab(caseId = 0, caseTitle = '', mode = '') {
   const id = Number(caseId || 0);
-  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_WORKFLOWS && Number(tab.data?.caseId || 0) === id && (tab.data?.mode || '') === mode);
+  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_WORKFLOWS && Number(tab.data?.caseId || 0) === id && (tab.data?.activeMode ?? tab.data?.mode ?? '') === mode);
   const returnTabId = tabState.activeTabId;
   if (existing) {
     if (existing.id !== returnTabId) existing.data.returnTabId = returnTabId;
@@ -359,10 +361,11 @@ function openMcpManagerTab(mailAccount = '') {
   openTab(TAB_TYPES.MCP_MANAGER, 'MCP 服务管理');
   const frame = document.querySelector('.mcp-manager-frame');
   const account = ['qq_exmail', 'netease_exmail', 'qq_mail'].includes(mailAccount) ? mailAccount : '';
-  const target = '/mcp-manager' + (account ? '?mail=' + account : '');
+  const target = '/mcp-manager' + (mailAccount === 'quark_drive' ? '?setup=quark_drive' : account ? '?mail=' + account : '');
   if (frame) {
     frame.title = account ? ({qq_exmail:'企业微信／腾讯企业邮箱',netease_exmail:'网易企业邮箱',qq_mail:'QQ邮箱'}[account] + '配置') : 'MCP 服务管理';
     if (frame.getAttribute('src') !== target) frame.setAttribute('src', target);
+    else if (mailAccount === 'quark_drive') frame.contentWindow?.openQuarkSetup?.();
   }
 }
 

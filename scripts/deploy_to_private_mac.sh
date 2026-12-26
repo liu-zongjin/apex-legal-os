@@ -4,13 +4,27 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-REMOTE_HOST="${LEGAL_KB_DEPLOY_HOST:-legal-kb-mac}"
-REMOTE_USER="${LEGAL_KB_DEPLOY_USER:-anmeilin}"
-REMOTE_DIR="${LEGAL_KB_DEPLOY_DIR:-/Users/anmeilin/legal-kb}"
+# No default destination. rsync --delete must only target a configured installation.
+REMOTE_HOST="${LEGAL_KB_DEPLOY_HOST:?Set LEGAL_KB_DEPLOY_HOST to the target Mac hostname or IP}"
+REMOTE_USER="${LEGAL_KB_DEPLOY_USER:?Set LEGAL_KB_DEPLOY_USER to the remote SSH user}"
+REMOTE_DIR="${LEGAL_KB_DEPLOY_DIR:?Set LEGAL_KB_DEPLOY_DIR to the absolute remote project path}"
+if [[ ! "$REMOTE_HOST" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ||
+      ! "$REMOTE_USER" =~ ^[[:alnum:]_][[:alnum:]_.-]*$ ||
+      ! "$REMOTE_DIR" =~ ^/[[:alnum:]_./-]+$ ||
+      "/$REMOTE_DIR/" == */../* || "/$REMOTE_DIR/" == */./* || "$REMOTE_DIR" == *//* ]]; then
+  echo "Invalid deployment target. Check LEGAL_KB_DEPLOY_HOST, LEGAL_KB_DEPLOY_USER and LEGAL_KB_DEPLOY_DIR." >&2
+  exit 1
+fi
 REMOTE="$REMOTE_USER@$REMOTE_HOST"
 
 RSYNC_EXCLUDES=(
   "--exclude=.git/"
+  "--exclude=.private"
+  "--exclude=.tmp"
+  "--exclude=.venv"
+  "--exclude=.quarkclouddrive"
+  "--exclude=.wrangler"
+  "--exclude=.dev.vars*"
   "--exclude=.DS_Store"
   "--exclude=__pycache__/"
   "--exclude=.pycache_tmp/"
@@ -19,20 +33,33 @@ RSYNC_EXCLUDES=(
   "--exclude=dist/"
   "--exclude=build/"
   "--exclude=logs/"
-  "--exclude=server.log"
-  "--exclude=server.pid"
-  "--exclude=bridge.log"
-  "--exclude=pending_tasks.db"
-  "--exclude=legal_kb.db"
-  "--exclude=backend/legal_kb.db"
-  "--exclude=legal_knowledge.db"
-  "--exclude=uploads/"
-  "--exclude=.env.private"
+  "--exclude=*.log*"
+  "--exclude=*.pid"
+  "--exclude=*.db"
+  "--exclude=*.db-*"
+  "--exclude=*.sqlite*"
+  # Match both runtime directories and links to an external runtime.
+  "--exclude=uploads"
+  "--exclude=article_images"
+  "--exclude=data"
+  "--exclude=outputs"
+  "--exclude=artifacts"
+  "--exclude=/backend/contract_previews"
+  "--exclude=/backend/contract_templates"
+  "--exclude=/backend/court_online_service"
+  "--exclude=/backend/judicial_downloads"
+  "--exclude=browser-profile"
+  "--exclude=browser-profiles"
+  "--exclude=.env"
+  "--exclude=.env.*"
+  "--exclude=local_*_config.json"
+  "--exclude=local_ai_*.json"
+  "--exclude=quark_drive_usage.json"
   "--exclude=local_ai_secrets.py"
   "--exclude=feishu_config.py"
 )
 
-echo "Deploying legal-kb to $REMOTE:$REMOTE_DIR"
+echo "Deploying legal-kb to the configured private Mac"
 echo
 
 if ! command -v rsync >/dev/null 2>&1; then
@@ -40,11 +67,11 @@ if ! command -v rsync >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "[1/5] Checking SSH connection..."
-ssh -o ConnectTimeout=8 "$REMOTE" "echo connected"
+echo "[1/5] Checking SSH connection and target installation..."
+ssh -o ConnectTimeout=8 "$REMOTE" "cd '$REMOTE_DIR' && test -f scripts/install_private_mac.sh && test -f requirements-private.txt"
 
 echo "[2/5] Backing up remote database..."
-ssh "$REMOTE" "cd '$REMOTE_DIR' && bash scripts/backup_private.sh || true"
+ssh "$REMOTE" "cd '$REMOTE_DIR' && bash scripts/backup_private.sh"
 
 echo "[3/5] Syncing code, excluding database/uploads/private config..."
 rsync -az --delete \

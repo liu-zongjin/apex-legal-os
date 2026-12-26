@@ -1,8 +1,49 @@
-"""Identify a narrow request for a speaker's own account of a specific matter."""
+"""Identify targeted document and statement requests in case-folder Q&A."""
 from __future__ import annotations
 
 import re
 import unicodedata
+
+
+def document_date_question(question):
+    """Return likely date labels for the requested act, or '' for other tasks."""
+    text = ''.join(question.split())
+    when = r'(?:什么时候|何时|哪天|哪一天|哪日|几月几[日号]|几号|日期|时间)'
+    action = r'(?:出具|出(?:的|了)|签订|签署|签发|签约|签的|作出|做出|形成|落款|成文|盖章)'
+    if not (re.search(rf'{when}(?:才|就|正式|由双方|双方)?{action}|{action}(?:的|是|于|日是|具体|的具体)?{when}', text)
+            or re.search(r'(?:报告|意见书|意见稿|判决书|裁定书|合同|协议|通知书|函)的?(?:落款)?日期', text)):
+        return ''
+    if re.search(r'签订|签署|签约|签的|盖章|(?:合同|协议)的?日期', text):
+        return '签订|签署|签约|盖章|落款'
+    return '出具|签发|落款|成文|作出|形成'
+
+
+def document_date_hit(text, labels):
+    """Rank and offset of an actual day, favouring the requested label."""
+    from .case_timeline import _DATE_OCCURRENCE, date_bounds
+    best = (0, 0)
+    for match in _DATE_OCCURRENCE.finditer(text):
+        if date_bounds(match[0])['date_precision'] != 'day':
+            continue
+        prefix = ''.join(text[max(0, match.start() - 24):match.start()].split())
+        if re.search(rf'(?:{labels})(?:日期|时间|日|于)?[：:]?$', prefix):
+            rank = 3
+        elif len(text) - match.end() <= 20 and not re.search(r'收到|收件|送达|截止|交付|付款', prefix):
+            rank = 2
+        else:
+            rank = 1
+        best = max(best, (rank, match.start()))
+    return best
+
+
+def date_excerpt(text, size, labels):
+    """A contiguous excerpt including the date, even on a long signature page."""
+    if not labels or len(text) <= size:
+        return text[:size]
+    _, offset = document_date_hit(text, labels)
+    start = max(0, min(len(text) - size, offset - size // 2))
+    return text[start:start + size]
+
 
 EVIDENCE_LIST = re.compile(r'证据(?:目录|清单|一览表|明细表|汇总表)|举证(?:目录|清单)')
 STATEMENT_FORM = re.compile(r'说明|答复|回复|回函|复函|答辩|笔录|代理词|代理意见|质证意见|承诺|陈述|异议|申辩|意见书'

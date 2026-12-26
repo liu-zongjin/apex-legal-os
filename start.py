@@ -81,8 +81,9 @@ if __name__ == '__main__':
     finally:
         # 清理飞书监听器进程
         if feishu_process:
+            feishu_process.terminate()
             try:
-                feishu_process.terminate()
                 feishu_process.wait(timeout=5)
-            except:
+            except subprocess.TimeoutExpired:
                 feishu_process.kill()
+                feishu_process.wait()

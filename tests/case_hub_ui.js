@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const acorn = require('acorn');
 const { chromium } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 
-const source = ['ai-panel-and-case-presets', 'ai-workspace-state-and-web-search', 'ai-capabilities-and-source-selection']
+const source = fs.readFileSync('frontend/case-question-presets.js', 'utf8') +
+  ['ai-panel-and-case-presets', 'ai-workspace-state-and-web-search', 'ai-capabilities-and-source-selection']
   .map(name => fs.readFileSync(`frontend/app-source/${name}.js`, 'utf8')).join('\n');
 const tree = acorn.parse(source, { ecmaVersion: 'latest' });
 const names = [

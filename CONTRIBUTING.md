@@ -58,8 +58,17 @@ Managed source updates preserve the currently installed versions through
 [`scripts/source_constraints.py`](scripts/source_constraints.py).
 
 Install `pytest` in the development environment before running the extended
-guard. Run `python -m pytest -q tests/test_article_spreadsheets.py` to execute
-the spreadsheet tests that use pytest fixtures and parameterization.
+guard. The guard rejects Python versions below 3.12 before running a check or
+updating the API snapshot. Its extended suite runs unittest discovery. Run
+`python -m pytest -q` to include standalone functions and parameterized cases.
+Default pytest discovery stays in `tests/` so platform checks under `scripts/`
+only run with their dedicated setup.
+
+For optional static checks, run `uvx --python 3.12 ruff check` and
+`uvx --python 3.12 mypy` at the repository root. Ruff checks all Python sources
+for bare exceptions, undefined names and selected control flow mistakes.
+The initial mypy scope covers the guard, database connections, document table
+setup and article trash. Pass additional paths to check other modules.
 
 ## Editing workspace JavaScript and styles
 

@@ -310,6 +310,12 @@ def focused_snapshot(conn, schema, case_id):
         ids += [r[0] for r in conn.execute("SELECT id FROM case_manager_cases WHERE parent_series_id=? AND case_kind='series_child' AND COALESCE(source_status,'')<>'deleted'", (case_id,))]
     id_sql = ','.join(str(value) for value in ids) or 'NULL'
     def predicate(table, visiting=()):
+        scope = ownership(table, visiting)
+        if (table.startswith('case_manager_court_online_') or table == 'court_readings') and 'account_id' in schema.get(table, {}).get('columns', {}):
+            return f"({scope}) AND account_id NOT GLOB 'quarantine_*'"
+        return scope
+
+    def ownership(table, visiting=()):
         if table == 'case_manager_cases':
             return f'"id" IN ({id_sql})'
         if table == 'articles':
@@ -318,6 +324,12 @@ def focused_snapshot(conn, schema, case_id):
         if table in visiting or table not in schema:
             return '0'
         columns = schema[table]['columns']
+        # Child rows inherit isolation from their court record even for all-case queries.
+        if global_scope and table in ('case_manager_court_online_attachments', 'case_manager_court_online_layy_audits'):
+            parent, key = ('records', 'record_id') if table.endswith('attachments') else ('layy', 'layy_id')
+            source = 'case_manager_court_online_' + parent
+            if source in schema and key in columns:
+                return f'"{key}" IN (SELECT id FROM "{source}" WHERE {predicate(source)})'
         if global_scope and table.startswith(('case_manager_', 'case_archive_', 'court_')):
             return '1'
         # Confirmed association takes precedence over a suggestion to another case.

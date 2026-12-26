@@ -18,12 +18,7 @@ const links = new Map([
   ['ocr', app => app.openOcrSettingsFromSettings()],
   ['mcp', app => app.openMcpManagerFromSettings()],
   ['skills', app => app.openSkillManagerFromSettings()],
-  ['workbuddy', app => {
-    if (app.document.getElementById('workbuddy-card')?.hidden !== false) {
-      return app.showToast('WorkBuddy 连接器仅支持在本机打开和配置。', 'warning');
-    }
-    app.openWorkbuddyFromSettings();
-  }],
+  ['workbuddy', app => app.openWorkbuddyTaskCenter()],
   ['court-settings', app => {
     app.openCourtOnlineService();
     return inPage(app, '/case-manager', page => page.openCourtLoginSetup());

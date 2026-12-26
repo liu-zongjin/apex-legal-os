@@ -177,6 +177,9 @@ def run():
             result = {"job": civil if civil["status"] == "api_failed" else None}
         elif name == "status":
             result = {"session_active": True}
+        elif name == "postal-addresses":
+            assert req.method == "GET"
+            result = {"addresses": ["示例省示例市清河路26号A座16层", "示例路1号", "示例路1号"]}
         elif name == "reference-data":
             result = dict(agents=[civil["facts"]["agent"]], default_service_contact=contact,
                           execution_default_service_contact=contact, service_contacts=[contact])
@@ -192,7 +195,8 @@ def run():
             civil["facts"].update(body["facts"])
             result = civil
         elif name == "api-execute":
-            assert url.query == "expected_revision=" + civil["revision"]
+            missing = not civil["facts"]["party_details"]["defendants"][0].get("mobile")
+            assert url.query == "expected_revision=" + civil["revision"] + ("&opponent_phones_confirmed=true" if missing else "")
             civil.update(status="api_service_address_generated", revision="v3",
                          events=[{"stage": "api_agent", "status": "done", "message": "已回读代理关系"}])
             civil["facts"]["api_draft_id"] = "DEMO-2026-00436"
@@ -312,6 +316,68 @@ def run():
         check_list(1)
         page.locator("#jobList .job-row").first.locator("button").first.click()
         page.locator("#caseName").wait_for()
+        page.evaluate("""()=>{
+          window.restoreFiling={facts:structuredClone(job.facts), ai:job.ai, refs:referenceData};
+          job.ai={...job.ai,model:'Codex',review_notes:['file_id 2 核对 claim_amount']};
+          job.warnings=job.ai.review_notes;
+          const a=job.facts.agents[0], p=job.facts.party_details.defendants[0];
+          referenceData={...referenceData,agents:[{...a,document_number:'990000199001010050'}],
+            opponents:[{...p,mobile:a.mobile,nationality:'中国'}]};
+          delete a.document_number;delete a.document_type;
+          p.nationality='汉族';p.address='本案最新地址';
+          render();
+        }""")
+        assert page.locator("#agentDocumentNumber").input_value()=="990000199001010050"
+        assert page.locator("#agentDocumentType").input_value()=="居民身份证"
+        assert "律师档案" in page.locator("#localFilingSources").inner_text()
+        page.evaluate("job.ai.defaulted_case_name=true; render()")
+        assert "当事人全称和案由生成" in page.locator("#localFilingSources").inner_text()
+        rep_number = page.locator('[data-party-role="plaintiffs"] [data-party-key="legal_representative.document_number"]')
+        assert not rep_number.input_value() and "可留空" in rep_number.get_attribute("placeholder")
+        original_title = page.locator("#caseName").input_value()
+        page.locator("#caseName").fill("1")
+        rep_number.fill("13800000001")
+        page.locator("#confirmBtn").click()
+        assert "仅填数字" in page.locator("#civilIssues").inner_text()
+        assert "身份证号码疑似手机号" in page.locator("#civilIssues").inner_text()
+        assert not confirms and rep_number.get_attribute("aria-invalid")=="true"
+        page.locator("#caseName").fill(original_title)
+        rep_number.fill("")
+        assert not rep_number.get_attribute("aria-invalid")
+        page.evaluate("delete job.ai.defaulted_case_name; delete job.localEdits; render()")
+        assert "材料 2 核对 诉请标的额" in page.locator("#civilMaterials").inner_text()
+        party = page.evaluate("editedFacts().party_details.defendants[0]")
+        assert party["address"]=="本案最新地址" and party["nationality"]=="中国" and not party["mobile"]
+        assert not page.evaluate("job.facts.agents[0].document_number")
+        phone_dialog = page.locator("#opponentPhoneDialog")
+        consent = page.locator("#opponentPhoneConsent")
+        approve = page.locator("#opponentPhoneApprove")
+        opponent = page.locator('[data-party-role="defendants"] [data-party-key="mobile"]')
+        opponent.fill("13800000001")
+        page.locator("#confirmBtn").click()
+        phone_dialog.wait_for()
+        assert "与代理人或预置号码相同" in phone_dialog.inner_text()
+        consent.check()
+        page.keyboard.press("Escape")
+        phone_dialog.wait_for(state="hidden")
+        assert not confirms
+        opponent.fill("")
+        page.evaluate("""()=>{
+          referenceData.agents.push({...referenceData.agents[0]});
+          referenceData.opponents[0].document_number='OTHER';
+          render();
+        }""")
+        assert not page.locator("#agentDocumentNumber").input_value()
+        assert '民族' in page.locator("#civilIssues").inner_text()
+        page.evaluate("""()=>{
+          referenceData.agents.pop();
+          job.facts.agents[0].document_number='人工核对值'; render();
+        }""")
+        assert page.locator("#agentDocumentNumber").input_value()=="人工核对值"
+        page.evaluate("""()=>{
+          job.facts=restoreFiling.facts;job.ai=restoreFiling.ai;job.warnings=[];
+          referenceData=restoreFiling.refs;render();
+        }""")
         assert page.locator("#serviceMobile").input_value() == contact["mobile"]
         assert page.locator("#serviceAddress").input_value() == contact["address"]
         page.evaluate("""()=>{
@@ -343,7 +409,7 @@ def run():
         rep.fill("13800000009")
         page.locator("#agentMobile").fill("13800000008")
         assert rep.input_value() == "13800000009"
-        assert page.locator('[data-party-role="defendants"] [data-party-key="legal_representative.mobile"]').input_value() == "13800000008"
+        assert page.locator('[data-party-role="defendants"] [data-party-key="legal_representative.mobile"]').input_value() == ""
         page.evaluate("render()")
         # Informational recognition notes must not interrupt automatic drafting.
         jobs[1]["ai"].update(source_issues=["非关键附件未纳入识别"], blocking_issues=[])
@@ -376,6 +442,12 @@ def run():
             page.wait_for_function("() => fillTrace.some(step=>step.party==='plaintiffs')")
             if os.environ.get("STELLA_FILING_PREVIEWS"):
                 page.screenshot(path=str(Path(os.environ["STELLA_FILING_PREVIEWS"]) / "civil-fill.png"))
+            phone_dialog.wait_for()
+            assert calls == ["scan", "ai-extract"]
+            assert "澄海商贸有限公司" in phone_dialog.inner_text()
+            assert not consent.is_checked() and approve.is_disabled()
+            consent.check()
+            approve.click()
             page.locator("#checkModal:not([hidden])").wait_for()
         except Exception:
             print(calls, errors, page.locator("#toast").text_content(), page.locator("#screen").inner_text())
@@ -396,6 +468,13 @@ def run():
         page.locator("#request").fill("更新后的示例请求")
         assert page.locator("#confirmBtn").inner_text() == "更新草稿并复核"
         page.locator("#confirmBtn").click()
+        phone_dialog.wait_for()
+        assert not consent.is_checked() and approve.is_disabled()
+        phone_dialog.get_by_text("返回填写").click()
+        page.wait_for_function("document.activeElement?.dataset.partyKey==='mobile'")
+        assert len(confirms) == 1
+        opponent.fill("13800000006")
+        page.locator("#confirmBtn").click()
         page.locator("#checkModal:not([hidden])").wait_for()
         assert confirms[1]["expected_revision"] == "v3" and confirms[1]["automatic"] is False
         assert confirms[1]["facts"]["lawsuit_request"] == "更新后的示例请求"
@@ -411,6 +490,29 @@ def run():
         assert "官网委托人记录需核对" in page.locator("#screen .api-exec-summary").inner_text()
         assert page.locator("#screen .api-state.failed").inner_text() == "已暂停"
         assert page.locator("#screen button,.api-stage-list,.api-progress-track").count() == 0
+        page.evaluate("""() => {
+          apiExecutionSnapshot.steps[5].state='done';
+          apiExecutionSnapshot.steps[6]={id:'api_service_address',state:'failed',detail:{error:'确认页送达地址与官网保存的地址不一致，请先核对官网地址'}};
+          render();
+        }""")
+        before=list(calls)
+        page.locator("#screen").get_by_role("button", name="核对官网地址").click()
+        dialog=page.locator("#postalDialog")
+        pick=dialog.get_by_role("button", name="使用此地址")
+        pick.wait_for()
+        assert contact["address"] in dialog.inner_text() and "示例省示例市清河路26号A座16层" in dialog.inner_text()
+        assert pick.count()==1 and "同址记录" in dialog.inner_text()
+        check_viewport(page, 1410, 850, preview="address-choice")
+        pick.click()
+        assert page.locator("#serviceAddress").input_value()=="示例省示例市清河路26号A座16层"
+        assert page.locator("#serviceMobile").input_value()==contact["mobile"]
+        assert page.evaluate("job.localEdits") and calls==before
+        page.locator("#claimAmount").fill("1.234")
+        assert page.evaluate("civilIssues().some(i=>i.field.id==='claimAmount')")
+        for value in ("1.234567万元", "12,345.60元","0.01"):
+            page.locator("#claimAmount").fill(value)
+            assert not page.evaluate("civilIssues().some(i=>i.field.id==='claimAmount')")
+            assert page.evaluate("editedFacts().claim_amount")==value
         # Existing 5/7 drafts resume directly. Do not recollect implicit UI
         # defaults or restart the upload step. Opening a task cannot write.
         calls.clear()

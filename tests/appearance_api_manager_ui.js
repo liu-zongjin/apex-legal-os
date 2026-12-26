@@ -1,5 +1,5 @@
 /* Isolated settings/provider/notice UI: fake keys and no external AI requests. */
-const {chromium}=require('playwright'),acorn=require('acorn'),fs=require('fs'),path=require('path'),http=require('http'),assert=require('node:assert/strict');
+const {chromium}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright'),acorn=require('acorn'),fs=require('fs'),path=require('path'),http=require('http'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),out=path.join(root,'.tmp/unified-settings-ui');fs.mkdirSync(out,{recursive:true});
 const source=fs.readFileSync(path.join(root,'frontend/app.js'),'utf8'),tree=acorn.parse(source,{ecmaVersion:'latest'});
 const functions=['escapeHtml','_getTimeGreeting','currentAskWelcomeText'].map(name=>{const node=tree.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);assert(node,name);return source.slice(node.start,node.end);}).join('\n');
@@ -46,6 +46,7 @@ const server=http.createServer(async(req,res)=>{
    if(req.method==='PUT'){purposeWrites.push(payload.purpose_models);Object.assign(purpose,payload.purpose_models);}
    json(res,{purposes:['judicial_messages','hearing_notice','case_intake'].map((key,i)=>({key,label:['司法短信分析','传票与开庭通知分析','新建案件智能识别'][i],overridden:!!purpose[key],selected_model:purpose[key]||'',model:purpose[key]||'deepseek-flash'}))});return;
   }
+  if(url.pathname==='/api/ai-providers/openai/models'){json(res,{models:['wire-model','second-model']});return;}
   if(url.pathname==='/api/ai-providers/custom'&&req.method==='POST'){lastPayload=payload;custom={...payload,id:'custom_1234567890abcdef'};json(res,{provider:publicCustom()});return;}
   if(url.pathname.startsWith('/api/ai-providers/custom/')&&req.method==='DELETE'){custom=null;purpose={};json(res,{success:true});return;}
   if(url.pathname==='/api/ai-providers/custom_1234567890abcdef'&&req.method==='PUT'){custom={...custom,...payload};json(res,{provider:publicCustom()});return;}
@@ -58,7 +59,7 @@ const server=http.createServer(async(req,res)=>{
 });
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({headless:true,executablePath:process.env.STELLA_CHROME_EXECUTABLE});const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
+ const browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
  try{
   await page.goto(origin+'/settings');await page.getByText(/新用户，我可以/).waitFor();
   await page.locator('#appearance-user_name').fill('示例律师 <测试>');await page.locator('#appearance-firm_name').fill('示例律所');
@@ -70,10 +71,13 @@ const server=http.createServer(async(req,res)=>{
   await page.locator('#appearance-user_name').fill('另一名称');await page.locator('#appearance-save').click();await page.waitForFunction(()=>document.querySelector('.ask-welcome p').textContent.includes('另一名称'));
   assert.ok((await page.locator('.ask-welcome p').innerText()).includes('虚构示例案'));await page.screenshot({path:path.join(out,'appearance.png')});
   await page.goto(origin+'/ai-api-manager');
-  await page.getByText('接入一个 AI 服务即可开始').waitFor();await page.getByText(/无需连接所有服务商/).waitFor();
+  await page.getByRole('heading',{name:'接入第一个 AI 服务'}).waitFor();
+  await page.locator('#setupBlocked').waitFor(); // fixture uses a non-official address
+  assert(await page.locator('#setupKey').isHidden());
+  await page.locator('#advancedToggle').click();
   await page.getByRole('heading',{name:'全局默认模型',exact:true}).waitFor();await page.getByText(/若未另行指定模型/).waitFor();
-  await page.locator('#configureDeepSeek').click();assert.equal(await page.locator('#drawerTitle').textContent(),'DeepSeek');await page.locator('#cancelDrawer').click();
-  await page.locator('#guideToggle').click();assert.equal(await page.locator('#guideToggle').getAttribute('aria-expanded'),'true');await page.getByText(/未单独设置的功能会跟随全局默认模型/).waitFor();
+  await page.locator('[data-edit="deepseek"]').click();assert.equal(await page.locator('#drawerTitle').textContent(),'DeepSeek');await page.locator('#cancelDrawer').click();
+  await page.locator('#guideToggle').click();assert.equal(await page.locator('#guideToggle').getAttribute('aria-expanded'),'false');
   assert.equal(await page.locator('#configuredCount').innerText(),'0');assert.equal(await page.locator('#configuredCount').locator('..').innerText(),'0个');
   assert.equal(await page.locator('#purposeContent').isHidden(),true);await page.locator('#purposeToggle').click();assert.equal(await page.locator('#purposeToggle').getAttribute('aria-expanded'),'true');
   assert.equal(await page.locator('[data-purpose-provider="judicial_messages"]').inputValue(),'');assert.equal(await page.locator('.purpose-name small').count(),0);
@@ -81,7 +85,13 @@ const server=http.createServer(async(req,res)=>{
   assert.equal(await page.locator('[data-purpose-provider="hearing_notice"] option').count(),3);
   await page.getByRole('button',{name:'接入 ChatGPT / OpenAI API',exact:true}).click();
   assert.equal(await page.locator('#apiUrl').inputValue(),'https://api.openai.com/v1/responses');assert.equal(await page.locator('#protocolResponses').getAttribute('aria-pressed'),'true');
-  await page.locator('#customModels').fill('wire-model\nsecond-model');await page.locator('#apiKey').fill('fixture-key-never-real');
+  await page.locator('#apiKey').fill('fixture-key-never-real');
+  await page.locator('#fetchOpenAI').click();
+  const choices=page.locator('#modelChoices button');
+  await choices.first().click();await choices.last().click();await choices.last().click();
+  assert.equal(await page.locator('#customModels').inputValue(),'wire-model');
+  await choices.last().click();
+  await page.locator('#customAdvanced summary').click();
   const levels=page.locator('#customReasoningModels');
   await levels.fill('wire-model low high\nwire-model medium high');
   await page.locator('#saveBtn').click();
@@ -91,6 +101,8 @@ const server=http.createServer(async(req,res)=>{
   await page.getByText('配置已保存并立即生效',{exact:true}).waitFor();assert.equal(lastPayload.protocol,'responses');assert.deepEqual(lastPayload.models,['wire-model','second-model']);
   assert.deepEqual(lastPayload.reasoning_models,{'wire-model':['low','medium','high'],'second-model':['none','high']});
   await page.locator('[data-edit="' + custom.id + '"]').click();
+  await page.locator('#modelChoices button[aria-pressed=true]').first().waitFor();
+  await page.locator('#customAdvanced summary').click();
   assert.equal(await levels.inputValue(),'wire-model low medium high\nsecond-model none high');
   await page.locator('#cancelDrawer').click();
   const model=custom.id+':wire-model';
@@ -118,8 +130,10 @@ const server=http.createServer(async(req,res)=>{
   const frame=page.frameLocator('iframe');
   await firstSync;
   assert.deepEqual(await frame.locator('.provider-name strong').allTextContents(),['DeepSeek','千问 AI 平台']);
-  assert.deepEqual(await frame.locator('.guide-actions button').allTextContents(),['配置 DeepSeek','配置千问','查看配置指引']);
+  assert.deepEqual(await frame.locator('.guide-actions button').allTextContents(),['DeepSeek','千问']);
+  await frame.locator('#advancedToggle').click();
   await frame.locator('#configureQianwen').click();
+  await frame.locator('#setupManage').click();
   await frame.locator('#drawerTitle').waitFor();
   assert.equal(await frame.locator('#drawerTitle').textContent(),'千问 AI 平台');
   assert.equal(await frame.locator('#apiUrl').inputValue(),qianwen.api_url);
@@ -138,11 +152,11 @@ const server=http.createServer(async(req,res)=>{
   syncGate=null;releaseSync();
   await menu.getByText(builtin.models[0].label,{exact:true}).waitFor();
   assert.match(await menu.innerText(),/官方模型表.*上次更新/);
-  assert.equal(await frame.locator('#defaultModel').innerText(),builtin.models[0].label);
+  assert.equal(await frame.locator('#defaultModel').innerText(),'未设置');
   assert.equal(await frame.locator('#defaultModelSelect').inputValue(),'qianwen:plus');
   assert.equal(await frame.locator('[data-purpose="case_intake"]').inputValue(),'qianwen:plus');
   assert.equal(await page.evaluate(()=>window.modelChanges),1);
-  await frame.locator('#configureQianwen').click();
+  await frame.locator('[data-edit="qianwen"]').click();
   await frame.locator('#apiKey').fill('fixture-no-real-key');
   const savedSync=page.waitForResponse(response=>response.url().endsWith('/api/ai-providers/sync-models'));
   await frame.locator('#saveBtn').click();

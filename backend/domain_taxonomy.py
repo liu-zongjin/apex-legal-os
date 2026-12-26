@@ -350,20 +350,27 @@ def ensure_article_triggers(conn: sqlite3.Connection) -> None:
     """)
 
 
-def ensure_roots(conn: sqlite3.Connection, predefined: Iterable[str]) -> None:
+def missing_roots(conn: sqlite3.Connection, predefined: Iterable[str]) -> list[str]:
     names = list(predefined)
     suppressed = {row[0] for row in conn.execute("SELECT name FROM domain_taxonomy_suppressed_roots")}
     for row in conn.execute("SELECT domains FROM articles"):
         names.extend(_items(row[0]))
     known = {topic_key(row[0]) for row in conn.execute("SELECT name FROM domain_taxonomy WHERE parent_id IS NULL")}
+    missing = []
     for name in dict.fromkeys(names):
         key = topic_key(name)
         if key not in known and key not in ("综合法律", "待分类") and name not in suppressed and not is_source_label(name):
-            conn.execute(
-                "INSERT OR IGNORE INTO domain_taxonomy(name,parent_id,created_at) VALUES (?,NULL,?)",
-                (name, _now()),
-            )
+            missing.append(name)
             known.add(key)
+    return missing
+
+
+def ensure_roots(conn: sqlite3.Connection, predefined: Iterable[str]) -> None:
+    for name in missing_roots(conn, predefined):
+        conn.execute(
+            "INSERT OR IGNORE INTO domain_taxonomy(name,parent_id,created_at) VALUES (?,NULL,?)",
+            (name, _now()),
+        )
 
 
 def taxonomy(conn: sqlite3.Connection, *, names_only=False) -> list[dict[str, Any]]:
@@ -873,13 +880,26 @@ def backfill_reusable_suggestions(conn: sqlite3.Connection) -> None:
             suggest(conn, broad_name, row["parent_id"], article_id, broad_keywords)
 
 
-def update_job_domain_names(conn: sqlite3.Connection, renames: dict[str, str], deletes: set[str]) -> None:
-    for row in conn.execute("SELECT article_id,auto_domains_json FROM domain_classification_jobs"):
-        values = _items(row["auto_domains_json"])
+def update_domain_references(conn: sqlite3.Connection, renames: dict[str, str], deletes: set[str]) -> None:
+    """Sync classification history and user choices in the caller's domain edit transaction."""
+    def changed_json(raw: str) -> str | None:
+        values = _items(raw)
         updated = list(dict.fromkeys(renames.get(name, name) for name in values if name not in deletes))
-        if updated != values:
+        return _json(updated) if updated != values else None
+
+    for row in conn.execute("SELECT article_id,auto_domains_json FROM domain_classification_jobs"):
+        automatic = changed_json(row["auto_domains_json"])
+        if automatic is not None:
             conn.execute("UPDATE domain_classification_jobs SET auto_domains_json=? WHERE article_id=?",
-                         (_json(updated), row["article_id"]))
+                         (automatic, row["article_id"]))
+
+    for row in conn.execute("SELECT id,manual_domains,excluded_auto_domains FROM articles"):
+        manual = changed_json(row["manual_domains"])
+        if manual is not None:
+            conn.execute("UPDATE articles SET manual_domains=? WHERE id=?", (manual, row["id"]))
+        excluded = changed_json(row["excluded_auto_domains"])
+        if excluded is not None:
+            conn.execute("UPDATE articles SET excluded_auto_domains=? WHERE id=?", (excluded, row["id"]))
 
 
 def backfill_child_topic_coverage(conn: sqlite3.Connection) -> None:

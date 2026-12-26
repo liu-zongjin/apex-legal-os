@@ -3,7 +3,11 @@ window.addEventListener('online', recoverOnlineIfPossible);
 // Safari 的 online/offline 只代表网络接口状态，不能证明 Tailscale 或桌面服务可达。
 // 两种事件都通过真实会话探针复核，避免网络切换时错误覆盖可用的离线工作区。
 window.addEventListener('offline', recoverOnlineIfPossible);
-window.addEventListener('pageshow', recoverOnlineIfPossible);
+// A new document already checks its session in boot(). Only a history restore
+// needs an extra pageshow probe.
+window.addEventListener('pageshow', event => {
+  if (event.persisted) recoverOnlineIfPossible();
+});
 window.addEventListener('focus', recoverOnlineIfPossible);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) recoverOnlineIfPossible();
@@ -96,6 +100,11 @@ async function refreshRestoredCaseDetail(snapshot) {
 }
 
 function beginInitialWorkspaceRestore() {
+  if (window.frameElement?.stellaTask?.kind === 'create_case') {
+    // Wait for the deferred intake and glow scripts before mounting the drawer.
+    document.addEventListener('DOMContentLoaded', () => openTaskIntake(), {once:true});
+    return true;
+  }
   if (initialPageParams.has('client_id') || initialPageParams.has('opponent_id')) return false;
   const requestedCaseId = Number(initialPageParams.get('case_id') || 0);
   if (Number.isInteger(requestedCaseId) && requestedCaseId > 0) {
@@ -147,13 +156,11 @@ async function boot() {
     error_kind: error?.kind || 'offline',
   }));
   await initOfflineSupport();
-  const quickStatus = await Promise.race([
-    initialSessionProbe.then(status => ({ settled: true, status })),
-    new Promise(resolve => setTimeout(() => resolve({ settled: false, status: null }), 100)),
-  ]);
   if (state.offlineReady) {
     state.serverOnline = false;
-    enterOfflineMode();
+    // refreshAll renders the cached page and its feeds once.
+    state.offlineMode = true;
+    updateOfflineStatus();
     await refreshAll(false);
     markCaseManagerInteractive('offline-cache');
     void resumeInitialWorkspace();
@@ -164,6 +171,11 @@ async function boot() {
     return;
   }
 
+  // Only an empty cache needs to wait for the server before choosing a screen.
+  const quickStatus = await Promise.race([
+    initialSessionProbe.then(status => ({ settled: true, status })),
+    new Promise(resolve => setTimeout(() => resolve({ settled: false, status: null }), 100)),
+  ]);
   if (!quickStatus.settled) {
     showNoOfflineSnapshot('当前未发现可用的本机缓存。正在继续检查桌面服务器…');
     initialSessionProbe.then(status => {
@@ -219,13 +231,19 @@ function markCaseManagerInteractive(outcome) {
 async function startOnlineCaseManager() {
   noteCaseServerSuccess();
   try {
-    await refreshAll(false);
+    // The first home list comes from the snapshot. Don't queue it behind every
+    // calendar and delivery request. Pending edits still have to sync first.
+    const loadHomeList = activeTab === 'home' && !pendingCaseOps().length;
+    const page = refreshAll(false);
+    if (loadHomeList) void syncOfflineSnapshot(true);
+    await page;
     markCaseManagerInteractive('online');
     void resumeInitialWorkspace();
-    // 同步队列和完整快照不再阻塞首屏；当前内容可操作后再在后台完成。
-    void syncPendingCaseOps()
-      .then(() => syncOfflineSnapshot(true))
-      .catch(() => {});
+    if (!loadHomeList || pendingCaseOps().length) {
+      void syncPendingCaseOps()
+        .then(() => syncOfflineSnapshot(true))
+        .catch(() => {});
+    }
   } catch (e) {
     if (e?.kind === 'unauthenticated') {
       redirectToCaseManagerLogin();

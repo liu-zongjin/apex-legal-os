@@ -1,0 +1,320 @@
+"""Read-only case and local originals chosen by the user and navigated by the agent.
+
+Freeze names and versions at send time. No question, ranking, index or model
+is involved. Only local callers supply paths. The agent gets task-local IDs.
+"""
+from __future__ import annotations
+
+import base64
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+import hashlib
+from pathlib import Path
+import re
+import tempfile
+import time
+from zipfile import ZipFile
+
+from fastapi import HTTPException
+
+from . import case_files as cf
+from .case_automation import get_case_folder_names
+from .case_folder_materials import _check_office, _copy, _manifest, selection
+from .case_visualization import _stat_version
+from .file_vision import render_page
+from .workbuddy_tasks import MiB, _PDF_LOCK, _check, _jpeg
+
+ACCESS = "agent_read_v1"
+TEXT_SIZE = 12000
+CHANGED = "材料目录或原件已变化，请在 Stella 重新选材。"
+GUIDE = (
+    "原件限本次附件和 case_materials 中的授权文件，可用 stella_read_case_material 按编号调阅。"
+    "注明实际依据，区分目录、检索命中和已核实内容，不凭文件名推断事实。"
+)
+
+
+def _identity(case_id, root, identity):
+    return hashlib.sha256(repr((ACCESS, case_id, str(root), identity)).encode()).hexdigest()
+
+
+def binding(db, case_id):
+    _check(type(case_id) is int and 0 < case_id < 2**63, "请重新选择关联案件。")
+    root = cf._bound_root(db, case_id)
+    return _identity(case_id, root, _stat_version(root.stat())[:2])
+
+
+@dataclass(frozen=True)
+class Scope:
+    case_id: int
+    root: Path
+    identity: tuple
+    output: str
+    entries: dict
+    unreadable: int
+    unsupported: int
+    # Display prefix -> (canonical directory, identity, list offset, file count). Prefixes never
+    # overlap a selected case path and are never used as real directory names.
+    folders: dict = field(default_factory=dict)
+
+    @property
+    def binding_id(self):
+        return _identity(self.case_id,self.root,self.identity)
+
+    def source(self, item):
+        prefix, _, relative = item.relative.partition("/")
+        if prefix in self.folders:
+            return self.folders[prefix][0], replace(item, relative=relative)
+        return self.root, item
+
+    def verify(self, db, item=None):
+        try:
+            roots = [(root, identity) for root, identity, _, _ in self.folders.values()]
+            if self.case_id or not roots:
+                roots.append((self.root, self.identity))
+            for root, identity in roots:
+                _check(root.resolve(strict=True) == root and _stat_version(root.stat())[:2] == identity, CHANGED, 409)
+            if self.case_id:
+                with db() as conn:
+                    row = conn.execute(
+                        "SELECT b.real_path FROM case_manager_folder_bindings b JOIN case_manager_cases c ON c.id=b.case_id "
+                        "WHERE b.case_id=? AND COALESCE(c.source_status,'active') IN ('active','archived')", (self.case_id,)
+                    ).fetchone()
+                _check(row and row[0] == str(self.root)
+                       and get_case_folder_names(db, self.root)["ai_answer"] == self.output, CHANGED, 409)
+            if item:
+                root, source = self.source(item)
+                path = root / source.relative
+                _check(path.resolve(strict=True) == path and _stat_version(path.lstat()) == item.version, CHANGED, 409)
+        except (OSError, RuntimeError):
+            raise HTTPException(409, CHANGED) from None
+
+    def listing(self, offset=0):
+        _check(offset < len(self.entries), "目录位置超出范围。")
+        items, size = [], 0
+        for number in range(offset + 1, len(self.entries) + 1):
+            item = self.entries[number]
+            items.append(dict(file_id=number, filename=item.relative, bytes=item.version[3]))
+            size += len(item.relative)
+            if size >= 6000 or len(items) >= 80:
+                break
+        end = offset + len(items)
+        result = dict(total=len(self.entries), unreadable=self.unreadable, unsupported=self.unsupported,
+                      next_offset=end if end < len(self.entries) else None, items=items)
+        if self.folders and not offset:
+            # Even a directory beyond the first page is reachable in one list call.
+            result["folders"] = [dict(name=name, offset=start, count=count)
+                                 for name, (_, _, start, count) in self.folders.items()]
+        return result
+
+    def fingerprint(self):
+        # Bind the local review to these exact paths and versions, including additions.
+        digest = hashlib.sha256(repr((self.case_id, self.root, self.identity, self.output)).encode())
+        if self.folders:
+            digest.update(repr(self.folders).encode())
+        for entry in self.entries.values():
+            digest.update(repr((entry.relative, entry.version)).encode())
+        return digest.digest()
+
+    @property
+    def summary(self):
+        note = f"授权调阅 {len(self.entries)} 份原件"
+        if self.folders:
+            note += f" · 本地文件夹 {len(self.folders)} 个"
+        if self.unsupported or self.unreadable:
+            note += f"（另有 {self.unsupported} 项格式不支持、{self.unreadable} 项无法访问）"
+        return note
+
+
+def prepare(db, case_id, request):
+    paths = request.get("paths")
+    _check(request.get("access") == ACCESS, "选材方式已更新，请重新打开任务中心并核对授权范围。", 409)
+    _check(isinstance(paths, list) and 1 <= len(paths) <= 200
+           and all(isinstance(p, str) and len(p) <= 2048 for p in paths),
+           "请重新选择案件文件或子文件夹，最多勾选 200 项。")
+    root = cf._bound_root(db, case_id)
+    identity = _stat_version(root.stat())[:2]
+    _check(request.get("binding") == _identity(case_id, root, identity), CHANGED, 409)
+    output = get_case_folder_names(db, root)["ai_answer"]
+    from .case_folder_materials import SUPPORTED
+    supported = SUPPORTED | {".eml",".msg",".md"} if request.get("pleadings") is True else SUPPORTED
+    selected = selection(root, output, paths, supported=supported)
+    entries, unreadable, unsupported = _manifest(root, output, selected, supported=supported)
+    excluded = request.get("exclude", [])
+    if excluded:
+        _check(isinstance(excluded,list) and all(isinstance(s,str) and s for s in excluded),
+               "请核对排除的材料。")
+        names = set(excluded)
+        prefixes = tuple(s for s in names if s.endswith("/"))
+        keep = (x for x in entries.values() if x.relative not in names and not x.relative.startswith(prefixes))
+        entries = {i:replace(x,number=i) for i,x in enumerate(keep,1)}
+    scope = Scope(case_id, root, identity, output, entries, unreadable, unsupported)
+    _check(scope.entries, "所选范围未找到可用的原始材料，请核对文件格式及目录权限。")
+    scope.verify(db)
+    return scope
+
+
+def _media(path):
+    folder = "word/media/" if path.suffix.lower() == ".docx" else "xl/media/"
+    with ZipFile(path) as archive:
+        return [n for n in archive.namelist() if n.startswith(folder)
+                and n.lower().endswith((".png", ".jpg", ".jpeg"))]
+
+
+@contextmanager
+def _original(scope, item):
+    """One verified, disposable copy per file operation. Never decode the original by path."""
+    _check(item.version[3] <= (512 if item.suffix == ".pdf" else 100) * MiB, "该原件过大，请单独拆分。", 413)
+    try:
+        with tempfile.TemporaryDirectory(prefix="stella-case-read-") as work:
+            path = Path(work) / item.name
+            root, source = scope.source(item)
+            _copy(root, source, path)
+            _check_office(path)
+            if item.suffix == ".pdf":
+                import fitz
+                with _PDF_LOCK, fitz.open(path) as pdf:
+                    _check(not pdf.needs_pass and len(pdf), "PDF 有密码或缺少有效页面。")
+                    yield path, pdf
+            else:
+                yield path, None
+    except HTTPException:
+        raise
+    except Exception:
+        # Independent Office/PDF decoders can expose absolute local paths in exceptions.
+        raise HTTPException(422, "原件不可读，请检查文件是否已变更、损坏或加密。") from None
+
+
+def _text(path, pdf, page, parse_file):
+    if pdf is not None:
+        return pdf[page - 1].get_text(sort=True) or ""
+    if path.suffix.lower() in cf.IMAGE_SUFFIXES:
+        return ""
+    parsed = parse_file(path, False)
+    _check(not parsed.get("truncated") and not parsed.get("needs_ocr"), "未获得完整的原生文字。")
+    return parsed.get("content") or ""
+
+
+def _read(scope, item, page, offset, image, parse_file):
+    with _original(scope, item) as (path, pdf):
+        return _page(item, path, pdf, page, offset, image, parse_file)
+
+
+def _page(item, path, pdf, page, offset, image, parse_file):
+    visual = pdf is not None or item.suffix in cf.IMAGE_SUFFIXES
+    media = _media(path) if item.suffix in (".docx", ".xlsx") else []
+    pages = len(pdf) if pdf is not None else len(media) if image and not visual else 1
+    _check(page <= pages, "页码或内嵌图片序号超出范围。")
+    data = dict(file_id=item.number, filename=item.relative, source_page=page, page_count=pages,
+                embedded_images=len(media), next=None)
+    text = "" if image else _text(path, pdf, page, parse_file)
+    _check(offset == 0 or offset < len(text), "正文起点超出范围。")
+    data.update(text=text[offset:offset+TEXT_SIZE], offset=offset, total_chars=len(text))
+    if visual and (image or not text.strip()):
+        data["image_jpeg"] = _jpeg(base64.b64decode(render_page(path, page - 1).partition(",")[2]))
+    elif image:
+        with ZipFile(path) as archive:
+            data["image_jpeg"] = _jpeg(archive.read(media[page - 1]))
+    elif not text.strip():
+        data["notice"] = "未解析到正文，请核对原件或按序号查看可用的内嵌图片。"
+    if offset + TEXT_SIZE < len(text):
+        data["next"] = dict(file_id=item.number, page=page, offset=offset + TEXT_SIZE)
+    elif page < pages:
+        data["next"] = dict(file_id=item.number, page=page + 1)
+    return data
+
+
+def document(scope, args, db, parse_file):
+    """Batch isolated reads without recopying a large original for each page."""
+    index, page, offset = args.get("file_id"), args.get("page", 1), args.get("offset", 0)
+    _check(type(index) is int and index in scope.entries and type(page) is int and page > 0
+           and type(offset) is int and offset >= 0 and not set(args)-{"task_id","action","file_id","page","offset"},
+           "请核对文件编号和续读位置。")
+    item = scope.entries[index]
+    scope.verify(db, item)
+    parts, chars, size, images = [], 0, 0, 0
+    with _original(scope, item) as (path, pdf):
+        # For Office documents the logical first page is text. Embedded images follow it.
+        office = item.suffix in (".docx", ".xlsx")
+        while True:
+            embedded = office and page > 1
+            piece = _page(item, path, pdf, page-1 if embedded else page, offset, embedded, parse_file)
+            if embedded:
+                piece["embedded_image"] = page-1
+                if piece["next"]:
+                    piece["next"]["page"] = page+1
+            elif office and not piece["next"] and piece["embedded_images"]:
+                piece["next"] = dict(file_id=index, page=2)
+            if pdf is not None and not offset and not piece.get("image_jpeg") and pdf[page-1].get_images():
+                piece["image_jpeg"] = _jpeg(base64.b64decode(render_page(path, page-1).partition(",")[2]))
+            parts.append(piece)
+            chars += len(piece["text"])
+            images += int(bool(piece.get("image_jpeg")))
+            size += len(piece.get("image_jpeg", "")) + len(piece["text"].encode())
+            more = piece.pop("next")
+            if not more or len(parts)>=160 or images>=32 or size>=5*MiB or chars>=80000:
+                break
+            page, offset = more["page"], more.get("offset",0)
+    scope.verify(db, item)
+    first = parts.pop(0)
+    return dict(first, next=more, _document_parts=parts)
+
+
+def _search(scope, start, page, query, parse_file):
+    """Literal native-text matches, no snippets or ranking. Every batch is resumable."""
+    pattern = re.compile(re.escape(query), re.IGNORECASE)
+    matches, gaps = [], []
+    result = dict(matches=matches, gaps=gaps, next=None,
+                  notice="仅查原生文字，每页返回首次命中位置，图片和扫描内容可能漏检。")
+    deadline = time.monotonic() + 3
+    for number in range(start, len(scope.entries) + 1):
+        item = scope.entries[number]
+        try:
+            with _original(scope, item) as (path, pdf):
+                pages = len(pdf) if pdf is not None else 1
+                if page > pages:
+                    raise HTTPException(422, "页码超出范围。")
+                for index in range(page, pages + 1):
+                    body = _text(path, pdf, index, parse_file)
+                    if not body.strip():
+                        gaps.append(dict(file_id=number, page=index, reason="无原生文字"))
+                    else:
+                        match = pattern.search(body)
+                        if match:
+                            matches.append(dict(file_id=number, page=index, match_offset=match.start(), offset=max(0, match.start()-300)))
+                    if index < pages and (len(matches)+len(gaps) >= 80 or time.monotonic() >= deadline):
+                        result["next"] = dict(file_id=number, page=index+1)
+                        return result
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                raise
+            gaps.append(dict(file_id=number, reason="无法检索正文，请单独打开核对"))
+        page = 1
+        if number < len(scope.entries) and (len(matches)+len(gaps) >= 80 or number-start >= 99 or time.monotonic() >= deadline):
+            result["next"] = dict(file_id=number+1, page=1)
+            break
+    return result
+
+
+def access(scope, args, db, parse_file):
+    action = args.get("action")
+    number, page, offset = args.get("file_id", 1), args.get("page", 1), args.get("offset", 0)
+    query = args.get("query")
+    _check(type(number) is int and type(page) is int and page > 0 and type(offset) is int and offset >= 0,
+           "请核对原件编号、页码和文字位置。")
+    fields = {"list": {"offset"}, "search": {"query", "file_id", "page"},
+              "read": {"file_id", "page", "offset"}, "image": {"file_id", "page"}}
+    _check(isinstance(action, str) and action in fields and set(args)-{"task_id","action"} <= fields[action],
+           "请核对原件操作和参数。")
+    _check(number in scope.entries, "编号不在本次原件清单内。", 403)
+    item = scope.entries[number] if action in ("read","image") else None
+    scope.verify(db, item)
+    if action == "list":
+        return scope.listing(offset)
+    if action == "search":
+        _check(isinstance(query, str) and 0 < len(query.strip()) <= 160, "请提供 160 字以内的检索词。")
+        result = _search(scope, number, page, query, parse_file)
+    else:
+        _check("file_id" in args, "请传入清单中的 file_id。")
+        result = _read(scope, item, page, offset, action == "image", parse_file)
+    scope.verify(db, item)
+    return result

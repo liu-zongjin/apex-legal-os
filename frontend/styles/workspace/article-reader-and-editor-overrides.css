@@ -933,7 +933,19 @@ body.dark-mode .btn-article-ask:hover { border-color:rgba(var(--kb-theme-rgb), .
   position: relative;
 }
 .ask-word-export-tip::before { content:'W'; position:absolute; left:14px; top:13px; width:19px; height:19px; display:grid; place-items:center; border-radius:6px; color:#fff; background:var(--primary); font-size:10px; font-weight:800; }
-.ask-word-export-toolbar { display:flex; justify-content:flex-end; padding: 4px 26px 12px; }
+.ask-word-export-toolbar {
+  display:flex; flex-wrap:wrap; gap:var(--apex-space-2); align-items:center; padding:4px 26px 16px;
+}
+.ask-word-export-toolbar label { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--text-secondary); }
+.ask-word-export-toolbar input { accent-color:var(--kb-theme-primary); }
+.ask-word-export-toolbar small,.ask-word-match-note { flex-basis:100%; font-size:12px; line-height:1.6; color:var(--text-secondary); }
+.ask-word-export-toolbar small:empty,.ask-word-match-note:empty { display:none; }
+.ask-word-export-toolbar .ask-word-sample-import { background:var(--kb-theme-soft); }
+.ask-word-sample-summary { padding:var(--apex-space-3); border-radius:var(--apex-radius-md); background:var(--bg-card); line-height:1.75; font-size:13px; }
+.ask-word-sample-summary .ask-word-layout-create { display:block; margin-block:var(--apex-space-1); }
+.ask-word-sample-summary .check { font-size:12px; }
+.ask-word-sample-summary small { display:block; color:var(--text-secondary); font-size:12px; }
+.ask-word-export-dialog:has(.ask-word-layout-editor:not([hidden])) :is(.ask-word-export-grid,.ask-word-export-footer,.ask-word-destination,.ask-word-export-toolbar) { display:none; }
 .ask-word-destination { display:flex; flex-wrap:wrap; gap:12px 24px; margin:0 26px 16px; padding:10px 14px; border:1px solid var(--border); border-radius:var(--apex-radius-md); color:var(--text-secondary); font-size:12px; }
 .ask-word-destination[hidden] { display:none; }.ask-word-destination label { display:flex; align-items:center; gap:6px; cursor:pointer; }.ask-word-destination input { accent-color:var(--accent); }
 .ask-word-layout-create { min-height:34px; padding:0 12px; border:1px solid color-mix(in srgb, var(--primary) 22%, var(--border)); border-radius:10px; background:var(--bg-card); color:var(--kb-theme-ink); font-size:12px; font-weight:700; cursor:pointer; }
@@ -974,7 +986,7 @@ body.dark-mode .btn-article-ask:hover { border-color:rgba(var(--kb-theme-rgb), .
 .ask-word-layout-selected { position:absolute; right:11px; top:11px; width:22px; height:22px; display:grid; place-items:center; border-radius:50%; background:var(--primary); color:#fff; font-size:0; opacity: 0; transform:scale(.75); transition:.15s; }
 .ask-word-layout-selected::after { content:'✓'; font-size:12px; }
 .ask-word-layout-card.selected .ask-word-layout-selected { opacity: 1; transform:scale(1); }
-.ask-word-layout-manage { display:flex; gap:5px; margin-top:7px; }
+.ask-word-layout-manage { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
 .ask-word-layout-manage button { padding:2px 7px; border:0; border-radius:6px; background:var(--bg-soft); color:var(--text-muted); font-size:10px; cursor:pointer; }
 .ask-word-layout-manage button:hover { color:var(--kb-theme-ink); background:var(--accent-bg); }
 .ask-word-layout-preview {
@@ -1007,6 +1019,9 @@ body.dark-mode .btn-article-ask:hover { border-color:rgba(var(--kb-theme-rgb), .
 .ask-word-layout-editor-head button { border:0; background:transparent; color:var(--text-muted); cursor:pointer; }
 .ask-word-layout-editor-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding:16px; }
 .ask-word-layout-editor-form fieldset { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:0; padding:12px; border:1px solid var(--border); border-radius:12px; min-width:0; }
+.ask-word-layout-editor-form.ask-word-compact fieldset { display:none; }
+.ask-word-layout-editor-form .ask-word-adjust { grid-column:1/-1; justify-self:start; }
+.ask-word-layout-editor-form .ask-word-adjust[hidden] {display:none;}
 .ask-word-layout-editor-form fieldset:last-of-type { grid-column:1/-1; grid-template-columns:repeat(4,minmax(0,1fr)); }
 .ask-word-layout-editor-form legend { padding:0 6px; color:var(--text-secondary); font-size:11px; font-weight:700; }
 .ask-word-layout-editor-form label { display:flex; flex-direction:column; gap:5px; min-width:0; color:var(--text-muted); font-size:10px; }

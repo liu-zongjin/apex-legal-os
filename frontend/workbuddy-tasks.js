@@ -1,0 +1,3223 @@
+// Browser-side handoff. Only Stella's server generates launch URLs and task identifiers.
+(() => {
+  const wb = window.StellaWorkBuddy;
+  if (!wb) return;
+  const {node, icon} = wb;
+  const get = name => document.getElementById('wb-' + name);
+  const composer = get('compose'), request = get('request'), picker = get('files');
+  const status = get('prepare-status'), chips = get('chips'), send = get('send');
+  const casePanel = get('case-select'), find = get('case-search'), relate = get('relate'), attach = get('attach');
+  const presets = get('presets'), library = get('library'), settings = get('study-toggle');
+  const materials = get('materials'), options = get('options');
+  const list = get('task-list'), detail = get('detail'), prepared = get('prepared');
+  let codex = false, detailRevision = -1;
+  let executionMode = 'native';
+  const modeNames = {isolated:'隔离模式',native:'原生模式',full:'完全访问'};
+  const modeHints = {
+    isolated:'只使用本次授权的 Stella 工具，关闭终端、外部插件和网络检索。',
+    native:'可使用插件、技能、终端和网页检索，可读取任务目录外的文件。额外权限按需审批。',
+    full:'可直接访问网络和读写任务目录外的文件，发送前需确认。'
+  };
+  const modeButton = document.getElementById('cx-mode');
+  const isolated = () => codex && executionMode === 'isolated';
+  const fullDialog = document.getElementById('cx-confirm-full');
+  function confirmFullAccess() {
+    return new Promise(resolve => {
+      fullDialog.returnValue = '';
+      fullDialog.addEventListener('close',()=>resolve(fullDialog.returnValue === 'allow'),{once:true});
+      fullDialog.showModal();
+    });
+  }
+  const apiBase = () => codex ? '/api/codex/tasks' : '/api/workbuddy/tasks';
+  const modelList = document.getElementById('cx-models');
+  const strengths = {none:'关闭', minimal:'最低', low:'低', medium:'中', high:'高', xhigh:'很高',
+    max:'最大', ultra:'超高', persistent:'持续'};
+  const preference = 'stella.codex.modelChoice';
+  let catalog = [], generalChoice = {}, openPicker, modelRequest = 0, previewCatalog = false;
+  try { generalChoice = JSON.parse(localStorage.getItem(preference)) || {}; } catch {}
+  let pendingChoice = generalChoice;
+  let defaults = {}, selectedShortcut, wbOverride, savingDefault = false;
+  const shortcut = () => workflow?.id || kind;
+  function applyDefault(explicit) {
+    const key = shortcut();
+    if (selectedShortcut === key && !explicit) return;
+    selectedShortcut = key;
+    wbOverride = undefined;
+    closePicker();
+    if (!codex) return;
+    const model = defaults[key];
+    pendingChoice = explicit ? {...explicit} : model ? {model} : generalChoice;
+    if (catalog.length) setupPickers(modelList,pendingChoice,false,previewCatalog);
+    else if (modelList.querySelector('button')) showModelRetry();
+  }
+
+  function refreshDefaultLabels() {
+    get('grid').querySelectorAll('[data-default-model]').forEach(b=>b.updateDefault());
+  }
+  function defaultPicker(trigger, item, message) {
+    const key = item.id;
+    const options = () => codex ? catalog : wbCatalog;
+    const label = () => options().find(m=>m.model === defaults[key])?.name || defaults[key] || '沿用原设置';
+    trigger.dataset.defaultModel = key;
+    trigger.setAttribute('aria-expanded','false');
+    function update() {
+      trigger.classList.toggle('has-default',!!defaults[key]);
+      trigger.querySelector('small').textContent = label();
+      trigger.title = item.title + ' · 默认模型 · ' + label();
+      trigger.setAttribute('aria-label', trigger.title);
+    }
+    update();
+    trigger.onclick = () => pick(trigger, () => ({
+      caption: item.title + ' · 默认模型',
+      choices: [['','沿用原设置'],...options().map(m=>[m.model,m.name])],
+      selected: defaults[key] || '',
+      async onPick(model) {
+        if (savingDefault || model === (defaults[key] || '')) return;
+        const grid = get('grid');
+        savingDefault = true;
+        get('defaults').disabled = grid.inert = true;
+        message.textContent = '正在保存「' + item.title + '」的默认模型…';
+        try {
+          const saved = await api('model-default',{shortcut:key,model});
+          if (!saved.model_defaults || (saved.model_defaults[key] || '') !== model) throw new Error('请刷新任务中心后重试。');
+          if (model) defaults[key] = model;
+          else delete defaults[key];
+          if (key === shortcut()) {
+            selectedShortcut = null;
+            applyDefault();
+            showWorkBuddyModel();
+          }
+          refreshDefaultLabels();
+          message.textContent = '已保存 · ' + item.title + ' · ' + label();
+        } catch (error) {
+          message.textContent = '未保存「' + item.title + '」的默认模型。' + error.message;
+          message.scrollIntoView({block:'nearest'});
+        } finally {
+          savingDefault = false;
+          get('defaults').disabled = grid.inert = false;
+          if (document.activeElement === document.body) trigger.focus({preventScroll:true});
+        }
+      }
+    }));
+    trigger.updateDefault = update;
+  }
+
+  function closePicker() {
+    if (!openPicker) return;
+    openPicker.controller.abort();
+    openPicker.trigger.setAttribute('aria-expanded','false');
+    openPicker.menu.remove();
+    openPicker = null;
+  }
+
+  async function readModelCatalog(cx, signal) {
+    const url = cx ? '/api/codex/check?models_only=1' : '/api/workbuddy/settings';
+    const response = await fetch(url, {method:cx ? 'POST' : 'GET', cache:'no-store', signal});
+    if (!response.ok) throw new Error('模型目录暂时不可用');
+    const data = await response.json();
+    if (cx && (data.changed_account || data.signed_in === false)) return null;
+    const items = cx ? data.model_options : data.handoff_models;
+    if (!Array.isArray(items)) throw new Error('未返回模型目录');
+    return items;
+  }
+
+  async function pick(trigger, describe, reload=true) {
+    const same = openPicker?.trigger === trigger;
+    closePicker();
+    if (same) return;
+    const menu = node('div','','wb-flyout cx-options');
+    if (trigger === attach) menu.classList.add('wb-material-menu');
+    const controller = new AbortController();
+    openPicker = {trigger,menu,controller};
+    trigger.setAttribute('aria-expanded','true');
+    menu.setAttribute('role','group');
+    menu.tabIndex = -1;
+    // WebKit can focus the surrounding task panel before a menu click lands.
+    menu.onmousedown = e => e.preventDefault();
+    menu.onkeydown = e => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closePicker();
+        trigger.focus();
+      } else if (['ArrowDown','ArrowUp','Home','End'].includes(e.key)) {
+        e.preventDefault();
+        const items = [...menu.querySelectorAll('button')];
+        if (!items.length) return;
+        const next = items.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
+        items[e.key === 'Home' ? 0 : e.key === 'End' ? items.length-1 : (next+items.length)%items.length].focus();
+      }
+    };
+    trigger.parentNode.append(menu);
+    if (reload) {
+      const displayed = catalog;
+      if (codex && catalog.length) draw();
+      else {
+        menu.append(node('strong','正在更新模型…'));
+        menu.focus({preventScroll:true});
+      }
+      const cx = codex;
+      let items;
+      try { items = await readModelCatalog(cx,controller.signal); }
+      catch { /* Keep the prior selection on a transient local connection error. */ }
+      if (openPicker?.menu !== menu || cx !== codex || !active || !menu.isConnected) return;
+      if (!items || (cx && !items.length)) {
+        if (cx && items === undefined && catalog.length) {
+          menu.querySelector('strong').textContent = '更新失败，显示上次目录';
+          return;
+        }
+        if (cx) {
+          catalog = [];
+          modelList.syncChoice?.();
+        }
+        const message = items === null ? '请检查 Codex 登录和授权' : '未能更新模型，已保留原选择';
+        menu.replaceChildren(node('strong',message),button('重新获取模型',()=>{
+          closePicker();
+          trigger.click();
+        },'cx-option'));
+        if (defaults[trigger.dataset.defaultModel]) {
+          menu.append(button('沿用原设置',()=>{
+            closePicker();
+            describe().onPick('');
+          },'cx-option'));
+        }
+        menu.querySelector('button').focus();
+        return;
+      }
+      if (cx) {
+        previewCatalog = false;
+        if (JSON.stringify(displayed) === JSON.stringify(items) && menu.querySelector('button')) return;
+        catalog = items;
+        modelList.syncChoice?.();
+        detail.querySelector('.cx-pickers')?.syncChoice?.();
+      } else {
+        wbCatalog = items;
+        showWorkBuddyModel();
+      }
+      refreshDefaultLabels();
+    }
+    draw();
+    function draw() {
+      const {caption, choices, selected, onPick} = describe();
+      menu.setAttribute('aria-label',caption);
+      menu.replaceChildren(node('strong',caption));
+      const wbInfo = !codex && reload && wbCatalog.length ? new Map(wbCatalog.map(m=>[m.model,m])) : null;
+      const rows = wbInfo ? node('div','','wb-model-rows') : menu;
+      const preview = wbInfo && node('div','','wb-model-preview');
+      if (wbInfo) {
+        menu.classList.add('wb-model-menu');
+        const panes = node('div','','wb-model-panes');
+        panes.append(rows,preview);
+        menu.append(panes);
+        const container = trigger.closest('#wb-grid, #wb-compose');
+        const position = () => {
+          if (!menu.isConnected) return;
+          const bounds = container.getBoundingClientRect();
+          const anchor = trigger.parentNode.getBoundingClientRect();
+          const width = Math.min(630,bounds.width - 16);
+          const left = Math.min(0,bounds.right - 8 - anchor.left - width);
+          menu.style.width = width + 'px';
+          menu.style.left = left + 'px';
+          menu.style.right = 'auto';
+          panes.classList.toggle('wb-preview-left',left < -width / 3);
+          const below = innerHeight - anchor.bottom;
+          menu.classList.toggle('cx-above',below < menu.offsetHeight + 8 && anchor.top > below);
+        };
+        position();
+        const observer = new ResizeObserver(position);
+        observer.observe(container);
+        observer.observe(menu);
+        controller.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+      }
+      for (const [value, label, hint] of choices) {
+        const option = button(label, () => {
+          closePicker();
+          trigger.focus({preventScroll:true});
+          onPick(value);
+        },'cx-option');
+        if (hint) option.append(node('small',hint));
+        if (trigger === attach) option.prepend(icon(value === 'folder' ? 'folder' : 'notes'));
+        else option.setAttribute('aria-pressed',String(value === selected));
+        if (wbInfo) modelPreview(option,preview,wbInfo.get(value));
+        rows.append(option);
+      }
+      const rect = trigger.getBoundingClientRect();
+      if (trigger === attach) {
+        const anchor = menu.offsetParent.getBoundingClientRect();
+        menu.style.left = Math.max(0, Math.min(rect.left-anchor.left, anchor.width-menu.offsetWidth))+'px';
+      }
+      if (rect.bottom + menu.offsetHeight > innerHeight && rect.top > innerHeight - rect.bottom)
+        menu.classList.add('cx-above');
+      (menu.querySelector('[aria-pressed=true]') || menu.querySelector('button') || menu).focus();
+      menu.scrollIntoView({block:'nearest'});
+    }
+  }
+
+  const wbModels = get('models'), wbModelButton = wbModels.querySelector('button');
+  function tokenSize(n) {
+    if (n % 1000000 === 0) return n / 1000000 + 'M';
+    return n % 1000 === 0 ? n / 1000 + 'K' : String(n);
+  }
+  function modelPreview(option, preview, item) {
+    const rate = item?.credit_multiplier ? item.credit_multiplier + '×' : '';
+    const levels = item?.efforts?.map(level=>strengths[level]).join(' / ') ||
+      (item?.default_effort ? '默认' + strengths[item.default_effort] : '');
+    const windows = item?.context_windows?.map(tokenSize).join(' / ') ||
+      (item?.max_input_tokens ? '输入上限 ' + tokenSize(item.max_input_tokens) : '');
+    const summary = [levels && '思考 ' + levels, item?.context_windows ? '窗口 ' + windows : windows].filter(Boolean);
+    const title = option.textContent;
+    const label = node('span',title,'wb-model-label');
+    option.replaceChildren(label);
+    if (rate) option.append(node('span',rate,'wb-model-rate'));
+    if (summary.length) label.append(node('span',summary.join('\n'),'wb-model-summary'));
+    option.setAttribute('aria-label',[title,rate && '消耗速度 ' + rate,...summary].filter(Boolean).join('，'));
+    function show() {
+      const heading = node('b',title);
+      if (!item) {
+        preview.replaceChildren(heading,node('p','在 WorkBuddy 里选择模型、查看繁忙程度并调整思考强度和上下文窗口。'));
+        return;
+      }
+      const details = node('dl');
+      for (const [name,text] of [['消耗速度',rate],['繁忙程度','在客户端查看'],['思考强度',levels],['上下文窗口',windows]]) {
+        details.append(node('dt',name),node('dd',text || '目录未提供'));
+      }
+      const preset = [item.efforts && strengths[item.default_effort],item.default_window && tokenSize(item.default_window)].filter(Boolean);
+      const note = preset.length ? '目录默认 ' + preset.join(' · ') + '。' : '';
+      preview.replaceChildren(heading,details,node('p',note + '请在 WorkBuddy 里调整档位，实际消耗以发送时为准。'));
+    }
+    option.onmouseenter = option.onfocus = show;
+  }
+  get('copy-task').prepend(icon('copy'));
+  const wbChoices = new Map();
+  let wbCatalog = [];
+  const wbGroup = () => ['create_case','filing'].includes(kind) ? kind : 'other';
+  const wbKey = group => 'stella.workbuddy.model.' + group;
+  function wbSelection() {
+    if (defaults[shortcut()]) return wbOverride ?? defaults[shortcut()];
+    const group = wbGroup();
+    if (!wbChoices.has(group)) {
+      let id = '';
+      try { id = localStorage.getItem(wbKey(group)) || ''; } catch {}
+      wbChoices.set(group,id);
+    }
+    return wbChoices.get(group);
+  }
+  function showWorkBuddyModel() {
+    wbModels.hidden = !active || codex;
+    if (wbModels.hidden) return;
+    const id = wbSelection();
+    const match = wbCatalog.find(item => item.model === id);
+    const label = match?.name || (id ? '请重选模型' : '跟随 WorkBuddy');
+    wbModelButton.querySelector('span').textContent = label;
+    wbModelButton.title = label + ' · 思考强度和上下文窗口在 WorkBuddy 中调整';
+    wbModelButton.setAttribute('aria-label','选择 WorkBuddy 模型，当前' + label);
+  }
+  wbModelButton.onclick = () => pick(wbModelButton, () => {
+    const group = wbGroup();
+    const scope = {create_case:'从材料建案',filing:'自动化立案',other:'其他任务'}[group];
+    const choices = [['','跟随 WorkBuddy'],...wbCatalog.map(item=>[item.model,item.name])];
+    const caption = defaults[shortcut()] ? '仅本次使用' :
+      wbCatalog.length ? scope + ' · 记住本次选择' : '暂无本机模型目录，请在 WorkBuddy 中选择';
+    return {caption,choices,selected:wbSelection(),onPick(id) {
+      if (codex || group !== wbGroup()) return;
+      if (defaults[shortcut()]) {
+        wbOverride = id;
+        return showWorkBuddyModel();
+      }
+      wbChoices.set(group,id);
+      try {
+        if (id) localStorage.setItem(wbKey(group),id);
+        else localStorage.removeItem(wbKey(group));
+      } catch { notice('本次选择有效，未能保存到本机。'); }
+      showWorkBuddyModel();
+    }};
+  });
+
+  function setupPickers(box, choice, reply=false, preview=false) {
+    const current = () => catalog.find(m => m.model === choice.model);
+    function save() {
+      const item = current();
+      model.querySelector('span').textContent = item?.name || (choice.model ? '请重选模型' : '默认模型');
+      model.title = '选择模型 · ' + model.querySelector('span').textContent;
+      const level = strengths[choice.effort] || choice.effort || '默认';
+      effort.querySelector('span').replaceChildren('思考',node('span','强度','cx-prefix'),' · ' + level);
+      effort.disabled = !!item && !item.efforts.length;
+      effort.title = effort.disabled ? '此模型不支持调整思考强度' : '选择思考强度';
+      if (!reply && choice === generalChoice) {
+        try { localStorage.setItem(preference, JSON.stringify(choice)); } catch {}
+      }
+    }
+    function trigger(label, fn) {
+      const b = button('',fn);
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.setAttribute('aria-expanded','false');
+      b.append(node('span'),node('i','','wb-chevron'));
+      box.append(b);
+      return b;
+    }
+    function modelMenu(thenEffort) {
+      const choices = catalog.map(m => [m.model,m.name]);
+      if (!reply && !thenEffort) choices.unshift(['','默认模型']);
+      return {caption:thenEffort ? '请先选择模型' : !reply && choice !== generalChoice ? '仅本次使用' : '选择模型', choices, selected:choice.model, onPick(value) {
+        if (value !== choice.model) {
+          choice.model = value;
+          choice.effort = current()?.default || '';
+          save();
+        }
+        if (thenEffort && !effort.disabled) pick(effort,effortMenu,false);
+      }};
+    }
+    function effortMenu() {
+      const item = current();
+      if (!item) return modelMenu(true);
+      const levels = {minimal:'快速',low:'快速',medium:'均衡',high:'深度',xhigh:'深入'};
+      const choices = item.efforts.map(v => [v,(strengths[v] || v) + (levels[v] ? ' · ' + levels[v] : '') + (v === item.default ? '（默认）' : '')]);
+      return {caption:choices.length ? '思考强度' : '当前模型不支持调整思考强度', choices, selected:choice.effort,
+        onPick(value) { choice.effort = value; save(); }};
+    }
+    box.replaceChildren();
+    const model = trigger('选择模型', () => pick(model,()=>modelMenu(false)));
+    const effort = trigger('选择思考强度', () => pick(effort,effortMenu));
+    box.syncChoice = () => {
+      const item = current();
+      if (item && !item.efforts.includes(choice.effort) && (!reply || choice.effort)) {
+        if (choice.effort) notice('可用思考档位已变化，请核对新的默认档位。');
+        choice.effort = item.default;
+      }
+      save();
+    };
+    // Never reset the saved effort because of a stale local preview.
+    if (preview) save();
+    else box.syncChoice();
+  }
+
+  function showModelRetry() {
+    modelList.replaceChildren(button('重新获取模型',loadModels));
+    if (pendingChoice.model) modelList.append(button('使用默认模型', () => {
+      if (pendingChoice === generalChoice) {
+        generalChoice = {};
+        try { localStorage.removeItem(preference); } catch {}
+        pendingChoice = generalChoice;
+      } else pendingChoice = {};
+      models([]);
+    }));
+  }
+  function models(items, preview=false) {
+    ++modelRequest;
+    if (openPicker && ![modeButton,attach].includes(openPicker.trigger) && !openPicker.trigger.dataset.defaultModel) closePicker();
+    catalog = items;
+    previewCatalog = preview;
+    refreshDefaultLabels();
+    modelList.hidden = !codex || !active;
+    if (!items.length) return showModelRetry();
+    setupPickers(modelList,pendingChoice,false,preview);
+    detail.querySelector('.cx-pickers')?.refresh();
+  }
+
+  async function loadModels() {
+    const seq = ++modelRequest;
+    if (!catalog.length) modelList.replaceChildren(node('small','正在获取模型…'));
+    try {
+      const items = await readModelCatalog(true);
+      if (seq !== modelRequest || !codex || !active) return;
+      if (catalog.length && items?.length) {
+        catalog = items;
+        previewCatalog = false;
+        refreshDefaultLabels();
+        modelList.syncChoice?.();
+        detail.querySelector('.cx-pickers')?.syncChoice?.();
+      } else models(items || []);
+    } catch {
+      if (seq === modelRequest && codex && active && !catalog.length) models([]);
+    }
+  }
+  const localLists = ['today','recent','deadlines'];
+  const optionalText = [...localLists,'pdf_split','brief','digest'];
+  const labels = {waiting:'待发送或领取', reading:'处理中', review:'待确认建案', done:'已完成', failed:'未完成', cancelled:'已取消', expired:'操作记录'};
+  const examples = {
+    pdf_split:'可补充命名或分件要求，例如在标题前加上文件日期',
+    filing:'补充立案要求（选填），例如需重点核对的当事人或申请事项',
+    study:'输入法律争议，或选择预置问题后补充案情…',
+    create_case:'粘贴案情或补充建案要求…',
+    save_article:'在这里粘贴网址或文章正文，也可以拖入文件…',
+    add_todo:'例如，明天下午三点提醒我核对证据目录',
+    archive:'补充归档说明（选填）',
+    research:'例如，检索知识库中关于工程款优先受偿权的文章',
+    inventory:'例如，核对合同、验收单和付款凭证是否齐全',
+    brief:'补充晨报要求（选填）',digest:'补充回顾要求（选填）',
+    find_case:'输入案号、当事人或案件关键词',
+    notes:'在这里粘贴讨论记录，或拖入文件…'
+  };
+  const baseHint = request.placeholder;
+  let active = false, visible = false, busy = false, kind = 'custom', files = [], target = null;
+  let workflow = null, splitPDF = null;
+  let rows = [], selected = '', preparedId = '', detailSeq = 0;
+  let updateSeq = 0, timer = 0, mode = '';
+  const tracking = () => window.frameElement && window.parent.StellaTrackWorkBuddy;
+  const handoff = () => tracking() ? parent.StellaWorkBuddyHandoff : window.StellaWorkBuddyHandoff;
+  const running = state => state === 'waiting' || state === 'reading';
+  function button(text, fn, cls='wb-tool') {
+    const b = node('button', text, cls);
+    b.addEventListener('click', fn);
+    return b;
+  }
+  function notice(text='') {
+    status.textContent = text;
+    status.hidden = !text;
+  }
+  async function api(operation='', payload, mode='', confirmation='', handoffModel='', keepOnce) {
+    const options = {cache:'no-store', headers:{'X-Stella-Tasks':'1'}};
+    if (operation === 'journal') {
+      options.headers['X-Stella-History'] = '1';
+      operation = payload ? 'search' : '';
+    }
+    if (operation === 'recent') {
+      options.headers['X-Stella-Recent'] = '1';
+      operation = '';
+    }
+    if (operation === 'open') {
+      payload.launched_at = Date.now()/1000;
+      handoff()?.rememberLaunch(payload.launched_at);
+    }
+    if (payload) {
+      options.method = 'POST';
+      if (payload instanceof FormData) {
+        options.body = payload;
+        options.headers['X-Stella-Materials'] = 'originals-v1';
+        if (payload.has('folder_file')) options.headers['X-Stella-Folder-Drop'] = '1';
+      }
+      else {
+        options.headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify(payload);
+      }
+    }
+    if (!operation && payload instanceof FormData && !['handoff','supplement'].includes(payload.get('kind'))) {
+      if (codex) {
+        options.headers['X-Stella-Codex-Mode'] = mode;
+        if (confirmation) options.headers['X-Stella-Confirmation'] = confirmation;
+      }
+      options.headers['X-Stella-Retention'] = keepOnce ?? wb.workspace.retention();
+      options.headers['X-Stella-Layout'] = layout;
+    }
+    if (!codex && !operation && handoffModel) options.headers['X-Stella-Model'] = handoffModel;
+    if (codex && payload instanceof FormData && payload.get('kind') === 'supplement') {
+      if (payload.has('model')) {
+        options.headers['X-Stella-Model'] = payload.get('model');
+        options.headers['X-Stella-Effort'] = payload.get('effort') || '';
+        payload.delete('model'); payload.delete('effort');
+      }
+    } else if (codex && payload instanceof FormData && catalog.length && pendingChoice.model && payload.get('kind') !== 'handoff') {
+      options.headers['X-Stella-Model'] = pendingChoice.model;
+      if (pendingChoice.effort) options.headers['X-Stella-Effort'] = pendingChoice.effort;
+    }
+    const res = await fetch(apiBase() + (operation ? '/' + operation : ''), options);
+    const data = await res.json().catch(() => null);
+    if (operation==='search' && res.status===404) throw new Error('本机服务尚未支持临时任务搜索，请更新后重试。');
+    if (!res.ok || !data) throw new Error(typeof data?.detail === 'string' ? data.detail : '任务服务暂不可用，请稍后重试。');
+    if (operation === 'open' && data.launched_at && data.launched_at !== payload.launched_at)
+      handoff()?.rememberLaunch(data.launched_at);
+    return data;
+  }
+  function chip(type, text, fn, folderInfo) {
+    const item = node('span','','wb-chip wb-chip-' + type);
+    const label = folderInfo ? button('',()=>showFolder(folderInfo,label),'wb-folder-label') : node('span',text);
+    if (folderInfo) {
+      label.setAttribute('aria-expanded','false');
+      const skipped = folderInfo.unsupported + folderInfo.unreadable;
+      const note = folderInfo.selection && folderInfo.recipient!==codex ? ' · 请重新选择' :
+        skipped ? ' · 跳过 '+skipped+' 项' : '';
+      label.append(node('span',text),node('small',folderInfo.names.length+' 份'+note),node('i','','wb-chevron'));
+    }
+    label.title = text;
+    const remove = button('', () => { if(fn()!==false) { compose(); focusComposer(); } }, 'wb-remove');
+    remove.append(node('i','','apex-close-icon-sm'));
+    remove.title = '移除' + text;
+    remove.setAttribute('aria-label',remove.title);
+    item.append(icon({case:'link', task:'presets', file:'notes', article:'notes', folder:'folder'}[type]), label, remove);
+    (type === 'file' || folderInfo ? materials : chips).append(item);
+  }
+  function showFolder(info,label) {
+    const open = label.getAttribute('aria-expanded') !== 'true';
+    materials.querySelector('.wb-folder-list')?.remove();
+    for (const b of materials.querySelectorAll('.wb-folder-label')) b.setAttribute('aria-expanded','false');
+    if (!open) return;
+    label.setAttribute('aria-expanded','true');
+    const list = node('div','','wb-folder-list');
+    const hint = info.selection ? '发送后按需调阅本机原件' : '发送时在本机制作临时副本';
+    function page(start) {
+      list.replaceChildren(node('strong',info.name+' · '+info.names.length+' 份 · '+hint));
+      if (info.unsupported || info.unreadable)
+        list.append(node('small','未纳入 '+info.unsupported+' 项不支持的格式、'+info.unreadable+' 项无法读取的材料。'));
+      for (const path of info.names.slice(start,start+50)) list.append(node('div',path));
+      if (start) list.append(button('上一页',()=>page(start-50),'wb-link'));
+      if (start+50 < info.names.length) list.append(button('下一页',()=>page(start+50),'wb-link'));
+      materials.scrollTop = 0;
+    }
+    materials.append(list);
+    page(0);
+  }
+  let study = null, group = 'views', folder = null, filingType = 'auto', folderSeq = 0;
+  const backToGrid = get('filing-back'), moreTools = get('filing-more'), steps = get('filing-steps');
+  const defaultHeading = get('ask').textContent;
+  const filingTypes = {auto:'自动识别',execution:'申请执行',civil:'一审民商事诉讼'};
+  const localSources = {knowledge:'知识库', fada:'法答网', files:'本案索引'};
+  const externalSources = {publicweb:'公开裁判', database:'专业案例库 MCP'};
+  const sourceLabels = {article:'指定文章', ...localSources, ...externalSources};
+  const filters = ['对照正反裁判','优先检索高层级法院','限定近三年'];
+  function clearFolder() {
+    ++folderSeq;
+    folder = null;
+  }
+  let archiveChoice = null;
+  function includeFolderOriginals() {
+    return kind==='archive' && !!target && archiveChoice?.case===target && archiveChoice.files===files;
+  }
+  function resetOptions() {
+    ++materialDraft;
+    archiveChoice = null;
+    selectedShortcut = null;
+    splitPDF = null;
+    if (workflow?.id==='pleadings' && target) delete target.scope;
+    if (workflow) request.value = workflowNotes();
+    workflow = null;
+    wb.workspace.closeSheet();
+    manualEntry = false;
+    recentArticles=[];
+    wb.workspace.hidePreview();
+    if (study?.prompt && request.value === study.prompt) request.value = '';
+    study = null;
+    closeLibrary();
+    clearFolder();
+    filingType = 'auto';
+    moreTools.setAttribute('aria-expanded','false');
+  }
+  function toggle(label, checked, click) {
+    const item = button(label, () => {
+      click();
+      compose();
+      [...options.querySelectorAll('button')].find(b => b.textContent === label)?.focus({preventScroll:true});
+    });
+    item.setAttribute('aria-pressed', String(checked));
+    return item;
+  }
+  function optionRow(label, items, style) {
+    const row = node('div','','wb-option-row');
+    row.setAttribute('role','group');
+    row.setAttribute('aria-label',label);
+    row.append(node('strong',label));
+    if (style === 'single') {
+      const segments = node('div','','wb-categories');
+      items.forEach(item => item.classList.remove('wb-tool'));
+      segments.append(...items);
+      row.append(segments);
+    } else {
+      if (style === 'multiple') {
+        row.classList.add('wb-multiple');
+        items.forEach(item => item.prepend(icon('copied')));
+      }
+      row.append(...items);
+    }
+    options.append(row);
+  }
+  function usePreset(preset) {
+    closeLibrary();
+    if (request.value.trim() && request.value !== study?.prompt && preset && request.value !== preset.question) {
+      notice('已有草稿，如何使用「' + preset.title + '」？');
+      const keep = button('保留并补充问题', () => applyPreset(preset,request.value));
+      status.append(keep, button('仅使用预置问题', () => applyPreset(preset,'')),
+        button('取消', () => { notice(); request.focus(); }));
+      keep.focus();
+      return;
+    }
+    applyPreset(preset,preset ? '' : request.value);
+  }
+  function studyOptions(preset, sources, article) {
+    return {preset, article, prompt:preset?.question || '', sources, open:!!preset?.keepMcp || !sources.size, side:preset?.caseSide ? '原告' : '',
+      filters:new Set(), format:preset?.exportPack ? '知识包' : '标准版'};
+  }
+  function presetSources(preset) {
+    // The shared AI panel presets also select local libraries for case searches.
+    const sources = new Set(!preset || preset.group === 'cases' ? ['publicweb'] : preset.kinds);
+    if (study?.article) {
+      sources.delete('knowledge');
+      sources.add('article');
+    }
+    if (!target || target.scope) sources.delete('files');
+    else sources.add('files');
+    return sources;
+  }
+  function applyPreset(preset, draft) {
+    workflow = null;
+    study = studyOptions(preset, presetSources(preset), study?.article);
+    kind = 'study';
+    request.value = [study.prompt, draft].filter(Boolean).join('\n');
+    closeCases();
+    notice();
+    compose();
+    request.focus();
+  }
+  function changeSide(value) {
+    const replace = text => text.replace(CASE_HUB_SIDE_PATTERN, (_,prefix) => prefix + value + '观点');
+    request.value = replace(request.value);
+    study.prompt = replace(study.prompt);
+    study.side = value;
+  }
+  function checkStudy() {
+    const {sources, format} = study;
+    function invalid(message) {
+      setStudyOpen(true);
+      notice(message);
+      options.querySelector('button')?.focus();
+      return false;
+    }
+    if (isolated() && (sources.has('publicweb') || sources.has('database')))
+      return invalid('隔离模式不能检索外部来源。请改用原生模式或移除外部来源。');
+    if (!sources.size && !files.length && !target?.scope) return invalid('请添加材料或选择检索来源。');
+    const hasKnowledge = sources.has('knowledge') || sources.has('article');
+    if (format === '知识包' && !hasKnowledge && !sources.has('fada')) return invalid('请选择知识库或法答网。');
+    const scopes = [];
+    if (sources.has('article')) scopes.push('article_details');
+    if (sources.has('knowledge')) {
+      scopes.push('knowledge');
+      if (format === '知识包') scopes.push('article_details');
+    }
+    if (sources.has('files')) scopes.push('case_materials');
+    return wb.check({scopes},send);
+  }
+  function setStudyOpen(open) {
+    study.open = open;
+    settings.setAttribute('aria-expanded', String(open));
+    options.hidden = !open;
+  }
+  settings.onclick = () => setStudyOpen(!study.open);
+  options.addEventListener('keydown', e => {
+    if (study && e.key === 'Escape' && !e.isComposing) {
+      e.stopPropagation();
+      setStudyOpen(false);
+      settings.focus();
+    }
+  });
+  function removeArticle() {
+    study.sources.delete('article');
+    study.article = null;
+    study.open = true;
+  }
+  function showStudy() {
+    const {sources, preset} = study;
+    const summary = Object.keys(sourceLabels).filter(k => sources.has(k)).map(k => sourceLabels[k]);
+    if (target?.scope) summary.push('所选案件材料');
+    if (!target?.scope && study.article && sources.size === 1 && !files.length) summary[0] = '仅指定文章';
+    if (!summary.length) summary.push(files.length ? '仅附件' : '请选择来源');
+    if (study.side) summary.push(study.side);
+    if (study.format !== '标准版') summary.push(study.format);
+    if (study.filters.size) summary.push(study.filters.size + ' 项偏好');
+    get('summary').textContent = summary.join(' · ');
+    setStudyOpen(study.open);
+    const change = (set, key) => set.has(key) ? set.delete(key) : set.add(key);
+    const sourceButtons = labels => Object.entries(labels).map(([key,name]) => {
+      if (key === 'knowledge' && study.article) return toggle(sourceLabels.article, true, removeArticle);
+      if (key === 'files' && target?.scope) return button('更改选材',()=>get('scope-trigger').click());
+      if (key === 'files' && !target) return button(name, () => relate.click());
+      return toggle(name,sources.has(key), () => {
+        change(sources,key);
+        if (!sources.has('publicweb') && !sources.has('database')) study.filters.clear();
+      });
+    });
+    optionRow('Stella 本地',sourceButtons(localSources), 'multiple');
+    if (!isolated()) optionRow(codex ? 'Codex' : 'WorkBuddy',sourceButtons(externalSources), 'multiple');
+    else if (sources.has('publicweb') || sources.has('database')) {
+      options.append(button('移除外部来源和对应预设', () => {
+        sources.delete('publicweb'); sources.delete('database');
+        study.preset = null;
+        study.filters.clear();
+        compose();
+      }));
+    }
+    if (preset?.caseSide) optionRow('研究立场',['原告','被告'].map(s => toggle(s,study.side === s, () => changeSide(s))), 'single');
+    if (sources.has('publicweb') || sources.has('database')) {
+      optionRow('检索偏好',filters.map(f => toggle(f,study.filters.has(f), () => change(study.filters,f))), 'multiple');
+    }
+    optionRow('报告结构',['标准版','紧凑版','专题版','知识包'].map(f => toggle(f,study.format === f, () => { study.format = f; })), 'single');
+    const hints = [];
+    if (study.limited) hints.push('部分限定范围、附件或外部来源无法带入，请核对本次来源，按需重新添加材料。');
+    if (preset) hints.push('预设仅供起草，可调整问题和来源，以当前选择为准。');
+    if (sources.has('files')) hints.push('按关键词查本案已索引正文，未索引或扫描材料请另行添加。');
+    if (isolated()) hints.push('本次仅使用所选本地资料。外部检索可改用原生模式。');
+    else if (sources.has('publicweb') || sources.has('database')) hints.push('外部检索使用 ' + (codex?'Codex':'WorkBuddy') + ' 可用的网页或已授权 MCP，仅发送去标识的检索词。');
+    if (study.format === '知识包') hints.push('下载包包含报告和本次命中的原文。');
+    if (hints.length) options.append(node('small',hints.join(' ')));
+  }
+  const groups = library.querySelector('.wb-categories'), questions = library.querySelector('.wb-study-list');
+  const questionIcons = {
+    'kb-views':'save_article', 'fada-views':'notes', 'compare-views':'copy',
+    'public-cases':'find_case', 'database-cases':'link', 'adverse-cases':'filing',
+    'issue-evidence':'inventory', 'research-brief':'notes', 'knowledge-pack':'archive'
+  };
+  for (const [id,title] of Object.entries(CASE_HUB_QUESTION_GROUPS)) {
+    const tab = button(title, () => {
+      group = id;
+      showQuestions();
+      tab.focus({preventScroll:true});
+    }, '');
+    tab.dataset.group = id;
+    groups.append(tab);
+  }
+  function showQuestions() {
+    for (const tab of groups.children) tab.setAttribute('aria-pressed',String(tab.dataset.group === group));
+    questions.replaceChildren();
+    for (const [id,preset] of Object.entries(CASE_HUB_QUESTIONS)) {
+      if (preset.group !== group || (isolated() && preset.kinds.includes('publicweb'))) continue;
+      const b = button('', () => usePreset(preset), 'wb-study-item');
+      b.title = preset.question;
+      const sources = [...presetSources(preset)].map(k => sourceLabels[k]);
+      if (preset.keepMcp) sources.push('需勾选专业案例库');
+      b.append(icon(questionIcons[id]), node('strong',preset.title), node('small',sources.join(' · ') || '需关联案件或添加材料'));
+      if (study?.preset === preset) {
+        b.setAttribute('aria-current','true');
+        b.append(icon('copied'));
+      }
+      questions.append(b);
+    }
+  }
+  function closeLibrary() {
+    library.hidden = true;
+    presets.setAttribute('aria-expanded','false');
+  }
+  presets.prepend(icon('presets'));
+  get('public').prepend(icon('find_case'));
+  presets.onclick = () => {
+    if (!library.hidden) return closeLibrary();
+    closeCases();
+    notice();
+    if (study?.preset && !(isolated() && study.preset.group === 'cases')) group = study.preset.group;
+    showQuestions();
+    library.hidden = false;
+    presets.setAttribute('aria-expanded','true');
+    groups.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+    library.scrollIntoView({block:'nearest'});
+  };
+  library.onkeydown = e => {
+    if (e.isComposing) return;
+    const tabs = [...groups.children].filter(t => !t.hidden), items = [...questions.children];
+    const current = items.indexOf(e.target);
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const index = tabs.findIndex(t => t.dataset.group === group);
+      const tab = tabs[(index + (e.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length];
+      tab.click();
+    } else if (e.key === 'ArrowDown') items[(current + 1) % items.length].focus();
+    else if (e.key === 'ArrowUp') {
+      if (current === 0) groups.querySelector('[aria-pressed=true]').focus();
+      else items.at(current < 0 ? -1 : current - 1).focus();
+    } else if (e.key === 'Escape') { closeLibrary(); presets.focus(); }
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  get('public').onclick = () => {
+    if (!study || !study.sources.has('publicweb')) usePreset(null);
+    else if (study.article) {
+      study.sources.delete('publicweb');
+      study.filters.clear();
+      study.preset = null;
+      compose();
+      request.focus();
+    }
+    else { resetOptions(); kind = 'custom'; compose(); request.focus(); }
+  };
+  // The standalone task frame shares AI Enhance's layout picker, but has no ask history.
+  window.showToast ??= (text, type) => {
+    if (window.frameElement && window.parent.showToast) return window.parent.showToast(text, type);
+    const host = document.getElementById('ask-word-export-modal');
+    const target = host && !host.hidden ? host.querySelector('.ask-word-export-tip') : detail.querySelector('[role=status]');
+    const history = document.querySelector('.workbuddy-activity:not([hidden]) #workbuddy-activity-message');
+    if (history) history.textContent = text;
+    else if (target) target.textContent = text;
+    else notice(text);
+  };
+  function caseRecord(task) {
+    return Boolean(task?.workflow);
+  }
+  function nativeAnswer(task) {
+    return task && !task.workflow && !task.receipt &&
+      !['pdf_split','create_case','filing','archive','add_todo','save_article','notes'].includes(task.kind) &&
+      (!window.frameElement || typeof parent.openTaskAnswer==='function');
+  }
+  function resultLink(task) {
+    const agent=codex?'codex':'workbuddy';
+    if (caseRecord(task)) return button('在案件中台查看',()=>StellaCaseTaskResults.navigate(task,agent),'wb-primary');
+    if (!nativeAnswer(task)) return null;
+    return button('在 AI 增强查看',async ()=>{
+      try {
+        if (!window.frameElement) {
+          sessionStorage.setItem('apex:open-task-answer',JSON.stringify({agent,id:task.id,archived:!!task.archived}));
+          location.assign('/');
+          return;
+        }
+        const result = task.artifacts ? task : await api(task.archived?'saved':'details',{id:task.id});
+        await parent.openTaskAnswer({question:result.request || result.title,answer:result.result,agent,
+          artifacts:result.artifacts,createdAt:result.created_at});
+      } catch { window.showToast('问答加载失败，请刷新重试。','error'); }
+    },'btn-primary');
+  }
+  function resultBody(text,task,inline=false) {
+    if ((!inline && nativeAnswer(task)) || caseRecord(task)) return document.createDocumentFragment();
+    const article = node('article','','wb-result ask-markdown');
+    article.innerHTML = renderAskMarkdown(text, true);
+    return article;
+  }
+  function resultActions(task, text, index = null) {
+    const tools = node('div','','wb-compose-tools wb-result-tools');
+    tools.setAttribute('role','group');
+    tools.setAttribute('aria-label','复制与导出');
+    if (index===null) {
+      const link=resultLink(task);
+      if (link) tools.append(link);
+      if (caseRecord(task)) {
+        tools.setAttribute('aria-label','打开成果');
+        return tools;
+      }
+    }
+    const endpoint = apiBase() + (task.archived ? '/saved-export' : '/export');
+    const downloads = window.frameElement && window.parent.ApexDownloads;
+    const feedback = node('small');
+    feedback.setAttribute('role','status');
+    const reportError = error => {
+      if (tools.isConnected) feedback.textContent = error;
+      else window.showToast(error,'error');
+    };
+    const caseId = Number(task.case?.case_id || 0);
+    const title = (text.match(/^#\s+(.+)$/m)?.[1] || (task.study ? '法律研究报告' : task.title) || '任务结果')
+      .replace(/[\\/:*?"<>|\x00-\x1f]/g,'').trim().slice(0,72) || '任务结果';
+    const params = {id:task.id};
+    if (task.archived) params.revision=task.revision;
+    if (index !== null) Object.assign(params,{chat_index:index,revision:task.revision});
+    async function save(el, format, layout, destination) {
+      const name = format === 'zip' ? '研究知识包.zip' : title + '.' + format;
+      const options = {method:'POST', headers:{'Content-Type':'application/json','X-Stella-Tasks':'1'},
+        body:JSON.stringify({...params,format,layout})};
+      el.disabled = true;
+      feedback.textContent = '';
+      try {
+        const response = downloads ? await downloads.fetch(endpoint, options, {
+          name, category:'ai', source:'AI 扩展任务中心', case_id:caseId, purpose:destination === 'case' ? 'case' : 'other'
+        }) : await fetch(endpoint,options);
+        if (!response.ok) throw new Error((await response.json()).detail || '导出未完成。');
+        const blob = await response.blob();
+        if (destination === 'case') {
+          const saved = await downloads.saveBlobToCase(blob,caseId);
+          window.showToast('已保存到案件文件夹 · ' + saved.destination,'success');
+          return;
+        }
+        const a = node('a');
+        a.download = name;
+        a.href = downloads ? downloads.objectURL(blob) : URL.createObjectURL(blob);
+        document.body.append(a);
+        a.click();
+        a.remove();
+        if (a.href.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      } catch (error) { reportError(error.message || '导出失败，请重试。'); }
+      finally { el.disabled = false; }
+    }
+    const copy = button('复制回答', async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = '已复制';
+        setTimeout(() => { copy.textContent = '复制回答'; }, 1400);
+      } catch { reportError('复制失败，请手动选择内容。'); }
+    });
+    const word = button('导出 Word', () => openAskWordExportModal(null,word,{
+      caseId:downloads ? caseId : 0, caseTitle:task.case?.title, layout:task.layout, question:task.request, answer:text,
+      onExport:(layout,destination) => save(word,'docx',layout,destination)
+    }));
+    tools.append(copy,button('导出 MD', e => save(e.currentTarget,'md')),word);
+    if (index === null && task.study?.format === '知识包') {
+      tools.append(button('下载研究知识包', e => save(e.currentTarget,'zip')));
+    }
+    if (downloads && caseId) tools.append(button('保存到案件', () => openAskWordExportModal(null,word,{
+      caseId, caseTitle:task.case.title, layout:task.layout, question:task.request, answer:text, destination:'case',
+      onExport:(layout,destination) => save(word,'docx',layout,destination)
+    })));
+    tools.append(button('基于回答新建',()=>wb.workspace.followup(tools,text,task)),feedback);
+    return tools;
+  }
+
+  function folderSource() {
+    return {folder:folder.path, type:filingType, subfolders:[...folder.selected], case_id:target?.case_id};
+  }
+  async function localData(path, body) {
+    const res = await fetch('/api/' + path, body ? {method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {cache:'no-store'});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '未能读取材料来源。');
+    return data;
+  }
+  async function selectFolder(fromCase, draft) {
+    const seq = ++folderSeq;
+    const previous = !fromCase && !folder?.pending ? folder : null;
+    folder = {pending:true, choices:[], items:[], keys:new Set(), selected:new Set()};
+    compose();
+    notice(fromCase ? '正在读取案件文件夹…' : '请选择立案材料所在的文件夹。');
+    try {
+      const binding = fromCase ? await localData('case-manager/cases/' + target.case_id + '/folder-binding')
+        : draft?.path ? {folder_path:draft.path} : await localData('automated-filing/folder/select', {});
+      if (seq !== folderSeq || !active) return;
+      if (binding.cancelled) { folder = previous; compose(); focusComposer(); return notice(); }
+      const root = binding.real_path || binding.folder_path;
+      // History and manually picked folders may be unrelated to the tab's initial case.
+      const detached = fromCase && draft?.path && (!binding.available || root !== draft.path);
+      if (detached && draft.bound) throw new Error('案件目录已变更，请在立案页重新选择材料。');
+      if (fromCase && !detached && (!binding.bound || !binding.available)) throw new Error('此案件没有可用的绑定目录，请直接选择材料文件夹。');
+      const path = draft?.path || root;
+      const sub = await localData('automated-filing/folders',{folder_path:path});
+      if (seq !== folderSeq || !active) return;
+      if (!fromCase || detached) target = null;
+      folder = {path, detached, name:path.split(/[\\/]/).filter(Boolean).pop(), choices:sub.items, selected:new Set(draft?.subfolders), keys:new Set(), items:[]};
+      closeCases();
+      notice();
+      if (draft?.browse || (fromCase && !draft?.path && sub.items.length)) { folder.browse = true; compose(); }
+      else await listMaterials(draft?.selected);
+    } catch (e) { if (seq === folderSeq) { folder = previous; compose(); notice(e.message); } }
+  }
+  function useCaseFolder() { return selectFolder(true); }
+  async function listMaterials(selectedPaths, refresh=false) {
+    const seq = ++folderSeq;
+    const previous = refresh ? new Set(folder.keys) : null;
+    const known = refresh ? new Set(folder.items.map(item=>item.key)) : null;
+    folder.keys.clear();
+    folder.pending = true;
+    folder.browse = false;
+    folder.items = [];
+    folder.omitted = [];
+    compose();
+    notice('正在读取文件清单…');
+    try {
+      const [data, directories] = await Promise.all([api('filing-files',folderSource()),
+        refresh ? localData('automated-filing/folders',{folder_path:folder.path}) : null]);
+      if (seq !== folderSeq) return;
+      if (directories) folder.choices = directories.items;
+      folder.scanError = '';
+      folder.items = data.items;
+      const selected = Array.isArray(selectedPaths) ? new Set(selectedPaths) : null;
+      folder.keys = new Set(data.items.filter(f => previous ? previous.has(f.key) :
+        !selected || selected.has(f.relative_path)).map(f => f.key));
+      folder.omitted = data.omitted;
+      folder.omittedReasons = data.omitted_reasons;
+      const added = known ? data.items.filter(item=>!known.has(item.key)).length : 0;
+      notice(!folder.items.length ? '未找到可用材料，请检查扫描范围和未纳入原因。' :
+        previous ? '已重新扫描。新增或变更 ' + added + ' 份，原选中失效 ' + (previous.size-folder.keys.size) + ' 份。' +
+          (added ? '新增或变更的文件需手动勾选。' : '') :
+        selected && selected.size !== folder.keys.size ? '部分已选原件未匹配，请核对材料清单。' : '');
+    } catch (e) {
+      if (seq === folderSeq) { folder.scanError = e.message; notice(e.message); }
+    } finally {
+      if (seq === folderSeq) { folder.pending = false; compose(); }
+    }
+  }
+  function filingScope() {
+    const details = node('details','','wb-filing-scope');
+    const scopes = folder.selected.size ? [...folder.selected] : [folder.path];
+    const counts = new Map();
+    const omitted = folder.omitted || [];
+    function record(path, excluded) {
+      const parent = path.split(/[\\/]/).slice(0,-1).join('/') || '本层文件';
+      const row = counts.get(parent) || {total:0, excluded:0};
+      row.total++;
+      if (excluded) row.excluded++;
+      counts.set(parent,row);
+    }
+    folder.items.forEach(item=>record(item.relative_path || item.name,false));
+    omitted.forEach(path=>record(path,true));
+    details.append(node('summary',(folder.selected.size ? '仅扫描所选子目录' : '扫描整个文件夹') +
+      '（含下级目录） · 共 ' + (folder.items.length+omitted.length) + ' 个文件 · 可选 ' + folder.items.length +
+      ' 个 · 未纳入 ' + omitted.length + ' 个'));
+    for (const path of scopes) details.append(node('div',path));
+    for (const [name,row] of counts) {
+      details.append(node('div',name+'　'+row.total+' 个'+(row.excluded ? '，其中未纳入 '+row.excluded+' 个' : '')));
+    }
+    details.append(node('small','按原文件计数，多页 PDF 计为一个文件。隐藏文件和隐藏目录不计入。'));
+    return details;
+  }
+  const guide = get('guide');
+  const caseGuides = {
+    pleadings: {
+      title:'起草诉讼与仲裁文书',hint:'按本次程序地位推荐，可多选目标或只生成其中一项。',
+      result:'审阅文书与证据'
+    },
+    timeline: {
+      title:'选择能说明事件先后的材料', hint:'可选合同、往来记录、付款凭证或裁判文书。补充起止日期或材料由哪一方提供。',
+      result:'核对事件与出处', label:'事件范围', choices:['全部事件','履行经过','诉讼与仲裁程序']
+    },
+    case_visualization: {
+      title:'这张图要说明什么？', hint:'选择合同、流水或双方陈述，写明要展示的主体、资金往来或争点。',
+      result:'查看图稿', label:'图稿模板',
+      choices:['自动选图','当事人及法律关系图','资金流向图','争点与双方意见对照表','证据链与待证事实图'],
+      templates:['','party-relationships','fund-flow','issues-positions','evidence-chain']
+    },
+    material_analysis: {
+      title:'选择要比对的材料', hint:'可同时提供双方陈述和相关证据，补充需要查明的问题或重点核对的金额。',
+      result:'核对分析依据', label:'分析重点', choices:['综合分析','比对双方陈述','核查金额','查找证据缺口']
+    },
+    knowledge_match: {
+      title:'要检索哪个案件问题？', hint:'写明案情和争议焦点，或提供案件材料。智能体将从 Stella 本地知识库查找相关观点和出处。',
+      result:'查看关联知识', label:'检索立场', choices:['对照双方','原告或申请人','被告或被申请人']
+    },
+    fact_check: {
+      title:'添加待核对文书和证据', hint:'可同时选入文书与证据，再指定待核对文书。也可在要求中粘贴原文或指定文件夹内的文书。',
+      result:'核对原句与出处', document:'待核对文书'
+    },
+    evidence_book: {
+      title:'添加拟提交文书和证据', hint:'根据起诉状、答辩状等文书编排证据目录，逐项说明待证事实和证明目的。可在要求中粘贴文书。',
+      result:'核对目录草稿', document:'拟提交文书'
+    },
+    case_research: {
+      title:'准备案件研究要点', hint:'提供案情、双方主张或已有的案件要点草稿，写明要进一步研究的争议。',
+      result:'审阅研究要点', label:'研究重点', choices:['梳理全案','梳理攻防观点','完善已有草稿','准备庭审提纲']
+    }
+  };
+  function workflowNotes() {
+    const text = request.value, prefix = workflow.prefill;
+    if (!prefix) return text;
+    // Users can add their own notes before or after the generated instruction.
+    return text.replace(text.includes(prefix+'\n') ? prefix+'\n' : prefix,'');
+  }
+  function workflowReady() {
+    if (workflow?.id==='pleadings') return drafts.ready();
+    return !!(files.length || target?.scope || workflowNotes().trim());
+  }
+  function showCaseGuide() {
+    const config = caseGuides[workflow.id];
+    const first = !manualEntry && !target && !workflowReady() &&
+      !['knowledge_match','case_research','pleadings'].includes(workflow.id);
+    const recommend = workflow.diagramTemplates === null;
+    guideTitle(recommend ? '先推荐图稿模板' : config.title, recommend ? '本次只交回模板选择建议和理由。' : config.hint);
+    presets.hidden = get('public').hidden = true;
+    if (first) {
+      guide.classList.add('wb-guide-first');
+      request.hidden = get('toolbar').hidden = get('after-compose').hidden = true;
+      const row = node('div','','wb-filing-actions');
+      guide.after(casePanel);
+      relate.lastChild.textContent = '从案件选择';
+      row.append(button('选择文件',()=>picker.click(),'btn-primary'), button('选择文件夹',chooseFolder), relate,
+        button(config.document ? '粘贴文书' : '直接输入案情',()=>{
+          manualEntry = true;
+          closeCases();
+          request.value += '\n';
+          compose();
+          focusComposer();
+          request.setSelectionRange(request.value.length,request.value.length);
+        }));
+      guide.append(row);
+    } else {
+      request.hidden = get('extra-tools').hidden = false;
+      moreTools.hidden = true;
+      moreTools.setAttribute('aria-expanded','true');
+      if(workflow.id!=='pleadings') guide.lastChild.append(node('small',
+        target ? '关联案件不会自动选取原件。请选择案件文件、添加材料或补充案情。' : '请补充案情、问题或材料后再发送。'));
+    }
+    checkReady();
+  }
+  function showCaseOptions() {
+    if (workflow.id==='pleadings') return drafts.render(options);
+    const {document:role, label, choices} = caseGuides[workflow.id];
+    if (role) {
+      const docs = files.filter(f=>!f.folder).map(f=>[f,'附件 · '+f.name]);
+      for (const path of target?.scope?.paths || []) {
+        if (path !== '__CASE_ROOT__' && !path.endsWith('/')) docs.push([path,'案件文件 · '+path]);
+      }
+      if (!docs.some(([key])=>key === workflow.doc)) workflow.doc = null;
+      if (!docs.length || request.hidden) return;
+      const select = button('',()=>pick(select,()=>({
+        caption:role, choices:[[null,'按材料和要求识别'],...docs], selected:workflow.doc,
+        onPick(value) { workflow.doc = value; update(); }
+      }),false));
+      function update() {
+        const name = docs.find(([key])=>key === workflow.doc)?.[1] || '按材料和要求识别';
+        select.title = name;
+        select.replaceChildren(node('span',name),node('i','','wb-chevron'));
+      }
+      update();
+      const group = node('div','','cx-pickers wb-document-picker');
+      group.append(select);
+      optionRow(role,[group]);
+    } else if (request.hidden || workflow.diagramTemplates === null || workflow.diagramTemplates?.length) {
+      // A handoff can include multiple native templates, including ones outside the shortcut list.
+      return;
+    } else {
+      // Keep the open case picker and any unconfirmed selections intact.
+      const buttons = choices.map((name,i)=>{
+        const item = button(name,()=>{
+          workflow.choice = i;
+          buttons.forEach(b=>b.setAttribute('aria-pressed',String(b === item)));
+        });
+        item.setAttribute('aria-pressed',String(workflow.choice === i));
+        return item;
+      });
+      optionRow(label,buttons,'single');
+    }
+    options.hidden = false;
+  }
+  function workflowRequest() {
+    const config = caseGuides[workflow.id];
+    let instruction = '';
+    if (workflow.doc) {
+      instruction = config.document+'：'+(typeof workflow.doc === 'string' ? '案件文件 '+workflow.doc : '附件 '+workflow.doc.name);
+    } else if (workflow.choice && !config.templates) {
+      instruction = config.label+'：'+config.choices[workflow.choice];
+    }
+    return [request.value.trim() || workflow.prompt,instruction].filter(Boolean).join('\n');
+  }
+  const quickPrompts = {
+    create_case:['核对建案材料','识别后会生成草稿。选好委托人并确认后才会建案。'],
+    pdf_split:['选择一份 PDF 合集','按内容识别每份文件的起止页和标题，在原件旁新建文件夹保存，保留原件。'],
+    archive:['确认归档原件','请核对案件和文件。发送后，原件将保存到该案件的绑定目录。'],
+    inventory:['要重点核对哪些材料？','不填也可以。会按类别清点已登记的材料，列出需要核实的缺口。'],
+    save_article:['粘贴文章链接或正文','优先使用原文链接。收录时会保留来源，生成目录和摘要。'],
+    add_todo:['要提醒你做什么？','写下事项和提醒时间。需要时可关联案件。'],
+    research:['想在知识库里查什么？','从 Stella 知识库查找相关资料，附上原文片段和链接。'],
+    notes:['粘贴要整理的讨论内容','整理为去标识的知识笔记，按问题、依据、结论和待核事项收录。'],
+    recent:['核对要总结的文章','总结所选文章，可添加材料对照阅读。'],
+    today:['检查今天的安排','核对今天的开庭和未完成待办，标出冲突和空档。'],
+    deadlines:['核对未来七天的期限','仅核对已登记的保全、上诉和异议期限，包含今天。'],
+    brief:['工作日早上 8:30','汇总当天开庭和未完成待办，优先列出时间冲突。请在 WorkBuddy 确认设置。'],
+    digest:['每周五 17:00','按主题回顾近七天收录的文章，附上原文链接。请在 WorkBuddy 确认设置。']
+  };
+  let manualEntry = false;
+  function focusComposer() {
+    if(workflow?.id==='pleadings') {
+      request.focus({preventScroll:true});
+      return;
+    }
+    const first = guide.querySelector('button') || options.querySelector('input:not(:disabled),button:not(:disabled)');
+    const field = !request.hidden ? request : first || send;
+    if (!field.closest('[hidden]')) field.focus({preventScroll:true});
+    else chips.querySelector('button')?.focus({preventScroll:true});
+  }
+  backToGrid.onclick = () => {
+    if (busy) return;
+    const previous = shortcut();
+    closeCases();
+    closePicker();
+    clearChoice();
+    if (workflow?.id==='pleadings') {
+      // The general-purpose prompt must never inherit a case, instructions or originals from a pleading.
+      drafts.pause();
+      request.value='';
+      files=[];
+      target=null;
+    }
+    resetOptions();
+    kind = 'custom';
+    notice();
+    compose();
+    const trigger = get('grid').querySelector('[data-wb-start="'+previous+'"]');
+    (trigger || request).focus({preventScroll:true});
+    (trigger || request).scrollIntoView({block:'nearest'});
+  };
+  function showSteps(labels,index) {
+    steps.hidden = !labels;
+    steps.replaceChildren();
+    labels?.forEach((label,i) => {
+      const item = node('li');
+      item.append(node('span',String(i+1)),label);
+      if (i === index) item.setAttribute('aria-current','step');
+      item.classList.toggle('done',i < index);
+      steps.append(item);
+    });
+  }
+  async function selectPDF(event) {
+    const trigger = event.currentTarget;
+    trigger.disabled = true;
+    notice('正在选择 PDF…');
+    try {
+      const choice = await api('pdf-select',{});
+      if (!trigger.isConnected) return;
+      notice();
+      if (!choice.cancelled) {
+        splitPDF = choice;
+        untouchedEntry = false;
+        compose();
+        send.focus({preventScroll:true});
+      }
+    } catch(error) { if (trigger.isConnected) notice(error.message); }
+    finally { trigger.disabled = false; }
+  }
+  function showExtras(open) {
+    const optional = ['pdf_split','filing','brief','digest'].includes(kind);
+    const collapse = optional && !open;
+    moreTools.firstChild.textContent = collapse && request.value.trim() ? '补充要求将一并发送' :
+      optional ? '补充要求与设置' : '更多设置';
+    moreTools.setAttribute('aria-expanded',String(open));
+    get('extra-tools').hidden = !open;
+    request.hidden = collapse;
+    presets.hidden = !open || kind === 'filing' || kind === 'pdf_split';
+    get('public').hidden = presets.hidden || isolated();
+    relate.hidden = kind === 'pdf_split' || kind === 'create_case' || (!open && kind !== 'filing' && !target && kind !== 'add_todo');
+    if (!open) wb.workspace.closeSheet();
+  }
+  moreTools.onclick = () => {
+    const open = moreTools.getAttribute('aria-expanded') !== 'true';
+    closeCases();
+    closePicker();
+    closeLibrary();
+    showExtras(open);
+    if (open) { fitRequest(); if (kind === 'filing') request.focus(); }
+  };
+  function guideTitle(title, hint) {
+    const mark = node('span','','wb-icon');
+    mark.append(icon(shortcut()));
+    const text = node('div');
+    text.append(node('h3',title),node('p',hint));
+    guide.append(mark,text);
+  }
+  function checkReady() {
+    if (guide.hidden) return;
+    const content = !!request.value.trim() || !!files.length;
+    if (workflow) {
+      const ready = workflowReady();
+      if (workflow.id==='pleadings') {
+        send.disabled = get('copy-task').disabled = !ready;
+        return;
+      }
+      const config = caseGuides[workflow.id];
+      if (!steps.children[Number(ready)]?.hasAttribute('aria-current')) {
+        showSteps([config.document ? '选择文书与证据' : '准备案情与材料','确认并发送',
+          workflow.diagramTemplates === null ? '查看模板建议' : config.result], Number(ready));
+      }
+      const hint = guide.querySelector('small');
+      if (hint) hint.hidden = ready;
+      send.disabled = get('copy-task').disabled = !ready;
+      return;
+    }
+    const ready = kind === 'pdf_split' ? !!splitPDF : kind === 'archive' ? target && (files.some(f=>!f.folder) || includeFolderOriginals()) :
+      kind === 'inventory' ? target || content :
+      kind === 'recent' ? recentArticles.length : optionalText.includes(kind) || content;
+    send.disabled = get('copy-task').disabled = !ready;
+  }
+  function showGuide(action) {
+    const filing = kind === 'filing';
+    const prompt = kind === 'inventory' && !target && !files.length
+      ? ['输入案件信息','提供案号或当事人名称，方便定位案件。'] : quickPrompts[kind];
+    const guided = filing || !!prompt || !!workflow;
+    const quick = get('quick');
+    quick.classList.toggle('wb-guided',guided);
+    quick.classList.toggle('wb-filing',filing);
+    get('ask').textContent = guided ? workflow?.title || action?.title || prompt?.[0] || '一张网自动化立案' : defaultHeading;
+    backToGrid.hidden = !guided;
+    guide.replaceChildren();
+    guide.hidden = !prompt && !workflow;
+    guide.classList.remove('wb-guide-first');
+    showSteps(null);
+    if ([attach,relate,casePanel].some(el=>el.parentElement!==picker.parentElement))
+      picker.after(attach,relate,casePanel);
+    get('toolbar').hidden = get('after-compose').hidden = false;
+    send.disabled = get('copy-task').disabled = false;
+    moreTools.hidden = !guided;
+    if (!guided) {
+      request.hidden = get('extra-tools').hidden = false;
+      return;
+    }
+    const open = moreTools.getAttribute('aria-expanded') === 'true';
+    if (filing) {
+      const review = !!folder?.items.length && !folder.pending && !folder.browse && !folder.scanError;
+      showSteps(['选择材料','确认并发送','核对立案信息'], Number(review));
+      options.after(casePanel);
+      get('toolbar').hidden = get('after-compose').hidden = !review;
+      send.disabled = get('copy-task').disabled = !folder?.keys.size;
+      showExtras(review && (open || !!request.value.trim()));
+      return;
+    }
+    guide.dataset.group = workflow?.group || action?.group || '日程';
+    if (workflow) return showCaseGuide();
+    if (kind === 'pdf_split') {
+      showSteps(['选择合集','确认并发送','打开拆分目录'], splitPDF ? 1 : 0);
+      showExtras(!!splitPDF && (open || !!request.value.trim()));
+      if (!splitPDF) {
+        guide.classList.add('wb-guide-first');
+        get('toolbar').hidden = get('after-compose').hidden = true;
+        guideTitle(...prompt);
+        const row = node('div','','wb-filing-actions');
+        row.append(button('选择 PDF',selectPDF,'btn-primary'),attach);
+        guide.append(row);
+      } else {
+        guideTitle(splitPDF.name + ' · ' + splitPDF.pages + ' 页',
+          (isolated() ? 'Stella 自动提供带页码的整卷预览，Codex 可按需复核高清原页。' :
+            '发送后将整份 PDF 的临时副本交给 ' + (codex?'Codex':'WorkBuddy') + ' 分析。') +
+          'Stella 按原页序编号并命名，保存到原件旁的新文件夹。');
+        guide.lastChild.append(button('更换 PDF',selectPDF,'wb-link'));
+      }
+      checkReady();
+      return;
+    }
+    const pickCase = !target && (kind === 'archive' || (kind === 'inventory' && !files.length && !manualEntry && !request.value.trim()));
+    const pickFiles = !files.length && (kind === 'archive' || (kind === 'create_case' && !manualEntry && !request.value.trim()));
+    if (kind === 'archive') showSteps(['选择案件','添加原件','确认归档'], !target ? 0 : !files.length ? 1 : 2);
+    if (kind === 'create_case') showSteps(['添加材料','确认并发送','选定委托人'], pickFiles ? 0 : 1);
+    if (pickCase || pickFiles) {
+      guide.classList.add('wb-guide-first');
+      request.hidden = get('toolbar').hidden = get('after-compose').hidden = true;
+      wb.workspace.closeSheet();
+      const row = node('div','','wb-filing-actions');
+      if (pickCase) {
+        guideTitle(kind === 'archive' ? '把材料归到哪个案件？' : '要清点哪个案件的材料？',
+          kind === 'archive' ? '请确认接收原件的案件已绑定文件夹。' : '选择案件，或添加要清点的本地文件夹。');
+        relate.lastChild.textContent = '选择案件';
+        guide.after(casePanel);
+        row.append(relate,attach);
+      } else {
+        guideTitle(kind === 'archive' ? '添加要归档的原件' : '添加建案材料',
+          kind === 'archive' ? '选择或拖入文件和文件夹，每份归档原件不超过 4 MiB。' : '选择或拖入起诉状、合同或整个文件夹，稍后再选委托人。');
+        row.append(attach);
+      }
+      if (kind !== 'archive') row.append(button(pickCase ? '输入案件信息' : '直接粘贴案情',()=>{
+        manualEntry = true;
+        closeCases();
+        compose();
+        request.focus();
+      }));
+      guide.append(row);
+    } else {
+      guideTitle(...prompt);
+      showExtras(open || (['brief','digest'].includes(kind) && !!request.value.trim()));
+      if (kind === 'recent' && !recentArticles.length) {
+        request.hidden = get('toolbar').hidden = get('after-compose').hidden = true;
+        guide.append(attach);
+      }
+    }
+    checkReady();
+  }
+  function showFiling() {
+    if (folder?.pending) {
+      options.append(node('p',folder.path?'正在读取文件清单…':'正在选择材料来源…','wb-filing-loading'));
+      return;
+    }
+    relate.lastChild.textContent = target ? '更换案件' : '从案件选择';
+    if (!folder) {
+      const intro = get('filing-start').content.firstElementChild.cloneNode(true);
+      intro.querySelector('p').textContent = filingType === 'auto'
+        ? '请选择包含起诉状或执行申请书的文件夹。立案类型会自动识别，也可在下一步更改。'
+        : '已选「'+filingTypes[filingType]+'」，可在下一步更改。';
+      intro.querySelector('.wb-filing-actions').append(
+        button('选择本地文件夹',()=>selectFolder(false),'btn-primary'),relate,attach);
+      options.append(intro);
+      return;
+    }
+    const paths = [button('更换文件夹', () => selectFolder(false)),relate];
+    if (get('toolbar').hidden) paths.push(attach);
+    if (folder.choices.length) paths.push(button(folder.browse ? '使用整个文件夹' : '选择子文件夹', () => {
+      if (folder.browse) { folder.selected.clear(); listMaterials(); }
+      else { folder.browse = true; folder.keys.clear(); compose(); }
+    }));
+    if (!folder.browse) paths.push(button('重新扫描',()=>listMaterials(null,true)));
+    const origin = node('div','','wb-option-row wb-filing-origin');
+    const scope = !folder.browse && folder.selected.size
+      ? [...folder.selected].map(path => path.split(/[\\/]/).pop()).join('、') : folder.name;
+    origin.append(icon('archive'),node('strong',scope),...paths);
+    options.append(origin);
+    if (folder.detached) options.append(node('small','当前目录与原案件绑定不一致，已取消案件关联，请核对材料。'));
+    const browse = folder.browse, keys = browse ? folder.selected : folder.keys;
+    if (!browse && folder.scanError) {
+      options.append(node('small','扫描未完成，请检查目录后重新扫描。','wb-filing-scope'));
+      return;
+    }
+    if (browse) options.append(node('small',folder.path+'　勾选子文件夹后，点「查看所选目录」。如需包含本层文件，请点「使用整个文件夹」。','wb-filing-scope'));
+    else options.append(filingScope());
+    const rows = browse ? folder.choices : folder.items;
+    const box = node('div','','wb-choices wb-file-list'), count = node('strong');
+    const apply = button('查看所选目录', () => listMaterials(),'btn-primary');
+    const toggleAll = button('', () => {
+      folder.keys = new Set(keys.size === rows.length ? [] : rows.map(m => m.key));
+      compose();
+    },'wb-link');
+    function updateCount() {
+      toggleAll.textContent = keys.size === rows.length ? '取消全选' : '全选';
+      count.textContent = '已选 ' + keys.size + ' / ' + rows.length + (browse ? ' 个子文件夹' : ' 份材料');
+      apply.disabled = !keys.size;
+      if (!browse) send.disabled = get('copy-task').disabled = !keys.size;
+    }
+    const head = node('div','','wb-option-row');
+    head.append(count);
+    if (!browse && rows.length) head.append(toggleAll);
+    if (rows.length) options.append(head,box);
+    function paint(query='') {
+      box.replaceChildren();
+      const matches = rows.filter(row => (row.relative_path || row.name).toLowerCase().includes(query.toLowerCase()));
+      let shown = 0;
+      function more() {
+        box.querySelector('button')?.remove();
+        for (const row of matches.slice(shown,shown+50)) {
+          const label = node('label'), check = node('input'), key = browse ? row.path : row.key;
+          check.type = 'checkbox';
+          check.checked = keys.has(key);
+          check.onchange = () => {
+            if (check.checked) keys.add(key); else keys.delete(key);
+            updateCount();
+          };
+          label.append(check,node('span',row.relative_path || row.name));
+          box.append(label);
+          shown++;
+        }
+        if (shown < matches.length) box.append(button('显示更多（还有 '+(matches.length-shown)+' 项）',more));
+      }
+      more();
+    }
+    if (rows.length > 10) {
+      const search = node('input');
+      search.type = 'search';
+      search.placeholder = browse ? '筛选子文件夹' : '筛选材料';
+      search.setAttribute('aria-label',search.placeholder);
+      search.oninput = () => paint(search.value.trim());
+      options.insertBefore(search,box);
+    }
+    updateCount();
+    paint();
+    if (!browse && folder.omitted?.length) {
+      const info = node('details');
+      const omitted=folder.omitted.map(path=>path+' · '+(folder.omittedReasons?.[path] || '文件不可用'));
+      info.append(node('summary','未纳入 ' + omitted.length + ' 份 · '+(omitted.length===1?omitted[0]:'查看文件及原因')));
+      if (omitted.length>1) for (const line of omitted) info.append(node('div',line));
+      options.append(info);
+    }
+    if (browse) {
+      options.append(apply);
+    } else if (rows.length) {
+      optionRow('立案类型',Object.entries(filingTypes).map(([id,name]) =>
+        toggle(name,filingType === id, () => { filingType = id; })),'single');
+    }
+  }
+  function showOptions() {
+    options.replaceChildren();
+    settings.hidden = !study;
+    options.classList.toggle('wb-study-options',!!study);
+    options.hidden = kind !== 'filing';
+    if (kind === 'filing') showFiling();
+    else if (kind === 'archive' && target && files.some(f=>f.folder)) {
+      const label=node('label','','wb-archive-folder');
+      const box=node('input');
+      box.type='checkbox';
+      box.checked=includeFolderOriginals();
+      box.onchange=()=>{
+        archiveChoice=box.checked ? {case:target, files} : null;
+        checkReady();
+      };
+      const count=files.reduce((n,f)=>n+(f.folder?.names.length || 0),0);
+      label.append(box,'将文件夹清单中的 '+count+' 份原件一并归档（按文件名保存，不保留目录层级）。不勾选时文件夹仅供参考。');
+      options.hidden=false;
+      options.append(label);
+    }
+    else if (study) showStudy();
+    else if (workflow) showCaseOptions();
+  }
+  function hasProgress(task) {
+    return window.frameElement && typeof parent.StellaOpenTaskProgress === 'function' &&
+      ['create_case','filing'].includes(task.kind) && (running(task.state) || task.state === 'review');
+  }
+  function openProgress(task) {
+    return hasProgress(task) && parent.StellaOpenTaskProgress(window.frameElement, task);
+  }
+  function openFiling(id) {
+    if (window.frameElement && window.parent.openAutomatedFilingTab) window.parent.openAutomatedFilingTab(0,id);
+    else window.location.assign('/automation-filing?job_id=' + encodeURIComponent(id));
+  }
+
+  // Browsers without field-sizing still need to fit pasted and prefilled text.
+  const autoSize = CSS.supports('field-sizing','content');
+  function fitRequest() {
+    if (autoSize) return;
+    request.style.height = 'auto';
+    request.style.height = request.scrollHeight + 'px';
+  }
+  if (!autoSize) {
+    request.addEventListener('input', fitRequest);
+    new ResizeObserver(fitRequest).observe(get('toolbar'));
+  }
+  modeButton.onclick = () => pick(modeButton, () => ({
+    caption:'Codex 执行模式',
+    choices:Object.entries(modeNames).map(([key,name])=>[key,name,modeHints[key]]),
+    selected:executionMode,
+    onPick(value) {
+      if (busy || !codex || value === executionMode) return;
+      executionMode = value;
+      closeLibrary();
+      compose();
+    }
+  }),false);
+
+  function agentHint(workbuddyText, codexText) {
+    // Reserve the taller hint to keep the card steady when switching agents.
+    const cx = document.getElementById('cx-guidance'), wbHint = get('hint');
+    cx.toggleAttribute('inert',!codex);
+    wbHint.toggleAttribute('inert',codex);
+    wbHint.textContent = workbuddyText;
+    modeButton.querySelector('span').textContent = modeNames[executionMode];
+    modeButton.setAttribute('aria-label','Codex 执行模式，当前为' + modeNames[executionMode]);
+    modeButton.dataset.mode = executionMode;
+    modeButton.disabled = !codex || busy;
+    document.getElementById('cx-hint').textContent = codexText;
+  }
+  // Recommendations stay on-device. Only an explicit choice can change the task or recipient.
+  const ideas = get('suggestions');
+  function suggest() {
+    ideas.replaceChildren();
+    const text=request.value.trim();
+    const names=files.map(f=>f.name).join(' ');
+    if (!active || workflow || !text && !names && !study) {ideas.hidden=true;return;}
+    const external = /类案|搜[索一]|联网|外部检索|裁判文书网|专业案例库|最新案例|搜集.*判决|检索.*(法院|案例|判例)|定时|每天早|每周[一二三四五六日]|手机分享|MCP/i.test(text)
+      || ['publicweb','database'].some(k=>study?.sources.has(k));
+    const long = /起草|修改|逐条|审查|分析|梳理|整理证据|追问/.test(text);
+    const agent = codex && /定时|每天早|每周[一二三四五六日]|手机分享/.test(text) ? 'WorkBuddy' : !codex && !external && long && window.StellaTaskCenter.codex ? 'Codex' : '';
+    if (agent) {
+      ideas.append(node('small',codex ? '定时和手机分享可用 WorkBuddy' : '需要在此连续追问？'),
+        button('切换至 '+agent+' 并保留草稿',()=>wb.switchAgent(agent.toLowerCase()),'wb-link'));
+    }
+    const matter = text.match(/[（(]\d{4}[）)][\u4e00-\u9fa5\d]{1,24}号|《([^》]{2,60})》(?:一案|案件)|(?:归档到|保存到|放到|关联|总结一下)(.{2,40}?)(?:一案|案件)/);
+    const add=(name,handler)=>ideas.append(button(name,handler));
+    const chooseTask = id=>{
+      if (wb.action(id)) add(wb.action(id).title,()=>{
+        choose(id);
+        if (kind===id && !target && ['archive','inventory'].includes(id)) matchCase();
+      });
+    };
+    function matchCase() {
+      if (casePanel.hidden) relate.click();
+      if (matter) {
+        find.value=matter[1]||matter[2]||matter[0];
+        casePicker.open(true);
+      }
+    }
+    if (kind==='custom') {
+      const action = window.StellaPleadingGoals.recommend('','',[],text).some(r=>r.why==='本次要求') ? 'pleadings' :
+        /不要|不必|禁止|暂不|先不|无需/.test(text) ? '' :
+        /建[个新]?案|新建案件|收案/.test(text) ? 'create_case' :
+        /(?:申请|强制)执行|立案/.test(text) ? 'filing' :
+        /归档|放到.*案件|存到.*案件/.test(text) ? 'archive' :
+        /提醒我|待办|记一下|到时提醒/.test(text) ? 'add_todo' :
+        /收录|存入知识库|https?:\/\/mp\.weixin\.qq\.com/.test(text) ? 'save_article' :
+        /今日安排|今天.*(日程|开庭|安排)/.test(text) ? 'today' :
+        /最近收录|最新入库/.test(text) ? 'recent' :
+        /清点材料|材料清单/.test(text) ? 'inventory' : '';
+      if (action) {
+        const time = action==='add_todo' && text.match(/(?:今天|明天|后天|下?周[一二三四五六日]|\d{1,2}月\d{1,2}日)?(?:早上|上午|下午|晚上)?(?:[\d一二三四五六七八九十两]+点(?:半|[一二三四五六七八九十\d]+分)?|\d{1,2}[:：]\d{2})/);
+        ideas.append(node('small',time ? '识别到提醒时间 · '+time[0] : '建议操作'));
+        if (['today','recent'].includes(action)) add('本机查看'+wb.action(action).title,()=>wb.workspace.preview(action));
+        else if (action==='filing') add('准备立案材料',()=>{
+          choose('filing');
+          if(kind==='filing' && /执行/.test(text) && !/执行异议/.test(text) && !folder) {
+            filingType='execution'; showOptions();
+          }
+        });
+        else chooseTask(action);
+      } else if (names) {
+        ideas.append(node('small','根据文件名推荐'));
+        const prompts = /判决|裁定/.test(names) ? ['提取裁判观点','分析上诉理由','整理案件时间线'] :
+          /合同|协议/.test(names) ? ['审查合同风险','提取履行期限','列出修改建议'] :
+          /证据|清单/.test(names) ? ['整理证据目录','核对证明目的','整理案件时间线'] :
+          /申请书|起诉|答辩/.test(names) ? ['提取当事人和请求','梳理争议焦点'] : ['概括材料要点','提取关键日期'];
+        if (/判决|起诉|裁定|申请书|答辩/.test(names) && !target) chooseTask('create_case');
+        for (const line of prompts) add(line,()=>{
+          const next=[text,line+'，标明依据和待核事项。'].filter(Boolean).join('\n');
+          request.value=next; ideas.hidden=true; fitRequest(); request.focus();
+        });
+        chooseTask('archive');
+      }
+    }
+    if (!target && matter && kind!=='create_case') add('匹配案件',matchCase);
+    ideas.hidden=!ideas.childElementCount;
+  }
+  request.addEventListener('input',e=>{
+    if(!e.isComposing && workflow?.id==='pleadings') drafts.changed();
+    checkReady();
+    if(!e.isComposing) suggest();
+  });
+  request.addEventListener('compositionend',()=>{if(workflow?.id==='pleadings') {drafts.changed();checkReady();}suggest();});
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape' && !openPicker && !e.isComposing && detail.classList.contains('wb-focus')) {
+      detail.querySelector('.wb-fullscreen')?.click();
+    }
+  });
+  const questionScope=window.StellaTaskCasePicker(get('scope'),{
+    node,button,api,localData,
+    check:element=>wb.check({scopes:['case_materials']},element),
+    commit(value) {
+      target.scope=value;
+      study?.sources.delete('files');
+      compose();
+      request.focus({preventScroll:true});
+    }
+  });
+  const slots={context:chips.closest('.wb-context'),material:materials,scope:get('scope')};
+  const draftActions=get('draft-actions'), requestLine=request.parentElement;
+  const draftHub=get('draft-hub');
+  draftHub.prepend(icon('arrow'));
+  draftHub.onclick=()=>parent.StellaOpenPleadingCase(target.case_id,target.title,workflow.hubTab);
+  const drafts=window.StellaPleadings({node,button,icon,slots,relate,casePanel,attach,api,apiBase,compose,checkReady,notice,prefill,isolated,
+    getCurrent:()=>({flow:workflow,target,files,notes:request.value,agent:codex?'Codex':'WorkBuddy'})});
+  let layout='auto', recentArticles=[];
+  function setLayout(value) {
+    layout=value || 'auto';
+    const selected=ASK_WORD_LAYOUT_OPTIONS.find(l=>l.id===layout)?.title || askWordCustomLayouts.find(l=>l.id===layout)?.name;
+    const layoutButton = get('layout');
+    layoutButton.querySelector('span').textContent = selected || '文书版式';
+    layoutButton.title = selected ? '文书版式 · ' + selected : '选择版式或上传 Word 范本';
+    layoutButton.classList.toggle('has-layout',!!selected);
+  }
+  get('layout').prepend(icon('notes'));
+  get('layout').onclick=()=>openAskWordExportModal(null,get('layout'),{manage:true,layout,onExport:value=>{
+    setLayout(value);
+    get('draft-panel').updateLayouts?.(value);
+  }});
+  function compose() {
+    // The drafting view groups the existing case controls with their summaries.
+    // Return the same nodes before rebuilding options or switching workflows.
+    const drafting=workflow?.id==='pleadings';
+    if (drafting && options.nextElementSibling===requestLine) requestLine.after(options);
+    if (!drafting && requestLine.nextElementSibling===options) requestLine.before(options);
+    if(Object.values(slots).some(el=>el.parentElement!==composer)) options.before(slots.context,materials,slots.scope);
+    drafts.sync();
+    draftActions.hidden=!drafting;
+    get('layout').hidden=drafting;
+    get('keep').hidden=drafting;
+    composer.classList.toggle('wb-drafting',drafting);
+    wb.updateWorkspaceNav?.();
+    const action = wb.action(kind);
+    const filing = kind === 'filing';
+    chips.replaceChildren();
+    materials.replaceChildren();
+    const taskName = (study ? study.preset?.title || (study.sources.has('publicweb') ? '类案检索' : study.article ? '文章问答' : '法律研究') : action?.title);
+    if (taskName && !workflow && !filing && !quickPrompts[kind]) chip('task',taskName, () => { resetOptions(); kind = 'custom'; });
+    if (study?.article) chip('article', '《' + study.article.title + '》', removeArticle);
+    if (kind==='recent') {
+      for (const item of recentArticles) chip('article','正文 · '+item.title,()=>{
+        recentArticles=recentArticles.filter(a=>item!==a);
+      });
+      if(!recentArticles.length) chips.append(button('重新选择文章',()=>wb.workspace.preview('recent'),'wb-link'));
+    }
+    if (target) chip('case',target.title, () => {
+      if (drafting) {
+        if (drafts.hasEdits()) {
+          clearChoice();
+          const keep=button('保留当前草稿',()=>{clearChoice();focusComposer();});
+          conflict.append(node('span','移除案件将清空本次的写作要求、选材和文书设置。'),keep,
+            button('移除并清空',()=>{if(!busy) applyDraft({kind:'case_workflow',workflow:'pleadings',paths:[]});}));
+          conflict.hidden=false;
+          keep.focus();
+          return false;
+        }
+        workflow.priority=[]; workflow.hubTab=null;
+      }
+      target = null;
+      if (kind === 'filing') clearFolder();
+      study?.sources.delete('files');
+    });
+    questionScope.render(['custom','study'].includes(kind) ? target : null);
+    files.forEach(file => chip(file.folder?'folder':'file',file.name, () => { files = files.filter(item => item !== file); },file.folder));
+    const reference = kind==='pdf_split' || filing;
+    attach.title = reference ? '添加仅供参考的文件夹，操作对象仍需单独选择' : '选择文件或本地文件夹，也可直接拖入';
+    attach.childNodes[1].textContent = reference ? '添加参考材料' : '添加材料';
+    picker.accept = '.pdf,.docx,.jpeg,.jpg,.png,.txt,.md,.csv' + (drafting && !isolated() ? ',.eml,.msg,.xlsx' : kind === 'archive' ? ',.xlsx' : '');
+    request.placeholder = drafting ? drafts.placeholder() :
+      kind === 'inventory' && !target ? '输入案号或当事人，说明要清点的材料…' : study?.article ? '针对这篇文章提问…' :
+      (workflow?.prompt || examples[kind] || action?.subtitle || baseHint).replace('WorkBuddy',codex ? 'Codex' : 'WorkBuddy');
+    send.textContent = drafting ? (codex?'':'去 WorkBuddy ')+drafts.label() : codex ? '交给 Codex' : '交给 WorkBuddy';
+    request.setAttribute('aria-label', drafting ? '文书名称、案情和写作要求' : send.textContent + ' 的任务');
+    get('copy-task').hidden = codex;
+    applyDefault();
+    showWorkBuddyModel();
+    relate.hidden = kind === 'create_case';
+    relate.lastChild.textContent = target ? '更换案件' : '关联案件';
+    presets.hidden = filing;
+    get('public').hidden = isolated() || filing;
+    get('public').setAttribute('aria-pressed', String(!!study?.sources.has('publicweb')));
+    showGuide(action);
+    // The first material-selection step has no send toolbar. Keep the same back control available.
+    if (drafting) {
+      draftHub.hidden=!target || !window.frameElement || !parent.StellaOpenPleadingCase;
+      backToGrid.hidden=!draftHub.hidden;
+      draftHub.lastChild.textContent=workflow.hubTab?'返回案件中台':'案件中台';
+      draftActions.append(backToGrid);
+    } else if (get('toolbar').hidden) {
+      if (backToGrid.parentElement !== composer) composer.append(backToGrid);
+    } else if (backToGrid.nextElementSibling !== send) send.before(backToGrid);
+    showOptions();
+    fitRequest();
+    const workbuddyHint = filing ? '仅将勾选且需要识别的材料以整份临时副本交给 WorkBuddy。核对后由你写入官网草稿。' :
+      kind === 'archive' ? '每份原件最多 4 MiB。' :
+      kind === 'create_case' ? '支持 PDF、DOCX、图片或文本，原件不会自动归档。' :
+      '所选内容交给 WorkBuddy 处理。';
+    suggest();
+    const folderHint = files.some(f=>f.folder) ? '文件夹含子目录，发送后按需调阅。' : '';
+    const attachmentHint = files.some(f=>!f.folder) ? (isolated()?'附件按图文提供。':'附件以整份副本提供。') : '';
+    const deliveryHint = kind === 'archive' ? folderHint : folderHint + attachmentHint +
+      (target?.scope ? '案件原件按需调阅。' : filing ? (isolated()?'附件图文批量提供。':'所选材料通过整份临时副本提供。') : '');
+    const workflowHint = workflow ? (!target?.scope && !files.length ? '如需调阅原件，请选取案件文件或添加材料。' : '') +
+      (target ? '成果将在本案「'+workflow.title+'」和任务中心显示，不改写中台记录。' :
+        '关联案件后，成果也会在案件中台显示。') : '';
+    const permission = isolated() ? '仅限已授权工具' : executionMode === 'full' ?
+      '可联网、读写任务目录外文件，发送前需确认' : '可读取任务目录外文件';
+    if(drafting) {
+      const materialsHint = (target?.scope?'按需调阅所选范围内的案件原件。':'')+
+        folderHint+attachmentHint+'文件名和内容可能发送至云端模型。';
+      agentHint('请在 30 分钟内到 WorkBuddy 确认发送。'+materialsHint,
+        permission+' · 会话保留 2 小时。'+materialsHint);
+      return;
+    }
+    const details = workflowHint + deliveryHint +
+      (filing ? '回填后请在 Stella 核对，由你写入官网草稿。' : kind === 'archive' ? '每件最多 4 MiB。' : '');
+    agentHint(workflowHint + (filing ? folderHint : deliveryHint) + workbuddyHint + '请在 30 分钟内到 WorkBuddy 核对模型、思考强度和上下文窗口并发送。',
+      permission + ' · 内容可能发送至云端 · 会话保留 2 小时' + (details ? '。' + details : ''));
+  }
+  // Opening a Stella page shortcut only populates the composer, including for one-click tasks.
+  let untouchedEntry = false;
+  const conflict = get('draft-choice');
+  function clearChoice() {
+    conflict.hidden = true;
+    conflict.replaceChildren();
+  }
+  composer.addEventListener('input', () => { untouchedEntry = false; });
+  composer.addEventListener('click', e => {
+    if (e.target.closest('button')) untouchedEntry = false;
+  }, true);
+  function prefill(draft) {
+    if (!active) return;
+    if (busy) return notice('正在准备上一项任务，请稍后从原页面重新打开。');
+    if (draft.kind === 'case_workflow' && !wb.action(draft.workflow)?.workflow) return notice('未找到对应的案件操作，请刷新任务中心。');
+    if (draft.workflow==='pleadings' && detail.classList.contains('wb-focus')) detail.querySelector('.wb-fullscreen')?.click();
+    if (draft.workflow==='pleadings' && !draft.resume && !draft.savedInstruction) {
+      if (workflow?.id==='pleadings' && (!draft.caseId || target?.case_id===draft.caseId)) {
+        clearChoice();
+        if(draft.hubTab) {
+          workflow.hubTab=draft.hubTab;
+          draftHub.lastChild.textContent='返回案件中台';
+        }
+        focusComposer();
+        get('ask').scrollIntoView({block:'nearest'});
+        return;
+      }
+      const paused=drafts.paused(draft.caseId);
+      if (paused) draft={...paused,hubTab:draft.hubTab||paused.hubTab};
+      else if (!draft.caseId && kind==='custom' && !workflow && !study) return choose('pleadings');
+    }
+    if (workflow?.id==='pleadings' && draft.workflow==='pleadings' && !draft.resume && drafts.empty()) {
+      return applyDraft(draft);
+    }
+    clearChoice();
+    closeLibrary();
+    closeCases();
+    const parked=draft.workflow==='pleadings' && drafts.paused();
+    const replacesPaused=parked && parked.resume!==draft.resume;
+    if (replacesPaused || request.value || files.length || (workflow?.id==='pleadings' && !draft.resume) || (!untouchedEntry && (target || kind !== 'custom'))) {
+      const label = draft.article ? '文章问答《' + draft.article.title + '》' :
+        draft.kind === 'study' ? '法律研究' : wb.action(draft.workflow || draft.kind)?.title || '新任务';
+      const next = draft.caseId ? label + ' · ' + (draft.caseTitle || '案件 #' + draft.caseId) : label;
+      const keep = button('保留当前草稿', () => {
+        clearChoice();
+        if(replacesPaused && !busy && !target && !request.value && !files.length && !workflow && !study && kind==='custom')
+          return applyDraft(parked);
+        focusComposer();
+      });
+      const previous=replacesPaused?'有未发送的文书草稿'+(parked.caseTitle?'「'+parked.caseTitle+'」':''):'有未发送的草稿';
+      conflict.append(node('span',previous+'。切换到「' + next + '」将替换当前内容和选材。'),
+        keep, button('替换草稿', () => { if (!busy) applyDraft(draft); }));
+      conflict.hidden = false;
+      keep.focus();
+      return;
+    }
+    applyDraft(draft);
+  }
+  function useWorkflow(action, text = '', draft = {}) {
+    const {diagramTemplates = [], savedInstruction, choice} = draft;
+    const config = caseGuides[action.id];
+    const prefill = diagramTemplates === null || action.id==='pleadings' ? '' : action.prompt;
+    workflow = {...action,prefill,choice:savedInstruction && config.choices?.[choice] ? choice : 0};
+    if(action.id==='pleadings') {
+      workflow.priority=draft.paths||[];
+      workflow.hubTab=draft.hubTab;
+      workflow.resume=draft.resume;
+      if(draft.resume && draft.files) files=draft.files;
+      if(draft.resume && target && draft.scope!==undefined) target.scope=draft.scope;
+    }
+    if (action.id === 'case_visualization') {
+      workflow.diagramTemplates = diagramTemplates;
+      // The hub supplies its own template list. Do not carry it into another task.
+      const title = text.split('\n',1)[0];
+      if ((diagramTemplates === null && title.startsWith('本次先推荐')) || (diagramTemplates?.length && title.startsWith('已选模板：'))) {
+        workflow.prefill = [prefill,title].filter(Boolean).join('\n');
+      }
+    }
+    if (config.document && draft.caseId) {
+      // The hub puts its selected draft first. Keep a single, editable designation.
+      if (draft.paths.length && text === config.document+'：'+draft.paths[0]) {
+        workflow.doc = draft.paths[0];
+        text = '';
+      } else if (draft.attachment?.name === config.document+'.txt') workflow.doc = files[files.length-1];
+    }
+    kind = 'custom';
+    request.value = savedInstruction ? text : [prefill,text].filter(Boolean).join('\n');
+  }
+  function applyDraft(draft) {
+    clearChoice();
+    resetOptions();
+    closeCases();
+    notice();
+    files = [];
+    if (draft.answer) files=[new File([draft.answer],draft.conversation?'上次对话.md':'上一轮回答.md',{type:'text/markdown'})];
+    kind = draft.kind;
+    if (kind==='recent') recentArticles=draft.articles || [];
+    setLayout(draft.layout);
+    request.value = draft.text || '';
+    target = draft.caseId ? {case_id:draft.caseId, title:draft.caseTitle || '案件 #' + draft.caseId} : null;
+    if (kind === 'case_workflow') {
+      if (draft.attachment) files.push(new File([draft.attachment.text], draft.attachment.name, {type:'text/plain'}));
+      useWorkflow(wb.action(draft.workflow), draft.text, draft);
+      if (target && draft.paths.length && workflow.id!=='pleadings') {
+        const scope = target.scope = {paths:draft.paths};
+        questionScope.bindingFor(target.case_id).then(binding => {
+          if (!scope.binding) Object.assign(scope,binding);
+        }, error => {
+          if (target?.scope === scope && !scope.binding) notice(error.message);
+        });
+      }
+    }
+    if (target && !draft.caseTitle) {
+      const linked = target;
+      localData('case-workflows/cases/' + linked.case_id).then(item => {
+        if (target !== linked) return;
+        linked.title = ApexCasePicker.caseName(item);
+        compose();
+      }, () => {
+        if (target === linked) notice('未能读取案名，请核对关联案件。');
+      });
+    }
+    if (draft.kind === 'study') {
+      study = studyOptions(null, new Set(draft.sources), draft.article);
+      study.limited = draft.limited;
+      if (draft.settings) {
+        study.format = draft.settings.format;
+        study.filters = new Set(draft.settings.filters);
+        study.side = draft.settings.side;
+        study.open = true;
+      }
+      if (study.limited) study.open = true;
+    }
+    if (kind === 'filing' && draft.filingType) filingType = draft.filingType;
+    untouchedEntry = true;
+    applyDefault(draft.modelChoice);
+    compose();
+    focusComposer();
+    get('ask').scrollIntoView({block:'nearest'});
+    if (kind === 'filing' && (target || draft.path)) void selectFolder(!!target, draft);
+  }
+  function choose(id) {
+    clearChoice();
+    untouchedEntry = false;
+    if (!wb.check(wb.action(id), send)) return;
+    if (id==='pleadings') {
+      const paused=drafts.paused();
+      if (paused) return prefill(paused);
+    }
+    if (id === 'pdf_split' && (files.some(f=>!f.folder) || target)) return prefill({kind:id});
+    if (id === 'filing' && files.some(f=>!f.folder)) return notice('立案使用文件夹原件，请先移除已添加的单份附件。');
+    if (id === 'create_case' && target) {
+      notice('请先移除关联的已有案件，再从材料新建案件。');
+    } else {
+      const action = wb.action(id);
+      resetOptions();
+      if (action?.workflow) useWorkflow(action,request.value);
+      else kind = id;
+      if (target && !['custom','study'].includes(kind)) delete target.scope;
+      closeCases();
+      notice();
+      compose();
+      if (kind === 'filing' && target) useCaseFolder();
+    }
+    focusComposer();
+    (backToGrid.hidden ? composer : get('ask')).scrollIntoView({block:'nearest'});
+  }
+  function select(id,fromWorkspace=false) {
+    if (!active || busy) return;
+    if (fromWorkspace) {
+      if (id===shortcut()) {
+        clearChoice();
+        focusComposer();
+        return;
+      }
+      if (workflow?.id==='pleadings') backToGrid.click();
+      if (!localLists.includes(id) && (workflow || kind!=='custom' || study) &&
+          ((workflow ? workflowNotes() : request.value).trim() || target || files.length || folder || splitPDF || study || workflow?.doc)) {
+        untouchedEntry=false;
+        return prefill(wb.action(id)?.workflow ? {kind:'case_workflow',workflow:id,paths:[]} : {kind:id});
+      }
+      if (id==='pleadings') {
+        // Leave an empty guided form without asking the user to discard its built-in prompt.
+        if (workflow || kind!=='custom') backToGrid.click();
+        return prefill({kind:'case_workflow',workflow:id,paths:[]});
+      }
+    }
+    if (localLists.includes(id)) return wb.workspace.preview(id,0,{focused:true});
+    choose(id);
+  }
+  // Keep a folder as a single draft item. Only ordinary files count against
+  // the attachment budget or receive attachment IDs.
+  const dropLimit = '拖入文件夹最多 1000 份、合计 512 MiB。大目录请点「添加材料」中的「选择文件夹」按需调阅。';
+  let readingMaterials = false, materialDraft = 0;
+  function addFiles(items) {
+    if (busy) return;
+    const next = [...files, ...items];
+    const regular = next.filter(f=>!f.folder), folders=next.filter(f=>f.folder);
+    if (regular.length && kind === 'pdf_split') return notice('请点「选择 PDF」或「更换 PDF」，以便在原件旁保存拆分结果。可另拖入文件夹供参考。');
+    if (regular.length && kind === 'filing') return notice('立案需要保留原件位置，请选择文件夹或关联案件。可另拖入文件夹供参考。');
+    if (regular.length > 1000 || regular.reduce((sum,f) => sum + f.size, 0) > 64 * 1024 ** 2) return notice('最多添加 1000 份材料，合计不超过 64 MiB。');
+    if (folders.length>12) return notice('每次最多添加 12 个本地文件夹。');
+    const dropped = folders.flatMap(f=>f.folder.members || []);
+    if (dropped.length+regular.length>1000 || dropped.reduce((sum,f)=>sum+f.size,0)>512*1024**2) return notice(dropLimit);
+    // Distinct dropped directories can have identical names, sizes and timestamps.
+    const keys = next.map(f=>f.folder ? f.folder.selection || f.folder : [f.name,f.size,f.lastModified].join('/'));
+    if (new Set(keys).size !== next.length) return notice('包含已添加的材料，请检查后再添加。');
+    files = next;
+    untouchedEntry = false;
+    compose();
+    notice();
+    focusComposer();
+  }
+  async function readMaterials(load, message) {
+    if (busy || readingMaterials) return;
+    // Merge into the latest attachment list, but never into another draft.
+    const draft=materialDraft, flow=workflow, recipient=codex, taskKind=kind, linked=target;
+    const current=()=>active && draft===materialDraft && flow===workflow && recipient===codex && taskKind===kind && linked===target;
+    readingMaterials = attach.disabled = true;
+    notice(message);
+    try {
+      const items=await load();
+      if (!current()) return;
+      if (items.length) addFiles(items);
+      else notice();
+    } catch(error) {
+      if (current()) notice(error instanceof DOMException ? '无法读取拖入的目录，请改用「选择文件夹」。' : error.message);
+    } finally {
+      if (!current() && status.textContent===message) notice('任务或案件已切换，本次文件夹未添加，请重新选择。');
+      readingMaterials = attach.disabled = false;
+    }
+  }
+  function chooseFolder() {
+    return readMaterials(async()=>{
+      const folder=await api('folder-select',{});
+      if (folder.cancelled) return [];
+      folder.recipient=codex;
+      return [{folder,name:folder.name,size:0}];
+    },'正在选择本地文件夹…');
+  }
+  async function readDrop(entries) {
+    const result=[];
+    let count=0, bytes=0;
+    for (const root of entries) {
+      if (!root.isDirectory) { result.push(root); continue; }
+      const folder={name:root.name,names:[],members:[],unsupported:0,unreadable:0};
+      const queue=[[root,'']];
+      while (queue.length) {
+        const [directory,prefix]=queue.pop();
+        const reader=directory.createReader();
+        for (;;) {
+          // Chromium can return only the first 100 children in a single call.
+          const batch=await new Promise((resolve,reject)=>reader.readEntries(resolve,reject));
+          if (!batch.length) break;
+          for (const entry of batch) {
+            const name=entry.name;
+            if (name.startsWith('.') || name.startsWith('~$')) continue;
+            if (entry.isDirectory) { queue.push([entry,prefix+name+'/']); continue; }
+            if (!entry.isFile || (name.includes('.') && !/\.(pdf|docx?|xlsx?|png|jpe?g|txt|md|csv|msg|eml)$/i.test(name))) {
+              folder.unsupported++;
+              continue;
+            }
+            const file=await new Promise((resolve,reject)=>entry.file(resolve,reject));
+            if (!file.size) { folder.unreadable++; continue; }
+            bytes+=file.size;
+            if (++count>1000 || bytes>512*1024**2) throw new Error(dropLimit);
+            folder.names.push(prefix+name);
+            folder.members.push(file);
+          }
+        }
+      }
+      if (!folder.names.length) throw new Error('「'+root.name+'」中没有可用材料，请检查文件格式或改用「选择文件夹」。');
+      result.push({folder,name:root.name,size:0});
+    }
+    return result;
+  }
+  attach.prepend(icon('add'));
+  attach.append(node('i','','wb-chevron'));
+  relate.prepend(icon('link'));
+  attach.onclick = () => {
+    closeCases();
+    closeLibrary();
+    const reference=kind==='pdf_split' || kind==='filing';
+    const choices=reference ? [['folder','选择文件夹']] : [['file','选择文件'],['folder','选择文件夹']];
+    pick(attach,()=>({caption:reference?'仅供本次参考':'添加材料',choices,
+      onPick:value=>value==='file' ? picker.click() : chooseFolder()}),false);
+  };
+  picker.onchange = () => { addFiles(picker.files); picker.value = ''; };
+  composer.ondragover = e => {
+    if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+    e.preventDefault();
+    composer.classList.add('wb-dropping');
+  };
+  composer.ondragleave = e => { if (!composer.contains(e.relatedTarget)) composer.classList.remove('wb-dropping'); };
+  composer.ondrop = e => {
+    composer.classList.remove('wb-dropping');
+    const transfer=e.dataTransfer;
+    const items=Array.from(transfer.items || []).filter(i=>i.kind==='file');
+    if (!items.length && !transfer.files.length) return;
+    e.preventDefault();
+    if (busy || readingMaterials) return;
+    // Capture every item before leaving the protected drop event.
+    const entries=items.map(item=>{
+      const entry=item.webkitGetAsEntry?.();
+      return entry?.isDirectory ? entry : item.getAsFile();
+    });
+    if (entries.some(item=>!item)) return notice('无法读取部分材料，请通过「添加材料」重新选择。');
+    if (entries.some(item=>item.isDirectory)) return readMaterials(()=>readDrop(entries),'正在读取文件夹清单…');
+    addFiles(transfer.files);
+  };
+  const casePicker = ApexCasePicker.attach({
+    input:find, menu:get('case-options'), inline:true, detailed:true,
+    onSelect(item) {
+      if(workflow?.id==='pleadings' && target) {
+        closeCases();
+        if(target.case_id===Number(item.id)) return focusComposer();
+        const next={kind:'case_workflow',workflow:'pleadings',caseId:Number(item.id),caseTitle:item.title,paths:[]};
+        return drafts.hasEdits()?prefill(next):applyDraft(next);
+      }
+      target = {case_id:Number(item.id), title:item.title};
+      if (study) study.sources.add('files');
+      closeCases();
+      compose();
+      notice();
+      if (kind === 'filing') useCaseFolder();
+      else focusComposer();
+    }
+  });
+  function closeCases() {
+    casePicker.close();
+    find.value = '';
+    casePanel.hidden = true;
+    relate.setAttribute('aria-expanded','false');
+  }
+  relate.onclick = () => {
+    if (!casePanel.hidden) return closeCases();
+    closeLibrary();
+    casePanel.hidden = false;
+    relate.setAttribute('aria-expanded','true');
+    casePicker.setValue(target?.case_id || 0);
+    find.focus({preventScroll:true});
+    casePicker.open(true);
+    casePanel.scrollIntoView({block:'nearest'});
+  };
+  find.addEventListener('apex:case-open', () => casePanel.scrollIntoView({block:'nearest'}));
+  casePanel.onkeydown = e => {
+    if (e.key === 'Escape' && !e.isComposing) { e.stopPropagation(); closeCases(); relate.focus(); }
+  };
+  function dismissFlyouts(e) {
+    if (openPicker && !openPicker.trigger.contains(e.target) && !openPicker.menu.contains(e.target)) closePicker();
+    if (!library.hidden && !presets.contains(e.target) && !library.contains(e.target)) closeLibrary();
+    if (!casePanel.hidden && !relate.contains(e.target) && !casePanel.contains(e.target)) closeCases();
+  }
+  document.addEventListener('pointerdown', dismissFlyouts);
+  document.addEventListener('focusin', dismissFlyouts);
+  function selectPrompt(el) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+  }
+  function pasteHint(task) {
+    return task.requested_model ? '粘贴指令不会切换模型，请在 WorkBuddy 选择「' + task.requested_model + '」后发送。' :
+      '请在 WorkBuddy 粘贴并发送，无需再传材料。';
+  }
+  function retryActions(task, out) {
+    const bar = node('div','','wb-compose-tools'), msg = node('p');
+    msg.setAttribute('role','status');
+    const text = node('p',task.prompt,'wb-prompt');
+    text.hidden = true;
+    bar.append(button('重新打开 WorkBuddy ↗', async e => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try {
+        await api('open',{id:task.id});
+        msg.textContent = '请在 WorkBuddy 里核对并发送。';
+        openProgress(task);
+      } catch (error) { msg.textContent = error.message; }
+      finally { b.disabled = false; }
+    }), button('复制本次任务指令',async () => {
+      try {
+        await navigator.clipboard.writeText(task.prompt);
+        msg.textContent = '已复制。' + pasteHint(task);
+      } catch {
+        text.hidden = false;
+        selectPrompt(text);
+        msg.textContent = '请按复制快捷键。' + pasteHint(task);
+      }
+    }));
+    bar.append(button('检查连接',()=>wb.showPage('wb-connect-title')));
+    out.append(bar,msg,text);
+  }
+  async function prepare(open, keepOnce) {
+    if (!active || busy) return;
+    if (readingMaterials) return notice('正在读取材料清单，请稍后发送。');
+    const folders = files.filter(f=>f.folder).map(f=>f.folder);
+    if (folders.some(f=>f.selection && f.recipient!==codex)) return notice('所选本地文件夹仅对原智能体有效。请切回原智能体，或移除后重新选择。');
+    clearChoice();
+    const requested = !codex && wbSelection();
+    if (requested && !wbCatalog.some(item => item.model === requested)) {
+      if (!moreTools.hidden) showExtras(true);
+      return notice('上次预选的模型已不在 WorkBuddy 目录中，请重新选择或改为「跟随 WorkBuddy」。');
+    }
+    if (codex && pendingChoice.model && !catalog.some(item=>item.model === pendingChoice.model)) {
+      if (!moreTools.hidden) showExtras(true);
+      return notice('未找到上次选择的 Codex 模型，请重新获取或选择其他模型。');
+    }
+    if (codex && ['brief','digest'].includes(kind)) return notice('定时任务请切换到 WorkBuddy。');
+    if (!wb.check(wb.action(kind),send)) return;
+    if (kind === 'pdf_split' && !splitPDF) return notice('请先选择一份 PDF 合集。');
+    if (kind === 'archive' && !target) {
+      notice('请选择原件要归档到的案件。');
+      if (casePanel.hidden) relate.click();
+      return;
+    }
+    if (kind === 'archive' && !files.some(f=>!f.folder) && !includeFolderOriginals()) return notice('请添加需要归档的原件，或勾选将文件夹内的原件归档。');
+    if (kind === 'filing' && (!folder?.keys.size || folder.pending || folder.browse)) return notice('请选择立案材料文件夹，核对并勾选要处理的文件。');
+    if (questionScope.editing()) {
+      if(workflow?.id==='pleadings') {
+        const panel=slots.scope.closest('details');
+        if(panel) panel.open=true;
+        return notice('请先确认用于起草的材料范围，或取消选材。');
+      }
+      return notice('请先确认提问范围或取消选材。');
+    }
+    const scope=['custom','study'].includes(kind) && target?.scope;
+    if (workflow && !wb.check(workflow,send)) return;
+    if (workflow && !workflowReady()) return notice(workflow.id==='pleadings'?drafts.pending():'请先提供材料，或补充具体案情和问题。');
+    if (scope && !wb.check({scopes:['case_materials']},send)) return;
+    if (study && !checkStudy()) return;
+    if (!workflow && kind !== 'filing' && !request.value.trim() && !files.length && !optionalText.includes(kind) && !(target && ['inventory','find_case'].includes(kind))) {
+      notice('请写下任务要求，或添加需要处理的材料。');
+      request.focus();
+      return;
+    }
+    const drafting=workflow?.id==='pleadings';
+    if (workflow && !drafting && target && keepOnce === undefined && !wb.workspace.hasPreference()) {
+      const action = workflow, linked = target, recipient = codex;
+      const proceed = value => {
+        if (workflow !== action || target !== linked || recipient !== codex || busy || !visible)
+          return notice('案件或任务已变更，请重新提交。');
+        void prepare(open,value);
+      };
+      notice('本次成果会显示在案件中台。'+(codex?'临时成果到期或服务重启后清除。':'临时成果从创建任务起保留 30 分钟。')+'保存包括要求、回答、材料名称和对话，不含原件。可在保存偏好中设置默认期限。');
+      const save = button('本次保存 7 天并继续',()=>proceed('7'));
+      status.append(save,button('仅临时使用',()=>proceed('')),button('返回调整',()=>notice(),'wb-link'));
+      save.focus();
+      return;
+    }
+    const data = new FormData();
+    data.append('kind', kind);
+    data.append('text', drafting ? request.value.trim()||'按本次选择起草文书和整理证据。' : workflow ? workflowRequest() : request.value);
+    if (drafting) {
+      data.append('options',JSON.stringify(drafts.payload(data)));
+      keepOnce='';
+    } else if (workflow) {
+      const options = {workflow:workflow.id};
+      if (workflow.diagramTemplates === null) options.recommend_templates = true;
+      else if (workflow.diagramTemplates) options.diagram_templates = workflow.choice
+        ? [caseGuides[workflow.id].templates[workflow.choice]] : workflow.diagramTemplates;
+      data.append('options',JSON.stringify(options));
+    }
+    if (kind === 'recent') {
+      if (!recentArticles.length) return notice('请从「最近收录」选择需要分析的文章。');
+      data.append('options',JSON.stringify({article_ids:recentArticles.map(a=>a.article_id)}));
+    }
+    if (kind === 'pdf_split') data.append('options', JSON.stringify({selection:splitPDF.selection}));
+    if (kind === 'filing') data.append('options', JSON.stringify({...folderSource(),keys:[...folder.keys]}));
+    if (study) data.append('options', JSON.stringify({sources:[...study.sources], article_id:study.article?.id,
+      filters:[...study.filters], side:study.side, format:study.format}));
+    if (target) data.append('case_id', String(target.case_id));
+    for (const file of files) if (!file.folder) data.append('file', file, file.name);
+    if (folders.length) {
+      const config=JSON.parse(data.get('options') || '{}');
+      if (includeFolderOriginals()) config.archive_folders=true;
+      config.local_folders=folders.map(f=>{
+        if (f.selection) return {selection:f.selection};
+        for (const file of f.members) data.append('folder_file',file,file.name);
+        return {name:f.name,paths:f.names};
+      });
+      if (data.getAll('folder_file').length+data.getAll('file').length+data.getAll('sample').length>1000)
+        return notice('拖入材料和范本合计超过 1000 份。请改用「选择文件夹」。');
+      data.set('options',JSON.stringify(config));
+    }
+    closeCases();
+    const taskMode = codex ? executionMode : '';
+    busy = composer.inert = get('grid').inert = get('pinned').inert = true;
+    modeButton.disabled = true;
+    notice(scope ? '请核对本次接收方和授权范围。' : '正在准备本次任务…');
+    try {
+      if (scope) {
+        const recipient=codex?'Codex':'WorkBuddy';
+        const review=drafting?await drafts.approve(target,recipient):await questionScope.approve(target,recipient,open);
+        if (!review || !active || !visible || target?.scope!==scope || recipient!==(codex?'Codex':'WorkBuddy')) {
+          notice('未授权，本次任务未发送。');
+          return;
+        }
+        notice('正在准备本次任务…');
+        data.append('case_scope',JSON.stringify(review));
+      }
+      let confirmation = '';
+      const unchanged = () => active && visible && taskMode === (codex ? executionMode : '');
+      if (taskMode === 'full') {
+        if (!unchanged() || !await confirmFullAccess() || !unchanged()) return notice('未确认完全访问，任务未发送。');
+        const grant = await api('full-access', {confirmed:true,kind:data.get('kind'),text:data.get('text'),
+          case_id:data.get('case_id') || '',options:data.get('options') || '',case_scope:data.get('case_scope') || '',
+          names:[...data.getAll('file'),...data.getAll('sample')].map(f=>f.name)});
+        confirmation = grant.confirmation;
+      }
+      if (!unchanged()) return notice('接收方或执行模式已改变，任务未发送。');
+      const submitting = api('', data, taskMode, confirmation, requested, keepOnce);
+      const early = open && kind === 'filing' && window.frameElement &&
+        parent.StellaBeginFiling?.(window.frameElement, codex ? 'codex' : 'workbuddy', filingType,
+          folder.items.filter(item => folder.keys.has(item.key)).map(item => item.name), submitting);
+      const task = await submitting;
+      if(drafting) drafts.remember(task);
+      if (task.workflow && task.case_id && window.BroadcastChannel) {
+        const channel = new BroadcastChannel('apex:case-task-refresh');
+        channel.postMessage('refresh');
+        channel.close();
+      }
+      if (taskMode === 'full') executionMode = 'native';
+      if (!!taskMode !== codex) return;
+      if (!active) return;
+      const filingNotice = task.filing_type ? '已按「' + task.filing_type + '」准备材料。' : '';
+      request.value = '';
+      files = [];
+      target = null;
+      resetOptions();
+      kind = 'custom';
+      setLayout('auto');
+      wb.workspace.closeSheet();
+      compose();
+      preparedId = task.id;
+      prepared.replaceChildren();
+      prepared.hidden = true;
+      tracking()?.(task);
+      if (codex) {
+        preparedId = '';
+        notice(filingNotice + '已交给 Codex，可在最近任务中查看进度。');
+        if (early || openProgress(task)) { void refresh(); return; }
+        await refresh();
+        await openDetail(task.id,true);
+        return;
+      }
+      void refresh();
+      if (open) {
+        try {
+          await api('open',{id:task.id});
+          notice(filingNotice + (task.requested_model ? '请在 WorkBuddy 核对预选模型「' + task.requested_model + '」并发送。' :
+            '请在 WorkBuddy 点击发送。') + '领取后将自动返回 Stella 查看进度。' +
+            (task.recovery_error ? '本机未能暂存任务，服务重启可能中断，请保持 Stella 运行。' : ''));
+          if (!early) openProgress(task);
+        } catch (error) {
+          if (early) early.launchError = error.message;
+          notice(error.message);
+          prepared.hidden = false;
+          retryActions(task,prepared);
+        }
+      } else {
+        try {
+          await navigator.clipboard.writeText(task.prompt);
+          notice(filingNotice + '任务短句已复制。' + pasteHint(task));
+        } catch {
+          prepared.textContent = task.prompt;
+          prepared.hidden = false;
+          selectPrompt(prepared);
+          notice('请按复制快捷键。' + pasteHint(task));
+        }
+      }
+    } catch (error) { notice(error.message); }
+    finally {
+      busy = composer.inert = get('grid').inert = get('pinned').inert = false;
+      modeButton.disabled = !codex;
+    }
+  }
+  send.onclick = () => prepare(true);
+  get('copy-task').onclick = () => prepare(false);
+  request.onkeydown = e => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); void prepare(true); }
+  };
+
+  // Render only text from WorkBuddy. Navigation comes exclusively from verified Stella receipts.
+  async function change(task, op, fields, message) {
+    detail.inert = true;
+    message.textContent = op === 'confirm' ? '正在建案…' : '正在取消…';
+    try {
+      const updated = await api(op,{id:task.id,...fields});
+      if (selected === task.id) renderDetail(updated);
+      void refresh();
+    } catch (error) { message.textContent = error.message; }
+    finally { detail.inert = false; }
+  }
+  const openStamp = 'stella.workbuddy.openLaunch';
+  // Keep unsent replies only in this tab, and only for the current agent's live tasks.
+  const replyDrafts = new Map();
+  function rememberReply(task,input,files) {
+    if (task.past) return;
+    if (input.value || files?.length) replyDrafts.set(task.id,{text:input.value,files});
+    else replyDrafts.delete(task.id);
+  }
+  let resumeStamp = 0;
+  try { resumeStamp = Number(sessionStorage.getItem(openStamp)); } catch {}
+  function closeDetail() {
+    if (!codex && selected) {
+      resumeStamp = 0;
+      try { sessionStorage.removeItem(openStamp); } catch {}
+    }
+    if (openPicker && detail.contains(openPicker.trigger)) closePicker();
+    ++detailSeq;
+    detail.classList.remove('wb-focus','cx-detail','wb-conversation');
+    selected = mode = '';
+    detailRevision = -1;
+    detail.hidden = true;
+    detail.replaceChildren();
+    get('more-tasks').after(detail);
+    for (const b of list.querySelectorAll('[aria-expanded]')) b.setAttribute('aria-expanded','false');
+  }
+  function stateLabel(task) {
+    if (task.draft_status && !task.running) return task.draft_status;
+    if (!codex) return labels[task.state];
+    if (task.state === 'review') return labels.review;
+    return task.running || running(task.state) ? task.phase : labels[task.state];
+  }
+  function chatLines(task) {
+    const chat = task.chat || [];
+    const rows = [];
+    const result = task.state === 'done' && !task.draft_result && task.result;
+    // Keep the original chat index for revision-checked exports, even after grouping tools.
+    const marker = result ? chat.findIndex(line=>line.result_ready) : -1;
+    const anchor = marker >= 0 ? marker + 1 : task.result_position;
+    // A later turn may deliberately repeat the submitted answer.
+    const followup = anchor == null ? -1 : chat.findIndex((line,i)=>i >= anchor && line.who === 'user');
+    const match = result ? chat.findIndex((line,i)=>(followup < 0 || i < followup) &&
+      line.who === 'codex' && line.text === result) : -1;
+    const resultAt = anchor ?? (match !== -1 ? match : chat.length);
+    for (const [index,line] of chat.entries()) {
+      if (result && index === resultAt) rows.push({who:'codex',text:result,index:null});
+      const {who,text} = line;
+      const prior = rows.at(-1);
+      if (who === 'status' && line.kind) {
+        if (prior?.tools) prior.tools.push(line);
+        else rows.push({who,tools:[line],index});
+      } else if (who === 'status' && prior?.who === who && prior.text === text) prior.count++;
+      else if (index !== match) rows.push({...line,count:1,index});
+    }
+    if (result && resultAt === chat.length) rows.push({who:'codex',text:result,index:null});
+    return rows;
+  }
+  const outcomes = {completed:'已完成', failed:'失败', declined:'已拒绝', interrupted:'已中断', running:'执行中'};
+  function toolSteps(row, tools, approval) {
+    const active = tools.findLast(line=>line.outcome === 'running');
+    const failed = tools.filter(t=>['failed','declined','interrupted'].includes(t.outcome));
+    const current = active || tools.at(-1);
+    const symbol = ({commandExecution:'terminal',fileChange:'notes',webSearch:'research',mcpToolCall:'link'})[current.kind]
+      || (/检索|查询/.test(current.text) ? 'research' : 'notes');
+    const counts = new Map();
+    for (const line of tools) counts.set(line.text,(counts.get(line.text) || 0) + 1);
+    const labels = [...counts.keys()];
+    const shown = active ? [active.text,...labels.filter(t=>t !== active.text)] : labels;
+    const summary = shown.slice(0,2).map(text=>text + (counts.get(text) > 1 ? ' ' + counts.get(text) + ' 次' : '')).join('、')
+      + (shown.length > 2 ? '等 ' + shown.length + ' 项操作' : '');
+    const issue = failed.length ? (failed.length === tools.length && failed.length === 1 ? outcomes[failed[0].outcome] :
+      failed.length + ' 次' + (failed.every(t=>t.outcome === failed[0].outcome) ? outcomes[failed[0].outcome] : '未完成')) : '';
+    const toggle = row.querySelector('.cx-tool-summary') || button('',()=>{
+      steps.hidden = !steps.hidden;
+      toggle.setAttribute('aria-expanded',String(!steps.hidden));
+      row.closest('.cx-lines').onscroll();
+    },'cx-tool-summary');
+    const steps = row.querySelector(':scope > ol') || node('ol');
+    if (!toggle.parentNode) {
+      steps.hidden = true;
+      toggle.setAttribute('aria-expanded','false');
+      row.replaceChildren(toggle,steps);
+    }
+    const running = active && !approval;
+    toggle.classList.toggle('cx-running',!!running);
+    toggle.replaceChildren(icon(symbol),node('span',(running ? '正在' : '') + summary),node('span',issue,'cx-issue'),node('i','','wb-row-chevron'));
+    steps.replaceChildren(...tools.map(line=>{
+      const step = node('li');
+      const time = line.duration_ms == null ? '' : line.duration_ms < 1000 ? line.duration_ms + ' 毫秒' :
+        (line.duration_ms / 1000).toFixed(1) + ' 秒';
+      const status = approval && line.outcome === 'running' ? '等待确认' : outcomes[line.outcome];
+      step.append(node('span',line.text),node('small',[status,time].filter(Boolean).join(' · ')));
+      return step;
+    }));
+  }
+  function updateElapsed(item) {
+    const elapsed = detail.querySelector('.cx-elapsed');
+    if (!elapsed) return;
+    const seconds = item.run_seconds;
+    const text = seconds == null ? '' : '本轮 ' + (seconds >= 60 ? Math.floor(seconds / 60) + ' 分 ' : '') + seconds % 60 + ' 秒';
+    if (elapsed.textContent !== text) elapsed.textContent = text;
+  }
+  function renderChat(task, header, msg) {
+    const chat = node('div','','cx-chat');
+    const phase = node('small','','cx-phase');
+    header.firstChild.after(phase,node('small','','cx-elapsed'));
+    const view = node('div','','cx-view');
+    const lines = node('div','','cx-lines');
+    lines.tabIndex = 0;
+    lines.setAttribute('role','region');
+    lines.setAttribute('aria-label','任务对话');
+    const jump = button('回到最新消息',()=>{ lines.scrollTop = lines.scrollHeight; lines.focus({preventScroll:true}); },'cx-jump');
+    jump.prepend(icon('send'));
+    jump.hidden = true;
+    const atEnd = () => lines.scrollHeight - lines.clientHeight - lines.scrollTop < 40;
+    lines.onscroll = () => { jump.hidden = atEnd(); };
+    view.append(lines,jump);
+    if (task.request || task.names?.length || task.case || task.case_scope) {
+      const opening = node('div',task.request,'cx-user');
+      if (task.case || task.names?.length) opening.append(node('small',[task.case?.title,...(task.names || [])].filter(Boolean).join(' · ')));
+      if (task.case_scope) opening.append(scopeDetail(task));
+      lines.append(opening);
+    }
+    const transcript = node('div','','cx-transcript');
+    const working = node('div','','cx-working cx-running');
+    working.setAttribute('aria-live','polite');
+    const returns = node('div','','wb-compose-tools');
+    returns.hidden = true;
+    const footer = node('div','','cx-footer');
+    lines.append(transcript,working,returns,footer);
+    chat.append(view,node('div','','cx-action'));
+    async function downloadFile(filename) {
+      const endpoint = '/api/codex/tasks/download';
+      const downloads = window.frameElement && window.parent.ApexDownloads;
+      const options = {method:'POST', headers:{'Content-Type':'application/json','X-Stella-Tasks':'1'},
+        body:JSON.stringify({id:task.id,filename})};
+      try {
+        const response = downloads ? await downloads.fetch(endpoint,options,{
+          name:filename,category:'ai',source:'Codex',purpose:'other'
+        }) : await fetch(endpoint,options);
+        if (!response.ok) throw new Error('临时文件不可用，可能已到期。');
+        const blob = await response.blob();
+        const a = node('a');
+        a.download = filename;
+        a.href = downloads ? downloads.objectURL(blob) : URL.createObjectURL(blob);
+        document.body.append(a);
+        a.click();
+        a.remove();
+        if (a.href.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(a.href),60000);
+      } catch (error) { msg.textContent = error.message; }
+    }
+    detail.append(chat);
+    async function control(operation,fields) {
+      if (detail.inert) return;
+      detail.inert = true;
+      ++detailSeq;
+      msg.textContent = '';
+      try {
+        let updated;
+        if (operation==='reply' && extra.files.length) {
+          const data=new FormData();
+          data.append('kind','supplement');
+          data.append('text',JSON.stringify({id:task.id,text:fields.text,revision:last.revision}));
+          if (fields.model) {data.append('model',fields.model); data.append('effort',fields.effort||'');}
+          for (const file of extra.files) data.append('file',file,file.name);
+          updated=await api('',data);
+        } else updated=await api(operation,{id:task.id,...fields});
+        if (operation === 'reply') replyDrafts.delete(task.id);
+        if (updated.running) tracking()?.(updated);
+        if (selected === task.id) {
+          if (operation === 'approve' && updated.state === mode) updateChat(updated);
+          else renderDetail(updated);
+        }
+        void refresh();
+      } catch (error) { msg.textContent = error.message; }
+      finally {
+        detail.inert = false;
+        if (selected === task.id && operation === 'reply') detail.querySelector('.cx-reply textarea')?.focus({preventScroll:true});
+      }
+    }
+    const reply = node('div','','cx-reply');
+    const controls = node('div','','wb-compose-tools cx-controls');
+    const input = node('textarea');
+    input.rows = 1;
+    input.placeholder = '继续追问，或补充本次任务要求…';
+    input.setAttribute('aria-label','补充要求');
+    input.title = 'Enter 发送，Shift+Enter 换行';
+    const pickers = node('div','','cx-pickers');
+    const choice = {};
+    let last;
+    pickers.refresh = () => {
+      pickers.hidden = !last?.can_reply || last.running || !!last.approval || !catalog.length;
+      if (pickers.hidden) return;
+      Object.assign(choice,{model:last.model, effort:last.effort});
+      setupPickers(pickers,choice,true);
+    };
+    const extra=node('input'), added=node('div','','wb-chips');
+    extra.type='file'; extra.multiple=true; extra.hidden=true; extra.accept='.pdf,.docx,.jpg,.jpeg,.png,.txt,.md,.csv';
+    extra.onchange=()=>{
+      rememberReply(task,input,extra.files);
+      added.replaceChildren();
+      if(extra.files.length) added.append(node('span','本轮新增 · '+[...extra.files].map(f=>f.name).join('、')),
+        button('移除',()=>{extra.value=''; extra.onchange();},'wb-link'));
+      fitReply();
+    };
+    const attach=button('追加材料',()=>extra.click(),'wb-tool cx-attach');
+    attach.prepend(icon('add'));
+    const submit = button('',() => {
+      const changed = !pickers.hidden && (choice.model !== last.model || choice.effort !== last.effort);
+      if (changed && !catalog.some(item=>item.model === choice.model)) {
+        msg.textContent = '未找到所选 Codex 模型，请重新选择。';
+        return;
+      }
+      if (input.value.trim() || extra.files.length) void control('reply',{text:input.value.trim() ? input.value : '请结合本轮新增材料继续。', ...(changed ? choice : {})});
+      else input.focus();
+    },'cx-send');
+    const sendLabel = node('span');
+    submit.append(icon('send'),sendLabel);
+    function fitReply() {
+      submit.disabled = !last?.can_reply || (!input.value.trim() && !extra.files.length);
+      if (!autoSize && !reply.hidden) {
+        input.style.height = 'auto';
+        input.style.height = input.scrollHeight + 'px';
+      }
+    }
+    input.oninput = ()=>{ rememberReply(task,input,extra.files); fitReply(); };
+    input.addEventListener('keydown',e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault(); submit.click();
+      }
+    });
+    const stop = button('',() => control('interrupt',{}),'cx-stop');
+    stop.title = '停止执行';
+    stop.append(icon('stop'),node('span',stop.title));
+    controls.append(attach,pickers,submit,stop);
+    reply.append(added,extra,input,controls);
+    chat.append(reply);
+    chat.update = item => {
+      const first = !last;
+      const follow = first || atEnd();
+      const keepReplyVisible = !first && follow && !detail.classList.contains('wb-focus') &&
+        chat.getBoundingClientRect().bottom <= innerHeight + 1;
+      const data = chatLines(item);
+      while (transcript.children.length > data.length) transcript.lastChild.remove();
+      data.forEach(({who,text,count,index,tools,phase},i) => {
+        const row = transcript.children[i] || node('div');
+        if (!row.parentNode) transcript.append(row);
+        const previous = row.chatLine;
+        const canExport = who === 'codex' && !item.running && item.state !== 'cancelled' && phase !== 'commentary' &&
+          !(item.kind === 'filing' && item.state === 'reading') && !!text.trim() && text !== item.result;
+        const toolKey = tools && JSON.stringify([tools,!!item.approval]);
+        if (previous?.who === who && previous.text === text && previous.count === count &&
+            previous.index === index && previous.toolKey === toolKey && previous.phase === phase &&
+            previous.canExport === canExport && (!canExport || previous.revision === item.revision)) return;
+        row.chatLine = {who,text,count,index,canExport,revision:item.revision,toolKey,phase};
+        row.className = 'cx-' + who;
+        if (tools) {
+          toolSteps(row,tools,item.approval);
+        } else if (who === 'codex') {
+          row.classList.toggle('cx-commentary',phase === 'commentary');
+          row.replaceChildren(resultBody(text,index === null && caseRecord(item) ? item : null));
+          if (canExport || index === null) row.append(resultActions(item,text,index));
+        } else {
+          row.textContent = text + (count > 1 ? ' · ' + count + ' 次' : '');
+        }
+      });
+      working.hidden = !item.running || !!item.approval || !!transcript.querySelector('.cx-running');
+      if (!working.hidden && working.textContent !== item.phase) working.textContent = item.phase || '正在处理';
+      const model = catalog.find(m=>m.model === item.model)?.name || item.model;
+      phase.textContent = item.archived ? '已存本机' : [modeNames[item.mode || 'isolated'],model,strengths[item.effort] || item.effort].filter(Boolean).join(' · ');
+      updateElapsed(item);
+      const files = item.files_ready || [];
+      if (returns.dataset.files !== JSON.stringify(files)) {
+        returns.dataset.files = JSON.stringify(files);
+        returns.hidden = !files.length;
+        returns.replaceChildren(node('small','临时文件 · 请在会话到期前下载'),
+          ...files.map(name=>button('下载 '+name,()=>downloadFile(name),'wb-link')));
+      }
+      const refresh = first || last.running !== item.running || last.can_reply !== item.can_reply ||
+        last.model !== item.model || last.effort !== item.effort || !!last.approval !== !!item.approval;
+      last = item;
+      if (refresh) pickers.refresh();
+      const action = chat.querySelector('.cx-action');
+      const approval = item.approval;
+      const retry = item.kind === 'filing' && item.phase === '未收到草稿';
+      const actionKey = approval?.key || (retry ? 'retry-'+item.revision : '');
+      if (action.dataset.key !== actionKey) {
+        action.dataset.key = actionKey;
+        action.replaceChildren();
+        if (approval) {
+          const description = StellaTaskProgress.approvalPreview(item);
+          const buttons = node('div','','wb-compose-tools');
+          const decide = allow => control('approve',{key:approval.key,allow});
+          const filing = !!approval.fields.filing_draft;
+          buttons.append(button('拒绝',() => decide(false)),button(filing?'确认保存本地草稿':'确认本次操作',() => decide(true),'btn-primary'));
+          action.append(node('strong',filing?'已收到立案草稿，请核对后保存到本机。不会写入一张网。':approval.title + ' · 请核对内容'), description,buttons);
+        } else if (retry) {
+          action.append(node('strong','本轮结束，Stella 尚未收到可核对的草稿。可沿用本次材料重试，或在下方补充信息。'),
+            button('重新交回草稿',()=>control('reply',StellaTaskProgress.retryFiling(item)),'btn-primary'));
+        }
+      }
+      input.hidden = submit.hidden = (!item.can_reply && !item.running) || !!approval;
+      if (item.case_scope) input.placeholder = '可继续调阅原范围内的案件材料…';
+      attach.hidden = added.hidden = input.hidden || ['filing','archive','pdf_split'].includes(item.kind);
+      sendLabel.textContent = item.running ? '补充要求' : '继续对话';
+      submit.title = sendLabel.textContent + ' (Enter)';
+      stop.hidden = !item.running || !!approval?.fields.filing_draft;
+      reply.hidden = stop.hidden && input.hidden;
+      if (refresh) fitReply();
+      if (follow) {
+        const result = first && !item.running && !item.chat?.some(line=>line.who==='user') &&
+          [...transcript.children].find(row=>row.chatLine.index === null);
+        lines.scrollTop = result ? result.getBoundingClientRect().top - lines.getBoundingClientRect().top : lines.scrollHeight;
+      }
+      lines.onscroll();
+      if (keepReplyVisible && chat.getBoundingClientRect().bottom > innerHeight) chat.scrollIntoView({block:'end'});
+    };
+    return footer;
+  }
+  function scopeDetail(task) {
+    const line = node('small',task.case_scope,'wb-scope-summary');
+    if (task.case_names?.length) {
+      const names = task.case_names;
+      line.append(document.createTextNode(' · '+names.slice(0,4).join('、')+(names.length>4?' 等':'')));
+      if (names.length>4) line.title=names.join('\n');
+    }
+    return line;
+  }
+  function updateChat(task) {
+    if (task.case_scope) detail.querySelector('.wb-scope-summary')?.replaceWith(scopeDetail(task));
+    detailRevision = task.revision;
+    const title = detail.querySelector('.workbuddy-access-head strong');
+    title.textContent = task.running && !task.approval ? task.title : task.title + ' · ' + stateLabel(task);
+    title.classList.toggle('cx-live-title',!task.approval && task.state !== 'review');
+    const actions = detail.querySelector('.wb-task-actions');
+    if (actions && !task.drafting && !task.past) wb.workspace.actions(actions,task);
+    detail.querySelector('.cx-chat').update(task);
+  }
+  function workBuddyTime(task) {
+    const seconds = task.run_seconds;
+    return seconds == null ? '' : (seconds >= 60 ? Math.floor(seconds/60)+' 分 ' : '') + seconds%60+' 秒';
+  }
+  function receiptChat(task,header) {
+    const agent = codex ? 'Codex' : 'WorkBuddy';
+    const chat = node('div','','cx-chat');
+    const view = node('div','','cx-view');
+    const lines = node('div','','cx-lines');
+    lines.tabIndex = 0;
+    lines.setAttribute('role','region');
+    lines.setAttribute('aria-label',agent+' 任务对话');
+    header.firstChild.classList.add('cx-live-title');
+    header.firstChild.after(node('small',task.requested_model ? '预选模型 · '+task.requested_model : '', 'cx-phase'));
+    if (task.state !== 'cancelled' && (!task.past || task.request)) {
+      const user = node('div',task.request || task.title,'cx-user');
+      if (task.case || task.names?.length) user.append(node('small',[task.case?.title,...(task.names || [])].filter(Boolean).join(' · ')));
+      lines.append(user);
+    }
+    if (task.case_scope) lines.append(scopeDetail(task));
+    const assistant = node('div','','wb-assistant');
+    const logo = node('img');
+    logo.src = codex ? '/static/codex-brand.png' : '/static/workbuddy-brand.png';
+    logo.alt = '';
+    assistant.append(logo,node('strong',agent));
+    const status = node('div','','cx-status wb-process');
+    const steps = node('ol');
+    const toggle = button('',()=>{
+      steps.hidden = !steps.hidden;
+      toggle.setAttribute('aria-expanded',String(!steps.hidden));
+    },'cx-tool-summary');
+    const label = node('span');
+    const elapsed = node('span',workBuddyTime(task),'wb-duration');
+    const chevron = node('i','','wb-row-chevron');
+    toggle.append(label,elapsed,chevron);
+    steps.hidden = true;
+    toggle.setAttribute('aria-expanded','false');
+    status.append(toggle,steps);
+    lines.append(assistant,status);
+    function update(item) {
+      const history = item.steps || [];
+      const last = history.at(-1);
+      const working = item.state === 'reading';
+      const lastStep = last?.label.startsWith('领取 · ') ? '已领取任务' : last?.label;
+      const progress = working && lastStep ? ' · '+lastStep+(last.status==='failed'?'未完成':'') : '';
+      label.textContent = stateLabel(item) + progress;
+      elapsed.textContent = workBuddyTime(item);
+      toggle.classList.toggle('cx-running',working);
+      toggle.disabled = chevron.hidden = !history.length;
+      steps.replaceChildren(...history.map(event=>{
+        const li = node('li');
+        li.dataset.status = event.status;
+        li.append(node('time',event.at.slice(11,19)),node('span',event.label),
+          node('small',event.status==='failed'?'未完成':event.status==='running'?'处理中':event.count || '已完成'));
+        return li;
+      }));
+    }
+    update(task);
+    chat.update = update;
+    if (task.recovery_error) lines.append(node('small','本机未能暂存任务，服务重启可能中断，请保持 Stella 运行。'));
+    if (task.state === 'waiting') {
+      lines.append(node('p','请在 WorkBuddy 核对并发送。已发送时，请等待客户端领取任务。'));
+      retryActions(task, lines);
+    } else if (task.state === 'reading') {
+      lines.append(node('small','在此显示 Stella 收到的操作和结果。如需补充信息或授权，请在 WorkBuddy 中确认。'));
+    } else if (task.state === 'expired') {
+      lines.append(node('small',task.steps?.length ? '临时任务已结束。此处只保留操作记录，未保存的正文已清除。' : '临时任务已结束，没有收到可回看的操作记录。'));
+    }
+    view.append(lines);
+    chat.append(view);
+    detail.append(chat);
+    return lines;
+  }
+  function followWorkBuddy(task) {
+    const reply = node('div','','cx-reply wb-next-task');
+    const input = node('textarea');
+    input.rows = 2;
+    input.placeholder = '继续提问，或说明需要修改的地方…';
+    input.setAttribute('aria-label','基于回答继续提问');
+    const next = button('',()=>{
+      if (!input.value.trim()) return;
+      if (detail.classList.contains('wb-focus')) detail.querySelector('.wb-fullscreen').click();
+      prefill({kind:'custom', text:input.value.trim(), answer:task.result, layout:task.layout,
+        caseId:task.case?.case_id,caseTitle:task.case?.title});
+    },'cx-send');
+    next.title = '带入新任务并核对';
+    next.setAttribute('aria-label',next.title);
+    next.append(icon('send'));
+    next.disabled = true;
+    input.oninput = ()=>{rememberReply(task,input);next.disabled = !input.value.trim();};
+    input.onkeydown = e=>{
+      if (e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229) {
+        e.preventDefault();next.click();
+      }
+    };
+    const controls = node('div','','cx-controls');
+    controls.append(node('small','将附上本次回答，在新任务中核对后发送'),next);
+    reply.append(input,controls);
+    detail.querySelector('.cx-chat').append(reply);
+  }
+  function renderDetail(task) {
+    mode = task.state;
+    detailRevision = task.revision ?? -1;
+    const bar = node('div','','wb-compose-tools'), msg = node('p');
+    msg.setAttribute('role','status');
+    const header = node('div','','workbuddy-access-head');
+    header.append(node('strong',task.title + ' · ' + stateLabel(task)),button('收起', () => {
+      const old = selected;
+      closeDetail();
+      list.querySelector('[data-id="' + old + '"]')?.focus();
+    },'wb-link'));
+    detail.hidden = false;
+    detail.classList.add('cx-detail');
+    const thread = codex && task.state !== 'expired';
+    detail.classList.toggle('wb-conversation',!thread);
+    detail.replaceChildren(header);
+    const screen = button(detail.classList.contains('wb-focus') ? '退出全屏' : '全屏对话',()=>{
+      const lines = detail.querySelector('.cx-lines');
+      const pinned = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
+      const full = detail.classList.toggle('wb-focus');
+      screen.replaceChildren(icon('expand'),full ? '退出全屏' : '全屏对话');
+      if (pinned) lines.scrollTop = lines.scrollHeight;
+      lines.onscroll?.();
+      screen.focus({preventScroll:true});
+      if (!full) detail.scrollIntoView({block:'nearest'});
+    },'wb-link');
+    screen.prepend(icon('expand'));
+    screen.classList.add('wb-fullscreen');
+    header.lastChild.before(screen);
+    wb.workspace.historyBack(header,task);
+    if (hasProgress(task)) header.append(button(task.kind === 'filing' ? '在自动化立案中查看' : '在新建案件中查看',
+      () => openProgress(task),'wb-link'));
+    const output = thread ? renderChat(task,header,msg) : receiptChat(task,header);
+    if(task.draft_result && mode==='done') drafts.result(output,task.draft_result,task);
+    else if (!codex && task.result && mode === 'done') {
+      const report = caseRecord(task) ? document.createDocumentFragment() : node('section','','wb-report');
+      report.append(resultBody(task.result,task,true),resultActions(task,task.result));
+      output.append(report);
+      if (!caseRecord(task) && !task.receipt && task.kind!=='pdf_split') followWorkBuddy(task);
+    } else if (task.result && mode !== 'done') output.append(node('p',task.result));
+    const actions=node('div','','wb-task-actions');
+    output.append(actions);
+    if(!codex && !task.drafting && !task.past) wb.workspace.actions(actions,task);
+    if (task.study && mode === 'done') {
+      if (task.study.searched.length) output.append(node('small','已检索本地来源 · ' + task.study.searched.join('、')));
+    }
+    if (task.receipt) {
+      const counts = Object.entries(task.receipt.saved_fields || {}).filter(([,n]) => n).map(([key,n]) => key + ' ' + n);
+      output.append(node('p',(task.kind === 'archive' ? '已归档 ' + task.saved + ' 份原件' : '已保存') + (counts.length ? ' · ' + counts.join(' · ') : '')));
+      if (task.kind === 'create_case') output.append(node('p','材料原件未自动归档。'));
+      if (task.receipt.vector_message) output.append(node('p',task.receipt.vector_message));
+      if (task.receipt.filing_id) {
+        output.append(node('p','已回填本地表单和材料清单，尚未写入一张网。'));
+        bar.append(button('打开自动化立案核对', () => openFiling(task.receipt.filing_id), 'btn-primary'));
+      }
+      const link = wb.activityLink(task.receipt.open_in_stella,task.title);
+      if (link) bar.append(link);
+    }
+    if (task.draft && mode === 'review') {
+      if (hasProgress(task)) {
+        // Do not offer a second submit button backed by the unedited original.
+        detail.append(node('strong',task.draft.title),node('p','在新建案件页选择委托人、调整识别结果并确认建案。'));
+        bar.append(button('核对建案草稿',()=>openProgress(task),'btn-primary'));
+      } else StellaTaskProgress.renderReview(task,detail,bar,fields => change(task,'confirm',fields,msg));
+    }
+    if ((!task.running && running(mode) && !task.approval) || mode === 'review') {
+      const cancel = button('取消任务', () => {
+        cancel.replaceWith(button('确认取消任务', () => change(task,'cancel',{},msg)),button('继续保留', () => {
+          bar.replaceChildren(...original);
+          msg.textContent = '';
+        }));
+        msg.textContent = '取消后停止本次交接，已读取的内容和已保存的记录无法撤回。';
+      });
+      bar.append(cancel);
+      const original = Array.from(bar.children);
+    }
+    output.append(bar);
+    detail.append(msg);
+    if (thread) updateChat(task);
+    const draft = !task.past && replyDrafts.get(task.id);
+    if (draft) {
+      const input = detail.querySelector('.cx-reply textarea');
+      const picker = detail.querySelector('.cx-reply input[type=file]');
+      if (input) {
+        input.value = draft.text;
+        if (picker && draft.files?.length) {
+          picker.files = draft.files;
+          picker.onchange();
+        }
+        input.oninput();
+      }
+    }
+  }
+  async function openDetail(id, focus) {
+    const version = ++detailSeq;
+    const row = rows.find(item=>item.id===id);
+    if (!codex && focus) {
+      resumeStamp = 0;
+      try {
+        if (row?.launched_at) sessionStorage.setItem(openStamp,String(row.launched_at));
+        else sessionStorage.removeItem(openStamp);
+      } catch {}
+    }
+    selected = id;
+    for (const b of list.querySelectorAll('.wb-task-row[aria-expanded]')) {
+      b.setAttribute('aria-expanded', String(b.dataset.id === id));
+      const entry = b.closest('.wb-split-row') || b;
+      if (b.dataset.id === id && entry.nextElementSibling !== detail) entry.after(detail);
+    }
+    if (focus) {
+      detail.hidden = false;
+      detail.textContent = '正在读取任务…';
+    }
+    try {
+      const task = row?.past ? {...row,...await api('details',{id,past:true}),
+        ...(row.archived ? await api('saved',{id}) : {})} : await api('details',{id});
+      if (version !== detailSeq || !active) return;
+      if (codex && !task.past && !focus && mode === task.state && detail.querySelector('.cx-chat')) {
+        updateChat(task);
+      } else if (!codex && !focus && mode === 'reading' && task.state === mode && detail.querySelector('.cx-chat')) {
+        if (task.case_scope) detail.querySelector('.wb-scope-summary')?.replaceWith(scopeDetail(task));
+        detail.querySelector('.cx-chat').update(task);
+      } else {
+        const lines = !focus && detail.querySelector('.cx-lines');
+        const expandedSteps = !focus && detail.querySelector('.wb-process [aria-expanded=true]');
+        const position = lines && lines.scrollHeight - lines.clientHeight - lines.scrollTop >= 40 ? lines.scrollTop : null;
+        const input = !focus && detail.querySelector('.cx-reply textarea');
+        const focused = input && document.activeElement === input;
+        renderDetail(task);
+        if (expandedSteps) detail.querySelector('.wb-process button')?.click();
+        const next = detail.querySelector('.cx-reply textarea');
+        if (focused && next) next.focus({preventScroll:true});
+        if (position !== null && next) {
+          const view = detail.querySelector('.cx-lines');
+          view.scrollTop = position;
+          view.onscroll?.();
+        }
+      }
+    } catch (error) {
+      if (version !== detailSeq) return;
+      detail.hidden = false;
+      detail.textContent = error.message;
+    }
+    if (focus) {
+      detail.focus({preventScroll:true});
+      detail.scrollIntoView({block:detail.offsetHeight > innerHeight ? 'start' : 'nearest'});
+    }
+  }
+  function renderRows() {
+    const old = document.activeElement?.dataset.id;
+    const pending = rows.filter(wb.workspace.needsMe);
+    wb.workspace.attention(pending);
+    const limit = 8;
+    const shown = rows.slice(0,limit);
+    // Keep an open review mounted even when reached from an older task in history.
+    const current = rows.find(row => row.id === selected);
+    if (current && !shown.includes(current)) {
+      shown.pop();
+      shown.push(current);
+    }
+    const more = get('more-tasks');
+    const firstHidden = rows.find(row=>!shown.includes(row));
+    more.hidden = !firstHidden;
+    more.onclick = () => wb.workspace.moreTasks(firstHidden);
+    // Keep the form mounted across timer refreshes so selection and keyboard focus survive.
+    if (!list.contains(detail) || !current) list.replaceChildren();
+    else for (const row of list.querySelectorAll(':scope > .wb-task-row,:scope > .wb-split-row')) row.remove();
+    if (!rows.length) {
+      const empty = node('div', '', 'wb-empty-tasks');
+      const hint = node('p');
+      hint.textContent = '暂无近期任务，已保存的成果可在「任务与历史」查看。';
+      empty.append(icon('recent'), hint);
+      list.append(empty);
+    }
+    let beforeDetail = !!current && list.contains(detail);
+    for (const row of shown) {
+      const jobId = !codex && row.receipt?.filing_id;
+      const b = button('', () => {
+        if (!codex && row.claimed_at) handoff()?.takeClaim([row]);
+        if (jobId) return openFiling(jobId);
+        if (selected === row.id && !detail.hidden) closeDetail();
+        else openDetail(row.id,true);
+      }, 'wb-task-row');
+      b.dataset.id = row.id;
+      b.dataset.state = row.state;
+      if (!jobId) {
+        b.setAttribute('aria-expanded', String(selected === row.id));
+        b.setAttribute('aria-controls','wb-detail');
+      }
+      const remaining = Math.ceil(row.remaining / 60);
+      const symbol = node('span', '', 'wb-row-symbol');
+      symbol.dataset.icon = ({study:'research', custom:'notes'})[row.kind] || row.kind;
+      symbol.append(icon(symbol.dataset.icon));
+      const body = node('span', '', 'wb-row-body');
+      const meta = [row.past ? row.created_at.slice(5,16).replace('T',' ') : row.created_at.slice(11,16)];
+      if (row.case_total) meta.push('已调阅 '+row.case_opened+' / '+row.case_total+' 份原件');
+      if (row.pdf_pages) meta.push(row.pdf_read == null ? '整份 PDF · '+row.pdf_pages+' 页' : '已提供 '+row.pdf_read+' / '+row.pdf_pages+' 页');
+      else if (row.count) meta.push(row.count + (row.case_total ? ' 份附件' : ' 份材料'));
+      if (row.past) meta.push(row.archived ? '已存本机' : '仅保留操作记录');
+      else if (row.recovery_error) meta.push('暂存失败，重启可能中断');
+      else if (row.save_error) meta.push('保存失败，请重试');
+      else if (row.saved_id) meta.push('已存本机');
+      else if (!['failed','cancelled'].includes(row.state)) meta.push((codex ? '会话有效期还剩 ' : '剩余 ') + remaining + ' 分钟');
+      if (row.subject) meta.unshift(row.title);
+      const title = node('strong', row.subject || row.title);
+      title.title = title.textContent;
+      body.append(title, node('small', meta.join(' · ')));
+      const state = node('span', jobId ? '核对立案材料' : stateLabel(row), 'wb-row-status');
+      state.title = state.textContent;
+      b.append(symbol, body, state,
+        jobId ? icon('arrow') : node('span', '', 'wb-row-chevron'));
+      let entry = b;
+      if (row.kind === 'pdf_split' && row.state === 'done') {
+        entry = node('div','','wb-split-row');
+        entry.append(b,wb.workspace.splitLinks(row,!!row.archived));
+      }
+      if (beforeDetail) detail.before(entry);
+      else list.append(entry);
+      if (row.id === selected) beforeDetail = false;
+      if (old === row.id) b.focus({preventScroll:true});
+    }
+  }
+  function update(items,past=[]) {
+    if (!active) return;
+    for (const id of replyDrafts.keys()) {
+      if (!items.some(t=>t.id===id && !['cancelled','expired','failed'].includes(t.state))) replyDrafts.delete(id);
+    }
+    list.style.minHeight = '';
+    items = [...items,...past].sort((a,b)=>b.created_at.localeCompare(a.created_at));
+    const current = items.find(t => t.id === selected);
+    if (selected && !current) closeDetail();
+    if (preparedId && !items.some(t => t.id === preparedId && t.state === 'waiting')) {
+      preparedId = '';
+      prepared.hidden = true;
+      prepared.replaceChildren();
+      if (!busy) notice();
+    }
+    const fingerprint = data => data.map(t => [t.id,t.state,t.phase,t.draft_status,t.running,t.pdf_read,t.case_opened,t.saved,t.saved_id,t.save_error,t.recovery_error,Math.ceil(t.remaining / 60)].join(':')).join(',');
+    const previous = rows.find(t => t.id === selected);
+    const saveChanged = current && previous && (previous.saved_id !== current.saved_id || previous.keep !== current.keep);
+    const dirty = !list.children.length || fingerprint(items) !== fingerprint(rows);
+    rows = items;
+    if (dirty) renderRows();
+    if (codex && current) updateElapsed(current);
+    if (!codex && current) {
+      const duration = detail.querySelector('.wb-duration');
+      if (duration) duration.textContent = workBuddyTime(current);
+    }
+    if (current && (saveChanged || current.state !== mode || current.case_opened !== previous?.case_opened ||
+        (!codex && current.state === 'reading' && current.step_version !== previous?.step_version) ||
+        (codex && !current.past && current.revision !== detailRevision)) && !detail.inert) void openDetail(current.id,false);
+    const track = tracking();
+    if (track) for (const t of rows.filter(t => codex ? t.running : running(t.state))) track(t);
+    if (!codex && visible && !document.hidden && (!hostTab || hostTab.classList.contains('active'))) {
+      const claim = handoff()?.takeClaim(items);
+      const resume = !selected && resumeStamp && items.find(t=>t.launched_at === resumeStamp);
+      const target = claim || resume;
+      if (target && !target.receipt?.filing_id && target.id !== selected) {
+        if (!list.querySelector('[data-id="'+target.id+'"]')) { selected=target.id; renderRows(); }
+        void openDetail(target.id,true);
+      }
+      resumeStamp = 0;
+    }
+    schedule();
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (!active || !visible || document.hidden) return;
+    const next = Math.min(...rows.map(t => t.past ? t.expires ? Math.max(1000,t.expires*1000-Date.now()+1000) : Infinity : t.remaining*1000+1000),60000);
+    if (codex && window.frameElement?.closest('.tab-page:not(.active)')) return;
+    if (codex && rows.some(t => t.running)) {
+      timer = setTimeout(refresh, rows.some(t => t.running && t.id === selected) ? 600 : 2200);
+    } else if (rows.length) timer = setTimeout(refresh, !tracking() && rows.some(t => running(t.state)) ? 3500 : next);
+  }
+  async function refresh(explicit = false) {
+    // A desktop web view may still report hidden when it switches agents.
+    // Load the selected list once. Only a visible page may keep polling.
+    if (!active || !visible || (document.hidden && !explicit)) return;
+    const version = ++updateSeq;
+    clearTimeout(timer);
+    try {
+      const data = await api('recent');
+      if (version === updateSeq) update(data.items,data.past);
+    } catch {
+      if (version !== updateSeq) return;
+      if (!rows.length) {
+        list.style.minHeight = '';
+        list.textContent = '暂时无法读取最近任务，正在重试…';
+      }
+      if (active && visible && !document.hidden) timer = setTimeout(refresh,3500);
+    }
+  }
+  const hostTab = window.frameElement?.closest('.tab-page');
+  if (hostTab) new MutationObserver(() => {
+    if (hostTab.classList.contains('active')) void refresh();
+    else clearTimeout(timer);
+  }).observe(hostTab,{attributes:true,attributeFilter:['class']});
+  get('refresh-tasks').onclick = () => refresh(true);
+  document.addEventListener('visibilitychange', () => document.hidden ? clearTimeout(timer) : refresh());
+  window.addEventListener('focus', () => { if (rows.length && !detail.inert) void refresh(); });
+  window.addEventListener('apex:workbuddy-tasks', e => {
+    if (!codex && active && visible) { ++updateSeq; update(e.detail.items || e.detail,e.detail.past); }
+  });
+  wb.tasks = {
+    select, shortcut, prefill, models, defaultPicker, api, resultBody, resultActions, resultLink, chatLines, choose, refresh, stateLabel,
+    caseKinds:Object.keys(caseGuides),
+    draft:()=>({text:request.value,kind,layout,
+      ...(workflow ? {kind:'case_workflow',workflow:workflow.id,savedInstruction:true,
+        choice:workflow.choice,diagramTemplates:workflow.diagramTemplates} : {}),
+      modelChoice:codex ? {...pendingChoice} : null,
+      sources:study ? [...study.sources].filter(k=>k!=='article') : [],
+      settings:study ? {format:study.format,side:study.side,filters:[...study.filters]} : null}),
+    setLayout,
+    async jump(id, fromHistory=false) {
+      const cx=codex;
+      await wb.showPage('wb-quick-title');
+      if (cx!==codex || !visible) return;
+      const row=rows.find(t=>t.id===id);
+      if (!row) return window.showToast('找不到这项任务，请在「本机保存」或「操作明细」中查看。','error');
+      if (!codex && row.receipt?.filing_id) return openFiling(row.receipt.filing_id);
+      const reuse=fromHistory && selected===id && !detail.hidden && detail.querySelector('.cx-chat');
+      selected=id;
+      renderRows();
+      await openDetail(id,!reuse);
+      if (fromHistory && selected===id && visible && cx===codex) {
+        if(reuse) {
+          const header=detail.querySelector('.workbuddy-access-head');
+          if(header) wb.workspace.historyBack(header,row);
+          detail.scrollIntoView({block:'nearest'});
+        }
+        const input=detail.querySelector('.cx-reply:not([hidden]) textarea:not([hidden])');
+        if(input) {
+          input.focus({preventScroll:true});
+          input.scrollIntoView({block:'nearest'});
+        }
+      }
+    },
+    busy:() => busy || savingDefault || detail.inert,
+    page(show) {
+      visible = show;
+      if (show) return refresh(true);
+      else { if (fullDialog.open) fullDialog.close('cancel'); questionScope.cancel(); closePicker(); closeLibrary(); closeCases(); clearTimeout(timer); }
+    },
+    configure(enable,cx=false,choices=[],saved={}) {
+      if (!enable || cx!==codex) replyDrafts.clear();
+      if (!enable) drafts.discardPaused();
+      else if (cx!==codex) drafts.switchPausedAgent();
+      const changed = defaults[shortcut()] !== saved[shortcut()];
+      defaults = saved;
+      if (!cx) wbCatalog = choices;
+      if (active === enable && codex === cx) {
+        if (changed) { selectedShortcut = null; applyDefault(); }
+        return showWorkBuddyModel();
+      }
+      selectedShortcut = null;
+      get('attention').hidden=true;
+      const switching = cx !== codex;
+      ++materialDraft;
+      if (switching) closeDetail();
+      codex = cx;
+      if (switching) {
+        splitPDF = null;
+        if (fullDialog.open) fullDialog.close('cancel');
+        if (executionMode === 'full') executionMode = 'native';
+        questionScope.render(null);
+        ++updateSeq;
+        clearTimeout(timer);
+        closeCases();
+        closeLibrary();
+        clearChoice();
+        // Reserve the previous list's footprint until the new agent's first response.
+        list.style.minHeight = list.getBoundingClientRect().height + 'px';
+        rows = [];
+        list.replaceChildren();
+        get('more-tasks').hidden = true;
+        prepared.hidden = true;
+        prepared.replaceChildren();
+        preparedId = '';
+        notice();
+        group = 'views';
+        groups.querySelector('[data-group=cases]').hidden = cx;
+        closePicker();
+      }
+      active = enable;
+      wbModels.hidden = cx || !enable;
+      modelList.hidden = !cx || !enable;
+      if (cx && enable) {
+        applyDefault();
+        if (!catalog.length && choices.length) models(choices,true);
+        void loadModels();
+      }
+      if (!enable) closePicker();
+      if (!cx || !enable) {
+        ++modelRequest;
+        catalog = [];
+      }
+      get('quick').classList.toggle('wb-enhanced',enable);
+      get('task-home').hidden = get('recent').hidden = get('category-slot').hidden = !enable;
+      get('note').hidden = enable;
+      if (enable) {
+        get('category-slot').append(get('categories'));
+        compose();
+      } else {
+        ++updateSeq;
+        clearChoice();
+        clearTimeout(timer);
+        closeCases();
+        closeDetail();
+        rows = [];
+        if (!switching) {
+          files = [];
+          target = null;
+          resetOptions();
+          kind = 'custom';
+          request.value = '';
+        }
+        prepared.hidden = true;
+        prepared.replaceChildren();
+        list.replaceChildren();
+        chips.replaceChildren();
+        materials.replaceChildren();
+        notice();
+        get('note').after(get('categories'));
+      }
+    }
+  };
+})();

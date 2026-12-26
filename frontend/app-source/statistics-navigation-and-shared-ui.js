@@ -221,15 +221,6 @@ function formatDate(iso) {
   return `${y}-${m}-${dd}`;
 }
 
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
 const FINDER_TAG_COLORS = new Set(['red', 'orange', 'blue', 'yellow', 'green', 'purple', 'gray']);
 
 function renderFinderTagDots(tags) {
@@ -330,7 +321,7 @@ function renderBodyContentWithToc(raw, isWebArticle = false) {
 function renderStoredArticleBody(article) {
   const template = articleBodyTemplate(article.content);
   const fragment = template.content;
-  const toc = prepareArticleTocDom(fragment, article.source_type === 'url');
+  const toc = prepareArticleTocDom(fragment, article.source_type === 'url', article.toc_positions);
   if (!/\.pdf$/i.test(article.source_filename || '') || !Number(article.id)) return {fragment, toc};
   fragment.querySelector('.body-empty')?.remove();
   if (fragment.textContent.replace(/[\s\u200b\ufeff]/g, '') ||

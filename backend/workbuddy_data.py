@@ -33,6 +33,10 @@ def _case_source(table, columns, match, link=CASE_LINK, *, date_column="created_
 
 
 SOURCES = {
+    "recent_articles": Source(
+        "SELECT id,id AS article_id,created_at AS record_date,title,source_type FROM articles",
+        ("title",), "/?open_article={article_id}", article_scoped=True,
+    ),
     "article_notes": Source(
         "SELECT n.id,n.article_id,n.created_at AS record_date,a.title,n.selected_text,n.content "
         "FROM notes n JOIN articles a ON a.id=n.article_id",
@@ -140,6 +144,24 @@ SOURCES = {
 }
 
 
+def deadline_preview(conn, start, end, offset):
+    """Page both authorized deadline projections together, earliest first."""
+    rows = conn.execute(f"""
+        WITH deadlines AS (
+            SELECT id,case_id,record_date,title,'保全' AS category
+            FROM ({SOURCES['preservation_deadlines'].sql})
+            UNION ALL
+            SELECT id,case_id,record_date,title,COALESCE(NULLIF(appeal_type,''),'上诉或异议') AS category
+            FROM ({SOURCES['appeal_deadlines'].sql})
+        )
+        SELECT case_id,record_date,substr(title,1,500) AS title,category
+        FROM deadlines WHERE date(record_date) BETWEEN ? AND ?
+        ORDER BY date(record_date),record_date,category,id LIMIT 13 OFFSET ?
+    """, (start, end, offset)).fetchall()
+    return {"items": [dict(row, open_in_stella=CASE_LINK.format(case_id=row["case_id"])) for row in rows[:12]],
+            "next_offset": offset + 12 if len(rows) > 12 else None, "start": start, "end": end}
+
+
 def _rows(conn, source, filters):
     fields = []
     values = []
@@ -186,7 +208,7 @@ def _invoice_rows(runtime, filters):
         for record in records:
             if not isinstance(record, dict):
                 continue
-            row = {field: str(record.get(field) or "")[:400] for field in columns}
+            row = {field: str(record.get(field) or "") for field in columns}
             day = (row["issue_time"] or row["exported_at"])[:10]
             if ((filters.get("start_date") and day < filters["start_date"])
                     or (filters.get("end_date") and (not day or day > filters["end_date"]))):
@@ -201,7 +223,7 @@ def _invoice_rows(runtime, filters):
     return result[offset:offset + filters["limit"] + 1]
 
 
-def _text_record(conn, kind, record_id, offset, origin, plain_text):
+def _text_record(conn, kind, record_id, offset, origin, plain_text, case_id=None):
     if kind == "article_text":
         row = conn.execute("SELECT id,title,content FROM articles WHERE id=?", (record_id,)).fetchone()
         link = f"{origin}/?open_article={record_id}"
@@ -209,7 +231,7 @@ def _text_record(conn, kind, record_id, offset, origin, plain_text):
         row = conn.execute(
             f"""SELECT r.id,r.display_name AS title,r.extracted_text AS content,r.case_id
             FROM case_manager_local_file_index r JOIN case_manager_cases c ON c.id=r.case_id
-            WHERE r.id=? AND {ACTIVE}""", (record_id,),
+            WHERE r.id=? AND {ACTIVE} AND (? IS NULL OR r.case_id=?)""", (record_id, case_id, case_id),
         ).fetchone()
         link = origin + FILE_LINK.format(case_id=row["case_id"]) if row else None
     if not row:
@@ -226,12 +248,19 @@ def readable_data(permissions):
 
 
 def read_user_data(conn, runtime: Path, kind, filters, origin, plain_text):
+    if kind == "article_text" and "article_id" in filters:
+        article_id = filters.pop("article_id")
+        if filters.setdefault("record_id", article_id) != article_id:
+            raise HTTPException(422, "article_id 与 record_id 必须指向同一篇文章。")
     if kind in ("article_text", "indexed_file_text"):
+        case_id = filters.pop("case_id", None) if kind == "indexed_file_text" else None
         if filters.get("record_id") is None or set(filters) - {"record_id", "char_offset", "limit", "offset"}:
             raise HTTPException(422, "读取正文时请提供 record_id，可选 char_offset。")
-        return _text_record(conn, kind, filters["record_id"], filters.get("char_offset", 0), origin, plain_text)
-    if "char_offset" in filters:
-        raise HTTPException(422, "只有正文读取支持 char_offset。")
+        return _text_record(conn, kind, filters["record_id"], filters.get("char_offset", 0), origin, plain_text, case_id)
+    # Resume long fields on the same filtered row; the SQL projection remains the allowlist.
+    position = filters.pop("char_offset", 0) or 0
+    if position and filters["limit"] != 1:
+        raise HTTPException(422, "续读长字段请传相同筛选条件、对应 offset 和 limit=1。")
     if filters.get("start_date") and filters.get("end_date") and filters["start_date"] > filters["end_date"]:
         raise HTTPException(422, "开始日期必须早于或等于结束日期。")
     source = SOURCES.get(kind)
@@ -241,7 +270,11 @@ def read_user_data(conn, runtime: Path, kind, filters, origin, plain_text):
         row = dict(raw)
         if "relative_path" in row:
             row["name"] = re.split(r"[/\\]", row.pop("relative_path"))[-1]
-        item = {key: (value[:700] if isinstance(value, str) else value) for key, value in row.items()}
+        item = {key: (value[position:position+12000] if isinstance(value, str) else value)
+                for key, value in row.items()}
+        if any(isinstance(value, str) and len(value) > position + 12000 for value in row.values()):
+            item["next_char_offset"] = position + 12000
+            item["row_offset"] = filters["offset"] + len(items)
         link = source.link if source else "/invoice-center"
         if "{case_id}" in link and not row.get("case_id"):
             link = "/case-manager?tab=todos" if kind == "completed_todos" else "/"

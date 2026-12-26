@@ -359,8 +359,9 @@
       const state = current;
       if (!state?.caseId) return;
       return run(state, '正在读取本案图稿和案卷目录…', async () => {
-        const result = await request(base(state));
-        const diagrams = result.diagrams || [];
+        const records = window.StellaCaseTaskResults;
+        const [result,rows] = await Promise.all([request(base(state)),records?.list(state.caseId,'case_visualization')]);
+        const {diagrams,selected} = await window.StellaCaseTaskDiagram.merge(state.caseId,result.diagrams||[],rows);
         if (dismissEdits) {
           if (!result.has_folder) throw new Error('案卷暂不可读取，当前草稿已保留。');
           state.dirty.delete(dismissEdits);
@@ -420,6 +421,10 @@
             state.targets.delete(diagram.id);
           }
         }
+        if (selected && !restored && (selected.requested || !state.deliverySeen)) {
+          window.StellaCaseTaskDiagram.apply(state,selected);
+          state.deliverySeen = selected.delivery.id;
+        }
         if (dismissEdits) stashDrafts(state);
         updateNotice(state, restored ? `已恢复 ${restored} 份未保存图稿` : '');
       });
@@ -440,6 +445,7 @@
         const result = await request(base(state) + '/recommend', 'POST', {
           ...scope(state), instruction:state.instruction.trim(),
         });
+        state.libraryAuthor = '';
         state.recommendations = result.recommendations || [];
         state.sourceWarnings = result.warnings || [];
         state.sources = result.sources || [];
@@ -482,6 +488,7 @@
       const original = active(state);
       if (!original || !state.bindingId || !state.hasFolder || state.conflicts.has(original.id)) return;
       await run(state, '正在重新读取案卷并生成图稿…', async () => {
+        if (original.delivery) await window.StellaCaseTaskResults.commit(original);
         const result = await request(base(state) + '/' + encodeURIComponent(original.id) + '/regenerate', 'POST', {
           revision:original.revision, binding_id:state.bindingId,
         });
@@ -517,6 +524,7 @@
       const diagram = active(state);
       if (!diagram || !state.dirty.has(diagram.id)) return;
       return run(state, '正在保存修改…', async () => {
+        if (diagram.delivery) await window.StellaCaseTaskResults.commit(diagram);
         const result = await request(base(state) + '/' + encodeURIComponent(diagram.id), 'PUT', {
           revision:diagram.revision, document:diagram.document,
           ...(state.bindingId ? {binding_id:state.bindingId} : {}),
@@ -537,6 +545,7 @@
         id, {x:Math.max(0,Math.min(positionLimit,Math.round(x))),y:Math.max(0,Math.min(positionLimit,Math.round(y)))},
       ])) : undefined;
       return run(state, '正在以当前草稿为基础调整…', async () => {
+        if (diagram.delivery) await window.StellaCaseTaskResults.commit(diagram);
         const result = await request(base(state) + '/' + encodeURIComponent(diagram.id) + '/revise', 'POST', {
           revision:diagram.revision, document:diagram.document, instruction, positions,
           ...(choice.kind === 'document' ? {} : {target:choice}),
@@ -557,6 +566,7 @@
         await run(state, '正在删除图稿…', async () => {
           const query = new URLSearchParams({revision:diagram.revision});
           if (state.bindingId) query.set('binding_id',state.bindingId);
+          if (diagram.delivery) await window.StellaCaseTaskResults.commit(diagram);
           await request(base(state) + '/' + encodeURIComponent(diagram.id) + '?' + query, 'DELETE');
           state.diagrams = state.diagrams.filter(item => item.id !== diagram.id);
           state.dirty.delete(diagram.id);
@@ -588,14 +598,14 @@
       const state = current;
       const diagram = active(state);
       options.actions.innerHTML = diagram ? button('setup', state.setup ? '返回图稿' : icon('plus') + '新建示意图', 'data-v-lock', state.setup ? 'workflow-tool' : 'workflow-tool export-trigger') : '';
-      if (!state.caseId) {
+      if (!state.caseId && !diagram?.delivery && !state.libraryAuthor) {
         root.innerHTML = '<p class="panel empty-state">先选择一个案件，再使用诉讼可视化。</p>';
         return;
       }
       root.innerHTML = `<section class="panel cv-workbench" aria-label="诉讼可视化工作区">
         <p class="cv-notice" data-v-part="notice" role="status" aria-live="polite"></p>
         ${!state.loaded && state.error ? button('refresh', '重试') : ''}
-        ${!state.setup && state.batchWarnings.length ? `<div class="cv-batch-warning">${warningMarkup(state.batchWarnings,'本次生成提示',true)}</div>` : ''}
+        ${(!state.setup || state.libraryAuthor) && state.batchWarnings.length ? `<div class="cv-batch-warning">${warningMarkup(state.batchWarnings,'本次生成提示',true)}</div>` : ''}
         ${state.loaded ? state.setup ? setupMarkup(state) : editorMarkup(state) : ''}
         ${state.generating ? `<div class="cv-generation-overlay stella-loader-enter" data-v-part="generation-status" tabindex="-1" role="status" aria-live="polite">
           <div class="cv-generation-card"><div class="cv-generation-dots" data-v-part="generation-dots" aria-hidden="true"></div>
@@ -625,7 +635,7 @@
       const categories = [...new Set(state.templates.map(template => template.category).filter(Boolean))];
       return `<div class="cv-setup">
         <section class="cv-library" aria-labelledby="cv-library-title">
-          <header class="cv-section-heading"><div><h3 id="cv-library-title">模板库 <small>${state.templates.length} 种</small></h3></div>
+          <header class="cv-section-heading"><div><h3 id="cv-library-title">模板库 <small>${state.templates.length} 种${state.libraryAuthor?' · 由 '+esc(state.libraryAuthor)+' 生成':''}</small></h3></div>
             <input class="cv-search" data-v-input="search" type="search" aria-label="搜索模板" placeholder="搜索模板" value="${esc(state.query)}" data-v-lock>
           </header>
           <div class="cv-categories" role="group" aria-label="模板分类">
@@ -642,7 +652,7 @@
           ${state.hasFolder ? `<section class="cv-file-scope" aria-label="案卷材料" data-v-part="file-scope">${fileScopeMarkup(state)}</section>`
             : `<div class="cv-binding"><span>当前案件缺少可用的绑定案卷</span>${options.chooseFolder ? button('bind', '绑定案卷', 'data-v-lock') : ''}</div>`}
           <div data-v-part="setup-feedback">${setupFeedback(state)}</div>
-          <p class="cv-meta">推荐与生成会将所用材料的相关内容发送给当前配置的 AI。</p>
+          <p class="cv-meta">直接提交会将相关材料发送给当前配置的 AI。${window.StellaCaseTaskEntry ? '交给任务中心时，请核对或补选原件。' : ''}</p>
           <div class="cv-actions">
             ${button('recommend', icon('search') + '推荐模板', 'data-v-lock', 'cv-tool')}
             ${button('generate', '生成图稿', 'data-v-lock', 'primary cv-tool')}
@@ -1097,7 +1107,7 @@
       const previewAllowed = current.hasFolder && !current.conflicts.has(current.active);
       if (!sources.length) return '<p class="cv-meta cv-no-references">图稿暂无材料出处。</p>';
       const source = entry => `<li>
-        ${previewAllowed ? button('open-source', icon('document') + esc(fileName(entry.path)), `data-v-value="${esc(entry.id)}" title="${esc(entry.path)}"`, 'small cv-source-button')
+        ${previewAllowed && (entry.verified!==false || entry.bound) ? button('open-source', icon('document') + esc(fileName(entry.path)), `data-v-value="${esc(entry.id)}" title="${esc(entry.path)}"`, 'small cv-source-button')
           : `<strong title="${esc(entry.path)}">${esc(fileName(entry.path))}</strong>`}
         ${entry.locator ? `<span>${esc(entry.locator)}</span>` : ''}
         ${entry.quote ? `<blockquote>${esc(entry.quote)}</blockquote>` : ''}
@@ -1113,6 +1123,28 @@
       </details>`;
     }
 
+    function taskDraft(action) {
+      const state = current;
+      const diagram = active(state);
+      if (action === 'regenerate' || action === 'revise') {
+        const revision = action === 'revise';
+        const choice = target(state);
+        const selected = revision && choice.kind !== 'document' ? '选中对象：' + JSON.stringify(choice) : '';
+        return options.caseTask({
+          diagramTemplates:[diagram.template_id],
+          paths:revision ? [] : (diagram.document.sources || []).map(item=>item.path),
+          text:['已选模板：'+state.templates.find(item=>item.id===diagram.template_id).name,revision ? revInstruction(state) : '请根据原图稿及其出处重新制图。',selected].filter(Boolean).join('\n'),
+          content:JSON.stringify(diagram.document,null,2), name:'当前图稿.txt'
+        });
+      }
+      const recommending = action === 'recommend';
+      const templates = state.templates.filter(item=>recommending || state.marked.has(item.id)).map(item=>item.name);
+      const goal = recommending ? '本次先推荐适合的图稿模板并说明理由。可选模板：' : '已选模板：';
+      return options.caseTask({paths:[...state.paths],diagramTemplates:recommending ? null : [...state.marked],
+        text:[templates.length && goal+templates.join('、'),
+        state.instruction.trim()].filter(Boolean).join('\n')});
+    }
+
     function refreshControls() {
       const state = current;
       const diagram = active(state);
@@ -1124,6 +1156,8 @@
       const disable = (action,test) => {
         const element = root.querySelector(`[data-v-action="${action}"]`);
         if (element) element.disabled = Boolean(state.busy) || test;
+        if (element && options.caseTask && ['recommend','generate','regenerate','revise'].includes(action))
+          window.StellaCaseTaskEntry?.(element, () => taskDraft(action));
         return element;
       };
       const scopeBlocked = !state.hasFolder || state.scopeNeedsReview || state.choosingFiles;
@@ -1137,13 +1171,15 @@
       disable('undo',state.conflicts.has(diagram.id) || !state.undo.get(diagram.id)?.length);
       disable('revise',conflicted || !revInstruction(state).trim());
       disable('review',conflicted || !state.bindingId);
-      disable('svg',conflicted || !state.bindingId);
-      disable('png',conflicted || !state.bindingId);
+      disable('svg',!diagram.delivery && (conflicted || !state.bindingId));
+      disable('png',!diagram.delivery && (conflicted || !state.bindingId));
       const hasChanges = state.dirty.has(diagram.id);
       disable('save',conflicted || !hasChanges);
       disable('remove-draft',conflicted);
       get('save-state').textContent = hasChanges ?
         state.unbacked ? '有未保存的修改，请在关闭前保存' : '有未保存的修改' : '已保存';
+      if (diagram.generated_by) get('save-state').textContent = '由 '+diagram.generated_by+' 生成' +
+        (hasChanges ? ' · '+get('save-state').textContent : '');
       get('stage-title').textContent = diagram.document.title;
     }
 
@@ -1362,7 +1398,7 @@
       const binding = state.bindingId;
       const endpoint = base(state) + '/' + encodeURIComponent(diagramId) + '/review';
       const readController = new AbortController();
-      const readReview = () => request(endpoint,'POST',{revision:diagram.revision,binding_id:binding},readController.signal);
+      const readReview = async () => { await window.StellaCaseTaskResults?.commit(diagram); return request(endpoint,'POST',{revision:diagram.revision,binding_id:binding},readController.signal); };
       const dialog = document.createElement('dialog');
       dialog.className = 'cv-dialog cv-preview cv-review';
       dialog.dataset.vPart = 'review';
@@ -1756,7 +1792,7 @@
     async function openSource(id,opener,reviewSource) {
       const state = current;
       const source = active(state)?.document.sources?.find(item => item.id === id);
-      if (!source) return;
+      if (!source || source.verified===false && !source.bound) return;
       const path = reviewSource?.preview_path || source.path;
       const versionState = reviewSource?.version_state;
       if (options.openSource) return options.openSource(path,source.locator);
@@ -1976,31 +2012,10 @@
       const renderer = window.StellaCaseVisualizationRenderer;
       const query = new URLSearchParams({format,revision:diagram.revision,binding_id:state.bindingId,
         citations:Boolean(renderOptions.citationIndex)});
+      if (diagram.delivery) await window.StellaCaseTaskResults.commit(diagram);
       const urlPath = `${base(state)}/${encodeURIComponent(diagram.id)}/export?${query}`;
       const save = blob => allowed() ? request(urlPath,'POST',blob) : null;
-      const svg = new Blob([renderer.serialize(diagram.document,renderOptions)], {type:'image/svg+xml;charset=utf-8'});
-      if (format === 'svg') return save(svg);
-      const url = URL.createObjectURL(svg);
-      try {
-        const image = new Image();
-        await new Promise((resolve,reject) => {
-          image.onload = resolve;
-          image.onerror = () => reject(new Error('无法生成 PNG，请尝试导出 SVG'));
-          image.src = url;
-        });
-        const width = image.naturalWidth;
-        const height = image.naturalHeight;
-        const scale = Math.min(2,8192 / Math.max(width,height),Math.sqrt(20000000 / (width * height)));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1,Math.round(width * scale));
-        canvas.height = Math.max(1,Math.round(height * scale));
-        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
-        const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
-        if (!blob) throw new Error('无法生成 PNG，请尝试导出 SVG');
-        return await save(blob);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      return save(await renderer.exportBlob(diagram.document,format,renderOptions));
     }
 
     async function exportDiagram(format) {
@@ -2010,6 +2025,15 @@
       if (state.dirty.has(diagram.id)) return updateNotice(state,'请先保存当前修改，再导出图稿。',true);
       const renderOptions = {presentation:view.presentation || presentation(state),showUncertain:state.showUncertain};
       await run(state, `正在导出 ${format.toUpperCase()}…`, async () => {
+        if (diagram.delivery && !state.hasFolder) {
+          const blob=await window.StellaCaseVisualizationRenderer.exportBlob(diagram.document,format,renderOptions);
+          const link=document.createElement('a');
+          link.href=URL.createObjectURL(blob);
+          link.download=diagram.document.title+'.'+format;
+          link.click();
+          setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+          return;
+        }
         const file = await downloadDiagram(state,diagram,format,renderOptions);
         updateNotice(state,exportNotice(file));
       },diagram.id);
@@ -2030,6 +2054,7 @@
       const renderOptions = {presentation:view.presentation || presentation(state),showUncertain:state.showUncertain};
       const bindingId = state.bindingId;
       const controller = new AbortController();
+      if (diagram.delivery) await window.StellaCaseTaskResults.commit(diagram);
       const endpoint = base(state) + '/' + encodeURIComponent(diagram.id) + '/review';
       const fetchReview = () => request(endpoint,'POST',{revision:diagram.revision,binding_id:bindingId},controller.signal);
       const names = new Map();
@@ -2631,6 +2656,12 @@
     setCase(options);
     return {
       activate,setCase,refresh,
+      showDelivery(batch) {
+        const diagrams=batch.diagrams.map(doc=>({...doc,delivery:batch.delivery}));
+        Object.assign(current,{diagrams,active:diagrams[0]?.id,loaded:true,templates:batch.templates || current.templates});
+        window.StellaCaseTaskDiagram.apply(current,batch);
+        render();
+      },
       canLeave:() => ![...cases.values()].some(state => state.unbacked),
       destroy() {
         exitFullscreen(false);

@@ -269,7 +269,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
     toggle(value, force) { if (force !== undefined) { if (force) tagClasses.add(value); else tagClasses.delete(value); return force; } if (tagClasses.has(value)) { tagClasses.delete(value); return false; } tagClasses.add(value); return true; }
   }, querySelector: selector => selector === '.article-tag-items' ? tagItems : disclosureButton};
   disclosureButton.closest = () => tagRow;
-  ctx.updateArticleTagOverflow(tagRow);
+  ctx.updateArticleTagOverflow([tagRow]);
   assert.equal(disclosureButton.hidden, false, 'Overflow offers disclosure');
   let canceled = 0;
   const disclosureEvent = {preventDefault() { canceled++; }, stopPropagation() { canceled++; }};
@@ -277,12 +277,12 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(disclosureButton['aria-expanded'], 'true');
   assert.equal(disclosureButton.textContent, '收起标签');
   tagItems.scrollHeight = 78; // Expanded labels remain available to collapse.
-  ctx.updateArticleTagOverflow(tagRow);
+  ctx.updateArticleTagOverflow([tagRow]);
   assert.equal(disclosureButton.hidden, false);
   ctx.toggleArticleTags(disclosureEvent, disclosureButton);
   assert.equal(disclosureButton['aria-expanded'], 'false');
   tagItems.scrollHeight = 26;
-  ctx.updateArticleTagOverflow(tagRow);
+  ctx.updateArticleTagOverflow([tagRow]);
   assert.equal(disclosureButton.hidden, true, 'Wide rows need no disclosure');
   assert.equal(canceled, 4, 'Disclosure cannot trigger the card click');
 

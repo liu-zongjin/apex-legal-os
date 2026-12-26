@@ -213,14 +213,22 @@ async function openEditor(tab, item = null) {
   notifyCaseManagerContext(item?.title || title, currentCaseManagerPageLabel());
   return editor;
 }
-function showMatterEditor(title, symbol, body, action, submit) {
+function showMatterEditor(title, symbol, body, action, submit, {agentMenu = false} = {}) {
   $('drawerTitle').innerHTML = `<span class="event-symbol">${courtIcon(symbol)}</span>${esc(title)}`;
   $('drawerHeadActions').replaceChildren();
-  $('drawerFoot').innerHTML = `
+  const primary = `<button class="btn primary" type="button">${caseHomeIcon('check')}${esc(action)}</button>`;
+  const foot = $('drawerFoot');
+  foot.innerHTML = `
     <button class="btn" type="button" onclick="closeEditor()">取消</button>
-    <button class="btn primary" type="button">${caseHomeIcon('check')}${esc(action)}</button>
+    ${agentMenu ? recognitionActions(primary) : primary}
   `;
-  $('drawerFoot').querySelector('.primary').onclick = submit;
+  foot.querySelector('.primary').onclick = () => submit();
+  const toggle = foot.querySelector('.recognition-toggle');
+  if (toggle) {
+    toggle.title = `选择智能体，${action}`;
+    toggle.setAttribute('aria-label', toggle.title);
+    toggle.onclick = () => toggleRecognitionMenu(toggle, submit, action);
+  }
   $('drawerBody').innerHTML = body;
   $('drawerMask').classList.add('show');
   $('drawer').classList.remove('detail-mode');
@@ -233,6 +241,8 @@ function showIntakeClosePrompt() {
   overlay.id = 'intakeClosePrompt';
   overlay.className = 'intake-close-overlay';
   overlay.innerHTML = `<div class="intake-close-dialog" role="alertdialog" aria-modal="true" aria-labelledby="intakeCloseTitle" aria-describedby="intakeCloseText"><div class="intake-close-icon" aria-hidden="true">!</div><h3 id="intakeCloseTitle">案件尚未创建</h3><p id="intakeCloseText">关闭后，本次识别结果和未保存的案件信息将丢失。继续填写并保存基础信息，即可创建案件。</p><div class="intake-close-actions"><button class="btn" type="button" data-discard>放弃并关闭</button><button class="btn primary" type="button" data-continue>继续填写</button></div></div>`;
+  if (state.editing?.intake?.task) overlay.querySelector('#intakeCloseText').textContent =
+    '关闭后会丢失本页的修改和选择。任务有效期内，仍可从任务中心重新打开原始草稿。';
   $('drawer').appendChild(overlay);
   const dismiss = () => { overlay.remove(); $('drawerCloseButton')?.focus(); };
   overlay.querySelector('[data-continue]').onclick = dismiss;
@@ -250,6 +260,8 @@ function closeEditor(discardIntake = false) {
   }
   caseDetailLoadSequence += 1;
   hideCaseFolderMenu(false, true);
+  state.editing?.taskProgress?.stop();
+  state.closeRecognitionMenu?.();
   state.editing?.hearingRecognitionGlow?.finish();
   state.editing?.renewalMaterials?.folderDialog?.close();
   if (state.editing?.renewalPoll) clearInterval(state.editing.renewalPoll);
@@ -518,16 +530,123 @@ function lookupHearingTypes(input, filter = false) {
   renderSimpleLookup(input.closest('.field').querySelector('.lookup-results'), types, input, '');
 }
 
+// Only the direct-recognition endpoint can opt this server into agent requests.
+// Older servers ignore the header and must never display the extension menu.
+const recognitionAgentNames = {workbuddy: 'WorkBuddy', codex: 'Codex'};
+let recognitionAgents = [], recognitionRevision = 0;
+async function refreshRecognitionAgents() {
+  const revision = ++recognitionRevision;
+  let flags;
+  try {
+    const response = await fetchWithTimeout('/api/ai-task-center/recognition', {cache: 'no-store'}, 5000);
+    if (response.ok) flags = await response.json();
+  } catch { /* Original controls stay available while offline. */ }
+  if (revision !== recognitionRevision) return;
+  recognitionAgents = Object.keys(recognitionAgentNames).filter(key => flags?.[key] === true);
+  state.closeRecognitionMenu?.();
+  document.querySelectorAll('.recognition-toggle').forEach(toggle => { toggle.hidden = !recognitionAgents.length; });
+}
+window.addEventListener('storage', event => {
+  if (event.key === 'stella.taskState' && document.querySelector('.recognition-toggle')) refreshRecognitionAgents();
+});
+function recognitionActions(button, run = '', {refresh = true} = {}) {
+  if (!window.StellaTaskCenter) return button;
+  if (refresh) refreshRecognitionAgents();
+  return `<div class="recognition-actions">${button}
+    <button type="button" class="recognition-toggle" ${refresh || !recognitionAgents.length ? 'hidden' : ''} aria-haspopup="menu" aria-expanded="false"
+      aria-label="选择识别方式" title="选择识别方式" ${run ? `onclick="toggleRecognitionMenu(this, agent => ${run})"` : ''}
+      onkeydown="if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); this.click(); }">
+      ${caseHomeIcon('right', 14)}
+    </button></div>`;
+}
+function toggleRecognitionMenu(toggle, run, action = '') {
+  const open = toggle.getAttribute('aria-expanded') === 'true';
+  state.closeRecognitionMenu?.();
+  if (open || toggle.disabled || !recognitionAgents.length) return;
+  const menu = document.createElement('div');
+  menu.className = 'case-folder-menu-host show recognition-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', toggle.getAttribute('aria-label'));
+  menu.innerHTML = recognitionAgents.map(key => `<button type="button" role="menuitem" tabindex="-1" data-recognition-agent="${key}">
+    <img src="/static/${key}-brand.png" width="18" height="18" alt="">${recognitionAgentNames[key]}
+  </button>`).join('');
+  if (action) {
+    const label = document.createElement('span');
+    label.textContent = action;
+    menu.prepend(label);
+  }
+  document.body.append(menu);
+  toggle.setAttribute('aria-expanded', 'true');
+  function placeMenu() {
+    const rect = toggle.getBoundingClientRect();
+    const gap = 6;
+    menu.style.left = Math.max(gap, Math.min(innerWidth - gap, rect.right) - menu.offsetWidth) + 'px';
+    menu.style.top = Math.max(gap, rect.bottom + menu.offsetHeight + gap < innerHeight
+      ? rect.bottom + gap : rect.top - menu.offsetHeight - gap) + 'px';
+  }
+  placeMenu();
+  const controller = new AbortController();
+  const options = {capture: true, signal: controller.signal};
+  const close = state.closeRecognitionMenu = (restoreFocus = false) => {
+    controller.abort();
+    visibility.disconnect();
+    menu.remove();
+    state.closeRecognitionMenu = null;
+    toggle.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) toggle.focus({preventScroll: true});
+  };
+  const visibility = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting && !controller.signal.aborted) close();
+  });
+  visibility.observe(toggle);
+  const outside = event => {
+    if (!menu.contains(event.target) && !toggle.contains(event.target)) close();
+  };
+  document.addEventListener('pointerdown', outside, options);
+  document.addEventListener('focusin', outside, options);
+  document.addEventListener('scroll', event => { if (event.target.contains(toggle)) placeMenu(); }, options);
+  window.addEventListener('resize', () => close(), options);
+  window.addEventListener('blur', () => close(), {signal: controller.signal});
+  const items = [...menu.querySelectorAll('button')];
+  menu.onkeydown = event => {
+    if (event.key === 'Tab') return close(true);
+    if (!['ArrowDown','ArrowUp','Home','End','Escape'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') return close(true);
+    const step = event.key === 'ArrowUp' ? -1 : 1;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : (items.indexOf(event.target) + step + items.length) % items.length;
+    items[next].focus();
+  };
+  items.forEach(item => {
+    item.onclick = () => {
+      close(true);
+      if (toggle.isConnected && !toggle.disabled) run(item.dataset.recognitionAgent);
+    };
+  });
+  items[0].focus({preventScroll: true});
+}
+function recognitionHeaders(agent) {
+  return agent ? {'X-Stella-Recognition-Agent': agent} : {};
+}
+function setRecognitionBusy(button, busy) {
+  button.disabled = busy;
+  const toggle = button.nextElementSibling;
+  if (toggle?.classList.contains('recognition-toggle')) toggle.disabled = busy;
+}
+
 const reminderRecognitionLabels = {todos: '待办事项', appeals: '上诉/异议期'};
 function noticeRecognizerHtml(tab) {
-  const {prefix, label, run} = {
-    todos: {prefix: 'reminder', label: '通知、邮件或文书', run: "recognizeReminderNotice('todos')"},
-    appeals: {prefix: 'reminder', label: '通知、邮件或文书', run: "recognizeReminderNotice('appeals')"},
-    hearings: {prefix: 'hearing', label: '开庭短信、微信通知或传票', run: 'recognizeHearingNotice()'},
-    preservations: {prefix: 'preservation', label: '财产保全情况告知书或短信', run: 'recognizePreservationNotice()'},
+  const {prefix, label} = {
+    todos: {prefix: 'reminder', label: '通知、邮件或文书'},
+    appeals: {prefix: 'reminder', label: '通知、邮件或文书'},
+    hearings: {prefix: 'hearing', label: '开庭短信、微信通知或传票'},
+    preservations: {prefix: 'preservation', label: '财产保全情况告知书或短信'},
   }[tab];
   const id = prefix + 'Notice';
   const button = 'recognize' + prefix[0].toUpperCase() + prefix.slice(1) + 'Btn';
+  const action = `<button class="btn notice-run" type="button" id="${button}" onclick="recognizeNotice('${tab}')">识别并填入${caseHomeIcon('right', 13)}</button>`;
   const hint = tab === 'todos' ? '仅有日期时默认 09:00，请核对提醒时间' : '识别结果填入下方，核对后保存';
   return `<details open class="reminder-notice">
     <summary>${contactSparkIcon()}AI 智能识别<span>${hint}</span>${caseHomeIcon('right', 14)}</summary>
@@ -539,7 +658,7 @@ function noticeRecognizerHtml(tab) {
         <button class="btn notice-file" type="button" onclick="this.previousElementSibling.click()">${caseHomeIcon('clip')}添加文件</button>
         <span>PDF、图片、TXT · 图片在本机识别文字</span>
         <button class="btn notice-clear" type="button" title="清空识别区" onclick="clearNoticeInput()">清空</button>
-        <button class="btn notice-run" type="button" id="${button}" onclick="${run}">识别并填入${caseHomeIcon('right', 13)}</button>
+        ${recognitionActions(action, `recognizeNotice('${tab}', agent)`)}
       </div>
     </div>
     <div class="notice-ai-result" id="${id}Result" role="status"></div>
@@ -592,18 +711,36 @@ function noticeFormData(textId) {
   state.editing.noticeFiles.forEach(file => form.append('files', file));
   return form;
 }
-async function recognizeReminderNotice(kind) {
+function recognizeNotice(kind, agent = '') {
+  if (kind === 'hearings') return recognizeHearingNotice(agent);
+  if (kind === 'preservations') return recognizePreservationNotice(agent);
+  return recognizeReminderNotice(kind, agent);
+}
+function currentNoticeDraft(owner, result) {
+  const files = owner.noticeFiles.slice();
+  const fields = () => [...$('drawerBody').querySelectorAll('input,textarea,select')].map(el => [el.value, el.checked]);
+  const before = JSON.stringify(fields());
+  return () => {
+    if (owner !== state.editing || !result.isConnected || !result.classList.contains('show')) return false;
+    if (files.length === owner.noticeFiles.length && files.every((file, i) => owner.noticeFiles[i] === file)
+        && JSON.stringify(fields()) === before) return true;
+    result.textContent = '识别期间内容已修改，已保留当前填写内容。请重新识别。';
+    return false;
+  };
+}
+async function recognizeReminderNotice(kind, agent = '') {
   if (!requireOnlineAction() || !reminderRecognitionLabels[kind]) return;
   const owner = state.editing;
   const button = $('recognizeReminderBtn'), result = $('reminderNoticeResult');
   if (!owner || owner.tab !== kind || button.disabled) return;
   const form = noticeFormData('reminderNoticeText');
-  button.disabled = true;
+  setRecognitionBusy(button, true);
+  const isCurrent = currentNoticeDraft(owner, result);
   result.classList.add('show');
-  result.textContent = '正在识别，请稍候…';
+  result.textContent = agent ? `正在使用 ${recognitionAgentNames[agent]} 识别…` : '正在识别，请稍候…';
   try {
-    const data = await api(`/api/case-manager/${kind}/recognize`, {method: 'POST', body: form});
-    if (state.editing !== owner || !result.isConnected || !result.classList.contains('show')) return;
+    const data = await api(`/api/case-manager/${kind}/recognize`, {method: 'POST', headers: recognitionHeaders(agent), body: form});
+    if (!isCurrent()) return;
     const item = data.item || {};
     if (item.case_id) setNamedValue('case_id', item.case_id);
     if (item.title && (kind !== 'todos' || item.case_id)) setNamedValue('title', item.title);
@@ -613,14 +750,14 @@ async function recognizeReminderNotice(kind) {
       if (item[name] !== undefined && item[name] !== null) setNamedValue(name, name === 'remind_at' ? toInputDateTime(item[name]) : String(item[name]));
     });
     $('caseLookupResults')?.classList.remove('show');
-    result.textContent = `识别完成。${data.ai?.used ? 'AI 已提取字段。' : 'AI 暂不可用，已使用本机规则识别。' + (data.ai?.error || '')} ${data.matched_case ? '已匹配案件：' + (data.matched_case.title || '') : (kind === 'todos' ? '未关联案件，将作为普通待办保存；也可选择关联案件。' : '未能唯一匹配案件，请选择或核对关联案件。')} 请核对日期、期限及其他字段后保存。`;
+    result.textContent = `识别完成。${data.ai?.used ? (recognitionAgentNames[agent] || 'AI') + ' 已提取字段。' : 'AI 暂不可用，已使用本机规则识别。' + (data.ai?.error || '')} ${data.matched_case ? '已匹配案件：' + (data.matched_case.title || '') : (kind === 'todos' ? '未关联案件，将作为普通待办保存；也可选择关联案件。' : '未能唯一匹配案件，请选择或核对关联案件。')} 请核对日期、期限及其他字段后保存。`;
     if (data.default_time) result.textContent += ' 原文未明确时刻，暂设为当天 09:00，请核对。';
     const errors = (data.files || []).filter(file => file.error).map(file => `${file.filename}：${file.error}`);
     if (errors.length) result.textContent += '\n文件读取提示：' + errors.join('；');
     toast(`已识别并填入${reminderRecognitionLabels[kind]}，请核对后保存`);
   } catch (error) {
-    if (state.editing === owner && result.isConnected) result.textContent = `识别失败：${error.message}`;
-  } finally { button.disabled = false; }
+    if (isCurrent()) result.textContent = `识别失败：${error.message}`;
+  } finally { setRecognitionBusy(button, false); }
 }
 
 // Parent calls only after this frame's load event. Source text is transient:
@@ -635,31 +772,26 @@ window.openSelectedTextRecognition = async function(kind, text) {
   switchTab(kind);
   const editor = await openEditor(kind);
   if (!editor || state.editing !== editor) return;
-  const config = {
-    hearings: ['hearingNoticeText', recognizeHearingNotice],
-    preservations: ['preservationNoticeText', recognizePreservationNotice],
-    todos: ['reminderNoticeText', () => recognizeReminderNotice('todos')],
-    appeals: ['reminderNoticeText', () => recognizeReminderNotice('appeals')],
-  }[kind];
-  $(config[0]).value = text;
-  await config[1]();
+  $('drawerBody').querySelector('.reminder-notice textarea').value = text;
+  await recognizeNotice(kind);
 };
 
-async function recognizeHearingNotice() {
+async function recognizeHearingNotice(agent = '') {
   if (!requireOnlineAction()) return;
   const owner = state.editing;
   const button = $('recognizeHearingBtn');
   const result = $('hearingNoticeResult');
   if (owner?.tab !== 'hearings' || !button || button.disabled || !result) return;
   const form = noticeFormData('hearingNoticeText');
-  button.disabled = true;
+  setRecognitionBusy(button, true);
   result.replaceChildren();
   result.classList.add('show');
-  const glow = startSummaryGenerationGlow(result, '正在识别开庭通知…', '正在提取开庭信息，请稍候…');
+  const isCurrent = currentNoticeDraft(owner, result);
+  const label = agent ? `正在使用 ${recognitionAgentNames[agent]} 识别开庭通知…` : '正在识别开庭通知…';
+  const glow = startSummaryGenerationGlow(result, label, '正在提取开庭信息，请稍候…');
   owner.hearingRecognitionGlow = glow;
-  const isCurrent = () => state.editing === owner && owner.hearingRecognitionGlow === glow && result.isConnected;
   try {
-    const data = await api('/api/case-manager/hearings/recognize', { method: 'POST', body: form });
+    const data = await api('/api/case-manager/hearings/recognize', { method: 'POST', headers: recognitionHeaders(agent), body: form });
     await glow.finish();
     if (!isCurrent()) return;
     applyHearingRecognition(data, owner);
@@ -670,7 +802,7 @@ async function recognizeHearingNotice() {
     if (isCurrent()) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
   } finally {
     if (owner.hearingRecognitionGlow === glow) owner.hearingRecognitionGlow = null;
-    button.disabled = false;
+    setRecognitionBusy(button, false);
   }
 }
 function applyHearingRecognition(data, owner) {
@@ -716,33 +848,32 @@ function hearingRecognitionSummary(data) {
     <br>机构：${esc(item.court || '-')}
     ${files ? `<br>文件：${files}` : ''}`;
 }
-async function recognizePreservationNotice() {
+async function recognizePreservationNotice(agent = '') {
   if (!requireOnlineAction()) return;
   const owner = state.editing;
   const button = $('recognizePreservationBtn');
-  if (button?.disabled) return;
   const result = $('preservationNoticeResult');
+  if (owner?.tab !== 'preservations' || !button || button.disabled || !result) return;
   const form = noticeFormData('preservationNoticeText');
-  if (button) button.disabled = true;
-  if (result) {
-    result.classList.add('show');
-    result.textContent = '正在使用 DeepSeek V4.1 Flash 识别财产保全告知信息...';
-  }
+  setRecognitionBusy(button, true);
+  const isCurrent = currentNoticeDraft(owner, result);
+  result.classList.add('show');
+  result.textContent = `正在使用 ${recognitionAgentNames[agent] || 'DeepSeek V4.1 Flash'} 识别财产保全告知信息…`;
   try {
-    const data = await api('/api/case-manager/preservations/recognize', { method: 'POST', body: form });
-    if (state.editing !== owner || !result?.isConnected || !result.classList.contains('show')) return;
+    const data = await api('/api/case-manager/preservations/recognize', { method: 'POST', headers: recognitionHeaders(agent), body: form });
+    if (!isCurrent()) return;
     for (const draft of [data.item, ...(data.items || [])]) {
       if (!draft) continue;
       draft.asset_content = formatPreservationText(draft.asset_content);
       draft.notes = formatPreservationText(draft.notes);
     }
     applyPreservationRecognition(data);
-    if (result) result.innerHTML = preservationRecognitionSummary(data);
+    result.innerHTML = preservationRecognitionSummary(data);
     toast('已识别并填入财产保全信息，请核对后保存');
   } catch (e) {
-    if (result) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
+    if (isCurrent()) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
   } finally {
-    if (button) button.disabled = false;
+    setRecognitionBusy(button, false);
   }
 }
 function applyPreservationRecognition(data) {

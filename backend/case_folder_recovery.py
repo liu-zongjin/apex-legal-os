@@ -1,4 +1,4 @@
-"""Conservative recovery of renamed case folders in their existing parent."""
+"""Verified recovery of renamed or moved case folders."""
 from __future__ import annotations
 
 import datetime as dt
@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from fastapi import HTTPException
 
+from . import case_folder_native as native
 from .matter_local_links import JUDICIAL_PRESERVATION_ROLE
 
 MAX_SIBLINGS = 2000
@@ -46,6 +47,48 @@ def _created_after_binding(stat: os.stat_result, created_at: Any) -> bool:
         return False
 
 
+def missing_original(old: Path) -> bool:
+    """A permission error or redirected ancestor is not proof of a move."""
+    try:
+        old.lstat()
+    except FileNotFoundError:
+        try:
+            return old.parent.resolve(strict=False) == old.parent
+        except (OSError, RuntimeError):
+            return False
+    except OSError:
+        pass
+    return False
+
+
+def _safe_target(path: Path) -> bool:
+    home = Path.home().resolve()
+    return (path.is_absolute() and len(path.parts) >= 3 and path not in (home, home.parent)
+            and not any(part.casefold() in {'.trash', '.trashes', '$recycle.bin', 'recycler'}
+                        for part in path.parts)
+            and path.resolve(strict=True) == path and not path.is_symlink())
+
+
+def moved_candidate(binding: dict[str, Any]) -> dict[str, Any] | None:
+    """Only native references may supply cross-parent paths, never client input."""
+    locator = binding.get('native_locator')
+    new = native.locate(locator) if locator else None
+    if not new or new.parent == Path(binding['real_path']).parent:
+        return None
+    try:
+        if not _safe_target(new):
+            return None
+        stat = new.stat()
+        if (not stat_module.S_ISDIR(stat.st_mode) or not stat.st_ino or not stat.st_dev
+                or stat.st_ino != _identity(binding.get('inode'))
+                or stat.st_dev != _identity(binding.get('device_id'))
+                or not native.matches(locator, new, stat)):
+            return None
+        return {'path': str(new), 'device_id': str(stat.st_dev), 'inode': str(stat.st_ino)}
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
 def find_candidates(binding: dict[str, Any]) -> dict[str, Any]:
     old = Path(str(binding['real_path']))
     old_name = _normalized(old.name)
@@ -66,7 +109,11 @@ def find_candidates(binding: dict[str, Any]) -> dict[str, Any]:
                 try:
                     if not entry.is_dir(follow_symlinks=False):
                         continue
-                    stat = entry.stat(follow_symlinks=False)
+                    # Windows DirEntry.stat may return zero device and file IDs.
+                    stat = os.stat(entry.path, follow_symlinks=False)
+                    if not stat_module.S_ISDIR(stat.st_mode) or (os.name == 'nt' and
+                            getattr(stat, 'st_reparse_tag', 0) & 0x20000000):
+                        continue
                     if not os.access(entry.path, os.R_OK | os.W_OK | os.X_OK):
                         continue
                 except OSError:
@@ -97,19 +144,24 @@ def recover_binding(get_db: Callable, binding: dict[str, Any], candidate: dict[s
     """Change the binding and owned archive paths atomically, if still current."""
     old = Path(str(binding['real_path']))
     new = Path(str(candidate.get('path') or ''))
-    if new.parent != old.parent or new == old:
+    locator = binding.get('native_locator')
+    if new == old or (new.parent != old.parent and (not automatic or not locator)):
         raise HTTPException(status_code=400, detail='候选文件夹不在原父目录中')
     try:
-        if new.is_symlink() or not new.is_dir() or not os.access(new, os.R_OK | os.W_OK | os.X_OK):
+        if not _safe_target(new) or not new.is_dir() or not os.access(new, os.R_OK | os.W_OK | os.X_OK):
             raise OSError('文件夹不可用')
         stat = new.stat()
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise HTTPException(status_code=409, detail='候选文件夹已变化，请重新检查') from exc
     if str(stat.st_dev) != str(candidate.get('device_id')) or str(stat.st_ino) != str(candidate.get('inode')):
         raise HTTPException(status_code=409, detail='候选文件夹已变化，请重新检查')
-    if automatic and (os.path.lexists(old) or _identity(binding.get('device_id')) != int(stat.st_dev)
+    if automatic and (not missing_original(old) or not stat.st_dev or not stat.st_ino
+                      or _identity(binding.get('device_id')) != int(stat.st_dev)
                       or _identity(binding.get('inode')) != int(stat.st_ino)
                       or _created_after_binding(stat, binding.get('updated_at') or binding.get('created_at'))):
+        return False
+    fresh = native.capture(new, stat)
+    if automatic and locator and (not fresh or not native.matches(locator, new, stat)):
         return False
     stamp = dt.datetime.now().replace(microsecond=0).isoformat(sep=' ')
     with get_db() as conn:
@@ -121,7 +173,7 @@ def recover_binding(get_db: Callable, binding: dict[str, Any], candidate: dict[s
             conn.rollback()
             return False
         # Do not overwrite an original directory that reappeared after scanning.
-        if automatic and os.path.lexists(old):
+        if automatic and (row['native_locator'] != locator or not missing_original(old)):
             conn.rollback()
             return False
         if not automatic:
@@ -137,7 +189,8 @@ def recover_binding(get_db: Callable, binding: dict[str, Any], candidate: dict[s
         # have been replaced since the first filesystem scan.
         try:
             current = new.lstat()
-            if (old.parent.resolve(strict=True) != old.parent or not stat_module.S_ISDIR(current.st_mode)
+            if (not _safe_target(new) or not stat_module.S_ISDIR(current.st_mode)
+                    or (automatic and locator and not native.matches(locator, new, current))
                     or int(current.st_dev) != int(stat.st_dev) or int(current.st_ino) != int(stat.st_ino)
                     or not os.access(new, os.R_OK | os.W_OK | os.X_OK)):
                 conn.rollback()
@@ -146,9 +199,9 @@ def recover_binding(get_db: Callable, binding: dict[str, Any], candidate: dict[s
             conn.rollback()
             return False
         conn.execute('''UPDATE case_manager_folder_bindings SET folder_path=?,real_path=?,device_id=?,inode=?,
-                     status='active',last_verified_at=?,updated_at=? WHERE case_id=?''',
+                     status='active',native_locator=?,last_verified_at=?,updated_at=? WHERE case_id=?''',
                      (str(new), str(new), _db_identity(int(stat.st_dev)), _db_identity(int(stat.st_ino)),
-                      stamp, stamp, binding['case_id']))
+                      fresh, stamp, stamp, binding['case_id']))
         has_files = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='case_manager_files'").fetchone()
         if has_files:
             # Only a verified rename can move an SMS reference. Explicitly

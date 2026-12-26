@@ -244,6 +244,48 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('12345',ctx.instruction(self.prepare('ask_history_other',other,'保密合同金额')))
         with self.db() as c:self.assertEqual(c.execute('SELECT count(*) FROM ai_context_jobs WHERE history_key=?',(key,)).fetchone()[0],0)
 
+    async def test_quark_context_stays_in_one_chat_and_one_selection(self):
+        key = 'ask_history_drive'
+        item = dict(fid='~private|RecordA', name='合同资料', is_folder=True)
+        question = '合同本金是多少？'
+        def save(items, text, role='user', mode='mcp:quark_drive'):
+            self.clock += 10
+            records = self.records.setdefault(key, [])
+            mid = f'drive-{len(records)}'
+            records.append(dict(id=mid, role=role, content=text, contextEligible=True, ts=self.clock,
+                                model='fixture-model' if role == 'ai' else ''))
+            context = {'quarkScope': {'sourceMode':mode, 'items':items}}
+            self.main.save_ai_ask_history(self.main.AIAskHistoryPayload(history_key=key, context=context, records=records))
+            return mid
+
+        save([item], '核对合同本金')
+        save([item], '合同本金为87万元', 'ai')
+        other = await self.save('ask_history_other', question)
+        self.assertNotIn('87万元', ctx.instruction(self.prepare('ask_history_other', other, question)))
+        rotated = dict(item, fid='~next|RecordA')
+        mid = save([rotated], question)
+        state = ctx.prepare(self.db, key, mid, question, 'fixture-model', quark_items=json.dumps([item]))
+        self.assertIn('87万元', ctx.instruction(state))
+        self.assertFalse(any(i['type'] == 'recall' for i in state['items']))
+        self.assertNotIn('RecordA', json.dumps(state))
+        self.assertNotIn('RecordA', self.client.get('/api/ai-context', params={'history_key':key}).text)
+        with self.assertRaises(HTTPException) as stale:
+            ctx.prepare(self.db, key, mid, question, 'fixture-model', quark_items='[]')
+        self.assertEqual(stale.exception.status_code, 409)
+        for items in ([dict(item, fid='~private|recordA')], [dict(item, is_folder=False)], []):
+            mid = save(items, question, mode='mcp:qq_mail,quark_drive')
+            self.assertNotIn('87万元', ctx.instruction(self.prepare(key, mid, question)))
+        mid = save([item], question, mode='')
+        state = self.prepare(key, mid, question)
+        self.assertTrue(state['enabled'])
+        self.assertNotIn('87万元', ctx.instruction(state))
+        self.assertNotIn('RecordA', json.dumps(state))
+        with self.db() as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM ai_context_jobs WHERE history_key=?', (key,)).fetchone()[0], 0)
+        history = next(row for row in self.main.get_ai_ask_history()['conversations'] if row['history_key'] == key)
+        self.assertEqual(history['context']['quarkScope']['items'], [item])
+        self.assertNotIn('RecordA', json.dumps(history['records']))
+
     async def test_memory_scoping_conflict_and_confirmation(self):
         memory.save(self.db,'我希望你先给结论')
         memory.save(self.db,'甲案用户提供事实',kind='case',case_id=901)

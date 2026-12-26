@@ -12,6 +12,8 @@ import re
 import shlex
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Iterable, List, Sequence
 
@@ -21,11 +23,11 @@ REGISTRY = ROOT / "docs" / "architecture" / "shared-capabilities.json"
 API_SNAPSHOT = ROOT / "docs" / "architecture" / "api-contract.json"
 
 TEXT_SUFFIXES = {".py", ".js", ".css", ".html", ".md", ".json", ".yml", ".yaml", ".swift", ".sh"}
-SKIP_SECRET_CONTENT = {
-    "scripts/apex_guard.py",
-    "feishu_config_template.py",
-}
 SECRET_PATTERNS = (
+    ("飞书群机器人 Webhook", re.compile(
+        r"open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/(?:v\d+/)?hook/[\w-]+", re.I)),
+    ("个人主目录", re.compile(
+        r"(?<![\w.])(?:/Users/|/home/|[a-z]:\\+Users\\+)(?!你的用户名[/\\])[\w.-]+[/\\]", re.I)),
     ("OpenAI-compatible key", re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}")),
     ("Ark key", re.compile(r"(?<![A-Za-z0-9])ark-[A-Za-z0-9_-]{20,}")),
     ("GitHub token", re.compile(r"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}")),
@@ -53,9 +55,9 @@ def run(command: Sequence[str], *, capture: bool = False) -> subprocess.Complete
     )
 
 
-def repo_files() -> List[str]:
+def repo_files(root: Path = ROOT) -> List[str]:
     proc = run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
         capture=True,
     )
     if proc.returncode:
@@ -89,7 +91,7 @@ def changed_files(base: str | None = None) -> List[str]:
         ["git", "diff", "--name-only"],
         ["git", "diff", "--cached", "--name-only"],
     ])
-    found = set()
+    found: set[str] = set()
     for command in commands:
         proc = run(command, capture=True)
         if proc.returncode == 0:
@@ -144,10 +146,11 @@ def _source_symbols(path: str) -> set[str]:
             symbols.add(node.arg)
         else:
             # Only mapping keys count as literal field names.
+            keys: Sequence[ast.expr | None]
             if isinstance(node, ast.Dict):
                 keys = node.keys
             elif isinstance(node, ast.Subscript):
-                keys = [node.slice.value if isinstance(node.slice, ast.Index) else node.slice]
+                keys = [node.slice]
             elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                   and node.func.attr in {"get", "pop", "setdefault"}):
                 keys = node.args[:1]
@@ -219,7 +222,9 @@ def registry_check() -> None:
                 missing.append(f"{capability_id}: {pattern}")
     if missing:
         raise GuardFailure("登记表引用不存在：\n  " + "\n  ".join(missing))
-    rule_ids, test_nodes, symbols = set(), {}, {}
+    rule_ids: set[str] = set()
+    test_nodes: dict[str, set[str]] = {}
+    symbols: dict[str, set[str]] = {}
     for item in capabilities:
         _check_rules(item, rule_ids, test_nodes, symbols)
     print(f"共享能力登记表：{len(capabilities)} 项，{len(rule_ids)} 条规则，结构有效")
@@ -318,23 +323,38 @@ def impact_report(paths: Sequence[str], *, details: bool = False, tests_only: bo
         print("  使用 impact --details 查看候选消费方和检查；按实际改动和风险选择验证。")
 
 
-def secret_check() -> None:
+def secret_check(root: Path = ROOT) -> None:
     failures = []
     banned_names = (
-        ".env", "legal_kb.db", "pending_tasks.db", "local_ai_secrets.py",
-        "local_ai_prefs.json", "local_feishu_expense_config.json",
+        "legal_kb.db", "pending_tasks.db", "local_ai_secrets.py",
+        "local_ai_prefs.json", "feishu_config.py",
     )
-    for relative in repo_files():
+    for relative in repo_files(root):
         path = Path(relative)
-        if path.name in banned_names or any(part in {"uploads", "article_images", "browser-profile", "browser-profiles"} for part in path.parts):
+        private_env = path.name == ".env" or (path.name.startswith(".env.") and not path.name.endswith(".example"))
+        if (private_env or path.name in banned_names or path.match("local_*_config.json")
+                or any(part in {"uploads", "article_images", "browser-profile", "browser-profiles"} for part in path.parts)):
             failures.append(f"禁止跟踪的运行数据：{relative}")
             continue
-        if relative in SKIP_SECRET_CONTENT or path.suffix.lower() not in TEXT_SUFFIXES:
+        source = root / relative
+        if source.is_symlink() or not source.is_file():
             continue
         try:
-            text = (ROOT / relative).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            if path.suffix.lower() == ".docx":
+                with zipfile.ZipFile(source) as document:
+                    for part in ("docProps/core.xml", "docProps/app.xml"):
+                        if part not in document.namelist():
+                            continue
+                        for node in ET.fromstring(document.read(part)):
+                            field = node.tag.rsplit("}", 1)[-1]
+                            if field in {"creator", "lastModifiedBy", "Company", "Manager"} and (node.text or "").strip():
+                                failures.append(f"Word 模板含身份属性：{relative} ({field})")
+                continue
+            text = source.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
             continue
+        except (OSError, zipfile.BadZipFile, ET.ParseError) as exc:
+            raise GuardFailure(f"无法检查文件：{relative}") from exc
         for label, pattern in SECRET_PATTERNS:
             for match in pattern.finditer(text):
                 line = text.count("\n", 0, match.start()) + 1
@@ -359,17 +379,18 @@ def discover_routes() -> List[dict]:
 
 
 def api_snapshot(write: bool = False) -> None:
-    payload = {"schema_version": 1, "routes": discover_routes()}
+    routes = discover_routes()
+    payload = {"schema_version": 1, "routes": routes}
     rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     if write:
         API_SNAPSHOT.write_text(rendered, encoding="utf-8")
-        print(f"API 契约已更新：{len(payload['routes'])} 条路由")
+        print(f"API 契约已更新：{len(routes)} 条路由")
         return
     if not API_SNAPSHOT.exists():
         raise GuardFailure("缺少 API 契约快照；运行 apex_guard.py api-update。")
     if API_SNAPSHOT.read_text(encoding="utf-8") != rendered:
         raise GuardFailure("API 路由契约发生变化；核对调用方后运行 apex_guard.py api-update。")
-    print(f"API 契约：{len(payload['routes'])} 条路由，无意外变化")
+    print(f"API 契约：{len(routes)} 条路由，无意外变化")
 
 
 def frontend_bundle_check() -> None:
@@ -435,6 +456,14 @@ def guard(level: str) -> None:
 
 
 def main() -> int:
+    if sys.version_info < (3, 12):
+        python = r".venv\Scripts\python.exe" if os.name == "nt" else ".venv/bin/python"
+        print(
+            f"apex_guard 需要 Python 3.12 或更高版本，当前为 {sys.version_info[0]}.{sys.version_info[1]}。"
+            f"请在项目根目录使用 {python} scripts/apex_guard.py 并附上原参数。",
+            file=sys.stderr,
+        )
+        return 2
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("preflight")
@@ -446,7 +475,8 @@ def main() -> int:
     rules.add_argument("terms", nargs="*", help="多个关键词须同时命中同一条规则，省略则列出全部")
     for target in (output, rules):
         target.add_argument("--tests-only", action="store_true", help="只输出去重的 pytest 命令，不执行测试")
-    sub.add_parser("secrets")
+    secrets = sub.add_parser("secrets")
+    secrets.add_argument("--root", type=Path, default=ROOT, help="使用当前规则检查指定的 Git 工作区")
     sub.add_parser("registry")
     sub.add_parser("api-check")
     sub.add_parser("api-update")
@@ -461,7 +491,7 @@ def main() -> int:
         elif args.command == "rules":
             rules_report(args.terms, tests_only=args.tests_only)
         elif args.command == "secrets":
-            secret_check()
+            secret_check(args.root.resolve())
         elif args.command == "registry":
             registry_check()
         elif args.command == "api-check":

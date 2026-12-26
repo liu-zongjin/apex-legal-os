@@ -121,7 +121,8 @@ function hasCaseManagerOfflineSnapshot(timeoutMs = 400) {
         return;
       }
       const tx = db.transaction('snapshots', 'readonly');
-      const getReq = tx.objectStore('snapshots').get('latest');
+      // Startup only checks existence. Leave the full case snapshot in IndexedDB.
+      const getReq = tx.objectStore('snapshots').getKey('latest');
       getReq.onsuccess = () => {
         clearTimeout(timer);
         resolve(!!getReq.result);

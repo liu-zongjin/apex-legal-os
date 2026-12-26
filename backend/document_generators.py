@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import sqlite3
 import uuid
 from functools import partial
@@ -20,6 +21,44 @@ from .document_rendering import (
     generate_power_attorney_docx, generate_rep_identity_cert_docx, generate_suohan_docx,
 )
 from .finchina_mcp import FinChinaError, lookup_company_profile_with_legal_representative_title
+
+
+logger = logging.getLogger(__name__)
+
+
+# 所函备选的类型仅用于查表，用户填写的名称及详情均作为 SQL 参数传入。
+_SUOHAN_OPTION_SQL = {
+    "court": {
+        "select": "SELECT name, province, city FROM suohan_courts ORDER BY name",
+        "insert": "INSERT INTO suohan_courts (name, province, city) VALUES (:name, :province, :city)",
+        "delete": "DELETE FROM suohan_courts WHERE name = ?",
+    },
+    "client": {
+        "select": "SELECT name FROM suohan_clients ORDER BY name",
+        "insert": "INSERT INTO suohan_clients (name) VALUES (:name)",
+        "delete": "DELETE FROM suohan_clients WHERE name = ?",
+    },
+    "lawyer": {
+        "select": "SELECT name, phone FROM suohan_lawyers ORDER BY name",
+        "insert": "INSERT INTO suohan_lawyers (name, phone) VALUES (:name, :phone)",
+        "delete": "DELETE FROM suohan_lawyers WHERE name = ?",
+    },
+    "party": {
+        "select": "SELECT name FROM suohan_parties ORDER BY name",
+        "insert": "INSERT INTO suohan_parties (name) VALUES (:name)",
+        "delete": "DELETE FROM suohan_parties WHERE name = ?",
+    },
+    "caseType": {
+        "select": "SELECT name, category FROM suohan_case_types ORDER BY name",
+        "insert": "INSERT INTO suohan_case_types (name, category) VALUES (:name, :category)",
+        "delete": "DELETE FROM suohan_case_types WHERE name = ?",
+    },
+    "stage": {
+        "select": "SELECT name FROM suohan_stages ORDER BY name",
+        "insert": "INSERT INTO suohan_stages (name) VALUES (:name)",
+        "delete": "DELETE FROM suohan_stages WHERE name = ?",
+    },
+}
 
 
 class SuohanOptionCreate(BaseModel):
@@ -85,6 +124,41 @@ def save_document_history(doc_type: str, data: dict, *, get_db: Callable[[], sql
         conn.commit()
 
 
+def _read_document_history(conn: sqlite3.Connection, doc_type: str) -> list[dict]:
+    if doc_type == "rep_identity_cert":
+        sql = """
+            SELECT id, clients, COALESCE(rep_name, '') AS repName,
+                   COALESCE(rep_title, '') AS repTitle, COALESCE(date, '') AS date
+            FROM document_history WHERE doc_type = ?
+            ORDER BY created_at DESC, id DESC LIMIT 10
+        """
+        list_fields = ("clients",)
+    else:
+        sql = """
+            SELECT id, court, clients, lawyers, parties, case_type AS caseType, stages,
+                   case_number AS caseNumber, date, lawyer_contacts AS lawyerContacts
+            FROM document_history WHERE doc_type = ?
+            ORDER BY created_at DESC, id DESC LIMIT 10
+        """
+        list_fields = ("clients", "lawyers", "parties", "stages", "lawyerContacts")
+
+    cursor = conn.execute(sql, (doc_type,))
+    fields = [column[0] for column in cursor.description]
+    history = []
+    for row in cursor:
+        item = dict(zip(fields, row))
+        try:
+            for field in list_fields:
+                item[field] = json.loads(item[field] or "[]")
+                if not isinstance(item[field], list):
+                    raise ValueError("历史记录字段应为列表")
+        except (ValueError, TypeError):
+            logger.warning("跳过无法解析的文书历史记录 id=%s field=%s", item["id"], field)
+            continue
+        history.append(item)
+    return history
+
+
 class RepDetailsRequest(BaseModel):
     repName: str
     clientName: str
@@ -121,125 +195,53 @@ def create_router(
     @router.get("/api/suohan/options")
     async def get_suohan_options(type: str = None):
         """获取所函备选库数据"""
+        # 兼容旧页面，未指定类型或类型未知时返回全部备选。
+        kinds = (type,) if type in _SUOHAN_OPTION_SQL else _SUOHAN_OPTION_SQL
         with get_db() as conn:
-            cursor = conn.cursor()
             result = {}
-
-            tables = {
-                'court': ('suohan_courts', 'name, province, city'),
-                'client': ('suohan_clients', 'name'),
-                'lawyer': ('suohan_lawyers', 'name, phone'),
-                'party': ('suohan_parties', 'name'),
-                'caseType': ('suohan_case_types', 'name, category'),
-                'stage': ('suohan_stages', 'name')
-            }
-
-            if type and type in tables:
-                table, fields = tables[type]
-                cursor.execute(f"SELECT {fields} FROM {table} ORDER BY name")
-                rows = cursor.fetchall()
-                if type == 'court':
-                    result[type] = [{'name': r[0], 'province': r[1], 'city': r[2]} for r in rows]
-                elif type == 'lawyer':
-                    result[type] = [{'name': r[0], 'phone': r[1]} for r in rows]
-                elif type == 'caseType':
-                    result[type] = [{'name': r[0], 'category': r[1]} for r in rows]
-                else:
-                    result[type] = [{'name': r[0]} for r in rows]
-            else:
-                # 返回所有类型
-                for t, (table, fields) in tables.items():
-                    cursor.execute(f"SELECT {fields} FROM {table} ORDER BY name")
-                    rows = cursor.fetchall()
-                    if t == 'court':
-                        result[t] = [{'name': r[0], 'province': r[1], 'city': r[2]} for r in rows]
-                    elif t == 'lawyer':
-                        result[t] = [{'name': r[0], 'phone': r[1]} for r in rows]
-                    elif t == 'caseType':
-                        result[t] = [{'name': r[0], 'category': r[1]} for r in rows]
-                    else:
-                        result[t] = [{'name': r[0]} for r in rows]
-
+            for kind in kinds:
+                cursor = conn.execute(_SUOHAN_OPTION_SQL[kind]["select"])
+                fields = [column[0] for column in cursor.description]
+                result[kind] = [dict(zip(fields, row)) for row in cursor]
             return result
 
 
     @router.post("/api/suohan/options")
     async def add_suohan_option(option: SuohanOptionCreate):
         """添加所函备选库数据"""
-        with get_db() as conn:
-            cursor = conn.cursor()
-
-            try:
-                if option.type == 'court':
-                    cursor.execute(
-                        "INSERT INTO suohan_courts (name, province, city) VALUES (?, ?, ?)",
-                        (option.name, option.province, option.city)
-                    )
-                elif option.type == 'client':
-                    cursor.execute("INSERT INTO suohan_clients (name) VALUES (?)", (option.name,))
-                elif option.type == 'lawyer':
-                    cursor.execute(
-                        "INSERT INTO suohan_lawyers (name, phone) VALUES (?, ?)",
-                        (option.name, option.phone)
-                    )
-                elif option.type == 'party':
-                    cursor.execute("INSERT INTO suohan_parties (name) VALUES (?)", (option.name,))
-                elif option.type == 'caseType':
-                    cursor.execute(
-                        "INSERT INTO suohan_case_types (name, category) VALUES (?, ?)",
-                        (option.name, option.category)
-                    )
-                elif option.type == 'stage':
-                    cursor.execute("INSERT INTO suohan_stages (name) VALUES (?)", (option.name,))
-                else:
-                    raise HTTPException(status_code=400, detail="无效的数据类型")
-
-                conn.commit()
-                return {"success": True, "message": "添加成功"}
-            except sqlite3.IntegrityError:
-                raise HTTPException(status_code=400, detail="该项目已存在")
-            except Exception as e:
-                raise HTTPException(status_code=500, detail=f"添加失败: {str(e)}")
+        if option.type not in _SUOHAN_OPTION_SQL:
+            raise HTTPException(status_code=400, detail="无效的数据类型")
+        try:
+            with get_db() as conn:
+                conn.execute(_SUOHAN_OPTION_SQL[option.type]["insert"], option.model_dump())
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=400, detail="该项目已存在") from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=500, detail=f"添加失败: {exc}") from exc
+        return {"success": True, "message": "添加成功"}
 
 
     @router.delete("/api/suohan/options")
     async def delete_suohan_option(type: str, name: str):
         """删除所函备选库数据"""
+        if type not in _SUOHAN_OPTION_SQL:
+            raise HTTPException(status_code=400, detail="无效的数据类型")
         with get_db() as conn:
-            cursor = conn.cursor()
-
-            tables = {
-                'court': 'suohan_courts',
-                'client': 'suohan_clients',
-                'lawyer': 'suohan_lawyers',
-                'party': 'suohan_parties',
-                'caseType': 'suohan_case_types',
-                'stage': 'suohan_stages'
-            }
-
-            if type not in tables:
-                raise HTTPException(status_code=400, detail="无效的数据类型")
-
-            table = tables[type]
-            cursor.execute(f"DELETE FROM {table} WHERE name = ?", (name,))
-            conn.commit()
-
+            cursor = conn.execute(_SUOHAN_OPTION_SQL[type]["delete"], (name,))
             if cursor.rowcount == 0:
                 raise HTTPException(status_code=404, detail="未找到该项目")
-
-            return {"success": True, "message": "删除成功"}
+        return {"success": True, "message": "删除成功"}
 
 
     @router.post("/api/suohan/generate")
     async def generate_suohan(request: SuohanRequest, artifact_only: bool = False):
         """生成所函文档"""
+        if request.format != "word":
+            raise HTTPException(status_code=400, detail="暂不支持PDF格式")
         try:
-            if request.format == "word":
-                content = render_suohan(request)
-                media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                filename = f"所函_{request.court}_{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}.docx"
-            else:
-                raise HTTPException(status_code=400, detail="暂不支持PDF格式")
+            content = render_suohan(request)
+            media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            filename = f"所函_{request.court}_{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}.docx"
 
             from fastapi.responses import StreamingResponse
             from io import BytesIO
@@ -440,37 +442,7 @@ def create_router(
     async def get_suohan_history():
         """获取所函历史记录"""
         with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute("""
-            SELECT id, doc_type, court, clients, lawyers, parties, case_type, stages, case_number, date, lawyer_contacts
-            FROM document_history
-            WHERE doc_type = 'suohan'
-            ORDER BY created_at DESC, id DESC
-            LIMIT 10
-        """)
-            rows = cursor.fetchall()
-            history = []
-            for row in rows:
-                try:
-                    clients = json.loads(row[3]) if row[3] else []
-                    lawyers = json.loads(row[4]) if row[4] else []
-                    parties = json.loads(row[5]) if row[5] else []
-                    lawyer_contacts = json.loads(row[10]) if row[10] else []
-                    history.append({
-                        "id": row[0],
-                        "court": row[2],
-                        "clients": clients,
-                        "lawyers": lawyers,
-                        "parties": parties,
-                        "caseType": row[6],
-                        "stages": json.loads(row[7]) if row[7] else [],
-                        "caseNumber": row[8],
-                        "date": row[9],
-                        "lawyerContacts": lawyer_contacts
-                    })
-                except:
-                    continue
-            return {"history": history}
+            return {"history": _read_document_history(conn, "suohan")}
 
 
     @router.delete("/api/suohan/history/{record_id}")
@@ -500,37 +472,7 @@ def create_router(
     async def get_power_attorney_history():
         """获取授权委托书历史记录"""
         with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute("""
-            SELECT id, doc_type, court, clients, lawyers, parties, case_type, stages, case_number, date, lawyer_contacts
-            FROM document_history
-            WHERE doc_type = 'power_attorney'
-            ORDER BY created_at DESC, id DESC
-            LIMIT 10
-        """)
-            rows = cursor.fetchall()
-            history = []
-            for row in rows:
-                try:
-                    clients = json.loads(row[3]) if row[3] else []
-                    lawyers = json.loads(row[4]) if row[4] else []
-                    parties = json.loads(row[5]) if row[5] else []
-                    lawyer_contacts = json.loads(row[10]) if row[10] else []
-                    history.append({
-                        "id": row[0],
-                        "court": row[2],
-                        "clients": clients,
-                        "lawyers": lawyers,
-                        "parties": parties,
-                        "caseType": row[6],
-                        "stages": json.loads(row[7]) if row[7] else [],
-                        "caseNumber": row[8],
-                        "date": row[9],
-                        "lawyerContacts": lawyer_contacts
-                    })
-                except:
-                    continue
-            return {"history": history}
+            return {"history": _read_document_history(conn, "power_attorney")}
 
 
     @router.delete("/api/power-attorney/history/{record_id}")
@@ -643,29 +585,7 @@ def create_router(
     async def get_rep_identity_cert_history():
         """获取法定代表人证明书历史记录"""
         with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute("""
-            SELECT id, doc_type, clients, rep_name, rep_title, date
-            FROM document_history
-            WHERE doc_type = 'rep_identity_cert'
-            ORDER BY created_at DESC, id DESC
-            LIMIT 10
-        """)
-            rows = cursor.fetchall()
-            history = []
-            for row in rows:
-                try:
-                    clients = json.loads(row[2]) if row[2] else []
-                    history.append({
-                        "id": row[0],
-                        "clients": clients,
-                        "repName": row[3] or "",
-                        "repTitle": row[4] or "",
-                        "date": row[5] or ""
-                    })
-                except:
-                    continue
-            return {"history": history}
+            return {"history": _read_document_history(conn, "rep_identity_cert")}
 
 
     @router.delete("/api/rep-identity-cert/history/{record_id}")

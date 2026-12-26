@@ -7,8 +7,9 @@ from typing import Dict
 
 from fastapi import HTTPException, Request
 
+from . import ai_config
 from .ai_client import call_ai_with_fallback
-from .ai_config import DEFAULT_AI_MODEL
+from .case_recognition_agents import recognition_agent
 
 
 # Extract telephone spans before Chinese text: area codes must never become departments.
@@ -17,7 +18,9 @@ CONTACT_PHONE_RE = re.compile(
     r"(?:[（(]0\d{2,3}[）)]|0\d{2,3}[- ]?)\s*\d{3,4}[ -]?\d{4}|"
     r"\d{4}[ -]?\d{4}|\d{7})(?:\s*(?:转|分机|ext\.?|-)\s*\d{1,6})?(?![\d.]|号)", re.I)
 CONTACT_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-CONTACT_DEPT_RE = re.compile(r"(?:[\u4e00-\u9fff]{0,10}(?:庭|处|科|部|组|室|局)|法官|书记员|律师|经理|主任|助理|调解员|经办人)")
+CONTACT_ROLE = r"(?:法官助理|书记员|法官|助理|律师|经理|主任|调解员|经办人)"
+CONTACT_DEPT_SUFFIX = r"[庭处科部组室局]"
+CONTACT_DEPT_RE = re.compile(r"(?:[\u4e00-\u9fff]{1,10}" + CONTACT_DEPT_SUFFIX + "|" + CONTACT_ROLE + ")")
 CONTACT_LABELS = {"姓名": "name", "联系人": "name", "部门": "department", "职务": "department",
                   "单位": "organization", "电话": "phone", "邮箱": "email", "备注": "notes"}
 
@@ -50,12 +53,15 @@ def split_contact_text_fallback(text: str) -> Dict[str, str]:
     working = CONTACT_EMAIL_RE.sub(" ", working)
     phones = [re.sub(r"\s+", "", m.group()) for m in CONTACT_PHONE_RE.finditer(working)]
     result["phone"] = "、".join(dict.fromkeys(phones))
+    working = re.sub(r"(" + CONTACT_DEPT_RE.pattern + r")(?:联系电话|电话|手机|座机)(?=[：:\s]*" + CONTACT_PHONE_RE.pattern + r")", r"\1 ", working)
     working = CONTACT_PHONE_RE.sub(" ", working)
     org = re.search(r"[\u4e00-\u9fff]{2,35}?(?:人民法院|法院|仲裁委员会|仲裁院|人民检察院|公安局|派出所|司法所|司法局|有限公司|公司|事务所|银行|医院|学校|中心|委员会)", working)
     if org:
         result["organization"] = org.group()
         working = working[:org.start()] + " " + working[org.end():]
     name = re.search(r"(?<![\u4e00-\u9fff])([\u4e00-\u9fff]{1,4}?(?:法官|书记员|律师|检察官|警官|仲裁员|主任|经理|助理|老师|调解员))", working)
+    if name and name.group(1) == "法官助理":
+        name = None
     if not name:
         # A plain name must be a separate short Chinese token, never an arbitrary sentence.
         candidates = re.finditer(r"(?:^|[\s，,；;：:])([\u4e00-\u9fff]{2,4})(?=$|[\s，,；;])", working)
@@ -103,8 +109,11 @@ def validate_contact_split(text: str, data: dict, local: Dict[str, str]) -> Dict
 
 
 # Stage is contact context, not a name and never an inferred court classification.
-CONTACT_STAGE_RE = re.compile(r"诉前财产保全|诉前保全|诉前调解|诉前联调|执行异议|执行复议|执行查控|财产保全|首次执行|恢复执行|再审审查|申请再审|一审|二审|再审|重审|终审|仲裁|执行|立案(?!庭)|调解(?!员)|保全|复议")
+CONTACT_STAGE_RE = re.compile(r"(?:诉前财产保全|诉前保全|诉前调解|诉前联调|执行异议|执行复议|执行查控|财产保全|首次执行|恢复执行|再审审查|申请再审|一审|二审|再审|重审|终审|仲裁|执行|立案|调解(?!员)|保全|复议)(?!" + CONTACT_DEPT_SUFFIX + ")")
 CONTACT_ORG_RE = re.compile(r"[\u4e00-\u9fff]{2,35}?(?:人民法院|法院|仲裁委员会|仲裁院|人民检察院|公安局|派出所|司法所|司法局|有限公司|公司|事务所|银行|医院|学校|中心|委员会)")
+CONTACT_DEPT_PHONE_RE = re.compile(
+    r"[ \t　，,：:]*(" + CONTACT_DEPT_RE.pattern + r")"
+    r"\s*(?:联系电话|电话|手机|座机)?[：: \t　]*(?=" + CONTACT_PHONE_RE.pattern + r")", re.I)
 CONTACT_SURNAMES = "黄梁林赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦马苗凤花方俞任袁柳唐罗薛伍余米贝姚孟顾尹江钟徐邱骆高夏蔡田樊胡凌霍虞万支柯管卢莫房裘缪解应宗丁宣邓郁单杭洪包左石崔吉龚程邢裴陆荣翁荀惠甄曲封储靳焦侯傅宁武刘景詹叶司黎薄印白蒲鄂赖卓谭劳申冉雍桑桂牛温庄晏柴瞿阎连艾习容向古易廖庾曾关聂晁勾敖融冷辛简饶阚巢文阙查盖游权商佘佟燕鞠满安杜阮汪戴宋欧阳司马上官诸葛"
 
 
@@ -114,10 +123,19 @@ def contact_person_spans(text: str) -> list:
     for regex in (CONTACT_ORG_RE, CONTACT_PHONE_RE, CONTACT_EMAIL_RE, CONTACT_STAGE_RE):
         for match in regex.finditer(text):
             masked[match.start():match.end()] = ' ' * (match.end() - match.start())
+    # A literal organization + department or role immediately introducing a number is a
+    # contact label. Mask it before surname matching (官 in 法官助理).
+    contact_labels = []
+    spans = []
+    for org in CONTACT_ORG_RE.finditer(text):
+        role = CONTACT_DEPT_PHONE_RE.match(text, org.end())
+        if role:
+            contact_labels.append((org.start(), role.end(1), org.group() + role.group(1)))
+            masked[role.start(1):role.end(1)] = ' ' * len(role.group(1))
     working = ''.join(masked)
     title = r"(?:法官|书记员|律师|检察官|警官|仲裁员|主任|经理|助理|老师|调解员)"
     titled = re.compile(r"[" + CONTACT_SURNAMES + r"][\u4e00-\u9fff]{0,3}?" + title)
-    spans = [(m.start(), m.end(), m.group()) for m in titled.finditer(working)]
+    spans.extend((m.start(), m.end(), m.group()) for m in titled.finditer(working))
     explicit = re.compile(r"(?:联系人|承办人|经办人|书记员)[：:\s]*([" + CONTACT_SURNAMES + r"][\u4e00-\u9fff]{1,3})(?![\u4e00-\u9fff])")
     for match in explicit.finditer(working):
         if not any(start < match.end(1) and match.start(1) < end for start, end, _ in spans):
@@ -135,6 +153,11 @@ def contact_person_spans(text: str) -> list:
     for match in english.finditer(working):
         if match.group(1).lower() not in ('ext', 'tel', 'phone', 'email'):
             spans.append((match.start(1), match.end(1), match.group(1)))
+    for label in contact_labels:
+        # A name preceding the organization already identifies this contact.
+        if not any(end <= label[0] and not text[end:label[0]].strip(' \t\n，,：:')
+                   for _, end, _ in spans):
+            spans.append(label)
     return sorted(spans)
 
 
@@ -260,7 +283,7 @@ def split_contact_rows(text: str) -> tuple:
             label_text = CONTACT_EMAIL_RE.sub(' ', label_text)
             label_text = CONTACT_STAGE_RE.sub(' ', label_text)
             labels = [v for v in re.split(r'[\s，,。;；、|：:]+', label_text) if v and v not in ('电话', '联系电话', '联系方式', '手机', '座机')]
-            if len(labels) == 1 and re.fullmatch(r'[\u4e00-\u9fff]{0,10}(?:庭|处|科|部|组|室|局|咨询|查询|受理|服务|热线|窗口)', labels[0]):
+            if len(labels) == 1 and len(labels[0]) > 1 and re.fullmatch(r'[\u4e00-\u9fff]{0,10}(?:庭|处|科|部|组|室|局|咨询|查询|受理|服务|热线|窗口)', labels[0]):
                 row['name'] = labels[0]
             row['notes'] = '号码归属待核对，原文：' + evidence.strip()
             if stage and stage not in row['department']:
@@ -355,6 +378,7 @@ def validate_contact_rows(text: str, data: dict, rows: list) -> list:
 def register_contact_routes(app, norm, ai_call=None):
     @app.post("/api/case-manager/contacts/ai-split")
     async def ai_split_contact(request: Request):
+        agent = recognition_agent(request, "contacts")
         body = await request.json()
         text = norm(body.get("text"))
         if not text:
@@ -364,16 +388,16 @@ def register_contact_routes(app, norm, ai_call=None):
         local_rows, uncertain = split_contact_rows(text)
         warning = "部分号码或审级程序的对应关系不明确，已逐号列出并标记待核对，请核对原文后保存" if uncertain else ""
         try:
-            call_model = ai_call or call_ai_with_fallback
+            call_model = agent or ai_call or call_ai_with_fallback
             result, _actual_model = await call_model(
-                DEFAULT_AI_MODEL,
+                ai_config.DEFAULT_AI_MODEL,
                 [
                     {
                         "role": "system",
                         "content": (
                             "你是中国律师事务所的联系人信息整理助手。请把用户给出的一段联系人信息拆分为结构化字段，"
                             "只返回JSON对象 {\"contacts\": [...]}，不要Markdown。每项字段为name、department、organization、phone、email、notes、source。"
-                            "name为联系人姓名并保留称谓（如“黄法官”）；没有具体人名时，可填写原文中的用途或部门名称（如缴费咨询、立案庭）；department包含原文的审级、程序和部门/岗位（如一审、二审、执行、再审）；organization为法院、仲裁委、"
+                            "name为联系人姓名并保留称谓（如“黄法官”）；没有具体人名时，单位和部门或岗位直接标注号码的，合并填写原文单位和部门或岗位，并分别保留各字段；也可填写原文中的用途或部门名称（如缴费咨询、立案庭）；department包含原文的审级、程序和部门/岗位（如一审、二审、执行、再审）；organization为法院、仲裁委、"
                             "公司等单位，必须保留原文名称，禁止扩写简称；每行phone只能有一个电话，保留区号和分机。同一人多号码重复姓名逐号分行；不同人必须根据原文关联号码，禁止把人名列表与号码列表猜配。source提供该人及该电话的原文片段；"
                             "email为邮箱；notes放无法归入以上字段的补充信息。原文没有的信息必须返回空字符串，"
                             "不得猜测、联网补充或编造。姓名及电话号码（含区号）绝不能放入department。无法确定的内容放notes。所有字段值必须有原文依据。"
@@ -397,6 +421,8 @@ def register_contact_routes(app, norm, ai_call=None):
                 raise ValueError("AI 分列结果格式不正确")
             contacts = validate_contact_rows(text, data, local_rows)
         except Exception:
+            if agent:
+                raise
             contacts = validate_contact_rows(text, {}, local_rows)
             warning = "；".join(v for v in (warning, "AI 暂不可用，已用本地规则分行分列，请核对后保存") if v)
         return {"ok": True, "contact": contacts[0] if contacts else {}, "contacts": contacts, "warning": warning}

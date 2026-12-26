@@ -267,6 +267,20 @@ class DownloadCenterTests(unittest.TestCase):
         self.assertEqual(completed['completed_files'], 1)
         self.assertEqual(completed['destination'], str(saved.resolve()))
 
+    def test_scanner_local_save_ignores_previous_case(self):
+        identity = self.create(category='scanner', case_id=1)
+        item = self.upload(identity)
+        self.assertEqual((item['case_id'], item['purpose']), (0, 'other'))
+        endpoint = '/api/download-center/records/' + identity
+        header = 'x-stella-save-directory'
+        self.assertEqual(self.client.get(endpoint + '/file').headers[header], 'downloads')
+        saved = self.client.post(endpoint + '/save-case', json={'case_id':1,'confirmed':True})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertNotIn(header, self.client.get(endpoint + '/file').headers)
+        other = self.create(category='mail', purpose='other')
+        self.upload(other)
+        self.assertNotIn(header, self.client.get('/api/download-center/records/' + other + '/file').headers)
+
     def test_default_scanner_upload_finishes_without_native_confirmation(self):
         item = self.upload(self.create(category='scanner', purpose='other'))
         self.assertEqual(item['status'], 'completed')

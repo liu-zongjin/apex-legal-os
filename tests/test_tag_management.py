@@ -132,7 +132,12 @@ class TagManagementApiTests(unittest.TestCase):
 
     def test_tag_editor_save_renames_author_and_related_tags(self):
         tag_id = self._insert_tag("原标签")
-        self._insert_article(["原领域"], ["作者:旧作者", "原标签"])
+        article_id = self._insert_article(["原领域", "停用领域"], ["作者:旧作者", "原标签"])
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET manual_domains=?, excluded_auto_domains=? WHERE id=?",
+                         (json.dumps(["原领域", "新领域"]), json.dumps(["停用领域", "其他领域"]), article_id))
+            conn.execute("UPDATE domain_classification_jobs SET auto_domains_json=? WHERE article_id=?",
+                         (json.dumps(["原领域", "停用领域"]), article_id))
         payload = {
             "categories": [{
                 "id": self.category_id,
@@ -142,7 +147,7 @@ class TagManagementApiTests(unittest.TestCase):
             "facets": {
                 "domain": {
                     "rows": [{"original": "原领域", "name": "新领域"}],
-                    "deletes": [],
+                    "deletes": ["停用领域"],
                     "order": ["新领域"],
                 },
                 "author": {
@@ -156,9 +161,14 @@ class TagManagementApiTests(unittest.TestCase):
         response = self.client.post("/api/tag-editor/save", json=payload)
         self.assertEqual(response.status_code, 200, response.text)
         with main.get_db() as conn:
-            article = conn.execute("SELECT domains, tags FROM articles").fetchone()
+            article = conn.execute("SELECT domains,tags,manual_domains,excluded_auto_domains FROM articles").fetchone()
             self.assertEqual(json.loads(article["domains"]), ["新领域"])
             self.assertEqual(json.loads(article["tags"]), ["作者:新作者", "新标签"])
+            self.assertEqual(json.loads(article["manual_domains"]), ["新领域"])
+            self.assertEqual(json.loads(article["excluded_auto_domains"]), ["其他领域"])
+            job = conn.execute("SELECT auto_domains_json FROM domain_classification_jobs WHERE article_id=?",
+                               (article_id,)).fetchone()
+            self.assertEqual(json.loads(job[0]), ["新领域"])
             self.assertEqual(
                 conn.execute("SELECT name FROM tag_groups WHERE id = ?", (tag_id,)).fetchone()[0],
                 "新标签",

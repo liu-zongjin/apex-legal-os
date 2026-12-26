@@ -492,7 +492,6 @@ body.dark-mode .ask-mcp-source-btn.active {
 .ask-quark-scope-toolbar,
 .ask-quark-scope-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--apex-space-3); padding-inline: var(--scope-gutter); }
 .ask-quark-scope-head { padding-block: var(--apex-space-5) var(--apex-space-3); }
-.ask-quark-scope-eyebrow { display: none; }
 .ask-quark-scope-head h2 { margin: 0; font-size: 19px; font-weight: 650; line-height: 1.4; }
 .ask-quark-scope-head p,
 .ask-quark-scope-tip,
@@ -511,7 +510,9 @@ body.dark-mode .ask-mcp-source-btn.active {
 .ask-quark-scope-chip > svg { width: 16px; height: 16px; flex: none; }
 .ask-quark-scope-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-quark-scope-chip button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; color: inherit; background: transparent; }
-.ask-quark-scope-toolbar { padding-block: var(--apex-space-3); border-bottom: 1px solid var(--apex-border-subtle); }
+.ask-quark-scope-toolbar { padding-block: var(--apex-space-3); border-bottom: 1px solid var(--apex-border-subtle); flex-wrap: wrap; }
+.ask-quark-scope-setup { margin-left: auto; padding: var(--apex-space-1); min-height: 32px; border: 0; color: var(--kb-theme-ink); background: transparent; font-size: 12px; font-weight: 600; }
+.ask-quark-scope-setup:hover { text-decoration: underline; }
 .ask-quark-scope-tabs,
 .ask-quark-scope-filters { display: flex; flex: none; padding: 3px; border-radius: var(--apex-radius-md); background: var(--apex-surface-muted); box-shadow: inset 0 0 0 1px var(--apex-border-subtle); }
 .ask-quark-scope-tabs button,
@@ -522,12 +523,8 @@ body.dark-mode .ask-mcp-source-btn.active {
 .ask-quark-scope-searchbar,
 .ask-quark-scope-browsetop { display: flex; align-items: center; gap: var(--apex-space-2); padding-block: var(--apex-space-3); }
 .ask-quark-scope-searchbar .apf-search { flex: 1; }
-.ask-quark-scope-searchbar.mini { width: min(480px, 100%); }
-.ask-quark-scope-empty,
-.ask-quark-scope-browse-empty { padding: clamp(18px, 6vh, 64px) 0; text-align: center; color: var(--apex-text-secondary); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
-.ask-quark-scope-browse-empty { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: var(--apex-space-2); }
-.ask-quark-scope-browse-empty p { max-width: 480px; margin: 0; }
-#ask-quark-scope-browse-locate-results { width: 100%; text-align: start; }
+.ask-quark-scope-browsetop + .ask-quark-scope-searchbar { padding-top: 0; }
+.ask-quark-scope-empty { padding: clamp(18px, 6vh, 64px) 0; text-align: center; color: var(--apex-text-secondary); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .ask-quark-scope-browse-note { margin-bottom: var(--apex-space-2); font-size: 12px; color: var(--apex-text-secondary); }
 .ask-quark-scope-crumb { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--apex-space-1); overflow-x: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .ask-quark-scope-crumb button { flex: none; max-width: 82%; min-height: 32px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: var(--apex-space-1) var(--apex-space-2); border: 0; border-radius: var(--apex-radius-sm); color: var(--kb-theme-ink); background: transparent; font-size: 13px; }
@@ -537,15 +534,14 @@ body.dark-mode .ask-mcp-source-btn.active {
 .ask-quark-scope-footer > div { display: flex; align-items: center; gap: var(--apex-space-2); flex: none; }
 .ask-quark-scope-footer button,
 .ask-quark-scope-searchbar > button,
-.ask-quark-scope-addcurrent,
-.ask-quark-scope-browse-empty .primary {
+.ask-quark-scope-addcurrent {
   flex: none; min-height: 36px; padding: var(--apex-space-2) var(--apex-space-4);
   border: 0; border-radius: var(--apex-radius-md); color: #fff; background: var(--kb-theme-primary);
   font-size: 13px; font-weight: 600; box-shadow: var(--apex-shadow-sm);
 }
 .ask-quark-scope-searchbar > button:hover,
-.ask-quark-scope-footer button.primary:hover,
-.ask-quark-scope-browse-empty .primary:hover { background: var(--kb-theme-hover); }
+.ask-quark-scope-footer button.primary:enabled:hover { background: var(--kb-theme-hover); }
+.ask-quark-scope-footer button:disabled { cursor: default; opacity: .5; }
 .ask-quark-scope-footer button:not(.primary),
 .ask-quark-scope-addcurrent { color: var(--kb-theme-ink); background: var(--apex-surface-solid); box-shadow: inset 0 0 0 1px var(--apex-border-subtle); }
 .ask-quark-scope-close:hover,

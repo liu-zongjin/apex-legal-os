@@ -1,9 +1,13 @@
 """Restrict optional background to this question's materials. No file access."""
 
+import hashlib
 import json
 import re
 
+from fastapi import HTTPException
+
 from .evidence_semantics import event_scope_values
+from .quark_drive_mcp import QuarkDriveMCPError, folder_fid_key, parse_ask_items
 
 
 _NO_HISTORY = re.compile(
@@ -36,13 +40,34 @@ def comparison_scope(question):
             '当前文件中记载的过往事件仍属于本轮材料，不能充作此前对话记录。')
 
 
+def quark_selection(raw):
+    """The context log needs selection equality, never reusable drive IDs or names."""
+    try:
+        items = parse_ask_items(raw)
+    except QuarkDriveMCPError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    identities = sorted((folder_fid_key(item['fid']), item['is_folder']) for item in items)
+    return {'type': 'quark_drive', 'selection': hashlib.sha256(json.dumps(identities).encode()).hexdigest()}
+
+
+def memory_scope(context):
+    if not isinstance(context, dict) or 'quarkScope' not in context:
+        return context
+    drive = context['quarkScope']
+    mode = str(drive.get('sourceMode') or '') if isinstance(drive, dict) else ''
+    if mode.startswith('mcp:') and 'quark_drive' in {s.strip() for s in mode[4:].split(',')}:
+        return quark_selection(json.dumps(drive.get('items')))
+    # A remembered picker choice may be inactive on this turn.
+    return {k: v for k, v in context.items() if k != 'quarkScope'} or None
+
+
 def _file_scope(context):
     if not isinstance(context, dict):
         return None
     if context.get('type') == 'combined' and 'files' in (context.get('kinds') or []):
         files = context.get('files')
         return files if isinstance(files, dict) else {}
-    if context.get('type') in ('case_files', 'local_attachments'):
+    if context.get('type') in ('case_files', 'local_attachments', 'quark_drive'):
         return context
     return None
 
@@ -101,6 +126,8 @@ def same_selection(current, saved):
         return now is old
     if now.get('type') != old.get('type'):
         return False
+    if now.get('type') == 'quark_drive':
+        return bool(now.get('selection')) and now['selection'] == old.get('selection')
     if now.get('type') == 'local_attachments':
         ids = _attachment_ids(now)
         return (bool(ids and now.get('sessionId')) and now['sessionId'] == old.get('sessionId')

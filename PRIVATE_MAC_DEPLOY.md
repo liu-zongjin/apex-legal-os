@@ -153,34 +153,25 @@ bash scripts/diagnose_private_mac.sh
 
 第一次使用前，在闲置 Mac 打开 `系统设置 -> 通用 -> 共享`，开启 `远程登录`，允许你的用户通过 SSH 登录。
 
-常用电脑修改并测试完成后，在常用电脑执行：
+发布前，请在常用电脑上明确指定部署目标。脚本没有默认主机、用户名或目录。任一项缺失时，脚本会在联网前退出。
+
+- `LEGAL_KB_DEPLOY_HOST` 填目标 Mac 的主机名或 IPv4 地址。
+- `LEGAL_KB_DEPLOY_USER` 填远程登录所用的账户短名称。
+- `LEGAL_KB_DEPLOY_DIR` 填目标 Mac 上已安装 Stella 的项目绝对路径。可在目标 Mac 的项目根目录执行 `pwd` 确认。请使用由字母、数字、下划线、短横线、点和斜杠组成的路径。
+
+**请先核对目标目录。** 同步使用 `rsync --delete`，会删除目标目录中本地没有且未被排除的文件。请勿指定用户主目录或存放其他资料的目录。脚本连接后会先检查目标项目的安装脚本和依赖清单。
+
+在常用电脑的项目根目录执行以下命令，按提示逐项输入。配置仅用于这一次部署。不要把真实主机、账号或目录写入仓库。
 
 ```bash
-cd /path/to/legal-kb
-bash scripts/deploy_to_private_mac.sh
+bash -c '
+set -e
+read -r -p "目标 Mac 主机名或 IPv4 地址： " LEGAL_KB_DEPLOY_HOST
+read -r -p "远程登录用户名： " LEGAL_KB_DEPLOY_USER
+read -r -p "远程项目绝对路径： " LEGAL_KB_DEPLOY_DIR
+export LEGAL_KB_DEPLOY_HOST LEGAL_KB_DEPLOY_USER LEGAL_KB_DEPLOY_DIR
+exec bash scripts/deploy_to_private_mac.sh
+'
 ```
 
-默认发布到：
-
-```text
-anmeilin@legal-kb-mac:/Users/anmeilin/legal-kb
-```
-
-发布脚本会自动：
-
-- 通过 SSH 连接闲置 Mac；
-- 先运行一次远程数据库备份；
-- 同步代码、前端、脚本和依赖清单；
-- 排除 `legal_kb.db`、`uploads/`、`.env.private`、日志和本地密钥；
-- 安装新增依赖；
-- 重启知识库服务；
-- 检查该 Mac 的 Tailscale HTTPS 地址的 `/api/server-status`。
-
-如果设备名或路径不同，可以临时指定：
-
-```bash
-LEGAL_KB_DEPLOY_HOST=100.83.85.112 \
-LEGAL_KB_DEPLOY_USER=anmeilin \
-LEGAL_KB_DEPLOY_DIR=/Users/anmeilin/legal-kb \
-bash scripts/deploy_to_private_mac.sh
-```
+脚本检查目标后会先运行远程备份，备份报错即停止部署。同步时跳过数据库及其日志、上传文件、文章图片、运行数据、法院浏览器目录、本地配置和指向这些目录的链接。随后脚本会安装新增依赖，重启服务，并通过 Tailscale HTTPS 入口检查 `/api/server-status`。

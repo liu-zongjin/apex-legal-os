@@ -54,6 +54,34 @@ async def verify_dynamic_wechat_import(launch):
     assert "font-size:15px;line-height:1.9" in result["content"]
 
 
+def verify_workbuddy_outline(page, article):
+    from backend.workbuddy_articles import TocEntry, _toc_positions
+    markup = """<title>合同纠纷实务</title><div id="js_content">
+        <p style="margin-bottom:16px"><strong><u>材料清点</u></strong></p>
+        <p>匿名案例中应当核对清单和签收记录。<br>核对步骤<br>逐件核实。</p>
+        <p>交接时应清点全部材料，核实清单内容与签收时间，逐项记录差异并保留书面凭证。</p>
+        <p>收到材料后</p><p>核对日期和份数，遇到差异及时回查交付清单。本例仅用于检验文章的排版与目录定位功能。</p>
+        <p>对不同的证据材料逐项核对并归档保存，完成后记录日期及处理结果。</p>
+        </div>"""
+    article.update(import_fixture(html=markup))
+    labels = ["材料清点", "核对步骤", "收到材料后"]
+    selected = [TocEntry(text=t, level=n) for t, n in zip(labels, [1, 2, 1])]
+    article["toc_positions"] = _toc_positions(article["content"], selected)
+    page.reload()
+    page.wait_for_function("appStartupComplete")
+    page.evaluate("openArticleInTab(1, '合同纠纷实务')")
+    body = page.locator(".tab-article-body-text .body-web-import").first
+    body.locator("strong u").wait_for()
+    links = page.locator(".sidebar-toc-link")
+    assert [s.strip() for s in links.all_text_contents()] == labels
+    assert "level-2" in links.nth(1).get_attribute("class")
+    for i, label in enumerate(labels):
+        links.nth(i).click()
+        assert body.locator(".body-toc-target-flash").last.inner_text().strip() == label
+    assert body.inner_text().count("核对步骤") == 1
+    article.pop("toc_positions")
+
+
 def verify_case_collection(page, article):
     body_html = """<title>匿名典型案例汇编</title><div id="js_content">
       <h2>点击上方“蓝字”关注我们</h2>
@@ -890,6 +918,7 @@ def run(browser, screenshots, baseline, baseline_frontend):
     verify_editor_outline(page, article)
     verify_reader_annotations(page)
     verify_reader_controls(page, article)
+    verify_workbuddy_outline(page, article)
     verify_case_collection(page, article)
     verify_legacy_scroll_cards(page, article)
     verify_search_result_opening(page, article)

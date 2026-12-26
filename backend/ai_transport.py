@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import contextvars
 import time
 import weakref
+from urllib.parse import urlsplit
 import functools
 import httpx
 from .performance_monitor import measure_phase
@@ -43,6 +44,13 @@ async def background_ai():
         SCOPE.reset(input_token)
         _BACKGROUND.reset(token)
         DELTA.reset(delta_token)
+
+
+def provider_client(url, *, timeout, pool):
+    # Match the connection check's system proxy handling only for official OpenAI.
+    if urlsplit(url).hostname == 'api.openai.com':
+        return httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+    return pool(timeout=timeout)
 
 
 @asynccontextmanager

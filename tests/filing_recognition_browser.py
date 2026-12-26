@@ -489,8 +489,29 @@ def run():
         owner.locator('input[value="B1"]').check()
         owner.locator('input[value="B2"]').check()
         assert page.evaluate('currentMaterials()[0].property_respondents') == ['B1', 'B2']
+        fields = owner.locator('textarea')
+        assert fields.count() == 2
+        fields.first.fill('示例甲行，账号000001，已冻结10元。')
+        fields.last.fill('示例乙行，账号000002，已冻结20元。')
+        owner.locator('input[value="B1"]').uncheck()
+        assert page.evaluate('currentMaterials()[0].property_clues') == [
+            dict(document_number='B2',content='示例乙行，账号000002，已冻结20元。',pages='')]
+        owner.locator('input[value="B1"]').check()
+        assert fields.first.input_value() == '示例甲行，账号000001，已冻结10元。'
+        page.evaluate("""() => {
+          job.materials = currentMaterials();
+          job.materials[0].property_clues.reverse();
+          job.materials[0].property_clues[0].pages = '2、4';
+          render();
+        }""")
+        assert fields.first.input_value() == '示例甲行，账号000001，已冻结10元。'
+        assert owner.get_by_text('原件页码 2、4').is_visible()
+        fields.last.fill('')
+        page.evaluate('focusExecutionPreflightIssue({field:"property_clues",index:0})')
+        assert fields.last.evaluate('field=>document.activeElement===field')
         page.evaluate("""() => {
           job.materials[0].category='property_clues';
+          delete job.materials[0].property_respondents;
           job.execution_property_matches={'0':{respondents:[{name:'被执行人乙',document_number:'B1'},{name:'被执行人丙',document_number:'B2'}],verified:false}};
           render();
         }""")
@@ -506,6 +527,17 @@ def run():
         page.locator('[data-execution-slot="0"]').select_option('执行依据文书')
         assert not owner.is_visible()
         state['execution_steps'].clear()
+        page.locator('#executionStartBtn').click()
+        phone_dialog = page.locator('#opponentPhoneDialog')
+        phone_dialog.wait_for()
+        assert '被执行人乙' in phone_dialog.inner_text() and '被执行人丙' in phone_dialog.inner_text()
+        assert page.locator('#opponentPhoneApprove').is_disabled()
+        phone_dialog.get_by_text('返回填写').click()
+        page.wait_for_function("document.activeElement?.dataset.partyKey==='mobile'")
+        assert not state['execution_steps']
+        phones = page.locator('[data-party-role="defendants"] [data-party-key="mobile"]')
+        phones.nth(0).fill('13800000006')
+        phones.nth(1).fill('13800000005')
         state['check_execution_basis'] = True
         for attempt in range(2):
             with page.expect_response(lambda response: response.url.endswith('/execution-save')):
@@ -604,7 +636,7 @@ def run():
         page.locator('#checkModal').get_by_text('申请执行人 1 缺少联系电话').wait_for()
         assert state['execution_steps'][-3:] == ['save', 'run', 'check']
         assert state['execution_save']['facts']['payment_account']['confirmed'] is False
-        payment_card = page.locator('.payment-confirmation-card')
+        payment_card = page.locator('#checkModal .payment-confirmation-card')
         payment_approve = page.locator('#execPaymentApprove')
         assert payment_card.get_by_text('000000123456', exact=True).is_visible()
         assert payment_card.get_by_text('示例银行股份有限公司测试支行', exact=True).is_visible()
@@ -818,13 +850,13 @@ def run():
         assert page.locator('[data-party-key="legal_representative.mobile"]').first.input_value() == ""
         defendants = page.locator('[data-party-role="defendants"]')
         third = page.locator('[data-party-role="third_parties"]')
-        assert defendants.nth(0).locator('[data-party-key="legal_representative.mobile"]').input_value() == "13800000001"
+        assert defendants.nth(0).locator('[data-party-key="legal_representative.mobile"]').input_value() == ""
         assert defendants.nth(1).locator('[data-party-key="legal_representative.mobile"]').input_value() == "13800000002"
-        assert third.locator('[data-party-key="legal_representative.mobile"]').input_value() == "13800000001"
+        assert third.locator('[data-party-key="legal_representative.mobile"]').input_value() == ""
         assert third.locator('[data-part-legal-rep-phone] option').count() == 2
         facts = page.evaluate('editedFacts()')
-        assert facts['party_details']['defendants'][0]['legal_representative']['mobile'] == '13800000001'
-        assert facts['party_details']['third_parties'][0]['legal_representative']['mobile'] == '13800000001'
+        assert facts['party_details']['defendants'][0]['legal_representative']['mobile'] == ''
+        assert facts['party_details']['third_parties'][0]['legal_representative']['mobile'] == ''
         page.locator("#caseName").fill("用户正在编辑的案名")
         page.evaluate("""() => {
             const original = window.fetch.bind(window);

@@ -10,7 +10,9 @@ const end=index.indexOf('\n        <div class="settings-group-intro" id="setting
 const list=index.slice(start,end);
 assert(!index.includes("closeAskPanel();openCaseWorkflowsTab(0, '', 'tasks')"));
 const pages={'/ai-api-manager':'ai-api-manager.html','/search-api-manager':'search-api-manager.html','/ocr-settings':'ocr-settings.html','/mcp-manager':'mcp-manager.html','/skill-manager':'skill-manager.html','/workbuddy-manager':'workbuddy-manager.html'};
-let permissions={knowledge:true,cases:false,schedule:false,contacts:false,case_records:false,case_materials:false,deadlines:false,business_finance:false,documents:false,saved_memories:false,article_details:false}, saves=[];
+const defaultPermissions={knowledge:true,cases:false,schedule:false,contacts:false,case_records:false,case_materials:false,deadlines:false,business_finance:false,documents:false,saved_memories:false,article_details:false,create_case:false,create_article:false,create_todo:false,add_material:false};
+let permissions=defaultPermissions, enabled=false;
+const saves=[];
 const mcpServers=[['fixture_cases','示例服务·案例'],['fixture_laws','示例服务·法规'],['fixture_single','独立示例服务']].map(([id,name])=>({id,name,configured:true,usable:true,caption:'匿名连接',protocol_label:'HTTP',url:'https://example.invalid/a-long-service-address',tools:['示例工具'],portal_url:'https://example.invalid/settings',color:'#8b1f1f'}));
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://fixture'),pathname=url.pathname;
@@ -20,20 +22,22 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Content-Type','text/html; charset=utf-8');
   res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/static/style.min.css"><link rel="stylesheet" href="/static/settings-accordion.css"><style>body{display:block;overflow:auto}.settings-modal{display:block;position:static;width:900px;max-width:100%;padding:30px;background:var(--bg-card)}iframe{width:100%;height:760px;border:0}</style><div class="settings-modal" id="settings-fixture">${list}</div><script>
    const TAB_TYPES={ARTICLE:'article',RESEARCH_PROJECTS:'research',CASE_FILES:'casefiles',CASE_MANAGER:'case',AI_ASK:'ask',CASE_AI:'caseai',USER_MANUAL:'manual',AI_API_MANAGER:'ai',SEARCH_API_MANAGER:'search',OCR_SETTINGS:'ocr',MCP_MANAGER:'mcp',SKILL_MANAGER:'skill',WORKBUDDY_MANAGER:'workbuddy'};
-   const SETTINGS_TAB_TYPES=new Set([TAB_TYPES.AI_API_MANAGER,TAB_TYPES.SEARCH_API_MANAGER,TAB_TYPES.OCR_SETTINGS,TAB_TYPES.MCP_MANAGER,TAB_TYPES.SKILL_MANAGER,TAB_TYPES.WORKBUDDY_MANAGER,TAB_TYPES.USER_MANUAL]);
+   const SETTINGS_TAB_TYPES=new Set([TAB_TYPES.AI_API_MANAGER,TAB_TYPES.SEARCH_API_MANAGER,TAB_TYPES.OCR_SETTINGS,TAB_TYPES.MCP_MANAGER,TAB_TYPES.SKILL_MANAGER,TAB_TYPES.USER_MANUAL]);
    let tabState={tabs:[],activeTabId:'main'},settingsReturnTabType=null,appStartupComplete=true;const hibernatedTabState=new Map(),askCitationReturnByTabId=new Map();
    const routes={ai:'/ai-api-manager',search:'/search-api-manager',ocr:'/ocr-settings',mcp:'/mcp-manager',skill:'/skill-manager',workbuddy:'/workbuddy-manager'};
    function $(id){return document.getElementById(id)}function isAskWorkspaceTab(){return false}function detachAskPanelFromTab(){}function saveTabsState(){}function renderTabs(){}function switchTab(id){tabState.activeTabId=id}function showToast(){}function closeSettingsModal(){document.getElementById('settings-fixture').hidden=true}function openSettingsModal(section){window.returnedSection=section;document.getElementById('settings-fixture').hidden=false}function openArticleInTab(id){window.openedArticle=id}
    function openTab(type,title){const tab={id:'setting-tab',type,title,data:{}};tabState.tabs=[tab];tabState.activeTabId=tab.id;const el=document.createElement('div');el.id=tab.id;const f=document.createElement('iframe');f.src=routes[type];el.append(f);document.body.append(el)}
-   ${func('removeClosedTabPage')}\n${func('closeTab')}\n${func('openWorkbuddyFromSettings')}\n${func('handleExtensionSettingsReturn')}\n${func('openRequestedExtensionSettings')}
+   ${func('hasPendingNoteWrite')}\n${func('removeClosedTabPage')}\n${func('closeTab')}\n${func('openWorkbuddyTaskCenter')}\n${func('openWorkbuddyFromSettings')}\n${func('handleExtensionSettingsReturn')}\n${func('openRequestedExtensionSettings')}
    window.addEventListener('message',handleExtensionSettingsReturn);
    </script><script defer src="/static/workbuddy-settings.js?v=5"></script>`);return;
  }
+ if(pathname==='/api/ai-task-center')return json({workbuddy:enabled,codex:false});
  if(pathname==='/api/workbuddy/settings'){
-  if(req.method==='PUT'){let body='';for await(const part of req)body+=part;permissions=JSON.parse(body);saves.push(permissions);}
-  if(req.method==='DELETE')permissions=Object.fromEntries(Object.keys(permissions).map(k=>[k,k==='knowledge']));
-  return json({enabled:saves.length>0,registered:false,permissions});
+  if(req.method==='PUT'){let body='';for await(const part of req)body+=part;permissions=JSON.parse(body);saves.push(permissions);enabled=true;}
+  if(req.method==='DELETE'){permissions=defaultPermissions;enabled=false;}
+  return json({enabled,registered:enabled,connection_state:enabled?'registered':'missing',permissions});
  }
+ if(pathname==='/api/workbuddy/open' && req.method==='POST')return json({opened:true});
  if(pathname.startsWith('/api/')){
   if(pathname==='/api/mcp-servers')return json({servers:mcpServers,configured_count:3,total_count:3,pending_auth_count:0});
   if(pathname==='/api/mcp-servers/fixture_single/test')return json({ok:true,latency_ms:10});
@@ -67,13 +71,26 @@ const server=http.createServer(async(req,res)=>{
   await page.screenshot({path:'/private/tmp/stella-extension-grid.png'});
   await page.locator('#workbuddy-card').click();
   let frame=page.frameLocator('#setting-tab iframe');
-  await frame.getByRole('heading',{name:'WorkBuddy 连接器'}).waitFor();
-  await frame.getByText('尚未授权',{exact:true}).first().waitFor();
+  await frame.getByRole('heading',{name:'WorkBuddy 任务中心',exact:true}).waitFor();
+  await frame.getByRole('button',{name:'切换至 Codex 任务中心'}).waitFor();
+  await frame.getByRole('button',{name:'连接图解'}).click();
+  await frame.locator('#wb-trust[open] .wb-connector-map').getByText('stella-local',{exact:true}).waitFor();
+  assert.equal(saves.length,0,'reading the guide cannot grant access');
+  await frame.locator('.wb-nav a[href="#wb-connect-title"]').click();
+  await frame.getByRole('button',{name:'连接 WorkBuddy',exact:true}).click();
+  await frame.locator('[data-workbuddy-scope="cases"][aria-checked="false"]').waitFor();
+  assert.equal(saves.length,1);
+  assert.deepStrictEqual(Object.keys(saves[0]).filter(key=>saves[0][key]),['knowledge']);
   await frame.locator('[data-workbuddy-scope="cases"]').click();
-  await frame.getByRole('button',{name:'连接 WorkBuddy'}).click();
-  await frame.getByRole('button',{name:'保存权限'}).waitFor();
-  assert.equal(saves.length,1);assert.equal(saves[0].cases,true);assert.equal(saves[0].knowledge,true);
-  await page.locator('#setting-tab iframe').evaluate(el=>el.contentWindow.location.reload());
+  await frame.getByRole('button',{name:'保存权限',exact:true}).click();
+  await frame.locator('#wb-quick-title').waitFor();
+  assert.equal(saves.length,2);
+  assert.deepStrictEqual(Object.keys(saves[1]).filter(key=>saves[1][key]).sort(),['cases','knowledge']);
+  await Promise.all([
+   page.waitForResponse(res=>res.url()===origin+'/api/workbuddy/settings' && res.request().method()==='GET'),
+   page.locator('#setting-tab iframe').evaluate(el=>el.contentWindow.location.reload())
+  ]);
+  await frame.getByRole('link',{name:'权限设置',exact:true}).click();
   await frame.locator('[data-workbuddy-scope="cases"][aria-checked="true"]').waitFor();
   await frame.getByRole('button',{name:'返回设置'}).click();
   await page.locator('#setting-tab').waitFor({state:'detached'});
@@ -107,7 +124,7 @@ const server=http.createServer(async(req,res)=>{
   assert.equal(await page.evaluate(()=>window.returnedSection),'manage');assert(!page.url().includes('settings='));
   await page.setViewportSize({width:1440,height:900});
   await page.goto(origin+'/workbuddy-manager');
-  await page.getByRole('heading',{name:'WorkBuddy 连接器'}).waitFor();
+  await page.getByRole('heading',{name:'WorkBuddy 任务中心',exact:true}).waitFor();
   await page.screenshot({path:'/private/tmp/stella-workbuddy-settings.png'});
   await page.setViewportSize({width:390,height:844});
   await page.evaluate(()=>document.body.classList.add('dark-mode'));
@@ -146,7 +163,7 @@ const server=http.createServer(async(req,res)=>{
    ['AI API 管理','iframe.ai-api-manager-frame'],['搜索引擎 API','iframe[title="搜索引擎 API"]'],
    ['OCR 配置与测试','iframe.ocr-settings-frame'],['邮箱配置','iframe.mcp-manager-frame'],
    ['MCP 服务管理','iframe.mcp-manager-frame'],['Skill 管理','iframe.skill-manager-frame'],
-   ['WorkBuddy 连接器','iframe[title="WorkBuddy 连接器"]']
+   ['Workbuddy 任务中心','iframe[title="Workbuddy 任务中心"]']
   ]){
    await appPage.locator('#settings-section-manage button').filter({hasText:name}).click();
    const realFrame=appPage.frameLocator(selector);
@@ -154,6 +171,46 @@ const server=http.createServer(async(req,res)=>{
    await appPage.locator('#settings-modal-overlay.open #settings-section-manage.active').waitFor();
    assert.equal(await appPage.locator(selector).count(),0,`${name} tab should close`);
   }
+  await appPage.evaluate(()=>closeSettingsModal());
+  const entry=appPage.locator('#workbuddy-task-btn:has(+ #tools-anchor)');
+  const task=appPage.frameLocator('iframe.workbuddy-frame');
+  await entry.focus();
+  await appPage.keyboard.press('Enter');
+  await task.locator('#wb-demo').waitFor();
+  assert(await task.locator('.apex-settings-return').isHidden());
+  assert(await appPage.evaluate(()=>TOOL_TAB_TYPES.has(TAB_TYPES.WORKBUDDY_MANAGER)));
+  await task.locator('.wb-nav a[href="#wb-quick-title"]').click();
+  await task.locator('#wb-search').fill('保留搜索');
+  await appPage.evaluate(()=>openSettingsModal('manage'));
+  await appPage.locator('#workbuddy-card').click();
+  await task.locator('.apex-settings-return').waitFor();
+  await entry.click();
+  assert.equal(await appPage.locator('.workbuddy-frame').count(),1);
+  assert.equal(await task.locator('#wb-search').inputValue(),'保留搜索');
+  assert(await task.locator('.apex-settings-return').isHidden());
+  await task.locator('#wb-demo').click();
+  await task.locator('#wb-trust[open] .wb-connector-map').getByText('stella-local',{exact:true}).waitFor();
+  assert(await appPage.locator('#stella-welcome').isHidden());
+  await task.locator('.wb-nav a[href="#wb-quick-title"]').click();
+  assert.equal(await task.locator('#wb-search').inputValue(),'保留搜索');
+  for (const width of [1440,1024,761,390,320]) {
+   await appPage.setViewportSize({width,height:850});
+   const tools=await appPage.locator('#tools-anchor').boundingBox();
+   const center=await entry.boundingBox(),bell=await appPage.locator('#system-messages-btn').boundingBox();
+   assert(center.x+center.width<=tools.x+1 && tools.x+tools.width<=bell.x+1 && bell.x<width, 'toolbar placement '+width);
+  }
+  await appPage.setViewportSize({width:1440,height:900});
+  await task.getByRole('button',{name:'切换至 Codex 任务中心'}).click();
+  await task.locator('body[data-agent="codex"]').waitFor();
+  assert(await task.locator('#wb-demo').isHidden());
+  await appPage.evaluate(()=>StellaWelcome.open('workbuddy'));
+  await appPage.locator('.welcome-connector .wb-connector-map').getByText('stella-local',{exact:true}).waitFor();
+  await appPage.locator('.welcome-visit').click();
+  assert.equal(await task.locator('body').getAttribute('data-agent'),'codex');
+  assert.equal(saves.length,2,'viewing a WorkBuddy lesson must not change access');
+  await appPage.evaluate(()=>closeTab(tabState.activeTabId));
+  await appPage.locator('.welcome-close').click();
+  assert(await appPage.locator('#settings-modal-overlay').isHidden());
   assert.equal(await appPage.locator('#ask-panel').getByRole('button',{name:'执行任务',exact:true}).count(),0);
   await appPage.close();
   console.log('extension settings grid, WorkBuddy and return navigation passed');

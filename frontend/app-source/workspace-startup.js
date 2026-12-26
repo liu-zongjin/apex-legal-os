@@ -538,11 +538,13 @@ async function initApp() {
   // 恢复每页文章数量偏好
   state.pageSize = loadArticlePageSizePreference();
   applyArticleDensity();
-  const [, , hasOfflineCases] = await Promise.all([initArticleOfflineSupport(), initCaseResearchOfflineSupport(), hasCaseManagerOfflineSnapshot()]);
   const initialServerProbe = isServerReachable(5000);
-  const quickProbe = await Promise.race([
-    initialServerProbe.then(online => ({ settled: true, online })),
-    new Promise(resolve => setTimeout(() => resolve({ settled: false, online: false }), 250)),
+  const [, , hasOfflineCases, quickProbe] = await Promise.all([
+    initArticleOfflineSupport(), initCaseResearchOfflineSupport(), hasCaseManagerOfflineSnapshot(),
+    Promise.race([
+      initialServerProbe.then(online => ({ settled: true, online })),
+      new Promise(resolve => setTimeout(() => resolve({ settled: false, online: false }), 250)),
+    ]),
   ]);
   const serverReachable = quickProbe.settled ? quickProbe.online : null;
   if (quickProbe.settled) applyServerConnectionState(serverReachable, !serverReachable);
@@ -561,20 +563,15 @@ async function initApp() {
   } catch (e) {
     state.healthFilter = null;
   }
-  void syncSavedViewsFromServer().catch(() => {});
-  // 从服务端同步默认搜索范围（不阻塞启动；本地无缓存时也能恢复用户设置）
-  syncSearchScopeFromServer();
-
-  // 初始化键盘快捷键
   initKeyboardShortcuts();
-  // Local deadlines and mailbox updates do not depend on knowledge sidebar counts.
+  // Give the list and reminders a connection before requesting sidebar counts.
+  const initialArticles = loadArticles().catch(error => console.warn('文章列表加载失败:', error));
   initHomeReminderCenter();
-
-  const initialArticles = loadArticles().then(() => null, error => error);
+  void syncSavedViewsFromServer().catch(() => {});
+  syncSearchScopeFromServer();
   const startupMetadata = serverReachable !== false
     ? Promise.allSettled([loadStats(), loadDomains(), loadAuthors(), loadCustomTags()])
     : Promise.allSettled([loadDomains(true), loadAuthors(true), loadTagGroups(true), loadLawDirectory(true)]);
-  const articleError = await initialArticles;
   // 设置文本选中功能
   setupTextSelection();
   // 渲染视图切换按钮
@@ -594,11 +591,12 @@ async function initApp() {
     if (existingCaseTab) switchTab(existingCaseTab.id);
     else openCaseManagerTab();
   }
+  // Restored tabs and direct links can open independently of the home list.
+  if (tabState.activeTabId === 'main' && !launchParams.has('open_article')) await initialArticles;
   appStartupComplete = true;
   openRequestedExtensionSettings();
   window.dispatchEvent(new CustomEvent('apex:app-ready'));
   const startupOffline = (await startupMetadata).some(result => result.status === 'rejected');
-  if (articleError && !startupOffline) console.warn('文章列表加载失败:', articleError);
   if (!restoredWorkspace && hasOfflineCases && (serverReachable === false || startupOffline) && tabState.activeTabId === 'main') {
     openCaseManagerTab();
   }
@@ -688,6 +686,7 @@ function restoreTabsState(launchWorkspace = '') {
     // 工具已扩展为利息、诉讼仲裁费及风险代理律师费计算；同步迁移旧会话中保存的标签标题。
     // 法院在线服务更名为“一张网”，同步迁移旧会话中已打开标签的标题。
     restoredTabs.forEach(tab => {
+      if (tab.type === TAB_TYPES.WORKBUDDY_MANAGER) tab.title = window.StellaTaskCenter?.name || 'AI扩展任务中心';
       if (tab.type === TAB_TYPES.INTEREST_CALC) tab.title = '计算工具';
       if (tab.type === TAB_TYPES.COURT_ONLINE) tab.title = '一张网';
       if (tab.type === TAB_TYPES.QQ_EXMAIL) tab.title = '腾讯企业邮箱 · 邮件管理';
@@ -861,11 +860,11 @@ function initTabBarEvents() {
         // 窄屏隐藏了箭头，保留数字作为触屏展开入口。
         const menuOnly = e.target.closest('.article-tab-chevron') ||
           (e.target.closest('.article-tab-count') && window.matchMedia('(max-width: 760px)').matches);
-        if (menuOnly || directTab === tabState.activeTabId) {
+        if (menuOnly) {
           showWorkspaceTabMenu(workspaceKind);
         } else if (directTab) {
           hideWorkspaceTabMenu(workspaceKind);
-          switchTab(directTab);
+          if (directTab !== tabState.activeTabId) switchTab(directTab);
         } else {
           openPagesOverview(tabItem);
         }

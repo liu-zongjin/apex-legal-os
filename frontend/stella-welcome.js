@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const key = 'stella.welcome.dismissed.v1';
-  const videoURL = name => '/static/welcome-videos/' + name + '.mp4?v=2';
+  const videoURL = name => '/static/welcome-videos/' + name + '.mp4?v=' + (name === 'model' ? '3' : '2');
   const drawer = {frame: '#drawer.show'};
   const settingsDrawer = {frame: '#drawerBackdrop.open'};
   const mail = account => () => {
@@ -16,14 +16,16 @@
 
   const captions = {
     'model': [
-      [0, '打开 AI API 管理', '点左下角「设置」→「AI API 管理」。演示以 DeepSeek 为例。'],
-      [2.99, '准备密钥', '展开配置指引。在 DeepSeek 开放平台创建并复制 API 密钥。'],
-      [5.92, '填入密钥', '点「配置 DeepSeek」，保留预填地址，粘贴密钥并保存。'],
-      [10.43, '检测连接', '向下找到 DeepSeek，点「检测」，等页面显示连接正常。'],
-      [14.3, '勾选要用的模型', '点「管理模型」，勾选要用的模型，才能在列表里选到它。'],
-      [18.07, '选择全局默认模型', '回到「全局默认模型」，选 DeepSeek 和刚才勾选的模型。'],
-      [23.19, '保存默认设置', '点「保存默认设置」，确认上方显示所选模型。'],
-      [25.92, '确认建案模型', '「新建案件智能识别」默认跟随全局模型，也可以在这里单独指定。'],
+      [0, '选择服务商', '在「设置」中打开「AI API 管理」。只需接入一家，这里以 DeepSeek 为例。'],
+      [3.4, '登录官网', '点「去 DeepSeek 创建密钥」，在官网注册或登录账号。'],
+      [7.09, '创建并复制密钥', '在官网点「创建 API key」，名称可填 Stella。创建后立即复制完整密钥。'],
+      [10.78, '回到 Stella', '把密钥粘贴到第 2 步的输入框。演示使用模拟密钥，请勿在聊天中发送密钥。'],
+      [14.44, '检测连接', '点「检测并启用为默认」。检测会发送一句“回复 OK”，服务商可能按用量收费。'],
+      [19.43, '打开 AI 增强', '看到「已连接」后，模型已设为全局默认。直接点「打开 AI 增强」，无需再保存。'],
+      [23.33, '开始提问', '右上角显示当前模型。在下方输入问题，首次发送时按提示确认。'],
+    ],
+    'workbuddy': [
+      [0, '验证 stella-local 是否可用', '回到 Stella，点「连接图解」里的「复制测试指令」。在 WorkBuddy 新建任务，粘贴并发送，查看调用是否成功。无需附上案件材料。'],
     ],
     'folder': [
       [0, '打开效率中心', '先确认 AI 模型可用，再展开右上角的「效率中心」。'],
@@ -134,7 +136,7 @@
   // Brief close-ups of dense controls, timed to the recorded clicks.
   // Start, end, scale, horizontal and vertical origin (% of the full frame).
   const closeUps = {
-    model: [[3, 6.8, 1.42, 15, 44], [7, 10.55, 1.45, 98, 94], [11.3, 18.2, 1.34, 74, 64]],
+    model: [[2.3, 6.95, 1.45, 98, 40], [10.95, 18.8, 1.48, 98, 58]],
     folder: [[6.7, 26.5, 1.55, 57, 47]],
     manual: [[6.8, 20.2, 1.55, 57, 46]],
     spark: [[6, 13, 1.34, 98, 93]],
@@ -156,9 +158,14 @@
         actions:[['打开 DeepSeek 配置', () => {
           openAiApiManagerFromSettings();
           atWorkspaceFrame('/ai-api-manager', page => page.openDeepSeekSetup());
-        }, settingsDrawer], ['查看所有服务商', () => openAiApiManagerFromSettings()],
-          ['为什么要接入 AI？', 'help'], ['DeepSeek 开放平台', 'https://platform.deepseek.com/'],
+        }], ['查看所有服务商', () => {
+          openAiApiManagerFromSettings();
+          atWorkspaceFrame('/ai-api-manager', page => page.openProviderList());
+        }],
+          ['为什么要接入 AI？', 'help'], ['前往 DeepSeek 创建密钥', 'https://platform.deepseek.com/api_keys'],
           ['查看官方计费', 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing']]},
+      {icon:'workbuddy', label:'连接 WorkBuddy', title:'连接 WorkBuddy',
+        actions:[['打开任务中心', () => openWorkbuddyTaskCenter()]]},
       {icon:'folder', label:'AI 识别建案', title:'用案件材料自动建案', menu:'前往建案',
         actions:newCase},
       {icon:'spark', label:'整案问答', title:'围绕整个案件文件夹提问',
@@ -200,7 +207,8 @@
           openSettingsModal('shortcuts');
           requestAnimationFrame(() => document.getElementById('settings-shortcuts-title')?.scrollIntoView({block:'start'}));
         }, {host:'#settings-modal-overlay.open'}]]},
-    ].filter(lesson => !manualSms || !lesson.mac);
+    ].filter(lesson => (!manualSms || !lesson.mac) &&
+      (lesson.icon !== 'workbuddy' || document.getElementById('workbuddy-task-btn')?.hidden === false));
     return topics.map(topic => {
       const clip = topic.clip || topic.icon;
       const skipMenu = inCases && topic.actions === newCase;
@@ -328,6 +336,7 @@
     play:'M6.5 4v16l13-8Z', pause:'M7 5h3v14H7Zm7 0h3v14h-3Z',
   };
   function icon(name) {
+    if (name === 'workbuddy') return '<img src="/static/workbuddy-brand.png" alt="" width="21" height="21">';
     return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
   }
 
@@ -352,7 +361,7 @@
           </button>
           <nav class="welcome-nav" id="welcome-nav" aria-label="引导主题">${topics.map(t => `
             ${t.group ? '<div class="welcome-group">' + t.group + '</div>' : ''}
-            <button type="button" class="welcome-topic" data-topic="${t.icon}">${icon(t.icon)}${t.label}${t.icon === 'manual' ? '<small>无需 AI</small>' : ''}</button>`).join('')}</nav>
+            <button type="button" class="welcome-topic" data-topic="${t.icon}">${icon(t.icon)}<span>${t.label}</span>${t.icon === 'manual' ? '<small>无需 AI</small>' : ''}</button>`).join('')}</nav>
         </aside>
         <label class="welcome-pref" title="可随时从设置顶部重新打开新手引导">
           <input id="welcome-dismiss" type="checkbox">${icon('check')}下次不再提示
@@ -367,6 +376,9 @@
             </div>
             <button class="welcome-close" type="button" aria-label="关闭引导"><i class="apex-close-icon" aria-hidden="true"></i></button>
           </header>
+          <div class="welcome-connector welcome-text" hidden>
+            <p>先登录 WorkBuddy 桌面版。打开任务中心，选择 WorkBuddy，点「连接管理」里的「连接 WorkBuddy」。看到「本机已配置」后，按图启用。</p>
+          </div>
           <div class="welcome-stage">
             <video muted playsinline disablepictureinpicture preload="auto"></video>
             <button class="welcome-surface" type="button" tabindex="-1" aria-label="播放演示"></button>
@@ -382,8 +394,8 @@
             <input class="welcome-seek" type="range" min="0" max="1" value="0" step="0.01" aria-label="演示进度">
             <span class="welcome-count"></span>
             <select class="welcome-rate" aria-label="播放速度" title="播放速度">
-              <option value="0.75">0.75×</option><option value="1">1×</option>
-              <option value="1.25">1.25×</option><option value="1.5" selected>1.5×</option>
+              <option value="0.75">0.75×</option><option value="1" selected>1×</option>
+              <option value="1.25">1.25×</option><option value="1.5">1.5×</option>
               <option value="2">2×</option>
             </select>
             <button class="welcome-expand" type="button" aria-label="放大观看" aria-pressed="false" title="放大观看">${icon('zoom')}</button>
@@ -452,7 +464,7 @@
       if (n === index) return;
       index = n;
       find('.welcome-step-title').textContent = topic.cues[n][1];
-      find('.welcome-text p').textContent = topic.cues[n][2];
+      find('.welcome-foot .welcome-text p').textContent = topic.cues[n][2];
       back.disabled = n === 0;
       forward.disabled = n === topic.cues.length - 1;
     }
@@ -540,6 +552,13 @@
       start = topic.cues[0][0];
       setCue(0);
       if (dialog.classList.contains('expanded')) expand.click();
+      const connector = find('.welcome-connector');
+      connector.hidden = topic.icon !== 'workbuddy';
+      find('.welcome-stage').hidden = find('.welcome-track').hidden = !connector.hidden;
+      if (!connector.hidden) {
+        if (!connector.querySelector('figure')) connector.append(window.StellaWorkBuddyGuide.diagram());
+        return;
+      }
       missing.hidden = true;
       seek.disabled = play.disabled = surface.disabled = true;
       seek.value = 0;
@@ -613,6 +632,7 @@
         else button.removeAttribute('aria-current');
       });
       heading.textContent = topic.title;
+      find('.welcome-sample').hidden = topic.icon === 'workbuddy';
       const multiple = topic.actions.length > 1;
       const label = topic.menu || topic.actions[0][0];
       visit.innerHTML = label + icon(multiple ? 'down' : 'jump');

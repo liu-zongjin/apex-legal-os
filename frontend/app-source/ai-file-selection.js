@@ -71,7 +71,8 @@ function renderAskSelectedFiles() {
   const folderLabel = !pending.length && askCaseScopeLabel(fileContext);
   const boundCase = !pending.length && fileContext?.type === 'case_files' && Number(fileContext.caseId) > 0;
   const whole = folderLabel && fileContext.paths[0] === '__CASE_ROOT__';
-  container.hidden = !files.length && !boundCase;
+  const quarkChips = renderAskQuarkChips();
+  container.hidden = !files.length && !boundCase && !quarkChips;
   document.getElementById('ask-panel')?.classList.toggle('has-selected-files', !container.hidden);
   if (whole) {
     container.innerHTML = `<span class="ask-selected-file">
@@ -84,7 +85,7 @@ function renderAskSelectedFiles() {
     <button type="button" class="ask-case-scope" id="ask-use-whole-case" title="直接切换到整个案件文件夹 · 智能检索，包含子文件夹，排除 Stella 办案成果" onclick="openAskCaseFilePicker({wholeCase:true})">切换到整案</button>
     <button type="button" class="ask-case-scope" id="ask-edit-case-files" title="选择文件夹、文件或更改阅读方式" onclick="openAskCaseFilePicker()">${folderLabel || '选择材料'} ▾</button>
   </span>` : '';
-  container.innerHTML = shortcuts + files.map((file, index) => `<span class="ask-selected-file" title="${escapeHtml(file.path || file.name || '')}">
+  container.innerHTML = quarkChips + shortcuts + files.map((file, index) => `<span class="ask-selected-file" title="${escapeHtml(file.path || file.name || '')}">
     ${file.is_directory ? '<span class="ask-tree-icon" aria-label="文件夹">' + renderFinderFolderIcon([]) + '</span>' : ''}
     <span>${file.pending ? '正在读取… ' : ''}${escapeHtml(file.is_directory ? file.path.slice(0, -1) : file.name || '文件')}</span>
     ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消选择" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>`}

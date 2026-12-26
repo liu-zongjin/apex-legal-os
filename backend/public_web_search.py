@@ -29,7 +29,7 @@ def public_host(url: str) -> bool:
         return False
 
 
-async def public_get(client, url: str, *, host_validator=None, timeout=None):
+async def public_get(client, url: str, *, host_validator=None, timeout=None, max_bytes=3_000_000):
     for _ in range(5):
         allowed = await host_validator(url) if host_validator else await asyncio.get_running_loop().run_in_executor(None, public_host, url)
         if not allowed:
@@ -46,16 +46,16 @@ async def public_get(client, url: str, *, host_validator=None, timeout=None):
             else:
                 async for chunk in response.aiter_raw():
                     content.extend(chunk)
-                    if len(content) > 3_000_000:
+                    if len(content) > max_bytes:
                         raise ValueError("网页内容过大")
             raw = bytes(content)
             encoding = response.headers.get('content-encoding', '').lower()
             # Some proxies decompress the body but leave the gzip header behind.
             if encoding == 'gzip' and raw.startswith(b'\x1f\x8b'):
-                raw = zlib.decompressobj(31).decompress(raw, 3_000_001)
+                raw = zlib.decompressobj(31).decompress(raw, max_bytes + 1)
             elif encoding == 'deflate' and raw.startswith(b'\x78'):
-                raw = zlib.decompressobj().decompress(raw, 3_000_001)
-            if len(raw) > 3_000_000:
+                raw = zlib.decompressobj().decompress(raw, max_bytes + 1)
+            if len(raw) > max_bytes:
                 raise ValueError("网页内容过大")
             if len(raw) < 20_000 and 'html' in response.headers.get('content-type', 'text/html'):
                 redirect_page = BeautifulSoup(raw, 'html.parser')

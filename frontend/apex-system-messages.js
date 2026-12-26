@@ -38,8 +38,11 @@
   dialog.innerHTML='<header class="stella-messages-head"><div><p>STELLA</p><h2 id="system-messages-title">系统消息</h2></div><button type="button" class="stella-messages-close" aria-label="关闭系统消息"><i class="apex-close-icon" aria-hidden="true"></i></button></header><div class="stella-messages-tools"><span role="status" id="system-messages-status">正在检查新消息…</span><button type="button" id="system-messages-read">全部已读</button></div><div class="stella-messages-list"></div>';
   mask.append(dialog);document.body.append(mask);
   const list=dialog.querySelector('.stella-messages-list'),status=dialog.querySelector('[role="status"]'),markAll=dialog.querySelector('#system-messages-read');
+  // Local alerts never enter the public feed cache, its read receipts, or its events.
+  const alerts=[];
+  function allRead() {messages.forEach(item=>read.add(item.id));alerts.forEach(item=>item.seen=true);}
   function updateUnread() {
-    const unread=messages.filter(item=>!read.has(item.id)).length;
+    const unread=messages.filter(item=>!read.has(item.id)).length+alerts.filter(item=>!item.seen).length;
     button.querySelector('span').hidden=unread===0;
     button.setAttribute('aria-label',unread?`系统消息，${unread} 条未读`:'系统消息');
     button.title=unread?`系统消息 · ${unread} 条未读`:'系统消息';
@@ -57,9 +60,23 @@
       details.addEventListener('toggle',()=>{if(details.open){read.add(item.id);details.classList.remove('unread');saveRead();}});
       return details;
     }));
-    if(!messages.length){const empty=document.createElement('p');empty.className='stella-messages-empty';empty.textContent='暂无系统消息';list.append(empty);}
+    for(const item of alerts){
+      const entry=document.createElement('details'),summary=document.createElement('summary');
+      const label=document.createElement('strong'),open=document.createElement('button');
+      entry.className='stella-message'+(item.seen?'':' unread');
+      label.textContent=item.title;
+      open.type='button';open.className='wb-link';open.textContent='查看最近任务 ↗';
+      open.onclick=()=>{close();window.dispatchEvent(new CustomEvent('apex:workbuddy-show',{detail:{agent:item.agent}}));};
+      summary.append(label);entry.append(summary,open);list.prepend(entry);
+    }
+    if(!messages.length&&!alerts.length){const empty=document.createElement('p');empty.className='stella-messages-empty';empty.textContent='暂无系统消息';list.append(empty);}
     updateUnread();
   }
+  window.addEventListener('apex:workbuddy-notice',event=>{
+    alerts.push({title:event.detail.title,agent:event.detail.agent,seen:!mask.hidden});
+    if(alerts.length>6)alerts.shift();
+    render();
+  });
   async function refresh() {
     if(document.hidden || controller)return;
     const active=new AbortController();controller=active;
@@ -90,7 +107,7 @@
     lastFocus=document.activeElement;previousOverflow=document.body.style.overflow;
     background=[...document.body.children].filter(node=>node!==mask).map(node=>[node,node.getAttribute('aria-hidden'),node.inert]);
     for(const [node] of background){node.setAttribute('aria-hidden','true');node.inert=true;}
-    document.body.style.overflow='hidden';mask.hidden=false;messages.forEach(item=>read.add(item.id));saveRead();render();dialog.querySelector('button').focus();refresh();
+    document.body.style.overflow='hidden';mask.hidden=false;allRead();saveRead();render();dialog.querySelector('button').focus();refresh();
   });
   dialog.querySelector('.stella-messages-close').addEventListener('click',close);
   mask.addEventListener('click',event=>{if(event.target===mask)close();});
@@ -104,7 +121,7 @@
       else if(!event.shiftKey && (index<0 || index===targets.length-1)){event.preventDefault();targets[0]?.focus();}
     }
   },true);
-  markAll.addEventListener('click',()=>{messages.forEach(item=>read.add(item.id));saveRead();list.querySelectorAll('.unread').forEach(el=>el.classList.remove('unread'));});
+  markAll.addEventListener('click',()=>{allRead();saveRead();list.querySelectorAll('.unread').forEach(el=>el.classList.remove('unread'));});
   function schedule() {clearInterval(timer);timer=null;if(document.hidden){controller?.abort();controller=null;return;}refresh();timer=setInterval(refresh,300000);}
   document.addEventListener('visibilitychange',schedule);
   window.addEventListener('online',()=>{controller?.abort();controller=null;refresh();});

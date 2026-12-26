@@ -701,16 +701,35 @@ function openSkillManagerFromSettings() {
   openSkillManagerTab();
 }
 
+function openWorkbuddyTaskCenter(fromSettings = false) {
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    showToast('AI 任务中心仅支持在本机打开和配置。', 'warning');
+    return;
+  }
+  if (fromSettings) {
+    closeSettingsModal();
+    settingsReturnTabType = TAB_TYPES.WORKBUDDY_MANAGER;
+  } else if (settingsReturnTabType === TAB_TYPES.WORKBUDDY_MANAGER) {
+    settingsReturnTabType = null;
+  }
+  openTab(TAB_TYPES.WORKBUDDY_MANAGER, window.StellaTaskCenter?.name || 'AI扩展任务中心');
+  // Reuse the live frame, including its search and any unsaved permission choices.
+  const frame = document.getElementById(tabState.activeTabId)?.querySelector('iframe');
+  if (!frame) return;
+  frame.toggleAttribute('data-task-entry', !fromSettings);
+  const back = frame.contentDocument?.querySelector('.apex-settings-return');
+  if (back) back.hidden = !fromSettings;
+}
+
 function openWorkbuddyFromSettings() {
-  closeSettingsModal();
-  settingsReturnTabType = TAB_TYPES.WORKBUDDY_MANAGER;
-  openTab(TAB_TYPES.WORKBUDDY_MANAGER, 'WorkBuddy 连接器');
+  openWorkbuddyTaskCenter(true);
 }
 
 function handleExtensionSettingsReturn(event) {
   if (event.origin !== location.origin || event.data?.type !== 'apex:return-extension-settings' || event.data.version !== 1) return;
   const tab = tabState.tabs.find(item => item.id === tabState.activeTabId
-    && SETTINGS_TAB_TYPES.has(item.type) && item.type !== TAB_TYPES.USER_MANUAL
+    && (SETTINGS_TAB_TYPES.has(item.type) || item.type === TAB_TYPES.WORKBUDDY_MANAGER)
+    && item.type !== TAB_TYPES.USER_MANUAL
     && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === event.source);
   if (!tab) return;
   settingsReturnTabType = tab.type;

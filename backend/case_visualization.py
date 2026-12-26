@@ -1707,6 +1707,9 @@ class CaseVisualizationService:
             identity = source['id']
             if identity not in needed:
                 continue
+            if source.get('verified') is False and not source.get('bound'):
+                observed[identity] = ('unknown', None)
+                continue
             path = source['path']
             if path not in by_path:
                 try:
@@ -2250,7 +2253,8 @@ def register_case_visualization_routes(app, workflow, require_action):
         settings = original.get('generation')
         warning = None
         if settings is None:
-            paths = list(dict.fromkeys(source['path'] for source in original['document']['sources']))
+            paths = list(dict.fromkeys(source['path'] for source in original['document']['sources']
+                                       if source.get('verified') is not False or source.get('bound')))
             settings = {'paths': paths}
             warning = '原图生成设置未记录，本次使用原图模板和已有出处文件。'
         settings = _parse_object(settings)

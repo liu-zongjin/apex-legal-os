@@ -120,64 +120,60 @@ async function loadArticles() {
       ${Array(6).fill('<div class="article-card skeleton"></div>').join('')}
     </div>`;
 
-  // 使用 requestAnimationFrame 优化渲染
-  requestAnimationFrame(async () => {
-    if (requestVersion !== articleListRequestVersion) return;
-    const params = new URLSearchParams({
-      page: filter.page,
-      page_size: filter.pageSize,
-      fuzzy: filter.fuzzy,
-      semantic: filter.fuzzy,
-    });
-    if (filter.q) params.set('q', filter.q);
-    if (filter.view === 'laws') {
-      params.set('law_branch', filter.lawBranch || 'all');
-      if (filter.q && ['all', 'title'].includes(filter.searchScope)) params.set('q', lawTitleQuery(filter.q));
-    }
-    if (filter.searchScope && filter.searchScope !== 'all') params.set('search_scope', filter.searchScope);
-    if (filter.domain) params.set('domain', filter.domain);
-    if (filter.subcategoryId) params.set('subcategory_id', filter.subcategoryId);
-    if (filter.view === 'pending-domains') params.set('classification_status', 'needs_review');
-    if (filter.author) params.set('author', filter.author);
-    if (filter.customTag) params.set('custom_tag', filter.customTag);
-    if (filter.currentTagGroupId) params.set('tag_group_id', filter.currentTagGroupId);
-    params.set('pin_scope', pinScope);
-    if (filter.customCategoryTags && filter.customCategoryTags.length > 0) {
-      params.set('custom_tags', filter.customCategoryTags.join(','));
-    }
-    if (filter.customCategory && !filter.customCategoryTags?.length) {
-      if (requestVersion !== articleListRequestVersion) return;
-      state.total = 0; state.articles = []; renderArticles([]); renderPagination(0, 1, filter.pageSize);
-      offerLawSearch(filter, 0);
-      return;
-    }
-    if (filter.view === 'url') params.set('source_type', 'url');
-    if (filter.view === 'file') params.set('source_type', 'file');
-
-    try {
-      const data = await apiFetch(`/api/articles?${params}`);
-      if (requestVersion !== articleListRequestVersion) return;
-      state.total = data.total;
-      renderKnowledgeSearchFeedback(data.search_info, filter.q);
-      
-      // 获取文章列表并根据排序模式处理
-      let articles = data.articles;
-      
-      // 只有在"自定义排序"模式下、无搜索词且是第一页时，才应用自定义排序
-      if (filter.sortMode === 'custom' && !filter.q && filter.page === 1) {
-        articles = applyArticleOrder(articles);
-      }
-      
-      state.articles = articles;  // 保存文章列表到state
-      renderArticles(articles);
-      renderPagination(data.total, data.page, data.page_size);
-      offerLawSearch(filter, data.total, articles);
-      refreshArticleDomainCounts(filter, data.total, requestVersion).catch(() => {});
-    } catch (e) {
-      if (requestVersion !== articleListRequestVersion) return;
-      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#dc2626">加载失败：${escapeHtml(e.message)}</div>`;
-    }
+  // Start the request now. The skeleton can paint while the response is in flight.
+  const params = new URLSearchParams({
+    page: filter.page,
+    page_size: filter.pageSize,
+    fuzzy: filter.fuzzy,
+    semantic: filter.fuzzy,
   });
+  if (filter.q) params.set('q', filter.q);
+  if (filter.view === 'laws') {
+    params.set('law_branch', filter.lawBranch || 'all');
+    if (filter.q && ['all', 'title'].includes(filter.searchScope)) params.set('q', lawTitleQuery(filter.q));
+  }
+  if (filter.searchScope && filter.searchScope !== 'all') params.set('search_scope', filter.searchScope);
+  if (filter.domain) params.set('domain', filter.domain);
+  if (filter.subcategoryId) params.set('subcategory_id', filter.subcategoryId);
+  if (filter.view === 'pending-domains') params.set('classification_status', 'needs_review');
+  if (filter.author) params.set('author', filter.author);
+  if (filter.customTag) params.set('custom_tag', filter.customTag);
+  if (filter.currentTagGroupId) params.set('tag_group_id', filter.currentTagGroupId);
+  params.set('pin_scope', pinScope);
+  if (filter.customCategoryTags && filter.customCategoryTags.length > 0) {
+    params.set('custom_tags', filter.customCategoryTags.join(','));
+  }
+  if (filter.customCategory && !filter.customCategoryTags?.length) {
+    state.total = 0; state.articles = []; renderArticles([]); renderPagination(0, 1, filter.pageSize);
+    offerLawSearch(filter, 0);
+    return;
+  }
+  if (filter.view === 'url') params.set('source_type', 'url');
+  if (filter.view === 'file') params.set('source_type', 'file');
+
+  try {
+    const data = await apiFetch(`/api/articles?${params}`);
+    if (requestVersion !== articleListRequestVersion) return;
+    state.total = data.total;
+    renderKnowledgeSearchFeedback(data.search_info, filter.q);
+
+    // 获取文章列表并根据排序模式处理
+    let articles = data.articles;
+
+    // 只有在"自定义排序"模式下、无搜索词且是第一页时，才应用自定义排序
+    if (filter.sortMode === 'custom' && !filter.q && filter.page === 1) {
+      articles = applyArticleOrder(articles);
+    }
+
+    state.articles = articles;  // 保存文章列表到state
+    renderArticles(articles);
+    renderPagination(data.total, data.page, data.page_size);
+    offerLawSearch(filter, data.total, articles);
+    refreshArticleDomainCounts(filter, data.total, requestVersion).catch(() => {});
+  } catch (e) {
+    if (requestVersion !== articleListRequestVersion) return;
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#dc2626">加载失败：${escapeHtml(e.message)}</div>`;
+  }
 }
 
 function renderKnowledgeSearchFeedback(info, query) {

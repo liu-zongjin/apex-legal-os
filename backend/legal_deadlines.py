@@ -45,14 +45,14 @@ _HOLIDAY_SCHEDULES = {
 }
 
 
-def civil_judgment_appeal_deadline(service_date: date) -> date | None:
-    """Apply the 15-day period in Art. 171 and the last-day rule in Art. 85.
+def civil_judgment_appeal_deadline(service_date: date, *, ruling: bool = False) -> date | None:
+    """Apply the 15-day judgment or 10-day ruling period in Art. 171 and the last-day rule in Art. 85.
 
     Return None if the calendar cannot confirm a deadline. The service date
     itself is excluded, and holidays inside the period count as calendar days.
     """
     try:
-        deadline = service_date + timedelta(days=15)
+        deadline = service_date + timedelta(days=10 if ruling else 15)
     except OverflowError:
         return None
 

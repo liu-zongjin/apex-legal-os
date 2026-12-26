@@ -4,32 +4,32 @@
     {
       "method": "GET",
       "path": "/",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/access-link",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "GET",
       "path": "/ai-api-manager",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/access-user/biometric",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/access-user/password",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/access-user/settings",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "GET",
@@ -69,32 +69,32 @@
     {
       "method": "GET",
       "path": "/api/ai-ask-models",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/ai-ask/case-sources",
-      "source": "backend/main.py"
+      "source": "backend/ask_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/ai-ask/history",
-      "source": "backend/main.py"
+      "source": "backend/ask_history_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/ai-ask/history",
-      "source": "backend/main.py"
+      "source": "backend/ask_history_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/ai-ask/history/case",
-      "source": "backend/main.py"
+      "source": "backend/ask_history_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-ask/history/save",
-      "source": "backend/main.py"
+      "source": "backend/ask_history_routes.py"
     },
     {
       "method": "POST",
@@ -114,27 +114,27 @@
     {
       "method": "GET",
       "path": "/api/ai-ask/messages/{message_id}/case-report",
-      "source": "backend/main.py"
+      "source": "backend/ask_export_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-ask/messages/{message_id}/case-report",
-      "source": "backend/main.py"
+      "source": "backend/ask_export_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-ask/messages/{message_id}/case-report/summarize",
-      "source": "backend/main.py"
+      "source": "backend/ask_export_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-ask/messages/{message_id}/case-source/{position}",
-      "source": "backend/main.py"
+      "source": "backend/ask_export_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/ai-ask/messages/{message_id}/export",
-      "source": "backend/main.py"
+      "source": "backend/ask_export_routes.py"
     },
     {
       "method": "GET",
@@ -174,97 +174,117 @@
     {
       "method": "GET",
       "path": "/api/ai-providers",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-providers/custom",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/ai-providers/custom/{provider_id}",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ai-providers/openai/models",
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/ai-providers/preferences",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/ai-providers/purposes",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/ai-providers/purposes",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-providers/sync-models",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/ai-providers/{provider_id}",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/ai-providers/{provider_id}/balance",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/ai-providers/{provider_id}/models",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/ai-providers/{provider_id}/models/bulk",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ai-providers/{provider_id}/setup",
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-providers/{provider_id}/test",
-      "source": "backend/main.py"
+      "source": "backend/ai_provider_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-strategies",
-      "source": "backend/main.py"
+      "source": "backend/ai_strategy_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/ai-strategies/active",
-      "source": "backend/main.py"
+      "source": "backend/ai_strategy_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-strategies/debug-run",
-      "source": "backend/main.py"
+      "source": "backend/ai_strategy_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-strategies/simulate",
-      "source": "backend/main.py"
+      "source": "backend/ai_strategy_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-strategies/validate",
-      "source": "backend/main.py"
+      "source": "backend/ai_strategy_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/ai-strategies/versions",
-      "source": "backend/main.py"
+      "source": "backend/ai_strategy_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ai-strategies/{version_id}/activate",
-      "source": "backend/main.py"
+      "source": "backend/ai_strategy_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ai-task-center",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ai-task-center/recognition",
+      "source": "backend/workbuddy_connector.py"
     },
     {
       "method": "GET",
@@ -499,42 +519,42 @@
     {
       "method": "POST",
       "path": "/api/ask",
-      "source": "backend/main.py"
+      "source": "backend/ask_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ask-article",
-      "source": "backend/main.py"
+      "source": "backend/ask_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ask-author",
-      "source": "backend/main.py"
+      "source": "backend/ask_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ask-cancel/{request_id}",
-      "source": "backend/main.py"
+      "source": "backend/ask_progress_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ask-category",
-      "source": "backend/main.py"
+      "source": "backend/ask_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ask-combined",
-      "source": "backend/main.py"
+      "source": "backend/ask_combined_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/ask-domain",
-      "source": "backend/main.py"
+      "source": "backend/ask_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/ask-progress/{request_id}",
-      "source": "backend/main.py"
+      "source": "backend/ask_progress_routes.py"
     },
     {
       "method": "POST",
@@ -544,12 +564,12 @@
     {
       "method": "POST",
       "path": "/api/ask-tag",
-      "source": "backend/main.py"
+      "source": "backend/ask_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/authoritative-legal-search",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "GET",
@@ -594,17 +614,17 @@
     {
       "method": "GET",
       "path": "/api/authors",
-      "source": "backend/main.py"
+      "source": "backend/author_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/authors/rename",
-      "source": "backend/main.py"
+      "source": "backend/author_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/authors/{name}",
-      "source": "backend/main.py"
+      "source": "backend/author_routes.py"
     },
     {
       "method": "GET",
@@ -624,32 +644,32 @@
     {
       "method": "POST",
       "path": "/api/automated-filing/folder/select",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/folders",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/automated-filing/jobs",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_jobs.py"
     },
     {
       "method": "GET",
       "path": "/api/automated-filing/jobs/latest",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_jobs.py"
     },
     {
       "method": "DELETE",
       "path": "/api/automated-filing/jobs/{job_id}",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_jobs.py"
     },
     {
       "method": "GET",
       "path": "/api/automated-filing/jobs/{job_id}",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_jobs.py"
     },
     {
       "method": "POST",
@@ -659,42 +679,42 @@
     {
       "method": "POST",
       "path": "/api/automated-filing/jobs/{job_id}/api-execute",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/jobs/{job_id}/api-execute/agent",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/jobs/{job_id}/api-execute/basic-info",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/jobs/{job_id}/api-execute/create-draft",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/jobs/{job_id}/api-execute/materials",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/jobs/{job_id}/api-execute/ocr",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/jobs/{job_id}/api-execute/parties",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/jobs/{job_id}/api-execute/service-address",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "POST",
@@ -704,12 +724,12 @@
     {
       "method": "GET",
       "path": "/api/automated-filing/jobs/{job_id}/execution-official-check",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/automated-filing/jobs/{job_id}/execution-plan",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_jobs.py"
     },
     {
       "method": "GET",
@@ -729,12 +749,17 @@
     {
       "method": "GET",
       "path": "/api/automated-filing/jobs/{job_id}/execution-status",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_jobs.py"
     },
     {
       "method": "GET",
       "path": "/api/automated-filing/jobs/{job_id}/official-check",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_court_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/automated-filing/jobs/{job_id}/postal-addresses",
+      "source": "backend/filing_court_routes.py"
     },
     {
       "method": "POST",
@@ -744,52 +769,52 @@
     {
       "method": "POST",
       "path": "/api/automated-filing/jobs/{job_id}/short-name",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_jobs.py"
     },
     {
       "method": "GET",
       "path": "/api/automated-filing/lawyer-certificates",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/lawyer-certificates",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/lawyer-certificates/select",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/automated-filing/lawyer-certificates/{certificate_id}",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/automated-filing/lawyer-certificates/{certificate_id}/file",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/automated-filing/reference-data",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/reference-data/legal-rep-phones",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/reference-data/parties/{library}",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/automated-filing/reference-data/service-contacts",
-      "source": "backend/automated_filing.py"
+      "source": "backend/filing_reference_routes.py"
     },
     {
       "method": "POST",
@@ -814,17 +839,17 @@
     {
       "method": "GET",
       "path": "/api/brand",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/brand",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/business-approval/generate",
-      "source": "backend/main.py"
+      "source": "backend/document_authorization_routes.py"
     },
     {
       "method": "DELETE",
@@ -914,27 +939,27 @@
     {
       "method": "POST",
       "path": "/api/case-hub/knowledge-pack",
-      "source": "backend/main.py"
+      "source": "backend/ask_combined_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-library/search",
-      "source": "backend/main.py"
+      "source": "backend/case_library_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/case-library/search-runs",
-      "source": "backend/main.py"
+      "source": "backend/case_library_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/case-library/search-runs/{run_id}",
-      "source": "backend/main.py"
+      "source": "backend/case_library_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/case-library/status",
-      "source": "backend/main.py"
+      "source": "backend/case_library_routes.py"
     },
     {
       "method": "GET",
@@ -979,22 +1004,22 @@
     {
       "method": "GET",
       "path": "/api/case-manager/case-lookup",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/case-number-types",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/case-stages",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/case-types",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
@@ -1044,27 +1069,27 @@
     {
       "method": "POST",
       "path": "/api/case-manager/cases/{case_id}/authorization-materials/business-approval",
-      "source": "backend/main.py"
+      "source": "backend/document_authorization_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/cases/{case_id}/authorization-materials/document-bundle",
-      "source": "backend/main.py"
+      "source": "backend/document_authorization_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/cases/{case_id}/authorization-materials/power-attorney",
-      "source": "backend/main.py"
+      "source": "backend/document_authorization_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/cases/{case_id}/authorization-materials/rep-identity-cert",
-      "source": "backend/main.py"
+      "source": "backend/document_authorization_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/cases/{case_id}/authorization-materials/suohan",
-      "source": "backend/main.py"
+      "source": "backend/document_authorization_routes.py"
     },
     {
       "method": "GET",
@@ -1294,37 +1319,37 @@
     {
       "method": "GET",
       "path": "/api/case-manager/client-case-numbers",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/clients",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/clients",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/clients/ai-lookup",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "DELETE",
       "path": "/api/case-manager/clients/{client_id}",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/clients/{client_id}",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "PUT",
       "path": "/api/case-manager/clients/{client_id}",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "POST",
@@ -1614,7 +1639,7 @@
     {
       "method": "GET",
       "path": "/api/case-manager/court-options",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
@@ -1734,17 +1759,17 @@
     {
       "method": "GET",
       "path": "/api/case-manager/judicial-messages",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_inbox.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/delete-bulk",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_inbox.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/ignore-bulk",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_inbox.py"
     },
     {
       "method": "POST",
@@ -1759,7 +1784,7 @@
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/read-bulk",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_inbox.py"
     },
     {
       "method": "POST",
@@ -1799,37 +1824,37 @@
     {
       "method": "GET",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_document_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents/discover",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_document_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/archive",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_document_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/browser-download",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_document_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/download",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_document_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/download-progress",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_document_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/import",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_document_routes.py"
     },
     {
       "method": "POST",
@@ -1839,22 +1864,22 @@
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/verification/complete",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_delivery_gdems.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/verification/send-code",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_delivery_gdems.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/verification/start",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_delivery_gdems.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/judicial-messages/{message_id}/ignore",
-      "source": "backend/judicial_messages.py"
+      "source": "backend/judicial_inbox.py"
     },
     {
       "method": "POST",
@@ -1884,17 +1909,17 @@
     {
       "method": "DELETE",
       "path": "/api/case-manager/managed-options/{option_kind}",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/managed-options/{option_kind}",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "PUT",
       "path": "/api/case-manager/managed-options/{option_kind}",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
@@ -1929,47 +1954,47 @@
     {
       "method": "GET",
       "path": "/api/case-manager/opponents",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/opponents",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/opponents/ai-lookup",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/opponents/recognize",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "DELETE",
       "path": "/api/case-manager/opponents/{opponent_id}",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/opponents/{opponent_id}",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "PUT",
       "path": "/api/case-manager/opponents/{opponent_id}",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_party_directory.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/party-lookup",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
       "path": "/api/case-manager/party-roles",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
@@ -2039,7 +2064,7 @@
     {
       "method": "GET",
       "path": "/api/case-manager/preservation-types",
-      "source": "backend/case_manager.py"
+      "source": "backend/case_manager_options.py"
     },
     {
       "method": "GET",
@@ -2159,12 +2184,12 @@
     {
       "method": "POST",
       "path": "/api/case-manager/series/{series_id}/children/bulk",
-      "source": "backend/series_manager.py"
+      "source": "backend/series_bulk.py"
     },
     {
       "method": "POST",
       "path": "/api/case-manager/series/{series_id}/children/bulk-preview",
-      "source": "backend/series_manager.py"
+      "source": "backend/series_bulk.py"
     },
     {
       "method": "POST",
@@ -2572,6 +2597,11 @@
       "source": "backend/case_workflows.py"
     },
     {
+      "method": "PUT",
+      "path": "/api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-name",
+      "source": "backend/case_workflows.py"
+    },
+    {
       "method": "POST",
       "path": "/api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-open",
       "source": "backend/case_workflows.py"
@@ -2665,6 +2695,61 @@
       "method": "GET",
       "path": "/api/case-workflows/timeline-model-capability",
       "source": "backend/case_workflows.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/codex/activity",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/codex/activity/search",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/codex/check",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/codex/history-call",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/codex/login",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/codex/settings",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/codex/settings",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/codex/settings",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/codex/tasks",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/codex/tasks",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/codex/tasks/{operation}",
+      "source": "backend/workbuddy_connector.py"
     },
     {
       "method": "GET",
@@ -2824,7 +2909,7 @@
     {
       "method": "POST",
       "path": "/api/document-bundle/generate",
-      "source": "backend/main.py"
+      "source": "backend/document_authorization_routes.py"
     },
     {
       "method": "GET",
@@ -2984,7 +3069,7 @@
     {
       "method": "POST",
       "path": "/api/download-center/open-folder",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
@@ -3044,7 +3129,7 @@
     {
       "method": "POST",
       "path": "/api/fada-ask",
-      "source": "backend/main.py"
+      "source": "backend/ask_combined_routes.py"
     },
     {
       "method": "GET",
@@ -3099,32 +3184,32 @@
     {
       "method": "GET",
       "path": "/api/files/open",
-      "source": "backend/main.py"
+      "source": "backend/article_import_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/files/open_localpath",
-      "source": "backend/main.py"
+      "source": "backend/article_import_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/home-backgrounds",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/home/reminder-center",
-      "source": "backend/main.py"
+      "source": "backend/home_reminder_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/interest-calculator/recognize",
-      "source": "backend/main.py"
+      "source": "backend/interest_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/interest-calculator/recognize-image",
-      "source": "backend/main.py"
+      "source": "backend/interest_routes.py"
     },
     {
       "method": "GET",
@@ -3134,182 +3219,182 @@
     {
       "method": "POST",
       "path": "/api/knowledge-expand/ai-keywords",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/domains",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/domains",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/knowledge-expand/domains/{domain_id}",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/enterprise-intelligence",
-      "source": "backend/main.py"
+      "source": "backend/explore_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/enterprise-options",
-      "source": "backend/main.py"
+      "source": "backend/explore_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/history",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/history/{history_id}",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/import-batch",
-      "source": "backend/main.py"
+      "source": "backend/explore_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/knowledge-expand/keywords",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/keywords",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/keywords",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/knowledge-expand/keywords/{domain}",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/open-original/{result_id}",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/original-url/{result_id}",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/radar-digests",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/radar-digests/generate",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/radar-digests/{digest_id}",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/radar-digests/{digest_id}/read",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/radar-inbox",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/radar-inbox/batch",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/radar-inbox/mark-all-read",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/radar-inbox/{result_id}/status",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/radar-results/{result_id}",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/radars",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/radars",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/knowledge-expand/radars/{task_id}",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/knowledge-expand/radars/{task_id}",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/radars/{task_id}/run",
-      "source": "backend/main.py"
+      "source": "backend/radar_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/search",
-      "source": "backend/main.py"
+      "source": "backend/explore_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/sources",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/knowledge-expand/sources",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/knowledge-expand/sources/{source_id}",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/knowledge-expand/sources/{source_id}",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/knowledge-expand/sources/{source_id}/reset",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/knowledge-expand/workspace",
-      "source": "backend/main.py"
+      "source": "backend/explore_workspace_routes.py"
     },
     {
       "method": "PUT",
@@ -3479,17 +3564,17 @@
     {
       "method": "GET",
       "path": "/api/login/biometric/challenge",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/login/biometric/status",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/login/biometric/verify",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "GET",
@@ -3524,6 +3609,11 @@
     {
       "method": "POST",
       "path": "/api/mcp-servers/{server_id}/cloud-session-test",
+      "source": "backend/mcp_manager.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp-servers/{server_id}/setup",
       "source": "backend/mcp_manager.py"
     },
     {
@@ -3614,67 +3704,67 @@
     {
       "method": "POST",
       "path": "/api/national-laws/import",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/national-laws/library",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/national-laws/library/{article_id}",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/national-laws/search",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/national-laws/status",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/national-laws/update-scans",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/national-laws/update-scans/latest",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/national-laws/update-scans/{scan_id}",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/national-laws/update-scans/{scan_id}/apply",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/national-laws/update-scans/{scan_id}/confirm-matches",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/national-laws/update-scans/{scan_id}/items/{item_id}/search",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/national-laws/update-scans/{scan_id}/stop",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/national-laws/updates/{update_id}/rollback",
-      "source": "backend/main.py"
+      "source": "backend/national_law_routes.py"
     },
     {
       "method": "POST",
@@ -3879,7 +3969,7 @@
     {
       "method": "GET",
       "path": "/api/pkulaw/status",
-      "source": "backend/main.py"
+      "source": "backend/case_library_routes.py"
     },
     {
       "method": "GET",
@@ -3939,82 +4029,87 @@
     {
       "method": "GET",
       "path": "/api/preferences/case-search-source",
-      "source": "backend/main.py"
+      "source": "backend/preference_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/preferences/case-search-source",
-      "source": "backend/main.py"
+      "source": "backend/preference_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/preferences/default-search-scope",
-      "source": "backend/main.py"
+      "source": "backend/preference_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/preferences/default-search-scope",
-      "source": "backend/main.py"
+      "source": "backend/preference_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/preferences/legal-assistant-tool-order",
-      "source": "backend/main.py"
+      "source": "backend/preference_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/preferences/legal-assistant-tool-order",
-      "source": "backend/main.py"
+      "source": "backend/preference_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/preferences/saved-views",
-      "source": "backend/main.py"
+      "source": "backend/preference_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/preferences/saved-views",
-      "source": "backend/main.py"
+      "source": "backend/preference_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/preferences/word-export-layouts",
-      "source": "backend/main.py"
+      "source": "backend/word_layout_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/preferences/word-export-layouts",
-      "source": "backend/main.py"
+      "source": "backend/word_layout_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/preferences/word-export-layouts/builtin/{layout_id}/name",
-      "source": "backend/main.py"
+      "source": "backend/word_layout_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/preferences/word-export-layouts/recognize",
+      "source": "backend/word_layout_routes.py"
     },
     {
       "method": "DELETE",
       "path": "/api/preferences/word-export-layouts/{layout_id}",
-      "source": "backend/main.py"
+      "source": "backend/word_layout_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/preferences/word-export-layouts/{layout_id}",
-      "source": "backend/main.py"
+      "source": "backend/word_layout_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/proxy",
-      "source": "backend/main.py"
+      "source": "backend/article_proxy_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/public-case/cached-source",
-      "source": "backend/main.py"
+      "source": "backend/case_library_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/pwa/session-status",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "POST",
@@ -4155,6 +4250,16 @@
       "method": "POST",
       "path": "/api/quark-drive/folders/search",
       "source": "backend/mcp_manager.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/quark-drive/setup/status",
+      "source": "backend/quark_setup.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/quark-drive/setup/{action}",
+      "source": "backend/quark_setup.py"
     },
     {
       "method": "GET",
@@ -4344,7 +4449,7 @@
     {
       "method": "POST",
       "path": "/api/restart-server",
-      "source": "backend/main.py"
+      "source": "backend/server_routes.py"
     },
     {
       "method": "GET",
@@ -4394,32 +4499,32 @@
     {
       "method": "GET",
       "path": "/api/search-providers",
-      "source": "backend/main.py"
+      "source": "backend/search_provider_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/search-providers/selection",
-      "source": "backend/main.py"
+      "source": "backend/search_provider_routes.py"
     },
     {
       "method": "PUT",
       "path": "/api/search-providers/{provider_id}",
-      "source": "backend/main.py"
+      "source": "backend/search_provider_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/search-providers/{provider_id}/test",
-      "source": "backend/main.py"
+      "source": "backend/search_provider_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/search-providers/{provider_id}/usage",
-      "source": "backend/main.py"
+      "source": "backend/search_provider_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/server-status",
-      "source": "backend/main.py"
+      "source": "backend/server_routes.py"
     },
     {
       "method": "GET",
@@ -4464,7 +4569,7 @@
     {
       "method": "POST",
       "path": "/api/start-server",
-      "source": "backend/main.py"
+      "source": "backend/server_routes.py"
     },
     {
       "method": "GET",
@@ -4474,67 +4579,67 @@
     {
       "method": "GET",
       "path": "/api/storage-info",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/storage/cleanup",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/storage/db-backups",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/storage/db-main",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/storage/exports",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/storage/exports/download",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/storage/history-backups",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/storage/logs",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/storage/logs/bridge",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "GET",
       "path": "/api/storage/uploads",
-      "source": "backend/main.py"
+      "source": "backend/storage_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/submit/file",
-      "source": "backend/main.py"
+      "source": "backend/article_import_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/submit/localpath",
-      "source": "backend/main.py"
+      "source": "backend/article_import_routes.py"
     },
     {
       "method": "POST",
       "path": "/api/submit/url",
-      "source": "backend/main.py"
+      "source": "backend/article_import_routes.py"
     },
     {
       "method": "POST",
@@ -4697,8 +4802,23 @@
       "source": "backend/user_memory.py"
     },
     {
+      "method": "GET",
+      "path": "/api/workbuddy/activity",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workbuddy/activity/search",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
       "method": "POST",
       "path": "/api/workbuddy/call",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workbuddy/embedding-model",
       "source": "backend/workbuddy_connector.py"
     },
     {
@@ -4723,43 +4843,58 @@
     },
     {
       "method": "GET",
+      "path": "/api/workbuddy/tasks",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workbuddy/tasks",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workbuddy/tasks/{operation}",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/yuandian/status",
-      "source": "backend/main.py"
+      "source": "backend/case_library_routes.py"
     },
     {
       "method": "GET",
       "path": "/app-icon-192.png",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "GET",
       "path": "/app-icon-512.png",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "GET",
       "path": "/app-shell",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/apple-touch-icon-precomposed.png",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "GET",
       "path": "/apple-touch-icon-{size}-precomposed.png",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "GET",
       "path": "/apple-touch-icon-{size}.png",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "GET",
       "path": "/apple-touch-icon.png",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "GET",
@@ -4769,17 +4904,17 @@
     {
       "method": "GET",
       "path": "/automation-filing",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/brand-logo.png",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "GET",
       "path": "/business-approval-generator",
-      "source": "backend/main.py"
+      "source": "backend/document_authorization_routes.py"
     },
     {
       "method": "GET",
@@ -4804,7 +4939,7 @@
     {
       "method": "GET",
       "path": "/case-stats",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
@@ -4829,12 +4964,12 @@
     {
       "method": "GET",
       "path": "/document-bundle-generator",
-      "source": "backend/main.py"
+      "source": "backend/document_authorization_routes.py"
     },
     {
       "method": "GET",
       "path": "/download-center",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
@@ -4844,22 +4979,22 @@
     {
       "method": "GET",
       "path": "/favicon.ico",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "GET",
       "path": "/images/default_avator.png",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/interest-calculator",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/invoice-center",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
@@ -4869,7 +5004,7 @@
     {
       "method": "GET",
       "path": "/knowledge-expand",
-      "source": "backend/main.py"
+      "source": "backend/explore_routes.py"
     },
     {
       "method": "GET",
@@ -4879,52 +5014,52 @@
     {
       "method": "GET",
       "path": "/login",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "POST",
       "path": "/login",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "POST",
       "path": "/login/biometric",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "GET",
       "path": "/logout",
-      "source": "backend/main.py"
+      "source": "backend/access_routes.py"
     },
     {
       "method": "GET",
       "path": "/manifest.webmanifest",
-      "source": "backend/main.py"
+      "source": "backend/brand_routes.py"
     },
     {
       "method": "GET",
       "path": "/mcp-manager",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/mingsi-meeting",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/mp/{path:path}",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "POST",
       "path": "/mp/{path:path}",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/oa-system",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
@@ -4944,7 +5079,7 @@
     {
       "method": "GET",
       "path": "/proxy/image",
-      "source": "backend/main.py"
+      "source": "backend/article_proxy_routes.py"
     },
     {
       "method": "GET",
@@ -4954,17 +5089,17 @@
     {
       "method": "GET",
       "path": "/quick-approval",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/recommendations",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/recording",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
@@ -4979,12 +5114,12 @@
     {
       "method": "GET",
       "path": "/search-api-manager",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/skill-manager",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
@@ -4994,17 +5129,17 @@
     {
       "method": "GET",
       "path": "/user-manual",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/user-manual.md",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     },
     {
       "method": "GET",
       "path": "/workbuddy-manager",
-      "source": "backend/main.py"
+      "source": "backend/page_routes.py"
     }
   ]
 }

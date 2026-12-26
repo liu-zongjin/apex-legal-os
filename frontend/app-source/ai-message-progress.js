@@ -350,7 +350,9 @@ function askAnswerWithCoverage(data) {
     const counts = [];
     if (Number.isInteger(reading.discovered)) counts.push(`可处理 ${reading.discovered} 份`);
     if (Number.isInteger(reading.opened)) counts.push(`调阅 ${reading.opened} 份`);
-    if (reading.skipped_pages) counts.push(`${reading.skipped_pages} 页未识读`);
+    const partial = reading.partial_pages || 0;
+    if (partial) counts.push(`${partial} 页仅部分识读`);
+    if (reading.skipped_pages > partial) counts.push(`${reading.skipped_pages - partial} 页未识读`);
     if (reading.failed) counts.push(`${reading.failed} 份处理失败`);
     if (reading.unreadable) counts.push(`${reading.unreadable} 项不可读`);
     if (reading.unsupported) counts.push(`${reading.unsupported} 份格式不支持`);

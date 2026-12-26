@@ -149,9 +149,9 @@ function renderCaseDetailBody(item, folder = null) {
   scheduleCaseDetailNav();
 }
 
-function caseSectionStops() {
+function caseSectionStops(nav = $('caseDetailNav')) {
   const body = $('drawerBody');
-  const stops = [...$('caseDetailNav').children].filter(button => button.offsetWidth).map(button => ({
+  const stops = [...nav.children].filter(button => button.offsetWidth).map(button => ({
     button, section: $(button.getAttribute('aria-controls'))
   }));
   if (!stops.length) return stops;
@@ -166,6 +166,15 @@ function caseSectionStops() {
     limit = stop.top - step;
   }
   return stops;
+}
+
+function activeCaseSection(stops, top) {
+  let active = stops[0];
+  for (const stop of stops) {
+    if (top <= 0 || stop.top > top) break;
+    active = stop;
+  }
+  return active;
 }
 
 function markCaseSection({button, section}) {
@@ -218,12 +227,7 @@ function scheduleCaseDetailNav() {
       }
     }
     state.editing.caseNavTop = null;
-    let active = stops[0];
-    for (const stop of stops) {
-      if (top <= 0 || stop.top > top) break;
-      active = stop;
-    }
-    markCaseSection(active);
+    markCaseSection(activeCaseSection(stops, top));
   });
 }
 

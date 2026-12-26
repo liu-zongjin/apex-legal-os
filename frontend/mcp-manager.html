@@ -96,24 +96,29 @@
     input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
     input:disabled { background: #f5f5f7; color: var(--tertiary); }
     .field-help { margin: 8px 0 0; color: var(--tertiary); font-size: 11px; line-height: 1.5; }
-    .scope-search { display: flex; align-items: center; gap: var(--apex-space-2); margin-top: var(--apex-space-3); }
-    .scope-search .apf-search { flex: 1; margin: 0; }
-    .scope-search .apf-search input { height: 34px; }
-    .scope-search button { flex: 0 0 auto; }
-    .scope-list:not(:empty), .scope-results:not(:empty) {
-      max-height: min(28vh, 240px); margin-top: var(--apex-space-2); padding: var(--apex-space-1);
-      overflow: auto; border: 1px solid var(--line); border-radius: var(--apex-radius-lg);
-    }
-    #quarkScopeField .apf-slot { display: none; }
-    #quarkScopeField .apf-body { cursor: default; }
-    .scope-item button {
-      flex: none; min-height: 28px; padding: var(--apex-space-1) var(--apex-space-3); border: none;
-      border-radius: var(--apex-radius-sm); background: var(--kb-theme-soft); color: var(--kb-theme-ink); font-size: 12px; font-weight: 600;
-    }
-    .scope-item [data-remove-scope] { background: var(--extension-fill); color: var(--secondary); }
-    .scope-item button:hover { background: var(--kb-theme-line); color: var(--kb-theme-ink); }
-    .scope-item button:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 2px; }
-    .scope-empty { padding: var(--apex-space-2); color: var(--secondary); font-size: 12px; line-height: 1.6; }
+    .quark-setup { overflow-wrap: anywhere; }
+    .quark-setup h3 { margin: 0; font-size: 15px; }
+    .quark-setup p, .quark-setup ol { margin: var(--apex-space-2) 0 0; color: var(--secondary); font-size: 13px; line-height: 1.65; }
+    .quark-setup ol { padding-left: 20px; }
+    .quark-setup li + li { margin-top: var(--apex-space-2); }
+    .quark-setup strong { color: var(--text); }
+    .quark-path { display: flex; align-items: center; gap: var(--apex-space-2); margin-bottom: var(--apex-space-4); color: var(--secondary); font-size: 12px; }
+    .quark-path span { display: flex; align-items: center; gap: var(--apex-space-1); }
+    .quark-path span[aria-current] { color: var(--text); font-weight: 600; }
+    .quark-path b { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--extension-fill); font-size: 11px; }
+    .quark-path span[aria-current] b { background: var(--red); color: white; }
+    .quark-path .done b { color: var(--green); background: var(--green-soft); }
+    .quark-path i { flex: 1; height: 1px; background: var(--line); }
+    .quark-status { padding: var(--apex-space-4); border-radius: var(--apex-radius-lg); margin-bottom: var(--apex-space-5); background: var(--extension-fill); }
+    .quark-status[data-phase="ready"] { background: var(--green-soft); }
+    .quark-status[data-phase="ready"] h3 { color: var(--green); }
+    .quark-status[data-phase="error"] h3 { color: var(--red); }
+    .quark-actions { margin-top: var(--apex-space-3); display: flex; flex-wrap: wrap; gap: var(--apex-space-2); }
+    .quark-actions a { text-decoration: none; }
+    .quark-setup details { margin-top: var(--apex-space-4); border-top: 1px solid var(--line); padding-top: var(--apex-space-3); }
+    .quark-setup summary { color: var(--secondary); font-size: 13px; cursor: pointer; }
+    .quark-setup code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .quark-setup [hidden], .drawer-foot [hidden] { display: none !important; }
     .usage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .usage-item { padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fafafa; }
     .usage-item small, .usage-item strong { display: block; }
@@ -198,11 +203,45 @@
     .mail-mode .provider-actions { grid-column: 2 / -1; grid-row: 4; justify-content: flex-start; flex-wrap: wrap; }
     @media(max-width: 600px) { .mail-mode .provider-status { grid-column: 2; grid-row: 2; } .mail-mode .url-line { grid-row: 3; } .mail-mode .tool-line { grid-row: 4; } .mail-mode .provider-actions { grid-row: 5; } }
     @media(max-width: 600px) { .mail-tabs { width: 100%; } .mail-tabs button { flex: 1; padding: var(--apex-space-2) var(--apex-space-1); font-size: 12px; } .mail-tabs button:first-child { flex: 1.7; text-wrap: balance; } }
+    #mcpGuide, .service-flow { font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+    #mcpGuide { margin-bottom: var(--apex-space-5); padding: 0 var(--apex-space-5); }
+    .guide-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--apex-space-3); padding-block: var(--apex-space-4); }
+    .guide-row + .guide-row { border-top: 1px solid var(--extension-line); }
+    .guide-row h3, .service-flow h3 { margin: 0; font-size: 15px; }
+    .guide-row p, .service-flow p { margin: var(--apex-space-1) 0 0; color: var(--secondary); }
+    .guide-row .quark-actions { margin: 0; }
+    .guide-row .btn { display: inline-flex; gap: var(--apex-space-2); align-items: center; justify-content: center; }
+    .guide-row .btn small { color: var(--green); font-size: 12px; }
+    .guide-row .btn small.retry { color: var(--extension-danger); }
+    #mcpGuide .guide-row:first-child h3 { color: var(--kb-theme-ink); }
+    #mcpGuide .guide-row:first-child .btn { background: var(--kb-theme-soft); color: var(--kb-theme-ink); border-color: transparent; box-shadow: none; }
+    #providerForm.guided [data-step]::before {
+      content: attr(data-step); display: inline-grid; place-items: center; min-width: 23px; height: 23px;
+      border-radius: 50%; margin-right: var(--apex-space-2); font-size: 12px; background: var(--kb-theme-soft); color: var(--kb-theme-ink);
+    }
+    #optionalKeyField summary { cursor: pointer; font-size: 13px; font-weight: 600; margin-bottom: var(--apex-space-3); }
+    #servicePortal { display: inline-flex; align-items: center; text-decoration: none; margin-top: var(--apex-space-3); }
+    #serviceFeedback { margin-top: var(--apex-space-3); color: var(--extension-danger); }
+    #serviceAdvanced { margin-top: var(--apex-space-2); }
+    #serviceResult { background: var(--green-soft); padding: var(--apex-space-4); border-radius: var(--apex-radius-lg); }
+    #serviceResult h3 { color: var(--green); }
+    #serviceResult p { color: var(--text); }
+    #providerForm.guided #keyLabel { font-size: 15px; display: block; }
+    #providerForm.guided #apiKey { margin-top: 0 !important; }
+    #providerForm.guided #keyHelp { font-size: 13px; color: var(--secondary); }
+    #providerForm.guided #maskedKey { display: none; }
+    .page [hidden], .drawer [hidden] { display: none !important; }
+    .drawer-foot { flex-wrap: wrap; }
+    @media (max-width: 560px) {
+      #mcpGuide { padding-inline: var(--apex-space-4); }
+      .guide-row .quark-actions { width: 100%; }
+      .guide-row .btn { flex: 1 0 auto; padding-inline: var(--apex-space-2); }
+      .hero-actions .btn { white-space: nowrap; }
+    }
   </style>
   <script src="/static/color-theme.js?v=9"></script>
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/settings-return.css?v=3">
-  <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
   <script defer src="/static/settings-return.js?v=2"></script>
 </head>
 <body>
@@ -210,24 +249,26 @@
     <header class="hero">
       <div>
         <h1>MCP 服务管理</h1>
-        <p class="hero-copy">查看接入状态、维护本机授权信息，并在使用前检测连接。</p>
+        <p class="hero-copy">为 AI 增强选择检索来源。只需接入你要用的服务，其他可以跳过。</p>
       </div>
       <div class="hero-actions">
+        <button class="btn btn-secondary" type="button" id="guideToggle" aria-controls="mcpGuide" aria-expanded="false" hidden>接入指引</button>
         <button class="btn btn-secondary" type="button" id="refreshBtn">刷新状态</button>
       </div>
     </header>
 
-    <section class="overview" aria-label="MCP 接入概览">
+    <section class="prefs" id="mcpGuide" aria-label="按用途接入服务" hidden></section>
+    <section class="overview" aria-label="MCP 接入概览" hidden>
       <div class="overview-item">
         <span class="overview-label">系统状态</span>
         <div class="overview-status"><span class="status-dot" id="systemDot"></span><span id="systemStatus">正在读取配置</span></div>
       </div>
       <div class="overview-item">
-        <span class="overview-label">已接入服务</span>
+        <span class="overview-label">已配置服务</span>
         <div class="overview-value"><span id="configuredCount">—</span><small id="totalCount">/ —</small></div>
       </div>
       <div class="overview-item">
-        <span class="overview-label">待授权服务</span>
+        <span class="overview-label">可选服务 · 未授权</span>
         <div class="overview-value" id="pendingCount">—</div>
       </div>
     </section>
@@ -239,7 +280,8 @@
     </nav>
     <div class="section-head">
       <h2>MCP 服务</h2>
-      <span class="section-note">完整授权信息不会离开此设备</span>
+      <span class="section-note">展开同一平台可逐项检测连接</span>
+      <button id="catalogToggle" class="btn btn-secondary" type="button" aria-controls="providerList" aria-expanded="true" hidden>收起服务列表</button>
     </div>
     <section class="mail-guide" id="mailPageGuide" hidden aria-label="邮箱配置指引"></section>
     <section class="provider-list" id="providerList" aria-live="polite">
@@ -258,8 +300,47 @@
         <button class="close-btn" type="button" id="closeDrawer" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <form id="providerForm" class="form" novalidate>
+        <section id="serviceGuide" class="field service-flow" hidden>
+          <h3 id="serviceStep"></h3>
+          <p id="serviceHint"></p>
+          <a class="btn btn-secondary" id="servicePortal" target="_blank" rel="noopener noreferrer"></a>
+        </section>
+        <section id="serviceResult" class="field service-flow" role="status" tabindex="-1" hidden>
+          <h3 id="serviceSuccess"></h3>
+          <p id="serviceSummary"></p>
+          <p id="serviceNext"></p>
+        </section>
         <section class="mail-guide" id="mailDrawerGuide" hidden aria-label="邮箱配置指引"></section>
-        <div class="field">
+        <section class="field quark-setup" id="quarkSetup" hidden aria-label="夸克网盘接入引导">
+          <div class="quark-path" aria-label="接入进度" id="quarkSteps">
+            <span><b>1</b>准备工具</span><i></i><span><b>2</b>授权账号</span><i></i><span><b>3</b>开始提问</span>
+          </div>
+          <div class="quark-status" id="quarkStatus">
+            <div role="status" aria-atomic="true">
+              <h3 id="quarkSetupTitle" tabindex="-1"></h3>
+              <p id="quarkSetupHint"></p>
+            </div>
+            <div class="quark-actions">
+              <a class="btn btn-primary" id="quarkNodeLink" href="https://nodejs.org/zh-cn/download" target="_blank" rel="noopener noreferrer" hidden>打开 Node.js 官网 ↗</a>
+              <button class="btn btn-primary" id="quarkSetupAction" type="button" hidden></button>
+              <button class="btn btn-secondary" id="quarkSetupCheck" type="button">重新检测</button>
+            </div>
+          </div>
+          <h3>在 AI 增强中使用夸克网盘</h3>
+          <ol>
+            <li><strong>直接提问</strong>　试试“查阅夸克网盘中的「验收材料」文件夹，总结要点”。</li>
+            <li><strong>快速选择</strong>　输入 <strong>@夸克</strong> 加关键词选择材料。</li>
+            <li><strong>逐级浏览</strong>　点“添加文件 → 夸克网盘文件与文件夹”，可同时勾选文件和文件夹。</li>
+          </ol>
+          <p>所选材料只在当前对话中生效，追问沿用。切换对话后，各自的选择互不影响。</p>
+          <details id="quarkAdvanced">
+            <summary>高级信息</summary>
+            <p>运行环境　<span id="quarkNodeVersion"></span></p>
+            <p>夸克网盘工具位置<code id="quarkCliPath"></code></p>
+            <p id="quarkSetupDetail"></p>
+          </details>
+        </section>
+        <div class="field" id="urlField">
           <label for="apiUrl" id="urlLabel">服务地址</label>
           <input id="apiUrl" type="text" inputmode="url" autocomplete="off" required>
           <p class="field-help" id="urlHelp">保存后立即应用于新的检索请求。</p>
@@ -269,9 +350,16 @@
           <div class="masked" id="maskedKey">尚未配置</div>
           <input id="apiKey" type="password" autocomplete="new-password" placeholder="输入新的授权信息；留空则保持不变" style="margin-top:9px">
           <button class="clear-key" type="button" id="clearKeyBtn">清除当前授权</button>
-          <p class="field-help">出于安全考虑，现有授权只显示掩码，无法在页面中查看原文。</p>
+          <p class="field-help" id="keyHelp">已保存的授权只显示掩码，留空可保留原授权。</p>
         </div>
-        <div class="field" id="optionalKeyField" hidden>
+        <div class="field service-flow" id="serviceCheck" hidden>
+          <h3 id="serviceCheckTitle"></h3>
+          <p id="serviceCheckHint"></p>
+          <p role="alert" id="serviceFeedback" hidden></p>
+        </div>
+        <button class="icon-btn" id="serviceAdvanced" type="button" hidden>高级设置</button>
+        <details class="field" id="optionalKeyField" hidden>
+          <summary>超大附件或云附件（可选）</summary>
           <label for="optionalApiKey" id="optionalKeyLabel">网页版会话 Cookie（云附件）</label>
           <div class="masked" id="maskedOptionalKey">尚未配置</div>
           <input id="optionalApiKey" type="password" autocomplete="new-password" placeholder="粘贴官方网页端 Cookie；留空则保持不变" style="margin-top:9px">
@@ -285,22 +373,9 @@
             </ol>
             保存后可点击“验证超大附件”；会话失效时重新粘贴即可。
           </div>
-        </div>
-        <div class="field apf-picker" id="quarkScopeField" hidden>
-          <label for="quarkFolderKeyword">限定问答文件夹 <small>可多选</small></label>
-          <p class="field-help">设置后仅检索所选文件夹，未选择的文件夹不会参与问答。</p>
-          <div class="scope-list apf-picker" id="quarkScopeList" role="group" aria-label="已选文件夹"></div>
-          <div class="scope-search">
-            <label class="apf-search">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.35"/><path d="m10.5 10.5 3.5 3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
-              <input id="quarkFolderKeyword" type="search" autocomplete="off" placeholder="输入文件夹名称进行查找" aria-label="查找夸克文件夹">
-            </label>
-            <button class="icon-btn" type="button" id="quarkFolderSearchBtn">查找</button>
-          </div>
-          <div class="scope-results apf-picker" id="quarkFolderResults" role="group" aria-label="可添加的文件夹"></div>
-        </div>
+        </details>
         <div class="field" id="quarkUsageField" hidden>
-          <label>调用与额度 <small>自动刷新</small></label>
+          <label>调用与额度 <small>本机统计</small></label>
           <div class="usage-grid" id="quarkUsageGrid"></div>
           <p class="field-help">“今日调用”由 Stella 在本机统计；夸克目前未向 Skill 开放官方剩余次数查询。</p>
         </div>
@@ -311,6 +386,8 @@
       </form>
       <div class="drawer-foot">
         <button class="btn btn-secondary" type="button" id="cancelDrawer">取消</button>
+        <button class="btn btn-primary" id="serviceAsk" type="button" hidden>打开 AI 增强</button>
+        <button class="btn btn-primary" id="returnToQuarkAsk" type="button" hidden>返回 AI 增强</button>
         <button class="btn btn-primary" type="submit" form="providerForm" id="saveBtn">保存配置</button>
       </div>
     </aside>
@@ -318,9 +395,8 @@
   <div class="toast" id="toast" role="status"></div>
 
   <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
-  <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
   <script>
-    const state = { providers: [], active: null, clearKey: false, clearOptionalKey: false, quarkScopes: [] };
+    const state = { providers: [], active: null, clearKey: false, clearOptionalKey: false };
     const $ = id => document.getElementById(id);
     const MAIL_GUIDES = {
       qq_exmail: { name: '企业微信／腾讯企业邮箱', portal: 'https://exmail.qq.com', setup: '登录企业邮箱网页版，在“设置 → 邮箱绑定”中找到“客户端专用密码”并生成密码。若看不到该项，请联系企业邮箱管理员开启客户端服务。', host: 'imap.exmail.qq.com' },
@@ -332,6 +408,8 @@
     const mailDrafts = new Map();
     let lastServerData = null;
     let mailDrawerOpened = false;
+    let quarkSetupRequested = !mailAccount && new URLSearchParams(location.search).get('setup') === 'quark_drive';
+    let quarkGuide = null;
     function mailGuideHtml(account) {
       const guide = MAIL_GUIDES[account];
       if (!guide) return '';
@@ -451,11 +529,89 @@
       return map[provider.id] || provider.name.slice(0, 2).toUpperCase();
     }
 
+    const SETUP = {
+      yuandian: {name:'元典', field:'API Key', hint:'登录后进入个人中心的「API Key 管理」，创建或复制完整密钥。'},
+      pkulaw: {name:'北大法宝', field:'Token', hint:'登录后在控制台找到你的应用，复制该应用的 Token。'},
+      qcc: {name:'企查查', field:'API Key', hint:'登录后点右上角头像，选择「获取我的 API KEY」，复制完整密钥。'},
+      finchina: {name:'万得财汇', field:'API Key', hint:'登录后在「快速接入与配置」页面找到 API Key，点击复制。'}
+    };
+    function toggleSetupPanel(toggle, panel, open) {
+      const guide = panel === 'mcpGuide';
+      $(panel).hidden = !open;
+      $(toggle).setAttribute('aria-expanded', String(open));
+      $(toggle).textContent = guide ? (open ? '收起指引' : '接入指引') : (open ? '收起服务列表' : '展开服务列表');
+      if (!guide) document.querySelector('.overview').hidden = !open;
+    }
+    $('guideToggle').onclick = () => toggleSetupPanel('guideToggle','mcpGuide',$('mcpGuide').hidden);
+    $('catalogToggle').onclick = () => toggleSetupPanel('catalogToggle','providerList',$('providerList').hidden);
+
+    function renderGuide() {
+      if (mailAccount) return;
+      const servers = state.providers;
+      const hasSetup = servers.some(s => SETUP[s.setup_group]);
+      if (!hasSetup) {
+        document.querySelector('.overview').hidden = false;
+        return;
+      }
+      if ($('guideToggle').hidden) {
+        const first = !servers.some(s => s.setup_group && s.has_key);
+        $('guideToggle').hidden = $('catalogToggle').hidden = false;
+        toggleSetupPanel('guideToggle','mcpGuide',first);
+        toggleSetupPanel('catalogToggle','providerList',!first);
+      }
+      function row(title, description, choices, builtin = false) {
+        const buttons = choices.map(([id, label]) => {
+          const item = servers.find(s => s.id === id);
+          if (!item) return '';
+          const direct = builtin && item.usable && item.test?.ok !== false;
+          const status = !direct && (item.test?.ok === false ? '<small class="retry">需检查</small>' : item.usable ? '<small>已配置</small>' : '');
+          return `<button type="button" class="btn btn-secondary" data-${direct ? 'ask' : 'setup'}="${id}">${label}${status || ''}</button>`;
+        }).join('');
+        return buttons ? `<div class="guide-row"><div><h3>${title}</h3><p>${description}</p></div><div class="quark-actions">${buttons}</div></div>` : '';
+      }
+      const html = row('先试试内置检索','无需密钥。在 AI 增强中勾选来源即可提问。',
+          [['national_law','查法规 · 国家法规库'],['aluris','查案例 · 法随']], true) +
+        row('查更多案例和法规','同一平台的案例库和法规库只需填一次密钥。',
+          [['yuandian_case','元典'],['pkulaw_case','北大法宝']]) +
+        row('查企业和风险','任选一家，查询工商、股权和涉诉信息。',
+          [['qcc_company','企查查'],['finchina','万得财汇']]) +
+        row('查自己的资料','需要查网盘文件或邮件时，再登录相应账号。',
+          [['quark_drive','夸克网盘'],['qq_mail','QQ 邮箱'],['qq_exmail','腾讯企业邮箱'],['netease_exmail','网易企业邮箱']]);
+      if (state.guideHtml !== html) {
+        $('mcpGuide').innerHTML = html;
+        state.guideHtml = html;
+      }
+    }
+
+    function openMcpAsk(id) {
+      if (state.active) closeDrawer();
+      if (typeof parent.openAskFromMcpSetup === 'function') return parent.openAskFromMcpSetup(id);
+      if (parent === window) return location.assign('/?manual=ai.sources');
+      const existing = parent.document.querySelector('.tab-page[data-tab-type="ai_ask"]');
+      if (existing) parent.switchTab(existing.id);
+      else parent.openRegisteredLegalTool('ai_ask');
+    }
+    $('serviceAsk').onclick = () => openMcpAsk(state.active.id);
+    $('mcpGuide').addEventListener('click', event => {
+      const item = event.target.closest('button');
+      if (item?.dataset.ask) openMcpAsk(item.dataset.ask);
+      if (item?.dataset.setup) openDrawer(item.dataset.setup, false, item);
+    });
+
+
     function statusInfo(server) {
+      if (server.id === 'quark_drive') {
+        const setup = server.quark_setup;
+        if (setup?.ready) return {className:'ready', text:'已登录，可使用'};
+        if (setup?.login_pending) return {className:'', text:'等待登录'};
+        if (setup && !setup.node_ready) return {className:'', text:'待安装运行环境'};
+        if (setup && !setup.installed) return {className:'', text:'待安装工具'};
+        return {className:'', text:setup?.authenticated === false ? '待登录' : '待检测授权'};
+      }
       if (server.configuration_error) return { className: 'error', text: server.configuration_error };
       if (server.test?.ok) return { className: 'ready', text: `连接正常 · ${server.test.latency_ms} ms` };
       if (server.test && !server.test.ok) return { className: 'error', text: server.test.message || '连接异常' };
-      if (server.configured) return { className: 'ready', text: '已接入' };
+      if (server.configured) return { className: 'ready', text: server.needs_key === false ? '免授权' : '已配置' };
       if (server.needs_key) return { className: '', text: '未配置授权' };
       return { className: '', text: '未接入' };
     }
@@ -475,9 +631,15 @@
       const mark = String(groupName || 'MCP').replace(/·/g, '').slice(0, 2).toUpperCase();
       const configured = list.filter(server => server.usable).length;
       const pending = list.filter(server => server.needs_key && !server.has_key).length;
+      const shared = list.filter(s => SETUP[s.setup_group]);
       let statusText = '';
       let statusClass = '';
-      if (configured === list.length) {
+      if (shared.length) {
+        const failed = shared.some(s => s.test?.ok === false && s.has_key);
+        const ready = shared.every(s => s.usable);
+        statusClass = failed ? 'error' : ready ? 'ready' : '';
+        statusText = failed ? '有服务未通过检测' : ready ? '线上服务已配置' : '共用一份密钥';
+      } else if (configured === list.length) {
         statusText = `全部已接入（${configured}/${list.length}）`;
         statusClass = 'ready';
       } else if (configured > 0) {
@@ -495,20 +657,22 @@
     function providerCard(server) {
       const status = statusInfo(server);
       const usage = server.usage || {};
-      const usageText = server.id === 'quark_drive'
+      const isQuark = server.id === 'quark_drive';
+      const usageText = isQuark
         ? `<em>今日检索 ${Number(usage.search_count || 0)} 次 · AI 问答 ${Number(usage.assistant_count || 0)} 次 · ${escapeHtml(usage.official_remaining_text || '官方剩余次数不可查询')}</em>`
         : '';
       return `<article class="provider" style="--brand:${escapeHtml(server.color)}">
         <div class="provider-mark" aria-hidden="true">${providerShort(server)}</div>
         <div class="provider-name"><strong>${escapeHtml(server.name)}</strong><span>${escapeHtml(server.caption)} · ${escapeHtml(server.protocol_label)}</span></div>
-        <div class="url-line"><strong>${(MAIL_GUIDES[server.id] || server.protocol === 'imap_mail') ? '邮箱地址' : '服务地址'}</strong><span title="${escapeHtml(server.url)}">${escapeHtml(server.url)}</span></div>
-        <div class="tool-line"><strong>${server.id === 'quark_drive' ? '问答范围' : '可用工具'}</strong><span title="${escapeHtml(server.tools.join('、'))}">${server.id === 'quark_drive' ? escapeHtml(server.folder_scope_count ? `已限定 ${server.folder_scope_count} 个文件夹：${(server.folder_scope_names || []).join('、')}` : '未限定文件夹；按问题检索网盘相关文件') : escapeHtml(server.tools.join(' · '))}</span>${usageText}</div>
+        ${isQuark ? '<div class="url-line"><strong>使用位置</strong><span>AI 增强 · 按对话选择材料</span></div>'
+          : `<div class="url-line"><strong>${(MAIL_GUIDES[server.id] || server.protocol === 'imap_mail') ? '邮箱地址' : '服务地址'}</strong><span title="${escapeHtml(server.url)}">${escapeHtml(server.url)}</span></div>`}
+        <div class="tool-line"><strong>可用工具</strong><span title="${escapeHtml(server.tools.join('、'))}">${escapeHtml(server.tools.join(' · '))}</span>${usageText}</div>
         <div class="provider-status ${status.className}"><span class="status-dot ${status.className === 'ready' ? 'ok' : ''}"></span>${escapeHtml(status.text)}</div>
         <div class="provider-actions">
           ${server.portal_url ? `<a class="icon-btn" href="${escapeHtml(server.portal_url)}" target="_blank" rel="noopener" title="打开 ${escapeHtml(server.name)} 官方后台管理页面">后台<svg class="portal-icon" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 8L8 2M8 2H3.5M8 2v4.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}
-          <button class="icon-btn" type="button" data-test="${server.id}" ${server.configured ? '' : 'disabled'}>检测连接</button>
+          ${isQuark ? '' : `<button class="icon-btn" type="button" data-test="${server.id}" ${server.configured ? '' : 'disabled'}>检测连接</button>`}
           ${['netease_exmail', 'qq_mail'].includes(server.id) ? '<button class="icon-btn" type="button" data-cloud-test="' + server.id + '" ' + (server.optional_key_set ? '' : 'disabled') + '>验证超大附件</button>' : ''}
-          <button class="icon-btn" type="button" data-edit="${server.id}">配置</button>
+          <button class="icon-btn" type="button" data-edit="${server.id}">${isQuark ? '登录与设置' : server.setup_group && !server.has_key ? '接入指引' : server.needs_key === false ? '设置' : '配置'}</button>
         </div>
       </article>`;
     }
@@ -516,13 +680,14 @@
     function render(data) {
       lastServerData = data;
       state.providers = (data.servers || []).filter(server => !mailAccount || server.id === mailAccount);
+      renderGuide();
       $('configuredCount').textContent = data.configured_count;
       $('totalCount').textContent = `/ ${data.total_count}`;
       $('pendingCount').textContent = data.pending_auth_count;
       $('securityNote').textContent = data.security_note || $('securityNote').textContent;
       const anyReady = data.configured_count > 0;
       $('systemDot').classList.toggle('ok', anyReady);
-      $('systemStatus').textContent = anyReady ? 'MCP 能力可用' : '等待配置 MCP 服务';
+      $('systemStatus').textContent = anyReady ? '已配置检索来源' : '按需选择服务';
       const openGroups = new Set();
       document.querySelectorAll('#providerList .group-body:not([hidden])').forEach(element => {
         const group = element.dataset.groupBody;
@@ -540,6 +705,7 @@
           return `<section class="provider-group">${cards}</section>`;
         }
         const portal = list.find(server => server.portal_url)?.portal_url || '';
+        const primary = list.find(s => SETUP[s.setup_group]);
         const cover = groupCover(groupName, list);
         const expanded = openGroups.has(groupName);
         return `<section class="provider-group">
@@ -547,13 +713,14 @@
             <div class="provider-mark" style="--brand:${escapeHtml(cover.color)}">${escapeHtml(cover.mark)}</div>
             <div class="provider-name">
               <strong>${escapeHtml(groupName)}</strong>
-              <span>${list.length} 个服务 · ${escapeHtml(list[0].protocol_label)}</span>
+              <span>${primary?.setup_group === 'qcc' ? '10 项线上服务 · 本地文档可选' : primary ? '案例库和法规库共用授权' : list.length + ' 个服务 · ' + escapeHtml(list[0].protocol_label)}</span>
             </div>
             <div class="url-line"><strong>服务地址</strong><span title="${escapeHtml(cover.urlText)}">${escapeHtml(cover.urlText)}</span></div>
             <div class="tool-line"><strong>可用工具</strong><span title="${escapeHtml(cover.tools.join('、'))}">${escapeHtml(cover.toolText)}</span></div>
             <div class="provider-status ${cover.statusClass}"><span class="status-dot ${cover.statusClass === 'ready' ? 'ok' : ''}"></span>${escapeHtml(cover.statusText)}</div>
             <div class="provider-actions">
               ${portal ? `<a class="icon-btn" href="${escapeHtml(portal)}" target="_blank" rel="noopener" title="打开 ${escapeHtml(groupName)} 官方后台管理页面">后台<svg class="portal-icon" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 8L8 2M8 2H3.5M8 2v4.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}
+              ${primary ? `<button class="icon-btn" type="button" data-setup="${primary.id}">${primary.has_key ? '管理授权' : '接入指引'}</button>` : ''}
               <span class="group-chevron" aria-hidden="true"></span>
             </div>
           </div>
@@ -562,66 +729,280 @@
       }).join('') || '<div class="empty">暂无可管理的 MCP 服务</div>';
     }
 
+    let refreshRevision = 0;
     async function loadServers(silent = false) {
+      const request = ++refreshRevision;
       $('refreshBtn').disabled = true;
       try {
-        render(await api('/api/mcp-servers'));
+        const data = await api('/api/mcp-servers');
+        if (request !== refreshRevision) return;
+        render(data);
         if (mailAccount && !mailDrawerOpened && state.providers.some(server => server.id === mailAccount)) {
           mailDrawerOpened = true;
           await openDrawer(mailAccount);
         }
+        if (quarkSetupRequested) {
+          quarkSetupRequested = false;
+          openQuarkSetup();
+        }
         if (!silent) showToast('状态已更新');
       } catch (error) {
-        $('providerList').innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+        if (request !== refreshRevision) return;
+        if (!lastServerData) $('providerList').innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
         showToast(error.message, true);
-      } finally { $('refreshBtn').disabled = false; }
+      } finally { if (request === refreshRevision) $('refreshBtn').disabled = false; }
     }
 
-    function quarkFolderRow(folder, selected) {
-      const {fid, name} = folder;
-      const action = selected ? '移除' : '添加';
-      const attrs = selected ? `data-remove-scope="${escapeHtml(fid)}"`
-        : `data-add-scope="${escapeHtml(fid)}" data-scope-name="${escapeHtml(name)}"`;
-      return ApexFilePicker.row({path: fid, name, is_directory: true}, {
-        rowClass: 'scope-item', title: name, column: true, selectable: false, openable: false,
-        detail: folder.location,
-        extraHtml: `<button type="button" tabindex="0" ${attrs} aria-label="${action} ${escapeHtml(name)}">${action}</button>`,
+    function openQuarkSetup() {
+      if (!lastServerData) { quarkSetupRequested = true; return; }
+      if (quarkGuide) return;
+      if (!state.providers.some(server => server.id === 'quark_drive')) return showToast('此设备暂未提供夸克网盘服务。', true);
+      openDrawer('quark_drive');
+    }
+
+    function stopQuarkSetup() {
+      clearTimeout(quarkGuide?.timer);
+      quarkGuide = null;
+    }
+
+    function showQuarkStep(phase, title, hint, action = '', label = '') {
+      $('quarkStatus').dataset.phase = phase;
+      const current = phase === 'ready' ? 2 : ['login','pending','check'].includes(phase) ? 1
+        : phase === 'node' || phase === 'install' ? 0 : quarkGuide?.step ?? 0;
+      quarkGuide.step = current;
+      $('quarkSteps').querySelectorAll('span').forEach((el, i) => {
+        if (i === current) el.setAttribute('aria-current', 'step');
+        else el.removeAttribute('aria-current');
+        el.classList.toggle('done', i < current);
+        el.querySelector('b').textContent = i < current ? '✓' : i + 1;
       });
+      $('returnToQuarkAsk').hidden = phase !== 'ready' || typeof window.parent.returnToAskFromQuarkSetup !== 'function';
+      $('quarkSetupTitle').textContent = title;
+      $('quarkSetupHint').textContent = hint;
+      $('quarkNodeLink').hidden = phase !== 'node';
+      const button = $('quarkSetupAction');
+      button.hidden = !action;
+      button.dataset.action = action;
+      button.textContent = label;
+      $('quarkSetupCheck').hidden = action === 'check';
+      $('quarkSetupCheck').disabled = phase === 'busy';
     }
 
-    function renderQuarkScopes() {
-      $('quarkScopeList').innerHTML = state.quarkScopes.length
-        ? state.quarkScopes.map(folder => quarkFolderRow(folder, true)).join('')
-        : '<div class="scope-empty">当前未限定文件夹，将按每次问题在网盘中检索相关文件。</div>';
+    function renderQuarkSetup(status, checked) {
+      $('quarkNodeVersion').textContent = status.node_version ? 'Node.js ' + status.node_version : '未检测到 Node.js';
+      $('quarkCliPath').textContent = status.cli_path || '未安装';
+      $('quarkSetupDetail').textContent = status.detail || '';
+      if (!status.node_ready) {
+        showQuarkStep('node', '先安装运行环境', '在官网选择适合这台电脑的 Node.js 长期支持版（LTS），下载并按提示安装。完成后回到这里重新检测。');
+      } else if (!status.installed) {
+        showQuarkStep('install', '准备夸克网盘工具', '点「安装夸克网盘工具」。Stella 会从夸克官网下载工具并检查登录状态，无需填写路径。', 'install', '安装夸克网盘工具');
+      } else if (status.login_pending) {
+        showQuarkStep('pending', '等待你在浏览器中授权', '请在夸克官方页面登录并确认授权。完成后回到 Stella，这里会自动更新。');
+      } else if (status.ready) {
+        showQuarkStep('ready', '夸克网盘已就绪', '已确认登录，可以回到 AI 增强提问或选择材料。');
+      } else if (status.authenticated === false) {
+        showQuarkStep('login', '登录夸克网盘', '点「打开夸克并登录」，在浏览器中登录并确认授权。完成后回到 Stella，页面会自动更新。', 'login', '打开夸克并登录');
+      } else if (checked) {
+        showQuarkStep('error', '暂时无法确认授权', status.detail || '请检查网络连接，再试一次。', 'check', '重新检测授权');
+      } else {
+        showQuarkStep('check', '确认夸克账号的登录状态', '已找到夸克网盘工具。点击下方按钮向夸克验证授权，已登录的账号可以直接使用。', 'check', '检测授权');
+      }
     }
 
-    async function loadQuarkScopes() {
-      ApexFilePicker.attach($('quarkScopeField'), {});
-      const data = await api('/api/quark-drive/folder-scopes');
-      state.quarkScopes = data.folders || [];
-      renderQuarkScopes();
+    // 打开引导只读取本机状态。安装和登录由用户主动发起，只有等待登录时短暂轮询。
+    async function runQuarkSetup(action) {
+      const guide = quarkGuide;
+      if (!guide || guide.busy) return;
+      guide.busy = true;
+      clearTimeout(guide.timer);
+      const request = step => api('/api/quark-drive/setup/' + step, step === 'status' ? {cache:'no-store'} : {method:'POST', body:'{}'});
+      const previous = guide.status;
+      const polling = action === 'status' && previous?.login_pending;
+      if (!polling) {
+        const title = {status:'正在检查这台电脑…', install:'正在安装夸克网盘工具…', login:'正在打开夸克授权页…', check:'正在检测授权…'};
+        showQuarkStep('busy', title[action], '请稍候。');
+      }
+      try {
+        let status = await request(action);
+        if (guide !== quarkGuide) return;
+        const verify = (polling || action === 'install' || action === 'login') && status.node_ready && status.installed && !status.login_pending && status.authenticated === null;
+        if (verify) {
+          status = await request('check');
+          if (guide !== quarkGuide) return;
+        }
+        guide.status = status;
+        renderQuarkSetup(status, verify || action === 'check');
+        if (status.login_pending) {
+          guide.timer = setTimeout(() => {
+            if (guide === quarkGuide && !document.hidden && window.ApexLifecycle?.active !== false) runQuarkSetup('status');
+          }, 2000);
+        } else if (action !== 'status' || polling) {
+          loadServers(true);
+        }
+      } catch (error) {
+        if (guide === quarkGuide) showQuarkStep('error', '这一步没有完成', error.message);
+      } finally {
+        guide.busy = false;
+      }
     }
 
-    async function openDrawer(serverId) {
-      const server = state.providers.find(item => item.id === serverId);
-      if (!server) return;
+    $('quarkSetupAction').addEventListener('click', event => runQuarkSetup(event.currentTarget.dataset.action));
+    $('quarkSetupCheck').addEventListener('click', () => {
+      const status = quarkGuide?.status;
+      runQuarkSetup(status?.installed && status.node_ready && !status.login_pending ? 'check' : 'status');
+    });
+    function resumeQuarkSetup() {
+      const status = quarkGuide?.status;
+      if (status && (status.login_pending || !status.node_ready) && !document.hidden && window.ApexLifecycle?.active !== false) runQuarkSetup('status');
+    }
+    window.addEventListener('focus', resumeQuarkSetup);
+    if (window.ApexLifecycle) window.ApexLifecycle.onChange(resumeQuarkSetup);
+    else document.addEventListener('visibilitychange', resumeQuarkSetup);
+    $('returnToQuarkAsk').addEventListener('click', () => {
+      closeDrawer();
+      window.parent.returnToAskFromQuarkSetup();
+    });
+
+    function showServiceSetup(server, advanced) {
+      const info = SETUP[server.setup_group];
+      const quick = !!info && !advanced;
+      const existing = server.has_key;
+      const blocked = !server.setup_supported || (server.managed_key && !existing);
+      state.quick = quick;
+      $('providerForm').classList.toggle('guided', quick);
+      $('serviceGuide').hidden = $('serviceCheck').hidden = !quick;
+      for (const [index, id] of ['serviceStep','keyLabel','serviceCheckTitle'].entries()) {
+        if (quick && !existing && !blocked) $(id).dataset.step = index + 1;
+        else delete $(id).dataset.step;
+      }
+      $('serviceAdvanced').hidden = !info;
+      $('serviceAdvanced').disabled = false;
+      $('serviceAdvanced').textContent = quick ? '高级设置' : '返回接入指引';
+      $('serviceFeedback').hidden = $('serviceResult').hidden = $('serviceAsk').hidden = true;
+      $('serviceFeedback').textContent = '';
+      $('toolList').parentElement.hidden = quick;
+      $('saveBtn').textContent = '保存配置';
+      $('saveBtn').disabled = false;
+      $('keyHelp').textContent = '已保存的授权只显示掩码，留空可保留原授权。';
+      $('apiKey').placeholder = '输入新的授权信息，留空则保持不变';
+      if (!info) {
+        if (server.id === 'qcc_document_mcp') {
+          $('drawerSubtitle').textContent = '可选。只在本机解析文档时需要单独授权，查询企业信息可跳过。';
+          $('urlHelp').textContent = '需安装 Node.js。检测时会执行上方命令并可能下载组件，请确认命令来源。';
+          $('keyHelp').textContent = '填写文档服务的独立授权值，此项不使用线上服务的共享密钥。';
+        }
+        if (['aluris','national_law'].includes(server.id)) {
+          $('drawerSubtitle').textContent = '已内置，无需申请密钥。通常无需更改地址，可在服务列表检测连接。';
+        }
+        return;
+      }
+      const peers = state.providers.filter(p => p.setup_group === server.setup_group);
+      const scope = peers.length > 1 ? `${info.name}的 ${peers.length} 项线上服务共用一份授权。` : '';
+      const extra = server.setup_group === 'qcc' ? '本地文档服务另行授权。' : '';
+      if (advanced) {
+        $('drawerSubtitle').textContent = scope + extra + '手动保存不会检测连接，请先核对地址和授权格式。';
+        $('keyHelp').textContent = (server.setup_group === 'finchina' ? '填写 API Key 原文。' : '请填写完整授权值，包括 Bearer 和后面的空格。') + '留空保留原授权。' + (scope ? '更换或清除会影响同组服务。' : '');
+        return;
+      }
+      $('drawerSubtitle').textContent = scope + extra || '连接万得财汇，查询企业信息和涉诉情况。';
+      $('urlField').hidden = $('clearKeyBtn').hidden = true;
+      $('keyField').hidden = $('apiKey').disabled = blocked || existing;
+      $('servicePortal').href = server.portal_url;
+      $('servicePortal').textContent = `前往${info.name}${existing ? '查看授权' : '获取 ' + info.field} ↗`;
+      $('servicePortal').hidden = blocked || !server.portal_url;
+      $('saveBtn').hidden = blocked;
+      if (blocked) {
+        $('serviceCheck').hidden = true;
+        $('serviceStep').textContent = server.managed_key ? '授权由系统管理' : '请先核对服务地址';
+        $('serviceHint').textContent = server.managed_key ? '请联系管理员检查授权，完成后刷新状态。'
+          : '这组服务使用了自定义地址，快捷接入已暂停。请在高级设置中核对各项地址。';
+        return;
+      }
+      $('serviceStep').textContent = existing ? '已有授权，无需再填' : `获取${info.name}密钥`;
+      $('serviceHint').textContent = existing ? '可直接检测连接。需要更换密钥时，请打开高级设置。' : info.hint + '已有密钥可跳过这一步。';
+      $('keyLabel').textContent = `粘贴密钥（${info.field}）`;
+      $('apiKey').placeholder = `在此粘贴完整的 ${info.field}`;
+      $('keyHelp').textContent = '只需复制密钥。Stella 会自动填写服务地址和授权格式。';
+      $('serviceCheckTitle').textContent = existing ? '检测当前服务' : '检测通过后自动保存';
+      $('serviceCheckHint').textContent = `只检测「${server.name}」，不发送问题或案件材料。` +
+        (existing ? '检测不会更改已保存的授权。' : '密钥仅保存在本机，检测失败不会写入。');
+      $('saveBtn').textContent = existing ? '检测连接' : '检测并保存';
+    }
+
+    $('serviceAdvanced').onclick = () => openDrawer(state.active.id, state.quick, state.trigger);
+    async function connectService(server) {
+      const input = $('apiKey'), save = $('saveBtn'), feedback = $('serviceFeedback');
+      if (save.hidden || save.disabled) return;
+      const key = input.value.trim();
+      if (!server.has_key && !key) {
+        feedback.textContent = '请先粘贴完整密钥。';
+        feedback.hidden = false;
+        input.focus();
+        return;
+      }
+      feedback.hidden = true;
+      save.disabled = input.disabled = $('serviceAdvanced').disabled = true;
+      const label = save.textContent;
+      save.textContent = '正在检测…';
+      try {
+        const result = await api('/api/mcp-servers/' + encodeURIComponent(server.id) + '/setup', {
+          method:'POST', body:JSON.stringify(server.has_key ? {} : {api_key:key})
+        });
+        if (!result.ok) throw new Error('未收到检测结果，请刷新状态后重试。');
+        if (state.active === server) {
+          input.value = '';
+          $('serviceGuide').hidden = $('keyField').hidden = $('serviceCheck').hidden = save.hidden = true;
+          $('serviceAdvanced').hidden = true;
+          $('serviceResult').hidden = $('serviceAsk').hidden = false;
+          $('cancelDrawer').textContent = '完成';
+          $('serviceSuccess').textContent = server.has_key ? '连接正常' : '连接正常，密钥已保存';
+          $('serviceSummary').textContent = `「${server.name}」检测通过，用时 ${result.latency_ms} ms。` +
+            (result.shared_count > 1 ? '同组其他服务可在列表中单独检测。' : '') + '实际查询权限和额度以平台为准。';
+          const standalone = !['qcc_operation','qcc_tender','qcc_ipr','qcc_document'].includes(server.id);
+          $('serviceNext').textContent = standalone ? `在「检索来源 → MCP 来源」勾选「${server.name}」，即可提问。` :
+            '这项工具在 AI 增强中没有独立选项，可打开「MCP 来源」查看其他可选服务。';
+          $('serviceResult').focus();
+        }
+        await loadServers(true);
+      } catch (error) {
+        if (state.active !== server) return;
+        feedback.textContent = error.message || '连接未完成，请检查网络后重试。';
+        feedback.hidden = false;
+        feedback.scrollIntoView({block:'nearest'});
+      } finally {
+        if (state.active === server) {
+          save.disabled = $('serviceAdvanced').disabled = false;
+          save.textContent = label;
+          input.disabled = server.has_key || !$('serviceResult').hidden;
+        }
+      }
+    }
+
+    async function openDrawer(serverId, advanced = false, trigger = null) {
+      const provider = state.providers.find(item => item.id === serverId);
+      if (!provider) return;
+      const server = {...provider};
+      stopQuarkSetup();
+      state.trigger = trigger;
       state.active = server;
       state.clearKey = false;
       state.clearOptionalKey = false;
+      const isQuark = server.id === 'quark_drive';
       $('drawerTitle').textContent = server.name;
-      $('drawerSubtitle').textContent = server.description || `${server.caption} 配置`;
+      $('drawerSubtitle').textContent = isQuark ? '连接你的夸克账号，查找网盘材料并基于内容提问。' : server.description || `${server.caption} 配置`;
       $('urlLabel').textContent = server.url_label + (server.managed_url ? '（由系统托管）' : '');
       const isImap = !!MAIL_GUIDES[server.id] || server.protocol === 'imap_mail';
       $('mailDrawerGuide').hidden = !MAIL_GUIDES[server.id];
       $('mailDrawerGuide').innerHTML = mailGuideHtml(server.id);
       // 邮箱账号不是 URL；用 text 避免 Chrome 把合法邮箱误报成“请输入 URL”。
       // 后端 _mail_address_error 负责校验完整邮箱地址。
-      $('apiUrl').type = server.id === 'quark_drive' || isImap ? 'text' : 'url';
-      $('apiUrl').inputMode = server.id === 'quark_drive' ? 'text' : (isImap ? 'email' : 'url');
+      const localCommand = server.id === 'qcc_document_mcp';
+      $('apiUrl').type = isQuark || isImap || localCommand ? 'text' : 'url';
+      $('apiUrl').inputMode = isQuark || localCommand ? 'text' : (isImap ? 'email' : 'url');
       $('apiUrl').placeholder = isImap ? '例如 name@example.com' : '';
-      $('apiUrl').value = server.url || '';
-      $('apiUrl').disabled = server.managed_url;
-      const hasKey = !!server.needs_key;
+      $('apiUrl').value = isQuark ? '' : server.url || '';
+      $('apiUrl').disabled = isQuark || server.managed_url;
+      const hasKey = !isQuark && !!server.needs_key;
       $('keyField').hidden = !hasKey;
       $('keyLabel').textContent = (server.key_label || '授权信息') + (server.managed_key ? '（由系统托管）' : '');
       $('apiKey').disabled = !hasKey || server.managed_key;
@@ -629,8 +1010,9 @@
       $('maskedKey').textContent = hasKey ? (server.key_masked || '尚未配置') : '无需授权';
       $('clearKeyBtn').hidden = !hasKey || !server.key_masked || server.managed_key;
       $('clearKeyBtn').textContent = '清除当前授权';
-      const hasOptionalKey = !!server.optional_key_name;
+      const hasOptionalKey = !isQuark && !!server.optional_key_name;
       $('optionalKeyField').hidden = !hasOptionalKey;
+      $('optionalKeyField').open = false;
       $('optionalKeyLabel').textContent = server.optional_key_label || '可选会话信息';
       $('optionalSessionHelp').innerHTML = server.id === 'qq_mail'
         ? '<strong>只需配置一次，Cookie 不要发到聊天中。</strong><ol><li>点击本卡片的“后台”，在 QQ 邮箱网页版登录。</li><li>打开浏览器开发者工具 → Network，清除筛选后点开任意以 <code>mail.qq.com</code> 或 <code>wx.mail.qq.com</code> 开头的请求。</li><li>在 Headers → Request Headers 的 <code>Cookie</code> 行复制完整内容，粘贴到上方并保存。</li></ol>保存后可点击“验证超大附件”；会话失效时重新粘贴即可。'
@@ -640,28 +1022,39 @@
       $('maskedOptionalKey').textContent = hasOptionalKey ? (server.optional_key_masked || '尚未配置') : '无需配置';
       $('clearOptionalKeyBtn').hidden = !hasOptionalKey || !server.optional_key_set || server.managed_optional_key;
       $('clearOptionalKeyBtn').textContent = '清除当前 Cookie';
-      $('quarkScopeField').hidden = server.id !== 'quark_drive';
-      $('quarkUsageField').hidden = server.id !== 'quark_drive';
-      $('quarkFolderKeyword').value = '';
-      $('quarkFolderResults').innerHTML = '';
+      $('quarkSetup').hidden = !isQuark;
+      $('quarkUsageField').hidden = !isQuark;
+      $('urlField').hidden = isQuark;
+      $('saveBtn').hidden = isQuark;
+      $('cancelDrawer').textContent = isQuark ? '关闭' : '取消';
+      $('returnToQuarkAsk').hidden = true;
       $('urlHelp').textContent = isImap
         ? '填写完整邮箱地址，例如 name@example.com；保存后立即应用于新的邮件请求。'
         : '保存后立即应用于新的检索请求。';
-      if (server.id === 'quark_drive') {
-        renderQuarkUsage(server.usage || {});
-        try { await loadQuarkScopes(); }
-        catch (error) { showToast(error.message, true); }
-      }
+      if (isQuark) renderQuarkUsage(server.usage || {});
       $('toolList').innerHTML = server.tools.map(tool => `<span class="tool-chip">${escapeHtml(tool)}</span>`).join('');
       if (mailAccount && mailDrafts.has(server.id)) {
         const draft = mailDrafts.get(server.id);
         $('apiUrl').value = draft.url; $('apiKey').value = draft.key; $('optionalApiKey').value = draft.optionalKey;
+        $('optionalKeyField').open = !!draft.optionalKey || draft.clearOptionalKey;
         state.clearKey = draft.clearKey; state.clearOptionalKey = draft.clearOptionalKey;
         if (draft.clearKey) { $('clearKeyBtn').textContent = '撤销清除'; $('maskedKey').textContent = '保存后将清除授权'; }
         if (draft.clearOptionalKey) { $('clearOptionalKeyBtn').textContent = '撤销清除'; $('maskedOptionalKey').textContent = '保存后将清除 Cookie'; }
       }
+      showServiceSetup(server, advanced);
       $('drawerBackdrop').classList.add('open');
-      setTimeout(() => { if (!mailAccount && $('drawerBackdrop').classList.contains('open')) $('apiUrl').focus(); }, 180);
+      $('providerForm').scrollTop = 0;
+      if (isQuark) {
+        $('quarkAdvanced').open = false;
+        quarkGuide = {busy: false, timer: 0};
+        $('quarkSetupTitle').focus({preventScroll:true});
+        runQuarkSetup('status');
+      } else {
+        if (!mailAccount) {
+          const first = state.quick ? (server.has_key ? $('saveBtn') : $('servicePortal')) : $('apiUrl');
+          (first.hidden || first.disabled ? $('closeDrawer') : first).focus({preventScroll:true});
+        }
+      }
     }
 
     function renderQuarkUsage(usage) {
@@ -670,7 +1063,7 @@
       $('quarkUsageGrid').innerHTML = `
         <div class="usage-item"><small>今日检索</small><strong>${Number(usage.search_count || 0)} 次</strong></div>
         <div class="usage-item"><small>今日 AI 问答</small><strong>${Number(usage.assistant_count || 0)} 次</strong></div>
-        <div class="usage-item"><small>单次规则</small><strong>每个问题检索 1 次 · 最多 10000 个文件</strong></div>
+        <div class="usage-item"><small>单次规则</small><strong>每次最多选择 100 个文件或文件夹</strong></div>
         <div class="usage-item"><small>官方剩余额度</small><strong>${escapeHtml(usage.official_remaining_text || '夸克暂未开放查询')}</strong></div>
         <div class="usage-item" style="grid-column:1/-1"><small>最近调用</small><strong>${escapeHtml(actionNames[usage.last_action] || '—')} · ${statusText}${usage.last_at ? ` · ${escapeHtml(usage.last_at)}` : ''}</strong></div>
         <div class="usage-item" style="grid-column:1/-1"><small>最近状态</small><strong>${escapeHtml(usage.last_message || '尚无调用记录')}</strong></div>`;
@@ -678,10 +1071,15 @@
 
     function closeDrawer() {
       if (mailAccount) return;
+      stopQuarkSetup();
       $('drawerBackdrop').classList.remove('open');
       const account = state.active?.id;
+      $('apiKey').value = $('optionalApiKey').value = '';
       state.active = null;
-      const trigger = Array.from(document.querySelectorAll('[data-edit]')).find(button => button.dataset.edit === account);
+      const trigger = state.trigger?.isConnected ? state.trigger :
+        Array.from(document.querySelectorAll('[data-edit],[data-setup]')).find(button =>
+          (button.dataset.edit || button.dataset.setup) === account && button.getClientRects().length);
+      state.trigger = null;
       (trigger || $('refreshBtn')).focus();
     }
 
@@ -696,23 +1094,6 @@
       finally { await loadServers(true); button.disabled = false; button.textContent = oldText; }
     }
 
-    async function searchQuarkFolders() {
-      const keyword = $('quarkFolderKeyword').value.trim();
-      if (!keyword) return showToast('请输入文件夹名称', true);
-      const button = $('quarkFolderSearchBtn');
-      button.disabled = true;
-      button.textContent = '查找中';
-      try {
-        const data = await api('/api/quark-drive/folders/search', { method: 'POST', body: JSON.stringify({ keyword, category: 0 }) });
-        if (state.active?.id !== 'quark_drive' || $('quarkFolderKeyword').value.trim() !== keyword) return;
-        const folders = (data.folders || []).filter(folder => folder.is_folder && !state.quarkScopes.some(item => item.fid === folder.fid));
-        $('quarkFolderResults').innerHTML = folders.length
-          ? folders.map(folder => quarkFolderRow(folder, false)).join('')
-          : '<div class="scope-empty">没有找到可添加的文件夹。</div>';
-      } catch (error) { showToast(error.message, true); }
-      finally { button.disabled = false; button.textContent = '查找'; }
-    }
-
     function toggleGroup(head) {
       const body = document.querySelector(`[data-group-body="${CSS.escape(head.dataset.groupToggle)}"]`);
       if (!body) return;
@@ -723,9 +1104,9 @@
     }
 
     $('providerList').addEventListener('click', event => {
-      const edit = event.target.closest('[data-edit]');
+      const edit = event.target.closest('[data-edit],[data-setup]');
       const test = event.target.closest('[data-test]');
-      if (edit) openDrawer(edit.dataset.edit).catch(error => showToast(error.message, true));
+      if (edit) openDrawer(edit.dataset.edit || edit.dataset.setup, false, edit).catch(error => showToast(error.message, true));
       if (test) testServer(test.dataset.test, test);
       const cloudTest = event.target.closest('[data-cloud-test]');
       if (cloudTest) testCloudSession(cloudTest.dataset.cloudTest, cloudTest);
@@ -734,34 +1115,13 @@
     });
     $('providerList').addEventListener('keydown', event => {
       const toggle = event.target.closest('[data-group-toggle]');
-      if (!toggle) return;
+      if (event.target !== toggle) return;
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         toggleGroup(toggle);
       }
     });
     $('refreshBtn').addEventListener('click', () => loadServers());
-    $('quarkFolderSearchBtn').addEventListener('click', searchQuarkFolders);
-    $('quarkFolderKeyword').addEventListener('keydown', event => {
-      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); $('quarkFolderSearchBtn').click(); }
-    });
-    $('quarkScopeField').addEventListener('click', event => {
-      const add = event.target.closest('[data-add-scope]');
-      const remove = event.target.closest('[data-remove-scope]');
-      if (!add && !remove) return;
-      const list = add ? $('quarkFolderResults') : $('quarkScopeList');
-      const index = Array.from(list.querySelectorAll('button')).indexOf(add || remove);
-      if (add) {
-        if (state.quarkScopes.some(folder => folder.fid === add.dataset.addScope)) return;
-        state.quarkScopes.push({ fid: add.dataset.addScope, name: add.dataset.scopeName });
-        add.closest('.scope-item').remove();
-      } else {
-        state.quarkScopes = state.quarkScopes.filter(folder => folder.fid !== remove.dataset.removeScope);
-      }
-      renderQuarkScopes();
-      const buttons = list.querySelectorAll('button');
-      (buttons[index] || buttons[index - 1] || $('quarkFolderKeyword')).focus();
-    });
     $('closeDrawer').addEventListener('click', closeDrawer);
     $('cancelDrawer').addEventListener('click', closeDrawer);
     $('drawerBackdrop').addEventListener('click', event => { if (event.target === $('drawerBackdrop')) closeDrawer(); });
@@ -787,9 +1147,13 @@
     }
     $('providerForm').addEventListener('submit', async event => {
       event.preventDefault();
-      if (!state.active) return;
+      if (!state.active || state.active.id === 'quark_drive') return;
       const save = $('saveBtn');
+      if (save.disabled || save.hidden) return;
+      const active = state.active;
+      if (state.quick) return connectService(active);
       save.disabled = true;
+      $('serviceAdvanced').disabled = true;
       save.textContent = '正在保存';
       const payload = { clear_key: state.clearKey, clear_optional_key: state.clearOptionalKey };
       if (!state.active.managed_url) payload.url = $('apiUrl').value.trim();
@@ -797,23 +1161,29 @@
       if (state.active.optional_key_name && !state.active.managed_optional_key && $('optionalApiKey').value.trim()) payload.optional_api_key = $('optionalApiKey').value.trim();
       try {
         await api(`/api/mcp-servers/${encodeURIComponent(state.active.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
-        if (state.active.id === 'quark_drive') {
-          await api('/api/quark-drive/folder-scopes', { method: 'PUT', body: JSON.stringify({ folders: state.quarkScopes }) });
-        }
-        const savedAccount = state.active.id;
+        const savedAccount = active.id;
         mailDrafts.delete(savedAccount);
-        closeDrawer();
+        if (state.active === active) closeDrawer();
         await loadServers(true);
-        if (mailAccount) await openDrawer(savedAccount);
+        if (!mailAccount && MAIL_GUIDES[savedAccount] && !state.active) {
+          toggleSetupPanel('catalogToggle', 'providerList', true);
+          document.querySelector(`[data-test="${savedAccount}"]`)?.focus();
+        }
+        if (mailAccount && state.active === active) await openDrawer(savedAccount);
         showToast('配置已保存并于后续请求生效');
       } catch (error) { showToast(error.message, true); }
-      finally { save.disabled = false; save.textContent = '保存配置'; }
+      finally {
+        if (!state.active || state.active === active) {
+          save.disabled = $('serviceAdvanced').disabled = false;
+          save.textContent = '保存配置';
+        }
+      }
     });
     document.addEventListener('keydown', event => {
       if (mailAccount || !$('drawerBackdrop').classList.contains('open')) return;
       if (event.key === 'Escape') { event.preventDefault(); closeDrawer(); }
       if (event.key === 'Tab') {
-        const controls = Array.from(document.querySelectorAll('.drawer a[href], .drawer button, .drawer input, .drawer [tabindex="0"]')).filter(node => !node.disabled && node.getClientRects().length);
+        const controls = Array.from(document.querySelectorAll('.drawer a[href], .drawer button, .drawer summary, .drawer input, .drawer [tabindex="0"]')).filter(node => !node.disabled && node.getClientRects().length);
         const first = controls[0], last = controls[controls.length - 1];
         if (event.shiftKey && (document.activeElement === first || !document.activeElement.closest('.drawer'))) { event.preventDefault(); last?.focus(); }
         else if (!event.shiftKey && (document.activeElement === last || !document.activeElement.closest('.drawer'))) { event.preventDefault(); first?.focus(); }

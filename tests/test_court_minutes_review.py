@@ -50,8 +50,8 @@ class CourtMinutesReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(detail['excerpts'])
         self.assertEqual(detail['court_source'], self.source)
         with patch.object(main._national_law_workflow, 'load_court_minutes_document', AsyncMock(return_value=(self.after, main.compute_hash(self.after)))):
-            payload = main.NationalLawApplyPayload(items=[{'item_id': item['id'], 'action': 'replace'}])
-            result = (await main.apply_national_law_updates(self.scan_id, payload))['results'][0]
+            payload = [{'item_id': item['id'], 'action': 'replace'}]
+            result = (await main._national_law_workflow.apply_updates(self.scan_id, payload))['results'][0]
         self.assertTrue(result['success'], result)
         with main.get_db() as conn:
             self.assertEqual(conn.execute('SELECT content FROM articles WHERE id=?', (self.article_id,)).fetchone()[0], self.after)
@@ -61,30 +61,30 @@ class CourtMinutesReviewTests(unittest.IsolatedAsyncioTestCase):
             conn.execute('UPDATE articles SET content=? WHERE id=?', ('替换后的新编辑', self.article_id))
             conn.commit()
         with self.assertRaises(main.HTTPException) as conflict:
-            await main.rollback_national_law_update(item['id'])
+            await main._national_law_workflow.rollback_update(item['id'])
         self.assertEqual(conflict.exception.status_code, 409)
         with main.get_db() as conn:
             self.assertEqual(conn.execute('SELECT content FROM articles WHERE id=?', (self.article_id,)).fetchone()[0], '替换后的新编辑')
             conn.execute('UPDATE articles SET content=? WHERE id=?', (self.after, self.article_id))
             conn.commit()
         with patch.object(main._national_law_workflow, 'enqueue_knowledge_job', return_value=(None, False)):
-            await main.rollback_national_law_update(item['id'])
+            await main._national_law_workflow.rollback_update(item['id'])
         with main.get_db() as conn:
             self.assertEqual(conn.execute('SELECT content FROM articles WHERE id=?', (self.article_id,)).fetchone()[0], self.before)
             self.assertEqual(conn.execute('SELECT content FROM notes WHERE article_id=?', (self.article_id,)).fetchone()[0], '保留的笔记')
 
     async def test_changed_court_or_local_content_rejects_replace(self):
         item = await self._scan()
-        payload = main.NationalLawApplyPayload(items=[{'item_id': item['id'], 'action': 'replace'}])
+        payload = [{'item_id': item['id'], 'action': 'replace'}]
         with patch.object(main._national_law_workflow, 'load_court_minutes_document', AsyncMock(return_value=('new', main.compute_hash('new')))):
-            result = (await main.apply_national_law_updates(self.scan_id, payload))['results'][0]
+            result = (await main._national_law_workflow.apply_updates(self.scan_id, payload))['results'][0]
         self.assertFalse(result['success'])
         self.assertIn('法院原文已变化', result['error'])
         with main.get_db() as conn:
             conn.execute('UPDATE articles SET content=? WHERE id=?', ('本地更改', self.article_id))
             conn.commit()
         with patch.object(main._national_law_workflow, 'load_court_minutes_document', AsyncMock(return_value=(self.after, main.compute_hash(self.after)))):
-            result = (await main.apply_national_law_updates(self.scan_id, payload))['results'][0]
+            result = (await main._national_law_workflow.apply_updates(self.scan_id, payload))['results'][0]
         self.assertFalse(result['success'])
         self.assertIn('知识库正文已变化', result['error'])
 

@@ -30,10 +30,24 @@
   switcher.className = 'home-workbench-switch';
   switcher.innerHTML = '<button type="button" data-page="knowledge" aria-label="法律知识工作台">1</button><button type="button" data-page="case" aria-label="案件管理工作台">2</button>';
   hero.append(switcher);
-  let loadedAt = 0;
+  let loadedAt = 0, pendingCases;
   async function loadCases() {
     if (Date.now() - loadedAt < 60000) return;
-    try { const response = await fetch('/api/case-stats?status=all', {cache:'no-store'}); if (!response.ok) throw Error(); const data = await response.json(); caseOverview.querySelectorAll('[data-stat]').forEach(el => { el.textContent = Number(data.overview[el.dataset.stat] ?? 0).toLocaleString(); }); loadedAt = Date.now(); } catch (_) { caseOverview.querySelectorAll('[data-stat]').forEach(el => el.textContent = '—'); }
+    if (!pendingCases) pendingCases = fetchCaseStats().finally(() => { pendingCases = null; });
+    return pendingCases;
+  }
+  async function fetchCaseStats() {
+    try {
+      const response = await fetch('/api/case-stats?status=all', {cache:'no-store'});
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      caseOverview.querySelectorAll('[data-stat]').forEach(el => {
+        el.textContent = Number(data.overview[el.dataset.stat] ?? 0).toLocaleString();
+      });
+      loadedAt = Date.now();
+    } catch (_) {
+      caseOverview.querySelectorAll('[data-stat]').forEach(el => el.textContent = '—');
+    }
   }
   function openStats() { openCaseStatsTab(); }
   document.querySelectorAll('[data-case-stats]').forEach(b => b.onclick = openStats);
@@ -127,14 +141,36 @@
   document.addEventListener('scroll', hidePreview, true);
   window.addEventListener('resize', hidePreview);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') hidePreview(); });
+  const settings = document.getElementById('settings-home-workbench');
+  settings.addEventListener('settings:opened', renderGallery);
+  settings.addEventListener('settings:closed', hidePreview);
   function renderGallery() {
     hidePreview();
     document.querySelectorAll('[data-home-image-target]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.homeImageTarget === imageTarget)));
     document.getElementById('home-overlay-opacity').value = overlayValue(imageTarget);
     document.getElementById('home-overlay-value').textContent = overlayValue(imageTarget) + '%';
+    // WebKit can fetch even hidden gallery images as soon as src is assigned.
+    if (!settings.classList.contains('settings-accordion-open')) return;
     const gallery = document.getElementById('home-background-gallery'); gallery.replaceChildren();
     if (!bundledImages.length) { gallery.textContent = '暂无内置背景图片。'; return; }
-    for (const item of bundledImages) { const button = document.createElement('button'); button.type = 'button'; button.className = 'home-background-option'; button.setAttribute('aria-label', item.name.replace(/\.[^.]+$/, '')); button.setAttribute('aria-pressed', String(config.images?.[imageTarget]?.name === item.name && config.images[imageTarget].type === 'bundled')); const image = document.createElement('img'); image.src = bundledUrl(item); image.alt = ''; image.loading = 'lazy'; button.append(image); button.addEventListener('mouseenter', () => showPreview(button, item)); button.addEventListener('mouseleave', hidePreview); button.addEventListener('focus', () => showPreview(button, item)); button.addEventListener('blur', hidePreview); button.onclick = () => selectBundled(item); gallery.append(button); }
+    for (const item of bundledImages) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'home-background-option';
+      button.setAttribute('aria-label', item.name.replace(/\.[^.]+$/, ''));
+      button.setAttribute('aria-pressed', String(config.images?.[imageTarget]?.name === item.name && config.images[imageTarget].type === 'bundled'));
+      const image = document.createElement('img');
+      image.alt = '';
+      image.loading = 'lazy';
+      image.src = bundledUrl(item);
+      button.append(image);
+      button.addEventListener('mouseenter', () => showPreview(button, item));
+      button.addEventListener('mouseleave', hidePreview);
+      button.addEventListener('focus', () => showPreview(button, item));
+      button.addEventListener('blur', hidePreview);
+      button.onclick = () => selectBundled(item);
+      gallery.append(button);
+    }
   }
   async function selectBundled(item) {
     if (!config.images) return;
@@ -181,9 +217,9 @@
     try {
       const response = await fetch('/api/home-backgrounds', {cache:'no-store'}); if (response.ok) bundledImages = (await response.json()).items || [];
     } catch (_) {}
-    let legacy = await imageStore('get');
-    if (!legacy && config.image) legacy = await (await fetch(config.image)).blob();
     if (!config.images) {
+      let legacy = await imageStore('get');
+      if (!legacy && config.image) legacy = await (await fetch(config.image)).blob();
       config.images = {};
       for (const kind of ['knowledge','case']) {
         const active = legacy && (config.imageScope === 'both' || config.imageScope === kind);

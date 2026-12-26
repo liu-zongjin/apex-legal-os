@@ -56,6 +56,14 @@
     .main.execution-workspace .main-head p{display:none}
     .main.execution-workspace .main-actions{justify-content:flex-start;flex-wrap:wrap;margin-top:10px}
     .main.execution-workspace .main-actions button{flex:none;width:auto;white-space:nowrap}
+    #opponentPhoneDialog{width:min(460px,92vw);max-height:90vh;overflow:auto}
+    #opponentPhoneDialog .payment-confirmation-card{border:0;padding:0;background:none;margin:0}
+    :is(#opponentPhoneDialog,#postalDialog) .payment-confirmation-fields{grid-template-columns:1fr;max-height:35vh;overflow:auto;margin-block:var(--apex-space-4)}
+    :is(#opponentPhoneDialog,#postalDialog) .payment-confirmation-fields div{background:var(--apex-surface-muted);border-radius:var(--apex-radius-md);padding:var(--apex-space-3);overflow-wrap:anywhere}
+    :is(#opponentPhoneDialog,#postalDialog) dd{font-size:14px}
+    #postalDialog{width:min(480px,92vw);max-width:92vw}
+    #postalDialog button[data-address]{margin-top:var(--apex-space-2)}
+    #opponentPhoneDialog label input{flex-shrink:0}
     .payment-confirmation-card{margin:14px 0;padding:var(--apex-space-4);border:1px solid var(--line);border-radius:var(--apex-radius-md);background:var(--apex-surface-muted)}
     .payment-confirmation-card h3{margin:0;font-size:15px}
     .payment-confirmation-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:10px 0 12px}
@@ -75,6 +83,9 @@
     .execution-property-owners details{margin-top:4px}
     .execution-property-owners summary{width:fit-content;cursor:pointer;color:var(--muted);font-size:12px}
     .execution-property-owners label{display:inline-flex;align-items:center;gap:5px;font-size:13px}
+    .execution-property-owners .property-content{display:grid;gap:5px;min-width:0;margin-top:10px}
+    .execution-property-owners .facts{margin:0;row-gap:0}
+    .property-content span{overflow-wrap:anywhere}
     @media(max-width:1180px){.workspace{grid-template-columns:clamp(200px,19vw,230px) minmax(0,1fr) clamp(250px,23vw,290px);gap:12px;padding:14px}.main-head,.main-actions{flex-wrap:wrap}.main-actions{min-width:0}.court-canvas{width:min(820px,calc(100vw - 290px));left:calc(50% + 125px)}}
     @media(max-width:959px){.workspace{grid-template-columns:215px minmax(0,1fr);overflow:auto;align-content:start}.main{min-height:min(520px,72vh)}.right{grid-column:2}.timeline{max-height:240px}}
     @media(max-width:820px){.head{padding:13px 16px}.head p{display:none}.steps{padding:9px 16px}.workspace{grid-template-columns:minmax(0,1fr);padding:12px}.side{display:block;max-height:42vh}.main-head{padding:15px 16px;align-items:flex-start}.main-actions{justify-content:flex-start}.review{padding:16px}.facts,.check-grid{grid-template-columns:1fr}.form-section{padding-top:16px}.right{grid-column:auto}.preview{max-height:360px}.preview .screen.api-exec-screen{max-height:340px}.court-canvas{inset:100px 12px auto;width:auto;transform:none;height:min(560px,calc(100vh - 124px))}}
@@ -313,6 +324,9 @@
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
 <script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
   <link rel="stylesheet" href="/static/apex-cause-picker.css?v=2">
+  <link rel="stylesheet" href="/static/task-progress.css?v=cb56419c222d0a07">
+  <script src="/static/task-progress.js?v=f3f57fbd51948d37"></script>
+  <script src="/static/filing-review.js?v=d93d8b66e7e70c98"></script>
   <script src="/static/apex-cause-picker.js?v=4"></script>
   <link rel="stylesheet" href="/static/apex-tribunal-picker.css?v=1">
   <script src="/static/apex-tribunal-picker.js?v=1"></script>
@@ -334,6 +348,8 @@
     .empty-prompt { text-align: center; }
   </style>
   <link rel="stylesheet" href="/static/styles/automation-filing.css">
+  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=31e77b51d075fe59">
+  <script defer src="/static/workbuddy-entry.js?v=c423c2e03cbe0395"></script>
 </head>
 <body>
   <main class="shell" data-filing-kind="execution">
@@ -408,6 +424,25 @@
       <footer><button value="cancel" autofocus>取消</button><button value="save" class="primary">更新资料</button></footer>
     </form>
   </dialog>
+  <dialog class="filing-dialog" id="postalDialog" aria-labelledby="postalHeading">
+    <h2 id="postalHeading">核对送达地址</h2>
+    <p>选择官网邮寄地址只会更新本案表单，送达手机号码保持不变。确认后再写入草稿。</p>
+    <dl class="payment-confirmation-fields" id="postalList" aria-live="polite"></dl>
+    <footer><button type="button" onclick="document.getElementById('postalDialog').close()" autofocus>关闭</button></footer>
+  </dialog>
+  <dialog class="filing-dialog" id="opponentPhoneDialog" aria-labelledby="opponentPhoneTitle">
+    <form method="dialog" class="payment-confirmation-card">
+      <h2 id="opponentPhoneTitle">确认对方当事人电话</h2>
+      <p>请核对以下联系人。未填写的电话将保留空白，不会代填我方代理人的号码。官网已有号码将保留。</p>
+      <dl class="payment-confirmation-fields" id="opponentPhoneList"></dl>
+      <label class="payment-confirm"><input type="checkbox" id="opponentPhoneConsent" autofocus><span>已核对以上电话及留空项，同意按当前信息写入一张网草稿</span></label>
+      <div class="payment-confirmation-actions">
+        <button value="edit">返回填写</button>
+        <button value="cancel">取消</button>
+        <button value="write" id="opponentPhoneApprove" class="primary" disabled>确认并继续写入</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="filing-dialog" id="deleteDialog" aria-labelledby="deleteTitle">
     <form method="dialog">
       <h2 id="deleteTitle">删除本地任务记录</h2>
@@ -436,9 +471,8 @@
       for(const input of $('review').querySelectorAll(representativeMobile)){
         const card=input.closest('.party-card'),source=card.querySelector('[data-rep-source]');
         const company=card.querySelector('[data-party-key="identity_type"]').value==='legal_entity';
-        const automatic=input.hasAttribute('data-preset')&&!input.dataset.edited;
-        const fallback=filingKind==='execution'?referenceData.legalRepPhones?.[0]:
-          card.dataset.partyRole!=='plaintiffs'?referenceData.defaultLegalRepPhone:'';
+        const automatic=card.dataset.partyRole==='plaintiffs'&&input.hasAttribute('data-preset')&&!input.dataset.edited;
+        const fallback=filingKind==='execution'?referenceData.legalRepPhones?.[0]:'';
         if(automatic)input.value=company?(agent||fallback||''):'';
         const fromAgent=Boolean(automatic&&company&&agent);
         input.toggleAttribute('data-rep-agent',fromAgent);
@@ -563,10 +597,24 @@
       if(executionSaving||executionStarting||civilSaving||agentSyncRunning||apiStartRequested){toast('正在保存当前任务');return false}
       return true;
     }
+    function workbuddyFilingDraft(){
+      const path = folderPath || job?.folder_path || '';
+      const caseId = Number(new URLSearchParams(location.search).get('case_id') || 0);
+      // A job opened from the history rail can belong to a different case.
+      return {kind:'filing', filingType:filingKind, caseId, path, bound:!!caseFolderLabel,
+        subfolders:folderSelectionMode ? [...selectedFolders] : [],
+        browse:folderSelectionMode && !selectedFolders.length,
+        selected:sameFilingScope() ? currentMaterials().filter(m => m.selected && !m.persistent && !m.generated_online)
+          .map(m => m.relative_path) : null};
+    }
     function sourceView(){
       return {folderPath,folderSelectionMode,folderChoices:[...folderChoices],selectedFolders:[...selectedFolders],caseFolderLabel,folderSelectionMessage};
     }
+    let filingProgress;
     function applyView(view={}){
+      filingProgress?.stop();
+      filingProgress?.clearView();
+      filingProgress=null;
       document.dispatchEvent(new Event('filing-view-change'));
       // Finish pending change events on the outgoing form before assigning a new job.
       if($('review').contains(document.activeElement))document.activeElement.blur();
@@ -682,7 +730,13 @@
     });
     function executionPreflightIssues(){
       if(aiRunning)return [];
-      return [...(job?.execution_preflight||[]),...(job?.facts?.execution_run?.issues||[])];
+      const seen=new Set();
+      return [...(job?.execution_preflight||[]),...(job?.facts?.execution_run?.issues||[])].filter(issue=>{
+        const key=JSON.stringify([issue.role,issue.index,issue.field,issue.message,issue.conflict]);
+        if(seen.has(key))return false;
+        seen.add(key);
+        return true;
+      });
     }
     function executionPreflightField(issue){
       const ids={court_name:'execCourt',basis_type:'execBasisType',basis_number:'execBasisNumber',
@@ -693,6 +747,7 @@
       if(ids[issue.field])return $(ids[issue.field]);
       const role=issue.role||issue.field,index=Number.isInteger(issue.index)?issue.index:0;
       const review=$('review');
+      if(issue.field==='property_clues')return propertyReviewField(review.querySelector(`[data-property-owner="${index}"]`));
       if(role==='agents'){
         const card=review.querySelectorAll('[data-execution-agent]')[index];
         return card?.querySelector(`[data-agent-key="${CSS.escape(issue.field)}"]`)||card?.querySelector('[data-agent-key="name"]');
@@ -714,6 +769,12 @@
       target?.scrollIntoView({block:'center'});
       target?.focus({preventScroll:true});
     }
+    function localSourceSummary(ai){
+      return ai.local_sources?.length?`<p class="field-source">已从本机档案补全　${esc(ai.local_sources.join('、'))}</p>`:'';
+    }
+    function distinctNotes(values){
+      return [...new Set((values||[]).filter(Boolean).map(StellaFilingReview.note).filter(Boolean))];
+    }
     function executionRecognitionNotes(ai,basisType){
       return (ai.review_notes||[]).filter(Boolean).flatMap(note=>{
         if(!basisType)return [note];
@@ -730,18 +791,21 @@
       const defaultService=matchedServiceContact(storedService,referenceData.execution_default_service_contact);
       const service=defaultService||storedService;
       const field=(id,label,value,multiline=false,placeholder='',note='')=>`<label class="${multiline?'wide':''}">${label}${multiline?`<textarea id="${id}">${esc(value)}</textarea>`:`<input id="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}">`}${note}</label>`;
-      const issues=executionPreflightIssues(),notes=executionRecognitionNotes(ai,f.basis_type);
+      const issues=executionPreflightIssues(),warnings=distinctNotes(job.warnings);
+      const notes=distinctNotes(executionRecognitionNotes(ai,f.basis_type)).filter(note=>!warnings.includes(note));
       const preflight=issues.length?`<section id="executionPreflight" class="warn execution-preflight" aria-label="官网写入前检查" tabindex="-1"><header><strong>写入前需核对</strong><span>${issues.length} 项</span></header><ul>${issues.map((issue,index)=>`<li><button type="button" id="executionPreflightIssue${index}" data-preflight-index="${index}"><span>${esc(issue.message)}</span><span aria-hidden="true">›</span></button></li>`).join('')}</ul></section>`:'';
-      const recognition=ai.updated_at?`<details class="ai-panel execution-recognition-notes"><summary>AI 材料识别记录${notes.length?`（${notes.length} 项提示）`:''}</summary>${(ai.vision_documents||[]).length?`<div>已使用视觉模型：${esc(ai.vision_documents.join('、'))}</div>`:''}${(ai.ocr_documents||[]).length?`<div>已使用 OCR：${esc(ai.ocr_documents.join('、'))}</div>`:''}${notes.length?`<ul>${notes.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}</details>`:'';
+      const recognition=ai.updated_at&&(notes.length||ai.vision_documents?.length||ai.ocr_documents?.length||ai.local_sources?.length)?`<details class="ai-panel execution-recognition-notes"><summary>AI 材料识别记录${notes.length?`（${notes.length} 项提示）`:''}</summary>${localSourceSummary(ai)}${(ai.vision_documents||[]).length?`<div>已使用视觉模型：${esc(ai.vision_documents.join('、'))}</div>`:''}${(ai.ocr_documents||[]).length?`<div>已使用 OCR：${esc(ai.ocr_documents.join('、'))}</div>`:''}${notes.length?`<ul>${notes.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}</details>`:'';
       const basisSource=ai.field_sources?.basis_type;
       const basisHint=f.basis_type&&(basisSource?.document||f.basis_type_inferred)
         ? `<small>${basisSource?.document?`类别依据来自《${esc(basisSource.document)}》`:'根据执行依据文书案号识别类别'}</small>`:'';
       const reasonSource=f.execution_reason_manually_edited?'':(f.execution_reason_source?.document||ai.field_sources?.execution_reason?.document);
       const localOcr=f.execution_reason_source?.read_method==='local_ocr';
-      const reasonHint=f.execution_reason_issue||((f.execution_reason&&reasonSource)?`事实与理由来自《${reasonSource}》${localOcr?'（本机 OCR，请核对原文）':''}`:'');
+      const reasonHint=f.execution_reason_issue||((f.execution_reason&&reasonSource)?`事实与理由来自《${reasonSource}》${localOcr?'（本机 OCR，请核对原文）':f.execution_reason_source?.read_method==='workbuddy'?'（WorkBuddy 转录，请核对原文）':f.execution_reason_source?.read_method==='codex'?'（Codex 转录，请核对原文）':''}`:'');
       const legacyReason=f.execution_reason_legacy_draft&&f.execution_reason_legacy_draft!==f.execution_reason
         ? `<details class="wide execution-documents" id="legacyExecutionReason"><summary>升级前保存的执行理由</summary><label>核对原件后，可将需要保留的内容填入上方执行理由<textarea readonly aria-label="升级前保存的执行理由">${esc(f.execution_reason_legacy_draft)}</textarea></label></details>`:'';
-      $('review').innerHTML=`${preflight}<section class="form-section" id="executionCase"><h3>案件与执行依据</h3><div class="facts">${field('execCaseName','案件名称',f.case_name,false,job.suggested_case_name||'留空时按当事人生成')}${field('execCourt','执行法院',f.court_name)}${field('execBasisType','执行依据类别',f.basis_type,false,'',basisHint)}${field('execBasisNumber','原审案号',f.basis_number)}${field('execBasisIssuer','作出执行依据单位',f.basis_issuer)}${field('execBasisDocumentNumber','执行依据文书文号',f.basis_document_number)}</div></section><section class="form-section" id="executionClaims"><h3>请求与标的</h3><div class="facts">${field('execRequest','执行请求',f.request,true)}${field('execReason','执行理由',f.execution_reason,true,'',reasonHint?`<small id="execReasonSource">${esc(reasonHint)}</small>`:'')}${legacyReason}${field('execTargetTypes','执行标的类型（多项以顿号分隔）',f.target_types)}${field('execAmount','申请执行标的金额（元）',f.monetary_amount)}${field('execBehavior','申请执行标的行为',f.target_behavior,true)}${field('execRights','申请执行标的财产权利',f.target_property_rights,true)}${field('execMovable','执行标的动产',f.target_movable,true)}${field('execImmovable','执行标的不动产',f.target_immovable,true)}</div></section>${partyCards('plaintiffs','申请执行人',(f.applicants||[]).map(x=>typeof x==='string'?{name:x}:x))}${partyCards('defendants','被执行人',(f.respondents||[]).map(x=>typeof x==='string'?{name:x}:x))}<section class="form-section" id="executionRepresentation"><h3>代理与送达</h3><div class="facts"><label>申请人身份/代理方式<select id="execRepresentationMode"><option value="unknown">待核对</option><option value="lawyer_agent" ${!f.representation_mode||f.representation_mode==='unknown'||f.representation_mode==='lawyer_agent'?'selected':''}>律师代理</option><option value="legal_representative" ${f.representation_mode==='legal_representative'?'selected':''}>法定代表人</option><option value="employee_agent" ${f.representation_mode==='employee_agent'?'selected':''}>员工代理</option><option value="self" ${f.representation_mode==='self'?'selected':''}>当事人本人</option></select></label><label>复用送达信息<select id="executionServiceProfile" onchange="applyServiceContact(this.value)"><option value="">选择已保存的送达信息</option>${(referenceData.service_contacts||[]).map((item,index)=>`<option value="${index}">${esc(item.mobile)} · ${esc(item.address)}</option>`).join('')}</select></label><label>送达手机号码<input id="serviceMobile" value="${esc(service.mobile||'')}"></label><label>送达地址<input id="serviceAddress" value="${esc(service.address||'')}"></label>${defaultService?'<small class="wide">已带入 Stella 保存的送达资料，请按本案需要核对。</small>':''}</div><div id="executionAgents">${(f.agents?.length?f.agents:[{}]).map((a,i)=>executionAgentCard(a,i)).join('')}</div><button type="button" onclick="addExecutionAgent()">添加代理人</button></section>${renderExecutionPaymentAccount(f.payment_account)}<section class="form-section" id="executionMaterials" tabindex="-1"><h3>材料</h3>${materials.map((m,i)=>`<label class="material"><input type="checkbox" data-material="${i}" ${m.selected?'checked':''} ${m.readable?'':'disabled data-permanent-disabled'}><div><strong>${esc(m.name)}</strong><small>${esc(m.relative_path||'')}</small></div><span class="chip">${esc(m.category==='other'&&m.label!=='内部审批表'?'未归类':m.label||m.category)}</span></label>`).join('')}${(job.warnings||[]).map(w=>`<div class="warn">${esc(w)}</div>`).join('')}</section>${recognition}`;
+      $('review').innerHTML=`${preflight}<section class="form-section" id="executionCase"><h3>案件与执行依据</h3><div class="facts">${field('execCaseName','案件名称',f.case_name,false,job.suggested_case_name||'留空时按当事人生成')}${field('execCourt','执行法院',f.court_name)}${field('execBasisType','执行依据类别',f.basis_type,false,'',basisHint)}${field('execBasisNumber','原审案号',f.basis_number)}${field('execBasisIssuer','作出执行依据单位',f.basis_issuer)}${field('execBasisDocumentNumber','执行依据文书文号',f.basis_document_number)}</div></section><section class="form-section" id="executionClaims"><h3>请求与标的</h3><div class="facts">${field('execRequest','执行请求',f.request,true)}${field('execReason','执行理由',f.execution_reason,true,'',reasonHint?`<small id="execReasonSource">${esc(reasonHint)}</small>`:'')}${legacyReason}${field('execTargetTypes','执行标的类型（多项以顿号分隔）',f.target_types)}${field('execAmount','申请执行标的金额（元）',f.monetary_amount)}${field('execBehavior','申请执行标的行为',f.target_behavior,true)}${field('execRights','申请执行标的财产权利',f.target_property_rights,true)}${field('execMovable','执行标的动产',f.target_movable,true)}${field('execImmovable','执行标的不动产',f.target_immovable,true)}</div></section>${partyCards('plaintiffs','申请执行人',(f.applicants||[]).map(x=>typeof x==='string'?{name:x}:x))}${partyCards('defendants','被执行人',(f.respondents||[]).map(x=>typeof x==='string'?{name:x}:x))}<section class="form-section" id="executionRepresentation"><h3>代理与送达</h3><div class="facts"><label>申请人身份/代理方式<select id="execRepresentationMode"><option value="unknown">待核对</option><option value="lawyer_agent" ${!f.representation_mode||f.representation_mode==='unknown'||f.representation_mode==='lawyer_agent'?'selected':''}>律师代理</option><option value="legal_representative" ${f.representation_mode==='legal_representative'?'selected':''}>法定代表人</option><option value="employee_agent" ${f.representation_mode==='employee_agent'?'selected':''}>员工代理</option><option value="self" ${f.representation_mode==='self'?'selected':''}>当事人本人</option></select></label><label>复用送达信息<select id="executionServiceProfile" onchange="applyServiceContact(this.value)"><option value="">选择已保存的送达信息</option>${(referenceData.service_contacts||[]).map((item,index)=>`<option value="${index}">${esc(item.mobile)} · ${esc(item.address)}</option>`).join('')}</select></label><label>送达手机号码<input id="serviceMobile" value="${esc(service.mobile||'')}"></label><label>送达地址<input id="serviceAddress" value="${esc(service.address||'')}"></label>${defaultService?'<small class="wide">已带入 Stella 保存的送达资料，请按本案需要核对。</small>':''}</div><div id="executionAgents">${(f.agents?.length?f.agents:[{}]).map((a,i)=>executionAgentCard(a,i)).join('')}</div><button type="button" onclick="addExecutionAgent()">添加代理人</button></section>${renderExecutionPaymentAccount(f.payment_account)}<section class="form-section" id="executionMaterials" tabindex="-1"><h3>材料</h3>${materials.map((m,i)=>`<label class="material"><input type="checkbox" data-material="${i}" ${m.selected?'checked':''} ${m.readable?'':'disabled data-permanent-disabled'}><div><strong>${esc(m.name)}</strong><small>${esc(m.relative_path||'')}</small></div><span class="chip">${esc(m.category==='other'&&m.label!=='内部审批表'?'未归类':m.label||m.category)}</span></label>`).join('')}${warnings.map(w=>`<div class="warn">${esc(w)}</div>`).join('')}</section>${recognition}`;
+      addPostalLookup();
+      renderExecutionMaterialSlots();
       $('executionPreflight')?.addEventListener('click',event=>{
         const button=event.target.closest('[data-preflight-index]');
         if(button)focusExecutionPreflightIssue(issues[Number(button.dataset.preflightIndex)]);
@@ -825,7 +889,7 @@
         <p>可在绑定文件夹放入账户资料或截图。任意文件名的截图可在材料下标记为「仅识别收款账户」，再点击「仅识别材料」。首次生成时，官网会先保存签名后的收款账户资料，再关联到申请执行人。</p>
         ${account.source_name?`<p>账户资料来源 ${esc(account.source_name)}</p>`:''}
         ${issue?.message?`<p id="execPaymentSourceIssue" class="warn" role="status" ${account.confirmed?'hidden':''}>${esc(issue.message)}</p>`:''}
-        ${selectedExecutionPaymentSources(job.materials)?'<button id="execPaymentRecognizeBtn" type="button" onclick="recognizeExecutionPayment()">重新识别收款资料</button>':''}
+        ${job.ai?.model!=='WorkBuddy'&&selectedExecutionPaymentSources(job.materials)?'<button id="execPaymentRecognizeBtn" type="button" onclick="recognizeExecutionPayment()">重新识别收款资料</button>':''}
         <p id="execPaymentVerification" ${account.source_verified===true?'':'hidden'}>已根据本案材料核对收款账户，写入草稿时会尝试自动关联或生成确认书。</p>
         <div class="facts">
           <label>户名<input id="execPaymentHolder" type="text" value="${esc(account.holder||'')}" autocomplete="off"></label>
@@ -835,9 +899,79 @@
         </div>
       </section>`;
     }
-    function executionAgentFromLibrary(agent){const a=typeof agent==='string'?{name:agent}:agent||{};if(!['律师执业证','律师执业证书'].includes(a.document_type)||!a.document_number||a.document_number!==a.practice_number)return a;const matches=(referenceData.agents||[]).filter(x=>x.name===a.name&&x.practice_number===a.practice_number&&/^[0-9]{17}[0-9Xx]$/.test(String(x.document_number||'')));return matches.length===1?{...a,document_type:'居民身份证',document_number:matches[0].document_number,_fromAgentLibrary:true}:a}
+    function executionAgentFromLibrary(agent,fillMissing=false){
+      const a=typeof agent==='string'?{name:agent}:agent||{};
+      if(!normalizedKey(a.name)||!normalizedKey(a.practice_number))return a;
+      const certificate=['律师执业证','律师执业证书'].includes(a.document_type)&&
+        normalizedKey(a.document_number)===normalizedKey(a.practice_number);
+      if(!certificate&&(!fillMissing||a.document_number||!['','居民身份证','身份证','公民身份号码'].includes(a.document_type||'')))return a;
+      const matches=(referenceData.agents||[]).filter(x=>normalizedKey(x.name)===normalizedKey(a.name)&&
+        normalizedKey(x.practice_number)===normalizedKey(a.practice_number));
+      if(matches.length!==1)return a;
+      const profile=matches[0];
+      if(!/^\d{17}[0-9X]$/.test(normalizedKey(profile.document_number))||
+         (profile.document_type&&!['居民身份证','身份证','公民身份号码'].includes(profile.document_type))||
+         (a.law_firm&&profile.law_firm&&normalizedKey(a.law_firm)!==normalizedKey(profile.law_firm)))return a;
+      return {...a,document_type:'居民身份证',document_number:profile.document_number,_fromAgentLibrary:true};
+    }
+    function connectorReview(){
+      return ['Codex','WorkBuddy'].includes(job?.ai?.model)&&job.status==='review_ready'&&!job.localEdits&&
+        !job.confirmed_at&&!job.facts?.api_draft_id&&!job.facts?.execution_run?.draft_id;
+    }
+    function civilReviewFacts(f,sources){
+      if(!connectorReview())return f;
+      if(job.defaulted_case_name||job.ai?.defaulted_case_name)sources.push('案件名称由本次当事人全称和案由生成');
+      const agents=(f.agents||[]).map((a,i)=>{
+        if(f.representation_mode!=='lawyer_agent')return a;
+        const filled=executionAgentFromLibrary(a,true);
+        if(filled._fromAgentLibrary)sources.push('代理人 '+(i+1)+' 的身份证信息来自姓名和执业证号一致的律师档案');
+        return filled;
+      });
+      const parties={...f.party_details};
+      for(const role of ['plaintiffs','defendants','third_parties']){
+        const library=(role==='plaintiffs'?referenceData.clients:referenceData.opponents)||[];
+        parties[role]=(parties[role]||[]).map((party,i)=>{
+          const id=normalizedKey(party.document_number),name=normalizedKey(party.name);
+          if(!id||!name)return party;
+          const matches=library.filter(p=>normalizedKey(p.document_number)===id&&normalizedKey(p.name)===name);
+          if(matches.length!==1)return party;
+          const profile=matches[0];
+          if(party.identity_type&&party.identity_type!=='unknown'&&party.identity_type!==profile.identity_type)return party;
+          const result={...party},fields=[];
+          function fill(target,record,key,label){
+            if(!record?.[key]||target[key]&&target[key]!=='unknown')return;
+            if(key==='mobile'&&role!=='plaintiffs')return;
+            target[key]=record[key];
+            fields.push(label);
+          }
+          if(StellaFilingReview.isEthnicity(party.nationality||'')&&profile.nationality==='中国'){
+            result.nationality='';
+          }
+          fill(result,profile,'nationality','国别或地区');
+          fill(result,profile,'identity_type','主体类型');
+          fill(result,profile,'document_type','证件类型');
+          fill(result,profile,'address','地址');
+          fill(result,profile,'mobile','电话');
+          if(result.identity_type==='natural_person')fill(result,profile,'gender','性别');
+          const rep=party.legal_representative,saved=profile.legal_representative;
+          if(result.identity_type==='legal_entity'&&rep?.name&&normalizedKey(rep.name)===normalizedKey(saved?.name)&&
+             !(rep.document_number&&saved.document_number&&normalizedKey(rep.document_number)!==normalizedKey(saved.document_number))){
+            const person=result.legal_representative={...rep};
+            fill(person,saved,'title','负责人职务');
+            fill(person,saved,'mobile','负责人电话');
+            if(!person.document_type||person.document_type===saved.document_type){
+              fill(person,saved,'document_type','负责人证件类型');
+              fill(person,saved,'document_number','负责人证件号码');
+            }
+          }
+          if(fields.length)sources.push(partyRoleLabel(role)+' '+(i+1)+' 的'+fields.join('、')+'来自名称和证件号一致的本地档案');
+          return result;
+        });
+      }
+      return {...f,agents,party_details:parties};
+    }
     function executionAgentCard(agent,index){
-      const a=executionAgentFromLibrary(agent);
+      const a=executionAgentFromLibrary(agent,connectorReview()&&job.facts.representation_mode==='lawyer_agent');
       const fields=[['name','姓名'],['document_type','证件类型','居民身份证'],['document_number','证件号码'],
         ['practice_number','律师执业证号'],['law_firm','律师事务所'],['mobile','手机号码'],
         ['nationality','国别或地区',(!a.document_type||a.document_type==='居民身份证')?'中国':''],
@@ -851,6 +985,14 @@
     function propertyOwnerNumbers(material){
       return Array.isArray(material.property_respondents)?material.property_respondents:material.property_respondent?[material.property_respondent]:[];
     }
+    function propertyReviewField(group){
+      if(!group||group.hidden)return;
+      const fields=[...group.querySelectorAll('textarea')];
+      if(fields.length)return fields.find(field=>!field.value.trim())||fields[0];
+      const adjust=group.querySelector('details');
+      if(adjust)adjust.open=true;
+      return group.querySelector('input');
+    }
     function currentMaterials(){
       return (job?.materials||[]).map((material,index)=>{
         const result={...material,selected:document.querySelector(`[data-material="${index}"]`)?.checked??material.selected};
@@ -860,7 +1002,14 @@
         const group=document.querySelector(`[data-property-owner="${index}"]`);
         result.official_slot=document.querySelector(`[data-execution-slot="${index}"]`)?.value??material.official_slot??'';
         result.payment_account_source=document.querySelector(`[data-payment-account-source="${index}"]`)?.checked??material.payment_account_source??false;
-        if(group&&!group.hidden&&group.dataset.edited==='true')result.property_respondents=[...group.querySelectorAll('input:checked')].map(input=>input.value);
+        if(group&&!group.hidden){
+          if(group.dataset.edited==='true')result.property_respondents=[...group.querySelectorAll('input:checked')].map(input=>input.value);
+          if(group.dataset.edited==='true'||group.querySelector('textarea[data-edited="true"]')){
+            result.property_clues=[...group.querySelectorAll('textarea')].map(field=>({
+              document_number:field.dataset.ownerNumber,content:field.value.trim(),pages:field.dataset.pages
+            }));
+          }
+        }
         return result;
       });
     }
@@ -902,20 +1051,53 @@
         group.dataset.propertyOwner=String(index);
         group.setAttribute('aria-label',`${material.name}对应的被执行人`);
         const title=document.createElement('legend');
-        title.textContent='财产线索对应的被执行人';
+        title.textContent='财产线索';
         const hint=document.createElement('small');
         const adjustment=document.createElement('details');
         const adjustLabel=document.createElement('summary');
         adjustLabel.textContent='调整关联';
         const choices=document.createElement('div');
         choices.className='execution-property-choices';
-        group.append(title,hint,choices);
+        const descriptions=document.createElement('div');
+        descriptions.className='facts';
+        group.append(title,hint,choices,descriptions);
+        const drafts=new Map((material.property_clues||[]).map(row=>[ownerNumber(row.document_number),row]));
+        function showDescriptions(){
+          for(const field of descriptions.querySelectorAll('textarea')){
+            drafts.set(field.dataset.ownerNumber,{content:field.value,pages:field.dataset.pages,edited:field.dataset.edited});
+          }
+          descriptions.replaceChildren();
+          for(const input of choices.querySelectorAll('input:checked')){
+            const number=ownerNumber(input.value),row=drafts.get(number);
+            const label=document.createElement('label'),caption=document.createElement('span');
+            label.className='wide property-content';
+            const name=input.parentElement.textContent;
+            caption.textContent=`${name} · 线索内容`;
+            if(row?.pages){
+              const source=document.createElement('small');
+              source.textContent='　原件页码 '+row.pages;
+              caption.append(source);
+            }
+            const field=document.createElement('textarea');
+            field.dataset.ownerNumber=number;
+            field.dataset.pages=row?.pages||'';
+            if(row?.edited)field.dataset.edited=row.edited;
+            field.value=row?.content||'';
+            field.rows=3;
+            field.maxLength=10000;
+            field.setAttribute('aria-label',name+'的线索内容');
+            field.placeholder='按原件填写具体财产，如开户行、账号、应冻结金额、已冻结金额和期限。';
+            label.append(caption,field);
+            descriptions.append(label);
+          }
+        }
         const autoMatch=job.execution_property_matches?.[index];
         const suggested=autoMatch?.respondents||[];
         let selected=propertyOwnerNumbers(material);
         choices.addEventListener('change',()=>{
           group.dataset.edited='true';
           selected=[...choices.querySelectorAll('input:checked')].map(input=>input.value);
+          showDescriptions();
         });
         function updateOwners(){
           wrap.hidden=accountToggle.checked;
@@ -930,10 +1112,10 @@
           if(automatic){
             hint.textContent=`${autoMatch.verified?'官网已回读':'已从材料识别'} · ${suggested.map(party=>party.name).join('、')}`;
             adjustment.append(adjustLabel,choices);
-            group.append(adjustment);
+            descriptions.before(adjustment);
           }else{
-            hint.textContent='可手动选择此材料对应的一名或多名被执行人。';
-            group.append(choices);
+            hint.textContent='勾选对应的被执行人，逐人核对将写入官网的内容。';
+            descriptions.before(choices);
             adjustment.remove();
           }
           const checked=automatic?suggested.map(party=>party.document_number):selected.map(ownerNumber);
@@ -944,6 +1126,7 @@
             option.append(checkbox,name);
             choices.append(option);
           }
+          showDescriptions();
         }
         updateOwners();
         slot.addEventListener('change',()=>updateOwners());
@@ -975,6 +1158,53 @@
       }catch(e){if(sequence===taskViewSequence)toast(`状态读取失败：${e.message}`)}
       finally{if(executionStatusFetching===token)executionStatusFetching=null}
     }
+    function opponentPhones(){
+      const number=value=>normalizedKey(value).replace(/-/g,'');
+      const agents=[...$('review').querySelectorAll('#agentMobile,[data-agent-key="mobile"]')].map(input=>input.value);
+      const reserved=new Set([...agents,...referenceData.legalRepPhones].map(number).filter(Boolean));
+      const rows=[];
+      for(const card of $('review').querySelectorAll('[data-party-role="defendants"],[data-party-role="third_parties"]')){
+        const value=key=>card.querySelector('[data-party-key="'+key+'"]').value.trim();
+        const name=value('name');
+        if(!name)continue;
+        const company=value('identity_type')==='legal_entity';
+        const mobile=value('mobile'),rep=company?value('legal_representative.mobile'):'';
+        const conflict=[mobile,rep].some(phone=>reserved.has(number(phone)));
+        if((!mobile&&!rep)||conflict){
+          const role=card.querySelector('h4').textContent;
+          const detail=company?'单位电话 '+(mobile||'未填写')+' · 负责人电话 '+(rep||'未填写'):'联系电话 '+(mobile||'未填写');
+          rows.push({role,name,detail,conflict,id:value('document_number'),field:card.querySelector(
+            conflict&&reserved.has(number(rep))?representativeMobile:'[data-party-key="mobile"]')});
+        }
+      }
+      return rows;
+    }
+    async function confirmOpponentPhones(){
+      const dialog=$('opponentPhoneDialog');
+      if(dialog.open)return null;
+      const rows=opponentPhones();
+      if(!rows.length)return false;
+      const task=currentTask(),revision=job.revision;
+      const consent=$('opponentPhoneConsent'),approve=$('opponentPhoneApprove');
+      consent.checked=false;approve.disabled=true;
+      consent.onchange=()=>{approve.disabled=!consent.checked};
+      $('opponentPhoneList').innerHTML=rows.map(row=>`<div><dt>${esc(row.role)} · ${esc(row.name)}</dt>
+        <dd>${esc(row.detail)}</dd>${row.conflict?'<dd class="warn">与代理人或预置号码相同，请核实是否确属对方。</dd>':''}</div>`).join('');
+      dialog.returnValue='cancel';
+      const closed=new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+      dialog.showModal();
+      await closed;
+      if(!stillCurrent(task)||job.revision!==revision){
+        toast('任务已变化，请重新核对');return null;
+      }
+      const latest=opponentPhones();
+      const snapshot=list=>JSON.stringify(list.map(({field,...data})=>data));
+      if(snapshot(rows)!==snapshot(latest)){
+        toast('联系方式已变化，请重新核对');return null;
+      }
+      if(dialog.returnValue==='edit')focusIssue(latest[0].field);
+      return dialog.returnValue==='write'&&consent.checked?true:null;
+    }
     async function startExecutionDraft({paymentApproval}={}){
       if(!job||!guardScope()||aiRunning||executionSaving||executionStarting||executionChecking||job.facts?.execution_run?.phase==='running')return;
       if(!validateExecutionBackupDocuments())return;
@@ -988,6 +1218,8 @@
       }
       const requestFacts=paymentApproval?{...facts,payment_account:{...facts.payment_account,confirmed:true}}:facts;
       if(paymentApproval)closeOfficialCheck();
+      const phonesConfirmed=await confirmOpponentPhones();
+      if(phonesConfirmed===null)return;
       const json={'Content-Type':'application/json'};
       let blocker;
       executionStarting=true;
@@ -1001,7 +1233,7 @@
         blocker=job.execution_preflight?.[0];
         if(blocker)return;
         render();
-        await call(`/jobs/${id}/execution-run`,{method:'POST',headers:json,body:JSON.stringify({expected_revision:job.revision})});
+        await call(`/jobs/${id}/execution-run`,{method:'POST',headers:json,body:JSON.stringify({expected_revision:job.revision,opponent_phones_confirmed:phonesConfirmed})});
         if(sequence!==taskViewSequence)return;
         job.facts.execution_run={...(job.facts.execution_run||{}),phase:'running',message:'正在准备官网写入',issues:[]};
         render({preserveReview:true});
@@ -1031,11 +1263,14 @@
       const raw=event?.status==='failed'||event?.state==='failed'?event?.detail?.error||event?.message:event?.message;
       return String(raw||'').replace(/通过\s*Token API\s*/gi,'').replace(/Token API 分项执行未完成/g,'官网草稿未写完').trim();
     }
+    function postalMismatch(message){
+      return /送达地址.*不一致|无法唯一匹配.*送达地址/.test(message||'');
+    }
     function renderDraftStatus({label, tone='', summary, warnings=[], jump=false}){
       const content=`<div class="api-exec-head"><strong>草稿状态</strong><span class="api-state ${tone}">${esc(label)}</span></div>
         <p class="api-exec-summary">${esc(summary)}</p>${
           warnings?.length?`<p class="draft-warning">${esc(warnings.join('。'))}</p>`:''
-        }${jump?'<button type="button" class="execution-issue-jump" onclick="focusExecutionPreflightIssue(executionPreflightIssues()[0])">定位待核对字段</button>':''}`;
+        }${postalMismatch(summary)?'<button class="execution-issue-jump" type="button" onclick="comparePostalAddresses()">核对官网地址</button>':''}${jump?'<button type="button" class="execution-issue-jump" onclick="focusExecutionPreflightIssue(executionPreflightIssues()[0])">定位待核对字段</button>':''}`;
       if($('screen').innerHTML!==content)$('screen').innerHTML=content;
     }
     function canResumeAgentStep(state){
@@ -1316,7 +1551,8 @@
       $('review').closest('.main').classList.toggle('execution-workspace',execution);
       $('filingReviewTitle').textContent=job?.facts?.case_name||job?.suggested_case_name||(execution?'核对申请执行信息':'核对一审立案信息');
       $('filingReviewTitle').title=$('filingReviewTitle').textContent;
-      $('reviewSubtitle').textContent=(execution?'申请执行':'一审民商事诉讼')+' · '+(job?.facts?.court_name||'立案信息');
+      const fromBuddy=['WorkBuddy','Codex'].includes(job?.ai?.model)&&sameFilingScope();
+      $('reviewSubtitle').textContent=(fromBuddy?job.ai.model+' 回填 · ':'')+(execution?'申请执行':'一审民商事诉讼')+' · '+(job?.facts?.court_name||'立案信息');
       $('railLabel').textContent=has?folderName+' · '+job.materials.length+' 份':sourcePath?folderName:'查看立案任务';
       shell.classList.toggle('is-empty',!has);
       shell.classList.toggle('has-source',Boolean(sourcePath));
@@ -1339,11 +1575,13 @@
       const scanDisabled=aiRunning||executionSaving||writing||executionChecking||civilBusy||!sourcePath||(folderSelectionMode&&!selectedFolders.length);
       $('scanBtn').disabled=scanDisabled;
       $('scanBtn').classList.remove('primary');
-      $('scanBtn').hidden=apiDraftExists;
+      $('scanBtn').hidden=apiDraftExists||fromBuddy;
+      $('reclassifyBtn').hidden=fromBuddy;
+      $('folderPickerBtn').hidden=fromBuddy;
       $('scanBtn').textContent=aiRunning?'正在识别…':'仅识别材料';
       $('scanBtn').title='识别后停在本地核对，不写入官网';
       const auto=$('executionAutoBtn');
-      auto.hidden=apiDraftExists;
+      auto.hidden=apiDraftExists||fromBuddy;
       auto.disabled=scanDisabled;
       const hasDraft=Boolean(job?.facts?.execution_run?.draft_id);
       const reviewedMaterials=Boolean(hasDraft||job?.ai?.updated_at);
@@ -1408,7 +1646,7 @@
         $('executionCheckBtn').disabled=aiRunning||executionChecking||executionSaving||executionStarting;
         $('executionCheckBtn').textContent=executionChecking?'正在回读官网草稿…':'提交前复核';
         $('executionStartBtn').textContent=writing?'正在写入…':done?(executionDirty?'更新草稿并复核':'更新官网草稿'):
-          failed?'继续写入一张网':'一键写入一张网';
+          failed?'继续写入一张网':fromBuddy?'写入官网草稿':'一键写入一张网';
         renderDraftStatus({label:phaseLabel,summary,jump:blocked&&!writing,
           tone:aiRunning||writing?'active':blocked||(failed&&!correctedLegacyFailure)?'failed':done?'done':''});
         setTaskStatus(aiRunning?'正在识别':writing?'正在写入官网':executionChecking?'正在复核':
@@ -1416,7 +1654,7 @@
           done?'待官网核对':correctedLegacyFailure?'可继续写入':failed?'写入已暂停':has?'待核对':'未开始');
         markStep(aiRunning?1:writing?3:blocked||executionDirty?2:done?4:run.draft_id?3:has?2:1);
         if(!preserveReview){
-          if(has){renderExecutionReview();renderExecutionMaterialSlots();renderCertificateOwners();renderExecutionConflicts();showDefaultSources();if(aiRunning)setAiButtonBusy(true)}
+          if(has){renderExecutionReview();renderCertificateOwners();renderExecutionConflicts();showDefaultSources();if(aiRunning)setAiButtonBusy(true)}
           else renderEmptyStage();
         }
         $('review').inert=running||executionStarting||executionSaving||aiRunning||executionChecking;
@@ -1426,14 +1664,16 @@
       }
       if(preserveReview)return;
       if(!has){if(!aiRunning)clearAiProgress();renderEmptyStage();return}
-      const f=job.facts||{}, materials=job.materials||[], warnings=job.warnings||[], ai=job.ai||{};
+      const sources=[],f=civilReviewFacts(job.facts||{},sources),materials=job.materials||[],ai=job.ai||{};
+      const warnings=distinctNotes(job.warnings);
+      const notes=distinctNotes(ai.review_notes).filter(note=>!warnings.includes(note));
       const pct=value=>Number.isFinite(Number(value))?` · 置信度 ${Math.round(Number(value)*100)}%`:'';
-      const aiPanel=ai.updated_at?`<details class="ai-panel recognition-summary"><summary>${ai.status==='partial'?'部分识别 · 查看提示':'识别来源'}<small>${(ai.documents||[]).length} 份 · ${esc(ai.model||'当前模型')}</small></summary>
-        <p>${esc((ai.documents||[]).join('、'))}</p>
+      const aiPanel=ai.updated_at?`<details class="ai-panel recognition-summary"><summary>${ai.status==='partial'&&notes.length?'部分识别 · 查看提示':'识别来源'}<small>${(ai.documents||[]).length} 份 · ${esc(ai.model||'当前模型')}</small></summary>
+        <p>${esc((ai.documents||[]).join('、'))}</p>${localSourceSummary(ai)}
         ${ai.vision_documents?.length?`<p>原页识读　${esc(ai.vision_documents.join('、'))}</p>`:''}
         ${ai.ocr_documents?.length?`<p>本机 OCR　${esc(ai.ocr_documents.join('、'))}</p>`:''}
         ${Object.entries(ai.field_confidence||{}).map(([key,value])=>`<span>${esc(({court_name:'受诉法院',cause:'案由',lawsuit_request:caseTerms(f).requestLabel,claim_amount:'标的额',plaintiffs:'原告',defendants:'被告',agents:'代理人'})[key]||key)}${pct(value)}</span>`).join(' ')}
-        ${(ai.review_notes||[]).map(note=>`<p>${esc(note)}</p>`).join('')}</details>`:'';
+        ${notes.map(note=>`<p>${esc(note)}</p>`).join('')}</details>`:'';
       const selected=value=>String(f.representation_mode||'unknown')===value?'selected':'';
       const partyDetails=f.party_details||{};
       const plaintiffs=(partyDetails.plaintiffs&&partyDetails.plaintiffs.length?partyDetails.plaintiffs:(f.plaintiffs||[]).map(name=>typeof name==='object'?name:{name}));
@@ -1443,8 +1683,15 @@
       const useServiceDefault=matchedServiceContact(suppliedService,referenceData.default_service_contact);
       const service=useServiceDefault||suppliedService;
       const agentOptions=(referenceData.agents||[]).map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join(''), serviceOptions=(referenceData.service_contacts||[]).map((item,index)=>`<option value="${index}">${esc(item.mobile)} · ${esc(item.address)}</option>`).join(''), causeCandidates=(f.court_cause_candidates||[]).filter(item=>item?.label), causeDecision=f.cause_decision||{}, causeHint=causeCandidates.length?`<details class="ai-panel cause-panel"><summary><strong>官网案由候选</strong><span class="cause-count">${causeCandidates.length} 条 · 展开查看</span></summary><div>以下为本机官方案由目录与已回读词条，可在案由框中输入或选择；系统按官网精确案由代码自动匹配。若找不到请直接在框内输入官网可选项。</div><div class="confidence">${causeCandidates.map(item=>esc(item.label)).join('、')}</div></details>`:'', causeDecisionHint=causeDecision?.basis?`<div class="ai-panel"><strong>本次案由判断依据</strong><div>${esc(causeDecision.basis)}${causeDecision.needs_review?'；请在官网下拉项中复核具体词条。':''}</div></div>`:'';window.__causeCandidates=causeCandidates;
-      $('review').innerHTML=`${aiPanel}${causeDecisionHint}${causeHint}<section class="form-section" id="civilCase"><h3>立案基本信息</h3><p>对应官网的案件类型、受诉法院与基本信息页。</p><div class="facts"><label>案件类型<input id="caseType" value="${esc(f.case_type||'民事一审')}" readonly></label><label>立案方式<input id="filingMethod" value="${esc(f.filing_method||'网上立案')}" readonly></label><label>受诉法院<input id="courtName" data-apex-tribunal="court" value="${esc(f.court_name)}" placeholder="请选择或补充受诉法院"></label><label>申请人身份<input id="applicantRole" value="${esc(f.applicant_role||(f.representation_mode==='self'?'当事人本人':f.representation_mode&&f.representation_mode!=='unknown'?'代理人':''))}" placeholder="当事人本人/代理人"></label><label>案由<input id="cause" data-apex-cause autocomplete="off" value="${esc(f.cause)}" placeholder="例如：买卖合同纠纷"></label><label>标的额<input id="claimAmount" value="${esc(f.claim_amount)}" placeholder="官网字段：诉请标的金额"></label><label class="wide">案件名称<input id="caseName" value="${esc(f.case_name)}" placeholder="官网字段：案件名称"></label><label class="wide">${caseTerms(f).requestLabel}<textarea id="request" placeholder="官网字段：${caseTerms(f).requestLabel}">${esc(f.lawsuit_request)}</textarea></label><label class="wide">事实与理由<textarea id="factsReason" placeholder="供核对；如官网要求填写，请在官网确认">${esc(f.facts_reason)}</textarea></label><label>程序/审判请求<input id="hearingProcedure" value="${esc(f.hearing_procedure)}" placeholder="如有特别程序选择，请核对"></label><label>既往关联案件<input id="priorCase" value="${esc(f.prior_case)}" placeholder="官网如询问既往立案/关联案件时填写"></label></div></section>${partyCards('plaintiffs',caseTerms(f).plaintiff,plaintiffs)}${partyCards('defendants',caseTerms(f).defendant,defendants)}${partyCards('third_parties','第三人（如有）',thirdParties)}<section class="form-section" id="civilAgents"><h3>代理人</h3><p>对应官网“代理人”页；律师代理时需与授权委托书、律所函和执业证一致。</p><div class="facts"><label>代理身份/权限<select id="representationMode"><option value="unknown" ${selected('unknown')}>待核对</option><option value="lawyer_agent" ${selected('lawyer_agent')}>律师代理</option><option value="legal_representative" ${selected('legal_representative')}>法定代表人</option><option value="employee_agent" ${selected('employee_agent')}>员工代理</option><option value="self" ${selected('self')}>当事人本人</option></select></label><label>代理人姓名<input id="agentName" value="${esc(agent.name)}"></label><label>证件类型<input id="agentDocumentType" value="${esc(agent.document_type)}"></label><label>证件号码<input id="agentDocumentNumber" value="${esc(agent.document_number)}"></label><label>律师执业证号<input id="agentPracticeNumber" value="${esc(agent.practice_number)}"></label><label>律师事务所<input id="agentLawFirm" value="${esc(agent.law_firm)}"></label><label>手机号码<input id="agentMobile" value="${esc(agent.mobile)}"></label></div></section><section class="form-section" id="civilMaterials"><h3>材料与在线送达</h3><p id="serviceHint"></p><div class="facts"><label>送达手机号码<input id="serviceMobile" value="${esc(service.mobile)}"></label><label>送达邮箱<input id="serviceEmail" value="${esc(service.email)}"></label><label class="wide">送达地址<input id="serviceAddress" value="${esc(service.address||'')}"></label></div><div class="section-title"><h3>材料选择</h3><small>取消勾选后，不再用于下次识别或上传</small><span class="count" id="selectedMaterialCount">${materials.filter(x=>x.selected).length} / ${materials.length} 份已选</span></div>${materials.map((m,i)=>`<label class="material"><input type="checkbox" data-material="${i}" ${m.selected?'checked':''} ${m.readable?'':'disabled data-permanent-disabled'}><div><strong>${esc(m.name)}</strong><small>${m.generated_online?'勾选后将使用官网已保存的签名生成确认书':esc(m.destination)+' · '+esc(m.relative_path)}${m.ai_confidence?` · AI 分类 ${Math.round(m.ai_confidence*100)}%`:''}</small></div><span class="chip">${esc(m.label)}</span></label>`).join('')}${warnings.map(w=>`<div class="warn">${esc(w)}</div>`).join('')}</section><section class="form-section" id="civilConfirm"><h3>写入前检查</h3><div id="civilIssues" aria-live="polite"></div></section>`;
-      decorateReferenceMenus();renderCertificateOwners();
+      $('review').innerHTML=`${aiPanel}${causeDecisionHint}${causeHint}<section class="form-section" id="civilCase"><h3>立案基本信息</h3><p>对应官网的案件类型、受诉法院与基本信息页。</p><div class="facts"><label>案件类型<input id="caseType" value="${esc(f.case_type||'民事一审')}" readonly></label><label>立案方式<input id="filingMethod" value="${esc(f.filing_method||'网上立案')}" readonly></label><label>受诉法院<input id="courtName" data-apex-tribunal="court" value="${esc(f.court_name)}" placeholder="请选择或补充受诉法院"></label><label>申请人身份<input id="applicantRole" value="${esc(f.applicant_role||(f.representation_mode==='self'?'当事人本人':f.representation_mode&&f.representation_mode!=='unknown'?'代理人':''))}" placeholder="当事人本人/代理人"></label><label>案由<input id="cause" data-apex-cause autocomplete="off" value="${esc(f.cause)}" placeholder="例如：买卖合同纠纷"></label><label>标的额<input id="claimAmount" value="${esc(f.claim_amount)}" placeholder="可填小数，如 1234.56 元"></label><label class="wide">案件名称<input id="caseName" value="${esc(f.case_name)}" placeholder="官网字段：案件名称"></label><label class="wide">${caseTerms(f).requestLabel}<textarea id="request" placeholder="官网字段：${caseTerms(f).requestLabel}">${esc(f.lawsuit_request)}</textarea></label><label class="wide">事实与理由<textarea id="factsReason" placeholder="供核对；如官网要求填写，请在官网确认">${esc(f.facts_reason)}</textarea></label><label>程序/审判请求<input id="hearingProcedure" value="${esc(f.hearing_procedure)}" placeholder="如有特别程序选择，请核对"></label><label>既往关联案件<input id="priorCase" value="${esc(f.prior_case)}" placeholder="官网如询问既往立案/关联案件时填写"></label></div></section>${partyCards('plaintiffs',caseTerms(f).plaintiff,plaintiffs)}${partyCards('defendants',caseTerms(f).defendant,defendants)}${partyCards('third_parties','第三人（如有）',thirdParties)}<section class="form-section" id="civilAgents"><h3>代理人</h3><p>对应官网“代理人”页；律师代理时需与授权委托书、律所函和执业证一致。</p><div class="facts"><label>代理身份/权限<select id="representationMode"><option value="unknown" ${selected('unknown')}>待核对</option><option value="lawyer_agent" ${selected('lawyer_agent')}>律师代理</option><option value="legal_representative" ${selected('legal_representative')}>法定代表人</option><option value="employee_agent" ${selected('employee_agent')}>员工代理</option><option value="self" ${selected('self')}>当事人本人</option></select></label><label>代理人姓名<input id="agentName" value="${esc(agent.name)}"></label><label>证件类型<input id="agentDocumentType" value="${esc(agent.document_type)}"></label><label>证件号码<input id="agentDocumentNumber" value="${esc(agent.document_number)}"></label><label>律师执业证号<input id="agentPracticeNumber" value="${esc(agent.practice_number)}"></label><label>律师事务所<input id="agentLawFirm" value="${esc(agent.law_firm)}"></label><label>手机号码<input id="agentMobile" value="${esc(agent.mobile)}"></label></div></section><section class="form-section" id="civilMaterials"><h3>材料与在线送达</h3><p id="serviceHint"></p><div class="facts"><label>送达手机号码<input id="serviceMobile" value="${esc(service.mobile)}"></label><label>送达邮箱<input id="serviceEmail" value="${esc(service.email)}"></label><label class="wide">送达地址<input id="serviceAddress" value="${esc(service.address||'')}"></label></div><div class="section-title"><h3>材料选择</h3><small>取消勾选后，不再用于下次识别或上传</small><span class="count" id="selectedMaterialCount">${materials.filter(x=>x.selected).length} / ${materials.length} 份已选</span></div>${materials.map((m,i)=>`<label class="material"><input type="checkbox" data-material="${i}" ${m.selected?'checked':''} ${m.readable?'':'disabled data-permanent-disabled'}><div><strong>${esc(m.name)}</strong><small>${m.generated_online?'勾选后将使用官网已保存的签名生成确认书':esc(m.destination)+' · '+esc(m.relative_path)}${m.ai_confidence?` · AI 分类 ${Math.round(m.ai_confidence*100)}%`:''}</small></div><span class="chip">${esc(m.label)}</span></label>`).join('')}${warnings.map(w=>`<div class="warn">${esc(w)}</div>`).join('')}</section><section class="form-section" id="civilConfirm"><h3>写入前检查</h3><div id="civilIssues" aria-live="polite"></div></section>`;
+      decorateReferenceMenus(f.agents||[]);addPostalLookup();renderCertificateOwners();
+      if(sources.length){
+        const message=document.createElement('p');
+        message.className='field-source';
+        message.id='localFilingSources';
+        message.textContent='请核对本地补全的信息。'+sources.join('。')+'。';
+        $('civilCase').querySelector('h3').after(message);
+      }
       if(useServiceDefault)$('serviceAddress').closest('label')?.insertAdjacentHTML('beforeend','<small class="field-source">来自唯一保存的送达联系人</small>');
       showDefaultSources();renderCivilDifferences(ai);renderCivilChecks();
       if(aiRunning)setAiButtonBusy(true);
@@ -1482,11 +1729,11 @@
       }
       $('review').prepend(notice);
     }
-    function decorateReferenceMenus(){
+    function decorateReferenceMenus(agents){
       const agentName=$('agentName'),serviceMobile=$('serviceMobile');
       if(agentName){const facts=agentName.closest('.facts');if(facts&&!facts.querySelector('[data-agent-profile]'))facts.insertAdjacentHTML('afterbegin',`<label class="wide">从授权委托书生成器的受托人库带入<select data-agent-profile onchange="applyAgentProfile(this.value,this.closest('.form-section'))"><option value="">选择本地受托人</option>${(referenceData.agents||[]).map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join('')}</select></label>`);const section=agentName.closest('.form-section');if(section&&!section.querySelector('[data-add-agent]'))section.querySelector('h3')?.insertAdjacentHTML('afterend',`<div class="section-actions" data-add-agent><button type="button" onclick="addAgent()">添加代理人</button><button type="button" onclick="clearPrimaryAgent()">删除代理人 1</button></div>`)}
       if(serviceMobile){const facts=serviceMobile.closest('.facts');const email=$('serviceEmail');if(email)email.closest('label')?.remove();if(facts&&!facts.querySelector('[data-service-profile]'))facts.insertAdjacentHTML('afterbegin',`<label class="wide">复用送达信息<select data-service-profile onchange="applyServiceContact(this.value)"><option value="">选择已保存的送达信息</option>${(referenceData.service_contacts||[]).map((item,index)=>`<option value="${index}">${esc(item.mobile)} · ${esc(item.address)}</option>`).join('')}</select></label><label class="wide"><span>保存当前送达信息</span><button type="button" onclick="saveServiceContact()">保存到备选菜单</button></label>`)}
-      renderAdditionalAgents();
+      renderAdditionalAgents(agents);
       markOfficialRequiredFields();
       if(!$('review').querySelector('[data-cert-library]'))$('review').insertAdjacentHTML('beforeend',`<section class="form-section" data-cert-library><h3>默认律师执业证库</h3><p>绑定后会跨立案任务保存；AI 识别出对应代理人时将自动勾选，无需复制到材料文件夹。</p><button type="button" onclick="bindDefaultLawyerCertificate()">绑定律师执业证扫描件</button></section>`);
       initCausePick();
@@ -1502,10 +1749,9 @@
       });
     }
     function agentFields(agent,index){return `<div class="party-card" data-extra-agent="${index}"><h4>代理人 ${index}</h4><div class="facts"><label class="wide">从授权委托书生成器的受托人库带入<select data-agent-profile onchange="applyAgentProfile(this.value,this.closest('[data-extra-agent]'))"><option value="">选择受托人</option>${(referenceData.agents||[]).map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join('')}</select></label><label>代理人姓名<input data-agent-key="name" value="${esc(agent.name||'')}"></label><label>证件类型<input data-agent-key="document_type" value="${esc(agent.document_type||'居民身份证')}"></label><label>证件号码<input data-agent-key="document_number" value="${esc(agent.document_number||'')}"></label><label>律师执业证号<input data-agent-key="practice_number" value="${esc(agent.practice_number||'')}"></label><label>律师事务所<input data-agent-key="law_firm" value="${esc(agent.law_firm||'')}"></label><label>手机号码<input data-agent-key="mobile" value="${esc(agent.mobile||'')}"></label></div><div class="party-actions"><button type="button" onclick="removeAgent(this)">删除代理人</button></div></div>`}
-    function renderAdditionalAgents(){
+    function renderAdditionalAgents(all){
       const section=$('civilAgents');
       if(!section||section.querySelector('[data-extra-agents]'))return;
-      const all=job?.facts?.agents||[];
       const extras=all.slice(all[0]?.name===$('agentName').value?1:0);
       section.insertAdjacentHTML('beforeend',`<div data-extra-agents>${extras.map((agent,index)=>agentFields(agent,index+2)).join('')}</div>`);
       updateAgentHeading();renderAgentBindings(true);
@@ -1539,6 +1785,46 @@
       });
       if(conflicts||previous&&normalizedKey(previous)!==normalizedKey(name)){toast('所选代理人与当前资料不一致，请先清空此卡或添加代理人');return}
       const set=(key,value)=>{const primary={name:'agentName',document_type:'agentDocumentType',document_number:'agentDocumentNumber',practice_number:'agentPracticeNumber',law_firm:'agentLawFirm',mobile:'agentMobile'};const input=container?.matches?.('[data-extra-agent]')?container.querySelector(`[data-agent-key="${key}"]`):$(primary[key]);if(input&&value&&!input.value.trim())input.value=value};set('name',profile.name);set('document_type',profile.document_type||'居民身份证');set('document_number',profile.document_number);set('practice_number',profile.practice_number);set('law_firm',profile.law_firm||'');set('mobile',profile.mobile);$('representationMode').value='lawyer_agent';syncCertificateSelection();updateAgentHeading();markOfficialRequiredFields();toast('已从授权委托书生成器的受托人库带入代理人资料')}
+    function addPostalLookup(){
+      $('serviceAddress').closest('label').after(Object.assign(document.createElement('button'),{
+        type:'button',className:'wide',textContent:'核对官网地址',onclick:comparePostalAddresses
+      }));
+    }
+    async function comparePostalAddresses(){
+      const dialog=$('postalDialog'),list=$('postalList'),field=$('serviceAddress');
+      if(!job||!field||dialog.open||isWriting()||aiRunning)return;
+      const task=currentTask(),revision=job.revision;
+      const current=()=>dialog.open&&stillCurrent(task)&&job.revision===revision&&field===$('serviceAddress')&&!isWriting();
+      const local='<div><dt>Stella 本案送达地址</dt><dd>'+esc(field.value.trim()||'未填写')+'</dd></div>';
+      list.innerHTML=local+'<div><dt>正在读取官网邮寄地址…</dt></div>';
+      const loading=list.lastElementChild;
+      dialog.showModal();
+      try{
+        const {addresses}=await call('/jobs/'+task.id+'/postal-addresses');
+        if(!loading.isConnected)return;
+        if(!current()){loading.textContent='任务已变化，请关闭后重新核对。';return}
+        if(!addresses.length){loading.textContent='官网没有保存邮寄地址，请先在一张网个人信息中添加。';return}
+        list.innerHTML=local+addresses.map((address,i)=>{
+          const duplicate=addresses.indexOf(address)!==addresses.lastIndexOf(address);
+          const action=!address?'官网未返回详细地址':duplicate?'存在同址记录，请在官网核对收件人':
+            address===field.value.trim()?'与本案填写一致':'<button type="button" data-address="'+i+'">使用此地址</button>';
+          return '<div><dt>官网邮寄地址'+(addresses.length>1?' '+(i+1):'')+'</dt><dd>'+esc(address)+'</dd><dd>'+action+'</dd></div>';
+        }).join('');
+        list.querySelectorAll('[data-address]').forEach(button=>button.onclick=()=>{
+          if(!current()){dialog.close();toast('任务已变化，请重新核对');return}
+          dialog.close();
+          field.value=addresses[Number(button.dataset.address)];
+          const profile=$('executionServiceProfile')||$('review').querySelector('[data-service-profile]');
+          if(profile)profile.value='';
+          field.closest('label').querySelector('.field-source')?.remove();
+          field.dispatchEvent(new Event('input',{bubbles:true}));
+          focusIssue(field);
+          toast('已带入官网邮寄地址，请核对后写入草稿');
+        });
+      }catch(error){
+        if(loading.isConnected)loading.textContent='无法读取官网地址。'+error.message;
+      }
+    }
     function matchedServiceContact(known,sole){
       const mobile=String(known.mobile||'').trim(), address=String(known.address||'').trim();
       if(mobile&&address)return null;
@@ -1816,6 +2102,7 @@
         (item.payment_account_source||['payment_account_source','payment_account_confirmation'].includes(item.category)));
     }
     async function recognizeExecutionPayment(){
+      if(job?.ai?.model==='WorkBuddy')return toast('请核对收款信息，或在 WorkBuddy 任务中心重新选择材料。');
       if(filingKind!=='execution'||!job||aiRunning||executionSaving||executionStarting||executionChecking||job.facts?.execution_run?.phase==='running')return;
       const materials=currentMaterials();
       if(!sameFilingScope())return toast('材料范围已变更，请先重新扫描');
@@ -1970,6 +2257,7 @@
       </section>`;
     }
     function focusExecutionIssue(issue){
+      if(issue.kind==='service_official'&&postalMismatch(issue.message)){closeOfficialCheck();comparePostalAddresses();return}
       if(issue.action==='official'||issue.kind==='unavailable_slot'||issue.kind==='service_official'){closeOfficialCheck();openCourtSubmit();return}
       if(issue.kind==='payment_account'&&issue.action==='recognize'){closeOfficialCheck();recognizeExecutionPayment();return}
       let target;
@@ -1990,9 +2278,7 @@
           ? $('executionServiceProfile') : !$('serviceMobile').value ? $('serviceMobile') : $('serviceAddress');
       }else if(issue.kind==='property_clue'||issue.kind==='material'){
         const index=Number(issue.index),owner=$('review').querySelector(`[data-property-owner="${index}"]`);
-        if(issue.kind==='property_clue'&&owner?.querySelector('details'))owner.querySelector('details').open=true;
-        target=issue.kind==='property_clue'&&owner&&!owner.hidden&&owner.querySelector('input')?owner.querySelector('input:checked,input'):
-          $('review').querySelector(`[data-execution-slot="${index}"]`);
+        target=(issue.kind==='property_clue'&&propertyReviewField(owner))||$('review').querySelector(`[data-execution-slot="${index}"]`);
       }
       if(!target||target.disabled){toast('当前无法定位核对项，请重新打开任务后复核');return}
       closeOfficialCheck();
@@ -2035,7 +2321,7 @@
         const actions=[
           ...issues.map((issue,index)=>{
             if(paymentApproval&&issue===paymentIssue)return '';
-            const action=issue.action==='official'?'打开官网立案入口'
+            const action=issue.kind==='service_official'&&postalMismatch(issue.message)?'核对官网地址':issue.action==='official'?'打开官网立案入口'
               :issue.kind==='payment_account'&&issue.action==='recognize'?'重新识别收款资料':actionLabels[issue.kind];
             return `<div class="check-item bad"><span>${esc(issueTitles[issue.kind]||'待核对')}</span>
               <strong>${esc(issue.message)}</strong>${action?`<button type="button" class="execution-check-action" data-execution-issue="${index}">${esc(action)}</button>`:''}</div>`;
@@ -2124,13 +2410,21 @@
       const check=(field,label)=>{if(field&&(!field.value.trim()||field.value==='unknown'))add(field,label)};
       for(const [id,label] of [['courtName','受诉法院'],['cause','案由'],['caseName','案件名称'],['request',caseTerms(job.facts).requestLabel]])check($(id),label);
       const amount=normalizedKey($('claimAmount').value).replace(/圆/g,'元');
+      if(/^\d+$/.test(normalizedKey($('caseName').value)))add($('caseName'),'案件名称不能仅填数字');
       const match=amount.match(/^(?:人民币)?[¥￥]?(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d+))?(万)?(?:元整?)?$/);
-      if(amount&&(!match||/[1-9]/.test((match[2]||'').slice(match[3]?4:0))))add($('claimAmount'),'标的额须能精确换算为整数元');
+      if(amount&&(!match||/[1-9]/.test((match[2]||'').slice(match[3]?6:2))))add($('claimAmount'),'标的额请填写数字金额，可用元或万元，换算为元后须精确到分');
       $('review').querySelectorAll('[data-party-role]').forEach(card=>{
         const get=key=>card.querySelector(`[data-party-key="${key}"]`);
         const prefix=card.querySelector('h4')?.textContent||'当事人';
         for(const [key,label] of [['name','名称/姓名'],['identity_type','主体类型'],['document_number','证件号码'],['nationality','国别或地区'],['address','住所地/住址']])check(get(key),prefix+' · '+label);
+        if(StellaFilingReview.isEthnicity(get('nationality').value.trim()))add(get('nationality'),prefix+' · 请填写国别或地区，不能填写民族');
         if(get('identity_type')?.value==='natural_person'&&!inferredGender(get('document_number')?.value))check(get('gender'),prefix+' · 性别');
+        const entity=get('identity_type')?.value==='legal_entity';
+        const path=entity?'legal_representative.':'';
+        const number=get(path+'document_number'),type=normalizedKey(get(path+'document_type')?.value);
+        if(['','居民身份证','身份证','公民身份号码'].includes(type)&&/^1[3-9]\d{9}$/.test(normalizedKey(number?.value).replace(/-/g,''))){
+          add(number,prefix+' · '+(entity?'法定代表人':'')+'身份证号码疑似手机号，请核对证件原件');
+        }
       });
       const role=$('applicantRole').value.trim();
       const knownRole=['本人申请','当事人本人','本人','代理人','为他人或公司等组织申请'].includes(role);
@@ -2180,6 +2474,13 @@
     }
     function renderCivilChecks(){
       if(filingKind!=='civil'||!$('civilIssues'))return;
+      $('claimAmount').placeholder='按诉请金额填写，未明确金额时留空';
+      for(const card of $('review').querySelectorAll('[data-party-role]')){
+        const get=key=>card.querySelector('[data-party-key="'+key+'"]');
+        const entity=get('identity_type').value==='legal_entity';
+        get('legal_representative.document_number').placeholder=entity?'按负责人证件填写，无可靠号码可留空':'';
+        get('mobile').placeholder=entity?'请核对单位电话，未提供可留空':'请核对本人电话，未提供可留空';
+      }
       const issues=civilIssues();
       $('review').querySelectorAll('[aria-invalid="true"]').forEach(field=>field.removeAttribute('aria-invalid'));
       issues.forEach(({field})=>field?.setAttribute('aria-invalid','true'));
@@ -2216,12 +2517,15 @@
       if(!job||aiRunning||isWriting()||checkingCivil||!guardScope()||filingKind!=='civil')return;
       const state=civilState();
       if(state.phase==='complete'&&!job.localEdits)return openOfficialCheck();
-      if(canResumeAgentStep(state))return startTokenApiExecution();
-      const issues=civilIssues();
+      const resume=canResumeAgentStep(state);
+      const issues=resume?[]:civilIssues();
       if(issues.length){
         renderCivilChecks();
         return showCivilIssue(`请核对${issues[0].message}${issues.length>1?'，另有 '+(issues.length-1)+' 项':''}`,issues[0].field);
       }
+      const phonesConfirmed=await confirmOpponentPhones();
+      if(phonesConfirmed===null)return;
+      if(resume)return startTokenApiExecution(phonesConfirmed);
       const task=currentTask();
       const facts=editedFacts(),materials=currentMaterials();
       civilSaving=true;
@@ -2235,7 +2539,7 @@
         apiStatusCheckedAt='';
         render();
         civilSaving=false;
-        await startTokenApiExecution();
+        await startTokenApiExecution(phonesConfirmed);
       }catch(e){
         if(stillCurrent(task)){
           civilSaving=false;
@@ -2448,14 +2752,14 @@
         toast(`AI 识别未完成：${e.message}`);
       }
     }
-    async function startTokenApiExecution(){
+    async function startTokenApiExecution(phonesConfirmed){
       if(filingKind!=='civil'||!job||apiStartRequested||!guardScope())return;
       const task=currentTask();
       apiStartRequested=true;
       apiExecutionSnapshot={...localApiSnapshot(),phase:'running',is_running:true,summary:'正在连接一张网，完成后将停在提交前。'};
       render({preserveReview:true});
       try{
-        const query=job.revision?'?expected_revision='+encodeURIComponent(job.revision):'';
+        const query=job.revision?'?expected_revision='+encodeURIComponent(job.revision)+(phonesConfirmed?'&opponent_phones_confirmed=true':''):'';
         await call(`/jobs/${task.id}/api-execute${query}`,{method:'POST'});
         if(!stillCurrent(task))return;
         await refreshApiExecutionStatus(true);
@@ -2489,10 +2793,113 @@
     addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('folderPickerModal').hidden){event.preventDefault();closeFolderPicker()}});
     addEventListener('message',event=>{const frame=$('folderPickerFrame'),caseId=Number(new URLSearchParams(location.search).get('case_id'));if(event.origin!==location.origin||event.source!==frame.contentWindow||event.data?.version!==1||Number(event.data.caseId)!==caseId||$('folderPickerModal').hidden)return;const root=folderPath.replace(/\/$/,'')+'/';if(event.data.type==='apex:workflow-picker-ready'){const paths=selectedFolders.filter(path=>path.startsWith(root)).map(path=>path.slice(root.length));frame.contentWindow.postMessage({type:'apex:workflow-status',version:1,caseId,statuses:{},categories:[{code:'source',name:'材料文件夹'}],allowFolders:true,foldersOnly:true,allowMultiple:true,selectedPaths:paths},location.origin)}else if(event.data.type==='apex:workflow-assign'&&Array.isArray(event.data.paths)){const paths=event.data.paths.filter(path=>typeof path==='string'&&path&&!path.startsWith('/')&&!path.split('/').some(part=>part==='..'||part==='.'||!part));if(paths.length!==event.data.paths.length)return toast('选择的文件夹路径无效');const next={...sourceView(),selectedFolders:[...new Set(paths.map(path=>root+path))],folderSelectionMessage:''};closeFolderPicker();changeSource(next)}});
     async function initializeCaseFolder(caseId,sequence){if(sequence!==taskViewSequence)return;folderSelectionMode=true;folderSelectionMessage='正在读取案件文件夹…';render();try{const response=await fetch(`/api/case-manager/cases/${encodeURIComponent(caseId)}/folder-binding`,{cache:'no-store'});const binding=await response.json();if(!response.ok)throw new Error(binding.detail||'读取案件文件夹失败');if(sequence!==taskViewSequence)return;if(!binding.bound||binding.available===false){folderSelectionMessage=binding.bound?'案件文件夹当前不可用，请在案件详情中重新绑定':'案件尚未绑定文件夹，请先在案件详情中绑定';render();return}folderPath=binding.real_path||binding.folder_path||'';if(!folderPath)throw new Error('案件文件夹路径不可用');caseFolderLabel=folderPath.split(/[\\/]/).filter(Boolean).pop()||folderPath;await loadFolderChoices(sequence);if(sequence===taskViewSequence)render()}catch(e){if(sequence===taskViewSequence){folderSelectionMessage=`读取案件文件夹失败：${e.message}`;render()}}}
+    function watchFilingTask(sequence) {
+      const frame=window.frameElement;
+      const shell=$('review').closest('.shell');
+      const host=document.createElement('section');
+      $('review').append(host);
+      let displayedType;
+      const referenceReady=loadReferenceData(false);
+      function clearView(){
+        shell.classList.remove('task-filing','task-paused');
+        clearAiProgress();
+        timelineContent='';
+        $('timeline').replaceChildren();
+      }
+      filingProgress=StellaTaskProgress.watch(host,{
+        update(info,task,agent){
+          const type=task.filing_kind || (task.filing_type==='一审民商事诉讼'?'civil':filingKind);
+          if(displayedType!==type){
+            displayedType=type;
+            filingKind=type==='civil'?'civil':'execution';
+            render();
+            const rail=document.querySelector('.side .actions');
+            for(const id of ['chooseFolderBtn','executionAutoBtn','scanBtn'])rail.append($(id));
+            $('review').replaceChildren(host);
+            shell.classList.remove('is-empty');
+            shell.classList.add('task-filing');
+            $('folderName').textContent=agent+' · 已选材料';
+            $('folderPath').textContent='仅处理本次任务中选择的文件。';
+            $('folderHint').textContent='完整清单见本页识别进度。';
+            if(type==='auto'){
+              for(const id of ['filingCivil','filingExecution']){
+                $(id).setAttribute('aria-pressed','false');
+                $(id).setAttribute('aria-current','false');
+              }
+            }
+            $('filingReviewTitle').textContent=type==='auto'?'自动识别立案类型':filingKind==='civil'?'一审民商事诉讼':'申请执行';
+            $('filingReviewTitle').title=$('filingReviewTitle').textContent;
+            $('reviewSubtitle').textContent=agent+' · 自动化立案';
+            renderDraftStatus({label:'未写入',summary:'仅回填本地核对页。核对信息后，由你决定是否写入一张网。'});
+            if(type!=='auto')refreshJobs();
+          }
+          $('materialCount').hidden=false;
+          $('materialCount').textContent=info.files.length+' 份';
+          $('folderSummary').textContent=info.counts;
+          $('railLabel').textContent=info.counts;
+          const pending=task.state==='waiting'||task.state==='reading';
+          setTaskStatus(task.approval?'待核对':info.busy?'识别中':pending?task.phase || '等待操作':task.state==='done'?'已交回':info.title);
+          markStep(task.approval?2:1);
+          $('aiProgress').hidden=false;
+          $('aiProgressStage').textContent=info.title;
+          shell.classList.toggle('task-paused',!info.busy);
+          $('aiProgressField').textContent=info.text;
+          $('aiProgressPercent').textContent=info.read<info.total?info.read+' / '+info.total+' 段':'';
+          $('aiProgress').classList.toggle('is-waiting',info.busy&&(!info.total||info.read===info.total));
+          $('aiProgressBar').style.width=(info.total && !['failed','cancelled'].includes(task.state)?info.read/info.total*100:0)+'%';
+          const entries=StellaTaskProgress.entries(info,task);
+          $('filingHistory').hidden=false;
+          $('eventCount').textContent=entries.length;
+          $('timeline').innerHTML=entries.map(text=>`<li><strong>${esc(text)}</strong></li>`).join('');
+        },
+        async complete(receipt){
+          const id=receipt?.filing_id;
+          if(!Number.isSafeInteger(id)||id<1)throw new Error('请在任务中心核对立案回执。');
+          const latest=await call('/jobs/'+id);
+          await referenceReady;
+          if(sequence!==taskViewSequence||!frame.stellaTask)return;
+          if(latest.id!==id)throw new Error('请核对本地立案任务。');
+          const author = frame.stellaTask.agent==='codex'?'Codex':'WorkBuddy';
+          parent.StellaFinishFilingTask(frame,id);
+          clearView();
+          filingProgress=null;
+          filingKind=jobKind(latest);
+          const selected=latest.facts?.filing_selected_folders;
+          folderSelectionMode=Array.isArray(selected);
+          selectedFolders=selected||[];
+          $('review').replaceChildren();
+          $('review').scrollTop=0;
+          aiFinishPromise=null;
+          setAiButtonBusy(true);
+          await finishAiResult(latest,++aiRunId);
+          if (sequence===taskViewSequence && latest.id===id) {
+            $('reviewSubtitle').textContent += ' · 由 '+author+' 生成';
+          }
+        }
+      });
+      filingProgress.clearView=clearView;
+    }
+
     (async()=>{
       const sequence=taskViewSequence, caseId=new URLSearchParams(location.search).get('case_id');
+      if(window.frameElement?.stellaTask?.kind==='filing')return watchFilingTask(sequence);
       await loadReferenceData(false);
       if(sequence!==taskViewSequence)return;
+      const jobId=Number(new URLSearchParams(location.search).get('job_id'));
+      if(Number.isSafeInteger(jobId)&&jobId>0){
+        try{
+          const selected=await call('/jobs/'+jobId);
+          if(sequence!==taskViewSequence)return;
+          filingKind=jobKind(selected);
+          const scope=selected.facts?.filing_selected_folders;
+          applyView({job:selected,folderPath:selected.folder_path,folderSelectionMode:Array.isArray(scope),selectedFolders:scope||[]});
+        }catch(e){
+          if(sequence!==taskViewSequence)return;
+          render();toast('无法打开指定立案任务，'+e.message);
+        }
+        refreshJobs();
+        return;
+      }
       if(caseId){await initializeCaseFolder(caseId,sequence);refreshJobs();return}
       try{
         const {job:latest}=await call('/jobs/latest');

@@ -160,6 +160,7 @@
       $('caseResearchSuggestion').hidden = !suggestion || Boolean(view.conflict);
       $('caseResearchUseAI').disabled = $('caseResearchKeepDraft').disabled = Boolean(view.saving || view.aiRequest || view.conflict);
       if (suggestion) {
+        $('caseResearchSuggestionTitle').textContent = suggestion.generated_by ? 'AI 建议稿 · 由 '+suggestion.generated_by+' 生成' : 'AI 建议稿';
         if (suggestion.text !== renderedSuggestion) {
           renderBriefText($('caseResearchSuggestionText'), suggestion.text);
           renderedSuggestion = suggestion.text;
@@ -309,6 +310,18 @@
           Object.assign(view, briefSnapshot(data));
         }
         view.linkedError = '';
+        const records=window.StellaCaseTaskResults;
+        const rows=await records?.list(view.id,'case_research');
+        const row=rows?.find(item=>item.requested)||rows?.[0];
+        if (view===current && active && row && !view.editing && !view.saving &&
+            (row.requested || !view.brief && view.lastDelivery!==row.id)) {
+          const result=await records.read(row).catch(()=>null);
+          if (view===current && active && result?.draft && !view.editing && !view.saving) {
+            editBrief(view);
+            view.lastDelivery=row.id;
+            view.suggestion={text:result.draft,basedOn:issues.value,sources:[],generated_by:result.generated_by};
+          }
+        }
       } catch {
         if (view !== current) return;
         view.linkedError = view.articles === null ? '已关联文章读取失败。可点击「刷新研究」重试。' :
@@ -578,7 +591,14 @@
       writeLinks([unlinkId], $('caseResearchLinked').querySelector(`[data-research-unlink="${unlinkId}"]`), true);
     };
 
-    return { setCase, setActive, hasDraft, refresh };
+    function showDelivery(record) {
+      current={id:0,controller:new AbortController(),articles:[],brief:'',starter:'',recommendations:[],searchInfo:{}};
+      setVisible();
+      editBrief(current);
+      current.suggestion={text:record.draft,basedOn:issues.value,sources:[],generated_by:record.generated_by};
+      renderBrief(current);
+    }
+    return { setCase, setActive, hasDraft, refresh, showDelivery };
   }
 
   window.StellaCaseResearchWorkbench = { attach };

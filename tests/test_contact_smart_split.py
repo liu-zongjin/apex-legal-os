@@ -87,6 +87,14 @@ class ContactSplitRouteTests(unittest.TestCase):
         register_contact_routes(app, lambda value: str(value).strip() if value is not None else '', ai_call=fake_model)
         return TestClient(app)
 
+    def test_org_role_label_survives_model_and_outage(self):
+        for client in (self.client({'name': '', 'phone': '81234567'}), self.client(fail=True)):
+            data = client.post('/api/case-manager/contacts/ai-split',
+                               json={'text': '示例法院书记员 81234567'}).json()
+            self.assertEqual(data['contacts'], [dict(name='示例法院书记员', organization='示例法院',
+                                                     department='书记员', phone='81234567', email='', notes='')])
+            self.assertNotIn('对应关系不明确', data['warning'])
+
     def test_bad_model_output_and_outage_preserve_extraction(self):
         for client in (self.client({'department':'张三 020','name':[], 'phone':'123'}), self.client(fail=True)):
             response=client.post('/api/case-manager/contacts/ai-split',json={'text':'张三 020-81234567'})
@@ -140,7 +148,7 @@ class ContactMultiRowTests(unittest.TestCase):
 
     def test_phone_list_with_parenthesized_owners(self):
         rows, _ = self.rows('恢复执行\n示例法院恢执组020-83008030、83007542（王法官）、83007556（何助理）、83007546（王法官团队）')
-        self.assertEqual([(r['name'], r['phone']) for r in rows], [('恢执组', '020-83008030'), ('王法官', '83007542'), ('何助理', '83007556'), ('王法官团队', '83007546')])
+        self.assertEqual([(r['name'], r['phone']) for r in rows], [('示例法院恢执组', '020-83008030'), ('王法官', '83007542'), ('何助理', '83007556'), ('王法官团队', '83007546')])
 
     def test_mailing_block_keeps_addressee_and_full_address(self):
         text = '某起诉案件：\n李法官020-83006815\n陈书记员 020-83006280\n地址：示例区示例路1号示例区人民法院\n收件人：李法官'
@@ -207,10 +215,30 @@ class ContactMultiRowTests(unittest.TestCase):
         self.assertEqual([r['name'] for r in rows],['张三',''])
         self.assertIn('执行',rows[1]['department'])
 
+    def test_org_roles_and_named_people_keep_separate_numbers(self):
+        rows, uncertain = self.rows('示例法院 法官助理：81234567；甲乙法院李书记员 81234568')
+        self.assertFalse(uncertain)
+        self.assertEqual([r['name'] for r in rows], ['示例法院法官助理', '李书记员'])
+        self.assertEqual(rows[0]['department'], '法官助理')
+
+    def test_person_before_org_role_takes_priority(self):
+        rows, uncertain = self.rows('张三 示例法院书记员电话：81234567')
+        self.assertFalse(uncertain)
+        self.assertEqual((rows[0]['name'], rows[0]['department']), ('张三', '书记员'))
+
+    def test_department_label_does_not_leak_procedure_to_next_number(self):
+        rows, uncertain = self.rows('示例法院执行局 0757-8123456；甲乙法院书记员 81234567')
+        self.assertFalse(uncertain)
+        self.assertEqual(rows[0], dict(name='示例法院执行局', organization='示例法院',
+                                       department='执行局', phone='0757-8123456', email='', notes=''))
+        self.assertEqual(rows[1]['department'], '书记员')
+        rows, _ = self.rows('执行庭 81234567')
+        self.assertEqual(rows[0]['name'], '执行庭')
+
     def test_shared_number_uses_department_or_purpose_as_name(self):
-        for label in ('缴费咨询', '立案庭'):
+        for label in ('缴费咨询', '立案庭', '执行局'):
             rows, _ = self.rows(f'示例法院 {label} 020-81234567')
-            self.assertEqual(rows[0]['name'], label)
+            self.assertEqual(rows[0]['name'], label if label == '缴费咨询' else '示例法院' + label)
             self.assertEqual(rows[0]['phone'], '020-81234567')
 
     def test_unknown_new_person_does_not_inherit_previous_name(self):

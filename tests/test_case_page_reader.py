@@ -123,6 +123,17 @@ class CasePageReaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[1]['type'], 'image_url')
         self.parse.assert_not_called()
 
+    async def test_scrambled_scan_layer_is_not_submitted_as_native_evidence(self):
+        broken = 'กഅஅకཀЖΔאឃᎡᄀᠠ' * 12
+        self.model = AsyncMock(return_value=('原页可见文字', '', 'deepseek-flash'))
+        with patch.object(file_vision, 'profile_page', return_value=(broken, False)), \
+             patch.object(ai_capabilities, 'resolve_image_input', AsyncMock(return_value=True)):
+            result = await self.read(pages=[2])
+        self.assertEqual([r['chunk_text'] for r in result['rows']], ['原页可见文字'])
+        self.assertEqual(result['vision_pages'], [2])
+        self.assertTrue(any('乱码' in msg for msg in result['warnings']))
+        self.parse.assert_not_called()
+
     async def test_inline_pdf_image_is_not_mistaken_for_an_empty_page(self):
         with fitz.open() as doc:
             page = doc.new_page()

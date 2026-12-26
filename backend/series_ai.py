@@ -9,7 +9,7 @@ from fastapi import HTTPException, Query, Request
 from pydantic import BaseModel, Field, conint, constr
 
 from .case_timeline import numeric_claims_supported
-from .series_manager import _profile_columns
+from .series_profile import _profile_columns
 
 
 MAX_CHILDREN = 20

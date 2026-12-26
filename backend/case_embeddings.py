@@ -6,6 +6,7 @@ import sys
 import threading
 import unicodedata
 from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 
 MODEL_SHA256='15b717c382bcb518ba457b93ea6850ede7f4f1cd8937454aa06972366cd19bcc'
@@ -109,3 +110,64 @@ def local_embeddings(texts):
         if not (directory/'model_quantized.onnx').is_file():raise FileNotFoundError('未安装本地向量模型')
         if _ENCODER is None or _ENCODER.path!=str(directory):_ENCODER=LocalEncoder(directory)
         return _ENCODER.encode(texts)
+
+
+@lru_cache(maxsize=8)
+def _verified_file(path, expected, stamp):
+    # Cache by file identity and revision so polling does not hash 24 MB per request.
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest() == expected
+
+
+def _valid_file(path, expected):
+    try:
+        stat = path.stat()
+        return (path.is_file() and 0 < stat.st_size <= 35_000_000 and
+                _verified_file(path, expected, (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)))
+    except OSError:
+        return False
+
+
+def model_files_present():
+    folder = model_directory()
+    return (_valid_file(folder / 'vocab.txt', VOCAB_SHA256) and
+            _valid_file(folder / 'model_quantized.onnx', MODEL_SHA256))
+
+
+def install_model():
+    """Explicit setup only. No query, article text or account data is sent."""
+    import tempfile
+    import httpx
+
+    folder = model_directory(for_install=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, expected in (('vocab.txt', VOCAB_SHA256), ('onnx/model_quantized.onnx', MODEL_SHA256)):
+        target = folder / Path(name).name
+        if _valid_file(target, expected):
+            continue
+        for host in ('https://huggingface.co', 'https://hf-mirror.com'):
+            try:
+                with tempfile.TemporaryDirectory(dir=folder) as scratch:
+                    temp = Path(scratch) / target.name
+                    digest = hashlib.sha256()
+                    with httpx.Client(timeout=httpx.Timeout(25, connect=8), follow_redirects=True, trust_env=False) as client:
+                        with client.stream('GET', f'{host}/{MODEL_REPO}/resolve/{MODEL_REVISION}/{name}') as response:
+                            response.raise_for_status()
+                            with temp.open('wb') as output:
+                                for chunk in response.iter_bytes():
+                                    if output.tell() + len(chunk) > 35_000_000:
+                                        raise ValueError('模型文件超出大小限制')
+                                    output.write(chunk)
+                                    digest.update(chunk)
+                    if digest.hexdigest() != expected:
+                        raise ValueError('模型或词表哈希不匹配')
+                    temp.replace(target)
+                break
+            except (httpx.HTTPError, ValueError) as exc:
+                last_error = exc
+        else:
+            raise RuntimeError('模型下载或校验未完成') from last_error
+    return folder

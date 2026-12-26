@@ -799,7 +799,7 @@ def create_router(
         async def load_external_image(src, url):
             async with semaphore:
                 try:
-                    proxied = await run_in_threadpool(lambda: asyncio.run(proxy_image(url)))
+                    proxied = await run_in_threadpool(proxy_image, url)
                     from PIL import Image
                     with Image.open(BytesIO(proxied.body)) as image:
                         if image.width * image.height > 40_000_000:

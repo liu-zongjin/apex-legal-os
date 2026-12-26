@@ -188,7 +188,7 @@ const TAB_TYPES = {
   OCR_SETTINGS: 'ocr_settings', // OCR 配置与测试
   MCP_MANAGER: 'mcp_manager', // MCP 服务管理
   SKILL_MANAGER: 'skill_manager', // Skill 管理
-  WORKBUDDY_MANAGER: 'workbuddy_manager', // WorkBuddy 连接器
+  WORKBUDDY_MANAGER: 'workbuddy_manager', // AI 扩展任务中心
   RECORDING: 'recording',     // 会议录音 · 实时转写
   EMAIL: 'email',             // 统一电子邮箱入口
   QQ_MAIL: 'qq_mail',        // QQ 邮箱邮件管理
@@ -314,7 +314,6 @@ const SETTINGS_TAB_TYPES = new Set([
   TAB_TYPES.OCR_SETTINGS,
   TAB_TYPES.MCP_MANAGER,
   TAB_TYPES.SKILL_MANAGER,
-  TAB_TYPES.WORKBUDDY_MANAGER,
   TAB_TYPES.USER_MANUAL,
 ]);
 
@@ -341,6 +340,7 @@ const CASE_SYSTEM_TAB_TYPES = new Set([
 // 已打开的效率工具页面统一收纳到顶部“效率中心”标签组下拉菜单中。
 // 后续新增效率工具页时只需在这里登记，即可同步进入标签组与总览分类。
 const TOOL_TAB_TYPES = new Set([
+  TAB_TYPES.WORKBUDDY_MANAGER,
   TAB_TYPES.FADA_WANG,
   TAB_TYPES.INTEREST_CALC,
   TAB_TYPES.SUOHAN,
@@ -484,6 +484,8 @@ const CASE_DOCUMENT_TAB_TYPES = new Set([
 function openTab(type, title, data = {}, articleSearchMatch = null) {
   // 从保存视图传来的检索条件只在本次激活时使用，避免将查询写到工作区快照里。
   const switchOptions = { articleSearchMatch };
+  const liveTask = data.liveTask;
+  if (liveTask) { data = {...data}; delete data.liveTask; }
   if (type === TAB_TYPES.MY_NOTES) {
     switchOptions.notesOptions = data;
     data = {};
@@ -530,7 +532,9 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
        (type === TAB_TYPES.TEAM_EXPENSES) ||
        (type === TAB_TYPES.COURT_DIRECTORY) ||
        (type === TAB_TYPES.COURT_ONLINE) ||
-       (type === TAB_TYPES.AUTOMATED_FILING && Number(t.data?.caseId || 0) === Number(data.caseId || 0)) ||
+       (type === TAB_TYPES.AUTOMATED_FILING && !liveTask && !$(t.id)?.querySelector('iframe')?.stellaTask
+          && Number(t.data?.caseId || 0) === Number(data.caseId || 0)
+          && Number(t.data?.jobId || 0) === Number(data.jobId || 0)) ||
         (type === TAB_TYPES.USER_MANUAL) ||
         (type === TAB_TYPES.PERSONAL_CENTER) ||
        ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI].includes(type)))
@@ -598,6 +602,7 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
   
   // 创建标签页内容
   createTabPage(tab, articleSearchMatch);
+  if (liveTask) $(tab.id).querySelector('iframe').stellaTask = liveTask;
   
   // 渲染标签
   renderTabs();
@@ -749,7 +754,7 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.AUTOMATED_FILING:
-      pageEl.innerHTML = `<iframe src="/automation-filing?case_id=${encodeURIComponent(tab.data?.caseId || '')}" class="tab-iframe" frameborder="0" title="自动化立案"></iframe>`;
+      pageEl.innerHTML = `<iframe src="/automation-filing?case_id=${encodeURIComponent(tab.data?.caseId || '')}${tab.data?.jobId ? '&amp;job_id=' + encodeURIComponent(tab.data.jobId) : ''}" class="tab-iframe" frameborder="0" title="自动化立案"></iframe>`;
       break;
 
     case TAB_TYPES.CASE_FILES:
@@ -790,7 +795,8 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
       break;
 
     case TAB_TYPES.WORKBUDDY_MANAGER:
-      pageEl.innerHTML = '<iframe src="/workbuddy-manager" class="tab-iframe" frameborder="0" title="WorkBuddy 连接器"></iframe>';
+      pageEl.innerHTML = '<iframe src="/workbuddy-manager" class="tab-iframe workbuddy-frame" data-task-entry frameborder="0" title="AI扩展任务中心"></iframe>';
+      pageEl.firstElementChild.title = window.StellaTaskCenter?.name || tab.title;
       break;
 
     case TAB_TYPES.RECORDING:
@@ -1002,36 +1008,51 @@ function renderArticleReaderMeta(tags, metadata) {
 }
 
 let articleTagResizeObserver;
-function updateArticleTagOverflow(row) {
-  const items = row.querySelector('.article-tag-items');
-  const button = row.querySelector('.article-tag-toggle');
-  if (!items || !button || !row.clientWidth) return;
-  // Measure wrapped labels at the current width, including long individual labels.
-  button.hidden = true;
-  const lineHeight = Math.ceil(Math.max(0, ...Array.from(items.children || []).map(label => {
-    const style = getComputedStyle(label);
-    return (parseFloat(style.lineHeight) || 18) + parseFloat(style.paddingTop) +
-      parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-  }))) || 26;
-  const overflow = items.scrollHeight > lineHeight + 1;
-  button.hidden = !overflow;
-  row.style.setProperty('--article-tags-line-height', `${lineHeight}px`);
-  row.style.setProperty('--article-tags-expanded-height', `${items.scrollHeight}px`);
-  row.classList.toggle('has-overflow', overflow);
-  row.dataset.measuredWidth = String(row.clientWidth);
-  syncArticleTagExpansion(row);
+function updateArticleTagOverflow(rows) {
+  // Measure the whole page in phases so each card doesn't force another layout.
+  const visible = [];
+  for (const row of rows) {
+    const width = row.clientWidth;
+    if (!width) continue;
+    const items = row.querySelector('.article-tag-items');
+    const button = row.querySelector('.article-tag-toggle');
+    if (items && button) visible.push({row, width, items, button});
+  }
+  for (const {button} of visible) button.hidden = true;
+  for (const entry of visible) {
+    const {items} = entry;
+    entry.lineHeight = Math.ceil(Math.max(0, ...Array.from(items.children || [], label => {
+      const style = getComputedStyle(label);
+      return (parseFloat(style.lineHeight) || 18) + parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+    }))) || 26;
+    entry.overflow = items.scrollHeight > entry.lineHeight + 1;
+  }
+  // A visible disclosure takes space away from the labels and can add a line.
+  for (const {button, overflow} of visible) button.hidden = !overflow;
+  for (const entry of visible) entry.expandedHeight = entry.items.scrollHeight;
+  for (const {row, width, lineHeight, expandedHeight, overflow} of visible) {
+    row.style.setProperty('--article-tags-line-height', `${lineHeight}px`);
+    row.style.setProperty('--article-tags-expanded-height', `${expandedHeight}px`);
+    row.classList.toggle('has-overflow', overflow);
+    row.dataset.measuredWidth = String(width);
+    syncArticleTagExpansion(row);
+  }
 }
 
 function setupArticleTagRows(root) {
   if (!articleTagResizeObserver && typeof ResizeObserver !== 'undefined') {
     articleTagResizeObserver = new ResizeObserver(entries => {
+      const changed = [];
       entries.forEach(entry => {
         if (!entry.target.isConnected) articleTagResizeObserver.unobserve(entry.target);
-        else if (Number(entry.target.dataset.measuredWidth) !== entry.target.clientWidth) updateArticleTagOverflow(entry.target);
+        else if (Number(entry.target.dataset.measuredWidth) !== entry.target.clientWidth) changed.push(entry.target);
       });
+      if (changed.length) updateArticleTagOverflow(changed);
     });
   }
-  root.querySelectorAll('.article-tag-row').forEach(row => {
+  const rows = root.querySelectorAll('.article-tag-row');
+  rows.forEach(row => {
     if (!row.dataset.disclosureReady) {
       row.dataset.disclosureReady = 'true';
       row.addEventListener('pointerenter', event => {
@@ -1064,9 +1085,9 @@ function setupArticleTagRows(root) {
         syncArticleTagExpansion(row);
       });
     }
-    updateArticleTagOverflow(row);
     articleTagResizeObserver?.observe(row);
   });
+  updateArticleTagOverflow(rows);
 }
 
 function syncArticleTagExpansion(row) {
@@ -4810,7 +4831,6 @@ function renderTabs() {
   tabsHtml += renderWorkspaceTabGroupMarkup('knowledge-center', knowledgeCenterTabs, {
     label: notesOnly ? '我的笔记' : '知识中心',
     icon: TAB_ICONS[notesOnly ? TAB_TYPES.MY_NOTES : TAB_TYPES.LEGAL_KNOWLEDGE],
-    directTabId: notesOnly ? knowledgeCenterTabs[0].id : null,
     unit: '个页面'
   });
 
@@ -4897,11 +4917,12 @@ function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
   if (!tabs.length) return '';
   const active = tabs.some(tab => tab.id === tabState.activeTabId) ? 'active' : '';
   const groupClass = kind === 'article' ? 'article-tab-group' : `workspace-tab-group ${kind}-tab-group`;
-  const action = config.directTabId ? '打开我的笔记' : '查看本组页面总览';
+  const singleTab = tabs.length === 1 ? tabs[0] : null;
+  const action = singleTab ? `打开${escapeHtml(singleTab.title || config.label)}` : '查看本组页面总览';
   return `
     <div class="tab-item ${groupClass} ${active}" role="button" aria-haspopup="menu" aria-expanded="false"
          aria-label="${config.label}，共 ${tabs.length} ${config.unit}" aria-description="${action}，按向下键展开列表"
-         tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
+         tabindex="0" data-workspace-group="${kind}"${singleTab ? ` data-direct-tab-id="${escapeHtml(singleTab.id)}"` : ''}>
       <span class="tab-icon">${config.icon}</span>
       <span class="tab-title" title="${action}">${config.label}</span>
       <span class="article-tab-count workspace-tab-count" aria-hidden="true">${tabs.length}</span>
@@ -5686,7 +5707,7 @@ function getOpenPageTypeLabel(type) {
     [TAB_TYPES.OCR_SETTINGS]: 'OCR 配置与测试',
     [TAB_TYPES.MCP_MANAGER]: 'MCP 服务管理',
     [TAB_TYPES.SKILL_MANAGER]: 'Skill 管理',
-    [TAB_TYPES.WORKBUDDY_MANAGER]: 'WorkBuddy 连接器',
+    [TAB_TYPES.WORKBUDDY_MANAGER]: window.StellaTaskCenter?.name || 'AI扩展任务中心',
     [TAB_TYPES.RECORDING]: '会议录音',
     [TAB_TYPES.SCANNER_INBOX]: '打印机扫描盘',
     [TAB_TYPES.TEAM_EXPENSES]: '团队费用管理',
@@ -6755,14 +6776,16 @@ function openCourtOnlineService(recordId = 0, options = {}) {
   openTab(TAB_TYPES.COURT_ONLINE, '一张网', { recordId: targetRecordId, courtKind: kind, courtQuery: query });
 }
 
-function openAutomatedFilingTab(caseId = 0) {
+function openAutomatedFilingTab(caseId = 0, jobId = 0) {
   const id = Number(caseId) || 0;
-  openTab(TAB_TYPES.AUTOMATED_FILING, '自动化立案', {caseId: id});
+  const data = {caseId: id};
+  if (Number.isSafeInteger(jobId) && jobId > 0) data.jobId = jobId;
+  openTab(TAB_TYPES.AUTOMATED_FILING, '自动化立案', data);
 }
 
 function openCaseWorkflowsTab(caseId = 0, caseTitle = '', mode = '') {
   const id = Number(caseId || 0);
-  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_WORKFLOWS && Number(tab.data?.caseId || 0) === id && (tab.data?.mode || '') === mode);
+  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_WORKFLOWS && Number(tab.data?.caseId || 0) === id && (tab.data?.activeMode ?? tab.data?.mode ?? '') === mode);
   const returnTabId = tabState.activeTabId;
   if (existing) {
     if (existing.id !== returnTabId) existing.data.returnTabId = returnTabId;
@@ -6840,10 +6863,11 @@ function openMcpManagerTab(mailAccount = '') {
   openTab(TAB_TYPES.MCP_MANAGER, 'MCP 服务管理');
   const frame = document.querySelector('.mcp-manager-frame');
   const account = ['qq_exmail', 'netease_exmail', 'qq_mail'].includes(mailAccount) ? mailAccount : '';
-  const target = '/mcp-manager' + (account ? '?mail=' + account : '');
+  const target = '/mcp-manager' + (mailAccount === 'quark_drive' ? '?setup=quark_drive' : account ? '?mail=' + account : '');
   if (frame) {
     frame.title = account ? ({qq_exmail:'企业微信／腾讯企业邮箱',netease_exmail:'网易企业邮箱',qq_mail:'QQ邮箱'}[account] + '配置') : 'MCP 服务管理';
     if (frame.getAttribute('src') !== target) frame.setAttribute('src', target);
+    else if (mailAccount === 'quark_drive') frame.contentWindow?.openQuarkSetup?.();
   }
 }
 
@@ -9363,15 +9387,6 @@ function formatDate(iso) {
   return `${y}-${m}-${dd}`;
 }
 
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
 const FINDER_TAG_COLORS = new Set(['red', 'orange', 'blue', 'yellow', 'green', 'purple', 'gray']);
 
 function renderFinderTagDots(tags) {
@@ -9472,7 +9487,7 @@ function renderBodyContentWithToc(raw, isWebArticle = false) {
 function renderStoredArticleBody(article) {
   const template = articleBodyTemplate(article.content);
   const fragment = template.content;
-  const toc = prepareArticleTocDom(fragment, article.source_type === 'url');
+  const toc = prepareArticleTocDom(fragment, article.source_type === 'url', article.toc_positions);
   if (!/\.pdf$/i.test(article.source_filename || '') || !Number(article.id)) return {fragment, toc};
   fragment.querySelector('.body-empty')?.remove();
   if (fragment.textContent.replace(/[\s\u200b\ufeff]/g, '') ||
@@ -10114,16 +10129,18 @@ function compactWebArticleLead(article) {
 
 // 公众号常用一个 p 加几十个 br 表示整篇文章。只按真实换行取完整的一行，
 // 不能把句中加粗、表格文字或跨行的长段落误当作标题。
-function webParagraphHeadings(node, text, decorate) {
+function webParagraphHeadings(node, text, decorate, lineLevels = null) {
   const headings = [];
   const multiline = node.querySelector('br');
   if (!multiline && text.length > 80) return headings;
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-  let parts = [], length = 0, afterHeading = false;
+  const limit = lineLevels ? 180 : 100;
+  let parts = [], length = 0, afterHeading = false, line = 0;
   function flush() {
-    if (!parts.length || length > 100) return;
+    const level = lineLevels?.get(line++);
+    if ((lineLevels && !level) || !parts.length || length > limit) return;
     const title = parts.map(t => t.data).join('').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim();
-    if (!title || title.length > 80 || /[。；;]/.test(title) || isWebOutlineNoise(title)) return;
+    if (!title || (!level && (title.length > 80 || /[。；;]/.test(title) || isWebOutlineNoise(title)))) return;
     const label = /^(?:【[^】]{1,12}】|\[[^\]]{1,12}\]|[\u4e00-\u9fff]{2,10})[:：]?$/.test(title)
       && classifyArticleBlockText(title) === 'body-label-heading';
     const numbered = /^[一二三四五六七八九十百千零〇两]{1,3}[、.．]\s*\S/.test(title)
@@ -10132,7 +10149,7 @@ function webParagraphHeadings(node, text, decorate) {
     const structured = /^第[一二三四五六七八九十百千零〇两\d]+(?:分编|编|章|节|部分)/.test(title) && !/[，,！？?!]/.test(title);
     // 独立的字号、字重可以分别设在祖先和子元素上。每个片段都须满足，
     // 避免把加粗的导语连同后面的普通文字带进目录。
-    if (!label && !(numbered && !/[？?]$/.test(title)) && !structured && !parts.every(part => {
+    if (!level && !label && !(numbered && !/[？?]$/.test(title)) && !structured && !parts.every(part => {
       let bold, size;
       for (let el = part.parentElement; el; el = el.parentElement) {
         const weight = el.style.fontWeight;
@@ -10160,7 +10177,7 @@ function webParagraphHeadings(node, text, decorate) {
         target.dataset.readerLineTitle = '';
       }
     }
-    headings.push({node: target, text: title, level: minor || (structured && /^第.+?节/.test(title)) ? 2 : 1});
+    headings.push({node: target, text: title, level: level || (minor || (structured && /^第.+?节/.test(title)) ? 2 : 1)});
   }
   for (let item = walker.nextNode(); item; item = walker.nextNode()) {
     if (item.nodeName === 'BR') {
@@ -10171,7 +10188,7 @@ function webParagraphHeadings(node, text, decorate) {
       length = 0;
     } else if (item.nodeType === Node.TEXT_NODE && /[^\s\u200b-\u200d\ufeff]/.test(item.data)) {
       length += item.length;
-      if (length <= 100) parts.push(item);
+      if (length <= limit) parts.push(item);
     }
   }
   flush();
@@ -10218,7 +10235,7 @@ function groupWebOutlineLevels(entries) {
   return entries;
 }
 
-function renderWebArticleToc(root, imports) {
+function renderWebArticleToc(root, imports, storedEntries) {
   const toc = [];
   const targetsByText = new Map();
   for (const [articleIndex, article] of imports.entries()) {
@@ -10227,7 +10244,7 @@ function renderWebArticleToc(root, imports) {
     restoreLegacyWebScrollPanels(article);
     restoreWebScrollHeadingColors(article);
     const prefix = `web-import-${articleIndex}-`;
-    const entries = webOutlineEntries(article, { decorate: true });
+    const entries = storedEntries || webOutlineEntries(article, { decorate: true });
     const sourceEntries = article.querySelectorAll('.body-web-toc-entry');
     if (entries.length && sourceEntries.length) markReaderSourceToc(article);
     const targetsBySource = new Map();
@@ -10328,9 +10345,39 @@ function enhanceArticleTocHtml(html, isWebArticle = false) {
   return {html: template.innerHTML, toc};
 }
 
-function prepareArticleTocDom(root, isWebArticle) {
+// WorkBuddy selects source headings and levels. Labels always come from the
+// matching article revision, never from generated HTML or an inserted TOC.
+function storedOutlineEntries(root, positions) {
+  if (!positions?.length) return null;
+  const blocks = root.querySelectorAll('p,h1,h2,h3,h4,h5,h6');
+  const entries = [];
+  for (let i = 0; i < positions.length; i++) {
+    const [index, level, line] = positions[i];
+    const node = blocks[index];
+    if (!node) return null;
+    if (line == null) {
+      entries.push({node, text: articleTocText(node), level});
+    } else {
+      const levels = new Map([[line, level]]);
+      while (positions[i + 1]?.[0] === index) {
+        const [, nextLevel, nextLine] = positions[++i];
+        levels.set(nextLine, nextLevel);
+      }
+      entries.push(...webParagraphHeadings(node, node.textContent, true, levels));
+    }
+  }
+  return entries.length === positions.length ? entries : null;
+}
+
+function prepareArticleTocDom(root, isWebArticle, positions) {
+  const stored = storedOutlineEntries(root, positions);
   const imports = [...root.querySelectorAll('.body-web-import')].filter(el => el.parentNode === root);
-  if (imports.length) return renderWebArticleToc(root, imports);
+  if (imports.length) return renderWebArticleToc(root, imports, stored);
+  if (stored) return stored.map(({node, text, level}, index) => {
+    const targetKey = 'stored-heading-' + index;
+    node.dataset.articleTocAnchor = targetKey;
+    return {text, level, targetKey};
+  });
   const explicitLayout = root.querySelector('.body-ai-layout');
 
   // 兼容历史入库数据：旧版会把法条列举项、案号和裁判文书中的句子残片
@@ -12808,7 +12855,8 @@ function hasCaseManagerOfflineSnapshot(timeoutMs = 400) {
         return;
       }
       const tx = db.transaction('snapshots', 'readonly');
-      const getReq = tx.objectStore('snapshots').get('latest');
+      // Startup only checks existence. Leave the full case snapshot in IndexedDB.
+      const getReq = tx.objectStore('snapshots').getKey('latest');
       getReq.onsuccess = () => {
         clearTimeout(timer);
         resolve(!!getReq.result);
@@ -16240,64 +16288,60 @@ async function loadArticles() {
       ${Array(6).fill('<div class="article-card skeleton"></div>').join('')}
     </div>`;
 
-  // 使用 requestAnimationFrame 优化渲染
-  requestAnimationFrame(async () => {
-    if (requestVersion !== articleListRequestVersion) return;
-    const params = new URLSearchParams({
-      page: filter.page,
-      page_size: filter.pageSize,
-      fuzzy: filter.fuzzy,
-      semantic: filter.fuzzy,
-    });
-    if (filter.q) params.set('q', filter.q);
-    if (filter.view === 'laws') {
-      params.set('law_branch', filter.lawBranch || 'all');
-      if (filter.q && ['all', 'title'].includes(filter.searchScope)) params.set('q', lawTitleQuery(filter.q));
-    }
-    if (filter.searchScope && filter.searchScope !== 'all') params.set('search_scope', filter.searchScope);
-    if (filter.domain) params.set('domain', filter.domain);
-    if (filter.subcategoryId) params.set('subcategory_id', filter.subcategoryId);
-    if (filter.view === 'pending-domains') params.set('classification_status', 'needs_review');
-    if (filter.author) params.set('author', filter.author);
-    if (filter.customTag) params.set('custom_tag', filter.customTag);
-    if (filter.currentTagGroupId) params.set('tag_group_id', filter.currentTagGroupId);
-    params.set('pin_scope', pinScope);
-    if (filter.customCategoryTags && filter.customCategoryTags.length > 0) {
-      params.set('custom_tags', filter.customCategoryTags.join(','));
-    }
-    if (filter.customCategory && !filter.customCategoryTags?.length) {
-      if (requestVersion !== articleListRequestVersion) return;
-      state.total = 0; state.articles = []; renderArticles([]); renderPagination(0, 1, filter.pageSize);
-      offerLawSearch(filter, 0);
-      return;
-    }
-    if (filter.view === 'url') params.set('source_type', 'url');
-    if (filter.view === 'file') params.set('source_type', 'file');
-
-    try {
-      const data = await apiFetch(`/api/articles?${params}`);
-      if (requestVersion !== articleListRequestVersion) return;
-      state.total = data.total;
-      renderKnowledgeSearchFeedback(data.search_info, filter.q);
-      
-      // 获取文章列表并根据排序模式处理
-      let articles = data.articles;
-      
-      // 只有在"自定义排序"模式下、无搜索词且是第一页时，才应用自定义排序
-      if (filter.sortMode === 'custom' && !filter.q && filter.page === 1) {
-        articles = applyArticleOrder(articles);
-      }
-      
-      state.articles = articles;  // 保存文章列表到state
-      renderArticles(articles);
-      renderPagination(data.total, data.page, data.page_size);
-      offerLawSearch(filter, data.total, articles);
-      refreshArticleDomainCounts(filter, data.total, requestVersion).catch(() => {});
-    } catch (e) {
-      if (requestVersion !== articleListRequestVersion) return;
-      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#dc2626">加载失败：${escapeHtml(e.message)}</div>`;
-    }
+  // Start the request now. The skeleton can paint while the response is in flight.
+  const params = new URLSearchParams({
+    page: filter.page,
+    page_size: filter.pageSize,
+    fuzzy: filter.fuzzy,
+    semantic: filter.fuzzy,
   });
+  if (filter.q) params.set('q', filter.q);
+  if (filter.view === 'laws') {
+    params.set('law_branch', filter.lawBranch || 'all');
+    if (filter.q && ['all', 'title'].includes(filter.searchScope)) params.set('q', lawTitleQuery(filter.q));
+  }
+  if (filter.searchScope && filter.searchScope !== 'all') params.set('search_scope', filter.searchScope);
+  if (filter.domain) params.set('domain', filter.domain);
+  if (filter.subcategoryId) params.set('subcategory_id', filter.subcategoryId);
+  if (filter.view === 'pending-domains') params.set('classification_status', 'needs_review');
+  if (filter.author) params.set('author', filter.author);
+  if (filter.customTag) params.set('custom_tag', filter.customTag);
+  if (filter.currentTagGroupId) params.set('tag_group_id', filter.currentTagGroupId);
+  params.set('pin_scope', pinScope);
+  if (filter.customCategoryTags && filter.customCategoryTags.length > 0) {
+    params.set('custom_tags', filter.customCategoryTags.join(','));
+  }
+  if (filter.customCategory && !filter.customCategoryTags?.length) {
+    state.total = 0; state.articles = []; renderArticles([]); renderPagination(0, 1, filter.pageSize);
+    offerLawSearch(filter, 0);
+    return;
+  }
+  if (filter.view === 'url') params.set('source_type', 'url');
+  if (filter.view === 'file') params.set('source_type', 'file');
+
+  try {
+    const data = await apiFetch(`/api/articles?${params}`);
+    if (requestVersion !== articleListRequestVersion) return;
+    state.total = data.total;
+    renderKnowledgeSearchFeedback(data.search_info, filter.q);
+
+    // 获取文章列表并根据排序模式处理
+    let articles = data.articles;
+
+    // 只有在"自定义排序"模式下、无搜索词且是第一页时，才应用自定义排序
+    if (filter.sortMode === 'custom' && !filter.q && filter.page === 1) {
+      articles = applyArticleOrder(articles);
+    }
+
+    state.articles = articles;  // 保存文章列表到state
+    renderArticles(articles);
+    renderPagination(data.total, data.page, data.page_size);
+    offerLawSearch(filter, data.total, articles);
+    refreshArticleDomainCounts(filter, data.total, requestVersion).catch(() => {});
+  } catch (e) {
+    if (requestVersion !== articleListRequestVersion) return;
+    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:60px;color:#dc2626">加载失败：${escapeHtml(e.message)}</div>`;
+  }
 }
 
 function renderKnowledgeSearchFeedback(info, query) {
@@ -23380,7 +23424,7 @@ const SHORTCUT_TAB_ACTION_META = Object.freeze({
   [TAB_TYPES.OCR_SETTINGS]: { id: 'ocr_settings', label: 'OCR 配置与测试', category: '界面与管理' },
   [TAB_TYPES.MCP_MANAGER]: { id: 'mcp_manager', label: 'MCP 服务管理', category: '界面与管理' },
   [TAB_TYPES.SKILL_MANAGER]: { id: 'skill_manager', label: 'Skill 管理', category: '界面与管理' },
-  [TAB_TYPES.WORKBUDDY_MANAGER]: { id: 'workbuddy_manager', label: 'WorkBuddy 连接器', category: '界面与管理' },
+  [TAB_TYPES.WORKBUDDY_MANAGER]: { id: 'workbuddy_manager', get label() { return window.StellaTaskCenter?.name || 'AI扩展任务中心'; }, category: '界面与管理', run: () => openWorkbuddyTaskCenter() },
   [TAB_TYPES.USER_MANUAL]: { id: 'user_manual', label: '使用说明书', category: '界面与管理' },
   [TAB_TYPES.PERSONAL_CENTER]: { id: 'personal_center', label: '个人中心', category: '界面与管理' },
 });
@@ -28886,16 +28930,35 @@ function openSkillManagerFromSettings() {
   openSkillManagerTab();
 }
 
+function openWorkbuddyTaskCenter(fromSettings = false) {
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    showToast('AI 任务中心仅支持在本机打开和配置。', 'warning');
+    return;
+  }
+  if (fromSettings) {
+    closeSettingsModal();
+    settingsReturnTabType = TAB_TYPES.WORKBUDDY_MANAGER;
+  } else if (settingsReturnTabType === TAB_TYPES.WORKBUDDY_MANAGER) {
+    settingsReturnTabType = null;
+  }
+  openTab(TAB_TYPES.WORKBUDDY_MANAGER, window.StellaTaskCenter?.name || 'AI扩展任务中心');
+  // Reuse the live frame, including its search and any unsaved permission choices.
+  const frame = document.getElementById(tabState.activeTabId)?.querySelector('iframe');
+  if (!frame) return;
+  frame.toggleAttribute('data-task-entry', !fromSettings);
+  const back = frame.contentDocument?.querySelector('.apex-settings-return');
+  if (back) back.hidden = !fromSettings;
+}
+
 function openWorkbuddyFromSettings() {
-  closeSettingsModal();
-  settingsReturnTabType = TAB_TYPES.WORKBUDDY_MANAGER;
-  openTab(TAB_TYPES.WORKBUDDY_MANAGER, 'WorkBuddy 连接器');
+  openWorkbuddyTaskCenter(true);
 }
 
 function handleExtensionSettingsReturn(event) {
   if (event.origin !== location.origin || event.data?.type !== 'apex:return-extension-settings' || event.data.version !== 1) return;
   const tab = tabState.tabs.find(item => item.id === tabState.activeTabId
-    && SETTINGS_TAB_TYPES.has(item.type) && item.type !== TAB_TYPES.USER_MANUAL
+    && (SETTINGS_TAB_TYPES.has(item.type) || item.type === TAB_TYPES.WORKBUDDY_MANAGER)
+    && item.type !== TAB_TYPES.USER_MANUAL
     && document.getElementById(item.id)?.querySelector('iframe')?.contentWindow === event.source);
   if (!tab) return;
   settingsReturnTabType = tab.type;
@@ -30304,11 +30367,13 @@ async function initApp() {
   // 恢复每页文章数量偏好
   state.pageSize = loadArticlePageSizePreference();
   applyArticleDensity();
-  const [, , hasOfflineCases] = await Promise.all([initArticleOfflineSupport(), initCaseResearchOfflineSupport(), hasCaseManagerOfflineSnapshot()]);
   const initialServerProbe = isServerReachable(5000);
-  const quickProbe = await Promise.race([
-    initialServerProbe.then(online => ({ settled: true, online })),
-    new Promise(resolve => setTimeout(() => resolve({ settled: false, online: false }), 250)),
+  const [, , hasOfflineCases, quickProbe] = await Promise.all([
+    initArticleOfflineSupport(), initCaseResearchOfflineSupport(), hasCaseManagerOfflineSnapshot(),
+    Promise.race([
+      initialServerProbe.then(online => ({ settled: true, online })),
+      new Promise(resolve => setTimeout(() => resolve({ settled: false, online: false }), 250)),
+    ]),
   ]);
   const serverReachable = quickProbe.settled ? quickProbe.online : null;
   if (quickProbe.settled) applyServerConnectionState(serverReachable, !serverReachable);
@@ -30327,20 +30392,15 @@ async function initApp() {
   } catch (e) {
     state.healthFilter = null;
   }
-  void syncSavedViewsFromServer().catch(() => {});
-  // 从服务端同步默认搜索范围（不阻塞启动；本地无缓存时也能恢复用户设置）
-  syncSearchScopeFromServer();
-
-  // 初始化键盘快捷键
   initKeyboardShortcuts();
-  // Local deadlines and mailbox updates do not depend on knowledge sidebar counts.
+  // Give the list and reminders a connection before requesting sidebar counts.
+  const initialArticles = loadArticles().catch(error => console.warn('文章列表加载失败:', error));
   initHomeReminderCenter();
-
-  const initialArticles = loadArticles().then(() => null, error => error);
+  void syncSavedViewsFromServer().catch(() => {});
+  syncSearchScopeFromServer();
   const startupMetadata = serverReachable !== false
     ? Promise.allSettled([loadStats(), loadDomains(), loadAuthors(), loadCustomTags()])
     : Promise.allSettled([loadDomains(true), loadAuthors(true), loadTagGroups(true), loadLawDirectory(true)]);
-  const articleError = await initialArticles;
   // 设置文本选中功能
   setupTextSelection();
   // 渲染视图切换按钮
@@ -30360,11 +30420,12 @@ async function initApp() {
     if (existingCaseTab) switchTab(existingCaseTab.id);
     else openCaseManagerTab();
   }
+  // Restored tabs and direct links can open independently of the home list.
+  if (tabState.activeTabId === 'main' && !launchParams.has('open_article')) await initialArticles;
   appStartupComplete = true;
   openRequestedExtensionSettings();
   window.dispatchEvent(new CustomEvent('apex:app-ready'));
   const startupOffline = (await startupMetadata).some(result => result.status === 'rejected');
-  if (articleError && !startupOffline) console.warn('文章列表加载失败:', articleError);
   if (!restoredWorkspace && hasOfflineCases && (serverReachable === false || startupOffline) && tabState.activeTabId === 'main') {
     openCaseManagerTab();
   }
@@ -30454,6 +30515,7 @@ function restoreTabsState(launchWorkspace = '') {
     // 工具已扩展为利息、诉讼仲裁费及风险代理律师费计算；同步迁移旧会话中保存的标签标题。
     // 法院在线服务更名为“一张网”，同步迁移旧会话中已打开标签的标题。
     restoredTabs.forEach(tab => {
+      if (tab.type === TAB_TYPES.WORKBUDDY_MANAGER) tab.title = window.StellaTaskCenter?.name || 'AI扩展任务中心';
       if (tab.type === TAB_TYPES.INTEREST_CALC) tab.title = '计算工具';
       if (tab.type === TAB_TYPES.COURT_ONLINE) tab.title = '一张网';
       if (tab.type === TAB_TYPES.QQ_EXMAIL) tab.title = '腾讯企业邮箱 · 邮件管理';
@@ -30627,11 +30689,11 @@ function initTabBarEvents() {
         // 窄屏隐藏了箭头，保留数字作为触屏展开入口。
         const menuOnly = e.target.closest('.article-tab-chevron') ||
           (e.target.closest('.article-tab-count') && window.matchMedia('(max-width: 760px)').matches);
-        if (menuOnly || directTab === tabState.activeTabId) {
+        if (menuOnly) {
           showWorkspaceTabMenu(workspaceKind);
         } else if (directTab) {
           hideWorkspaceTabMenu(workspaceKind);
-          switchTab(directTab);
+          if (directTab !== tabState.activeTabId) switchTab(directTab);
         } else {
           openPagesOverview(tabItem);
         }
@@ -30949,8 +31011,8 @@ let askSkillListLoaded = false;
 const ASK_SKILL_EXCLUDED_IDS = new Set(['personal---book-law-firm-meeting-room']);
 const ASK_SKILL_QUARK_DRIVE_ID = 'personal---quarkclouddrive';
 let askYuandianBalanceLoadedAt = 0;
-let askQuarkFolderScopes = [];
-let askQuarkScopesLoaded = false;
+// Never let a remembered Skill enable private cloud access in a new chat.
+if (askSkillId === ASK_SKILL_QUARK_DRIVE_ID) askSkillId = '';
 let askResearchProgressTimer = null;
 let askResearchProgressPollTimer = null;
 let askPendingLocalFiles = [];
@@ -31461,6 +31523,7 @@ function syncAskContextToActiveTab() {
     historyBaseKey: getAskBaseHistoryKey(askContext),
     historySection: askHistorySelections[getAskHistoryWorkspace()],
     emptyCreatedAt: askEmptyConversationCreatedAt.get(historyKey) || 0,
+    quarkScope: askEmptyConversationCreatedAt.has(historyKey) ? askQuarkChats.get(historyKey) : undefined,
   };
   saveTabsState();
 }
@@ -31995,7 +32058,7 @@ function getSelectableAskMcpSources() {
   const sources = Object.keys(ASK_MCP_SOURCE_LABELS);
   if (askContext?.caseHub) return sources.filter(source => ASK_CASE_HUB_MCP_SOURCES.has(source));
   const allowed = askMcpRoutingAllowed ?? askStrategyState.active?.config?.routing?.allowed_sources;
-  const hasQuark = !window.StellaPlatform?.disabled?.includes('quark');
+  const hasQuark = !askContext && !window.StellaPlatform?.disabled?.includes('quark');
   return sources.filter(source => (hasQuark || source !== 'quark_drive')
     && (!Array.isArray(allowed) || allowed.includes(source)));
 }
@@ -32046,7 +32109,7 @@ function refreshAskSourceScope() {
   updateAskSourceModeUI();
 }
 
-function setSelectedAskMcpSources(sources) {
+function setSelectedAskMcpSources(sources, quarkItems) {
   const selected = Object.keys(ASK_MCP_SOURCE_LABELS).filter(source => sources.includes(source));
   if (askContext?.type === 'combined' && askContext.caseHub) {
     if (selected.some(source => !ASK_CASE_HUB_MCP_SOURCES.has(source))) {
@@ -32073,6 +32136,7 @@ function setSelectedAskMcpSources(sources) {
   } else {
     askSourceMode = 'local_only';
   }
+  syncAskQuarkMode(quarkItems);
   refreshAskSourceScope();
   return true;
 }
@@ -32155,6 +32219,7 @@ function updateAskSourceModeUI() {
   const input = document.getElementById('ask-input');
   if (input) input.placeholder = isCaseDatabase ? '查询全部案件、当事人、开庭、待办、费用或一张网信息…'
     : standaloneCases ? '输入法律争议，例如合同解除后，违约金条款是否仍然适用？'
+    : canAskQuark() ? '输入问题，或输入 @夸克 加关键词查找文件和文件夹'
     : '输入您的问题，例如：合同违约的赔偿标准是什么？';
   if (button) {
     button.classList.toggle('active', isMcpOnly);
@@ -32175,6 +32240,8 @@ function updateAskSourceModeUI() {
   if (text) {
     text.textContent = isCombined
       ? `${askCombinedSummary(askContext)}${selectedLabels.length ? ' + ' + selectedLabels.join('、') : ''}`
+      : isMcpOnly && selectedSources.length === 1 && selectedSources[0] === 'quark_drive'
+      ? (readAskQuarkItems().length ? '仅使用本对话所选的夸克网盘材料 · ' + askQuarkItemCounts(readAskQuarkItems()) : '夸克网盘 · 按问题检索网盘中的相关材料')
       : isMcpOnly ? `仅依据 ${selectedLabels.join('、')} MCP 回答，不使用本地来源`
       : isCaseDatabase ? (askContext.caseId ? '案件 AI 管理：围绕所选案件及其已同步资料回答' : '案件 AI 管理：基于全部案件及一张网已同步资料回答（含已归档案件）')
       : isFada ? '仅基于所选法答网精选答问原文回答'
@@ -32213,6 +32280,11 @@ function renderAskMcpSelections() {
   const loading = !caseHub && askMcpRoutingAllowed === null && Boolean(askMcpRoutingRequest);
   const selectedSources = getSelectedAskMcpSources();
   const selectable = getSelectableAskMcpSources();
+  const driveButton = document.getElementById('ask-quark-files-btn');
+  if (driveButton) driveButton.hidden = !canAskQuark();
+  const driveScope = document.getElementById('ask-quark-scope-panel');
+  if (driveScope) driveScope.hidden = !canAskQuark();
+  renderAskQuarkScopeSummary();
   const unavailable = selectedSources.filter(source => !selectable.includes(source));
   menu.querySelectorAll('.ask-mcp-menu-column').forEach(group => {
     group.hidden = caseHub && !Array.from(group.querySelectorAll('[data-mcp-source]'))
@@ -32344,7 +32416,7 @@ function updateAskSkillUI() {
 
 function applyAskSkillMcpLinkage(notify) {
   if (['case_database', 'fada', 'public_web_cases'].includes(askContext?.type)) return;
-  if (!notify && askContext?.kb?.type === 'case_articles') return;
+  if (!notify) return;
   if (askSkillId !== ASK_SKILL_QUARK_DRIVE_ID) return;
   if (askSourceMode === 'mcp:quark_drive') return;
   if (!setSelectedAskMcpSources(['quark_drive'])) return;
@@ -32533,14 +32605,22 @@ function selectAskSkill(id) {
   if (input) input.focus();
 }
 
-// ── 夸克网盘文件夹范围（大浮窗：关键词搜索 + 目录浏览） ──────────
-let askQuarkScopeTab = 'search';
-let askQuarkScopeFilter = 'all';
-let askQuarkScopeLastResults = null;
-let askQuarkScopeSearchId = 0;
-let askQuarkSavedScopes = [];
-let askQuarkBrowseStack = [{ fid: '', name: '我的网盘' }];
-const askQuarkScopeNameCache = new Map();
+// 弹窗只持有本次选择的草稿。搜索和浏览均归属打开它的对话。
+let askQuarkPicker = null;
+
+function isCurrentAskQuarkPicker(picker) {
+  return !!picker && picker === askQuarkPicker && picker.key === getAskHistoryKey(askContext);
+}
+
+// 同一文件夹在不同搜索结果中的前缀会变化。仅用尾串比较，选中和提交均保留完整 FID。
+function quarkFidKey(fid = '') {
+  return fid.slice(fid.lastIndexOf('|') + 1) || fid;
+}
+
+function hasAskQuarkScope(fid) {
+  const key = quarkFidKey(fid);
+  return askQuarkPicker.items.some(item => quarkFidKey(item.fid) === key);
+}
 
 function askQuarkScopeBytes(size) {
   const value = Number(size) || 0;
@@ -32559,43 +32639,23 @@ function askQuarkScopeTime(ms) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function askQuarkScopeCacheNames(items) {
-  (items || []).forEach(item => {
-    if (item?.fid && item.name) askQuarkScopeNameCache.set(item.fid, item.name);
-  });
-}
-
-function askQuarkScopeLocationOf(item) {
-  const fids = item?.path_fids || [];
-  if (!fids.length) return '';
-  const compact = [];
-  fids.forEach(fid => {
-    const name = askQuarkScopeNameCache.get(fid) || '…';
-    if (name === '…' && compact[compact.length - 1] === '…') return;
-    compact.push(name);
-  });
-  return compact.join(' / ');
-}
-
 function askQuarkScopeMeta(item) {
   const parts = [item.category_label || (item.is_folder ? '文件夹' : '文件')];
-  if (item.is_folder) parts.push(item.item_count ? `${item.item_count} 项` : '空');
-  else parts.push(askQuarkScopeBytes(item.size));
+  if (item.is_folder && item.item_count) parts.push(`${item.item_count} 项`);
+  if (!item.is_folder) parts.push(askQuarkScopeBytes(item.size));
   return parts.join(' · ');
 }
 
 function askQuarkScopeRow(item, context) {
   const {fid, name, is_folder: folder} = item;
-  const location = context === 'browse' ? askQuarkBrowseLocationOf(item) : askQuarkScopeLocationOf(item) || item.location;
-  const detail = [askQuarkScopeMeta(item), location].filter(Boolean).join(' · ');
+  const detail = [askQuarkScopeMeta(item), item.location].filter(Boolean).join(' · ');
   const meta = askQuarkScopeTime(item.updated_at);
   return ApexFilePicker.row({path: fid, name, is_directory: folder}, {
     rowClass: 'ask-quark-scope-row', nameClass: 'ask-quark-scope-row-name',
-    data: {fid, name, context}, column: true, detail, meta,
-    title: [name, detail, meta, !folder && '文件仅供查看，不能设为问答范围'].filter(Boolean).join('\n'),
-    selectable: !!folder && context !== 'locate',
-    checked: folder && askQuarkFolderScopes.some(scope => scope.fid === fid),
-    checkLabel: `限定文件夹 ${name}`, openLabel: `浏览 ${name}`,
+    data: {fid, name, folder, context}, column: true, detail, meta,
+    title: [name, detail, meta].filter(Boolean).join('\n'),
+    checked: hasAskQuarkScope(fid), selectable: fid !== '0',
+    checkLabel: `选择${folder ? '文件夹' : '文件'} ${name}`, openLabel: `浏览 ${name}`,
   });
 }
 
@@ -32603,100 +32663,103 @@ function attachAskQuarkPicker(host) {
   host.classList.add('apf-picker');
   ApexFilePicker.attach(host, {
     change(fid, checked, event, row) {
-      if (checked) addAskQuarkScope(fid, row.dataset.name);
+      if (checked) addAskQuarkScope(fid, row.dataset.name, row.dataset.folder === 'true');
       else removeAskQuarkScope(fid);
     },
     open(fid, event, row) {
       event.stopPropagation();
-      if (row.dataset.context === 'browse') enterAskQuarkScopeBrowse(fid, row.dataset.name);
-      else openAskQuarkScopeBrowse(fid, row.dataset.name);
+      if (!isCurrentAskQuarkPicker(askQuarkPicker)) return;
+      if (row.dataset.context === 'search') askQuarkPicker.stack.length = 1;
+      askQuarkPicker.stack.push({fid, name: row.dataset.name});
+      setAskQuarkScopeTab('browse');
       document.querySelector('#ask-quark-scope-modal-crumb .current')?.focus();
     },
   });
 }
 
-function renderAskQuarkScopes() {
+function askQuarkItemCounts(items) {
+  const folders = items.filter(item => item.is_folder).length;
+  const files = items.length - folders;
+  return [folders && `${folders} 个文件夹`, files && `${files} 个文件`].filter(Boolean).join('、');
+}
+
+function renderAskQuarkScopeSummary() {
+  if (askQuarkPicker && !isCurrentAskQuarkPicker(askQuarkPicker)) closeAskQuarkScopeModal();
   const summary = document.getElementById('ask-quark-scope-summary');
-  if (summary) {
-    summary.textContent = askQuarkSavedScopes.length
-      ? `严格限定 ${askQuarkSavedScopes.length} 个文件夹`
-      : '未限定文件夹；按问题检索整个网盘';
-  }
-  renderAskQuarkScopeModalSummary();
-  renderAskQuarkScopeSelected();
-  // Keep the focused checkbox, scroll position and both tabs in sync without
-  // issuing another metered directory search on each selection.
-  const selected = new Set(askQuarkFolderScopes.map(folder => folder.fid));
+  if (!summary) return;
+  const items = readAskQuarkItems();
+  summary.textContent = items.length ? `本对话 · ${askQuarkItemCounts(items)}` : '未指定材料时按问题检索网盘';
+}
+
+async function refreshAskQuarkFolderScopes() {
+  renderAskQuarkScopeSummary();
+}
+
+function renderAskQuarkScopes() {
+  const {items, hadItems} = askQuarkPicker;
+  const summary = document.getElementById('ask-quark-scope-modal-summary');
+  summary.textContent = items.length ? `已选 ${askQuarkItemCounts(items)}` : '可多选文件和文件夹';
+  const apply = document.getElementById('ask-quark-scope-apply');
+  apply.disabled = !items.length && !hadItems;
+  apply.textContent = !items.length && hadItems ? '移除全部材料' : '用于当前对话';
+  document.getElementById('ask-quark-scope-modal-hint').textContent = !items.length && hadItems
+    ? '移除后，本对话将停用夸克网盘。' : '仅在当前对话使用所选材料，后续追问沿用。';
+  const host = document.getElementById('ask-quark-scope-modal-selected');
+  const fileIcon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" aria-hidden="true"><path d="M3 1.5h6l4 4v9H3zM9 1.5v4h4M5.5 8.5h5M5.5 11h4"/></svg>';
+  host.innerHTML = items.map(item => `<span class="ask-quark-scope-chip">${item.is_folder ? ApexFilePicker.folderIcon : fileIcon}<span class="ask-quark-scope-chip-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(item.name)}" data-quark-action="remove" data-fid="${escapeHtml(item.fid)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>`).join('');
+  // Keep focused rows and scroll position while updating both tabs.
+  const selected = new Set(items.map(item => quarkFidKey(item.fid)));
   document.querySelectorAll('#ask-quark-scope-overlay .apf-check').forEach(box => {
-    box.checked = selected.has(box.closest('.apf-row').dataset.path);
+    box.checked = selected.has(quarkFidKey(box.closest('.apf-row').dataset.path));
   });
   updateAskQuarkScopeAddCurrent();
-}
-
-function renderAskQuarkScopeModalSummary() {
-  const el = document.getElementById('ask-quark-scope-modal-summary');
-  if (!el) return;
-  el.textContent = askQuarkFolderScopes.length
-    ? `已选 ${askQuarkFolderScopes.length} 个文件夹`
-    : '未限定文件夹，按问题检索整个网盘。';
-}
-
-function renderAskQuarkScopeSelected() {
-  const host = document.getElementById('ask-quark-scope-modal-selected');
-  if (!host) return;
-  askQuarkScopeCacheNames(askQuarkFolderScopes);
-  host.innerHTML = askQuarkFolderScopes.length
-    ? askQuarkFolderScopes.map(folder => `<span class="ask-quark-scope-chip">${ApexFilePicker.folderIcon}<span class="ask-quark-scope-chip-name" title="${escapeHtml(folder.name)}">${escapeHtml(folder.name)}</span><button type="button" title="移除" aria-label="移除 ${escapeHtml(folder.name)}" data-quark-action="remove" data-fid="${escapeHtml(folder.fid)}"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></span>`).join('')
-    : '';
-}
-
-async function refreshAskQuarkFolderScopes(force = false) {
-  if (askQuarkScopesLoaded && !force) return renderAskQuarkScopes();
-  try {
-    const response = await fetch('/api/quark-drive/folder-scopes');
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || '读取夸克文件夹范围失败');
-    askQuarkFolderScopes = Array.isArray(data.folders) ? data.folders : [];
-    askQuarkSavedScopes = askQuarkFolderScopes.slice();
-    askQuarkScopesLoaded = true;
-    renderAskQuarkScopes();
-  } catch (error) {
-    const summary = document.getElementById('ask-quark-scope-summary');
-    if (summary) summary.textContent = '暂时无法读取文件夹范围';
-  }
 }
 
 function openAskQuarkScopeModal(event) {
   event?.stopPropagation();
   const overlay = document.getElementById('ask-quark-scope-overlay');
   if (!overlay) return;
+  const opener = event?.currentTarget?.id === 'ask-quark-files-btn'
+    ? document.getElementById('ask-files-btn') : event?.currentTarget || document.activeElement;
+  closeAskWorkspaceMenu('files');
+  const items = readAskQuarkItems().slice();
+  askQuarkPicker = {
+    key: getAskHistoryKey(askContext), opener, items, hadItems: !!items.length,
+    filter: 'all', searchId: 0, browseId: 0, stack: [{fid: '0', name: '我的网盘'}],
+  };
   overlay.hidden = false;
   document.body.classList.add('ask-quark-scope-open');
-  askQuarkScopeLastResults = null;
-  askQuarkScopeSearchId++;
   for (const host of overlay.querySelectorAll('.ask-quark-scope-results, .ask-quark-scope-contents')) attachAskQuarkPicker(host);
-  askQuarkBrowseStack = [{ fid: '', name: '我的网盘' }];
   setAskQuarkScopeTab('search');
-  setAskQuarkScopeFilter(askQuarkScopeFilter);
-  refreshAskQuarkFolderScopes(true);
-  document.getElementById('ask-quark-scope-modal-keyword')?.focus();
+  setAskQuarkScopeFilter('all');
+  renderAskQuarkScopes();
+  const keyword = document.getElementById('ask-quark-scope-modal-keyword');
+  keyword.value = '';
+  keyword.focus();
 }
 
 function closeAskQuarkScopeModal(event) {
-  if (event && event.target && event.target.closest && event.target.closest('.ask-quark-scope-modal')) return;
+  if (event?.target?.closest('.ask-quark-scope-modal')) return;
   const overlay = document.getElementById('ask-quark-scope-overlay');
   if (!overlay || overlay.hidden) return;
+  const opener = isCurrentAskQuarkPicker(askQuarkPicker) && askQuarkPicker.opener;
+  askQuarkPicker = null;
   overlay.hidden = true;
-  askQuarkFolderScopes = askQuarkSavedScopes.slice();
-  renderAskQuarkScopes();
   document.body.classList.remove('ask-quark-scope-open');
-  const opener = document.querySelector('#ask-quark-scope-panel .ask-quark-scope-toggle');
-  if (opener?.getClientRects().length) opener.focus({preventScroll:true});
+  for (const host of overlay.querySelectorAll('.ask-quark-scope-selected, .ask-quark-scope-results, .ask-quark-scope-contents, .ask-quark-scope-crumb')) host.replaceChildren();
+  if (opener && opener.getClientRects().length) opener.focus({preventScroll:true});
+}
+
+function openAskQuarkSetup(event) {
+  event?.stopPropagation();
+  closeAskQuarkScopeModal();
+  closeAskWorkspaceMenu('sources');
+  openMcpManagerTab('quark_drive');
 }
 
 function setAskQuarkScopeTab(tab) {
-  if (!['search', 'browse'].includes(tab)) return;
-  askQuarkScopeTab = tab;
+  if (!askQuarkPicker || !['search', 'browse'].includes(tab)) return;
+  askQuarkPicker.tab = tab;
   document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-tab]').forEach(btn => {
     const active = btn.dataset.quarkScopeTab === tab;
     btn.classList.toggle('active', active);
@@ -32705,232 +32768,192 @@ function setAskQuarkScopeTab(tab) {
     btn.setAttribute('aria-selected', String(active));
     btn.tabIndex = active ? 0 : -1;
   });
-  const searchPane = document.getElementById('ask-quark-scope-pane-search');
-  const browsePane = document.getElementById('ask-quark-scope-pane-browse');
-  if (searchPane) searchPane.hidden = tab !== 'search';
-  if (browsePane) browsePane.hidden = tab !== 'browse';
-  const tip = document.getElementById('ask-quark-scope-modal-tip');
-  if (tip) tip.textContent = tab === 'search'
-    ? '勾选文件夹限定范围，点击名称逐级浏览'
-    : '夸克按名称匹配，列表可能不完整';
-  if (tab === 'browse') renderAskQuarkScopeBrowse();
+  document.getElementById('ask-quark-scope-pane-search').hidden = tab !== 'search';
+  document.getElementById('ask-quark-scope-pane-browse').hidden = tab !== 'browse';
+  if (tab === 'browse' && askQuarkPicker.current !== askQuarkPicker.stack.at(-1)) renderAskQuarkScopeBrowse();
 }
 
 function setAskQuarkScopeFilter(filter) {
-  askQuarkScopeFilter = filter === 'folder' ? 'folder' : 'all';
+  askQuarkPicker.filter = filter === 'folder' ? 'folder' : 'all';
   document.querySelectorAll('#ask-quark-scope-overlay [data-quark-scope-filter]').forEach(item => {
-    const active = item.dataset.quarkScopeFilter === askQuarkScopeFilter;
+    const active = item.dataset.quarkScopeFilter === askQuarkPicker.filter;
     item.classList.toggle('active', active);
     item.setAttribute('aria-pressed', String(active));
   });
   renderAskQuarkScopeResults();
 }
 
+function askQuarkListing(data, context, emptyText) {
+  const items = data.folders || data.items || [];
+  const note = data.truncated ? `<div class="ask-quark-scope-browse-note">共 ${Number(data.total_matched)} 项，显示前 ${items.length} 项。可输入更具体的关键词查找。</div>` : '';
+  const notice = data.notice ? `<div class="ask-quark-scope-browse-note">${escapeHtml(data.notice)}</div>` : '';
+  return notice + note + (items.length
+    ? items.map(item => askQuarkScopeRow(item, context)).join('')
+    : `<div class="ask-quark-scope-empty">${emptyText}</div>`);
+}
+
+function askQuarkPickerError(error) {
+  return `<div class="ask-quark-scope-empty" role="alert">${escapeHtml(error.message)}<br><button type="button" class="ask-quark-scope-setup" onclick="openAskQuarkSetup(event)">检查夸克网盘连接</button></div>`;
+}
+
 async function searchAskQuarkScopeItems(event) {
   event?.stopPropagation();
+  const picker = askQuarkPicker;
+  if (!isCurrentAskQuarkPicker(picker)) return;
   const input = document.getElementById('ask-quark-scope-modal-keyword');
-  const keyword = input?.value.trim() || '';
+  const keyword = input.value.trim();
   if (!keyword) return showToast('请输入要查找的名称关键词', 'warning');
-  const requestId = ++askQuarkScopeSearchId;
+  const requestId = ++picker.searchId;
   const results = document.getElementById('ask-quark-scope-modal-results');
-  if (results) results.innerHTML = '<div class="ask-quark-scope-empty">正在查找…</div>';
+  const category = picker.filter === 'folder' ? 0 : null;
+  picker.results = null;
+  results.innerHTML = '<div class="ask-quark-scope-empty">正在查找…</div>';
   try {
     const response = await fetch('/api/quark-drive/folders/search', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ keyword, category: askQuarkScopeFilter === 'folder' ? 0 : null }),
+      body: JSON.stringify({ keyword, category }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '查找失败');
-    if (requestId !== askQuarkScopeSearchId) return;
-    askQuarkScopeLastResults = data.folders || [];
-    askQuarkScopeCacheNames(askQuarkScopeLastResults);
+    if (!isCurrentAskQuarkPicker(picker) || requestId !== picker.searchId) return;
+    picker.results = {...data, category};
     renderAskQuarkScopeResults();
   } catch (error) {
-    if (requestId !== askQuarkScopeSearchId) return;
-    if (results) results.innerHTML = `<div class="ask-quark-scope-empty">${escapeHtml(error.message)}</div>`;
-    showToast(error.message, 'error');
+    if (!isCurrentAskQuarkPicker(picker) || requestId !== picker.searchId) return;
+    results.innerHTML = askQuarkPickerError(error);
   }
 }
 
 function renderAskQuarkScopeResults() {
   const results = document.getElementById('ask-quark-scope-modal-results');
-  if (!results) return;
-  if (!askQuarkScopeLastResults) {
-    results.innerHTML = '<div class="ask-quark-scope-empty">输入名称查找文件或文件夹。勾选文件夹限定范围，点击名称浏览内容。</div>';
+  const {results: data, filter} = askQuarkPicker;
+  if (!data || (filter === 'all' && data.category === 0)) {
+    results.innerHTML = '<div class="ask-quark-scope-empty">输入名称查找材料，或切换到“浏览文件夹”逐级选择。</div>';
     return;
   }
-  const items = askQuarkScopeLastResults.filter(item => askQuarkScopeFilter !== 'folder' || item.is_folder);
-  results.innerHTML = items.length
-    ? items.map(item => askQuarkScopeRow(item, 'search')).join('')
-    : '<div class="ask-quark-scope-empty">没有找到匹配内容，换个关键词试试。</div>';
-}
-
-function askQuarkBrowseLocationOf(item) {
-  const current = askQuarkBrowseStack[askQuarkBrowseStack.length - 1];
-  const fids = item?.path_fids || [];
-  if (current?.fid && item?.parent_fid === current.fid) return '';
-  const start = current?.fid ? fids.indexOf(current.fid) : -1;
-  const names = (start >= 0 ? fids.slice(start) : []).map(fid => askQuarkScopeNameCache.get(fid) || '…');
-  const compact = [];
-  names.forEach(name => {
-    if (name === '…' && compact[compact.length - 1] === '…') return;
-    compact.push(name);
-  });
-  compact.push(item.name);
-  return compact.join(' / ');
+  const folders = data.folders.filter(item => filter !== 'folder' || item.is_folder);
+  results.innerHTML = askQuarkListing({...data, folders}, 'search', '没有找到匹配内容，可调整关键词后再试。');
 }
 
 function updateAskQuarkScopeAddCurrent() {
-  const addBtn = document.getElementById('ask-quark-scope-add-current');
-  const current = askQuarkBrowseStack[askQuarkBrowseStack.length - 1];
-  const selected = current?.fid && askQuarkFolderScopes.some(scope => scope.fid === current.fid);
-  if (addBtn) {
-    addBtn.hidden = !current?.fid;
-    addBtn.disabled = !!selected;
-    addBtn.innerHTML = selected ? '已添加当前文件夹' : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg> 添加当前文件夹';
-  }
+  const button = document.getElementById('ask-quark-scope-add-current');
+  const current = askQuarkPicker.stack.at(-1);
+  button.hidden = current.fid === '0';
+  button.disabled = hasAskQuarkScope(current.fid);
+  button.innerHTML = button.disabled ? '已添加当前文件夹' : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg> 添加当前文件夹';
 }
 
 function renderAskQuarkScopeBrowse() {
   const crumb = document.getElementById('ask-quark-scope-modal-crumb');
-  const contents = document.getElementById('ask-quark-scope-modal-contents');
-  if (!crumb || !contents) return;
-  const current = askQuarkBrowseStack[askQuarkBrowseStack.length - 1];
-  crumb.innerHTML = askQuarkBrowseStack.map((node, index) => {
-    const last = index === askQuarkBrowseStack.length - 1;
-    const label = node.name || '我的网盘';
-    return `<button type="button" ${last ? 'class="current"' : ''} data-quark-action="crumb" data-index="${index}">${escapeHtml(label)}</button>`;
-  }).join('<span class="ask-quark-scope-crumb-sep">/</span>');
+  const picker = askQuarkPicker;
+  picker.current = picker.stack.at(-1);
+  crumb.innerHTML = picker.stack.map((node, index) =>
+    `<button type="button" ${node === picker.current ? 'class="current" aria-current="location"' : ''} data-quark-action="crumb" data-index="${index}" title="${escapeHtml(node.name)}">${escapeHtml(node.name)}</button>`
+  ).join('<span class="ask-quark-scope-crumb-sep">/</span>');
+  crumb.scrollLeft = crumb.scrollWidth;
   updateAskQuarkScopeAddCurrent();
-  if (!current?.fid) {
-    contents.innerHTML = `<div class="ask-quark-scope-browse-empty">
-      <p>输入文件夹名称定位，或点击搜索结果中的文件夹名称浏览内容。</p>
-      <div class="ask-quark-scope-searchbar mini">
-        <label class="apf-search"><input id="ask-quark-scope-browse-locate" type="search" autocomplete="off" placeholder="输入文件夹名称定位" aria-label="定位夸克文件夹"></label>
-        <button type="button" onclick="locateAskQuarkScopeFolder(event)">定位</button>
-      </div>
-      <div id="ask-quark-scope-browse-locate-results" class="apf-picker"></div>
-    </div>`;
-    return;
-  }
-  contents.innerHTML = '<div class="ask-quark-scope-empty">正在读取文件夹内容…</div>';
+  document.getElementById('ask-quark-scope-browse-locate').value = '';
+  document.querySelector('#ask-quark-scope-overlay .ask-quark-scope-body').scrollTop = 0;
   loadAskQuarkScopeBrowse();
 }
 
-async function loadAskQuarkScopeBrowse() {
-  const current = askQuarkBrowseStack[askQuarkBrowseStack.length - 1];
+async function loadAskQuarkScopeBrowse(keyword = '') {
+  const picker = askQuarkPicker;
+  if (!isCurrentAskQuarkPicker(picker)) return;
   const contents = document.getElementById('ask-quark-scope-modal-contents');
-  if (!current?.fid || !contents) return;
+  const requestId = ++picker.browseId;
+  picker.browseKeyword = keyword;
+  contents.innerHTML = '<div class="ask-quark-scope-empty">正在读取…</div>';
+  const {fid, name} = picker.current;
+  const payload = keyword ? {keyword, category: null, parent_fid: fid} : {fid, name};
   try {
-    const response = await fetch('/api/quark-drive/folders/browse', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fid: current.fid, name: current.name }),
+    const response = await fetch(`/api/quark-drive/folders/${keyword ? 'search' : 'browse'}`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '读取文件夹内容失败');
-    if (current !== askQuarkBrowseStack[askQuarkBrowseStack.length - 1]) return;
-    current.name = data.folder?.name || current.name;
-    const items = data.items || [];
-    askQuarkScopeCacheNames(items);
-    const notes = [];
-    if (Number(data.total_matched) > 100) notes.push('同名内容较多，仅显示前 100 条匹配');
-    if (!data.folder_seen && !items.length) notes.push('官方检索未返回该文件夹的内容');
-    contents.innerHTML = items.length
-      ? `${notes.length ? `<div class="ask-quark-scope-browse-note">${escapeHtml(notes.join('；'))}。</div>` : ''}${items.map(item => askQuarkScopeRow(item, 'browse')).join('')}`
-      : `<div class="ask-quark-scope-browse-empty">
-          <p>未能在该文件夹内列出内容。</p>
-          <p class="ask-quark-scope-browse-note">夸克官方检索只按名称匹配：同名文件夹较多、或子项名称不含文件夹名时可能显示不全。可搜索子文件夹名称后进入，或到夸克网盘确认。</p>
-          <button type="button" class="primary" data-quark-action="search-children">搜索子文件夹名称</button>
-        </div>`;
+    if (!isCurrentAskQuarkPicker(picker) || requestId !== picker.browseId) return;
+    contents.innerHTML = askQuarkListing(data, 'browse', keyword ? '此目录内没有匹配内容。' : '此目录为空。');
   } catch (error) {
-    if (current !== askQuarkBrowseStack[askQuarkBrowseStack.length - 1]) return;
-    contents.innerHTML = `<div class="ask-quark-scope-browse-empty"><p>${escapeHtml(error.message)}</p></div>`;
+    if (!isCurrentAskQuarkPicker(picker) || requestId !== picker.browseId) return;
+    contents.innerHTML = askQuarkPickerError(error);
   }
+}
+
+function resetAskQuarkBrowseSearch() {
+  if (askQuarkPicker?.browseKeyword) loadAskQuarkScopeBrowse();
 }
 
 async function locateAskQuarkScopeFolder(event) {
   event?.stopPropagation();
-  const input = document.getElementById('ask-quark-scope-browse-locate');
-  const keyword = input?.value.trim() || '';
-  const host = document.getElementById('ask-quark-scope-browse-locate-results');
-  if (!keyword) return showToast('请输入文件夹名称', 'warning');
-  if (host) host.innerHTML = '<div class="ask-quark-scope-empty">正在查找文件夹…</div>';
-  try {
-    const response = await fetch('/api/quark-drive/folders/search', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ keyword, category: 0 }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || '查找失败');
-    const folders = (data.folders || []).filter(item => item.is_folder);
-    askQuarkScopeCacheNames(folders);
-    if (host) host.innerHTML = folders.length
-      ? folders.map(item => askQuarkScopeRow(item, 'locate')).join('')
-      : '<div class="ask-quark-scope-empty">没有找到匹配的文件夹。</div>';
-  } catch (error) {
-    if (host) host.innerHTML = `<div class="ask-quark-scope-empty">${escapeHtml(error.message)}</div>`;
-    showToast(error.message, 'error');
+  const keyword = document.getElementById('ask-quark-scope-browse-locate').value.trim();
+  if (!keyword) return resetAskQuarkBrowseSearch();
+  await loadAskQuarkScopeBrowse(keyword);
+}
+
+function addAskQuarkScope(fid, name, is_folder) {
+  if (!fid || fid === '0' || hasAskQuarkScope(fid)) return;
+  if (askQuarkPicker.items.length >= 100) {
+    renderAskQuarkScopes();
+    return showToast('一次最多选择 100 项，请减少文件或文件夹。', 'warning');
   }
-}
-
-function openAskQuarkScopeBrowse(fid, name) {
-  if (!fid) return;
-  askQuarkBrowseStack = [{ fid: '', name: '我的网盘' }, { fid, name }];
-  setAskQuarkScopeTab('browse');
-}
-
-function enterAskQuarkScopeBrowse(fid, name) {
-  if (!fid) return;
-  askQuarkBrowseStack.push({ fid, name });
-  renderAskQuarkScopeBrowse();
-}
-
-function askQuarkScopeSearchChildren() {
-  setAskQuarkScopeTab('search');
-  setAskQuarkScopeFilter('folder', document.querySelector('#ask-quark-scope-overlay [data-quark-scope-filter="folder"]'));
-  const input = document.getElementById('ask-quark-scope-modal-keyword');
-  if (input) {
-    input.value = askQuarkBrowseStack[askQuarkBrowseStack.length - 1]?.name || '';
-    input.focus();
-  }
-}
-
-function addAskQuarkScope(fid, name) {
-  if (!fid || askQuarkFolderScopes.some(scope => scope.fid === fid)) return;
-  const resolved = name || askQuarkScopeNameCache.get(fid) || '夸克文件夹';
-  askQuarkFolderScopes.push({ fid, name: resolved });
-  askQuarkScopeNameCache.set(fid, resolved);
+  askQuarkPicker.items.push({fid, name, is_folder});
   renderAskQuarkScopes();
 }
 
 function removeAskQuarkScope(fid) {
-  askQuarkFolderScopes = askQuarkFolderScopes.filter(scope => scope.fid !== fid);
+  const key = quarkFidKey(fid);
+  askQuarkPicker.items = askQuarkPicker.items.filter(item => quarkFidKey(item.fid) !== key);
   renderAskQuarkScopes();
 }
 
 function addCurrentAskQuarkScope(event) {
   event?.stopPropagation();
-  const current = askQuarkBrowseStack[askQuarkBrowseStack.length - 1];
-  if (!current?.fid) return;
-  addAskQuarkScope(current.fid, current.name);
+  const current = askQuarkPicker.stack.at(-1);
+  addAskQuarkScope(current.fid, current.name, true);
 }
 
 async function saveAskQuarkScopes(event) {
   event?.stopPropagation();
-  try {
-    const response = await fetch('/api/quark-drive/folder-scopes', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ folders: askQuarkFolderScopes }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || '保存文件夹范围失败');
-    askQuarkFolderScopes = data.folders || [];
-    askQuarkSavedScopes = askQuarkFolderScopes.slice();
-    askQuarkScopesLoaded = true;
-    askQuarkScopeCacheNames(askQuarkFolderScopes);
-    renderAskQuarkScopes();
-    showToast(askQuarkFolderScopes.length ? `已严格限定 ${askQuarkFolderScopes.length} 个夸克文件夹` : '已取消夸克文件夹范围限制');
-  } catch (error) { showToast(error.message, 'error'); }
+  const picker = askQuarkPicker;
+  if (!isCurrentAskQuarkPicker(picker)) return closeAskQuarkScopeModal();
+  if (!picker.items.length && !picker.hadItems) return;
+  if (!applyAskQuarkItems(picker.items.slice())) return;
+  closeAskQuarkScopeModal();
+  closeAskWorkspaceMenu('sources');
+  renderAskQuarkScopeSummary();
+  document.getElementById('ask-input')?.focus({preventScroll:true});
+}
+
+// Reopening an existing workspace through openAskPanel would start a fresh conversation.
+function resumeAskFromSetup() {
+  const tab = tabState.tabs.find(tab => tab.type === TAB_TYPES.AI_ASK);
+  if (tab) switchTab(tab.id);
+  else { askContext = null; openAskPanel(); }
+  return currentAskWorkspaceTab()?.type === TAB_TYPES.AI_ASK;
+}
+
+function openAskFromMcpSetup(serverId) {
+  if (!resumeAskFromSetup()) return false;
+  if (askSourceMode === 'public_web_cases' && askContext?.type !== 'combined') {
+    showToast('当前是类案检索。退出类案检索后，可在“检索来源”中选择 MCP。', 'info');
+    return true;
+  }
+  if (document.getElementById('ask-sources-menu').hidden) toggleAskWorkspaceMenu('sources');
+  selectAskSourcesView('mcp');
+  const panel = document.getElementById('ask-mcp-source-menu');
+  panel.querySelector('[data-setup-target]')?.removeAttribute('data-setup-target');
+  const source = serverId === 'qcc_regulation' ? 'qcc_law' : serverId;
+  const item = Array.from(panel.querySelectorAll('[data-mcp-source]')).find(node => node.dataset.mcpSource === source);
+  if (item?.getClientRects().length) {
+    // Routing may still be loading. Locate the row without changing its checked or disabled state.
+    item.setAttribute('data-setup-target', '');
+    item.scrollIntoView({block:'nearest', inline:'nearest'});
+  } else if (item) {
+    showToast('当前对话范围不支持该来源，请在普通 AI 增强对话中选择。', 'info');
+  }
+  return true;
 }
 
 function selectAskSourcesView(view, restoreFocus = true) {
@@ -32943,6 +32966,7 @@ function selectAskSourcesView(view, restoreFocus = true) {
   if (mcp.hidden === showMcp) {
     closeAskSearchMenu();
     mcp.hidden = !showMcp;
+    if (!showMcp) mcp.querySelector('[data-setup-target]')?.removeAttribute('data-setup-target');
     document.getElementById('ask-sources-overview').hidden = showMcp;
     menu.querySelectorAll('[role="tab"]').forEach(tab => {
       tab.setAttribute('aria-selected', String(tab === active));
@@ -33018,6 +33042,7 @@ function setAskSourceMode(mode) {
     'aluris_only', 'national_law_only', 'mcp_both'];
   if (!allowed.includes(mode) && !String(mode || '').startsWith('mcp:')) mode = 'local_only';
   askSourceMode = mode;
+  if (!askContext && mode === 'local_only') syncAskQuarkMode();
   if (askSourceMode.startsWith('direct_ai')) {
     askLocalSourceMemory = null;
     askContext = {type: 'direct_ai', webSearch: askSourceMode === 'direct_ai_web'};
@@ -33028,6 +33053,7 @@ function setAskSourceMode(mode) {
   } else if (askSourceMode.startsWith('mcp:') || askSourceMode === 'public_web_cases' || askSourceMode === 'hybrid') {
     stashAskLocalScope();
     askContext = null;
+    syncAskQuarkMode();
     syncAskContextToActiveTab();
     _updateAskContextBar();
     renderAskHistory();
@@ -33073,9 +33099,10 @@ document.addEventListener('click', event => {
     const fid = quarkAction.dataset.fid || '';
     if (action === 'remove') removeAskQuarkScope(fid);
     else if (action === 'crumb') {
-      askQuarkBrowseStack = askQuarkBrowseStack.slice(0, Number(quarkAction.dataset.index) + 1);
+      askQuarkPicker.stack.length = Number(quarkAction.dataset.index) + 1;
       renderAskQuarkScopeBrowse();
-    } else if (action === 'search-children') askQuarkScopeSearchChildren();
+      document.querySelector('#ask-quark-scope-modal-crumb .current')?.focus();
+    }
     return;
   }
   const sourceItem = event.target.closest('#ask-mcp-source-menu [data-mcp-source]');
@@ -33112,7 +33139,7 @@ document.addEventListener('keydown', event => {
   if (event.isComposing) return;
   if (event.target?.matches('[data-quark-scope-tab]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
     event.preventDefault();
-    const tab = event.key === 'Home' ? 'search' : event.key === 'End' ? 'browse' : askQuarkScopeTab === 'search' ? 'browse' : 'search';
+    const tab = event.key === 'Home' ? 'search' : event.key === 'End' ? 'browse' : askQuarkPicker.tab === 'search' ? 'browse' : 'search';
     setAskQuarkScopeTab(tab);
     document.querySelector(`[data-quark-scope-tab="${tab}"]`)?.focus();
     return;
@@ -33152,6 +33179,367 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     first.focus();
   }
+});
+// Only an instruction at the start of the user's turn can select a private drive.
+// Keep the question intact for the assistant. Search only the leading references.
+function parseAskQuarkIntent(text, active = false) {
+  const query = String(text || '').trim();
+  const start = query.replace(/^(?:麻烦你?|请你?|能否|可以|你)?\s*(?:帮我|替我|给我|为我)?\s*/, '');
+  const action = /^(?:再|先|直接|重新|继续|改为|改|换成|换)?(?:查阅|查看|查询|查找|查一查|查|搜索|搜|检索|找出|找|翻阅|阅读|读取|读|看看|看|打开|调取|调用|使用|用|根据|依据|基于|参考|分析|总结|概括|梳理|整理|对比|比较|换成|改为)(?:一下)?\s*/;
+  const before = start.match(action)?.[0] || '';
+  const rest = start.slice(before.length);
+  const drive = rest.match(/^(?:在|去|到|从|通过|向)?\s*(?:我的|我在|我)?\s*([@＠]?)夸克(?:网盘|云盘)?(?:里面|里|中|上|内)?的?\s*[，,:：]?\s*/);
+  const body = rest.slice(drive?.[0].length || 0).replace(/^请?\s*(?:帮我|替我|给我|为我)?\s*/, '');
+  const after = body.match(action)?.[0] || '';
+  if (drive) {
+    if (/^(?:讨论|介绍|使用教程|出现故障|出现问题|出错|连接失败|如何设置|设置|配置|登录失败|授权失败|的?功能)/.test(body)) return null;
+    const inDrive = /^(?:在|去|到|从)/.test(rest) && /查|找|搜|读|看|分析|总结|梳理|对比/.test(body);
+    if (!before && !after && !drive[1] && !inDrive) return null;
+    if (/^(?:和|与|浏览器|会员|使用方法|优缺点|怎么|如何|为什么|又?报错|打不开|不能用|无法|不要|别|禁止)/.test(body)
+        || /^[^，。！？“「『《‘"']{0,15}(?:故障|出问题|结果不对|失灵|坏了|用不了)/.test(body)
+        || /^(?:失败|不到|不了|出错|怎么|为什么|的方法|功能)/.test(body.slice(after.length))) return null;
+  } else if (!active || !before || /^(?:本地|电脑|案件|邮箱)/.test(body)) {
+    return null;
+  }
+
+  const targets = [];
+  const reference = body.slice(after.length);
+  let tail = reference.replace(/^(?:一个|一份)?(?:名为|名称为|叫做?|标题为)\s*/, '');
+  const namedLookup = tail !== reference || /搜索|查找|找出/.test(before + after);
+  const unclear = () => ({targets: [], query, needsTarget: true});
+  const kindOf = type => !type ? 'any' : /文件夹|目录/.test(type) ? 'folder' : 'file';
+  const extension = /\.(?:pdf|docx?|xlsx?|pptx?|txt|md|rtf|csv|wps|ofd|png|jpe?g|zip)\b/i;
+  const type = /的?(?:这?[几一两二三四五六七八九十\d]{0,3}[个份])?(文件夹|目录|文件|文档)/;
+  // An ordinary follow-up may quote the previous answer. Only retarget on a
+  // new lookup or an explicit reference to a different document or folder.
+  if (!drive && !/改|换/.test(before) && !type.test(tail) && !extension.test(tail)) return null;
+  while (tail) {
+    if (targets.length >= 100) return unclear();
+    const prefix = tail.match(/^(文件夹|目录|文件|文档)(?:\s*(?:名为|叫做?|[：:])\s*|\s+|(?=[“「『《‘"']))/);
+    const part = tail.slice(prefix?.[0].length || 0);
+    const quoted = part.match(/^[“「『《‘"']([^”」』》’"']+)[”」』》’"']/);
+    if (!quoted && /^[“「『《‘"']/.test(part)) break;
+    const plain = part.split(/[，,。；;、？?！!\n]/, 1)[0];
+    const ext = plain.match(extension);
+    const typeIndex = plain.match(type)?.index ?? plain.length;
+    const end = ext && (!typeIndex || ext.index < typeIndex) ? ext.index + ext[0].length : typeIndex;
+    let name = (quoted?.[1] || part.slice(0, end)).trim();
+    const next = part.slice(quoted?.[0].length || end).trimStart();
+    const label = next.match(type);
+    const suffix = label?.index === 0 ? label : null;
+    let kind = kindOf(suffix?.[1] || prefix?.[1]);
+    if (kind === 'any' && extension.test(name)) kind = 'file';
+    if (!quoted && kind === 'any' && !next.startsWith('、')
+        && (!namedLookup || /是否|哪些|怎么|如何|什么|有没有/.test(name))) break;
+    if (!quoted) name = name.replace(/的$/, '').trim();
+    if (!name || /^(?:这|那|该|上述|刚才|当前|已选|指定|另一个|另|所有|全部|中|里|下)$/.test(name)) break;
+    if (!quoted && /[“「『《‘"']/.test(name)) return unclear();
+    targets.push({name, kind});
+    tail = next.slice(suffix?.[0].length || 0).trimStart();
+    const join = tail.match(/^(?:、|和|及|与|以及|还有|[，,]?(?=\s*[“「『《‘"']))\s*/);
+    if (!join) {
+      if (suffix && targets.length > 1) {
+        for (const item of targets) if (item.kind === 'any') item.kind = kind;
+      }
+      return {targets, query};
+    }
+    tail = tail.slice(join[0].length);
+  }
+  if (targets.length) return unclear();
+  if (!drive) return null;
+  return /文件夹|目录|文件名|名为|[“「『《‘"']/.test(body) ? unclear() : {targets, query};
+}
+// Private drive selections live on the conversation. Before the first message
+// only its existing empty tab draft needs a copy. Never read the old MCP default.
+const askQuarkChats = new Map();
+let askQuarkLookup = null;
+
+function normalizeAskQuarkItems(items) {
+  if (!Array.isArray(items) || items.length > 100) return null;
+  const unique = new Map();
+  for (const item of items) {
+    if (typeof item?.fid !== 'string' || !item.fid.trim() || item.fid === '0' ||
+        typeof item.name !== 'string' || !item.name.trim() || typeof item.is_folder !== 'boolean') return null;
+    const key = quarkFidKey(item.fid);
+    if (!unique.has(key)) unique.set(key, {fid:item.fid, name:item.name, is_folder:item.is_folder});
+  }
+  return [...unique.values()];
+}
+
+function readAskQuarkItems() {
+  return askQuarkChats.get(getAskHistoryKey(askContext))?.items || [];
+}
+
+function restoreAskQuarkScope(key, scope) {
+  if (!scope || !key.startsWith('ask_history_global')) return;
+  const items = normalizeAskQuarkItems(scope.items);
+  if (items) askQuarkChats.set(key, {items, sourceMode: String(scope.sourceMode || '')});
+}
+
+function activateAskQuarkChat(key) {
+  closeAskQuarkSuggestions();
+  const wasQuark = getSelectedAskMcpSources().includes('quark_drive');
+  const mode = !askContext && askQuarkChats.get(key)?.sourceMode;
+  if (wasQuark || mode) askLocalSourceMemory = null;
+  if (mode && mode.startsWith('mcp:') && mode.slice(4).split(',').includes('quark_drive')) {
+    askSourceMode = mode;
+  } else if (wasQuark) {
+    const sources = getSelectedAskMcpSources().filter(source => source !== 'quark_drive');
+    askSourceMode = sources.length ? 'mcp:' + sources.join(',') : sourceModeForAskContext(askContext);
+  }
+  if (askSkillId === ASK_SKILL_QUARK_DRIVE_ID && !mode) {
+    askSkillId = '';
+    updateAskSkillUI();
+  }
+  if (wasQuark && !mode) {
+    renderAskSelectedFiles();
+    updateAskSourceModeUI();
+  }
+}
+
+function syncAskQuarkMode(items = readAskQuarkItems()) {
+  const key = getAskHistoryKey(askContext);
+  const previous = askQuarkChats.get(key);
+  const sourceMode = getSelectedAskMcpSources().includes('quark_drive') ? askSourceMode : '';
+  if (askContext || (!previous && !sourceMode) ||
+      (sourceMode === previous?.sourceMode && previous.items === items)) return;
+  if (items.length || sourceMode) askQuarkChats.set(key, {items, sourceMode});
+  else askQuarkChats.delete(key);
+  const records = askHistoryCache.get(key);
+  if (records?.length) {
+    saveAskHistory(records, key, null).catch(error => showToast(error.message || '夸克网盘范围保存失败', 'error'));
+  }
+}
+
+function canAskQuark() {
+  return !askContext && askSourceMode !== 'public_web_cases' && getSelectableAskMcpSources().includes('quark_drive');
+}
+
+function applyAskQuarkItems(items) {
+  const selection = normalizeAskQuarkItems(items);
+  if (!selection) {
+    showToast('请重新选择有效的文件或文件夹，一次最多 100 项。', 'warning');
+    return false;
+  }
+  const key = getAskHistoryKey(askContext);
+  if (askConversationTasks.has(key) || askPendingLocalFiles.length || askCaseFilePickerState.preparation) {
+    showToast('请等本次回答或文件准备完成后再调整材料。', 'warning');
+    return false;
+  }
+  if (selection.length && !canAskQuark()) {
+    showToast('当前范围或平台不支持夸克网盘，请在普通 AI 增强对话中选择。', 'warning');
+    return false;
+  }
+  const sources = getSelectedAskMcpSources().filter(source => source !== 'quark_drive');
+  if (selection.length) sources.push('quark_drive');
+  if (!setSelectedAskMcpSources(sources, selection)) return false;
+  closeAskQuarkSuggestions();
+  return true;
+}
+
+function renderAskQuarkChips() {
+  if (!getSelectedAskMcpSources().includes('quark_drive')) return '';
+  const items = readAskQuarkItems();
+  const remove = index => `<button type="button" class="ask-selected-file-remove" aria-label="${index < 0 ? '停用夸克网盘' : '移除 ' + escapeHtml(items[index].name)}" onclick="removeAskQuarkItem(${index})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>`;
+  return `<span class="ask-selected-file"><button type="button" class="ask-case-scope" onclick="openAskQuarkScopeModal(event)">夸克网盘 · ${items.length ? '本对话' : '按问题检索'} ▾</button>${items.length ? '' : remove(-1)}</span>` +
+    items.map((item, index) => `<span class="ask-selected-file ask-quark-item" title="${escapeHtml(item.name)}">
+      ${item.is_folder ? '<span class="ask-tree-icon" aria-label="文件夹">' + ApexFilePicker.folderIcon + '</span>' : ''}
+      <span>${escapeHtml(item.name)}</span>${remove(index)}</span>`).join('');
+}
+
+function removeAskQuarkItem(index) {
+  applyAskQuarkItems(readAskQuarkItems().filter((_, i) => i !== index));
+}
+
+function returnToAskFromQuarkSetup() {
+  if (resumeAskFromSetup()) document.getElementById('ask-input')?.focus();
+}
+
+function closeAskQuarkSuggestions() {
+  if (!askQuarkLookup) return;
+  clearTimeout(askQuarkLookup.timer);
+  askQuarkLookup.controller.abort();
+  askQuarkLookup.resolve?.(null);
+  askQuarkLookup = null;
+  const box = document.getElementById('ask-quark-suggestions');
+  box.hidden = true;
+  box.replaceChildren();
+  const input = document.getElementById('ask-input');
+  input.removeAttribute('aria-activedescendant');
+  input.removeAttribute('aria-controls');
+}
+
+function beginAskQuarkLookup(input, mention = null) {
+  closeAskQuarkSuggestions();
+  const key = getAskHistoryKey(askContext);
+  const value = input.value, tab = currentAskWorkspaceTab(), mode = askSourceMode;
+  const lookup = {input, mention, controller:new AbortController(), choices:[], active:-1,
+    current: () => lookup === askQuarkLookup && key === getAskHistoryKey(askContext) &&
+      currentAskWorkspaceTab() === tab && input.value === value && mode === askSourceMode};
+  askQuarkLookup = lookup;
+  return lookup;
+}
+
+function showAskQuarkChoices(lookup, message, choices = [], setup = false) {
+  if (!lookup.current()) return;
+  lookup.choices = choices;
+  lookup.active = -1;
+  const box = document.getElementById('ask-quark-suggestions');
+  box.hidden = false;
+  lookup.input.setAttribute('aria-controls', box.id);
+  lookup.input.removeAttribute('aria-activedescendant');
+  box.innerHTML = `<div class="ask-quark-hint"><span role="status">${escapeHtml(message)}</span>
+    ${setup ? '<button type="button" onclick="closeAskQuarkSuggestions();openMcpManagerTab(\'quark_drive\')">去配置</button>' : ''}
+    <button type="button" onclick="closeAskQuarkSuggestions()" aria-label="收起夸克网盘候选"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>
+    <div class="ask-quark-options">${choices.map((item,i) => {
+      const meta = [askQuarkScopeMeta(item), item.location, askQuarkScopeTime(item.updated_at)].filter(Boolean).join(' · ');
+      return `<button type="button" data-quark-choice="${i}" id="ask-quark-option-${i}" title="${escapeHtml(item.name + '\n' + meta)}">
+        <span>${escapeHtml(item.name)}</span><small>${escapeHtml(meta)}</small></button>`;
+    }).join('')}</div>`;
+  box.querySelectorAll('[data-quark-choice]').forEach((button,i) => {
+    button.onclick = () => chooseAskQuarkResult(lookup, i);
+  });
+}
+
+function chooseAskQuarkResult(lookup, index) {
+  const item = lookup.choices[index];
+  if (!item || !lookup.current()) return;
+  if (!lookup.mention) {
+    const resolve = lookup.resolve;
+    lookup.resolve = null;
+    lookup.choices = [];
+    resolve?.(item);
+    return;
+  }
+  const {input, mention} = lookup;
+  if (!applyAskQuarkItems([...readAskQuarkItems(), item])) return;
+  input.setRangeText('', mention.start, mention.end, 'end');
+  autoResizeAskInput(input);
+  saveAskDraft(input);
+  input.focus({preventScroll:true});
+}
+
+async function lookupAskQuarkTarget(lookup, {name, kind}) {
+  showAskQuarkChoices(lookup, '正在夸克网盘查找「' + name + '」…');
+  const response = await fetch('/api/quark-drive/folders/search', {
+    method:'POST', headers:{'Content-Type':'application/json'}, signal:lookup.controller.signal,
+    body:JSON.stringify({keyword:name, category:kind === 'folder' ? 0 : null}),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.detail || '夸克网盘查找失败');
+  if (!lookup.current()) return null;
+  if (data.notice) showToast(data.notice, 'info');
+  const items = data.folders.filter(item => kind === 'any' || item.is_folder === (kind === 'folder'));
+  const exact = items.filter(item => item.name === name);
+  const truncated = data.truncated || data.total_matched > data.folders.length;
+  if (!lookup.mention && !truncated && exact.length === 1) return exact[0];
+  const choices = exact.length && !lookup.mention ? exact : items;
+  const message = !choices.length ? '没有找到「' + name + '」，请调整名称后再试'
+    : lookup.mention ? '夸克网盘 · 选择后添加到本对话'
+    : '请确认「' + name + '」对应的材料，选中后继续发送';
+  showAskQuarkChoices(lookup, message, choices);
+  if (!choices.length || lookup.mention) return null;
+  return new Promise(resolve => { lookup.resolve = resolve; });
+}
+
+function showAskQuarkError(lookup, error) {
+  if (lookup.current()) showAskQuarkChoices(lookup, error.message || '夸克网盘暂不可用，请检查连接', [], true);
+}
+
+function isAskQuarkMention(text, start) {
+  const prefix = text.slice(0, start);
+  return (!prefix || /[\s，,：:。]$/.test(prefix)) &&
+    !/(?:别|不要|不得|无需|禁止|不使用|不用|避免|不查|不搜)[^。！？\n]*$/.test(prefix) &&
+    !/[“「『《‘"'][^”」』》’"'\n]*$/.test(prefix);
+}
+
+function askQuarkMention(input) {
+  const end = input.selectionStart ?? input.value.length;
+  const match = input.value.slice(0, end).match(/[@＠]夸克(?:网盘)?[ \t]*([^@＠\n，。！？；,!?]{0,50})$/);
+  if (!match || !isAskQuarkMention(input.value, match.index)) return null;
+  return {start:match.index, end, name:match[1].trim(), kind:'any'};
+}
+
+function suggestAskQuarkItems(input) {
+  closeAskQuarkSuggestions();
+  const mention = askQuarkMention(input);
+  if (!mention || !canAskQuark()) return;
+  const lookup = beginAskQuarkLookup(input, mention);
+  showAskQuarkChoices(lookup, mention.name ? '正在等待输入完成…' : '夸克网盘 · 输入文件或文件夹名称');
+  if (mention.name) lookup.timer = setTimeout(() => {
+    if (lookup.current()) lookupAskQuarkTarget(lookup, mention).catch(error => showAskQuarkError(lookup, error));
+  }, 500);
+}
+
+function handleAskQuarkKey(event) {
+  const lookup = askQuarkLookup;
+  if (!lookup?.current() || event.shiftKey || !['Enter','Escape','ArrowUp','ArrowDown'].includes(event.key)) return false;
+  if (askInputComposing || event.isComposing || event.keyCode === 229 || performance.now() - askInputCompositionEndedAt < 80) return false;
+  const length = lookup.choices.length;
+  if (!length && event.key.startsWith('Arrow')) return false;
+  if (event.key === 'Enter' && !length && !lookup.mention && !lookup.searching) return false;
+  event.preventDefault();
+  if (event.key === 'Escape') closeAskQuarkSuggestions();
+  else if (event.key === 'Enter') {
+    if (lookup.active >= 0 || lookup.mention && length === 1) chooseAskQuarkResult(lookup, Math.max(0, lookup.active));
+  } else {
+    const previous = document.getElementById('ask-quark-option-' + lookup.active);
+    previous?.classList.remove('active');
+    const down = event.key === 'ArrowDown';
+    lookup.active = lookup.active < 0 ? (down ? 0 : length - 1) : (lookup.active + (down ? 1 : -1) + length) % length;
+    const option = document.getElementById('ask-quark-option-' + lookup.active);
+    option.classList.add('active');
+    option.scrollIntoView({block:'nearest'});
+    lookup.input.setAttribute('aria-activedescendant', option.id);
+  }
+  return true;
+}
+
+// Resolve every target before changing a chat. An interrupted lookup, partial
+// match or failed search must never turn into an unrestricted drive question.
+async function prepareAskQuarkQuestion(input, intent) {
+  if (askQuarkLookup?.current() && (askQuarkLookup.resolve || askQuarkLookup.searching)) return false;
+  const lookup = beginAskQuarkLookup(input);
+  if (!canAskQuark()) {
+    showAskQuarkChoices(lookup, '当前来源不支持夸克网盘，请在普通 AI 增强对话中使用。');
+    return false;
+  }
+  if (intent.needsTarget) {
+    showAskQuarkChoices(lookup, '请用引号标出完整名称，或输入 @夸克 加关键词选择材料。');
+    return false;
+  }
+  try {
+    lookup.searching = true;
+    const selected = [];
+    for (const target of intent.targets) {
+      const previous = readAskQuarkItems().filter(item => item.name === target.name &&
+        (target.kind === 'any' || item.is_folder === (target.kind === 'folder')));
+      const item = previous.length === 1 ? previous[0] : await lookupAskQuarkTarget(lookup, target);
+      if (!item || !lookup.current()) return false;
+      selected.push(item);
+    }
+    if (!lookup.current()) return false;
+    closeAskQuarkSuggestions();
+    if (selected.length) return applyAskQuarkItems(selected);
+    return getSelectedAskMcpSources().includes('quark_drive') || setSelectedAskMcpSources(['quark_drive']);
+  } catch (error) {
+    showAskQuarkError(lookup, error);
+    return false;
+  } finally {
+    lookup.searching = false;
+  }
+}
+
+document.addEventListener('input', event => {
+  if (event.target.id !== 'ask-input') return;
+  if (event.isComposing || askInputComposing) closeAskQuarkSuggestions();
+  else suggestAskQuarkItems(event.target);
+});
+document.addEventListener('compositionend', event => {
+  if (event.target.id === 'ask-input') suggestAskQuarkItems(event.target);
+});
+document.addEventListener('pointerdown', event => {
+  if (askQuarkLookup && !event.target.closest('#ask-quark-suggestions, #ask-input, #ask-send-btn')) closeAskQuarkSuggestions();
 });
 
 // ── 持久化：统一数据库会话标识 ──────────
@@ -33311,6 +33699,7 @@ async function ensureAskHistoryLoaded() {
     askHistoryCache.clear();
     askHistoryFiledCases.clear();
     (data.conversations || []).forEach(item => {
+      restoreAskQuarkScope(item.history_key, item.context?.quarkScope);
       askHistoryCache.set(item.history_key, Array.isArray(item.records) ? item.records : []);
       askHistoryVersions.set(item.history_key, Number(item.version || 0));
       if (item.filed_case?.caseId) askHistoryFiledCases.set(item.history_key, item.filed_case);
@@ -33380,6 +33769,7 @@ function getAskHistoryIndexes(filterText = '') {
   const currentKey = getAskHistoryKey(askContext);
   for (const [key, records] of askHistoryCache.entries()) {
     try {
+      if (temporaryTaskAnswers.has(records)) continue;
       const isCurrentEmpty = key === currentKey && Array.isArray(records) && !records.length;
       if (!Array.isArray(records) || (!records.length && !isCurrentEmpty)) continue;
       const firstQuestion = records.find(item => item.role === 'user')?.content || (isCurrentEmpty ? '新建对话' : '未命名问答');
@@ -33802,6 +34192,49 @@ function toggleAskHistorySidebar(force) {
   if (shouldOpen) renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
 }
 
+// Reuse the normal conversation, answer controls and artifact renderer. Opening a
+// delivery must not save a second copy in AI history or modify the current thread.
+const temporaryTaskAnswers = new WeakSet();
+window.addEventListener('apex:app-ready', async ()=>{
+  try {
+    const ref = sessionStorage.getItem('apex:open-task-answer');
+    if (!ref) return;
+    sessionStorage.removeItem('apex:open-task-answer');
+    const {agent,id,archived} = JSON.parse(ref);
+    if (!['workbuddy','codex'].includes(agent) || typeof id!=='string') return;
+    const result = await apiFetch(`/api/${agent}/tasks/${archived?'saved':'details'}`, {
+      method:'POST',headers:{'Content-Type':'application/json','X-Stella-Tasks':'1'},body:JSON.stringify({id})
+    });
+    if (!result.result || result.workflow || result.state!=='done') return;
+    await openTaskAnswer({agent,question:result.request || result.title,answer:result.result,
+      artifacts:result.artifacts,createdAt:result.created_at});
+  } catch { showToast('请在任务中心重新打开回答。','error'); }
+},{once:true});
+async function openTaskAnswer({question,answer,agent,artifacts,createdAt}) {
+  await ensureAskHistoryLoaded();
+  const model = agent === 'codex' ? 'Codex' : 'WorkBuddy';
+  const ts = Date.parse(createdAt) || Date.now();
+  let key = '';
+  for (const [candidate, messages] of askHistoryCache) {
+    if (!temporaryTaskAnswers.has(messages) || askConversationTasks.has(candidate)) continue;
+    if (messages[0]?.content===question && messages[1]?.content===answer && messages[1].generatedBy===model) {
+      key = candidate;
+    } else askHistoryCache.delete(candidate);
+  }
+  if (!key) key = 'ask_history_global__chat_' + genAskId();
+  const records = [
+    {id:genAskId(),role:'user',content:question,ts,noMemory:true},
+    {id:genAskId(),role:'ai',content:answer,model,generatedBy:model,artifacts:artifacts||[],ts,noMemory:true},
+  ];
+  temporaryTaskAnswers.add(records);
+  askHistoryCache.set(key,records);
+  askContext = null;
+  openAskPanel({noFresh:true});
+  await ensureAskHistoryLoaded();
+  openAskHistoryEntry(encodeURIComponent(key));
+  document.getElementById('ask-chat-area').scrollTop=0;
+}
+
 function openAskHistoryEntry(encodedKey) {
   const key = decodeURIComponent(encodedKey);
   try {
@@ -33812,8 +34245,10 @@ function openAskHistoryEntry(encodedKey) {
     const emptyContext = !records.length && key === previousKey ? askContext : null;
     askContext = cloneAskContext(records.find(item => item.askContext)?.askContext || emptyContext);
     askSourceMode = sourceModeForAskContext(askContext);
-    updateAskSourceModeUI();
     activateAskHistoryKey(key, askContext);
+    if (leavesEmptyDraft) askQuarkChats.delete(previousKey);
+    activateAskQuarkChat(key);
+    updateAskSourceModeUI();
     syncAskContextToActiveTab();
     _updateAskContextBar();
     renderAskSelectedFiles();
@@ -33841,12 +34276,12 @@ async function deleteAskHistoryEntry(event, encodedKey) {
     return;
   }
   askHistoryCache.delete(key);
+  askQuarkChats.delete(key);
   askHistoryFiledCases.delete(key);
   askEmptyConversationCreatedAt.delete(key);
   if (key === getAskHistoryKey(askContext)) {
-    askActiveHistoryKey = '';
-    askActiveHistoryBaseKey = '';
-    syncAskContextToActiveTab();
+    startFreshAskConversation();
+    renderAskSelectedFiles();
     renderAskHistory();
   }
   renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
@@ -33856,6 +34291,7 @@ async function deleteAskHistoryEntry(event, encodedKey) {
 function startFreshAskConversation() {
   if (askActiveHistoryKey && !(askHistoryCache.get(askActiveHistoryKey) || []).length) {
     askHistoryCache.delete(askActiveHistoryKey);
+    askQuarkChats.delete(askActiveHistoryKey);
     askEmptyConversationCreatedAt.delete(askActiveHistoryKey);
   }
   restoreAskDraft();
@@ -33865,6 +34301,7 @@ function startFreshAskConversation() {
   askActiveHistoryBaseKey = baseKey;
   askHistoryCache.set(newKey, []);
   askEmptyConversationCreatedAt.set(newKey, Date.now());
+  activateAskQuarkChat(newKey);
   syncAskContextToActiveTab();
 }
 
@@ -33953,7 +34390,8 @@ function renderAskSelectedFiles() {
   const folderLabel = !pending.length && askCaseScopeLabel(fileContext);
   const boundCase = !pending.length && fileContext?.type === 'case_files' && Number(fileContext.caseId) > 0;
   const whole = folderLabel && fileContext.paths[0] === '__CASE_ROOT__';
-  container.hidden = !files.length && !boundCase;
+  const quarkChips = renderAskQuarkChips();
+  container.hidden = !files.length && !boundCase && !quarkChips;
   document.getElementById('ask-panel')?.classList.toggle('has-selected-files', !container.hidden);
   if (whole) {
     container.innerHTML = `<span class="ask-selected-file">
@@ -33966,7 +34404,7 @@ function renderAskSelectedFiles() {
     <button type="button" class="ask-case-scope" id="ask-use-whole-case" title="直接切换到整个案件文件夹 · 智能检索，包含子文件夹，排除 Stella 办案成果" onclick="openAskCaseFilePicker({wholeCase:true})">切换到整案</button>
     <button type="button" class="ask-case-scope" id="ask-edit-case-files" title="选择文件夹、文件或更改阅读方式" onclick="openAskCaseFilePicker()">${folderLabel || '选择材料'} ▾</button>
   </span>` : '';
-  container.innerHTML = shortcuts + files.map((file, index) => `<span class="ask-selected-file" title="${escapeHtml(file.path || file.name || '')}">
+  container.innerHTML = quarkChips + shortcuts + files.map((file, index) => `<span class="ask-selected-file" title="${escapeHtml(file.path || file.name || '')}">
     ${file.is_directory ? '<span class="ask-tree-icon" aria-label="文件夹">' + renderFinderFolderIcon([]) + '</span>' : ''}
     <span>${file.pending ? '正在读取… ' : ''}${escapeHtml(file.is_directory ? file.path.slice(0, -1) : file.name || '文件')}</span>
     ${file.pending ? '' : `<button type="button" class="ask-selected-file-remove" title="取消选择" aria-label="取消 ${escapeHtml(file.name || '文件')}" onclick="removeAskSelectedFile(${index})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>`}
@@ -34541,13 +34979,15 @@ function loadAskHistory(ctx = askContext, historyKeyOverride = '') {
 
 /** 保存当前上下文的历史记录到统一数据库；浏览器只保留页面生命周期内的内存副本。 */
 function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
+  temporaryTaskAnswers.delete(history);
   const context = contextOverride === undefined ? askContext : contextOverride;
   const key = historyKeyOverride || getAskHistoryKey(context);
   askHistoryCache.set(key, history);
   if (history.length && askEmptyConversationCreatedAt.delete(key) && key === getAskHistoryKey(askContext)) {
     syncAskContextToActiveTab();
   }
-  const contextSnapshot = cloneAskContext(context);
+  const scope = askQuarkChats.get(key);
+  const contextSnapshot = scope ? {...cloneAskContext(context), quarkScope:scope} : cloneAskContext(context);
   const historySnapshot = JSON.parse(JSON.stringify(history));
   const last = historySnapshot.at(-1);
   const answering = last?.role === 'ai' && last.requestId && askConversationTasks.get(key)?.requestId === last.requestId;
@@ -34641,6 +35081,7 @@ async function clearAskHistory() {
   const key = getAskHistoryKey(askContext);
   await apiFetch(`/api/ai-ask/history?history_key=${encodeURIComponent(key)}`, { method: 'DELETE' });
   askHistoryCache.delete(key);
+  askQuarkChats.delete(key);
   askEmptyConversationCreatedAt.delete(key);
   if (key === askActiveHistoryKey) {
     askActiveHistoryKey = '';
@@ -35051,7 +35492,12 @@ function _renderOneMessage(chatArea, record) {
   msgEl.dataset.msgId = id;
 
   // 上下文标签（AI 消息才显示）
-  if (role === 'ai' && ctx) {
+  if (role === 'ai' && record.generatedBy) {
+    const author = document.createElement('div');
+    author.className = 'ask-msg-article-tag';
+    author.textContent = '由 ' + record.generatedBy + ' 生成';
+    msgEl.appendChild(author);
+  } else if (role === 'ai' && ctx) {
     const ctxTag = document.createElement('div');
     ctxTag.className = 'ask-msg-article-tag';
     if (ctx.type === 'article') {
@@ -36133,16 +36579,25 @@ async function openWikiCasePreview(source, excerpt = '', claim = null, savedRout
   }
 }
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 /**
  * 安全渲染 AI 回答中的常用 Markdown。
  * 原始 HTML 一律转义，仅生成这里明确允许的结构，适合原生壳离线使用。
  */
-function renderAskMarkdown(text) {
+function renderAskMarkdown(text, standalone = false) {
   const source = String(text || '').replace(/\r\n?/g, '\n').trim();
   if (!source) return '';
 
   const renderInline = rawValue => {
-    let value = String(rawValue || '');
+    let value = String(rawValue || '').replace(/\u0000/g, '');
     const protectedParts = [];
     const protect = html => {
       const token = `\u0000ASKMD${protectedParts.length}\u0000`;
@@ -36153,35 +36608,47 @@ function renderAskMarkdown(text) {
     value = value.replace(/`([^`\n]+)`/g, (_, code) => protect(`<code>${escapeHtml(code)}</code>`));
     value = value.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi, (_, label, url) => {
       const safeUrl = escapeHtml(url);
-      if (label === '查看原文' && getWikiCaseSource(url)) {
+      if (!standalone && label === '查看原文' && getWikiCaseSource(url)) {
         return protect(`<button type="button" class="btn-secondary" data-wiki-url="${safeUrl}" onclick="openAskWebSource(this.dataset.wikiUrl)">查看原文</button> <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">维基文库原站</a>`);
       }
       return protect(`<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`);
+    });
+    // Task reports often include bare URLs with underscores and Chinese punctuation.
+    if (standalone) value = value.replace(/https?:\/\/[^\s<>"'\x60\u0000，。；：、！？（）【】《》“”*]+/gi, match => {
+      const url = match.replace(/[.,;!?)\]]+$/, '');
+      const safe = escapeHtml(url);
+      return protect('<a href="' + safe + '" target="_blank" rel="noopener noreferrer">' + safe + '</a>') + match.slice(url.length);
     });
     value = escapeHtml(value)
       .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
       .replace(/__([^_\n]+)__/g, '<strong>$1</strong>')
       .replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
       .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      .replace(/(^|[^_])_([^_\n]+)_/g, '$1<em>$2</em>')
+      .replace(/(^|[^_])_([^_\n]+)_/g, '$1<em>$2</em>');
+    if (!standalone) value = value
       .replace(/\[FILE:(\d+)\]/gi, '<span class="ask-file-ref" role="button" tabindex="0" data-file-kind="FILE" data-file-n="$1" title="点击定位到对应引用来源">[文件 $1]</span>')
       .replace(/【依据(\d+)】/g, '<span class="ask-file-ref" role="button" tabindex="0" data-file-kind="DB" data-file-n="$1" title="查看回答依据">依据 $1</span>')
       .replace(/\[WEB:(\d+)\]/gi, '<span class="ask-file-ref" role="button" tabindex="0" data-file-kind="WEB" data-file-n="$1" title="点击定位到对应网页来源">[网页 $1]</span>');
-    protectedParts.forEach((html, index) => {
-      value = value.replace(`\u0000ASKMD${index}\u0000`, html);
-    });
-    return value;
+    return value.replace(/\u0000ASKMD(\d+)\u0000/g, (_, index) => protectedParts[index]);
   };
 
   const splitTableRow = line => {
     let value = line.trim();
     if (value.startsWith('|')) value = value.slice(1);
     if (value.endsWith('|')) value = value.slice(0, -1);
-    return value.split('|').map(cell => cell.trim());
+    // Match the Word writer: escaped pipes and pipes inside code are cell content.
+    const cells = [''];
+    for (const match of value.matchAll(/\x60[^\x60]*\x60|\\.|\||[^\x60\\|]+|./g)) {
+      const token = match[0];
+      if (token === '|') cells.push('');
+      else cells[cells.length - 1] += token === '\\|' ? '|' : token;
+    }
+    return cells.map(cell => cell.trim());
   };
   const isTableDivider = line => {
+    if (!line.includes('|')) return false;
     const cells = splitTableRow(line);
-    return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/.test(cell));
+    return cells.length <= 63 && cells.every(cell => /^:?-+:?$/.test(cell));
   };
   const isBlockStart = (lines, index) => {
     const line = lines[index] || '';
@@ -36228,7 +36695,8 @@ function renderAskMarkdown(text) {
       continue;
     }
 
-    if (rawLine.includes('|') && index + 1 < lines.length && isTableDivider(lines[index + 1])) {
+    if (rawLine.includes('|') && index + 1 < lines.length && isTableDivider(lines[index + 1]) &&
+        splitTableRow(rawLine).length === splitTableRow(lines[index + 1]).length) {
       const headers = splitTableRow(rawLine);
       const alignments = splitTableRow(lines[index + 1]).map(cell => {
         if (cell.startsWith(':') && cell.endsWith(':')) return 'center';
@@ -36238,7 +36706,9 @@ function renderAskMarkdown(text) {
       index += 2;
       const rows = [];
       while (index < lines.length && lines[index].trim() && lines[index].includes('|')) {
-        rows.push(splitTableRow(lines[index]));
+        const row = splitTableRow(lines[index]);
+        if (row.length !== headers.length) break;
+        rows.push(row);
         index += 1;
       }
       const headerHtml = headers.map((cell, cellIndex) => `<th style="text-align:${alignments[cellIndex] || 'left'}">${renderInline(cell)}</th>`).join('');
@@ -36285,6 +36755,55 @@ function renderAskMarkdown(text) {
   }
   return output.join('');
 }
+// Shared by AI Enhance and the WorkBuddy task composer.
+const CASE_HUB_QUESTIONS = {
+  'kb-views': {
+    group: 'views', title: '知识库观点', sources: '知识库 · 案件文件', kinds: ['knowledge', 'files'],
+    requiredKinds: ['knowledge'],
+    question: '检索与本案争议焦点相关的知识库文章，归纳正反双方观点并形成报告。',
+  },
+  'fada-views': {
+    group: 'views', title: '法答网观点', sources: '法答网 · 案件文件', kinds: ['fada', 'files'],
+    requiredKinds: ['fada'],
+    question: '检索与本案争议焦点相关的法答网精选问答，归纳正反双方观点并形成报告。',
+  },
+  'compare-views': {
+    group: 'views', title: '对照两库观点', sources: '知识库 · 法答网 · 案件文件', kinds: ['knowledge', 'fada', 'files'],
+    requiredKinds: ['knowledge', 'fada'],
+    question: '检索与本案争议焦点相关的知识库文章及法答网精选问答，归纳正反双方观点，列明分歧及其依据。',
+  },
+  'public-cases': {
+    group: 'cases', title: '检索支持类案', sources: '公开案例 · 知识库 · 法答网 · 案件文件',
+    kinds: ['knowledge', 'fada', 'files', 'publicweb'], requiredKinds: ['publicweb'], caseSide: true,
+    question: '基于互联网检索支持原告观点的类案，并形成案例检索报告。注明能够核验的案号、争点和裁判理由。',
+  },
+  'database-cases': {
+    group: 'cases', title: '联合检索类案', sources: '公开案例 · 专业案例库（需勾选） · 知识库 · 法答网 · 案件文件',
+    kinds: ['knowledge', 'fada', 'files', 'publicweb'], requiredKinds: ['publicweb'], caseSide: true, keepMcp: true,
+    question: '基于互联网及已勾选的专业法律数据库，检索支持原告观点的类案，按争点对照案例，并注明各条结论的出处。',
+  },
+  'adverse-cases': {
+    group: 'cases', title: '排查不利类案', sources: '公开案例 · 知识库 · 法答网 · 案件文件',
+    kinds: ['knowledge', 'fada', 'files', 'publicweb'], requiredKinds: ['publicweb'], caseSide: true,
+    question: '检索不利于原告观点的公开类案，说明不利理由、与本案的事实差异以及可补强的证据。',
+  },
+  'issue-evidence': {
+    group: 'preparation', title: '列出争点与证据缺口', sources: '案件文件', kinds: ['files'],
+    question: '仅依据本案材料列出争议焦点、双方主张、现有证据与对应出处，并标注仍待核实或补充的材料。',
+  },
+  'research-brief': {
+    group: 'preparation', title: '生成争点研究提纲', sources: '知识库 · 法答网 · 公开案例 · 案件文件',
+    kinds: ['knowledge', 'fada', 'files', 'publicweb'], requiredKinds: ['knowledge', 'fada', 'publicweb'], caseSide: true,
+    question: '结合案件材料、知识库及法答网梳理核心争点，并检索支持原告观点的公开类案。按争点列明现有证据、法律依据、裁判要点及待核实事项。',
+  },
+  'knowledge-pack': {
+    group: 'preparation', title: '导出研究知识包', sources: '知识库 · 法答网 · 案件文件',
+    kinds: ['knowledge', 'fada', 'files'], exportPack: true,
+    question: '从所选来源检索与本案争议相关的内容，将文章或问答原文导出为知识包。',
+  },
+};
+const CASE_HUB_QUESTION_GROUPS = {views: '观点梳理', cases: '类案检索', preparation: '研究与导出'};
+const CASE_HUB_SIDE_PATTERN = /(支持|不利于)(原告|被告)观点/;
 
 // ── 打开 / 关闭面板 ───────────────────────────
 
@@ -36373,54 +36892,6 @@ function _updateAskContextBar() {
   }
 }
 
-const CASE_HUB_QUESTIONS = {
-  'kb-views': {
-    group: 'views', title: '知识库观点', sources: '知识库 · 案件文件', kinds: ['knowledge', 'files'],
-    requiredKinds: ['knowledge'],
-    question: '检索与本案争议焦点相关的知识库文章，归纳正反双方观点并形成报告。',
-  },
-  'fada-views': {
-    group: 'views', title: '法答网观点', sources: '法答网 · 案件文件', kinds: ['fada', 'files'],
-    requiredKinds: ['fada'],
-    question: '检索与本案争议焦点相关的法答网精选问答，归纳正反双方观点并形成报告。',
-  },
-  'compare-views': {
-    group: 'views', title: '对照两库观点', sources: '知识库 · 法答网 · 案件文件', kinds: ['knowledge', 'fada', 'files'],
-    requiredKinds: ['knowledge', 'fada'],
-    question: '检索与本案争议焦点相关的知识库文章及法答网精选问答，归纳正反双方观点，列明分歧及其依据。',
-  },
-  'public-cases': {
-    group: 'cases', title: '检索支持类案', sources: '公开案例 · 知识库 · 法答网 · 案件文件',
-    kinds: ['knowledge', 'fada', 'files', 'publicweb'], requiredKinds: ['publicweb'], caseSide: true,
-    question: '基于互联网检索支持原告观点的类案，并形成案例检索报告。注明能够核验的案号、争点和裁判理由。',
-  },
-  'database-cases': {
-    group: 'cases', title: '联合检索类案', sources: '公开案例 · 专业案例库（需勾选） · 知识库 · 法答网 · 案件文件',
-    kinds: ['knowledge', 'fada', 'files', 'publicweb'], requiredKinds: ['publicweb'], caseSide: true, keepMcp: true,
-    question: '基于互联网及已勾选的专业法律数据库，检索支持原告观点的类案，按争点对照案例，并注明各条结论的出处。',
-  },
-  'adverse-cases': {
-    group: 'cases', title: '排查不利类案', sources: '公开案例 · 知识库 · 法答网 · 案件文件',
-    kinds: ['knowledge', 'fada', 'files', 'publicweb'], requiredKinds: ['publicweb'], caseSide: true,
-    question: '检索不利于原告观点的公开类案，说明不利理由、与本案的事实差异以及可补强的证据。',
-  },
-  'issue-evidence': {
-    group: 'preparation', title: '列出争点与证据缺口', sources: '案件文件', kinds: ['files'],
-    question: '仅依据本案材料列出争议焦点、双方主张、现有证据与对应出处，并标注仍待核实或补充的材料。',
-  },
-  'research-brief': {
-    group: 'preparation', title: '生成争点研究提纲', sources: '知识库 · 法答网 · 公开案例 · 案件文件',
-    kinds: ['knowledge', 'fada', 'files', 'publicweb'], requiredKinds: ['knowledge', 'fada', 'publicweb'], caseSide: true,
-    question: '结合案件材料、知识库及法答网梳理核心争点，并检索支持原告观点的公开类案。按争点列明现有证据、法律依据、裁判要点及待核实事项。',
-  },
-  'knowledge-pack': {
-    group: 'preparation', title: '导出研究知识包', sources: '知识库 · 法答网 · 案件文件',
-    kinds: ['knowledge', 'fada', 'files'], exportPack: true,
-    question: '从所选来源检索与本案争议相关的内容，将文章或问答原文导出为知识包。',
-  },
-};
-const CASE_HUB_QUESTION_GROUPS = {views: '观点梳理', cases: '类案检索', preparation: '研究与导出'};
-const CASE_HUB_SIDE_PATTERN = /(支持|不利于)(原告|被告)观点/;
 let askCaseHubVisionCheck = null;
 
 function openCaseHubKnowledge(caseId, caseTitle, scope, timelinePaths) {
@@ -36889,6 +37360,10 @@ function mountAskPanelInTab(tab, pageEl) {
     ? tab.data.historyKey : '';
   const savedEmptyCreatedAt = tab.data?.emptyCreatedAt;
   activateAskHistoryKey(savedHistoryKey, context);
+  if (savedHistoryKey && savedEmptyCreatedAt && !askQuarkChats.has(savedHistoryKey)) {
+    restoreAskQuarkScope(savedHistoryKey, tab.data?.quarkScope);
+  }
+  activateAskQuarkChat(savedHistoryKey);
   mount.appendChild(panel);
   panel.classList.add('open', 'fullscreen', 'ask-tabbed');
   updateAskPanelAccessibility();
@@ -36919,6 +37394,11 @@ function mountAskPanelInTab(tab, pageEl) {
         syncAskContextToActiveTab();
       }
     }
+    if (savedHistoryKey && getAskHistoryKey(context) === savedHistoryKey && askQuarkChats.has(savedHistoryKey)) {
+      activateAskQuarkChat(savedHistoryKey);
+      updateAskSourceModeUI();
+      renderAskSelectedFiles();
+    }
     renderAskHistory();
     renderAskHistoryIndex();
     recoverPendingAskTask();
@@ -36929,6 +37409,7 @@ function mountAskPanelInTab(tab, pageEl) {
 function detachAskPanelFromTab() {
   const panel = document.getElementById('ask-panel');
   if (!panel?.classList.contains('ask-tabbed')) return;
+  closeAskQuarkSuggestions();
   closeAskSkillMenu();
   document.body.appendChild(panel);
   panel.classList.remove('open', 'fullscreen', 'ask-tabbed', 'history-open');
@@ -37027,7 +37508,164 @@ async function loadAskWordCustomLayouts() {
   return askWordCustomLayouts;
 }
 
+function askWordLineDescription(fmt) {
+  if (fmt?.lineRule==='exact') return '固定 ' + fmt.line/20 + ' 磅';
+  if (fmt?.lineRule==='atLeast') return '最小 ' + fmt.line/20 + ' 磅';
+  return Number(((fmt?.line ?? 240)/240).toFixed(3)) + ' 倍行距';
+}
+
+function matchAskWordLayout(question,answer) {
+  const normalized=value=>String(value||'').replace(/\s+/g,'').toLowerCase();
+  const first=String(answer||'').trim().split('\n',1)[0].slice(0,100);
+  for (const text of [first,question]) {
+    const candidates=askWordCustomLayouts.filter(l=>l.document_type && normalized(text).includes(normalized(l.document_type)));
+    if (candidates.length) return candidates.sort((a,b)=>b.document_type.length-a.document_type.length)[0].id;
+  }
+  return 'legal_standard';
+}
+
+function wordSampleReport(form,layout,report) {
+  const panel=form.querySelector('.ask-word-sample-summary');
+  panel.replaceChildren();
+  const sample=layout.sample;
+  panel.hidden=!sample;
+  if (!sample) return;
+  const line=(tag,text,parent=panel)=>{
+    const item=document.createElement(tag);
+    item.textContent=text;
+    parent.append(item);
+    return item;
+  };
+  const names={title:'主标题',party:'当事人',partyDetail:'身份信息',partyEnd:'当事人组末行',
+    heading1:'一级标题',heading2:'二级标题',request:'请求项',requestNote:'请求附注',basis:'依据段',
+    factsHeading:'事实与理由标题',body:'正文',conclusion:'结语',salutation:'致送语',addressee:'受文单位',
+    signature:'落款',representative:'签署人',date:'日期',attachment:'附件说明'};
+  const roles=Object.keys(names).filter(key=>sample[key]);
+  const stats=[report && (report.mode==='ai'?'AI 辅助识别':'本机识别'), report && report.paragraphs+' 个段落',
+    roles.length+' 种段落格式', sample.number && '请求自动编号', sample.table && sample.table.widths.length+' 列表格'];
+  line('strong',stats.filter(Boolean).join(' · '));
+  const align={both:'两端对齐',center:'居中',right:'右对齐',end:'右对齐',distribute:'分散对齐',left:'左对齐'};
+  const priority=['title','party','request','body','signature'];
+  const describe=role=>{
+    const fmt=sample[role];
+    const indent=fmt.firstLineChars!=null ? fmt.firstLineChars/100+' 字符' : fmt.firstLine/20+' 磅';
+    return [names[role], fmt.eastAsia||fmt.ascii||'宋体',fmt.ascii!==fmt.eastAsia && fmt.ascii,
+      (fmt.sz||22)/2+' 磅', fmt.b && '加粗',align[fmt.jc] || '左对齐',askWordLineDescription(fmt),
+      (fmt.firstLineChars || fmt.firstLine) && '首行 '+indent, fmt.right && '右缩进 '+fmt.right/20+' 磅',
+      fmt.tailTabs && '末尾 '+fmt.tailTabs+' 个制表符',fmt.blankBefore && '前空 '+fmt.blankBefore+' 行'
+    ].filter(Boolean).join(' · ');
+  };
+  for (const role of priority) if (sample[role]) line('div',describe(role));
+  const more=roles.filter(r=>!priority.includes(r));
+  if (more.length || sample.table) {
+    const toggle=line('button','展开其余版式');
+    toggle.type='button';
+    toggle.className='ask-word-layout-create';
+    toggle.setAttribute('aria-expanded','false');
+    const details=line('div','');
+    details.hidden=true;
+    more.forEach(role=>line('div',describe(role),details));
+    if (sample.table) {
+      const table=sample.table;
+      line('div',['附表',table.cells.eastAsia||table.cells.ascii, table.cells.sz && table.cells.sz/2+' 磅',
+        '列宽按范本',table.mergeFirst && '首列空白单元格合并',table.total && '合计行合并'].filter(Boolean).join(' · '),details);
+    }
+    toggle.onclick=()=>{
+      details.hidden=!details.hidden;
+      toggle.setAttribute('aria-expanded',String(!details.hidden));
+      toggle.textContent=details.hidden?'展开其余版式':'收起其余版式';
+    };
+  }
+  if (sample.page?.logoWidth || sample.page?.useLogo) {
+    const label=line('label','');
+    label.className='check';
+    const logo=document.createElement('input');
+    logo.type='checkbox';
+    logo.name='sample_logo';
+    logo.checked=sample.page.useLogo;
+    label.append(logo,'页眉使用 Stella 设置中的律所标识，未设置时留空');
+  }
+  if (sample.version!==2) line('small','旧版范本未记录当事人、请求项和表格。返回版式列表，点「重新识别」并选择原范本即可补齐。');
+  line('small',[...(report?.warnings||[]),'仅保存格式。范本正文、页眉文字、印章和图片不会复制。'].join(' '));
+}
+
+function editedWordSample(original,next) {
+  if (!original?.sample) return;
+  const sample=next.sample=JSON.parse(JSON.stringify(original.sample));
+  const changed=key=>next[key]!==original[key];
+  for (const role of ['body','heading1','heading2','title']) {
+    if (!sample[role] && !Object.keys(next).some(k=>k.startsWith(role+'_') && changed(k))) continue;
+    const fmt=sample[role] ??= {};
+    if (changed(role+'_font')) fmt.eastAsia=next[role+'_font'];
+    if (changed(role+'_size')) fmt.sz=Math.round(2*next[role+'_size']);
+    if (role.startsWith('heading') && changed(role+'_bold')) fmt.b=next[role+'_bold'];
+    for (const key of ['before','after']) if (role!=='title' && changed(role+'_'+key)) {
+      fmt[key]=Math.round(next[role+'_'+key]*20);
+      delete fmt[key+'Lines'];
+    }
+  }
+  if (changed('first_line_chars')) {
+    delete sample.body.hanging;
+    delete sample.body.hangingChars;
+    sample.body.firstLineChars=Math.round(next.first_line_chars*100);
+    sample.body.firstLine=Math.round(next.first_line_chars*next.body_size*20);
+  }
+  if (changed('line_spacing')) {
+    sample.body.lineRule='exact';
+    sample.body.line=Math.round(next.line_spacing*20);
+  }
+}
+
+function attachWordSampleImport(modal) {
+  const file=modal.querySelector('.ask-word-sample-file');
+  const upload=modal.querySelector('.ask-word-sample-import');
+  const status=modal.querySelector('.ask-word-sample-status');
+  modal.chooseWordSample=layout=>{
+    if (upload.disabled) return;
+    file.replaceLayout=layout;
+    file.click();
+  };
+  upload.onclick=()=>modal.chooseWordSample(null);
+  file.onchange=async()=>{
+    const sample=file.files[0];
+    const existing=file.replaceLayout;
+    file.replaceLayout=null;
+    file.value='';
+    if (!sample) return;
+    if (!sample.name.toLowerCase().endsWith('.docx') || sample.size>16*1024*1024) {
+      status.textContent='请选择 16 MiB 以内的 Word .docx 范本。';
+      return;
+    }
+    const state=askWordExportState;
+    const mode=modal.querySelector('.ask-word-sample-ai').checked?'ai':'local';
+    upload.disabled=true;
+    status.textContent=mode==='ai'?'正在读取 Word 参数并判断段落层级…':'正在本机读取 Word 参数…';
+    try {
+      const response=await fetch('/api/preferences/word-export-layouts/recognize',{
+        method:'POST',body:sample,headers:{'X-Stella-Word-Sample':mode}
+      });
+      const data=await response.json().catch(()=>({}));
+      if (state!==askWordExportState) return;
+      if (!response.ok) throw new Error(data.detail||'识别未完成，请另存为 DOCX 后重试。');
+      status.textContent='';
+      if (existing) {
+        data.layout.id=existing.id;
+        data.layout.name=existing.name;
+        data.layout.document_type=existing.document_type||'';
+        if (existing.sample.page?.useLogo===false && data.layout.sample.page?.logoWidth) {
+          data.layout.sample.page.useLogo=false;
+        }
+      }
+      fillAskWordLayoutEditor(modal,data.layout,data);
+    } catch(e) {
+      if (state===askWordExportState) status.textContent=e.message;
+    } finally {upload.disabled=false;}
+  };
+}
+
 function askWordLayoutDescription(layout) {
+  if(layout.sample) return [layout.document_type && '自动用于'+layout.document_type,
+    layout.body_font+' '+layout.body_size+' 磅',askWordLineDescription(layout.sample.body),layout.sample.version!==2 && '旧版范本，建议重新识别'].filter(Boolean).join(' · ');
   const margins = layout.margins_cm || [];
   return `页面 ${Number(layout.page_size_cm?.[0] || 21)}×${Number(layout.page_size_cm?.[1] || 29.7)}cm；${layout.body_font || '仿宋'}；${Number(layout.line_spacing || 24)}磅行距；页边距 ${margins.map(Number).join('/')}cm`;
 }
@@ -37035,6 +37673,7 @@ function askWordLayoutDescription(layout) {
 function renderAskWordLayoutGrid(modal) {
   const grid = modal.querySelector('.ask-word-export-grid');
   const options = [
+    ...(askWordExportState?.manage ? [{id:'auto',title:'按文书类型自动匹配',badge:'推荐',description:'优先匹配文书标题和任务要求，未匹配时用标准法律文档。',previewTitle:'自动匹配',previewSubtitle:'根据已保存的版式选择',previewClass:'legal'}] : []),
     ...ASK_WORD_LAYOUT_OPTIONS.map(item => ({ ...item, title: askWordBuiltinNames[item.id] || item.title, custom: false })),
     ...askWordCustomLayouts.map(item => ({
       ...item, custom: true, title: item.name, badge: '自定义',
@@ -37043,25 +37682,47 @@ function renderAskWordLayoutGrid(modal) {
     })),
   ];
   grid.innerHTML = options.map(option => `
-    <div class="ask-word-layout-card${askWordExportState?.layout === option.id ? ' selected' : ''}" data-layout="${escapeAttr(option.id)}" role="button" tabindex="0" aria-pressed="${askWordExportState?.layout === option.id ? 'true' : 'false'}">
+    <div class="ask-word-layout-card${askWordExportState?.layout === option.id ? ' selected' : ''}" data-layout="${escapeHtml(option.id)}" role="button" tabindex="0" aria-pressed="${askWordExportState?.layout === option.id ? 'true' : 'false'}">
       <div class="ask-word-layout-copy">
         <strong>${escapeHtml(option.title)}${option.badge ? `<em>${escapeHtml(option.badge)}</em>` : ''}</strong>
         <small>${escapeHtml(option.description)}</small>
         <span class="ask-word-layout-selected">✓ 已选择</span>
         <span class="ask-word-layout-manage">
-          ${option.custom ? `<button type="button" data-edit-layout="${escapeAttr(option.id)}">编辑</button><button type="button" data-delete-layout="${escapeAttr(option.id)}">删除</button>` : `<button type="button" data-rename-layout="${escapeAttr(option.id)}" data-current-name="${escapeAttr(option.title)}">重命名</button>`}
+          ${option.id==='auto' ? '' : option.custom ? `<button type="button" data-edit-layout="${escapeHtml(option.id)}">编辑</button>${option.sample ? `<button type="button" data-relearn-layout="${escapeHtml(option.id)}">重新识别</button>` : ''}<button type="button" data-delete-layout="${escapeHtml(option.id)}">删除</button>` : `<button type="button" data-rename-layout="${escapeHtml(option.id)}" data-current-name="${escapeHtml(option.title)}">重命名</button>`}
         </span>
       </div>
-      <div class="ask-word-layout-preview ${escapeAttr(option.previewClass || 'custom')}">
+      <div class="ask-word-layout-preview ${escapeHtml(option.previewClass || 'custom')}">
         <b>${escapeHtml(option.previewTitle || option.title)}</b><i>${escapeHtml(option.previewSubtitle || 'Word 文档')}</i><span></span><span></span><span></span>
       </div>
     </div>`).join('');
 }
 
-function fillAskWordLayoutEditor(modal, layout = ASK_WORD_DEFAULT_CUSTOM_LAYOUT) {
+function fillAskWordLayoutEditor(modal, layout = ASK_WORD_DEFAULT_CUSTOM_LAYOUT, report = null) {
   const form = modal.querySelector('.ask-word-layout-editor-form');
   const value = { ...ASK_WORD_DEFAULT_CUSTOM_LAYOUT, ...layout };
   form.dataset.layoutId = layout.id || '';
+  form.originalLayout=layout;
+  wordSampleReport(form,layout,report);
+  const toggle=form.querySelector('.ask-word-adjust');
+  toggle.hidden=!layout.sample;
+  toggle.setAttribute('aria-expanded',String(!layout.sample));
+  form.classList.toggle('ask-word-compact',!!layout.sample);
+  toggle.textContent='核对或微调参数';
+  form.querySelector('[type=submit]').textContent=report?(layout.id?'确认更新此版式':'保存为常用版式'):'保存格式';
+  for (const field of form.querySelectorAll('input[type=number]')) {
+    field.dataset.bounds ??= JSON.stringify([field.min,field.max,field.step]);
+    [field.min,field.max,field.step]=JSON.parse(field.dataset.bounds);
+    if (layout.sample) {
+      field.step='any';
+      if (field.name.startsWith('margin_')) {field.min=0;field.max=20;}
+      else if (!field.name.startsWith('page_')) {
+        field.min=field.name.endsWith('_size')?1:0;
+        field.max=field.name.endsWith('_size')?100:1584;
+      }
+    }
+  }
+  const spacing=form.elements.namedItem('line_spacing');
+  spacing.parentElement.firstChild.nodeValue=layout.sample && layout.sample.body.lineRule!=='exact' ? '改为固定行距（可留空）':'固定行距';
   const set = (name, inputValue) => {
     const field = form.elements.namedItem(name);
     if (!field) return;
@@ -37072,20 +37733,26 @@ function fillAskWordLayoutEditor(modal, layout = ASK_WORD_DEFAULT_CUSTOM_LAYOUT)
     'title_font', 'title_size', 'first_line_chars', 'line_spacing', 'body_before', 'body_after',
     'heading1_before', 'heading1_after', 'heading2_before', 'heading2_after', 'heading1_bold', 'heading2_bold']
     .forEach(key => set(key, value[key]));
+  set('document_type',value.document_type||'');
+  form.elements.namedItem('document_type').oninput();
+  spacing.required=!layout.sample || layout.sample.body.lineRule==='exact';
+  if(!spacing.required) spacing.value='';
+  spacing.placeholder=layout.sample ? askWordLineDescription(layout.sample.body) : '';
   set('page_width', value.page_size_cm?.[0] ?? 21);
   set('page_height', value.page_size_cm?.[1] ?? 29.7);
   ['margin_top', 'margin_bottom', 'margin_left', 'margin_right'].forEach((key, index) => set(key, value.margins_cm?.[index] ?? [3, 2.5, 2.5, 2.5][index]));
-  modal.querySelector('.ask-word-layout-editor-title').textContent = layout.id ? '编辑自定义格式' : '新建导出格式';
+  modal.querySelector('.ask-word-layout-editor-title').textContent = report ? '核对范本版式' : layout.id ? '编辑自定义格式' : '新建导出格式';
   modal.querySelector('.ask-word-layout-editor').hidden = false;
-  form.elements.namedItem('name')?.focus();
+  form.elements.namedItem('name')?.focus({preventScroll:true});
+  modal.querySelector('.ask-word-layout-editor').scrollIntoView({block:'start'});
 }
 
 function readAskWordLayoutEditor(modal) {
   const form = modal.querySelector('.ask-word-layout-editor-form');
   const number = name => Number(form.elements.namedItem(name).value);
   const text = name => String(form.elements.namedItem(name).value || '').trim();
-  return {
-    name: text('name'), description: '用户自定义 Word 排版格式',
+  const next = {
+    document_type:text('document_type'), name: text('name'), description: '用户自定义 Word 排版格式',
     page_size_cm: [number('page_width'), number('page_height')],
     margins_cm: [number('margin_top'), number('margin_bottom'), number('margin_left'), number('margin_right')],
     body_font: text('body_font'), body_size: number('body_size'),
@@ -37096,8 +37763,13 @@ function readAskWordLayoutEditor(modal) {
     body_before: number('body_before'), body_after: number('body_after'),
     heading1_before: number('heading1_before'), heading1_after: number('heading1_after'),
     heading2_before: number('heading2_before'), heading2_after: number('heading2_after'),
-    accent: [0, 0, 0],
+    accent: form.originalLayout?.accent || [0, 0, 0],
   };
+  if(!text('line_spacing')) next.line_spacing=form.originalLayout.line_spacing;
+  editedWordSample(form.originalLayout,next);
+  const logo=form.elements.namedItem('sample_logo');
+  if (logo && next.sample?.page) next.sample.page.useLogo=logo.checked;
+  return next;
 }
 
 function ensureAskWordExportModal() {
@@ -37119,12 +37791,23 @@ function ensureAskWordExportModal() {
       <div class="ask-word-export-tip">
         选择格式后生成新的 Word 文件，不会修改当前回答。自定义格式保存后，可在所有 AI 增强页面重复使用。
       </div>
-      <div class="ask-word-export-toolbar"><button type="button" class="ask-word-layout-create">＋ 新建导出格式</button></div>
+      <div class="ask-word-export-toolbar">
+        <input type="file" class="ask-word-sample-file" accept=".docx" hidden>
+        <button type="button" class="ask-word-layout-create ask-word-sample-import">上传 Word 范本</button>
+        <button type="button" class="ask-word-layout-create ask-word-new">手动新建</button>
+        <label><input type="checkbox" class="ask-word-sample-ai" checked> AI 辅助识别层级</label>
+        <small>支持 .docx，最多 16 MiB。范本在本机解析。开启后仅将匿名排版特征发给 Stella 默认模型，可能产生费用。</small>
+        <small class="ask-word-sample-status" role="status"></small>
+      </div>
       <div class="ask-word-export-grid"></div>
       <section class="ask-word-layout-editor" hidden>
         <div class="ask-word-layout-editor-head"><strong class="ask-word-layout-editor-title">新建导出格式</strong><button type="button" class="ask-word-layout-editor-hide">收起</button></div>
         <form class="ask-word-layout-editor-form">
-          <div class="ask-word-field wide"><label>格式名称</label><input name="name" maxlength="40" required></div>
+          <div class="ask-word-field wide ask-word-sample-summary" hidden></div>
+          <label>版式名称<input name="name" maxlength="40" required></label>
+          <label>同类文书匹配词（留空仅手选）<input name="document_type" placeholder="例如 民事答辩状" minlength="2" maxlength="40"></label>
+          <small class="ask-word-field wide ask-word-match-note" role="status"></small>
+          <button type="button" class="ask-word-layout-create ask-word-adjust" hidden>核对或微调参数</button>
           <fieldset><legend>页面尺寸与页边距（厘米）</legend>
             <label>页面宽度<input name="page_width" type="number" min="10" max="50" step="0.1" required></label><label>页面高度<input name="page_height" type="number" min="10" max="50" step="0.1" required></label>
             <label>上边距<input name="margin_top" type="number" min="0.5" max="8" step="0.1" required></label><label>下边距<input name="margin_bottom" type="number" min="0.5" max="8" step="0.1" required></label><label>左边距<input name="margin_left" type="number" min="0.5" max="8" step="0.1" required></label><label>右边距<input name="margin_right" type="number" min="0.5" max="8" step="0.1" required></label>
@@ -37166,6 +37849,13 @@ function ensureAskWordExportModal() {
       }).catch(error => showToast(error.message || '重命名失败', 'error'));
       return;
     }
+    const relearn = event.target.closest('[data-relearn-layout]');
+    if (relearn) {
+      event.stopPropagation();
+      const layout=askWordCustomLayouts.find(item=>item.id===relearn.dataset.relearnLayout);
+      if (layout) modal.chooseWordSample(layout);
+      return;
+    }
     const editButton = event.target.closest('[data-edit-layout]');
     if (editButton) {
       event.stopPropagation();
@@ -37195,7 +37885,22 @@ function ensureAskWordExportModal() {
   grid.addEventListener('keydown', event => {
     if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-layout]')) event.target.click();
   });
-  modal.querySelector('.ask-word-layout-create').addEventListener('click', () => fillAskWordLayoutEditor(modal));
+  attachWordSampleImport(modal);
+  const adjust=modal.querySelector('.ask-word-adjust');
+  adjust.onclick=()=>{
+    const compact=adjust.form.classList.toggle('ask-word-compact');
+    adjust.textContent=compact?'核对或微调参数':'收起详细参数';
+    adjust.setAttribute('aria-expanded',String(!compact));
+  };
+  adjust.form.addEventListener('invalid',()=>{
+    if (adjust.form.classList.contains('ask-word-compact')) adjust.click();
+  },true);
+  const type=modal.querySelector('[name=document_type]');
+  type.oninput=()=>{
+    const other=askWordCustomLayouts.find(l=>l.document_type && l.document_type===type.value.trim() && l.id!==type.form.dataset.layoutId);
+    modal.querySelector('.ask-word-match-note').textContent=other ? '保存后将替代「'+other.name+'」作为该类型默认版式，原版式仍可手选。' : '';
+  };
+  modal.querySelector('.ask-word-new').addEventListener('click', () => fillAskWordLayoutEditor(modal));
   const hideEditor = () => { modal.querySelector('.ask-word-layout-editor').hidden = true; };
   modal.querySelector('.ask-word-layout-editor-hide').addEventListener('click', hideEditor);
   modal.querySelector('.ask-word-layout-editor-cancel').addEventListener('click', hideEditor);
@@ -37204,19 +37909,35 @@ function ensureAskWordExportModal() {
     const form = event.currentTarget;
     if (!form.reportValidity()) return;
     const id = form.dataset.layoutId;
-    const response = await fetch(`/api/preferences/word-export-layouts${id ? `/${encodeURIComponent(id)}` : ''}`, {
-      method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(readAskWordLayoutEditor(modal)),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) { showToast(data.detail || '保存格式失败', 'error'); return; }
-    await loadAskWordCustomLayouts();
-    askWordExportState.layout = data.layout.id;
-    hideEditor();
-    renderAskWordLayoutGrid(modal);
-    showToast('Word 格式已保存，可在所有 AI 增强页面使用', 'success');
+    const submit=form.querySelector('[type=submit]');
+    if(submit.disabled) return;
+    const state=askWordExportState;
+    submit.disabled=true;
+    try {
+      const response = await fetch(`/api/preferences/word-export-layouts${id ? `/${encodeURIComponent(id)}` : ''}`, {
+        method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(readAskWordLayoutEditor(modal)),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) { showToast(data.detail || '保存格式失败', 'error'); return; }
+      await loadAskWordCustomLayouts();
+      if(!state || state!==askWordExportState) return;
+      askWordExportState.layout = data.layout.id;
+      hideEditor();
+      renderAskWordLayoutGrid(modal);
+      if(state.manage) {
+        closeAskWordExportModal();
+        await state.onExport(data.layout.id);
+      } else modal.querySelector('[data-layout].selected')?.focus();
+      showToast('已保存常用版式，两个任务中心和 AI 增强均可使用', 'success');
+    } catch(error) {
+      if (state===askWordExportState) showToast(error.message || '版式未保存，请重试。','error');
+    } finally {submit.disabled=false;}
   });
   const close = () => closeAskWordExportModal();
+  modal.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing) { event.stopPropagation(); close(); }
+  });
   modal.querySelector('.ask-word-export-close').addEventListener('click', close);
   modal.querySelector('.ask-word-export-cancel').addEventListener('click', close);
   modal.addEventListener('click', event => { if (event.target === modal) close(); });
@@ -37225,7 +37946,8 @@ function ensureAskWordExportModal() {
     if (!state) return;
     const destination = modal.querySelector('input[name="ask-word-destination"]:checked')?.value || 'other';
     closeAskWordExportModal();
-    if (state.kind === 'research-single') await exportResearchQuestion(state.targetId, 'docx', state.buttonEl, state.layout);
+    if (state.onExport) await state.onExport(state.layout, destination);
+    else if (state.kind === 'research-single') await exportResearchQuestion(state.targetId, 'docx', state.buttonEl, state.layout);
     else if (state.kind === 'research-all') await exportAllResearchQuestions(state.targetId, 'docx', state.buttonEl, state.layout);
     else await exportAskAnswer(state.messageId, 'docx', state.buttonEl, state.layout, null, destination);
   });
@@ -37233,28 +37955,44 @@ function ensureAskWordExportModal() {
   return modal;
 }
 
-async function openAskWordExportModal(messageId, buttonEl) {
+async function openAskWordExportModal(messageId, buttonEl, task = null) {
   const modal = ensureAskWordExportModal();
-  askWordExportState = { kind: 'ask', messageId, buttonEl, layout: 'legal_standard' };
-  const record = loadAskHistory().find(item => item.id === messageId && item.role === 'ai');
+  const manage=!!task?.manage;
+  askWordExportState = { kind: task ? 'task' : 'ask', manage, messageId, buttonEl, layout: task?.layout || 'auto', onExport: task?.onExport };
+  modal.querySelector('#ask-word-export-title').textContent=manage?'常用文书版式':'选择 Word 排版格式';
+  modal.querySelector('.ask-word-export-tip').textContent=manage?'上传满意的样稿，核对后保存。以后生成同类文书时自动选用，也可下方指定本次版式。':'选择格式后生成新的 Word 文件。可上传范本，保存后供两个任务中心和 AI 增强共同使用。';
+  modal.querySelector('.ask-word-export-confirm').textContent=manage?'用于本次任务':'生成 Word';
+  modal.querySelector('.ask-word-sample-status').textContent='';
+  const record = task ? {caseLink:task} : loadAskHistory().find(item => item.id === messageId && item.role === 'ai');
   const caseId = Number(record?.caseLink?.caseId || record?.askContext?.files?.caseId || record?.askContext?.caseId || record?.focus_case_id || record?.case_id || 0);
   const destination = modal.querySelector('.ask-word-destination');
-  destination.hidden = false;
+  destination.hidden = manage;
   const caseOption = destination.querySelector('[value="case"]');
   caseOption.disabled = !(caseId > 0);
   destination.querySelector('[data-case-label]').textContent = caseId > 0 ? `绑定的案件文件夹 · ${record?.caseLink?.caseTitle || record?.askContext?.files?.caseTitle || '当前案件'}` : '绑定的案件文件夹（当前回答未关联案件）';
-  destination.querySelector(`[value="${caseId > 0 ? 'case' : 'other'}"]`).checked = true;
+  destination.querySelector(`[value="${(!task || task.destination === 'case') && caseId > 0 ? 'case' : 'other'}"]`).checked = true;
   try { await loadAskWordCustomLayouts(); } catch (error) { showToast(error.message, 'error'); }
+  if(!manage && askWordExportState.layout==='auto') {
+    const history=task?[]:loadAskHistory();
+    const index=history.findIndex(item=>item.id===messageId && item.role==='ai');
+    const question=task?.question || (index>0 ? history.slice(0,index).reverse().find(item=>item.role==='user')?.content : '');
+    askWordExportState.layout=matchAskWordLayout(question,task?.answer || record?.content);
+  }
   renderAskWordLayoutGrid(modal);
+  if (!modal.querySelector('[data-layout].selected')) {
+    askWordExportState.layout = 'legal_standard';
+    renderAskWordLayoutGrid(modal);
+  }
   modal.querySelector('.ask-word-layout-editor').hidden = true;
   modal.hidden = false;
   requestAnimationFrame(() => modal.classList.add('open'));
-  modal.querySelector('[data-layout]')?.focus();
+  modal.querySelector('[data-layout].selected')?.focus();
 }
 
 async function openResearchWordExportModal(scope, targetId, buttonEl) {
   if (!targetId) { showToast('未找到可导出的问答记录', 'error'); return; }
   const modal = ensureAskWordExportModal();
+  modal.querySelector('.ask-word-sample-status').textContent='';
   modal.querySelector('.ask-word-destination').hidden = true;
   askWordExportState = { kind: scope === 'all' ? 'research-all' : 'research-single', targetId, buttonEl, layout: 'legal_standard' };
   try { await loadAskWordCustomLayouts(); } catch (error) { showToast(error.message, 'error'); }
@@ -37268,6 +38006,7 @@ async function openResearchWordExportModal(scope, targetId, buttonEl) {
 function closeAskWordExportModal() {
   const modal = document.getElementById('ask-word-export-modal');
   if (!modal) return;
+  if (askWordExportState?.kind === 'task') askWordExportState.buttonEl?.focus({preventScroll:true});
   modal.classList.remove('open');
   modal.hidden = true;
   askWordExportState = null;
@@ -37294,7 +38033,7 @@ function renderAskArtifacts(container, record) {
       word.type = 'button';
       word.className = 'btn-secondary';
       word.textContent = '下载 Word';
-      word.addEventListener('click', () => exportAskAnswer(record.id, 'docx', word, 'legal_standard', artifact.index));
+      word.addEventListener('click', () => exportAskAnswer(record.id, 'docx', word, 'auto', artifact.index));
       header.appendChild(word);
     }
     card.appendChild(header);
@@ -37931,6 +38670,7 @@ function onAskInputCompositionEnd() {
 }
 
 function onAskInputKeydown(event) {
+  if (handleAskQuarkKey(event)) return;
   if (event.key !== 'Enter' || event.shiftKey) return;
   // WebKit may emit the confirmation key after compositionend, with no
   // isComposing flag. 229 is the legacy IME keyCode used by some input methods.
@@ -38535,7 +39275,9 @@ function askAnswerWithCoverage(data) {
     const counts = [];
     if (Number.isInteger(reading.discovered)) counts.push(`可处理 ${reading.discovered} 份`);
     if (Number.isInteger(reading.opened)) counts.push(`调阅 ${reading.opened} 份`);
-    if (reading.skipped_pages) counts.push(`${reading.skipped_pages} 页未识读`);
+    const partial = reading.partial_pages || 0;
+    if (partial) counts.push(`${partial} 页仅部分识读`);
+    if (reading.skipped_pages > partial) counts.push(`${reading.skipped_pages - partial} 页未识读`);
     if (reading.failed) counts.push(`${reading.failed} 份处理失败`);
     if (reading.unreadable) counts.push(`${reading.unreadable} 项不可读`);
     if (reading.unsupported) counts.push(`${reading.unsupported} 份格式不支持`);
@@ -39413,6 +40155,24 @@ async function sendAskQuestion(supplement = null) {
   const originalInput = input?.value || '';
   const question = supplement?.question || originalInput.trim();
   if (!question) return;
+  if (!supplement && !askContext && askSourceMode !== 'public_web_cases') {
+    const key = getAskHistoryKey(askContext);
+    if (askConversationTasks.has(key)) return;
+    const marker = question.search(/[@＠]夸克/);
+    if (marker >= 0 && isAskQuarkMention(question, marker) && (marker > 0 || askQuarkMention(input))) {
+      if (!askQuarkLookup?.current()) suggestAskQuarkItems(input);
+      showToast('请先在候选列表中选择夸克网盘材料，再发送问题。', 'info');
+      return;
+    }
+    const inDrive = getSelectedAskMcpSources().includes('quark_drive');
+    if (inDrive && /^(?:(?:这次|本次|本轮|请)\s*){0,2}(?:不要|别|不再|禁止|不用|无需)[^，。！？\n]{0,12}夸克/.test(question)) {
+      showToast('本对话仍启用了夸克网盘。请先移除材料或取消该来源。', 'warning');
+      return;
+    }
+    const intent = parseAskQuarkIntent(question, inDrive);
+    if (intent && !await prepareAskQuarkQuestion(input, intent)) return;
+    if (input.value !== originalInput || getAskHistoryKey(askContext) !== key) return;
+  }
   const originalContext = askContext;
   const requestContext = cloneAskContext(askContext);
   const requestKinds = requestContext?.type === 'combined' ? requestContext.kinds || [] : [];
@@ -39431,17 +40191,24 @@ async function sendAskQuestion(supplement = null) {
     return showToast('当前检索结果没有可用文章，请重新选择范围。', 'warning');
   }
 
-  const modelSelect = document.getElementById('ask-model-select');
-  if (modelSelect?.catalogReady) await modelSelect.catalogReady;
-  if (modelSelect && !modelSelect.value) {
-    return showToast('暂无可选模型，请先在 AI API 管理中启用模型。', 'warning');
-  }
-  const selectedModel = modelSelect?.value || DEFAULT_AI_ASK_MODEL;
-  const reasoningEffort = askReasoningForModel(selectedModel);
-  const noMemory = !!document.getElementById('memory-temporary')?.checked;
-  const requestSkillId = requestContext?.type === 'public_web_cases' ? '' : askSkillId;
+  const requestQuarkScope = askQuarkChats.get(requestHistoryKey);
   const requestSourceMode = requestContext?.type === 'case_database' ? 'case_database' : askSourceMode;
   const requestMcpSources = getSelectedAskMcpSources();
+  const driveOnly = requestSourceMode === 'mcp:quark_drive';
+  const modelSelect = document.getElementById('ask-model-select');
+  if (!driveOnly && modelSelect?.catalogReady) await modelSelect.catalogReady;
+  // Only the official-law lookup endpoint can decide whether an unmodeled query is exact.
+  const nationalOnly = !requestContext && !askSkillId && ['mcp:national_law', 'national_law_only'].includes(requestSourceMode);
+  if (nationalOnly && !modelSelect?.value && modelSelect?.catalogSync) await modelSelect.catalogSync;
+  const nationalLookupOnly = nationalOnly && modelSelect && !modelSelect.value &&
+    !Array.from(modelSelect.options).some(option => option.value);
+  if (!driveOnly && !nationalLookupOnly && modelSelect && !modelSelect.value) {
+    return showToast('暂无可选模型，请先在 AI API 管理中启用模型。', 'warning');
+  }
+  const selectedModel = nationalLookupOnly ? '' : modelSelect?.value || DEFAULT_AI_ASK_MODEL;
+  const reasoningEffort = driveOnly || nationalLookupOnly ? '' : askReasoningForModel(selectedModel);
+  const noMemory = nationalLookupOnly || requestMcpSources.includes('quark_drive') || !!document.getElementById('memory-temporary')?.checked;
+  const requestSkillId = driveOnly || requestContext?.type === 'public_web_cases' || askSkillId === ASK_SKILL_QUARK_DRIVE_ID ? '' : askSkillId;
   const unavailableMcpSources = getUnavailableSelectedAskMcpSources();
   if (unavailableMcpSources.length) {
     return showToast(`请取消当前不可用的 MCP 来源：${unavailableMcpSources.map(source => ASK_MCP_SOURCE_LABELS[source]).join('、')}`, 'warning');
@@ -39459,7 +40226,8 @@ async function sendAskQuestion(supplement = null) {
   const requestPreset = requestContext?.caseHub ? getActiveCaseHubQuestion(input) : null;
   const requestPresetId = requestPreset ? input.dataset.caseHubPreset : '';
   const requestStance = requestPreset?.caseSide ? caseHubPresetStance(question) : '';
-  const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput && !preparingFiles();
+  const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput && !preparingFiles()
+    && requestQuarkScope === askQuarkChats.get(requestHistoryKey) && requestSourceMode === askSourceMode;
   const requestFiles = requestContext?.type === 'combined' ? requestContext.files : requestContext;
   const folderMode = askCaseReadMode(requestFiles);
   const sameFolder = () => {
@@ -39469,7 +40237,7 @@ async function sendAskQuestion(supplement = null) {
       (!folderMode || (current.caseId === requestFiles.caseId && JSON.stringify(current.paths) === JSON.stringify(requestFiles.paths)));
   };
 
-  if (modelSelect?.selectedOptions[0]?.dataset.provider) {
+  if (!driveOnly && modelSelect?.selectedOptions[0]?.dataset.provider) {
     const sync = syncAskModelCatalog();
     if (sync) {
       const hint = setTimeout(() => {
@@ -39608,8 +40376,10 @@ async function sendAskQuestion(supplement = null) {
     const formData = new FormData();
     formData.append('question', requestSourceMode === 'case_database' ? buildCaseAiFocusedQuestion(question, requestContext) : question);
     formData.append('model', selectedModel);
+    if (nationalLookupOnly) formData.append('national_lookup_only', 'true');
     if (reasoningEffort) formData.append('reasoning_effort', reasoningEffort);
     formData.append('source_mode', requestContext?.type === 'combined' ? 'combined' : requestSourceMode);
+    if (requestMcpSources.includes('quark_drive')) formData.append('quark_items', JSON.stringify(requestQuarkScope?.items || []));
     if (caseChoice?.providers.length) {
       formData.append('case_channel', caseChoice.channel);
       formData.append('case_mcp_sources', caseChoice.providers.join(','));
@@ -39758,6 +40528,13 @@ async function sendAskQuestion(supplement = null) {
     const isReasoningModel = data.is_reasoning_model || false;
     if (data.memory_saved?.length) showToast('已更新长期记忆，可在“长期记忆”面板查看', 'success');
     const savedAnswer = await appendAskMessage('ai', askAnswerWithCoverage(data), sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
+    if (data.quark_drive_error && driveOnly && getAskHistoryKey(askContext) === requestHistoryKey && !input.value &&
+        /授权|登录|安装|组件|准备夸克网盘|Node\.js|Skill/.test(data.quark_drive_error)) {
+      input.value = originalInput;
+      autoResizeAskInput(input);
+      saveAskDraft(input);
+      showAskQuarkChoices(beginAskQuarkLookup(input), '请先检查夸克网盘连接，再重新发送。', [], true);
+    }
     const finalSave = askHistorySaveQueues.get(requestHistoryKey);
     if (finalSave) await finalSave;
     clearPendingAskTask(progressRequestId);
@@ -39769,7 +40546,7 @@ async function sendAskQuestion(supplement = null) {
     }
 
     // 如果后端触发了备用模型，提示用户
-    if (data.model_used && data.model_used !== selectedModel) {
+    if (data.model_used && data.model_used !== selectedModel && data.model_used !== '夸克网盘 AI 助手') {
       const fallbackLabel = ASK_MODEL_LABELS[data.model_used] || data.model_used;
       showToast(`⚡ 当前模型暂不可用，已自动切换为 ${fallbackLabel} 完成回答`, 'warning');
     }

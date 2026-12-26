@@ -11,6 +11,7 @@ from typing import Any, Dict, Iterable, List, Tuple
 
 import httpx
 
+from . import ai_config
 from .case_authority import sort_cases_by_authority
 from .case_issue import (
     build_fact_fingerprint,
@@ -59,14 +60,21 @@ def _codex_server_config(server_name: str) -> Tuple[str, str]:
 def server_config(kind: str) -> Tuple[str, str]:
     if kind not in _DEFAULT_URLS:
         raise ValueError("不支持的元典 MCP 类型")
-    prefix = f"YUANDIAN_{kind.upper()}_MCP"
-    url = os.environ.get(f"{prefix}_URL", "").strip()
-    authorization = os.environ.get("YUANDIAN_MCP_AUTHORIZATION", "").strip()
-    if not url or not authorization:
-        configured_url, configured_authorization = _codex_server_config(f"yuandian-{kind}")
-        url = url or configured_url
-        authorization = authorization or configured_authorization
-    return url or _DEFAULT_URLS[kind], authorization
+    local = ai_config._local_ai_secrets
+    url_name = f"YUANDIAN_{kind.upper()}_MCP_URL"
+    key_name = "YUANDIAN_MCP_AUTHORIZATION"
+    url = os.environ.get(url_name, getattr(local, url_name, "")).strip()
+    authorization = os.environ.get(key_name, getattr(local, key_name, "")).strip()
+    # 旧版在保存其他服务时也会写入空密钥。只有明确清除授权才关闭旧配置回退。
+    if authorization or key_name in os.environ or getattr(local, "YUANDIAN_MCP_DISABLE_CODEX_FALLBACK", "") == "1":
+        return url or _DEFAULT_URLS[kind], authorization
+
+    # 旧配置的地址和授权必须成对使用，不能用一个来源的密钥访问另一个地址。
+    profile_url, profile_key = _codex_server_config(f"yuandian-{kind}")
+    profile_url = profile_url or _DEFAULT_URLS[kind]
+    if url and url != profile_url:
+        return url, ""
+    return profile_url, profile_key
 
 
 def source_status(kind: str) -> Dict[str, Any]:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
+from itertools import zip_longest
 from pathlib import Path
 from typing import Optional
 
@@ -230,6 +232,50 @@ def _fada_score_item(item: dict, tokens: list[str], search_field: str = "all") -
         if snippet:
             snippets.append(snippet)
     return score, snippets
+
+
+def rank_fada_answers(question, scoped, *, plan_tasks, explicit, exhaustive, limit, budget):
+    """Balance verified subquestions under one scoring pass for either answer route."""
+    tokens = _fada_query_tokens(question)
+    task_tokens = []
+    if plan_tasks and len(plan_tasks) >= 2 and len(tokens) >= 4:
+        groups = [_fada_query_tokens(task) for task in plan_tasks]
+        term_uses = Counter(token for group in groups for token in group)
+        groups = [[token for token in group if term_uses[token] == 1] for group in groups]
+        if sum(bool(group) for group in groups) >= 2:
+            interleaved = (token for row in zip_longest(*groups) for token in row if token is not None)
+            lead = tokens[:len(tokens) // 2]
+            tokens = list(dict.fromkeys([*lead, *interleaved, *tokens]))[:len(tokens)]
+            selected_tokens = set(tokens)
+            task_tokens = [terms for group in groups if len(terms := selected_tokens.intersection(group)) >= 2]
+    scored = []
+    for item in scoped:
+        score, snippets = _fada_score_item(dict(item), tokens, "all")
+        hit_tokens = set()
+        for snippet in snippets:
+            hit_tokens.update(snippet.get("tokens", []))
+        lanes = sum(1 << index for index, terms in enumerate(task_tokens) if len(terms & hit_tokens) >= 2)
+        scored.append((score, len(hit_tokens), lanes, item))
+    scored.sort(key=lambda row: (-row[0], row[3].get("idx", 0)))
+    # 与法答网单独问答一致：明确勾选时放宽，否则要求真正的相关性，
+    # 避免把不相关答问塞进组合回答。
+    threshold = 1 if explicit else 8
+    ranked = [(lanes, item) for score, hits, lanes, item in scored
+              if score >= threshold and (explicit or len(tokens) < 3 or hits >= 2)]
+    if explicit and (not ranked or exhaustive):
+        # A manually scoped comparison may use no word from one of the selected answers.
+        ranked = [(lanes, item) for _score, _hits, lanes, item in scored]
+        if exhaustive and sum(len(i.get('answer') or '') + len(i.get('question') or '') + 200
+                              for i in scoped) <= budget:
+            limit = len(scoped)
+    chosen = []
+    for lane in range(len(task_tokens)):
+        bit = 1 << lane
+        best = next((index for index, (matches, _) in enumerate(ranked) if matches & bit), None)
+        if best is not None and best not in chosen:
+            chosen.append(best)
+    order = list(dict.fromkeys([*chosen, *range(min(limit, len(ranked)))]))[:limit]
+    return [ranked[index][1] for index in order], len(ranked)
 
 
 def _filter_fada_items(

@@ -114,6 +114,14 @@
       -webkit-backdrop-filter:none; backdrop-filter:none; font-size:12px;
     }
     html.archive-picker .statusbar .path-list { font-size:11px; }
+    html.timeline-live-picker .archive-picker-actions { display:none; }
+    html.timeline-live-picker .statusbar { display:flex; gap:var(--apex-space-2); padding-inline:var(--apex-space-3); }
+    html.timeline-live-picker .selection-summary { font-size:12px; white-space:normal; }
+    html.timeline-live-picker .path-summary { display:none; }
+    html.timeline-live-picker .column:only-child { min-width:100%; }
+    html.timeline-live-picker .column { min-width:min(var(--column-width),100%); }
+    html.timeline-live-picker .column:last-child { flex-basis:min(var(--column-width),100%); }
+    html.timeline-live-picker .archive-file-status { background:var(--apex-surface-muted); color:var(--apex-text-secondary); }
     @media(max-width:760px) {
       html.archive-picker .statusbar.multiple-selection {
         grid-template-columns:minmax(100px,1fr) minmax(0,1.6fr);
@@ -146,7 +154,9 @@
   <script defer src="/static/automation-filing-menus.js?v=20261215settings"></script>
   <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
-<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script></head>
+<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=31e77b51d075fe59">
+  <script defer src="/static/workbuddy-entry.js?v=c423c2e03cbe0395"></script>
+</head>
 <body>
 <main class="app">
   <header class="titlebar">
@@ -240,7 +250,9 @@
   function isWorkflowOutput(item){
     return workflowPicker&&!workflowFoldersOnly&&state.workOutputNames?.some(name=>item.path===name||item.path.startsWith(name+'/'));
   }
+  let timelineSelection = null;
   function archiveItemSelectable(item){
+    if (timelineSelection && analyzedPaths.has(item.path)) return false;
     return !isWorkflowOutput(item)&&(!workflowFoldersOnly||item.is_directory)&&(!item.is_directory||(workflowPicker&&workflowAllowFolders))&&(!workflowAiOnly||item.ai_supported);
   }
   // The manager keeps its editing and drag targets. In pickers a folder's
@@ -256,11 +268,13 @@
       checkClass: 'workflow-file-check', openClass: 'workflow-folder-link',
       nameClass: search ? 'search-row-name' : 'file-name',
       data: {index, dir: item.is_directory ? '1' : '0'},
+      mixed: timelineSelection && item.is_directory && !checked && [...state.selected.keys()].some(path => path.startsWith(item.path+'/')),
       selectable, checked, checkLabel: '选中 ' + item.name, openLabel: item.name, title: item.path,
       detail: search ? parentPath(item.path) || '案件根目录' : '',
       meta: search ? item.kind : item.is_directory ? '' : itemMeta(item),
       iconHtml: item.is_symlink ? icons.link : item.is_directory ? finderFolderIcon(item.finder_tags) : '',
-      extraHtml: finderTagHtml(item.finder_tags) + archiveStatusHtml(item),
+      extraHtml: finderTagHtml(item.finder_tags) + (timelineSelection && analyzedPaths.has(item.path)
+        ? '<span class="archive-file-status">已分析</span>' : archiveStatusHtml(item)),
       column: !search,
     });
   }
@@ -332,7 +346,7 @@
       }
     }else{
       if(!additive&&!workflowMultiple)state.selected.clear();
-      if(additive&&state.selected.has(item.path))state.selected.delete(item.path);
+      if((additive||timelineSelection)&&state.selected.has(item.path))state.selected.delete(item.path);
       else state.selected.set(item.path,item);
       state.selectionAnchor={scope,path:item.path};
     }
@@ -361,6 +375,13 @@
   function selectedItems(){const selected=[...state.selected.values()];return selected.length?selected:(state.active?[state.active]:[])}
   function itemFullPath(item){return item?.path?absolutePath(item.path):(state.binding?.real_path||'')}
   function updateActions(){const files=archivePicker?[...state.selected.values()].filter(archiveItemSelectable):selectedItems(),one=files.length===1,multiple=files.length>1,statusbar=document.querySelector('.statusbar'),selectionSummary=$('selectionSummary'),pathSummaryEl=$('pathSummary');
+    if (timelineSelection) {
+      ApexFilePicker.sync($('workspace'));
+      $('backBtn').disabled = !state.searchQuery && state.columns.length <= 1;
+      selectionSummary.textContent = '点文件夹展开，勾选文件夹可批量加入。双击文件预览。';
+      statusbar.classList.remove('multiple-selection');
+      return;
+    }
     if (archivePicker) {
       const count = $('archiveSelectionCount'), text = `已选 ${files.length} 项`;
       if (count.textContent !== text) count.textContent = text;
@@ -370,7 +391,7 @@
   async function refreshColumns(){if(!state.binding?.bound||state.rename)return;const paths=state.columns.map(c=>c.path);for(let i=0;i<paths.length;i++){try{const data=await api(`/api/case-manager/cases/${caseId}/local-files/list?path=${encodeURIComponent(paths[i])}&show_hidden=${state.showHidden?'true':'false'}`);state.workOutputNames=data.work_output_names||[data.work_output_name||state.binding?.subdirs?.ai_answer].filter(Boolean);state.columns[i]={path:data.path,folderFinderTags:data.folder_finder_tags||[],items:data.items||[]}}catch(_){state.columns=state.columns.slice(0,i);break}}for(const [path] of state.selected){
       const parent=state.columns.find(column=>column.path===parentPath(path));
       const found=parent?.items.some(item=>item.path===path)||state.searchResults.some(item=>item.path===path);
-      if(!found&&(!workflowMultiple||parent))state.selected.delete(path);
+      if(!timelineSelection&&!found&&(!workflowMultiple||parent))state.selected.delete(path);
     }
     if(workflowMultiple)notifyArchiveSelection();
     if(state.searchQuery)return performSearch();renderColumns()}
@@ -404,7 +425,30 @@
   function startColumnResize(event){const handle=event.target.closest?.('.column-resizer');if(!handle||event.button!==0)return;const column=handle.closest('.column');if(!column)return;event.preventDefault();event.stopPropagation();const path=column.dataset.columnPath||'',startX=event.clientX,startWidth=columnWidth(path);let width=startWidth;handle.classList.add('resizing');document.body.style.cursor='col-resize';const previousUserSelect=document.body.style.userSelect;document.body.style.userSelect='none';const move=moveEvent=>{width=clampColumnWidth(startWidth+moveEvent.clientX-startX);column.style.setProperty('--column-width',`${width}px`)};const finish=()=>{handle.classList.remove('resizing');document.body.style.cursor='';document.body.style.userSelect=previousUserSelect;removeEventListener('pointermove',move,true);removeEventListener('pointerup',finish,true);removeEventListener('pointercancel',finish,true);removeEventListener('blur',finish,true);state.columnWidths[columnWidthKey(path)]=width;savePreferences()};addEventListener('pointermove',move,true);addEventListener('pointerup',finish,true);addEventListener('pointercancel',finish,true);addEventListener('blur',finish,true)}
   function itemForSelectionRow(row){const path=row.dataset.path;if(row.classList.contains('search-row'))return state.searchResults.find(item=>item.path===path);const index=Number(row.closest('.column')?.dataset.column||0);return findItem(index,path)}
   function archiveSelectedPaths(){return [...state.selected.values()].filter(archiveItemSelectable).map(item=>item.path)}
-  function notifyArchiveSelection(){if(!archivePicker)return;const paths=archiveSelectedPaths();parent.postMessage({type:pickerEvent('apex:archive-selection'),version:1,caseId,paths},location.origin)}
+  // Timeline checkboxes mirror the workbench list, including off-screen files.
+  // Only send user changes. A folder expands to individual files in the host.
+  function applyTimelineSelection({paths, folders = []}) {
+    const directories = new Set(folders);
+    const previous = state.selected;
+    state.selected = new Map([...paths, ...folders].map(path => [path, previous.get(path) ||
+      {path, name:path.split('/').pop(), is_directory:directories.has(path)}]));
+    timelineSelection = new Set(state.selected.keys());
+    syncSelectionClasses();
+  }
+  function notifyArchiveSelection(){
+    if(!archivePicker)return;
+    const paths=archiveSelectedPaths();
+    const message = {type:pickerEvent('apex:archive-selection'),version:1,caseId,paths};
+    if (timelineSelection) {
+      if (document.querySelector('.selection-marquee')) return;
+      const added = paths.filter(path => !timelineSelection.has(path));
+      const removed = [...timelineSelection].filter(path => !state.selected.has(path));
+      if (!added.length && !removed.length) return;
+      timelineSelection = new Set(paths);
+      message.changes = {added, removed, folders:added.filter(path => state.selected.get(path).is_directory)};
+    }
+    parent.postMessage(message,location.origin);
+  }
   function syncSelectionClasses(){
     document.querySelectorAll('.file-row,.search-row').forEach(row=>{
       const index=Number(row.closest('.column')?.dataset.column??-1);
@@ -413,6 +457,10 @@
       const checked=state.selected.has(path) && (!archivePicker || !!checkbox);
       const pathActive=index>=0&&state.columns[index+1]?.path===path;
       if(checkbox)checkbox.checked=checked;
+      if (checkbox && timelineSelection && row.dataset.dir === '1') {
+        checkbox.removeAttribute('data-mixed');
+        checkbox.indeterminate = !checked && [...state.selected.keys()].some(file => file.startsWith(path+'/'));
+      }
       row.classList.toggle('checked',checked);
       row.classList.toggle('path-active',pathActive);
       row.classList.toggle('active',!workflowMultiple&&(!archivePicker||checked)&&state.active?.path===path&&!pathActive);
@@ -420,7 +468,7 @@
     updateActions();
     notifyArchiveSelection();
   }
-  function startMarqueeSelection(event){if(workflowSingle||event.button!==0||event.target.closest('.file-row,.search-row,.column-head,.search-head,.column-resizer'))return;const list=event.target.closest('.column-list,.search-list');if(!list)return;event.preventDefault();const startX=event.clientX,startY=event.clientY,additive=workflowMultiple||event.metaKey||event.ctrlKey,base=additive?new Map(state.selected):new Map();if(!additive){state.selected.clear();state.active=null;syncSelectionClasses()}const marquee=document.createElement('div');marquee.className='selection-marquee';document.body.appendChild(marquee);const move=moveEvent=>{const left=Math.min(startX,moveEvent.clientX),top=Math.min(startY,moveEvent.clientY),right=Math.max(startX,moveEvent.clientX),bottom=Math.max(startY,moveEvent.clientY);Object.assign(marquee.style,{left:left+'px',top:top+'px',width:(right-left)+'px',height:(bottom-top)+'px'});state.selected=new Map(base);let last=null;list.querySelectorAll('.file-row,.search-row').forEach(row=>{const box=row.getBoundingClientRect();if(box.right>=left&&box.left<=right&&box.bottom>=top&&box.top<=bottom){const item=itemForSelectionRow(row);if(item&&(!workflowMultiple||(!item.is_directory&&archiveItemSelectable(item)))){state.selected.set(item.path,item);last=item}}});state.active=last||[...state.selected.values()].pop()||null;syncSelectionClasses()};const up=()=>{marquee.remove();removeEventListener('pointermove',move,true);removeEventListener('pointerup',up,true);if(state.active){const scope=list.classList.contains('search-list')?'search':`column:${list.closest('.column')?.dataset.columnPath||''}`;state.selectionAnchor={scope,path:state.active.path}}};addEventListener('pointermove',move,true);addEventListener('pointerup',up,true)}
+  function startMarqueeSelection(event){if(workflowSingle||event.button!==0||event.target.closest('.file-row,.search-row,.column-head,.search-head,.column-resizer'))return;const list=event.target.closest('.column-list,.search-list');if(!list)return;event.preventDefault();const startX=event.clientX,startY=event.clientY,additive=workflowMultiple||event.metaKey||event.ctrlKey,base=additive?new Map(state.selected):new Map();if(!additive){state.selected.clear();state.active=null;syncSelectionClasses()}const marquee=document.createElement('div');marquee.className='selection-marquee';document.body.appendChild(marquee);const move=moveEvent=>{const left=Math.min(startX,moveEvent.clientX),top=Math.min(startY,moveEvent.clientY),right=Math.max(startX,moveEvent.clientX),bottom=Math.max(startY,moveEvent.clientY);Object.assign(marquee.style,{left:left+'px',top:top+'px',width:(right-left)+'px',height:(bottom-top)+'px'});state.selected=new Map(base);let last=null;list.querySelectorAll('.file-row,.search-row').forEach(row=>{const box=row.getBoundingClientRect();if(box.right>=left&&box.left<=right&&box.bottom>=top&&box.top<=bottom){const item=itemForSelectionRow(row);if(item&&(!workflowMultiple||(!item.is_directory&&archiveItemSelectable(item)))){state.selected.set(item.path,item);last=item}}});state.active=last||[...state.selected.values()].pop()||null;syncSelectionClasses()};const up=()=>{marquee.remove();if(timelineSelection)notifyArchiveSelection();removeEventListener('pointermove',move,true);removeEventListener('pointerup',up,true);if(state.active){const scope=list.classList.contains('search-list')?'search':`column:${list.closest('.column')?.dataset.columnPath||''}`;state.selectionAnchor={scope,path:state.active.path}}};addEventListener('pointermove',move,true);addEventListener('pointerup',up,true)}
   window.dragStart=function(event,encoded){if(archivePicker){event.preventDefault();return}const path=decodeURIComponent(encoded);if(!state.selected.has(path)){const item=state.columns.flatMap(c=>c.items).find(x=>x.path===path);state.selected.clear();if(item)state.selected.set(path,item)}event.dataTransfer.setData('text/case-file-paths',JSON.stringify(selectedItems().map(x=>x.path)));event.dataTransfer.effectAllowed='move'}
   window.dragOver=function(event){if(event.currentTarget.dataset.dir==='1'){event.preventDefault();event.currentTarget.classList.add('drop-target')}}
   window.dropItem=async function(event,encoded,isDir){if(archivePicker)return;event.currentTarget.classList.remove('drop-target');if(!isDir)return;event.preventDefault();try{const paths=JSON.parse(event.dataTransfer.getData('text/case-file-paths')||'[]');await performMove(paths,decodeURIComponent(encoded),true);state.selected.clear();await refreshColumns();notify('移动完成')}catch(e){notify(e.message)}}
@@ -513,7 +561,23 @@
   $('archiveAssignmentMenu').addEventListener('keydown',event=>{const buttons=[...$('archiveAssignmentMenu').querySelectorAll('button:not(:disabled)')];const index=buttons.indexOf(document.activeElement);if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeAssignmentMenu(true);}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus();}else if(event.key==='Tab')closeAssignmentMenu(true);});
   document.addEventListener('pointerdown',event=>{if(!event.target.closest('.archive-picker-actions,#archiveAssignmentMenu'))closeAssignmentMenu();});
   addEventListener('resize',()=>{if(!$('archiveAssignmentMenu').hidden)positionAssignmentMenu();});
-  addEventListener('message',event=>{if(!archivePicker||event.origin!==location.origin||event.source!==parent||Number(event.data?.caseId)!==caseId)return;if(workflowPicker&&event.data.type==='apex:workflow-visibility'&&event.data.version===1){workflowActive=event.data.active===true;if(!workflowActive)closeAssignmentMenu();startEvents();if(workflowActive)refreshColumns();return;}if(event.data.type===pickerEvent('apex:archive-status')){closeAssignmentMenu();state.archiveStatuses=event.data.statuses&&typeof event.data.statuses==='object'?event.data.statuses:{};state.archiveCategories=Array.isArray(event.data.categories)?event.data.categories:[];workflowAllowFolders=workflowPicker&&event.data.allowFolders===true;workflowFoldersOnly=workflowPicker&&event.data.foldersOnly===true;if(workflowFoldersOnly&&Array.isArray(event.data.selectedPaths)){state.selected.clear();for(const path of event.data.selectedPaths){if(typeof path==='string'&&path&&!path.startsWith('/')&&!path.split('/').some(part=>part==='..'||part==='.'))state.selected.set(path,{path,name:path.split('/').pop(),is_directory:true});}}workflowAiOnly=workflowPicker&&event.data.aiOnly===true;workflowMultiple=workflowPicker&&event.data.allowMultiple===true;workflowSingle=workflowPicker&&event.data.singleSelection===true;document.documentElement.classList.toggle('workflow-multi-picker',workflowMultiple||workflowSingle);analyzedPaths=new Set(Array.isArray(event.data.analyzedPaths)?event.data.analyzedPaths.filter(path=>typeof path==='string'):[]);document.documentElement.classList.toggle('timeline-picker',workflowAllowFolders);$('hideAnalyzedControl').hidden=!workflowAllowFolders||workflowFoldersOnly||event.data.eventSource===true;if(workflowPicker)$('archiveAssignBtn').textContent=workflowFoldersOnly?'确认选择':event.data.eventSource===true?'关联所选材料':workflowMultiple?'添加所选材料':'添加到本次任务';if(!workflowAllowFolders){hideAnalyzed=false;$('hideAnalyzed').checked=false;}if(hideAnalyzed){for(const [path,item] of state.selected)if(!item.is_directory&&analyzedPaths.has(path))state.selected.delete(path);}renderColumns();syncSelectionClasses()}else if(event.data.type===pickerEvent('apex:archive-clear-selection')){state.selected.clear();state.active=null;syncSelectionClasses()}});
+  addEventListener('message',event=>{if(!archivePicker||event.origin!==location.origin||event.source!==parent||Number(event.data?.caseId)!==caseId)return;if(workflowPicker&&event.data.type==='apex:workflow-visibility'&&event.data.version===1){workflowActive=event.data.active===true;if(!workflowActive)closeAssignmentMenu();startEvents();if(workflowActive)refreshColumns();return;}
+    if (timelineSelection && event.data.type === 'apex:workflow-selection' && event.data.version === 1) {
+      applyTimelineSelection(event.data);
+      return;
+    }
+    if(event.data.type===pickerEvent('apex:archive-status')){closeAssignmentMenu();state.archiveStatuses=event.data.statuses&&typeof event.data.statuses==='object'?event.data.statuses:{};state.archiveCategories=Array.isArray(event.data.categories)?event.data.categories:[];workflowAllowFolders=workflowPicker&&event.data.allowFolders===true;workflowFoldersOnly=workflowPicker&&event.data.foldersOnly===true;if(workflowFoldersOnly&&Array.isArray(event.data.selectedPaths)){state.selected.clear();for(const path of event.data.selectedPaths){if(typeof path==='string'&&path&&!path.startsWith('/')&&!path.split('/').some(part=>part==='..'||part==='.'))state.selected.set(path,{path,name:path.split('/').pop(),is_directory:true});}}workflowAiOnly=workflowPicker&&event.data.aiOnly===true;workflowMultiple=workflowPicker&&event.data.allowMultiple===true;workflowSingle=workflowPicker&&event.data.singleSelection===true;document.documentElement.classList.toggle('workflow-multi-picker',workflowMultiple||workflowSingle);analyzedPaths=new Set(Array.isArray(event.data.analyzedPaths)?event.data.analyzedPaths.filter(path=>typeof path==='string'):[]);document.documentElement.classList.toggle('timeline-picker',workflowAllowFolders);$('hideAnalyzedControl').hidden=!workflowAllowFolders||workflowFoldersOnly||event.data.eventSource===true;if(workflowPicker)$('archiveAssignBtn').textContent=workflowFoldersOnly?'确认选择':event.data.eventSource===true?'关联所选材料':workflowMultiple?'添加所选材料':'添加到本次任务';
+    const live = workflowMultiple && workflowAllowFolders && event.data.version === 1 && event.data.timelineSelection;
+    document.documentElement.classList.toggle('timeline-live-picker', !!live);
+    if (live) {
+      $('hideAnalyzedControl').hidden = !analyzedPaths.size;
+      applyTimelineSelection(live);
+    } else if (timelineSelection) {
+      timelineSelection = null;
+      state.selected.clear();
+      state.active = null;
+    }
+    if(!workflowAllowFolders || live && !analyzedPaths.size){hideAnalyzed=false;$('hideAnalyzed').checked=false;}if(hideAnalyzed){for(const [path,item] of state.selected)if(!item.is_directory&&analyzedPaths.has(path))state.selected.delete(path);}renderColumns();syncSelectionClasses()}else if(event.data.type===pickerEvent('apex:archive-clear-selection')){state.selected.clear();state.active=null;syncSelectionClasses()}});
   $('hideAnalyzed').onchange=()=>{hideAnalyzed=workflowAllowFolders&&$('hideAnalyzed').checked;if(hideAnalyzed){for(const [path,item] of state.selected)if(!item.is_directory&&analyzedPaths.has(path))state.selected.delete(path);if(state.active&&!state.active.is_directory&&analyzedPaths.has(state.active.path))state.active=null;}state.selectionAnchor=null;renderColumns();syncSelectionClasses();};
   $('sortKey').onchange=()=>{state.sortKey=$('sortKey').value;savePreferences();renderColumns()};$('sortDirection').onclick=()=>{state.direction=state.direction==='asc'?'desc':'asc';renderSortDirection();savePreferences();renderColumns()};$('showHidden').onchange=async()=>{state.showHidden=$('showHidden').checked;savePreferences();await refreshColumns()};$('fileSearch').oninput=scheduleSearch;$('fuzzySearch').onchange=()=>{if($('fileSearch').value.trim())performSearch(true)};$('backBtn').onclick=()=>{if(state.searchQuery){$('fileSearch').value='';performSearch()}else if(state.columns.length>1){state.columns.pop();state.active=null;renderColumns()}};$('finderBtn').onclick=()=>api(`/api/case-manager/cases/${caseId}/folder-binding/open`,{method:'POST'}).catch(e=>notify(e.message));$('bindBtn').onclick=chooseFolder;$('openBtn').onclick=()=>{const item=selectedItems()[0];if(item)openItem(encodeURIComponent(item.path))};$('renameBtn').onclick=renameSelected;$('moveBtn').onclick=moveSelected;$('trashBtn').onclick=trashSelected;$('askBtn').onclick=prepareAI;
   function forwardCommandKey(eventType,repeat=false,code='',keyLocation=0){if(parent===window)return;parent.postMessage({type:'openPagesCommandKey',eventType,repeat:!!repeat,code,location:keyLocation},location.origin)}

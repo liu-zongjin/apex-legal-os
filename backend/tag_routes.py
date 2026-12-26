@@ -260,13 +260,7 @@ def create_router(get_db: Callable[[], sqlite3.Connection]) -> APIRouter:
                 for name in facet_deletes["domain"]:
                     conn.execute("DELETE FROM domain_taxonomy WHERE name=? AND parent_id IS NULL", (name,))
                     conn.execute("INSERT OR IGNORE INTO domain_taxonomy_suppressed_roots(name) VALUES (?)", (name,))
-                domain_taxonomy_module.update_job_domain_names(conn, facet_renames["domain"], facet_deletes["domain"])
-                for column in ("manual_domains", "excluded_auto_domains"):
-                    for article in conn.execute(f"SELECT id,{column} FROM articles"):
-                        values = domain_taxonomy_module._items(article[column])
-                        changed = [facet_renames["domain"].get(value, value) for value in values if value not in facet_deletes["domain"]]
-                        if changed != values:
-                            conn.execute(f"UPDATE articles SET {column}=? WHERE id=?", (json.dumps(changed, ensure_ascii=False), article["id"]))
+                domain_taxonomy_module.update_domain_references(conn, facet_renames["domain"], facet_deletes["domain"])
 
             if facet_renames["author"] or facet_deletes["author"]:
                 articles = conn.execute("SELECT id, tags FROM articles").fetchall()

@@ -44,6 +44,24 @@ async function sendAskQuestion(supplement = null) {
   const originalInput = input?.value || '';
   const question = supplement?.question || originalInput.trim();
   if (!question) return;
+  if (!supplement && !askContext && askSourceMode !== 'public_web_cases') {
+    const key = getAskHistoryKey(askContext);
+    if (askConversationTasks.has(key)) return;
+    const marker = question.search(/[@＠]夸克/);
+    if (marker >= 0 && isAskQuarkMention(question, marker) && (marker > 0 || askQuarkMention(input))) {
+      if (!askQuarkLookup?.current()) suggestAskQuarkItems(input);
+      showToast('请先在候选列表中选择夸克网盘材料，再发送问题。', 'info');
+      return;
+    }
+    const inDrive = getSelectedAskMcpSources().includes('quark_drive');
+    if (inDrive && /^(?:(?:这次|本次|本轮|请)\s*){0,2}(?:不要|别|不再|禁止|不用|无需)[^，。！？\n]{0,12}夸克/.test(question)) {
+      showToast('本对话仍启用了夸克网盘。请先移除材料或取消该来源。', 'warning');
+      return;
+    }
+    const intent = parseAskQuarkIntent(question, inDrive);
+    if (intent && !await prepareAskQuarkQuestion(input, intent)) return;
+    if (input.value !== originalInput || getAskHistoryKey(askContext) !== key) return;
+  }
   const originalContext = askContext;
   const requestContext = cloneAskContext(askContext);
   const requestKinds = requestContext?.type === 'combined' ? requestContext.kinds || [] : [];
@@ -62,17 +80,24 @@ async function sendAskQuestion(supplement = null) {
     return showToast('当前检索结果没有可用文章，请重新选择范围。', 'warning');
   }
 
-  const modelSelect = document.getElementById('ask-model-select');
-  if (modelSelect?.catalogReady) await modelSelect.catalogReady;
-  if (modelSelect && !modelSelect.value) {
-    return showToast('暂无可选模型，请先在 AI API 管理中启用模型。', 'warning');
-  }
-  const selectedModel = modelSelect?.value || DEFAULT_AI_ASK_MODEL;
-  const reasoningEffort = askReasoningForModel(selectedModel);
-  const noMemory = !!document.getElementById('memory-temporary')?.checked;
-  const requestSkillId = requestContext?.type === 'public_web_cases' ? '' : askSkillId;
+  const requestQuarkScope = askQuarkChats.get(requestHistoryKey);
   const requestSourceMode = requestContext?.type === 'case_database' ? 'case_database' : askSourceMode;
   const requestMcpSources = getSelectedAskMcpSources();
+  const driveOnly = requestSourceMode === 'mcp:quark_drive';
+  const modelSelect = document.getElementById('ask-model-select');
+  if (!driveOnly && modelSelect?.catalogReady) await modelSelect.catalogReady;
+  // Only the official-law lookup endpoint can decide whether an unmodeled query is exact.
+  const nationalOnly = !requestContext && !askSkillId && ['mcp:national_law', 'national_law_only'].includes(requestSourceMode);
+  if (nationalOnly && !modelSelect?.value && modelSelect?.catalogSync) await modelSelect.catalogSync;
+  const nationalLookupOnly = nationalOnly && modelSelect && !modelSelect.value &&
+    !Array.from(modelSelect.options).some(option => option.value);
+  if (!driveOnly && !nationalLookupOnly && modelSelect && !modelSelect.value) {
+    return showToast('暂无可选模型，请先在 AI API 管理中启用模型。', 'warning');
+  }
+  const selectedModel = nationalLookupOnly ? '' : modelSelect?.value || DEFAULT_AI_ASK_MODEL;
+  const reasoningEffort = driveOnly || nationalLookupOnly ? '' : askReasoningForModel(selectedModel);
+  const noMemory = nationalLookupOnly || requestMcpSources.includes('quark_drive') || !!document.getElementById('memory-temporary')?.checked;
+  const requestSkillId = driveOnly || requestContext?.type === 'public_web_cases' || askSkillId === ASK_SKILL_QUARK_DRIVE_ID ? '' : askSkillId;
   const unavailableMcpSources = getUnavailableSelectedAskMcpSources();
   if (unavailableMcpSources.length) {
     return showToast(`请取消当前不可用的 MCP 来源：${unavailableMcpSources.map(source => ASK_MCP_SOURCE_LABELS[source]).join('、')}`, 'warning');
@@ -90,7 +115,8 @@ async function sendAskQuestion(supplement = null) {
   const requestPreset = requestContext?.caseHub ? getActiveCaseHubQuestion(input) : null;
   const requestPresetId = requestPreset ? input.dataset.caseHubPreset : '';
   const requestStance = requestPreset?.caseSide ? caseHubPresetStance(question) : '';
-  const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput && !preparingFiles();
+  const sameDraft = () => getAskHistoryKey(askContext) === requestHistoryKey && input.value === originalInput && !preparingFiles()
+    && requestQuarkScope === askQuarkChats.get(requestHistoryKey) && requestSourceMode === askSourceMode;
   const requestFiles = requestContext?.type === 'combined' ? requestContext.files : requestContext;
   const folderMode = askCaseReadMode(requestFiles);
   const sameFolder = () => {
@@ -100,7 +126,7 @@ async function sendAskQuestion(supplement = null) {
       (!folderMode || (current.caseId === requestFiles.caseId && JSON.stringify(current.paths) === JSON.stringify(requestFiles.paths)));
   };
 
-  if (modelSelect?.selectedOptions[0]?.dataset.provider) {
+  if (!driveOnly && modelSelect?.selectedOptions[0]?.dataset.provider) {
     const sync = syncAskModelCatalog();
     if (sync) {
       const hint = setTimeout(() => {
@@ -239,8 +265,10 @@ async function sendAskQuestion(supplement = null) {
     const formData = new FormData();
     formData.append('question', requestSourceMode === 'case_database' ? buildCaseAiFocusedQuestion(question, requestContext) : question);
     formData.append('model', selectedModel);
+    if (nationalLookupOnly) formData.append('national_lookup_only', 'true');
     if (reasoningEffort) formData.append('reasoning_effort', reasoningEffort);
     formData.append('source_mode', requestContext?.type === 'combined' ? 'combined' : requestSourceMode);
+    if (requestMcpSources.includes('quark_drive')) formData.append('quark_items', JSON.stringify(requestQuarkScope?.items || []));
     if (caseChoice?.providers.length) {
       formData.append('case_channel', caseChoice.channel);
       formData.append('case_mcp_sources', caseChoice.providers.join(','));
@@ -389,6 +417,13 @@ async function sendAskQuestion(supplement = null) {
     const isReasoningModel = data.is_reasoning_model || false;
     if (data.memory_saved?.length) showToast('已更新长期记忆，可在“长期记忆”面板查看', 'success');
     const savedAnswer = await appendAskMessage('ai', askAnswerWithCoverage(data), sources, requestContext, citedSources, reasoning, isReasoningModel, data.model_used || selectedModel, progressRequestId, data, requestHistoryKey);
+    if (data.quark_drive_error && driveOnly && getAskHistoryKey(askContext) === requestHistoryKey && !input.value &&
+        /授权|登录|安装|组件|准备夸克网盘|Node\.js|Skill/.test(data.quark_drive_error)) {
+      input.value = originalInput;
+      autoResizeAskInput(input);
+      saveAskDraft(input);
+      showAskQuarkChoices(beginAskQuarkLookup(input), '请先检查夸克网盘连接，再重新发送。', [], true);
+    }
     const finalSave = askHistorySaveQueues.get(requestHistoryKey);
     if (finalSave) await finalSave;
     clearPendingAskTask(progressRequestId);
@@ -400,7 +435,7 @@ async function sendAskQuestion(supplement = null) {
     }
 
     // 如果后端触发了备用模型，提示用户
-    if (data.model_used && data.model_used !== selectedModel) {
+    if (data.model_used && data.model_used !== selectedModel && data.model_used !== '夸克网盘 AI 助手') {
       const fallbackLabel = ASK_MODEL_LABELS[data.model_used] || data.model_used;
       showToast(`⚡ 当前模型暂不可用，已自动切换为 ${fallbackLabel} 完成回答`, 'warning');
     }

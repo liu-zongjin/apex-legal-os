@@ -114,36 +114,51 @@ function renderArticleReaderMeta(tags, metadata) {
 }
 
 let articleTagResizeObserver;
-function updateArticleTagOverflow(row) {
-  const items = row.querySelector('.article-tag-items');
-  const button = row.querySelector('.article-tag-toggle');
-  if (!items || !button || !row.clientWidth) return;
-  // Measure wrapped labels at the current width, including long individual labels.
-  button.hidden = true;
-  const lineHeight = Math.ceil(Math.max(0, ...Array.from(items.children || []).map(label => {
-    const style = getComputedStyle(label);
-    return (parseFloat(style.lineHeight) || 18) + parseFloat(style.paddingTop) +
-      parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
-  }))) || 26;
-  const overflow = items.scrollHeight > lineHeight + 1;
-  button.hidden = !overflow;
-  row.style.setProperty('--article-tags-line-height', `${lineHeight}px`);
-  row.style.setProperty('--article-tags-expanded-height', `${items.scrollHeight}px`);
-  row.classList.toggle('has-overflow', overflow);
-  row.dataset.measuredWidth = String(row.clientWidth);
-  syncArticleTagExpansion(row);
+function updateArticleTagOverflow(rows) {
+  // Measure the whole page in phases so each card doesn't force another layout.
+  const visible = [];
+  for (const row of rows) {
+    const width = row.clientWidth;
+    if (!width) continue;
+    const items = row.querySelector('.article-tag-items');
+    const button = row.querySelector('.article-tag-toggle');
+    if (items && button) visible.push({row, width, items, button});
+  }
+  for (const {button} of visible) button.hidden = true;
+  for (const entry of visible) {
+    const {items} = entry;
+    entry.lineHeight = Math.ceil(Math.max(0, ...Array.from(items.children || [], label => {
+      const style = getComputedStyle(label);
+      return (parseFloat(style.lineHeight) || 18) + parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+    }))) || 26;
+    entry.overflow = items.scrollHeight > entry.lineHeight + 1;
+  }
+  // A visible disclosure takes space away from the labels and can add a line.
+  for (const {button, overflow} of visible) button.hidden = !overflow;
+  for (const entry of visible) entry.expandedHeight = entry.items.scrollHeight;
+  for (const {row, width, lineHeight, expandedHeight, overflow} of visible) {
+    row.style.setProperty('--article-tags-line-height', `${lineHeight}px`);
+    row.style.setProperty('--article-tags-expanded-height', `${expandedHeight}px`);
+    row.classList.toggle('has-overflow', overflow);
+    row.dataset.measuredWidth = String(width);
+    syncArticleTagExpansion(row);
+  }
 }
 
 function setupArticleTagRows(root) {
   if (!articleTagResizeObserver && typeof ResizeObserver !== 'undefined') {
     articleTagResizeObserver = new ResizeObserver(entries => {
+      const changed = [];
       entries.forEach(entry => {
         if (!entry.target.isConnected) articleTagResizeObserver.unobserve(entry.target);
-        else if (Number(entry.target.dataset.measuredWidth) !== entry.target.clientWidth) updateArticleTagOverflow(entry.target);
+        else if (Number(entry.target.dataset.measuredWidth) !== entry.target.clientWidth) changed.push(entry.target);
       });
+      if (changed.length) updateArticleTagOverflow(changed);
     });
   }
-  root.querySelectorAll('.article-tag-row').forEach(row => {
+  const rows = root.querySelectorAll('.article-tag-row');
+  rows.forEach(row => {
     if (!row.dataset.disclosureReady) {
       row.dataset.disclosureReady = 'true';
       row.addEventListener('pointerenter', event => {
@@ -176,9 +191,9 @@ function setupArticleTagRows(root) {
         syncArticleTagExpansion(row);
       });
     }
-    updateArticleTagOverflow(row);
     articleTagResizeObserver?.observe(row);
   });
+  updateArticleTagOverflow(rows);
 }
 
 function syncArticleTagExpansion(row) {

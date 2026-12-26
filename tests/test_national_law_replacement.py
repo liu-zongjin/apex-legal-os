@@ -42,8 +42,8 @@ class NationalLawReplacementTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(main._national_law_workflow, 'load_official_law_document', AsyncMock(
                     return_value=(detail, after, main.compute_hash(after))
                 )), patch.object(national_law_workflow, 'is_knowledge_article', return_value=False):
-                    payload = main.NationalLawApplyPayload(items=[{'item_id': item_id, 'action': 'replace'}])
-                    result = (await main.apply_national_law_updates(scan_id, payload))['results'][0]
+                    payload = [{'item_id': item_id, 'action': 'replace'}]
+                    result = (await main._national_law_workflow.apply_updates(scan_id, payload))['results'][0]
                     self.assertTrue(result['success'])
                     with main.get_db() as conn:
                         self.assertEqual(conn.execute('SELECT content FROM articles WHERE id=?', (article_id,)).fetchone()[0], after)

@@ -129,7 +129,7 @@
 
   function evidenceMarkup(refs, owner, sourceLocation) {
     return refs.map((ref, index) => `<figure class="knowledge-excerpt">
-      <figcaption><button class="button small knowledge-link" type="button" title="${esc(ref.path)}" data-knowledge-source="${esc(owner)}" data-knowledge-ref="${index}">${icon('document')}<span>${esc((ref.path || '').split('/').pop())} <small>${esc(sourceLocation(ref))}</small></span></button></figcaption>
+      <figcaption><button class="button small knowledge-link" type="button" title="${esc(ref.path)}" ${ref.verified === false && !ref.bound ? 'disabled' : `data-knowledge-source="${esc(owner)}" data-knowledge-ref="${index}"`}>${icon('document')}<span>${esc((ref.path || '').split('/').pop())} <small>${esc(sourceLocation(ref))}</small></span></button></figcaption>
       <blockquote class="quote">${esc(ref.quote)}</blockquote>
     </figure>`).join('');
   }
@@ -169,14 +169,14 @@
         <summary>${icon('document')}<span>${job.knowledge_question_only ? '核对文章原文' : '核对文章与案件原文'}</span>${icon('chevron')}</summary>
         <div class="knowledge-evidence-grid ${job.knowledge_question_only ? 'knowledge-article-only' : ''}">
           <section class="knowledge-evidence-side"><h4>文章原文</h4>
-            <p class="note" data-article-state>引句来自本次分析所用文章。</p>
+            <p class="note" data-article-state>${job.agent_preview?'智能体提供的引句，请核对原文。':'引句来自本次分析所用文章。'}</p>
             ${(row.article_evidence || []).map(ref=>`<figure class="knowledge-excerpt"><figcaption>${esc(ref.locator)}</figcaption><blockquote class="quote">${esc(ref.quote)}</blockquote></figure>`).join('')}
             <div data-article-context></div>
           </section>
           ${job.knowledge_question_only ? '' : `<section class="knowledge-evidence-side"><h4>案件原文</h4>${evidenceMarkup(row.case_evidence || [], id, sourceLocation)}</section>`}
         </div>
       </details>
-      <footer class="knowledge-card-actions">
+      <footer class="knowledge-card-actions" ${job.agent_preview && !row.matched_sha256?'hidden':''}>
         <button class="button small workflow-tool" type="button" data-knowledge-open="${esc(id)}"${!available || selection.actions.has(`open:${id}`) ? ' disabled' : ''}>${icon('external')}<span>${articleOpenLabel(state)}</span></button>
         <button class="button small workflow-tool knowledge-collect" type="button" data-knowledge-add="${esc(id)}"${linked ? " data-knowledge-linked" : ""}${linked || !available || selection.actions.has(`add:${id}`) ? ' disabled' : ''}>${icon(linked ? 'check' : 'plus')}<span>${articleAddLabel(linked, state)}</span></button>
       </footer>
@@ -271,7 +271,12 @@
     const selection = getView(ctx.job);
     if (!fresh && selection.snapshots.has(id)) return selection.snapshots.get(id);
     if (!selection.pending.has(id)) {
-      const pending = ctx.api(`${ctx.base}/${ctx.job.id}/knowledge-articles/${id}`).then(data => {
+      const get = ctx.job.delivery ? window.StellaCaseTaskResults.read({...ctx.job,revision:null}).then(job=>{
+        const row = articles(job).find(r=>r.article_id===id && r.matched_sha256);
+        if (!row) throw Error('无法匹配当前原文，请重新核对。');
+        return {current:{state:'unchanged',label:'已匹配知识库原文，请结合上下文核对。'},fragments:[]};
+      }) : ctx.api(`${ctx.base}/${ctx.job.id}/knowledge-articles/${id}`);
+      const pending = get.then(data => {
         if (ctx.current() && selection === view && selection.pending.get(id) === pending) {
           selection.snapshots.set(id, data);
           updateCard(id, data);
@@ -310,6 +315,7 @@
   async function showContext(details, ctx) {
     if (!details.open || window.ApexLifecycle?.active === false) return;
     const id = Number(details.dataset.knowledgeDetails);
+    if (id<=0) return;
     try {
       const data = await fetchSnapshot(ctx, id);
       if (ctx.current() && view?.snapshots.get(id) === data) updateCard(id, data);
@@ -384,6 +390,7 @@
       } else await ctx.rerun(questions);
       return true;
     }
+    if (Number(button.dataset.knowledgeOpen || button.dataset.knowledgeAdd)<=0) return true;
     if (button.dataset.knowledgeSource !== undefined) {
       const owner = button.dataset.knowledgeSource;
       const refs = owner === 'topic' ? topics(ctx.job).find(topic => topic.id === selection.topic)?.evidence :

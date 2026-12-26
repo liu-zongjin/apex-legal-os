@@ -1,0 +1,88 @@
+.wb-choices { display: grid; gap: var(--apex-space-2); grid-template-columns: repeat(auto-fit,minmax(min(100%,264px),1fr)); }
+.wb-choices label {
+  display: flex; align-items: center; gap: var(--apex-space-3); cursor: pointer; border: 1px solid var(--extension-line);
+  padding: var(--apex-space-3); background: var(--extension-surface); border-radius: var(--apex-radius-md);
+}
+.wb-choices input {
+  appearance: none; -webkit-appearance: none; margin: 0; padding: 0; flex: none; width: 20px; height: 20px;
+  border-radius: var(--apex-radius-sm); background: var(--extension-fill); border: 1px solid var(--extension-line);
+}
+.wb-choices label:has(:checked) { border-color: var(--kb-theme-ink); }
+.wb-choices input:checked { background: var(--kb-theme-ink); }
+.wb-choices input:checked::after {
+  content: ""; display: block; width: 6px; height: 11px; transform: rotate(45deg);
+  border: solid var(--extension-surface); border-width: 0 2px 2px 0; margin: 2px auto;
+}
+.wb-choices small { display: block; }
+.cx-preview:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 2px; }
+.cx-preview .cx-group > strong { display: block; margin-block: var(--apex-space-2) var(--apex-space-1); }
+.cx-preview > .cx-group > .cx-group > .cx-group {
+  padding: var(--apex-space-2) var(--apex-space-3); margin-block: var(--apex-space-1);
+  background: var(--extension-surface); border-radius: var(--apex-radius-md);
+}
+.cx-group .cx-group .cx-group > strong { margin-top: 0; }
+.cx-field { display: grid; grid-template-columns: min(32%,9em) minmax(0,1fr); gap: var(--apex-space-2); padding-block: 2px; }
+.cx-field span:first-child { color: var(--text-secondary); }
+.cx-field span:last-child { white-space: pre-wrap; }
+
+
+.task-native {
+  --extension-line: var(--filing-stroke,var(--hairline));
+  --extension-surface: var(--filing-surface,var(--panel));
+  --extension-fill: var(--panel-soft,var(--kb-theme-surface));
+  --text-secondary: var(--muted);
+  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--apex-space-3); min-width:0; font-size:13px; line-height:1.6;
+  overflow-wrap:anywhere; color:var(--ink,var(--text)); padding-block:var(--apex-space-3);
+}
+.task-native [hidden], .task-native :is(.task-controls,.task-feedback,.task-review):empty { display:none; }
+.task-agent,.task-controls { display:flex; align-items:center; flex-wrap:wrap; gap:var(--apex-space-2); }
+.task-agent img { width:24px; height:24px; border-radius:var(--apex-radius-sm); }
+.task-agent strong { flex:1; min-width:100px; }
+.task-agent button { font-size:12px; color:var(--kb-theme-ink); white-space:nowrap; }
+.task-controls { justify-content:flex-end; }
+.task-controls > button:first-child:not(:only-child) { margin-right:auto; }
+.task-native .task-controls button.btn-primary { color:white; background:var(--kb-theme-primary); border-color:transparent; }
+.task-native button:disabled { opacity:.5; cursor:default; }
+.task-native :is(input,button,summary):focus-visible { outline:2px solid var(--kb-theme-ink); outline-offset:2px; }
+.task-files { border-block:1px solid var(--extension-line); padding-block:var(--apex-space-2); }
+.task-files summary { cursor:pointer; font-weight:600; }
+.task-files ol { padding:0; margin:var(--apex-space-2) 0 0; list-style:none; max-height:24vh; overflow-y:auto; }
+.task-files li { display:flex; justify-content:space-between; gap:var(--apex-space-2); align-items:baseline; padding-block:4px; }
+.task-files small { color:var(--muted); white-space:nowrap; font-size:12px; }
+.task-files .read small { color:var(--kb-theme-ink); }
+.task-updates { max-height:18vh; overflow:auto; white-space:pre-wrap; color:var(--muted); }
+.task-native p { margin:0; font-size:13px; }
+.task-native p + p { margin-top:var(--apex-space-1); }
+.task-native .task-review { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--apex-space-2); min-width:0; }
+.task-native .task-review h3 { font-size:16px; padding:0; margin:0; border:none; }
+.task-native .cx-preview { min-width:0; user-select:text; -webkit-user-select:text; line-height:1.7; }
+.task-native .task-feedback { color:var(--kb-theme-ink); }
+.task-native .task-review .cx-group > strong { color:var(--kb-theme-ink); }
+#caseTaskReview .case-intake-body { padding:0; }
+#caseTaskReview .case-intake-results { margin:0; }
+#caseTaskReview .intake-task-title, #caseTaskReview .intake-extra { margin-top:var(--apex-space-3); }
+#caseTaskReview .intake-extra summary { cursor:pointer; color:var(--muted); font-size:12px; }
+#caseTaskReview .intake-extra-fields { margin-top:var(--apex-space-2); }
+#caseTaskReview .intake-wide { grid-column:1/-1; }
+#caseTaskReview textarea { resize:vertical; min-height:5em; height:auto; }
+#caseTaskReview .intake-extra-client label { flex:1 1 12em; margin:0; }
+#caseTaskReview .intake-extra-client { align-items:flex-end; }
+.case-intake-progress.task-monitor[hidden] { display:none; }
+.case-intake-progress.task-paused { min-height:0; padding-bottom:var(--apex-space-4); }
+.case-intake-progress.task-paused .case-intake-glow { display:none; }
+.task-monitor .case-intake-progress-copy { overflow-wrap:anywhere; }
+.task-monitor:not(.task-paused) .case-intake-progress-copy p { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.shell.task-filing #filingRail .actions, .shell.task-filing .main.filing-workspace .main-actions { display:none; }
+.task-filing .ai-progress-field,.task-filing .timeline strong { overflow-wrap:anywhere; }
+.task-filing.task-paused .ai-progress-track { display:none; }
+.task-filing.task-paused .ai-progress-field { margin-top:var(--apex-space-1); }
+.task-filing .review:has(.cx-preview) { padding-bottom:0; }
+.task-filing .task-review:not(:empty) + .task-controls {
+  position:sticky; bottom:0; padding-block:var(--apex-space-3); background:var(--apex-surface-solid);
+  border-top:1px solid var(--extension-line);
+}
+.task-filing .review { align-content:start; }
+.shell.task-filing .task-native { padding-top:var(--apex-space-4); }
+@media(max-width:560px) {
+  .task-native .cx-field { grid-template-columns:minmax(0,1fr); gap:0; }
+}

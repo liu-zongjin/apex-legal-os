@@ -94,7 +94,7 @@ class AiAskExportTests(unittest.TestCase):
         profile = {'firm_logo': 'data:image/png;base64,' + base64.b64encode(logo.getvalue()).decode()}
         with patch.object(main, '_load_ai_ask_export', return_value=SAMPLE_EXPORT), \
              patch('backend.appearance.get_appearance', return_value=profile), \
-             patch.object(main, '_generate_ai_ask_export_docx', return_value=b'fixture') as generate:
+             patch.object(main.ask_export_routes, 'render_ask_export_docx', return_value=b'fixture') as generate:
             main.export_ai_ask_message('anonymous', 'docx', layout='legal_standard')
         self.assertTrue(generate.call_args.args[0]['answer_only'])
         self.assertEqual(generate.call_args.kwargs['logo'], logo.getvalue())

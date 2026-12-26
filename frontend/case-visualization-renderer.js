@@ -2205,5 +2205,31 @@
     return new XMLSerializer().serializeToString(render(diagram, { interactive: false, presentation, citationIndex, showUncertain }).svg);
   }
 
-  window.StellaCaseVisualizationRenderer = { render, serialize, setSelected, isSourceColumn, sourceCellText, nodeType, nodeTypes };
+  async function exportBlob(doc, format, renderOptions) {
+    const svg = new Blob([serialize(doc,renderOptions)], {type:'image/svg+xml;charset=utf-8'});
+    if (format === 'svg') return svg;
+    const url = URL.createObjectURL(svg);
+    try {
+      const image = new Image();
+      await new Promise((resolve,reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error('无法生成 PNG，请尝试导出 SVG'));
+        image.src = url;
+      });
+      const width = image.naturalWidth;
+      const height = image.naturalHeight;
+      const scale = Math.min(2,8192 / Math.max(width,height),Math.sqrt(20000000 / (width * height)));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1,Math.round(width * scale));
+      canvas.height = Math.max(1,Math.round(height * scale));
+      canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/png'));
+      if (!blob) throw new Error('无法生成 PNG，请尝试导出 SVG');
+      return blob;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  window.StellaCaseVisualizationRenderer = { render, serialize, exportBlob, setSelected, isSourceColumn, sourceCellText, nodeType, nodeTypes };
 })();

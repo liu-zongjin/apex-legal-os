@@ -83,6 +83,38 @@ class CustomAIProviderTests(unittest.IsolatedAsyncioTestCase):
         for p in reversed(self.patches):p.stop()
         ai_config.refresh_custom_models();self.directory.cleanup()
 
+    async def test_openai_discovery_only_uses_official_credentials(self):
+        base = dict(name='fixture', protocol='responses', api_key='fixture', models=['gpt-test'])
+        other = ai_custom.save(dict(base, api_url='https://example.test/v1'))
+        official = ai_custom.save(dict(base, api_url='https://api.openai.com/v1'))
+        with patch.object(httpx.AsyncClient, 'get') as get:
+            with self.assertRaises(main.HTTPException):
+                await main.openai_models(main.OpenAIModelQuery(provider_id=other['id']), self.request)
+            get.assert_not_called()
+            get.return_value = httpx.Response(200, json={'data': [{'id': m} for m in (
+                'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna',
+                'gpt-5.4-mini-2026-01-01', 'gpt-5.4-mini', 'gpt-5.4-mini', 'gpt-audio', 'gpt-image-1')]})
+            result = await main.openai_models(main.OpenAIModelQuery(provider_id=official['id']), self.request)
+            self.assertEqual(result['models'], ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra',
+                                                 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-5.4-mini', 'gpt-5.4-mini-2026-01-01'])
+            get.assert_awaited_once_with('https://api.openai.com/v1/models', headers={'Authorization':'Bearer fixture'})
+        self.assertEqual(ai_custom.find(official['id']), official)
+
+    async def test_openai_model_id_balance_and_safe_errors(self):
+        base = dict(name='OpenAI', api_url='https://api.openai.com/v1', protocol='responses', api_key='fixture')
+        for invalid in ['key_example', 'sk-example']:
+            with self.assertRaisesRegex(ValueError, '密钥'):
+                ai_custom.save(dict(base, models=[invalid]))
+        item = ai_custom.save(dict(base, models=['gpt-test']))
+        identifier = item['id']
+        self.assertTrue((await main._fetch_ai_provider_balance(identifier))['unsupported'])
+        self.assertIn('platform.openai.com', main._provider_payload(identifier)['portal_url'])
+        for status, code, hint in [(404,'model_not_found','模型'),(429,'insufficient_quota','额度'),(401,None,'密钥')]:
+            response = httpx.Response(status, json={'error':{'code':code,'message':'private-detail'}})
+            detail = ai_custom.test_http_error(response)
+            self.assertIn(hint, detail)
+            self.assertNotIn('private-detail', detail)
+
     async def test_purposes_follow_global_unless_explicitly_configured(self):
         ai_config.save_ai_prefs({'default_provider':'deepseek','default_model':'deepseek-flash',
                                  'purpose_models':{'summary':'opencode:deepseek-flash'}})

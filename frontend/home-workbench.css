@@ -111,18 +111,20 @@ body.dark-mode #settings-home-workbench .home-settings-panel { background:var(--
   #tab-page-main .home-has-image .kb-home-side { padding-right:10px; border-right:0; }
 }
 /* 用户可以分别调节两个工作台的黑色蒙版。 */
+#tab-page-main .home-has-image { --home-image-base:rgb(10,15,22); }
+#tab-page-main .home-has-image.home-image-light { --home-image-base:#fff; }
 #settings-home-workbench .home-overlay-control { display:flex; align-items:center; gap:12px; width:min(270px,100%); }
 #settings-home-workbench .home-overlay-control input { width:100%; accent-color:var(--accent,#9a3934); cursor:pointer; }
 #settings-home-workbench .home-overlay-control output { min-width:36px; color:var(--text-secondary,#657080); font-size:13px; font-variant-numeric:tabular-nums; }
 @media (min-width:1181px) {
   #tab-page-main .kb-home-grid.home-has-image::before,
-  #tab-page-main .kb-home-grid.home-has-image.home-image-light::before { background:linear-gradient(rgba(0,0,0,var(--home-overlay-opacity,.25)),rgba(0,0,0,var(--home-overlay-opacity,.25))),var(--home-image) center / cover; }
+  #tab-page-main .kb-home-grid.home-has-image.home-image-light::before { background:linear-gradient(rgba(0,0,0,var(--home-overlay-opacity,.25)),rgba(0,0,0,var(--home-overlay-opacity,.25))),var(--home-image) center / cover var(--home-image-base); }
 }
 @media (max-width:1180px) {
   #tab-page-main .home-has-image .kb-home-hero,
   #tab-page-main .home-has-image .kb-home-side,
   #tab-page-main .home-has-image.home-image-light .kb-home-hero,
-  #tab-page-main .home-has-image.home-image-light .kb-home-side { background:linear-gradient(rgba(0,0,0,var(--home-overlay-opacity,.25)),rgba(0,0,0,var(--home-overlay-opacity,.25))),var(--home-image) center / cover !important; }
+  #tab-page-main .home-has-image.home-image-light .kb-home-side { background:linear-gradient(rgba(0,0,0,var(--home-overlay-opacity,.25)),rgba(0,0,0,var(--home-overlay-opacity,.25))),var(--home-image) center / cover var(--home-image-base) !important; }
 }
 
 /* Only the image layer moves; the workbench content stays fixed. */

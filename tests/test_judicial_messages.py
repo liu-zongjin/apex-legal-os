@@ -936,13 +936,33 @@ class JudicialMessageStorageTests(unittest.TestCase):
         self.assertTrue(parent["staging_path"])
         self.assertTrue(Path(parent["staging_path"]).is_file())
         rows = self.get_db().execute(
-            "SELECT original_filename,status,last_error,staging_path FROM case_manager_message_documents WHERE message_id=8 ORDER BY id"
+            "SELECT id,source_kind,source_path,original_filename,status,last_error,staging_path FROM case_manager_message_documents WHERE message_id=8 ORDER BY id"
         ).fetchall()
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1]["original_filename"], "仲裁通知书.pdf")
         self.assertEqual(rows[1]["status"], "waiting_confirmation")
         self.assertIn("尚未绑定可用的本地文件夹", rows[1]["last_error"] or "")
         self.assertTrue(rows[1]["staging_path"] and Path(rows[1]["staging_path"]).is_file())
+
+        child = dict(rows[1])
+        self.assertEqual(child["source_kind"], "gzac_delivery_item")
+        self.assertEqual(jm._gzac_delivery_item_key(child), "file-2")
+        (self.root / "retry").mkdir()
+        with patch.object(jm, "JUDICIAL_STAGING_DIR", self.root / "retry"), \
+             patch.object(jm, "_validate_public_url", lambda value: None), \
+             patch.object(jm.httpx, "AsyncClient", return_value=FakeClient()):
+            retry = asyncio.run(
+                app.routes[
+                    ("POST", "/api/case-manager/judicial-messages/{message_id}/documents/{document_id}/download")
+                ](8, child["id"], JsonRequest())
+            )
+        self.assertEqual(retry["progress"]["total_files"], 1)
+        self.assertEqual(retry["document"]["id"], child["id"])
+        self.assertEqual(retry["document"]["original_filename"], "仲裁通知书.pdf")
+        self.assertEqual(Path(retry["document"]["staging_path"]).parent, self.root / "retry")
+        self.assertEqual(self.get_db().execute(
+            "SELECT COUNT(*) FROM case_manager_message_documents WHERE message_id=8"
+        ).fetchone()[0], 2)
 
     def test_gzac_delivery_archives_when_case_folder_available(self):
         class FakeResponse:
@@ -1555,6 +1575,22 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
         self.assertNotIn("source_message_id", item)
         self.assertNotIn("preservation", [link["target_type"] for link in local.get(path).json()["links"]])
 
+    def test_inbox_bulk_actions_preserve_confirmed_messages(self):
+        first = self.insert_sms("示例待核短信", "2026-11-26 09:00", "匿名1号")
+        second = self.insert_sms("示例已确认短信", "2026-11-26 10:00", "匿名2号")
+        with self.db() as conn:
+            conn.execute("UPDATE case_manager_judicial_messages SET is_new=1")
+            conn.execute("UPDATE case_manager_judicial_messages SET workflow_status='confirmed' WHERE id=?", (second,))
+        result = self.client.post(f"{self.sms_path}/read-bulk", json={"message_ids": [first]})
+        self.assertEqual(result.json()["read_count"], 1)
+        unread = self.client.get(self.sms_path, params={"new_only": 1}).json()["items"]
+        self.assertEqual([item["id"] for item in unread], [second])
+        result = self.client.post(f"{self.sms_path}/ignore-bulk", json={"message_ids": [first, second]})
+        self.assertEqual(result.json()["ignored_ids"], [first])
+        self.assertEqual(self.client.post(f"{self.sms_path}/{second}/ignore").status_code, 409)
+        home = self.client.get(self.sms_path, params={"home": True}).json()["items"]
+        self.assertEqual([item["id"] for item in home], [second])
+
     def test_case_home_reads_pending_schedule_change_without_opening_message(self):
         number = "（2026）穗仲案字第888号"
         body = f"【示例仲裁委员会】案号：{number}，原定于2026年12月2日09时30分开庭，现改为2026年12月15日14时30分开庭。"
@@ -1623,6 +1659,71 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
             notices = conn.execute("SELECT source FROM case_manager_judicial_automation_notices WHERE kind='hearing'").fetchall()
         self.assertEqual([row[0] for row in hearings], [f"{tomorrow} 09:30", f"{tomorrow} 15:30"])
         self.assertEqual([row[0] for row in notices], ["judicial_sms"])
+
+    def test_archived_dismissal_ruling_uses_ten_days_and_reconciles_service_date(self):
+        from io import BytesIO
+        from docx import Document
+
+        number = "（2026）虚0101民初123号"
+        url = "https://example.test/ruling"
+        mid = self.insert_sms(f"请查收{number}文书 {url}", "2026-12-23 08:00", number)
+        detail = self.client.get(f"{self.sms_path}/{mid}").json()
+        stem = f"{self.sms_path}/{mid}/documents/{detail['documents'][0]['id']}"
+        doc = Document()
+        doc.add_paragraph("示例人民法院 民 事 裁 定 书 " + number)
+        for _ in range(35):
+            doc.add_paragraph("案件审理过程")
+        doc.add_paragraph("裁定如下：驳回原告甲的起诉。")
+        notice = doc.add_paragraph("如不服本裁定，可以在裁定书送达之日起十日内，向本院递\n交上诉状。")
+        buf = BytesIO()
+        doc.save(buf)
+        with self.db() as conn:
+            conn.execute("INSERT INTO judicial_court_receipts VALUES (?, 'confirmed', '2026-12-23 09:00')",
+                         (hashlib.sha256(url.encode()).hexdigest(),))
+        response = self.client.post(stem + "/import", files={"file": ("民事裁定书.docx", buf.getvalue())})
+        self.assertEqual(response.status_code, 200, response.text)
+        with patch("backend.case_automation._set_court_document_default_tag"):
+            for _ in range(2):
+                response = self.client.post(stem + "/archive", json={"case_id": 1})
+                self.assertEqual(response.status_code, 200, response.text)
+
+        def check(start, end, days):
+            items = self.client.get("/api/case-manager/appeals").json()["items"]
+            self.assertEqual([(a["case_no"], a["appeal_type"], a["start_at"], a["deadline_at"], a["period_days"])
+                              for a in items], [(number, "上诉", start, end, days)])
+
+        check("2026-12-23", "2027-01-04", 10)
+        for index, served in enumerate(("", "2026-12-28", "")):
+            result = self.client.put("/api/case-manager/cases/1", json={"title": "示例案件", "case_numbers": [
+                {"case_no": number, "first_judgment_served_at": served}]})
+            self.assertEqual(result.status_code, 200, result.text)
+            if index == 0:
+                check("2026-12-23", "2027-01-04", 10)
+            elif served:
+                check(served, "2027-01-07", 10)
+        check("2026-12-23", "", None)
+        notice.text = "本裁定为终审裁定。"
+        buf = BytesIO()
+        doc.save(buf)
+        self.assertFalse(jm.dismissal_appeal_number("民事裁定书" + number, buf.getvalue(), ".docx"))
+
+    def test_ruling_reuses_only_unedited_default_appeal(self):
+        number = "（2026）虚0101民初125号"
+        mid = self.insert_sms("示例裁定书", "2026-12-23", number)
+        response = self.client.put("/api/case-manager/cases/1", json={"title": "示例案件", "case_numbers": [
+            {"case_no": number, "first_judgment_served_at": "2026-12-23"}]})
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.db() as conn:
+            row = conn.execute("SELECT id,period_days FROM case_manager_appeals").fetchone()
+            self.assertEqual(row["period_days"], 15)
+            args = (conn, {"message_id": mid}, 1, "ruling", number, jm._now(), True)
+            conn.execute("UPDATE case_manager_appeals SET notes='人工核定'")
+            self.assertIsNone(jm.create_judgment_reminder(*args))
+            conn.execute("UPDATE case_manager_appeals SET notes=?", (jm.AUTO_FIRST_JUDGMENT_APPEAL_NOTE,))
+            self.assertEqual(jm.create_judgment_reminder(*args), row["id"])
+            self.assertIsNone(jm.create_judgment_reminder(*args))
+            self.assertEqual([tuple(r) for r in conn.execute("SELECT period_days,deadline_at FROM case_manager_appeals")],
+                             [(10, "2027-01-04")])
 
     def test_archived_judgments_wait_for_service_date_then_generate_deduplicated_deadlines(self):
         from io import BytesIO

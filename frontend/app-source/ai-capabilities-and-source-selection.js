@@ -529,7 +529,7 @@ function getSelectableAskMcpSources() {
   const sources = Object.keys(ASK_MCP_SOURCE_LABELS);
   if (askContext?.caseHub) return sources.filter(source => ASK_CASE_HUB_MCP_SOURCES.has(source));
   const allowed = askMcpRoutingAllowed ?? askStrategyState.active?.config?.routing?.allowed_sources;
-  const hasQuark = !window.StellaPlatform?.disabled?.includes('quark');
+  const hasQuark = !askContext && !window.StellaPlatform?.disabled?.includes('quark');
   return sources.filter(source => (hasQuark || source !== 'quark_drive')
     && (!Array.isArray(allowed) || allowed.includes(source)));
 }
@@ -580,7 +580,7 @@ function refreshAskSourceScope() {
   updateAskSourceModeUI();
 }
 
-function setSelectedAskMcpSources(sources) {
+function setSelectedAskMcpSources(sources, quarkItems) {
   const selected = Object.keys(ASK_MCP_SOURCE_LABELS).filter(source => sources.includes(source));
   if (askContext?.type === 'combined' && askContext.caseHub) {
     if (selected.some(source => !ASK_CASE_HUB_MCP_SOURCES.has(source))) {
@@ -607,6 +607,7 @@ function setSelectedAskMcpSources(sources) {
   } else {
     askSourceMode = 'local_only';
   }
+  syncAskQuarkMode(quarkItems);
   refreshAskSourceScope();
   return true;
 }
@@ -689,6 +690,7 @@ function updateAskSourceModeUI() {
   const input = document.getElementById('ask-input');
   if (input) input.placeholder = isCaseDatabase ? '查询全部案件、当事人、开庭、待办、费用或一张网信息…'
     : standaloneCases ? '输入法律争议，例如合同解除后，违约金条款是否仍然适用？'
+    : canAskQuark() ? '输入问题，或输入 @夸克 加关键词查找文件和文件夹'
     : '输入您的问题，例如：合同违约的赔偿标准是什么？';
   if (button) {
     button.classList.toggle('active', isMcpOnly);
@@ -709,6 +711,8 @@ function updateAskSourceModeUI() {
   if (text) {
     text.textContent = isCombined
       ? `${askCombinedSummary(askContext)}${selectedLabels.length ? ' + ' + selectedLabels.join('、') : ''}`
+      : isMcpOnly && selectedSources.length === 1 && selectedSources[0] === 'quark_drive'
+      ? (readAskQuarkItems().length ? '仅使用本对话所选的夸克网盘材料 · ' + askQuarkItemCounts(readAskQuarkItems()) : '夸克网盘 · 按问题检索网盘中的相关材料')
       : isMcpOnly ? `仅依据 ${selectedLabels.join('、')} MCP 回答，不使用本地来源`
       : isCaseDatabase ? (askContext.caseId ? '案件 AI 管理：围绕所选案件及其已同步资料回答' : '案件 AI 管理：基于全部案件及一张网已同步资料回答（含已归档案件）')
       : isFada ? '仅基于所选法答网精选答问原文回答'
@@ -747,6 +751,11 @@ function renderAskMcpSelections() {
   const loading = !caseHub && askMcpRoutingAllowed === null && Boolean(askMcpRoutingRequest);
   const selectedSources = getSelectedAskMcpSources();
   const selectable = getSelectableAskMcpSources();
+  const driveButton = document.getElementById('ask-quark-files-btn');
+  if (driveButton) driveButton.hidden = !canAskQuark();
+  const driveScope = document.getElementById('ask-quark-scope-panel');
+  if (driveScope) driveScope.hidden = !canAskQuark();
+  renderAskQuarkScopeSummary();
   const unavailable = selectedSources.filter(source => !selectable.includes(source));
   menu.querySelectorAll('.ask-mcp-menu-column').forEach(group => {
     group.hidden = caseHub && !Array.from(group.querySelectorAll('[data-mcp-source]'))

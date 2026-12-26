@@ -198,6 +198,24 @@
   transform: translateY(-1px) rotate(45deg);
 }
 
+.court-account-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--apex-space-2);
+  align-items: center;
+}
+.court-account-bar strong { margin-right: auto; font-size: 14px; }
+.court-link-modal[id^="court"] .court-account-bar .btn.court-add-account {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+}
+.court-account-picker { max-height: min(220px, 30dvh); overflow: auto; overscroll-behavior: contain; }
+.court-account-picker .court-account-option { overflow-wrap: anywhere; }
+.court-account-picker .court-account-option small { flex: none; }
+.court-account-option.active { cursor: default; }
+.court-account-option.court-add-account { color: var(--kb-theme-ink); font-weight: 600; }
+.court-settings-dialog .court-account-picker { margin: 0; }
+.court-settings-dialog .court-foot-hint { flex: 1 1 200px; }
 /* 目录单占一行，路径可在窄窗获得完整的输入框宽度。 */
 .court-settings-dialog .court-settings-note {
   padding: var(--apex-space-3);

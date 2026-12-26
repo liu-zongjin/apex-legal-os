@@ -231,12 +231,16 @@
 
     // 建立实时转写连接
     const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    recState.ws = new WebSocket(`${proto}${location.host}/ws/recordings/live/${recState.recordingId}`);
-    recState.ws.binaryType = 'arraybuffer';
-    recState.ws.onmessage = onLiveMessage;
-    recState.ws.onerror = () => showToast('实时转写连接异常', 'error');
-    recState.ws.onclose = () => {
-      if (recState.recording) showToast('实时转写连接已断开（录音仍在继续，转写将中止）', 'error');
+    const ws = new WebSocket(`${proto}${location.host}/ws/recordings/live/${recState.recordingId}`);
+    recState.ws = ws;
+    ws.binaryType = 'arraybuffer';
+    ws.onmessage = (event) => {
+      if (recState.ws === ws) onLiveMessage(event);
+    };
+    ws.onclose = () => {
+      if (recState.ws !== ws || !recState.recording) return;
+      stopCapture();
+      showToast('连接断开，已停止录音。请核对历史记录。', 'error');
     };
 
     // 音频处理管线
@@ -302,22 +306,24 @@
     }
   }
 
-  async function recordingStop() {
-    if (!recState.recording) return;
+  function stopCapture() {
     recState.recording = false;
     setRecordButton(false);
     $('recording-result').classList.remove('is-live');
     clearInterval(recState.timerHandle);
 
     // 停止音频管线
-    try {
-      recState.processor && recState.processor.disconnect();
-      recState.audioCtx && recState.audioCtx.close();
-      recState.micStream && recState.micStream.getTracks().forEach((t) => t.stop());
-    } catch (e) { /* 忽略 */ }
+    recState.micStream?.getTracks().forEach((t) => t.stop());
+    recState.processor?.disconnect();
+    recState.audioCtx?.close().catch(() => {});
     recState.processor = null;
     recState.audioCtx = null;
     recState.micStream = null;
+  }
+
+  function recordingStop() {
+    if (!recState.recording) return;
+    stopCapture();
 
     // 通知服务端结束
     if (recState.ws) {

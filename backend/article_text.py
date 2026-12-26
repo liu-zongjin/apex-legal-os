@@ -2,13 +2,65 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import re
+from urllib.parse import urlparse
 
 import jieba
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, ParserRejectedMarkup
 
 from .article_authors import identify_author, page_byline, sanitize_author_name
 from .article_structure import classify_article_block
+
+
+logger = logging.getLogger(__name__)
+
+
+def clean_ai_summary(raw_summary: str, *, require_outline: bool = True) -> str | None:
+    """规范化并检查 AI 摘要，拒绝重复数字、Markdown 符号等退化输出。"""
+    summary = (raw_summary or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    summary = re.sub(r"^```(?:markdown|md)?\s*\n?", "", summary, flags=re.IGNORECASE)
+    summary = re.sub(r"\n?```$", "", summary).strip()
+    summary = re.sub(r"^(?:摘要|文章摘要)：\s*", "", summary)
+    prompt_leak_markers = (
+        "\nuser\n", "\nassistant\n", "【正文节选】", "【文章标题】",
+        "请为以下法律文章生成", "直接给出摘要内容", "不要使用代码块",
+    )
+    lowered_summary = summary.lower()
+    if not summary or (require_outline and not 50 <= len(summary) <= 1000):
+        return None
+    if any(marker.lower() in lowered_summary for marker in prompt_leak_markers):
+        return None
+
+    lines = [line.strip() for line in summary.splitlines() if line.strip()]
+    if not lines:
+        return None
+    noise_lines = [
+        line for line in lines
+        if not re.search(r"[\u4e00-\u9fffA-Za-z]{2,}", line)
+    ]
+    if len(noise_lines) >= 4 and len(noise_lines) / len(lines) > 0.2:
+        return None
+
+    normalized_lines = [re.sub(r"\s+", "", line) for line in lines]
+    if max((normalized_lines.count(line) for line in set(normalized_lines)), default=0) >= 4:
+        return None
+
+    ordered_items = re.findall(r"(?m)^\s*\d+[.、]\s*\S+", summary)
+    if require_outline and (not ordered_items or not re.search(r"[。！？；）】]$", summary)):
+        return None
+
+    compact = re.sub(r"\s+", "", summary)
+    if not require_outline:
+        # Agent imports use the same prompt-leak safeguards, without the AI panel's outline style.
+        if not any(ch.isalpha() for ch in compact) or re.fullmatch(r"(.{1,100}?)\1{3,}", compact):
+            return None
+        return summary
+    meaningful_chars = len(re.findall(r"[\u4e00-\u9fffA-Za-z]", compact))
+    if not compact or meaningful_chars / len(compact) < 0.45:
+        return None
+    return summary
 
 
 def extract_summary(text: str, max_sentences: int = 5, max_length: int = 500) -> str:
@@ -337,7 +389,7 @@ def html_to_processing_text(content: str) -> str:
                 text = soup.get_text()
             else:
                 text = soup.get_text('\n')
-        except Exception:
+        except (ParserRejectedMarkup, ValueError, RecursionError):
             text = re.sub(r'<[^>]+>', '\n', text)
 
     text = re.sub(r'https?://\S+', '', text)
@@ -427,7 +479,6 @@ def normalize_content(text: str) -> str:
     # 这是兜底保护，确保无论上游传入什么格式，最终都是结构化纯文本
     if re.search(r'<\w+[^>]*>', text[:1000]):
         try:
-            from bs4 import BeautifulSoup
             soup = BeautifulSoup(text, 'html.parser')
             # 优先找正文容器
             for sel in ['.article-content', '.article-body', '.content', '.post-content',
@@ -440,9 +491,9 @@ def normalize_content(text: str) -> str:
             else:
                 # 没有找到合适的容器，用 body 兜底
                 text = extract_text_with_structure(soup.body if soup.body else soup)
-            print(f"[DEBUG] normalize_content: 检测到HTML标签，已自动转换为纯文本，长度={len(text)}")
-        except Exception as e:
-            print(f"[DEBUG] normalize_content: HTML转换失败({e})，降级用原始文本")
+            logger.debug("Article HTML converted to text, length=%d", len(text))
+        except (ParserRejectedMarkup, ValueError, RecursionError) as e:
+            logger.debug("Article HTML conversion failed, using original text (%s)", type(e).__name__)
 
     # Step 1: 统一换行符、清理网页噪音，并按原始HTML段落切分
     text = clean_article_text_noise(text)
@@ -804,3 +855,24 @@ def extract_author(soup, content: str, url: str = "") -> str:
     heading = soup.select_one("#activity-name, h1") or soup.select_one("meta[property='og:title'], title")
     title = (heading.get("content") or heading.get_text(strip=True)) if heading else ""
     return identify_author(title, html_to_processing_text(content), url, **page_byline(soup, url)).name
+
+
+def compute_hash(text: str) -> str:
+    return hashlib.md5(text.encode('utf-8')).hexdigest()
+
+
+def _valid_explore_original(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+        return (parsed.scheme in ("https", "http") and bool(parsed.hostname)
+                and parsed.username is None and parsed.password is None)
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _find_explore_article(conn, url: str, content: str = "") -> int | None:
+    row = conn.execute("SELECT id FROM articles WHERE source_url=? ORDER BY id DESC LIMIT 1", (url,)).fetchone()
+    if row is None and content:
+        row = conn.execute("SELECT id FROM articles WHERE source_hash=? AND content=?",
+                           (compute_hash(content[:2000]), content)).fetchone()
+    return row[0] if row else None

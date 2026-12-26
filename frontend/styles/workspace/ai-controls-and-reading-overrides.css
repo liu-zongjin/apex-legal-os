@@ -853,6 +853,10 @@ body.dark-mode .ask-panel .ask-search-menu .ask-skill-menu-item { color:var(--te
   align-items: center;
 }
 #ask-sources-menu .ask-mcp-source-menu [data-mcp-source] strong { flex-wrap: wrap; white-space: normal; }
+#ask-sources-menu .ask-mcp-source-menu [data-setup-target] {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -2px;
+}
 #ask-sources-menu .ask-mcp-source-menu [data-mcp-source] small {
   margin-top: 1px;
   color: var(--apex-text-secondary);

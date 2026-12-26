@@ -24,6 +24,8 @@ def register_ask_stream(app, answer):
         form = await request.form()
         if not str(form.get('question') or '').strip():
             raise HTTPException(422, '问题不能为空')
+        if 'quark_items' in form:
+            raise HTTPException(400, '夸克网盘材料请通过夸克网盘来源提问')
         if form.get('source_mode') != 'direct_ai':
             raise HTTPException(400, '当前流式入口只支持直接 AI 问答')
         values = {k:form.get(k) for k in ('question','focus_case_id','model','article_ids','source_mode',

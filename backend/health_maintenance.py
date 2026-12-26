@@ -9,9 +9,7 @@ import sqlite3
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-
-def quoted(name):
-    return '"' + name.replace('"', '""') + '"'
+from .database import quote_identifier as quoted
 
 
 def ensure_health_schema(conn):

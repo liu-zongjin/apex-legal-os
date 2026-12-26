@@ -1,165 +1,61 @@
-# 飞书访问配置指南
+# 飞书群机器人通知
 
-## 🎯 方案：飞书机器人 + ngrok 内网穿透
+Stella 默认不向飞书群发送消息。两种通知分别配置，可只启用其中一种。
 
-### 📋 配置步骤
+| 用途 | 脚本 | 运行时所需的环境变量 |
+| --- | --- | --- |
+| 发送知识库访问卡片 | `feishu_bot.py` | `FEISHU_WEBHOOK_URL` 和 `KB_ACCESS_URL`，缺一不发送 |
+| 通知法答网检查结果 | `fada-wang/check_update.py` | `FADA_FEISHU_WEBHOOK`，留空时只检查和更新本地内容 |
 
-#### 1️⃣ 获取飞书机器人 Webhook
+## 准备机器人
 
-1. 打开飞书，进入一个群聊（或创建测试群）
-2. 点击群聊右上角 "..." → "设置" → "群机器人"
-3. 点击 "添加机器人"，命名（如"法律操作系统"）
-4. 点击"添加"后，**复制 Webhook URL**
-5. 将 Webhook URL 填入 `feishu_bot.py` 的 `FEISHU_WEBHOOK_URL` 变量
+在目标飞书群的设置中打开「群机器人」，添加自定义机器人。确认群成员和用途后，复制该机器人的 Webhook 地址。建议为两种用途分别创建机器人。
 
-#### 2️⃣ 安装并启动 ngrok
+**如果地址曾出现在公开代码、提交历史或日志中，请先在飞书群中停用或移除原机器人。** 需要继续发送时，重新创建机器人并使用新地址。删除源码里的地址无法使旧地址失效。
 
-```bash
-# macOS 用户
-brew install ngrok
+以下命令在项目根目录执行，适用于装有 Bash 的交互式终端。按提示粘贴地址，输入时不回显。命令只给当前任务设置环境变量，无须修改源码。不要把真实地址写入命令、脚本、文档或截图，也不要打印环境变量排查问题。
 
-# 或者下载：https://ngrok.com/download
-```
+## 发送知识库访问卡片
 
-启动 ngrok（在项目根目录）：
+1. 在项目根目录运行 `python3 start.py`，或使用已经启动的 Stella 服务。
+2. 选择群成员有权访问的知识库 HTTPS 地址。可以使用[私有部署](PRIVATE_MAC_DEPLOY.md)的访问入口。使用 ngrok 等临时入口时，先确认访问控制已生效。群成员会看到卡片中的链接，请勿在链接里附带密码或令牌。
+3. 在另一个终端的项目根目录运行以下命令。输入知识库机器人的 Webhook 和知识库访问地址后，脚本会发送卡片。
 
 ```bash
-ngrok http 8765
+bash -c '
+set +x
+set -e
+read -r -s -p "知识库机器人 Webhook： " FEISHU_WEBHOOK_URL
+printf "\n"
+read -r -s -p "知识库 HTTPS 访问地址： " KB_ACCESS_URL
+printf "\n"
+export FEISHU_WEBHOOK_URL KB_ACCESS_URL
+exec python3 feishu_bot.py
+'
 ```
 
-复制显示的公网地址，例如：`https://abc123.ngrok.io`
+临时入口地址变化后，使用新访问地址重新发送卡片。访问失败时，先核对服务是否运行、入口是否有效，以及接收人是否有访问权限。
 
-#### 3️⃣ 配置访问地址
+## 检查法答网更新
 
-编辑 `feishu_bot.py`，将 `KB_ACCESS_URL` 替换为您的 ngrok 公网地址：
-
-```python
-KB_ACCESS_URL = "https://abc123.ngrok.io"  # 替换为实际的 ngrok 地址
-```
-
-#### 4️⃣ 启动知识库服务
+只需本地检查时，在未设置 `FADA_FEISHU_WEBHOOK` 的环境中执行以下命令。
 
 ```bash
-cd /Users/liuzongjin/WorkBuddy/20260319113739/legal-kb
-python3 start.py
+(cd fada-wang && python3 check_update.py)
 ```
 
-#### 5️⃣ 发送访问链接到飞书
+如需把检查结果发送到群，在项目根目录执行以下命令，输入法答网机器人的 Webhook。即使没有新增答问，脚本也会尝试发送检查结果。
 
 ```bash
-python3 feishu_bot.py
+bash -c '
+set +x
+set -e
+read -r -s -p "法答网机器人 Webhook： " FADA_FEISHU_WEBHOOK
+printf "\n"
+export FADA_FEISHU_WEBHOOK
+cd fada-wang
+exec python3 check_update.py
+'
 ```
 
-### 🎉 完成！
-
-现在您就可以在飞书中点击机器人发送的卡片，直接访问您的法律操作系统了！
-
----
-
-## 🔧 常用命令
-
-### 快速启动（一键脚本）
-
-创建启动脚本：
-
-```bash
-#!/bin/bash
-
-echo "🚀 启动知识库服务..."
-python3 start.py &
-sleep 3
-
-echo "📡 启动内网穿透..."
-ngrok http 8765 &
-sleep 2
-
-echo "📤 发送访问链接到飞书..."
-python3 feishu_bot.py
-
-echo "✅ 启动完成！"
-```
-
-保存为 `start_all.sh`，然后执行：
-
-```bash
-chmod +x start_all.sh
-./start_all.sh
-```
-
-### 重启服务
-
-如果 ngrok 地址变更，只需要：
-1. 在飞书群聊中重新运行 `python3 feishu_bot.py`
-2. 或直接在浏览器中访问新的 ngrok 地址
-
----
-
-## 💡 注意事项
-
-1. **ngrok 免费版限制**：
-   - 地址每次重启后会变化
-   - 免费版有速率限制
-   - 但完全满足个人使用需求
-
-2. **服务必须运行**：
-   - `python3 start.py` 必须持续运行
-   - `ngrok http 8765` 必须持续运行
-   - 建议使用 `screen` 或 `tmux` 保持后台运行
-
-3. **安全提示**：
-   - ngrok 免费版生成的 URL 是公开的
-   - 建议在飞书群聊中设置访问权限
-   - 或者考虑使用 ngrok 的 Auth Token 功能（免费版支持）
-
----
-
-## 🚀 进阶：使用 Auth Token 保护访问（可选）
-
-1. 注册 ngrok 账号：https://ngrok.com/signup
-2. 获取 Authtoken
-3. 配置：
-
-```bash
-ngrok config add-authtoken YOUR_AUTH_TOKEN
-```
-
-4. 启动时添加密码保护：
-
-```bash
-ngrok http 8765 --basic-auth="username:password"
-```
-
-这样访问时需要输入用户名和密码，更安全！
-
----
-
-## ❓ 常见问题
-
-**Q: ngrok 地址每次重启都变，怎么办？**
-A: 免费版确实如此。您可以：
-- 每次重启后重新运行 `python3 feishu_bot.py` 发送新链接
-- 或直接在浏览器中访问新的 ngrok 地址
-- 升级到 ngrok 付费版（$9/月）可固定域名
-
-**Q: 飞书收不到消息？**
-A: 检查：
-- Webhook URL 是否正确复制
-- 是否有网络连接
-- 查看终端输出的错误信息
-
-**Q: 服务运行正常但访问不了？**
-A: 检查：
-- ngrok 是否在运行
-- 知识库服务是否在运行（端口 8765）
-- 防火墙是否阻止连接
-
----
-
-## 📞 需要帮助？
-
-遇到问题可以：
-1. 查看终端错误输出
-2. 检查 ngrok 控制台（http://localhost:4040）
-3. 确认飞书机器人 Webhook 是否正确
-
-祝使用愉快！🎉
+定时任务请通过本机的凭据管理工具为对应任务单独提供变量。法答网脚本不会沿用知识库机器人的地址。

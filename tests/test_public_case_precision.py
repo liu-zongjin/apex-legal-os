@@ -1,7 +1,7 @@
-import ast
 import unittest
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
 
 from backend import case_research as cr, public_case_web as wiki
 from backend.public_case_answer import apply_semantic_plan, answer_public_cases
@@ -50,11 +50,23 @@ class PrecisionTests(unittest.TestCase):
         self.assertIsNone(parse_page('某文章', 'https://example.org', '<p>发包人优先受偿权</p>', []))
 
     def test_route_exits_before_kb(self):
-        tree = ast.parse(Path('backend/main.py').read_text())
-        ask = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == 'ask_question')
-        route = next(n for n in ask.body if isinstance(n, ast.If) and isinstance(n.test, ast.Compare) and isinstance(n.test.left, ast.Name) and n.test.left.id == "source_mode" and any(isinstance(c, ast.Constant) and c.value == "public_web_cases" for c in n.test.comparators))
-        self.assertIsInstance(route.body[-1], ast.Return)
-        self.assertLess(route.lineno, next(n.lineno for n in ast.walk(ask) if isinstance(n, ast.Assign) and any(isinstance(t,ast.Name) and t.id=='local_only' for t in n.targets)))
+        from backend import ask_routes, main, public_case_answer
+
+        main._SOURCE_MONITOR.refresh()
+        client = TestClient(main.app)
+        self.addCleanup(client.close)
+        with patch.object(public_case_answer, 'answer_public_cases', return_value={'answer': '公开检索结果'}) as public, \
+             patch.object(ask_routes, 'answer_knowledge', side_effect=AssertionError('unexpected KB answer')) as knowledge, \
+             patch.object(main, '_search_ask_articles', side_effect=AssertionError('unexpected KB search')) as search:
+            response = client.post('/api/ask', data={
+                'question': QUESTION, 'source_mode': 'public_web_cases', 'memory_enabled': 'false',
+            })
+        self.assertEqual(response.status_code, 200, response.text[:200])
+        self.assertEqual(response.json()['answer'], '公开检索结果')
+        public.assert_awaited_once()
+        self.assertEqual(public.await_args.args[0], QUESTION)
+        knowledge.assert_not_called()
+        search.assert_not_called()
 
 class PrecisionAsyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_snippets_and_pleadings_do_not_become_support_cases(self):

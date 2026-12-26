@@ -73,13 +73,49 @@
     h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
     .section-note { color: var(--tertiary); font-size: 12px; }
     .guide-panel { margin: var(--apex-space-4) 0 0; line-height: 1.7; color: var(--secondary); font-size: 14px; }
-    .guide-panel ol { padding-left: 22px; }
     .guide-panel a, #qianwenHelp a { color: var(--kb-theme-ink); }
     #qianwenHelp { margin: 0 0 var(--apex-space-3); }
     .guide-panel[hidden] { display: none; }
-    .guide-intro { margin: 0 0 16px; color: var(--secondary); font-size: 14px; line-height: 1.7; }
-    .guide-intro strong { color: var(--text); }
-    .guide-actions { display: flex; flex-wrap: wrap; gap: var(--apex-space-2); }
+    [hidden] { display: none !important; }
+    .setup-header, .setup-line, .setup-more, .guide-actions {
+      display: flex; align-items: center; flex-wrap: wrap; gap: var(--apex-space-3);
+    }
+    .setup-header, .setup-line { justify-content: space-between; }
+    .setup-header h2, #setupResult h2 { margin-bottom: var(--apex-space-1); font-size: 18px; }
+    .setup-header p, .setup-line p { margin: 0; }
+    .guide-actions { gap: var(--apex-space-1); padding: var(--apex-space-1); background: var(--extension-fill); border-radius: var(--apex-radius-lg); }
+    .guide-actions .btn { min-height: 34px; padding-block: var(--apex-space-1); border-radius: var(--apex-radius-md); }
+    .guide-actions .btn[aria-pressed="true"] { background: var(--extension-surface); color: var(--kb-theme-ink); }
+    .guide-actions .btn[aria-pressed="false"] { background: transparent; color: var(--secondary); border-color: transparent; box-shadow: none; }
+    .setup-steps { margin: var(--apex-space-5) 0 0; padding: 0; list-style: none; counter-reset: step; }
+    .setup-steps li {
+      display: grid; grid-template-columns: auto minmax(0,1fr) minmax(230px,32%); align-items: center;
+      gap: var(--apex-space-3); border-top: 1px solid var(--line); padding: var(--apex-space-5) 0;
+    }
+    .setup-steps li::before {
+      counter-increment: step; content: counter(step); display: grid; place-items: center;
+      width: 30px; height: 30px; align-self: start; border-radius: 50%; background: var(--kb-theme-soft); color: var(--kb-theme-ink);
+      font-size: 14px; font-weight: 650;
+    }
+    .setup-steps li:last-child { padding-bottom: 0; }
+    .setup-steps h3 { margin: var(--apex-space-1) 0; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+    .setup-steps p, .setup-line, .setup-more { font-size: 13px; line-height: 1.65; color: var(--secondary); }
+    .setup-steps p { margin: 0; }
+    .setup-steps :is(button,a) { justify-self: end; }
+    #setupPortal { min-height: 38px; font-size: 13px; color: var(--kb-theme-ink); }
+    #setupKey { font-size: 14px; }
+    #setupResult h2 { color: var(--green); }
+    #setupResult > div, #setupFeedback { flex: 1 1 16rem; overflow-wrap: anywhere; }
+    #setupNotice, #setupBlocked { background: var(--extension-fill); padding: var(--apex-space-3); border-radius: var(--apex-radius-md); }
+    #setupNotice.error { background: var(--red-soft); color: var(--red); }
+    .setup-more, #setupNotice, #setupBlocked, #advancedSettings { margin-top: var(--apex-space-4); }
+    @media (max-width: 720px) {
+      .setup-steps li { grid-template-columns: auto minmax(0,1fr); gap: var(--apex-space-2); padding-block: var(--apex-space-4); }
+      .setup-steps li > :last-child { grid-column: 2; justify-self: stretch; }
+      .setup-steps li::before { width: 26px; height: 26px; }
+      .setup-header .guide-actions { width: 100%; }
+      .guide-actions .btn { flex: 1; }
+    }
     .purpose-intro { margin: 0; color: var(--secondary); font-size: 13px; line-height: 1.7; }
     .purpose-content { margin-top: 18px; }
     .purpose-content[hidden] { display: none; }
@@ -185,6 +221,10 @@
     .field label small { color: var(--tertiary); font-weight: 500; }
     .input-wrap { position: relative; }
     input { width: 100%; height: 46px; padding: 0 13px; border: 1px solid var(--line-strong); border-radius: 10px; outline: none; background: #fff; color: var(--text); font-size: 13px; transition: border-color .15s ease, box-shadow .15s ease; }
+    #modelChoices { max-height: 230px; overflow: auto; padding: 3px; }
+    #modelChoices button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    #modelChoices button[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent); border-color:var(--accent); }
+    #customAdvanced summary { cursor:pointer; color:var(--secondary); font-size:13px; padding-block:12px; }
     #customFields textarea { display: block; width: 100%; resize: vertical; padding: var(--apex-space-3); border: 1px solid var(--line); border-radius: var(--apex-radius-md); background: var(--surface-solid); color: var(--text); font: inherit; font-size: 13px; line-height: 1.5; }
     #customFields .field-help { color: var(--secondary); font-size: 12px; }
     input:focus, #customFields textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
@@ -248,40 +288,75 @@
     <header class="hero">
       <div>
         <h1>AI API 管理</h1>
-        <p class="hero-copy">统一管理法律操作系统使用的大模型服务。查看接入状态、维护本机密钥，并在使用前检测连接。</p>
+        <p class="hero-copy">接入后可使用 AI 问答、识别材料和整理案件。只做本地登记可以跳过。</p>
       </div>
       <div class="hero-actions">
+        <button type="button" class="btn btn-secondary" id="guideToggle" aria-controls="apiGuide" aria-expanded="false" disabled>接入指引</button>
         <button class="btn btn-secondary" type="button" id="refreshBtn">刷新状态</button>
       </div>
     </header>
 
-    <section class="prefs" aria-label="API 配置指引">
-      <div class="prefs-head"><h2>接入一个 AI 服务即可开始</h2></div>
-      <p class="guide-intro"><strong>无需连接所有服务商。</strong>推荐先接入 DeepSeek：响应效率高、费用相对较低，适合日常使用。配置并检测成功后，选择该服务及模型作为全局默认；其他服务可根据进阶需求再接入。图片或扫描件的直接识别需要支持视觉的模型。</p>
-      <div class="guide-actions">
-        <button class="btn btn-primary" type="button" id="configureDeepSeek" disabled>配置 DeepSeek</button>
-        <button class="btn btn-secondary" type="button" id="configureQianwen" disabled>配置千问</button>
-        <button class="btn btn-secondary" type="button" id="guideToggle" aria-expanded="false" aria-controls="apiGuide">查看配置指引</button>
+    <section class="prefs setup" aria-labelledby="setupHeading" id="apiGuide" hidden>
+      <div class="setup-header">
+        <div>
+          <h2 id="setupHeading">接入第一个 AI 服务</h2>
+          <p class="purpose-intro" id="setupSummary">只需接入一家。推荐先用 DeepSeek。</p>
+        </div>
+        <div class="guide-actions" role="group" aria-label="选择要接入的服务">
+          <button type="button" class="btn btn-secondary" id="configureDeepSeek" aria-pressed="true">DeepSeek</button>
+          <button type="button" class="btn btn-secondary" id="configureQianwen" aria-pressed="false">千问</button>
+        </div>
       </div>
-      <div class="guide-panel" id="apiGuide" hidden>
-        <h3>以 DeepSeek 为例</h3>
-        <ol><li>打开 <a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">DeepSeek 开放平台</a>，注册或登录账号。API 与聊天产品的账号权益和计费可能不同，请以平台说明为准。</li>
-        <li>在开放平台的 API keys 页面创建密钥并复制。密钥相当于账号凭证，请妥善保管，不要发送给他人。</li>
-        <li>在平台检查可用余额，必要时充值；实际费用以平台公布的价格和用量为准。</li>
-        <li>回到下方“模型服务”，找到 DeepSeek，点击“配置”，将密钥粘贴到 API 密钥栏。通常保留预填的 API 地址，点击“保存配置”。</li>
-        <li>点击该服务的“检测”；成功后在下方选择默认 API 和模型并保存。未单独设置的功能会跟随全局默认模型，已有的单独设置保持不变。</li></ol>
-        <p>认证失败时检查密钥是否完整、是否已失效；余额不足时检查平台余额。其他错误可查看 <a href="https://api-docs.deepseek.com/zh-cn/quick_start/error_codes/" target="_blank" rel="noopener noreferrer">DeepSeek 官方错误说明</a>。</p>
-        <h3>其他服务商与自定义 API</h3><p>在“模型服务”中点击相应服务的“后台”，按其官方说明创建 API 密钥，再点击“配置”填写并保存、检测。接入 ChatGPT / OpenAI、Kimi 或自定义 API 时，按服务商文档填写完整 HTTPS 接口地址、协议和模型 ID；订阅聊天产品不等于已开通 API 计费。托管字段由系统提供，无需自行修改。</p>
+      <form id="setupForm" novalidate>
+        <ol class="setup-steps">
+          <li id="setupCreate">
+            <div><h3 id="setupCreateTitle"></h3><p id="setupInstructions"></p></div>
+            <a class="icon-btn" id="setupPortal" target="_blank" rel="noopener noreferrer"></a>
+          </li>
+          <li id="setupPaste">
+            <div><h3><label for="setupKey">回到 Stella，粘贴密钥</label></h3>
+              <p>密钥相当于密码，只在本机保存。请勿发到聊天窗口。</p></div>
+            <div class="prefs-field">
+              <input id="setupKey" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" aria-describedby="setupFeedback" maxlength="512">
+            </div>
+          </li>
+          <li id="setupSaved" hidden>
+            <div><h3 id="setupSavedTitle"></h3><p id="setupSavedHint"></p></div>
+            <button class="icon-btn" id="setupEdit" type="button">管理密钥</button>
+          </li>
+          <li id="setupCheck">
+            <div><h3 id="setupModel"></h3><p id="setupEffect"></p>
+              <p>检测只发送一句“回复 OK”，不含案件材料。服务商可能按用量收费。</p></div>
+            <button class="btn btn-primary" id="setupSubmit" type="submit"></button>
+          </li>
+        </ol>
+      </form>
+      <div class="setup-line" id="setupBlocked" hidden>
+        <p id="setupReason"></p>
+        <button type="button" class="btn btn-secondary" id="setupManage">查看服务配置</button>
+      </div>
+      <div class="setup-line" id="setupNotice" hidden>
+        <span id="setupFeedback" role="status" aria-live="polite"></span>
+        <a class="icon-btn" target="_blank" rel="noopener noreferrer" id="setupHelp" hidden></a>
       </div>
     </section>
 
+    <section class="prefs setup-line" id="setupResult" hidden aria-live="polite" tabindex="-1">
+      <div><h2 id="setupResultTitle"></h2><p class="purpose-intro" id="setupResultText"></p></div>
+      <button type="button" id="setupAsk" class="btn btn-primary">打开 AI 增强</button>
+    </section>
+    <div class="setup-more" id="advancedBar">
+      <button class="btn btn-secondary" type="button" id="advancedToggle" aria-expanded="false" aria-controls="advancedSettings">其他服务与高级设置</button>
+      <span class="purpose-intro">OpenAI、Kimi、自定义接口及各功能的模型选择</span>
+    </div>
+    <div id="advancedSettings" hidden>
     <section class="overview" aria-label="API 接入概览">
       <div class="overview-item">
         <span class="overview-label">系统状态</span>
         <div class="overview-status"><span class="status-dot" id="systemDot"></span><span id="systemStatus">正在读取配置</span></div>
       </div>
       <div class="overview-item">
-        <span class="overview-label">已接入服务</span>
+        <span class="overview-label">已配置服务</span>
         <div class="overview-value"><span id="configuredCount">—</span><small>个</small></div>
       </div>
       <div class="overview-item">
@@ -334,6 +409,7 @@
       <svg class="security-icon" width="17" height="17" viewBox="0 0 18 18" fill="none"><rect x="3" y="8" width="12" height="8" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 8V5.8a3.5 3.5 0 017 0V8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       <span id="securityNote">API 密钥仅保存在本机私有配置中，页面不会返回完整密钥。连接检测会向对应服务发送一条极短的测试请求；余额查询仅调用各平台公开的账户接口。</span>
     </div>
+    </div>
   </main>
 
   <div class="drawer-backdrop" id="drawerBackdrop">
@@ -343,13 +419,23 @@
         <button class="close-btn" type="button" id="closeDrawer" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <form id="providerForm" class="form">
-        <div class="field"><button class="btn btn-secondary" type="button" id="drawerGuideToggle" aria-expanded="false" aria-controls="drawerGuide">如何配置？</button><div class="guide-panel" id="drawerGuide" hidden><p>先到对应服务商的官方后台创建 API 密钥并确认余额，再将密钥粘贴到下方并保存。通常可保留预填地址；保存后回到服务列表点击“检测”。</p><p>自定义服务还需根据服务商文档填写完整 HTTPS 接口地址、协议和模型 ID。请勿向他人透露密钥。</p><p>DeepSeek 详细步骤可在页面顶部“查看配置指引”中查看；也可访问 <a href="https://api-docs.deepseek.com/zh-cn/" target="_blank" rel="noopener noreferrer">DeepSeek 官方文档</a>。</p></div></div>
+        <div class="field"><button class="btn btn-secondary" type="button" id="drawerGuideToggle" aria-expanded="false" aria-controls="drawerGuide">如何配置？</button><div class="guide-panel" id="drawerGuide" hidden><p>先到对应服务商的官方后台创建 API 密钥并确认余额，再将密钥粘贴到下方并保存。通常可保留预填地址；保存后回到服务列表点击“检测”。</p><p>OpenAI 可直接获取并点选模型，通常保留 Responses。其他自定义服务请按文档填写地址、协议和模型 ID。请勿向他人透露密钥。</p><p>首次接入 DeepSeek 或千问可以使用页面顶部的「接入指引」。也可访问 <a href="https://api-docs.deepseek.com/zh-cn/" target="_blank" rel="noopener noreferrer">DeepSeek 官方文档</a>。</p></div></div>
         <div id="customFields" hidden>
           <div class="field"><label for="customName">服务名称</label><input id="customName" maxlength="60" placeholder="例如：我的 AI 接口"></div>
+          <section id="openaiPicker" class="field" hidden>
+            <label>选择模型（可多选）</label>
+            <button type="button" class="btn btn-secondary" id="fetchOpenAI">获取可用模型</button>
+            <p class="field-help" role="status" id="modelStatus"></p>
+            <div class="models" id="modelChoices"></div>
+            <p class="field-help">按密钥列出常用对话模型。第一个已选模型用于连接检测，实际权限以调用为准。</p>
+          </section>
+          <details id="customAdvanced">
+            <summary>高级设置 · 协议、手填模型和能力</summary>
           <div class="field"><label>接口协议</label><div class="provider-actions" style="justify-content:flex-start"><button class="btn btn-secondary" id="protocolChat" type="button" aria-pressed="true">Chat Completions</button><button class="btn btn-secondary" id="protocolResponses" type="button" aria-pressed="false">Responses</button></div></div>
+            <p class="field-help">协议决定请求和回答的格式。OpenAI 推荐 Responses，兼容服务请按服务商说明选择。</p>
           <div class="field">
             <label for="customModels">模型 ID（每行一个）</label>
-            <textarea id="customModels" rows="5" placeholder="按服务商提供的模型 ID 填写"></textarea>
+            <textarea id="customModels" rows="5" placeholder="例如 gpt-5.4-mini，请勿填写密钥或 key_ 开头的编号"></textarea>
             <p class="field-help">最多 50 个。保存后显示在 AI 增强及各功能模型选择中。</p>
           </div>
           <div class="field">
@@ -362,6 +448,7 @@
             <textarea id="customReasoningModels" rows="2" placeholder="my-model low medium high" spellcheck="false" autocapitalize="off" aria-describedby="reasoningModelsHelp"></textarea>
             <p class="field-help" id="reasoningModelsHelp">已识别的模型可留空。每行用空格分隔模型 ID 和至少两个支持的档位。<br>可选 none、minimal、low、medium、high、xhigh、max。</p>
           </div>
+          </details>
         </div>
         <div class="field">
           <label for="apiUrl">API 地址 <small id="urlManaged"></small></label>
@@ -390,11 +477,7 @@
   <div class="toast" id="toast" role="status"></div>
 
   <script>
-    ['guideToggle', 'drawerGuideToggle'].forEach((id, index) => {
-      const button = document.getElementById(id);
-      const panel = document.getElementById(index ? 'drawerGuide' : 'apiGuide');
-      button.addEventListener('click', () => { panel.hidden = !panel.hidden; button.setAttribute('aria-expanded', String(!panel.hidden)); });
-    });
+
     const state = { providers: [], active: null, clearKey: false, defaultProvider: null, defaultModel: null, purposes: [] };
     const $ = id => document.getElementById(id);
 
@@ -428,7 +511,7 @@
       const response = await fetch(path, { headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }, ...options });
       let data = {};
       try { data = await response.json(); } catch (_) {}
-      if (!response.ok) throw new Error(data.detail || `请求失败（${response.status}）`);
+      if (!response.ok) throw Object.assign(new Error(data.detail || `请求失败（${response.status}）`), {status:response.status});
       return data;
     }
 
@@ -438,9 +521,9 @@
     }
 
     function statusInfo(provider) {
-      if (provider.test?.ok) return { className: 'ready', text: `连接正常 · ${provider.test.latency_ms} ms` };
-      if (provider.test && !provider.test.ok) return { className: 'error', text: provider.test.message || '连接异常' };
-      if (provider.configured) return { className: 'ready', text: '已接入' };
+      if (provider.configured && provider.test?.ok) return { className: 'ready', text: `连接正常 · ${provider.test.latency_ms} ms` };
+      if (provider.configured && provider.test && !provider.test.ok) return { className: 'error', text: provider.test.message || '连接异常' };
+      if (provider.configured) return { className: 'ready', text: '已保存密钥' };
       return { className: '', text: '未配置' };
     }
 
@@ -523,6 +606,7 @@
       const signature = JSON.stringify([data.default_provider, data.default_model,
         data.providers.map(item => [item.id, item.configured, item.models, item.reasoning_models, item.protocol, item.api_url])]);
       const changed = catalogSignature && signature !== catalogSignature;
+      if (!background && !setupBusy) $('setupResult').hidden = true;
       if (background && !changed) {
         for (const [index, item] of state.providers.entries()) item.model_sync = data.providers[index].model_sync;
         renderSyncInfo(data.providers);
@@ -541,13 +625,10 @@
       state.defaultProvider = data.default_provider;
       state.defaultModel = data.default_model;
       $('configuredCount').textContent = data.configured_count;
-      $('configureDeepSeek').disabled = !state.providers.some(item => item.id === 'deepseek');
-      $('configureQianwen').disabled = !state.providers.some(item => item.id === 'qianwen');
+
       $('defaultModel').textContent = data.default_label || (state.defaultModel ? state.defaultModel.replace(/^[^:]+:/, '') : '未设置');
       $('securityNote').textContent = data.security_note || $('securityNote').textContent;
-      const anyReady = data.configured_count > 0;
-      $('systemDot').classList.toggle('ok', anyReady);
-      $('systemStatus').textContent = anyReady ? 'AI 能力可用' : '等待配置模型服务';
+      updateSetupStatus();
       $('providerList').innerHTML = state.providers.map(provider => {
         const status = statusInfo(provider);
         const models = provider.models || [];
@@ -761,7 +842,11 @@
         }
       } catch (error) {
         if (signal.aborted) return;
-        if (!state.providers.length) $('providerList').innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+        if (!state.providers.length) {
+          setAdvanced(true);
+          $('providerList').textContent = '配置读取失败，请点击上方「刷新状态」重试。';
+          $('systemStatus').textContent = '无法读取配置';
+        }
         if (sync && state.providers.length) {
           renderSyncInfo(state.providers.filter(item => item.model_sync || ['deepseek','qianwen'].includes(item.id))
             .map(item => ({...item, model_sync: {...item.model_sync, message: '同步失败，已保留现有列表'}})));
@@ -803,6 +888,11 @@
       $('keyManaged').textContent = provider.managed_key ? '由系统托管' : '';
       $('clearKeyBtn').hidden = !provider.key_masked || provider.managed_key;
       $('clearKeyBtn').textContent = '清除当前密钥';
+      resetPicker();
+      if (!$('openaiPicker').hidden) {
+        focusField = 'fetchOpenAI';
+        if (provider.configured) fetchOpenAI();
+      }
       renderDrawerModels(provider);
       $('drawerBackdrop').classList.add('open');
       setTimeout(() => { if (state.active?.id === providerId) $(focusField)?.focus(); }, 180);
@@ -817,7 +907,9 @@
 
     function closeDrawer() {
       $('drawerBackdrop').classList.remove('open');
+      catalogVersion++;
       state.active = null;
+      $('apiKey').value = '';
     }
 
     async function testProvider(providerId, button) {
@@ -870,8 +962,225 @@
       }
     }
 
-    $('configureDeepSeek').addEventListener('click', () => openDrawer('deepseek'));
-    $('configureQianwen').addEventListener('click', () => openDrawer('qianwen', 'apiKey'));
+    // Only these two official services support checking a new key before saving it.
+    const quickSetup = {
+      deepseek: {
+        button: 'configureDeepSeek', name: 'DeepSeek', model: 'deepseek-flash',
+        portal: 'https://platform.deepseek.com/api_keys',
+        account: 'https://platform.deepseek.com/usage',
+        instructions: '登录或注册后，点「创建 API key」。名称可填 Stella，创建后复制完整密钥。已有密钥可直接粘贴。'
+      },
+      qianwen: {
+        button: 'configureQianwen', name: '千问', model: 'qianwen:qwen3.8-flash',
+        portal: 'https://platform.qianwenai.com/home/api-keys',
+        account: 'https://platform.qianwenai.com/',
+        instructions: '登录后选择北京地域，创建「按量付费」API Key，立即复制完整密钥。这里不能使用 Token Plan 套餐密钥。'
+      }
+    };
+    let setupId, setupBusy = false, waitingForKey = false, firstConnection = false;
+    function setGuideOpen(open) {
+      $('apiGuide').hidden = !open;
+      $('guideToggle').setAttribute('aria-expanded', String(open));
+      $('guideToggle').textContent = open ? '收起指引' : '接入指引';
+      if (!open) {
+        waitingForKey = false;
+        $('setupKey').value = '';
+        setupNotice();
+      }
+    }
+    function setAdvanced(open) {
+      $('advancedSettings').hidden = !open;
+      $('advancedToggle').setAttribute('aria-expanded', String(open));
+      $('advancedToggle').textContent = open ? '收起高级设置' : '其他服务与高级设置';
+    }
+    function setupNotice(message = '', error = false) {
+      $('setupFeedback').textContent = message;
+      $('setupNotice').hidden = !message;
+      $('setupNotice').classList.toggle('error', error);
+      const help = $('setupHelp');
+      help.hidden = !error || !/余额|充值|额度|密钥|认证/.test(message);
+      if (!help.hidden) {
+        const billing = /余额|充值|额度/.test(message);
+        help.href = billing ? quickSetup[setupId].account : quickSetup[setupId].portal;
+        help.textContent = billing ? '查看账户与余额 ↗' : '查看官方密钥页 ↗';
+      }
+    }
+    function currentDefault() {
+      return state.providers.find(item => item.configured && item.models.some(model => model.model === state.defaultModel));
+    }
+    function setupSelection() {
+      const provider = state.providers.find(item => item.id === setupId);
+      const active = currentDefault();
+      const models = provider?.models || [];
+      const recommended = models.find(entry => entry.model === quickSetup[setupId].model);
+      const current = !!active && active === provider && models.find(entry => entry.model === state.defaultModel && !entry.hidden);
+      const preferFlash = recommended && (!provider.configured || !recommended.hidden);
+      const model = current || (preferFlash ? recommended : models.find(entry => !entry.hidden) || recommended);
+      const makeDefault = !active || (active === provider && (!current || state.defaultProvider !== setupId));
+      return {provider, model, makeDefault};
+    }
+    function renderSetup() {
+      const config = quickSetup[setupId];
+      const {provider, model, makeDefault} = setupSelection();
+      for (const [id, info] of Object.entries(quickSetup)) {
+        const button = $(info.button);
+        button.setAttribute('aria-pressed', String(id === setupId));
+        button.disabled = setupBusy || !state.providers.some(item => item.id === id);
+      }
+      $('guideToggle').disabled = setupBusy;
+      $('setupEdit').disabled = setupBusy;
+      $('setupKey').disabled = setupBusy;
+      $('setupSubmit').disabled = setupBusy;
+      $('setupHeading').textContent = !state.providers.some(item => item.configured)
+        ? '接入第一个 AI 服务' : makeDefault ? '设置默认 AI 服务' : '接入或检测 AI 服务';
+      $('setupSummary').textContent = makeDefault
+        ? '只需接入一家。推荐先用 DeepSeek。'
+        : '已单独指定模型的功能会保留原设置。';
+      const blocked = !provider?.setup_supported || (!provider.configured && provider.managed_key) || !model;
+      $('setupBlocked').hidden = !blocked;
+      $('setupForm').hidden = blocked;
+      if (blocked || provider.configured) $('setupKey').value = '';
+      if (blocked) {
+        $('setupReason').textContent = !provider ? '暂时无法读取服务信息，请刷新状态。'
+          : !provider.setup_supported ? '快捷接入仅支持官方地址。请在服务配置中核对接口地址。'
+          : !model ? '没有可用模型。请刷新状态或在「管理模型」中选择一个模型。'
+          : '这台电脑的密钥由系统管理，请联系管理员配置。';
+        $('setupManage').hidden = !provider;
+        return;
+      }
+      $('setupCreate').hidden = $('setupPaste').hidden = provider.configured;
+      $('setupSaved').hidden = !provider.configured;
+      $('setupSavedTitle').textContent = config.name + (provider.managed_key ? ' 已使用系统密钥' : ' 已保存密钥');
+      $('setupSavedHint').textContent = '无需再次粘贴。' + (provider.test?.ok === false ? '上次检测失败，可直接重试或核对密钥。' : '将使用已有密钥检测连接。');
+      $('setupCreateTitle').textContent = '在 ' + config.name + ' 官网创建密钥';
+      $('setupInstructions').textContent = config.instructions;
+      $('setupPortal').href = config.portal;
+      $('setupPortal').textContent = '去 ' + config.name + ' 创建密钥 ↗';
+      $('setupKey').placeholder = '粘贴 ' + config.name + ' API Key';
+      $('setupModel').textContent = '检测 ' + model.label;
+      const save = provider.configured ? '' : '保存密钥，';
+      const enable = model.hidden ? '启用此模型并' : '';
+      const effect = makeDefault ? '设为全局默认。无需逐项设置。' : '保留当前默认模型。';
+      $('setupEffect').textContent = '检测通过后，' + save + enable + effect;
+      $('setupSubmit').textContent = setupBusy ? '正在检测…'
+        : makeDefault ? (model.hidden ? '检测并启用为默认' : '检测并设为默认')
+        : model.hidden ? '检测并启用' : provider.configured ? '检测连接' : '检测并保存';
+    }
+    function selectSetup(id) {
+      if (setupBusy) return;
+      if (setupId !== id) {
+        // A key entered for one service must never follow the user to another.
+        $('setupKey').value = '';
+        waitingForKey = false;
+        setupNotice();
+        setupId = id;
+      }
+      $('setupResult').hidden = true;
+      setGuideOpen(true);
+      renderSetup();
+    }
+    function updateSetupStatus() {
+      const active = currentDefault();
+      const configured = state.providers.filter(item => item.configured);
+      const missing = !active || active.id !== state.defaultProvider;
+      const hidden = active?.models.find(entry => entry.model === state.defaultModel)?.hidden;
+      const failed = active?.test?.ok === false;
+      const needsSetup = missing || hidden || failed;
+      $('systemDot').classList.toggle('ok', !needsSetup);
+      $('systemStatus').textContent = !configured.length ? '尚未接入服务' : missing ? '请选择默认模型'
+        : failed ? '上次连接检测失败' : hidden ? '默认模型已隐藏' : active.test?.ok ? '默认服务连接正常' : '已配置默认服务';
+      if (!active) $('defaultModel').textContent = '未设置';
+      if (!setupId) {
+        const preferred = active || configured.find(item => quickSetup[item.id]);
+        setupId = quickSetup[preferred?.id] ? preferred.id : 'deepseek';
+        setGuideOpen(needsSetup && (!configured.length || !!quickSetup[preferred?.id]));
+        setAdvanced(!!configured.length);
+      }
+      $('advancedBar').hidden = !!configured.length && !firstConnection;
+      if ($('advancedBar').hidden) setAdvanced(true);
+      if (!setupBusy) renderSetup();
+    }
+    $('advancedToggle').addEventListener('click', () => setAdvanced($('advancedSettings').hidden));
+    $('guideToggle').addEventListener('click', () => {
+      if ($('apiGuide').hidden) selectSetup(setupId);
+      else setGuideOpen(false);
+    });
+    for (const [id, info] of Object.entries(quickSetup)) {
+      $(info.button).addEventListener('click', () => selectSetup(id));
+    }
+    for (const id of ['setupEdit', 'setupManage']) {
+      $(id).addEventListener('click', () => openDrawer(setupId, 'apiKey'));
+    }
+    $('setupPortal').addEventListener('click', () => { waitingForKey = true; });
+    window.addEventListener('focus', () => {
+      if (!waitingForKey) return;
+      waitingForKey = false;
+      if (!$('setupKey').value && !state.active) $('setupKey').focus();
+    });
+    $('setupKey').addEventListener('input', () => setupNotice());
+    $('setupForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      if (setupBusy || $('setupForm').hidden || $('apiGuide').hidden) return;
+      const {provider, model, makeDefault} = setupSelection();
+      const payload = {
+        model: model.model, enable_model: !!model.hidden, make_default: makeDefault,
+        expected_default_provider: state.defaultProvider, expected_default_model: state.defaultModel
+      };
+      if (!provider.configured) {
+        const key = $('setupKey').value.trim();
+        if (!key || /[\s•*]/.test(key) || key.startsWith('sk-sp-')) {
+          setupNotice(key.startsWith('sk-sp-') ? '请改用按量付费密钥，不能使用 Token Plan 套餐密钥。'
+            : '请粘贴完整的 API 密钥，不要复制空格或带星号的遮挡版本。', true);
+          $('setupKey').focus();
+          return;
+        }
+        payload.api_key = key;
+      }
+      setupBusy = true;
+      renderSetup();
+      setupNotice('正在连接 ' + quickSetup[setupId].name + '，请稍候…');
+      try {
+        const result = await api('/api/ai-providers/' + setupId + '/setup', {method: 'POST', body: JSON.stringify(payload)});
+        if (!result.ok) throw new Error('未收到检测结果，请刷新状态后重试。');
+        if (makeDefault && result.default_model && result.default_model !== model.model) {
+          $('setupKey').value = '';
+          await loadProviders();
+          throw new Error('检测已通过，但默认模型未生效，请在高级设置中核对。');
+        }
+        setGuideOpen(false);
+        if (makeDefault) {
+          try { parent.localStorage.removeItem('ask-default-model'); } catch (_) {}
+        }
+        firstConnection = !state.providers.some(item => item.configured);
+        if (firstConnection && !defaultDraft && !purposeDrafts.size) setAdvanced(false);
+        nextSyncAt = 0;
+        await loadProviders();
+        $('setupResultTitle').textContent = model.label + ' 已连接';
+        $('setupResultText').textContent = makeDefault
+          ? '已设为全局默认，无需再保存。现在就可以打开 AI 增强提问。'
+          : '默认设置保持不变。可以在 AI 增强顶部选择要使用的模型。';
+        $('setupResult').hidden = false;
+        $('setupResult').focus();
+      } catch (error) {
+        if (provider.configured && error.status === 502) await loadProviders();
+        setupNotice(error instanceof TypeError ? '暂时无法连接 Stella，请刷新状态后重试。' : error.message, true);
+      } finally {
+        setupBusy = false;
+        renderSetup();
+      }
+    });
+    $('setupAsk').addEventListener('click', () => {
+      if (parent === window) return location.assign('/?manual=ai.ask');
+      const existing = parent.document.querySelector('.tab-page[data-tab-type="ai_ask"]');
+      if (existing) parent.switchTab(existing.id);
+      else parent.openRegisteredLegalTool('ai_ask');
+    });
+    $('drawerGuideToggle').addEventListener('click', () => {
+      const panel = $('drawerGuide');
+      panel.hidden = !panel.hidden;
+      $('drawerGuideToggle').setAttribute('aria-expanded', String(!panel.hidden));
+    });
+
     $('providerList').addEventListener('click', event => {
       const edit = event.target.closest('[data-edit]');
       const test = event.target.closest('[data-test]');
@@ -971,6 +1280,69 @@
       } catch (error) { showToast(error.message, true); }
       finally { save.disabled = false; save.textContent = '保存各功能设置'; }
     });
+    let catalogVersion = 0, availableModels = [];
+    const selectedModels = () => [...new Set($('customModels').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean))];
+    function renderModelChoices() {
+      const selected = selectedModels();
+      const ids = [...new Set([...availableModels, ...selected])];
+      $('modelChoices').replaceChildren(...ids.map(id => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-secondary';
+        button.setAttribute('aria-pressed', String(selected.includes(id)));
+        button.textContent = (selected.includes(id) ? '✓ ' : '') + id;
+        button.onclick = () => {
+          const next = selected.includes(id) ? selected.filter(m=>m!==id) : [...selected,id];
+          if (next.length>50) return showToast('最多选择 50 个模型', true);
+          $('customModels').value = next.join('\n');
+          renderModelChoices();
+          $('modelChoices').children[ids.indexOf(id)]?.focus({preventScroll:true});
+        };
+        return button;
+      }));
+    }
+    function resetPicker() {
+      catalogVersion++;
+      availableModels = [];
+      const official = state.active?.custom && /^https:\/\/api\.openai\.com\/v1(?:\/(?:responses|chat\/completions))?\/?$/i.test($('apiUrl').value.trim());
+      $('openaiPicker').hidden = !official;
+      $('customAdvanced').open = !official;
+      $('fetchOpenAI').disabled = false;
+      $('modelStatus').textContent = '填写密钥后获取列表，已选模型会保留。';
+      const field = $('apiKey').closest('.field');
+      if (official) $('openaiPicker').before(field);
+      else $('apiUrl').closest('.field').after(field);
+      renderModelChoices();
+    }
+    async function fetchOpenAI() {
+      const key = $('apiKey').value.trim();
+      const provider_id = state.active?.id;
+      if (state.clearKey) return showToast('请先撤销清除密钥', true);
+      if (!key && (!provider_id || !state.active.configured)) {
+        $('apiKey').focus();
+        return showToast('请先填写 OpenAI API 密钥', true);
+      }
+      const version = ++catalogVersion;
+      $('fetchOpenAI').disabled = true;
+      $('modelStatus').textContent = '正在读取 OpenAI 模型列表…';
+      try {
+        const {models} = await api('/api/ai-providers/openai/models', {
+          method:'POST', body:JSON.stringify({provider_id,api_key:key || undefined})
+        });
+        if (version !== catalogVersion) return;
+        availableModels = [...new Set([...selectedModels(), ...models])];
+        renderModelChoices();
+        $('modelStatus').textContent = models.length ? '已获取 '+models.length+' 个对话模型，点击可选择或取消。' : '未找到常用对话模型，可在高级设置手填。';
+      } catch(error) {
+        if (version === catalogVersion) $('modelStatus').textContent = error.message;
+      } finally {
+        if (version === catalogVersion) $('fetchOpenAI').disabled = false;
+      }
+    }
+    $('fetchOpenAI').onclick = fetchOpenAI;
+    $('customModels').oninput = renderModelChoices;
+    $('apiUrl').addEventListener('input',resetPicker);
+    $('apiKey').addEventListener('input',()=>{ if (!$('openaiPicker').hidden) resetPicker(); });
     let customProtocol='chat';
     function setProtocol(value){customProtocol=value;$('protocolChat').setAttribute('aria-pressed',String(value==='chat'));$('protocolResponses').setAttribute('aria-pressed',String(value==='responses'));}
     function openCustom(preset){
@@ -982,6 +1354,8 @@
       $('customReasoningModels').value = '';
       $('apiUrl').value=config.url;$('apiUrl').disabled=false;$('apiKey').value='';$('apiKey').disabled=false;
       $('maskedKey').textContent='尚未配置';$('urlManaged').textContent='';$('keyManaged').textContent='';$('clearKeyBtn').hidden=true;$('deleteCustom').hidden=true;
+      resetPicker();
+      if (preset==='openai') $('drawerSubtitle').textContent='填写密钥，获取模型并点选，默认使用 Responses';
       $('modelList').parentElement.hidden=true;$('drawerBackdrop').classList.add('open');$('customName').focus();
     }
     $('addOpenAI').addEventListener('click',()=>openCustom('openai'));
@@ -1001,6 +1375,7 @@
     $('drawerBackdrop').addEventListener('click', event => { if (event.target === $('drawerBackdrop')) closeDrawer(); });
     $('clearKeyBtn').addEventListener('click', () => {
       state.clearKey = !state.clearKey;
+      if (!$('openaiPicker').hidden) resetPicker();
       $('clearKeyBtn').textContent = state.clearKey ? '撤销清除' : '清除当前密钥';
       $('maskedKey').textContent = state.clearKey ? '保存后将清除密钥' : (state.active?.key_masked || '尚未配置');
     });
@@ -1019,7 +1394,8 @@
           const lines = id => $(id).value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
           payload.name = $('customName').value.trim();
           payload.protocol = customProtocol;
-          payload.models = lines('customModels');
+          payload.models = selectedModels();
+          if (!payload.models.length) throw new Error('请至少选择或填写一个模型');
           payload.vision_models = lines('customVisionModels');
           payload.reasoning_models = Object.create(null);
           for (const line of lines('customReasoningModels')) {
@@ -1049,17 +1425,24 @@
       }
     });
     const initialProviders = loadProviders();
+    async function openProviderList() {
+      await initialProviders;
+      if (setupBusy || state.active) return false;
+      setAdvanced(true);
+      $('providerList').scrollIntoView({block: 'start'});
+      return true;
+    }
     async function openDeepSeekSetup() {
       await initialProviders;
-      if (state.active?.id === 'deepseek' && $('drawerBackdrop').classList.contains('open')) {
-        $('apiKey').focus();
-        return true;
-      }
-      if (!state.providers.some(provider => provider.id === 'deepseek')) {
+      if (!state.providers.some(provider => provider.id === 'deepseek') || setupBusy) {
         $('refreshBtn').focus();
         return false;
       }
-      openDrawer('deepseek', 'apiKey');
+      if (state.active) return state.active.id === 'deepseek';
+      selectSetup('deepseek');
+      $('apiGuide').scrollIntoView({block: 'nearest'});
+      const target = $('setupForm').hidden ? 'setupManage' : $('setupPaste').hidden ? 'setupSubmit' : 'setupKey';
+      $(target).focus();
       return true;
     }
   </script>

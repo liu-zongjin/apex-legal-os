@@ -1,5 +1,5 @@
 /* Anonymous, isolated browser checks; no real mailbox or credentials. */
-const { chromium } = require('playwright');
+const { chromium } = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('fs'), path = require('path'), http = require('http'), assert = require('node:assert/strict'), acorn = require('acorn');
 const root = path.resolve(__dirname, '..'), output = path.join(root, '.tmp/mail-settings-ui');
 fs.mkdirSync(output, {recursive:true});
@@ -26,7 +26,7 @@ const server=http.createServer(async(req,res)=>{
  res.writeHead(404);res.end();
 });
 (async()=>{await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+ const browser=await chromium.launch({headless:true});
  try{const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin+'/settings');
  await page.locator('[onclick="openMailConfigFromSettings()"]').click();

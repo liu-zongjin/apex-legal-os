@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Tuple
 import httpx
 
 from .ai_capabilities import has_image_input
-from .ai_transport import ai_http_client
+from .ai_transport import ai_http_client, provider_client
 from .ai_responses import call_responses
 
 from .ai_config import (
@@ -123,7 +123,7 @@ async def call_ai_with_fallback(
                     write=min(30.0, timeout),
                     pool=15.0,
                 )
-                async with ai_http_client(timeout=timeout_config) as client:
+                async with provider_client(url, timeout=timeout_config, pool=ai_http_client) as client:
                     from . import ai_input
                     ai_input.before_request()
                     with ai_input.measure_model_attempt(request_model_id(selected), messages) as attempt_cost:

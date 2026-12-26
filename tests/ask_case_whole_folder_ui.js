@@ -270,7 +270,7 @@ async function checkFolderQuestions(browser) {
      if(path.endsWith('knowledge-pack'))return route.fulfill({contentType:'application/zip',body:'fixture'});
      const text='智能检索，未通读全卷。检索已缓存正文 22 份。';
      json={answer:'请核对租金原文【依据1】。',warnings:[text,'本次仅查阅 2 份文件。'],research_trace:[text,'按问题选取材料'],
-       file_reading:{mode:'smart',complete:false,discovered:186,opened:2,ocr_pages:form.case_ocr_grant==='declined'?0:2},
+       file_reading:{mode:'smart',complete:false,discovered:186,opened:2,skipped_pages:3,partial_pages:1,ocr_pages:form.case_ocr_grant==='declined'?0:2},
        cited_sources:[{id:'file-1',source_type:'local_file',case_id:7,source,title:source.split('/').pop(),locator:'第 3 页',quote:'租金'}]};
    }
    return route.fulfill({json});
@@ -304,7 +304,7 @@ async function checkFolderQuestions(browser) {
  assert.deepStrictEqual(forms[1],{...forms[0],case_ocr_grant:'anonymous-grant'});
  assert(!JSON.stringify(history).includes('anonymous-grant'));
  assert.equal(history.at(-1).records.length,2);
- assert.match(history.at(-1).records[1].content,/智能检索，未通读全卷.*可处理 186 份，调阅 2 份，云端 OCR 2 页/);
+ assert.match(history.at(-1).records[1].content,/智能检索，未通读全卷.*可处理 186 份，调阅 2 份，1 页仅部分识读，2 页未识读，云端 OCR 2 页/);
  assert.equal(history.at(-1).records[1].content.includes('检索已缓存正文'),false);
  assert.match(history.at(-1).records[1].reasoning,/检索已缓存正文/);
  assert.match(await page.locator('#ask-chat-area').innerText(),/本次仅查阅 2 份文件/);

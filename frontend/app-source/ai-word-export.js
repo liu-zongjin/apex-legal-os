@@ -49,7 +49,164 @@ async function loadAskWordCustomLayouts() {
   return askWordCustomLayouts;
 }
 
+function askWordLineDescription(fmt) {
+  if (fmt?.lineRule==='exact') return '固定 ' + fmt.line/20 + ' 磅';
+  if (fmt?.lineRule==='atLeast') return '最小 ' + fmt.line/20 + ' 磅';
+  return Number(((fmt?.line ?? 240)/240).toFixed(3)) + ' 倍行距';
+}
+
+function matchAskWordLayout(question,answer) {
+  const normalized=value=>String(value||'').replace(/\s+/g,'').toLowerCase();
+  const first=String(answer||'').trim().split('\n',1)[0].slice(0,100);
+  for (const text of [first,question]) {
+    const candidates=askWordCustomLayouts.filter(l=>l.document_type && normalized(text).includes(normalized(l.document_type)));
+    if (candidates.length) return candidates.sort((a,b)=>b.document_type.length-a.document_type.length)[0].id;
+  }
+  return 'legal_standard';
+}
+
+function wordSampleReport(form,layout,report) {
+  const panel=form.querySelector('.ask-word-sample-summary');
+  panel.replaceChildren();
+  const sample=layout.sample;
+  panel.hidden=!sample;
+  if (!sample) return;
+  const line=(tag,text,parent=panel)=>{
+    const item=document.createElement(tag);
+    item.textContent=text;
+    parent.append(item);
+    return item;
+  };
+  const names={title:'主标题',party:'当事人',partyDetail:'身份信息',partyEnd:'当事人组末行',
+    heading1:'一级标题',heading2:'二级标题',request:'请求项',requestNote:'请求附注',basis:'依据段',
+    factsHeading:'事实与理由标题',body:'正文',conclusion:'结语',salutation:'致送语',addressee:'受文单位',
+    signature:'落款',representative:'签署人',date:'日期',attachment:'附件说明'};
+  const roles=Object.keys(names).filter(key=>sample[key]);
+  const stats=[report && (report.mode==='ai'?'AI 辅助识别':'本机识别'), report && report.paragraphs+' 个段落',
+    roles.length+' 种段落格式', sample.number && '请求自动编号', sample.table && sample.table.widths.length+' 列表格'];
+  line('strong',stats.filter(Boolean).join(' · '));
+  const align={both:'两端对齐',center:'居中',right:'右对齐',end:'右对齐',distribute:'分散对齐',left:'左对齐'};
+  const priority=['title','party','request','body','signature'];
+  const describe=role=>{
+    const fmt=sample[role];
+    const indent=fmt.firstLineChars!=null ? fmt.firstLineChars/100+' 字符' : fmt.firstLine/20+' 磅';
+    return [names[role], fmt.eastAsia||fmt.ascii||'宋体',fmt.ascii!==fmt.eastAsia && fmt.ascii,
+      (fmt.sz||22)/2+' 磅', fmt.b && '加粗',align[fmt.jc] || '左对齐',askWordLineDescription(fmt),
+      (fmt.firstLineChars || fmt.firstLine) && '首行 '+indent, fmt.right && '右缩进 '+fmt.right/20+' 磅',
+      fmt.tailTabs && '末尾 '+fmt.tailTabs+' 个制表符',fmt.blankBefore && '前空 '+fmt.blankBefore+' 行'
+    ].filter(Boolean).join(' · ');
+  };
+  for (const role of priority) if (sample[role]) line('div',describe(role));
+  const more=roles.filter(r=>!priority.includes(r));
+  if (more.length || sample.table) {
+    const toggle=line('button','展开其余版式');
+    toggle.type='button';
+    toggle.className='ask-word-layout-create';
+    toggle.setAttribute('aria-expanded','false');
+    const details=line('div','');
+    details.hidden=true;
+    more.forEach(role=>line('div',describe(role),details));
+    if (sample.table) {
+      const table=sample.table;
+      line('div',['附表',table.cells.eastAsia||table.cells.ascii, table.cells.sz && table.cells.sz/2+' 磅',
+        '列宽按范本',table.mergeFirst && '首列空白单元格合并',table.total && '合计行合并'].filter(Boolean).join(' · '),details);
+    }
+    toggle.onclick=()=>{
+      details.hidden=!details.hidden;
+      toggle.setAttribute('aria-expanded',String(!details.hidden));
+      toggle.textContent=details.hidden?'展开其余版式':'收起其余版式';
+    };
+  }
+  if (sample.page?.logoWidth || sample.page?.useLogo) {
+    const label=line('label','');
+    label.className='check';
+    const logo=document.createElement('input');
+    logo.type='checkbox';
+    logo.name='sample_logo';
+    logo.checked=sample.page.useLogo;
+    label.append(logo,'页眉使用 Stella 设置中的律所标识，未设置时留空');
+  }
+  if (sample.version!==2) line('small','旧版范本未记录当事人、请求项和表格。返回版式列表，点「重新识别」并选择原范本即可补齐。');
+  line('small',[...(report?.warnings||[]),'仅保存格式。范本正文、页眉文字、印章和图片不会复制。'].join(' '));
+}
+
+function editedWordSample(original,next) {
+  if (!original?.sample) return;
+  const sample=next.sample=JSON.parse(JSON.stringify(original.sample));
+  const changed=key=>next[key]!==original[key];
+  for (const role of ['body','heading1','heading2','title']) {
+    if (!sample[role] && !Object.keys(next).some(k=>k.startsWith(role+'_') && changed(k))) continue;
+    const fmt=sample[role] ??= {};
+    if (changed(role+'_font')) fmt.eastAsia=next[role+'_font'];
+    if (changed(role+'_size')) fmt.sz=Math.round(2*next[role+'_size']);
+    if (role.startsWith('heading') && changed(role+'_bold')) fmt.b=next[role+'_bold'];
+    for (const key of ['before','after']) if (role!=='title' && changed(role+'_'+key)) {
+      fmt[key]=Math.round(next[role+'_'+key]*20);
+      delete fmt[key+'Lines'];
+    }
+  }
+  if (changed('first_line_chars')) {
+    delete sample.body.hanging;
+    delete sample.body.hangingChars;
+    sample.body.firstLineChars=Math.round(next.first_line_chars*100);
+    sample.body.firstLine=Math.round(next.first_line_chars*next.body_size*20);
+  }
+  if (changed('line_spacing')) {
+    sample.body.lineRule='exact';
+    sample.body.line=Math.round(next.line_spacing*20);
+  }
+}
+
+function attachWordSampleImport(modal) {
+  const file=modal.querySelector('.ask-word-sample-file');
+  const upload=modal.querySelector('.ask-word-sample-import');
+  const status=modal.querySelector('.ask-word-sample-status');
+  modal.chooseWordSample=layout=>{
+    if (upload.disabled) return;
+    file.replaceLayout=layout;
+    file.click();
+  };
+  upload.onclick=()=>modal.chooseWordSample(null);
+  file.onchange=async()=>{
+    const sample=file.files[0];
+    const existing=file.replaceLayout;
+    file.replaceLayout=null;
+    file.value='';
+    if (!sample) return;
+    if (!sample.name.toLowerCase().endsWith('.docx') || sample.size>16*1024*1024) {
+      status.textContent='请选择 16 MiB 以内的 Word .docx 范本。';
+      return;
+    }
+    const state=askWordExportState;
+    const mode=modal.querySelector('.ask-word-sample-ai').checked?'ai':'local';
+    upload.disabled=true;
+    status.textContent=mode==='ai'?'正在读取 Word 参数并判断段落层级…':'正在本机读取 Word 参数…';
+    try {
+      const response=await fetch('/api/preferences/word-export-layouts/recognize',{
+        method:'POST',body:sample,headers:{'X-Stella-Word-Sample':mode}
+      });
+      const data=await response.json().catch(()=>({}));
+      if (state!==askWordExportState) return;
+      if (!response.ok) throw new Error(data.detail||'识别未完成，请另存为 DOCX 后重试。');
+      status.textContent='';
+      if (existing) {
+        data.layout.id=existing.id;
+        data.layout.name=existing.name;
+        data.layout.document_type=existing.document_type||'';
+        if (existing.sample.page?.useLogo===false && data.layout.sample.page?.logoWidth) {
+          data.layout.sample.page.useLogo=false;
+        }
+      }
+      fillAskWordLayoutEditor(modal,data.layout,data);
+    } catch(e) {
+      if (state===askWordExportState) status.textContent=e.message;
+    } finally {upload.disabled=false;}
+  };
+}
+
 function askWordLayoutDescription(layout) {
+  if(layout.sample) return [layout.document_type && '自动用于'+layout.document_type,
+    layout.body_font+' '+layout.body_size+' 磅',askWordLineDescription(layout.sample.body),layout.sample.version!==2 && '旧版范本，建议重新识别'].filter(Boolean).join(' · ');
   const margins = layout.margins_cm || [];
   return `页面 ${Number(layout.page_size_cm?.[0] || 21)}×${Number(layout.page_size_cm?.[1] || 29.7)}cm；${layout.body_font || '仿宋'}；${Number(layout.line_spacing || 24)}磅行距；页边距 ${margins.map(Number).join('/')}cm`;
 }
@@ -57,6 +214,7 @@ function askWordLayoutDescription(layout) {
 function renderAskWordLayoutGrid(modal) {
   const grid = modal.querySelector('.ask-word-export-grid');
   const options = [
+    ...(askWordExportState?.manage ? [{id:'auto',title:'按文书类型自动匹配',badge:'推荐',description:'优先匹配文书标题和任务要求，未匹配时用标准法律文档。',previewTitle:'自动匹配',previewSubtitle:'根据已保存的版式选择',previewClass:'legal'}] : []),
     ...ASK_WORD_LAYOUT_OPTIONS.map(item => ({ ...item, title: askWordBuiltinNames[item.id] || item.title, custom: false })),
     ...askWordCustomLayouts.map(item => ({
       ...item, custom: true, title: item.name, badge: '自定义',
@@ -65,25 +223,47 @@ function renderAskWordLayoutGrid(modal) {
     })),
   ];
   grid.innerHTML = options.map(option => `
-    <div class="ask-word-layout-card${askWordExportState?.layout === option.id ? ' selected' : ''}" data-layout="${escapeAttr(option.id)}" role="button" tabindex="0" aria-pressed="${askWordExportState?.layout === option.id ? 'true' : 'false'}">
+    <div class="ask-word-layout-card${askWordExportState?.layout === option.id ? ' selected' : ''}" data-layout="${escapeHtml(option.id)}" role="button" tabindex="0" aria-pressed="${askWordExportState?.layout === option.id ? 'true' : 'false'}">
       <div class="ask-word-layout-copy">
         <strong>${escapeHtml(option.title)}${option.badge ? `<em>${escapeHtml(option.badge)}</em>` : ''}</strong>
         <small>${escapeHtml(option.description)}</small>
         <span class="ask-word-layout-selected">✓ 已选择</span>
         <span class="ask-word-layout-manage">
-          ${option.custom ? `<button type="button" data-edit-layout="${escapeAttr(option.id)}">编辑</button><button type="button" data-delete-layout="${escapeAttr(option.id)}">删除</button>` : `<button type="button" data-rename-layout="${escapeAttr(option.id)}" data-current-name="${escapeAttr(option.title)}">重命名</button>`}
+          ${option.id==='auto' ? '' : option.custom ? `<button type="button" data-edit-layout="${escapeHtml(option.id)}">编辑</button>${option.sample ? `<button type="button" data-relearn-layout="${escapeHtml(option.id)}">重新识别</button>` : ''}<button type="button" data-delete-layout="${escapeHtml(option.id)}">删除</button>` : `<button type="button" data-rename-layout="${escapeHtml(option.id)}" data-current-name="${escapeHtml(option.title)}">重命名</button>`}
         </span>
       </div>
-      <div class="ask-word-layout-preview ${escapeAttr(option.previewClass || 'custom')}">
+      <div class="ask-word-layout-preview ${escapeHtml(option.previewClass || 'custom')}">
         <b>${escapeHtml(option.previewTitle || option.title)}</b><i>${escapeHtml(option.previewSubtitle || 'Word 文档')}</i><span></span><span></span><span></span>
       </div>
     </div>`).join('');
 }
 
-function fillAskWordLayoutEditor(modal, layout = ASK_WORD_DEFAULT_CUSTOM_LAYOUT) {
+function fillAskWordLayoutEditor(modal, layout = ASK_WORD_DEFAULT_CUSTOM_LAYOUT, report = null) {
   const form = modal.querySelector('.ask-word-layout-editor-form');
   const value = { ...ASK_WORD_DEFAULT_CUSTOM_LAYOUT, ...layout };
   form.dataset.layoutId = layout.id || '';
+  form.originalLayout=layout;
+  wordSampleReport(form,layout,report);
+  const toggle=form.querySelector('.ask-word-adjust');
+  toggle.hidden=!layout.sample;
+  toggle.setAttribute('aria-expanded',String(!layout.sample));
+  form.classList.toggle('ask-word-compact',!!layout.sample);
+  toggle.textContent='核对或微调参数';
+  form.querySelector('[type=submit]').textContent=report?(layout.id?'确认更新此版式':'保存为常用版式'):'保存格式';
+  for (const field of form.querySelectorAll('input[type=number]')) {
+    field.dataset.bounds ??= JSON.stringify([field.min,field.max,field.step]);
+    [field.min,field.max,field.step]=JSON.parse(field.dataset.bounds);
+    if (layout.sample) {
+      field.step='any';
+      if (field.name.startsWith('margin_')) {field.min=0;field.max=20;}
+      else if (!field.name.startsWith('page_')) {
+        field.min=field.name.endsWith('_size')?1:0;
+        field.max=field.name.endsWith('_size')?100:1584;
+      }
+    }
+  }
+  const spacing=form.elements.namedItem('line_spacing');
+  spacing.parentElement.firstChild.nodeValue=layout.sample && layout.sample.body.lineRule!=='exact' ? '改为固定行距（可留空）':'固定行距';
   const set = (name, inputValue) => {
     const field = form.elements.namedItem(name);
     if (!field) return;
@@ -94,20 +274,26 @@ function fillAskWordLayoutEditor(modal, layout = ASK_WORD_DEFAULT_CUSTOM_LAYOUT)
     'title_font', 'title_size', 'first_line_chars', 'line_spacing', 'body_before', 'body_after',
     'heading1_before', 'heading1_after', 'heading2_before', 'heading2_after', 'heading1_bold', 'heading2_bold']
     .forEach(key => set(key, value[key]));
+  set('document_type',value.document_type||'');
+  form.elements.namedItem('document_type').oninput();
+  spacing.required=!layout.sample || layout.sample.body.lineRule==='exact';
+  if(!spacing.required) spacing.value='';
+  spacing.placeholder=layout.sample ? askWordLineDescription(layout.sample.body) : '';
   set('page_width', value.page_size_cm?.[0] ?? 21);
   set('page_height', value.page_size_cm?.[1] ?? 29.7);
   ['margin_top', 'margin_bottom', 'margin_left', 'margin_right'].forEach((key, index) => set(key, value.margins_cm?.[index] ?? [3, 2.5, 2.5, 2.5][index]));
-  modal.querySelector('.ask-word-layout-editor-title').textContent = layout.id ? '编辑自定义格式' : '新建导出格式';
+  modal.querySelector('.ask-word-layout-editor-title').textContent = report ? '核对范本版式' : layout.id ? '编辑自定义格式' : '新建导出格式';
   modal.querySelector('.ask-word-layout-editor').hidden = false;
-  form.elements.namedItem('name')?.focus();
+  form.elements.namedItem('name')?.focus({preventScroll:true});
+  modal.querySelector('.ask-word-layout-editor').scrollIntoView({block:'start'});
 }
 
 function readAskWordLayoutEditor(modal) {
   const form = modal.querySelector('.ask-word-layout-editor-form');
   const number = name => Number(form.elements.namedItem(name).value);
   const text = name => String(form.elements.namedItem(name).value || '').trim();
-  return {
-    name: text('name'), description: '用户自定义 Word 排版格式',
+  const next = {
+    document_type:text('document_type'), name: text('name'), description: '用户自定义 Word 排版格式',
     page_size_cm: [number('page_width'), number('page_height')],
     margins_cm: [number('margin_top'), number('margin_bottom'), number('margin_left'), number('margin_right')],
     body_font: text('body_font'), body_size: number('body_size'),
@@ -118,8 +304,13 @@ function readAskWordLayoutEditor(modal) {
     body_before: number('body_before'), body_after: number('body_after'),
     heading1_before: number('heading1_before'), heading1_after: number('heading1_after'),
     heading2_before: number('heading2_before'), heading2_after: number('heading2_after'),
-    accent: [0, 0, 0],
+    accent: form.originalLayout?.accent || [0, 0, 0],
   };
+  if(!text('line_spacing')) next.line_spacing=form.originalLayout.line_spacing;
+  editedWordSample(form.originalLayout,next);
+  const logo=form.elements.namedItem('sample_logo');
+  if (logo && next.sample?.page) next.sample.page.useLogo=logo.checked;
+  return next;
 }
 
 function ensureAskWordExportModal() {
@@ -141,12 +332,23 @@ function ensureAskWordExportModal() {
       <div class="ask-word-export-tip">
         选择格式后生成新的 Word 文件，不会修改当前回答。自定义格式保存后，可在所有 AI 增强页面重复使用。
       </div>
-      <div class="ask-word-export-toolbar"><button type="button" class="ask-word-layout-create">＋ 新建导出格式</button></div>
+      <div class="ask-word-export-toolbar">
+        <input type="file" class="ask-word-sample-file" accept=".docx" hidden>
+        <button type="button" class="ask-word-layout-create ask-word-sample-import">上传 Word 范本</button>
+        <button type="button" class="ask-word-layout-create ask-word-new">手动新建</button>
+        <label><input type="checkbox" class="ask-word-sample-ai" checked> AI 辅助识别层级</label>
+        <small>支持 .docx，最多 16 MiB。范本在本机解析。开启后仅将匿名排版特征发给 Stella 默认模型，可能产生费用。</small>
+        <small class="ask-word-sample-status" role="status"></small>
+      </div>
       <div class="ask-word-export-grid"></div>
       <section class="ask-word-layout-editor" hidden>
         <div class="ask-word-layout-editor-head"><strong class="ask-word-layout-editor-title">新建导出格式</strong><button type="button" class="ask-word-layout-editor-hide">收起</button></div>
         <form class="ask-word-layout-editor-form">
-          <div class="ask-word-field wide"><label>格式名称</label><input name="name" maxlength="40" required></div>
+          <div class="ask-word-field wide ask-word-sample-summary" hidden></div>
+          <label>版式名称<input name="name" maxlength="40" required></label>
+          <label>同类文书匹配词（留空仅手选）<input name="document_type" placeholder="例如 民事答辩状" minlength="2" maxlength="40"></label>
+          <small class="ask-word-field wide ask-word-match-note" role="status"></small>
+          <button type="button" class="ask-word-layout-create ask-word-adjust" hidden>核对或微调参数</button>
           <fieldset><legend>页面尺寸与页边距（厘米）</legend>
             <label>页面宽度<input name="page_width" type="number" min="10" max="50" step="0.1" required></label><label>页面高度<input name="page_height" type="number" min="10" max="50" step="0.1" required></label>
             <label>上边距<input name="margin_top" type="number" min="0.5" max="8" step="0.1" required></label><label>下边距<input name="margin_bottom" type="number" min="0.5" max="8" step="0.1" required></label><label>左边距<input name="margin_left" type="number" min="0.5" max="8" step="0.1" required></label><label>右边距<input name="margin_right" type="number" min="0.5" max="8" step="0.1" required></label>
@@ -188,6 +390,13 @@ function ensureAskWordExportModal() {
       }).catch(error => showToast(error.message || '重命名失败', 'error'));
       return;
     }
+    const relearn = event.target.closest('[data-relearn-layout]');
+    if (relearn) {
+      event.stopPropagation();
+      const layout=askWordCustomLayouts.find(item=>item.id===relearn.dataset.relearnLayout);
+      if (layout) modal.chooseWordSample(layout);
+      return;
+    }
     const editButton = event.target.closest('[data-edit-layout]');
     if (editButton) {
       event.stopPropagation();
@@ -217,7 +426,22 @@ function ensureAskWordExportModal() {
   grid.addEventListener('keydown', event => {
     if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-layout]')) event.target.click();
   });
-  modal.querySelector('.ask-word-layout-create').addEventListener('click', () => fillAskWordLayoutEditor(modal));
+  attachWordSampleImport(modal);
+  const adjust=modal.querySelector('.ask-word-adjust');
+  adjust.onclick=()=>{
+    const compact=adjust.form.classList.toggle('ask-word-compact');
+    adjust.textContent=compact?'核对或微调参数':'收起详细参数';
+    adjust.setAttribute('aria-expanded',String(!compact));
+  };
+  adjust.form.addEventListener('invalid',()=>{
+    if (adjust.form.classList.contains('ask-word-compact')) adjust.click();
+  },true);
+  const type=modal.querySelector('[name=document_type]');
+  type.oninput=()=>{
+    const other=askWordCustomLayouts.find(l=>l.document_type && l.document_type===type.value.trim() && l.id!==type.form.dataset.layoutId);
+    modal.querySelector('.ask-word-match-note').textContent=other ? '保存后将替代「'+other.name+'」作为该类型默认版式，原版式仍可手选。' : '';
+  };
+  modal.querySelector('.ask-word-new').addEventListener('click', () => fillAskWordLayoutEditor(modal));
   const hideEditor = () => { modal.querySelector('.ask-word-layout-editor').hidden = true; };
   modal.querySelector('.ask-word-layout-editor-hide').addEventListener('click', hideEditor);
   modal.querySelector('.ask-word-layout-editor-cancel').addEventListener('click', hideEditor);
@@ -226,19 +450,35 @@ function ensureAskWordExportModal() {
     const form = event.currentTarget;
     if (!form.reportValidity()) return;
     const id = form.dataset.layoutId;
-    const response = await fetch(`/api/preferences/word-export-layouts${id ? `/${encodeURIComponent(id)}` : ''}`, {
-      method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(readAskWordLayoutEditor(modal)),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) { showToast(data.detail || '保存格式失败', 'error'); return; }
-    await loadAskWordCustomLayouts();
-    askWordExportState.layout = data.layout.id;
-    hideEditor();
-    renderAskWordLayoutGrid(modal);
-    showToast('Word 格式已保存，可在所有 AI 增强页面使用', 'success');
+    const submit=form.querySelector('[type=submit]');
+    if(submit.disabled) return;
+    const state=askWordExportState;
+    submit.disabled=true;
+    try {
+      const response = await fetch(`/api/preferences/word-export-layouts${id ? `/${encodeURIComponent(id)}` : ''}`, {
+        method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(readAskWordLayoutEditor(modal)),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) { showToast(data.detail || '保存格式失败', 'error'); return; }
+      await loadAskWordCustomLayouts();
+      if(!state || state!==askWordExportState) return;
+      askWordExportState.layout = data.layout.id;
+      hideEditor();
+      renderAskWordLayoutGrid(modal);
+      if(state.manage) {
+        closeAskWordExportModal();
+        await state.onExport(data.layout.id);
+      } else modal.querySelector('[data-layout].selected')?.focus();
+      showToast('已保存常用版式，两个任务中心和 AI 增强均可使用', 'success');
+    } catch(error) {
+      if (state===askWordExportState) showToast(error.message || '版式未保存，请重试。','error');
+    } finally {submit.disabled=false;}
   });
   const close = () => closeAskWordExportModal();
+  modal.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing) { event.stopPropagation(); close(); }
+  });
   modal.querySelector('.ask-word-export-close').addEventListener('click', close);
   modal.querySelector('.ask-word-export-cancel').addEventListener('click', close);
   modal.addEventListener('click', event => { if (event.target === modal) close(); });
@@ -247,7 +487,8 @@ function ensureAskWordExportModal() {
     if (!state) return;
     const destination = modal.querySelector('input[name="ask-word-destination"]:checked')?.value || 'other';
     closeAskWordExportModal();
-    if (state.kind === 'research-single') await exportResearchQuestion(state.targetId, 'docx', state.buttonEl, state.layout);
+    if (state.onExport) await state.onExport(state.layout, destination);
+    else if (state.kind === 'research-single') await exportResearchQuestion(state.targetId, 'docx', state.buttonEl, state.layout);
     else if (state.kind === 'research-all') await exportAllResearchQuestions(state.targetId, 'docx', state.buttonEl, state.layout);
     else await exportAskAnswer(state.messageId, 'docx', state.buttonEl, state.layout, null, destination);
   });
@@ -255,28 +496,44 @@ function ensureAskWordExportModal() {
   return modal;
 }
 
-async function openAskWordExportModal(messageId, buttonEl) {
+async function openAskWordExportModal(messageId, buttonEl, task = null) {
   const modal = ensureAskWordExportModal();
-  askWordExportState = { kind: 'ask', messageId, buttonEl, layout: 'legal_standard' };
-  const record = loadAskHistory().find(item => item.id === messageId && item.role === 'ai');
+  const manage=!!task?.manage;
+  askWordExportState = { kind: task ? 'task' : 'ask', manage, messageId, buttonEl, layout: task?.layout || 'auto', onExport: task?.onExport };
+  modal.querySelector('#ask-word-export-title').textContent=manage?'常用文书版式':'选择 Word 排版格式';
+  modal.querySelector('.ask-word-export-tip').textContent=manage?'上传满意的样稿，核对后保存。以后生成同类文书时自动选用，也可下方指定本次版式。':'选择格式后生成新的 Word 文件。可上传范本，保存后供两个任务中心和 AI 增强共同使用。';
+  modal.querySelector('.ask-word-export-confirm').textContent=manage?'用于本次任务':'生成 Word';
+  modal.querySelector('.ask-word-sample-status').textContent='';
+  const record = task ? {caseLink:task} : loadAskHistory().find(item => item.id === messageId && item.role === 'ai');
   const caseId = Number(record?.caseLink?.caseId || record?.askContext?.files?.caseId || record?.askContext?.caseId || record?.focus_case_id || record?.case_id || 0);
   const destination = modal.querySelector('.ask-word-destination');
-  destination.hidden = false;
+  destination.hidden = manage;
   const caseOption = destination.querySelector('[value="case"]');
   caseOption.disabled = !(caseId > 0);
   destination.querySelector('[data-case-label]').textContent = caseId > 0 ? `绑定的案件文件夹 · ${record?.caseLink?.caseTitle || record?.askContext?.files?.caseTitle || '当前案件'}` : '绑定的案件文件夹（当前回答未关联案件）';
-  destination.querySelector(`[value="${caseId > 0 ? 'case' : 'other'}"]`).checked = true;
+  destination.querySelector(`[value="${(!task || task.destination === 'case') && caseId > 0 ? 'case' : 'other'}"]`).checked = true;
   try { await loadAskWordCustomLayouts(); } catch (error) { showToast(error.message, 'error'); }
+  if(!manage && askWordExportState.layout==='auto') {
+    const history=task?[]:loadAskHistory();
+    const index=history.findIndex(item=>item.id===messageId && item.role==='ai');
+    const question=task?.question || (index>0 ? history.slice(0,index).reverse().find(item=>item.role==='user')?.content : '');
+    askWordExportState.layout=matchAskWordLayout(question,task?.answer || record?.content);
+  }
   renderAskWordLayoutGrid(modal);
+  if (!modal.querySelector('[data-layout].selected')) {
+    askWordExportState.layout = 'legal_standard';
+    renderAskWordLayoutGrid(modal);
+  }
   modal.querySelector('.ask-word-layout-editor').hidden = true;
   modal.hidden = false;
   requestAnimationFrame(() => modal.classList.add('open'));
-  modal.querySelector('[data-layout]')?.focus();
+  modal.querySelector('[data-layout].selected')?.focus();
 }
 
 async function openResearchWordExportModal(scope, targetId, buttonEl) {
   if (!targetId) { showToast('未找到可导出的问答记录', 'error'); return; }
   const modal = ensureAskWordExportModal();
+  modal.querySelector('.ask-word-sample-status').textContent='';
   modal.querySelector('.ask-word-destination').hidden = true;
   askWordExportState = { kind: scope === 'all' ? 'research-all' : 'research-single', targetId, buttonEl, layout: 'legal_standard' };
   try { await loadAskWordCustomLayouts(); } catch (error) { showToast(error.message, 'error'); }
@@ -290,6 +547,7 @@ async function openResearchWordExportModal(scope, targetId, buttonEl) {
 function closeAskWordExportModal() {
   const modal = document.getElementById('ask-word-export-modal');
   if (!modal) return;
+  if (askWordExportState?.kind === 'task') askWordExportState.buttonEl?.focus({preventScroll:true});
   modal.classList.remove('open');
   modal.hidden = true;
   askWordExportState = null;
@@ -316,7 +574,7 @@ function renderAskArtifacts(container, record) {
       word.type = 'button';
       word.className = 'btn-secondary';
       word.textContent = '下载 Word';
-      word.addEventListener('click', () => exportAskAnswer(record.id, 'docx', word, 'legal_standard', artifact.index));
+      word.addEventListener('click', () => exportAskAnswer(record.id, 'docx', word, 'auto', artifact.index));
       header.appendChild(word);
     }
     card.appendChild(header);

@@ -11,31 +11,31 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import json
 import os
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from . import ai_config
 from . import aluris_mcp
 from . import finchina_mcp
+from . import mcp_setup
+from .mcp_setup import MCPConfigError
 from . import national_law_mcp
 from . import pkulaw_mcp
 from . import qcc_mcp
 from . import quark_drive_mcp
+from . import quark_setup
 from . import qq_mail_mcp
-from . import yuandian_mcp
+from .platform_capabilities import enabled as platform_enabled
+from .security import is_loopback_client
 
-
-class MCPConfigError(RuntimeError):
-    pass
 
 
 # 启动时已存在的真实环境变量即视为「部署托管」，页面只读。
@@ -55,7 +55,6 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["权威案例检索", "公报精确校验"],
         "color": "#b45309",
         "description": "通过深圳法随提供的案例检索服务，可检索最高人民法院公报案例等权威裁判内容。",
-        "portal_url": "https://open.chineselaw.com/#solutions",
     },
     {
         "id": "national_law",
@@ -84,7 +83,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["权威案例检索", "普通案例检索", "案例详情核验", "账户余额"],
         "color": "#2563a6",
         "description": "元典开放性案例服务，覆盖权威案例与普通案例，可逐案调用详情接口核验。",
-        "portal_url": "https://open.chineselaw.com/#solutions",
+        "portal_url": "https://open.chineselaw.com/profile",
     },
     {
         "id": "yuandian_law",
@@ -99,7 +98,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["法规语义检索"],
         "color": "#2563a6",
         "description": "元典法律法规语义检索服务，与元典·案例库共享同一个授权密钥。",
-        "portal_url": "https://open.chineselaw.com/#solutions",
+        "portal_url": "https://open.chineselaw.com/profile",
     },
     {
         "id": "pkulaw_case",
@@ -114,7 +113,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["案例语义检索", "权威案例检索", "案例详情"],
         "color": "#5b52a3",
         "description": "北大法宝司法数据库案例检索服务，提供权威案例与法条引用能力。",
-        "portal_url": "https://mcp.pkulaw.com/apis/1990710527638245376",
+        "portal_url": "https://mcp.pkulaw.com/console/apps",
     },
     {
         "id": "pkulaw_law",
@@ -129,7 +128,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["法条检索", "条文详情", "引用核验"],
         "color": "#9c3d36",
         "description": "北大法宝法规数据库，支持法条检索与引用核验，与北大法宝·案例库共享授权密钥。",
-        "portal_url": "https://mcp.pkulaw.com/apis/1990710527638245376",
+        "portal_url": "https://mcp.pkulaw.com/console/apps",
     },
     {
         "id": "finchina",
@@ -139,6 +138,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "default_url": "https://mcp.finchina.com/finchina-data-mcp-server/mcp",
         "key_name": "FINCHINA_API_KEY",
         "protocol": "finchina",
+        "portal_url": "https://mcp.finchina.com/guide/mcp/tools/setup",
         "url_label": "MCP 地址",
         "key_label": "API Key",
         "tools": ["企业画像", "企业候选检索", "企业涉诉信息"],
@@ -150,7 +150,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "name": "夸克网盘",
         "caption": "个人网盘文件检索与问答",
         "url_name": "QUARK_DRIVE_SKILL_DIR",
-        "default_url": str(Path.home() / ".codex" / "skills" / "quarkclouddrive"),
+        "default_url": str(quark_drive_mcp.skill_dir()),
         "key_name": None,
         "protocol": "quark_skill",
         "url_label": "本机 Skill 位置",
@@ -173,7 +173,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["企业实体识别", "工商登记信息", "股东与股权结构", "实际控制人", "受益所有人", "对外投资", "年报与财务", "分支机构", "上市信息"],
         "color": "#0e9f8a",
         "description": "企查查企业基座：按完整企业名称或统一社会信用代码核验工商登记、股权、实控人与受益所有人等企业基本面。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_risk",
@@ -188,7 +188,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["35维风险扫描", "失信/被执行/限高", "裁判文书", "立案与开庭", "股权出质/冻结", "行政处罚", "经营异常", "税务风险"],
         "color": "#0e9f8a",
         "description": "企查查风控大脑：企业自身、关联方与关键人四类主体的司法及信用风险扫描，可逐维度下钻明细。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_ipr",
@@ -203,7 +203,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["商标", "专利", "著作权", "软件著作权", "域名与备案", "公众号/小程序/网店"],
         "color": "#0e9f8a",
         "description": "企查查知产引擎：企业商标、专利、著作权与互联网资产（公众号、小程序、网店）检索核验。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_operation",
@@ -218,7 +218,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["资质许可", "招投标信息", "招聘信息", "舆情新闻", "信用评价", "抽查检查", "进出口"],
         "color": "#0e9f8a",
         "description": "企查查经营罗盘：企业资质、行政许可、信用评价、舆情与经营动态信息。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_history",
@@ -233,7 +233,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["历史工商变更", "历史风险记录", "历史任职与投资"],
         "color": "#0e9f8a",
         "description": "企查查历史存档：企业及关键人的历史变更与历史风险记录（需开通历史信息服务）。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_executive",
@@ -248,7 +248,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["任职与在外任职", "历史任职", "对外投资", "持股与受益", "个人司法风险"],
         "color": "#0e9f8a",
         "description": "企查查董监高画像：企业高管/自然人的任职、投资、持股及个人司法风险，企业和自然人双锚定。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_regulation",
@@ -263,7 +263,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["法规检索", "法条关键词检索", "法条语义检索", "法规/法条详情", "引用核验"],
         "color": "#0e9f8a",
         "description": "企查查法律数据库：法规、法条检索与详情，以及法律文本引用核验。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_case",
@@ -278,7 +278,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["普通案例检索", "权威案例检索", "案例详情", "案号核验"],
         "color": "#0e9f8a",
         "description": "企查查司法案例库：按案由、法院、审级、日期检索普通与权威裁判文书，支持案号核验。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_tender",
@@ -293,7 +293,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["标讯检索与详情", "拟建项目", "企业标讯"],
         "color": "#0e9f8a",
         "description": "企查查招标查查：招投标公告、拟建项目与企业标讯检索。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_document",
@@ -308,13 +308,13 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["提交文档解析", "查询解析结果"],
         "color": "#0e9f8a",
         "description": "企查查智能文档解析：提交 PDF、图片、Office、WPS 文档并异步查询解析结果。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qcc_document_mcp",
         "name": "企查查·本地文档服务",
         "caption": "npx 本地进程解析文档",
-        "url_name": "QCC_DOCUMENT_MCP_URL",
+        "url_name": "QCC_DOCUMENT_STDIO_COMMAND",
         "default_url": "npx -y qcc-document-mcp",
         "key_name": "QCC_DOCUMENT_AUTHORIZATION",
         "protocol": "stdio",
@@ -323,7 +323,7 @@ _MCP_SERVERS: List[Dict[str, Any]] = [
         "tools": ["本地文档解析", "解析结果查询"],
         "color": "#0e9f8a",
         "description": "qcc-document 的本地接入形态：通过 npx 启动官方 qcc-document-mcp 进程解析本地文件，授权值从 QCC_DOCUMENT_AUTHORIZATION 读取。",
-        "portal_url": "https://agent.qcc.com/profile/credit/recharge",
+        "portal_url": "https://agent.qcc.com/profile/api-key",
     },
     {
         "id": "qq_mail",
@@ -405,6 +405,12 @@ def _definition(server_id: str) -> Dict[str, Any]:
 def _local_value(name: str, default: str = "") -> str:
     local = getattr(ai_config, "_local_ai_secrets", None)
     value = getattr(local, name, "") if local is not None else ""
+    # Older forms saved every default, including the local launch command,
+    # over the remote document endpoint under this same variable.
+    if name in {"QCC_DOCUMENT_MCP_URL", "QCC_DOCUMENT_STDIO_COMMAND"}:
+        legacy = getattr(local, "QCC_DOCUMENT_MCP_URL", "") or ""
+        if legacy.strip().startswith(("npx ", "npx.cmd ")):
+            return default if name == "QCC_DOCUMENT_MCP_URL" else (value or legacy)
     return str(value or default)
 
 
@@ -418,6 +424,38 @@ def _current_value(name: str, default: str = "") -> str:
 
 def _is_managed(name: str) -> bool:
     return name in _ORIGINAL_ENV
+
+
+def _shared_servers(server):
+    key_name = server.get("key_name")
+    return [item for item in _MCP_SERVERS if key_name and item["key_name"] == key_name]
+
+
+def _invalidate_group(server):
+    for item in _shared_servers(server):
+        _TEST_RESULTS.pop(item["id"], None)
+
+
+def _official_endpoint(server):
+    return _current_value(server["url_name"], server["default_url"]) == server["default_url"]
+
+
+def _setup_supported(server):
+    key_name = server.get("key_name")
+    group = mcp_setup.GROUPS.get(key_name)
+    if not group or not _official_endpoint(server):
+        return False
+    if _current_value(key_name):
+        # An already configured account may check its selected official
+        # endpoint, but it can never change a key through the wizard.
+        return True
+    if not all(_official_endpoint(other) for other in _shared_servers(server)):
+        return False
+    if group == "pkulaw":
+        # Detail and citation tools also receive the shared Authorization.
+        return all(_current_value(f"PKULAW_{kind.upper()}_URL", url) == url
+                   for kind, url in pkulaw_mcp._DEFAULT_URLS.items())
+    return True
 
 
 def _mask_value(value: str) -> str:
@@ -477,6 +515,8 @@ def _server_payload(server: Dict[str, Any]) -> Dict[str, Any]:
         "key_masked": _mask_value(key) if key_name else "",
         "managed_url": _is_managed(server["url_name"]),
         "managed_key": _is_managed(key_name) if key_name else True,
+        "setup_group": mcp_setup.GROUPS.get(key_name, ""),
+        "setup_supported": _setup_supported(server),
         "url_label": server["url_label"],
         "key_label": server["key_label"],
         "optional_key_name": optional_key_name or "",
@@ -491,11 +531,35 @@ def _server_payload(server: Dict[str, Any]) -> Dict[str, Any]:
         "portal_url": server.get("portal_url", ""),
     }
     if server["id"] == "quark_drive":
-        scopes = quark_drive_mcp.configured_scopes()
-        payload["folder_scope_count"] = len(scopes)
-        payload["folder_scope_names"] = [item["name"] for item in scopes]
+        # A default path does not mean that the components are present or authorized.
+        payload.update(url="", managed_url=True, configured=False, usable=False, test=None)
         payload["usage"] = quark_drive_mcp.usage_status()
     return payload
+
+
+def _check_setup_file() -> None:
+    """Don't let a retry overwrite a file changed outside the running service."""
+    import ast
+    try:
+        data = _LOCAL_SECRETS_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return
+    except (OSError, UnicodeError):
+        raise HTTPException(409, "无法读取本机设置，请检查配置目录权限。") from None
+    local = getattr(ai_config, "_local_ai_secrets", None)
+    try:
+        for stmt in ast.parse(data).body:
+            if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
+                continue
+            if not (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                    and isinstance(stmt.targets[0], ast.Name) and stmt.targets[0].id.isupper()
+                    and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)):
+                raise ValueError
+            name = stmt.targets[0].id
+            if name not in {"CC2API_API_KEY", "CC2API_API_URL"} and getattr(local, name, None) != stmt.value.value:
+                raise HTTPException(409, "本机设置已在其他位置更改，请重启 Stella 后重试。")
+    except (ValueError, SyntaxError, RecursionError):
+        raise HTTPException(409, "本机设置包含自定义内容，已停止快捷接入以避免覆盖。") from None
 
 
 def _write_local_settings(values: Dict[str, str]) -> None:
@@ -529,47 +593,47 @@ def _write_local_settings(values: Dict[str, str]) -> None:
             os.unlink(temporary_name)
 
 
-def _reload_runtime() -> None:
-    """把本机私有配置同步进进程环境并重载各 MCP 适配器模块。
+def _sync_shared_runtime() -> None:
+    """Use the adapters' actual bindings on startup and after a key change."""
+    for server in _MCP_SERVERS:
+        name = server["key_name"]
+        group = mcp_setup.GROUPS.get(name)
+        if not group:
+            continue
+        key = _current_value(name)
+        url_name = server["url_name"]
+        url = _current_value(url_name, server["default_url"])
+        if not _is_managed(url_name) and _local_value(url_name):
+            os.environ[url_name] = url
+        setattr(ai_config, name, key)
+        if group == "pkulaw":
+            pkulaw_mcp.PKULAW_MCP_AUTHORIZATION = key
+        elif group == "qcc":
+            qcc_mcp.QCC_MCP_AUTHORIZATION = key
+        elif group == "finchina":
+            ai_config.FINCHINA_MCP_URL = finchina_mcp.FINCHINA_MCP_URL = url
+            finchina_mcp.FINCHINA_API_KEY = key
 
-    部署托管（_ORIGINAL_ENV）的名称保持只读，不被覆盖。仅把用户
-    通过页面保存的非托管配置推入 os.environ，并重载模块，使模块级
-    ``from .ai_config import ...`` 的绑定变量也能拿到新值。
-    """
-    # local_ai_secrets.py 是通过 ai_config 的自定义加载器读取的；单纯
-    # 重载各 MCP 模块不会刷新这个对象，保存后会出现“已写入但回读为空”。
-    # 先重载 ai_config，确保刚落盘的文件夹范围进入当前进程。
-    try:
-        importlib.reload(ai_config)
-    except Exception:
-        pass
+
+def _reload_runtime(values: Dict[str, str]) -> None:
+    """Apply the committed values only. Equal-length edits must not hit stale .pyc data."""
     local = getattr(ai_config, "_local_ai_secrets", None)
-    for name in _CONFIG_NAMES:
-        if name in _ORIGINAL_ENV:
+    if local is None:
+        ai_config._local_ai_secrets = local = SimpleNamespace()
+    for name, value in values.items():
+        if _is_managed(name):
             continue
-        value = getattr(local, name, "") if local is not None else ""
-        if isinstance(value, str) and value:
+        setattr(local, name, value)
+        setattr(ai_config, name, value)
+        if value and name not in mcp_setup.GROUPS:
             os.environ[name] = value
-    for name in _CONFIG_NAMES:
-        setattr(ai_config, name, _current_value(name))
-    for module in (
-        aluris_mcp,
-        finchina_mcp,
-        national_law_mcp,
-        pkulaw_mcp,
-        qcc_mcp,
-        qq_mail_mcp,
-        yuandian_mcp,
-    ):
-        try:
-            importlib.reload(module)
-        except Exception:
-            continue
-    for name in _CONFIG_NAMES:
-        if name in _ORIGINAL_ENV:
-            continue
-        if not _current_value(name):
+        else:
             os.environ.pop(name, None)
+    _sync_shared_runtime()
+    if "ALURIS_MCP_URL" in values:
+        aluris_mcp.ALURIS_MCP_URL = values["ALURIS_MCP_URL"]
+    if "NPC_LAW_DB_URL" in values:
+        national_law_mcp.NPC_LAW_DB_URL = values["NPC_LAW_DB_URL"].rstrip("/")
 
 
 # ──────────────────────────────────────────────────────────
@@ -588,103 +652,14 @@ _INITIALIZE_PAYLOAD = {
 }
 
 
-def _parse_envelope(raw: str) -> Optional[Dict[str, Any]]:
-    raw = (raw or "").strip()
-    if not raw:
-        return None
-    candidates = []
-    if raw.startswith("event:") or raw.startswith("data:"):
-        candidates = [line[5:].strip() for line in raw.splitlines() if line.startswith("data:")]
-    else:
-        candidates = [raw]
-    for value in reversed(candidates):
-        if not value:
-            continue
-        try:
-            parsed = json.loads(value)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-    return None
-
-
 async def _stream_handshake(url: str, headers: Optional[Dict[str, str]] = None, timeout: float = 15.0) -> int:
-    """发送 MCP initialize 握手并解析响应，成功返回响应延迟毫秒数。"""
-    started = time.monotonic()
-    combined_headers = {
-        "Accept": "application/json, text/event-stream",
-        "Content-Type": "application/json",
-    }
-    if headers:
-        combined_headers.update(headers)
-    try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            response = await client.post(url, json=_INITIALIZE_PAYLOAD, headers=combined_headers)
-        latency = int((time.monotonic() - started) * 1000)
-    except httpx.TimeoutException as exc:
-        raise MCPConfigError("连接超时，请检查地址或网络") from exc
-    except httpx.HTTPStatusError as exc:
-        raise MCPConfigError(f"连接失败（HTTP {exc.response.status_code}）") from exc
-    except httpx.RequestError as exc:
-        raise MCPConfigError("无法连接服务，请检查网络或地址") from exc
-    if response.status_code >= 400:
-        raise MCPConfigError(f"连接失败（HTTP {response.status_code}）")
-    envelope = _parse_envelope(response.text)
-    if envelope is None:
-        raise MCPConfigError("服务未返回有效的 MCP 握手响应")
-    return latency
-
-
-async def _http_api_test(url: str, timeout: float = 15.0) -> int:
-    """国家法律法规数据库：请求首页，确认站点可达。"""
-    started = time.monotonic()
-    headers = {
-        "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "zh-CN,zh;q=0.9",
-        "User-Agent": (
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
-        ),
-    }
-    try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            response = await client.get(url.rstrip("/") + "/", headers=headers)
-        latency = int((time.monotonic() - started) * 1000)
-    except httpx.TimeoutException as exc:
-        raise MCPConfigError("连接超时，请稍后重试") from exc
-    except httpx.HTTPStatusError as exc:
-        raise MCPConfigError(f"连接失败（HTTP {exc.response.status_code}）") from exc
-    except httpx.RequestError as exc:
-        raise MCPConfigError("无法连接服务，请检查网络或地址") from exc
-    if response.status_code >= 400:
-        raise MCPConfigError(f"连接失败（HTTP {response.status_code}）")
-    return latency
+    combined = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    combined.update(headers or {})
+    return await mcp_setup.handshake(url, combined, _INITIALIZE_PAYLOAD, timeout)
 
 
 async def _finchina_test(url: str, api_key: str, timeout: float = 15.0) -> int:
-    """万得财汇：发起握手并确认接口连通（接受服务端返回的错误信封）。"""
-    started = time.monotonic()
-    headers = {
-        "Accept": "application/json, text/event-stream",
-        "Content-Type": "application/json",
-        "x-api-key": api_key,
-    }
-    try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            response = await client.post(url, json=_INITIALIZE_PAYLOAD, headers=headers)
-        latency = int((time.monotonic() - started) * 1000)
-    except httpx.TimeoutException as exc:
-        raise MCPConfigError("连接超时，请检查授权或地址") from exc
-    except httpx.HTTPStatusError as exc:
-        raise MCPConfigError(f"连接失败（HTTP {exc.response.status_code}）") from exc
-    except httpx.RequestError as exc:
-        raise MCPConfigError("无法连接服务，请检查网络或地址") from exc
-    if response.status_code >= 400:
-        raise MCPConfigError(f"连接失败（HTTP {response.status_code}）")
-    if not (response.text or "").strip():
-        raise MCPConfigError("服务未返回有效响应")
-    return latency
+    return await _stream_handshake(url, {"x-api-key": api_key}, timeout)
 
 
 async def _stdio_handshake(
@@ -701,7 +676,9 @@ async def _stdio_handshake(
     parts = shlex.split(command)
     if not parts:
         raise MCPConfigError("启动命令为空")
-    env = dict(os.environ)
+    # The local document helper has its own credential. Do not pass a remote
+    # platform's authorization or the other adapters' credentials to it.
+    env = {name: value for name, value in os.environ.items() if name not in _CONFIG_NAMES}
     env.update(extra_env or {})
     started = time.monotonic()
     process = None
@@ -778,8 +755,14 @@ async def _run_test(server: Dict[str, Any]) -> Dict[str, Any]:
         latency = await _finchina_test(url, key)
         return {"ok": True, "message": "连接正常", "latency_ms": latency}
     if server["protocol"] == "http_api":
-        latency = await _http_api_test(url)
-        return {"ok": True, "message": "站点可达", "latency_ms": latency}
+        started = time.monotonic()
+        try:
+            await asyncio.wait_for(national_law_mcp.probe_national_law_search(), 25)
+        except asyncio.TimeoutError:
+            raise MCPConfigError("检索国家法规库超时，请稍后重试。") from None
+        except national_law_mcp.NationalLawError as exc:
+            raise MCPConfigError(str(exc)) from exc
+        return {"ok": True, "message": "法规目录与法条检索正常", "latency_ms": int((time.monotonic() - started) * 1000)}
     if server["protocol"] == "stdio":
         extra_env = {}
         if key_name:
@@ -788,7 +771,9 @@ async def _run_test(server: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": True, "message": "本地进程可用", "latency_ms": latency}
     if server["protocol"] == "quark_skill":
         started = time.monotonic()
-        await quark_drive_mcp.check_connection()
+        state = await quark_setup.setup.run("check")
+        if not state["ready"]:
+            raise MCPConfigError(state["detail"])
         latency = int((time.monotonic() - started) * 1000)
         return {"ok": True, "message": "已授权且可用", "latency_ms": latency}
     if server["protocol"] == "imap_mail":
@@ -810,12 +795,77 @@ async def _run_test(server: Dict[str, Any]) -> Dict[str, Any]:
 
 async def test_mcp_server(server_id: str) -> Dict[str, Any]:
     server = _definition(server_id)
+    initial = _credentials(server)
     try:
         result = await _run_test(server)
-    except (MCPConfigError, qq_mail_mcp.QQMailMCPError, OSError) as exc:
+    except (MCPConfigError, qq_mail_mcp.QQMailMCPError, quark_drive_mcp.QuarkDriveMCPError, OSError) as exc:
         result = {"ok": False, "message": str(exc), "latency_ms": None}
+    if initial != _credentials(server):
+        raise HTTPException(409, "检测期间服务设置已变化，请刷新页面后重新检测。")
     _TEST_RESULTS[server_id] = result
     return result
+
+
+def _credentials(server):
+    return (_current_value(server["url_name"], server["default_url"]),
+            _current_value(server["key_name"]) if server["key_name"] else "")
+
+
+def _setup_snapshot(server):
+    try:
+        stat = _LOCAL_SECRETS_PATH.stat()
+        revision = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    except FileNotFoundError:
+        revision = None
+    except OSError:
+        raise HTTPException(500, "无法读取本机配置，请检查配置目录权限后重试。") from None
+    return (revision, _is_managed(server["key_name"]), _setup_supported(server),
+            [_credentials(item) for item in _shared_servers(server)])
+
+
+async def _setup_server(server, request):
+    name = server["key_name"]
+    group = mcp_setup.GROUPS.get(name)
+    if not group:
+        raise HTTPException(400, "该服务不支持快捷接入，请使用对应服务的配置入口。")
+    candidate = await mcp_setup.read_key(request, group)
+    if not _setup_supported(server):
+        raise HTTPException(409, "此组服务使用了自定义地址，请先在服务设置中核对各项地址。")
+    saved = _current_value(name)
+    if _is_managed(name) and (candidate or not saved):
+        raise HTTPException(409, "密钥由系统托管，无法在此设置，请联系管理员核对授权。")
+    if candidate and saved:
+        raise HTTPException(409, "此平台已配置密钥，请留空使用已有密钥。更换密钥请进入服务设置。")
+    key = candidate or saved
+    if not key:
+        raise HTTPException(400, "请先在服务商控制台获取完整密钥并粘贴。")
+    before = _setup_snapshot(server)
+    if candidate:
+        _check_setup_file()
+    header = "x-api-key" if group == "finchina" else "Authorization"
+    try:
+        latency = await _stream_handshake(server["default_url"], {header: key})
+        result = {"ok": True, "message": "连接正常", "latency_ms": latency}
+    except MCPConfigError as exc:
+        result = {"ok": False, "message": str(exc), "latency_ms": None}
+    if before != _setup_snapshot(server):
+        raise HTTPException(409, "检测期间配置已变化，请刷新页面，核对最新设置后重试。")
+    if not result["ok"]:
+        if not candidate:
+            _TEST_RESULTS[server["id"]] = result
+        raise HTTPException(502, result["message"])
+    if candidate:
+        # One atomic replace. Do not write unchanged URLs, managed values or
+        # credentials from any of the other services into the local file.
+        values = {name: key}
+        try:
+            _write_local_settings(values)
+        except OSError:
+            raise HTTPException(500, "检测成功，但未能保存密钥，请检查本机配置目录权限后重试。") from None
+        _reload_runtime(values)
+        _invalidate_group(server)
+    _TEST_RESULTS[server["id"]] = result
+    return dict(result, shared_count=len(_shared_servers(server)))
 
 
 # ──────────────────────────────────────────────────────────
@@ -833,6 +883,7 @@ class MCPServerUpdate(BaseModel):
 class QuarkFolderSearch(BaseModel):
     keyword: str
     category: Optional[int] = None
+    parent_fid: Optional[str] = None
 
 
 class QuarkFolderBrowse(BaseModel):
@@ -851,15 +902,11 @@ class QuarkFolderScopeUpdate(BaseModel):
 
 def update_mcp_server(server_id: str, payload: MCPServerUpdate) -> Dict[str, Any]:
     server = _definition(server_id)
+    if server_id == "quark_drive":
+        raise HTTPException(400, "夸克网盘使用本机官方组件，请通过引导配置")
     key_name = server.get("key_name")
     optional_key_name = server.get("optional_key_name")
     values: Dict[str, str] = {}
-    for other in _MCP_SERVERS:
-        values[other["url_name"]] = _current_value(other["url_name"], other["default_url"])
-        if other["key_name"]:
-            values[other["key_name"]] = _current_value(other["key_name"])
-        if other.get("optional_key_name"):
-            values[other["optional_key_name"]] = _current_value(other["optional_key_name"])
     if payload.url is not None:
         url = payload.url.strip()
         if not url:
@@ -871,6 +918,8 @@ def update_mcp_server(server_id: str, payload: MCPServerUpdate) -> Dict[str, Any
             raise HTTPException(
                 status_code=409, detail="该服务地址由系统环境变量托管，无法在页面中修改"
             )
+        if server_id == "qcc_document" and _local_value("QCC_DOCUMENT_STDIO_COMMAND"):
+            values["QCC_DOCUMENT_STDIO_COMMAND"] = _local_value("QCC_DOCUMENT_STDIO_COMMAND")
         values[server["url_name"]] = url
     if payload.clear_key:
         if not key_name:
@@ -878,6 +927,8 @@ def update_mcp_server(server_id: str, payload: MCPServerUpdate) -> Dict[str, Any
         if _is_managed(key_name):
             raise HTTPException(status_code=409, detail="该授权由系统环境变量托管，无法在页面中清除")
         values[key_name] = ""
+        if key_name == "YUANDIAN_MCP_AUTHORIZATION":
+            values["YUANDIAN_MCP_DISABLE_CODEX_FALLBACK"] = "1"
     elif payload.api_key is not None and payload.api_key.strip():
         if not key_name:
             raise HTTPException(status_code=400, detail="该服务不需要授权密钥")
@@ -901,9 +952,13 @@ def update_mcp_server(server_id: str, payload: MCPServerUpdate) -> Dict[str, Any
         if len(optional_value) > 32768:
             raise HTTPException(status_code=400, detail="网页会话 Cookie 过长，请重新复制完整 Cookie")
         values[optional_key_name] = optional_value
-    _write_local_settings(values)
-    _reload_runtime()
-    _TEST_RESULTS.pop(server_id, None)
+    if values:
+        _write_local_settings(values)
+        _reload_runtime(values)
+    if key_name and key_name in values:
+        _invalidate_group(server)
+    else:
+        _TEST_RESULTS.pop(server_id, None)
     return {"success": True, "server": _server_payload(_definition(server_id))}
 
 
@@ -913,10 +968,19 @@ def update_mcp_server(server_id: str, payload: MCPServerUpdate) -> Dict[str, Any
 
 def register_mcp_manager_routes(app, require_remote_management_enabled) -> None:
     router = APIRouter()
+    _sync_shared_runtime()
+    national_law_mcp.NPC_LAW_DB_URL = _current_value("NPC_LAW_DB_URL", _definition("national_law")["default_url"]).rstrip("/")
+    quark_setup.register_routes(router, require_remote_management_enabled)
 
     @router.get("/api/mcp-servers")
-    async def list_mcp_servers():
+    async def list_mcp_servers(request: Request):
         payloads = [_server_payload(server) for server in _MCP_SERVERS]
+        if request.client and is_loopback_client(request.client.host) and platform_enabled("quark"):
+            for item in payloads:
+                if item["id"] == "quark_drive":
+                    state = await quark_setup.setup.status()
+                    item.update(quark_setup=state, configured=state["installed"] and state["node_ready"],
+                                usable=state["ready"], url=str(quark_drive_mcp.skill_dir()))
         configured_count = sum(1 for item in payloads if item["usable"])
         pending_auth_count = sum(
             1 for item in payloads if item["needs_key"] and not item["has_key"]
@@ -927,8 +991,8 @@ def register_mcp_manager_routes(app, require_remote_management_enabled) -> None:
             "total_count": len(payloads),
             "pending_auth_count": pending_auth_count,
             "security_note": (
-                "MCP 授权信息仅保存在本机私有配置中，页面不会返回完整密钥。"
-                "连接检测会向对应服务发送一次极短的握手请求。"
+                "Stella 仅在本机保存授权信息。检测和使用服务时，授权信息会发送给对应平台。"
+                "请勿在对话中粘贴密钥。"
             ),
         }
 
@@ -939,6 +1003,17 @@ def register_mcp_manager_routes(app, require_remote_management_enabled) -> None:
             return update_mcp_server(server_id, payload)
         except KeyError:
             raise HTTPException(status_code=404, detail="未找到该 MCP 服务")
+
+    @router.post("/api/mcp-servers/{server_id}/setup")
+    async def setup_mcp_server(server_id: str, request: Request):
+        require_remote_management_enabled(request)
+        from .ai_custom import ensure_same_origin
+        ensure_same_origin(request)
+        try:
+            server = _definition(server_id)
+        except KeyError:
+            raise HTTPException(404, "未找到该 MCP 服务") from None
+        return await _setup_server(server, request)
 
     @router.post("/api/mcp-servers/{server_id}/test")
     async def test_mcp_server_endpoint(server_id: str, request: Request):
@@ -975,10 +1050,9 @@ def register_mcp_manager_routes(app, require_remote_management_enabled) -> None:
     async def search_quark_folders(payload: QuarkFolderSearch, request: Request):
         require_remote_management_enabled(request)
         try:
-            folders = await quark_drive_mcp.search_items(payload.keyword, payload.category)
+            return await quark_drive_mcp.search_items(payload.keyword, payload.category, payload.parent_fid)
         except quark_drive_mcp.QuarkDriveMCPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        return {"folders": folders}
 
     @router.post("/api/quark-drive/folders/browse")
     async def browse_quark_folder(payload: QuarkFolderBrowse, request: Request):
@@ -993,21 +1067,21 @@ def register_mcp_manager_routes(app, require_remote_management_enabled) -> None:
         require_remote_management_enabled(request)
         folders: List[Dict[str, str]] = []
         seen = set()
-        for item in payload.folders[:100]:
+        if len(payload.folders) > quark_drive_mcp.MAX_ASSISTANT_ITEMS:
+            raise HTTPException(status_code=400, detail="夸克网盘一次最多选择 100 个文件夹")
+        for item in payload.folders:
             fid = item.fid.strip()
             name = item.name.strip()[:200]
-            if not fid or not name or fid in seen:
-                continue
-            # 夸克 OAuth 文件夹 FID 可能以“~”开头；其余字符仍限定为
-            # 官方当前使用的 URL 安全集，避免接受任意外部标识。
-            if len(fid) > 200 or not all(char.isalnum() or char in "-~_" for char in fid):
+            if not name or fid == "0" or not quark_drive_mcp.valid_folder_fid(fid):
                 raise HTTPException(status_code=400, detail="文件夹信息无效，请重新搜索并选择")
-            seen.add(fid)
+            key = quark_drive_mcp.folder_fid_key(fid)
+            if key in seen:
+                continue
+            seen.add(key)
             folders.append({"fid": fid, "name": name})
-        _write_local_settings({
-            quark_drive_mcp.FOLDER_SCOPES_ENV: json.dumps(folders, ensure_ascii=False)
-        })
-        _reload_runtime()
+        values = {quark_drive_mcp.FOLDER_SCOPES_ENV: json.dumps(folders, ensure_ascii=False)}
+        _write_local_settings(values)
+        _reload_runtime(values)
         return {"success": True, "folders": quark_drive_mcp.configured_scopes()}
 
     app.include_router(router)

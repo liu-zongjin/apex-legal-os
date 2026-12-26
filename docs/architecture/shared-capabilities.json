@@ -79,12 +79,13 @@
       "source": [
         "frontend/apex-tribunal-picker.js",
         "frontend/apex-tribunal-picker.css",
+        "backend/case_manager_options.py",
         "frontend/apex-cause-picker.css"
       ],
       "data_source": [
         "frontend/apex-tribunal-arbitration.json",
         "backend/court_directory.py",
-        "backend/case_manager.py",
+        "GET /api/case-manager/court-options",
         "backend/document_generators.py",
         "docs/architecture/TRIBUNAL_CATALOG.md"
       ],
@@ -110,6 +111,7 @@
       "kind": "service",
       "source": [
         "backend/case_folder_recovery.py",
+        "backend/case_folder_native.py",
         "backend/case_automation.py",
         "frontend/case-manager.js",
         "frontend/case-manager.css"
@@ -127,6 +129,7 @@
         "backend/download_center.py",
         "backend/scanner_inbox.py",
         "backend/judicial_messages.py",
+        "backend/judicial_documents.py",
         "frontend/case-manager.html",
         "frontend/case-manager-sw.js",
         "frontend/case-workflows.js"
@@ -138,7 +141,7 @@
         "tests/test_offline_app_shell.py",
         "tests/timeline_confirmation_browser.py"
       ],
-      "compatibility": "Existing binding remains the source for case file consumers. Only a missing original with a unique matching nonzero device and inode in the same fully scanned parent is automatically rebound; creation time rules out a newer recycled inode where available. No symlinks, cross-parent searches or automatic matches from names. Inaccessible, replaced, ambiguous, changed-device or over-limit directories require review or manual selection. Suggestions are bounded, escape displayed paths and are revalidated by identity and old binding before confirmation. An atomic change updates owned archive file paths, preserves relative indexes for verified identity matches, clears them for manually confirmed candidates, and stores a single-use notice until the case is opened. Competing reads cannot restore stale identities. Parent-unavailable volumes remain offline. Shell 428 refreshes both ordinary and series child panels. Filesystem identifiers may be unstable on network filesystems; when identity cannot be established users confirm manually. The case hub offers the same candidate recovery and folder-binding routes, including manual path entry when the native picker is unavailable. The hub presents binding and recovery in a compact, responsive card with a clear gap below the case navigation."
+      "compatibility": "Existing binding remains the source for case file consumers. Only a missing original can recover. Cross-parent moves require a native macOS bookmark or Windows file ID lookup with volume, device, inode and birth time rechecked. Private references remain in SQLite. Same-parent renames require a complete bounded scan and a unique device and inode match. No symlinks, trash destinations or automatic matches from names. Inaccessible, replaced, ambiguous, changed-device or over-limit directories require review or manual selection. Suggestions are bounded, escape displayed paths and are revalidated by identity and old binding before confirmation. An atomic change updates owned archive file paths, preserves relative indexes for verified identity matches, clears them for manually confirmed candidates, and stores a single-use notice until the case is opened. Competing reads cannot restore stale identities. Offline volumes stay disconnected. Shell 428 refreshes both ordinary and series child panels. Filesystem identifiers may be unstable on network filesystems; when identity cannot be established users confirm manually. The case hub offers the same candidate recovery and folder-binding routes, including manual path entry when the native picker is unavailable. The hub presents binding and recovery in a compact, responsive card with a clear gap below the case navigation."
     },
     {
       "id": "calculator-case-memos",
@@ -180,6 +183,7 @@
         "frontend/apex-cause-picker.js",
         "frontend/apex-case-stage-picker.js",
         "backend/case_stages.py",
+        "backend/case_manager_options.py",
         "frontend/apex-cause-picker.css",
         "backend/cause_catalog.py"
       ],
@@ -260,6 +264,9 @@
       "kind": "service",
       "source": [
         "backend/case_manager.py",
+        "backend/case_manager_audit.py",
+        "backend/case_reminder_records.py",
+        "backend/case_hearing_ledger.py",
         "frontend/case-manager.js",
         "frontend/case-intake.js"
       ],
@@ -274,7 +281,12 @@
         "backend/case_snapshot.py",
         "backend/matter_local_links.py",
         "backend/series_manager.py",
-        "backend/judicial_messages.py"
+        "backend/series_queries.py",
+        "backend/series_bulk.py",
+        "backend/judicial_messages.py",
+        "backend/judicial_inbox.py",
+        "backend/judicial_message_outputs.py",
+        "backend/judicial_judgment_reminders.py"
       ],
       "tests": [
         "tests/test_reminder_edit_identity.py",
@@ -305,6 +317,7 @@
         "case_manager_matter_local_links"
       ],
       "consumers": [
+        "backend/home_reminder_routes.py",
         "backend/case_manager.py",
         "backend/main.py",
         "frontend/case-manager/preservation-editor.js",
@@ -326,6 +339,14 @@
     {
       "id": "case-material-intake",
       "rules": [
+        {
+          "id": "intake-material-role",
+          "when": "依据合同、确认书等材料识别建案信息",
+          "requirement": "按交易内容建议案由，合同称谓与诉讼地位分开。案名随选择生成，保留人工修改。核对摘录不写入案件备注。",
+          "pitfall": "原样接受材料标题和甲乙方称谓会把确认书编号和签约身份写入案名或诉讼地位。",
+          "anchors": ["backend/intake_materials.py#separate_intake_role", "frontend/case-intake.js#intakeSuggestedTitle"],
+          "tests": ["tests/test_case_intake.py::IntakeTests::test_contract_labels_and_numbers_stay_out_of_procedure", "tests/test_case_intake.py::IntakeTests::test_contract_hint_requires_unambiguous_content"]
+        },
         {
           "id": "case-stage-empty",
           "when": "新建案件时当前阶段留空",
@@ -369,11 +390,17 @@
       "kind": "service",
       "source": [
         "backend/case_intake.py",
+        "backend/intake_materials.py",
         "backend/case_stages.py",
         "backend/cause_catalog.py",
         "backend/case_manager.py",
+        "backend/case_manager_options.py",
+        "backend/case_party_directory.py",
         "frontend/case-intake.js",
         "frontend/case-manager/case-detail-fields.js",
+        "frontend/case-manager/case-details-and-research.js",
+        "frontend/styles/cases/case-records-and-intake.css",
+        "frontend/styles/cases/drawer-glass.css",
         "frontend/case-manager.css",
         "frontend/case-manager.js"
       ],
@@ -390,11 +417,12 @@
         "tests/test_case_stage_catalog.py",
         "tests/case_intake_ui.js",
         "tests/case_intake_full_ui.js",
+        "tests/task_progress_ui.py",
         "tests/test_file_vision.py",
         "tests/test_offline_app_shell.py",
         "tests/test_client_picker_contract.py"
       ],
-      "compatibility": "The existing case-folder card contains pre-case recognition and a hierarchical file/folder selector. The model can be set independently and otherwise follows the AI default; selection is temporary until a case is saved. Reads only explicit selected files, uses native PDF text and model vision for necessary scanned pages, avoids repeating text between vision batches, requires OCR consent when vision is unavailable, distinguishes verified extracted text from visual/OCR citations, allows corrections before confirmation, invalidates company lookup on name changes, and stores user-selected parties in the existing client/opponent archives. Existing profiles keep their values; confirmed lookup fills only blank fields; same-title case creation is rejected for a pending folder. Multiple recognized case numbers are confirmed one per row and stored as separate rows of the existing case-number card. The recognition wait reuses the article summary glow in a bounded panel and pauses it with page visibility; the review groups editable parties, case numbers and fields with explicit selection states and their original evidence. Cause suggestions match the shared cause catalog and preserve catalog parentheses while removing explanatory notes. The model is instructed to distinguish current and related causes; text or OCR of the same cited pleading can correct a conflicting cause only when party capacities, current relief and an objection ruling connected to the present suit support a specific execution-objection subtype. Derived decisions show separate verbatim excerpts and retain OCR review warnings; visual-only sources continue through the model. Institutions are expanded only when the full name is evidenced and the directory match is unique; unmatched suggestions stay visible for review. Stage suggestions resolve fixed names or explicit aliases, with unmatched values requiring user selection. Fixed stages are protected, custom stages remain supported, and stage_selection_explicit lets new case forms keep an intentionally blank stage without changing legacy clients. Shell 430 caches the new resources. No schema migration."
+      "compatibility": "The fixed review header tracks the current section and selection count. Native and task reviews update choices in place and preselect populated suggestions on first client selection, preserving explicit choices and existing native field values. The existing case-folder card contains pre-case recognition and a hierarchical file/folder selector. The model can be set independently and otherwise follows the AI default; selection is temporary until a case is saved. Reads only explicit selected files, uses native PDF text and model vision for necessary scanned pages, avoids repeating text between vision batches, requires OCR consent when vision is unavailable, distinguishes verified extracted text from visual/OCR citations, allows corrections before confirmation, invalidates company lookup on name changes, and stores user-selected parties in the existing client/opponent archives. Existing profiles keep their values; confirmed lookup fills only blank fields; same-title case creation is rejected for a pending folder. Multiple recognized case numbers are confirmed one per row and stored as separate rows of the existing case-number card. The recognition wait reuses the article summary glow in a bounded panel and pauses it with page visibility; the review groups editable parties, case numbers and fields with explicit selection states and their original evidence. Cause suggestions match the shared cause catalog and preserve catalog parentheses while removing explanatory notes. The model is instructed to distinguish current and related causes; text or OCR of the same cited pleading can correct a conflicting cause only when party capacities, current relief and an objection ruling connected to the present suit support a specific execution-objection subtype. Derived decisions show separate verbatim excerpts and retain OCR review warnings; visual-only sources continue through the model. Institutions are expanded only when the full name is evidenced and the directory match is unique; unmatched suggestions stay visible for review. Stage suggestions resolve fixed names or explicit aliases, with unmatched values requiring user selection. Fixed stages are protected, custom stages remain supported, and stage_selection_explicit lets new case forms keep an intentionally blank stage without changing legacy clients. Shell 430 caches the new resources. No schema migration."
     },
     {
       "id": "hearing-case-number-sync",
@@ -402,7 +430,9 @@
       "source": [
         "backend/hearing_case_numbers.py",
         "backend/case_manager.py",
-        "backend/series_manager.py",
+        "backend/case_hearing_ledger.py",
+        "backend/case_reminder_records.py",
+        "backend/series_bulk.py",
         "scripts/sync_hearing_case_numbers.py"
       ],
       "data_source": [
@@ -413,8 +443,9 @@
       "consumers": [
         "frontend/case-manager.js",
         "backend/judicial_messages.py",
+        "backend/judicial_message_outputs.py",
         "backend/case_snapshot.py",
-        "backend/series_manager.py"
+        "backend/series_bulk.py"
       ],
       "tests": [
         "tests/test_hearing_case_numbers.py",
@@ -427,11 +458,14 @@
       "id": "settings-inventory",
       "kind": "service",
       "source": [
+        "backend/ai_provider_routes.py",
+        "backend/word_layout_routes.py",
         "backend/backup_management.py",
         "backend/storage_inventory.py",
         "backend/storage_cleanup.py",
         "backend/storage_bridge_logs.py",
         "backend/main.py",
+        "backend/storage_routes.py",
         "frontend/index.html",
         "frontend/app.js",
         "frontend/workspace-storage.js",
@@ -443,6 +477,7 @@
         "frontend/settings-return.js",
         "frontend/settings-return.css",
         "frontend/stella-welcome.js",
+        "frontend/workbuddy-guide.js",
         "frontend/stella-welcome.css",
         "scripts/backup_private.sh"
       ],
@@ -487,6 +522,7 @@
         "backend/storage_inventory.py",
         "backend/storage_cleanup.py",
         "backend/main.py",
+        "backend/storage_routes.py",
         "frontend/app.js",
         "frontend/style.css"
       ],
@@ -527,6 +563,7 @@
         "POST /api/restart-server"
       ],
       "consumers": [
+        "backend/server_routes.py",
         "重启法律操作系统.command",
         "backend/main.py",
         "frontend/app-source/server-restart-and-greetings.js",
@@ -573,7 +610,8 @@
         "frontend/apex-client-picker.js",
         "frontend/apex-components.css",
         "frontend/apex-api.js",
-        "backend/document_generators.py"
+        "backend/document_generators.py",
+        "backend/case_party_directory.py"
       ],
       "data_source": [
         "GET /api/case-manager/clients",
@@ -599,6 +637,7 @@
       "kind": "data",
       "source": [
         "backend/main.py",
+        "backend/document_schema.py",
         "backend/document_generators.py"
       ],
       "data_source": [
@@ -647,7 +686,9 @@
       "kind": "data",
       "source": [
         "backend/main.py",
-        "backend/document_generators.py"
+        "backend/document_schema.py",
+        "backend/document_generators.py",
+        "backend/case_party_directory.py"
       ],
       "data_source": [
         "GET /api/case-manager/opponents"
@@ -669,13 +710,15 @@
       "source": [
         "frontend/apex-case-picker.js",
         "frontend/apex-case-picker.css",
-        "backend/case_manager.py",
+        "backend/case_manager_options.py",
         "backend/case_manager_queries.py"
       ],
       "data_source": [
         "GET /api/case-manager/case-lookup"
       ],
       "consumers": [
+        "frontend/workbuddy-manager.html",
+        "frontend/workbuddy-tasks.js",
         "frontend/index.html",
         "frontend/app.js",
         "frontend/case-manager.html",
@@ -696,6 +739,7 @@
       "tests": [
         "tests/test_shared_capabilities.py",
         "tests/test_case_picker.py",
+        "tests/workbuddy_tasks_ui.py",
         "tests/case_picker_browser_harness.js",
         "tests/ask_case_whole_folder_ui.js"
       ],
@@ -790,6 +834,7 @@
         "native-shell/StellaIcon.png",
         "native-shell/create_stella_icon.swift",
         "backend/mobile_brand.py",
+        "backend/brand_routes.py",
         "frontend/mobile-brand.js",
         "frontend/stella-brand.png",
         "frontend/static/site.webmanifest",
@@ -823,14 +868,27 @@
       "id": "file-selection",
       "kind": "bridge",
       "source": [
+        "backend/case_file_parser.py",
         "frontend/apex-file-picker.js",
         "frontend/apex-file-picker.css",
+        "backend/quark_drive_mcp.py",
+        "backend/quark_setup.py",
+        "backend/ai_context_scope.py",
+        "frontend/app-source/ai-quark-chat.js",
+        "frontend/app-source/ai-quark-intent.js",
+        "backend/mcp_manager.py",
         "native-shell/Sources/main.swift",
         "backend/main.py",
         "backend/case_files.py",
         "backend/case_automation.py"
       ],
       "data_source": [
+        "GET /api/quark-drive/setup/status",
+        "POST /api/quark-drive/setup/{action}",
+        "POST /api/quark-drive/folders/search",
+        "POST /api/quark-drive/folders/browse",
+        "GET /api/quark-drive/folder-scopes",
+        "PUT /api/quark-drive/folder-scopes",
         "GET /api/case-manager/cases/{case_id}/local-files/list",
         "GET /api/case-manager/cases/{case_id}/local-files/search",
         "POST /api/case-manager/cases/{case_id}/local-files/finder-tags"
@@ -854,6 +912,12 @@
         "tests/case_intake_full_ui.js",
         "tests/series_intake_ui.js",
         "tests/quark_file_picker_ui.js",
+        "tests/quark_chat_ui.js",
+        "tests/quark_intent.js",
+        "tests/test_quark_setup.py",
+        "tests/test_ask_single_source.py",
+        "tests/test_ai_context.py",
+        "tests/test_quark_drive_mcp.py",
         "tests/matter_local_open_ui.js",
         "tests/filing_folder_picker_browser.py",
         "tests/case_workflows_browser.py",
@@ -867,7 +931,43 @@
         "tests/test_court_online_service.py",
         "tests/ask_case_whole_folder_ui.js"
       ],
-      "compatibility": "ApexFilePicker renders file and directory choices for case workflows, AI, intake and Quark. Selection semantics stay with each caller. Preserve Finder copy/paste, upload, download, and private-mode restrictions. Local file list and search responses may add Finder tag metadata; the case-files page and AI file picker render the seven macOS tag colors, while the case-files context menu may update the selected file or folder's Finder tag color and recursively apply it to descendants when a folder is selected. Scanner case imports reuse store_case_file with download_material under #下载材料, retain source metadata and the existing import response, and validate the binding before retrieval and again at write. Judicial-delivery archive folders default to #Stella电子送达归档 and the Important/red Finder tag on creation or legacy migration; reuse the Finder metadata helpers, preserve other tags and later user edits, and do not tag descendants by default. Finder archive-folder decoration is best effort: missing optional helper/search dependencies or unsupported filesystem tags must not redirect successfully downloaded court attachments away from an available bound case folder. Court-service tests isolate default downloads and browser profiles in anonymous temporary directories. Explicit file research with multiple numbered class headings separates bounded issue searches, reports unsearched or failed classes, and retains the original question and file text for the final answer. Specific unrelated questions keep their own search scope. Case file preparation passes the current selected model, falling back to the configured default when no model is specified; list and search items expose ai_excluded for directory scopes. Whole-case and selected-subfolder Q&A defer enumeration to the question and do not inherit the explicit-file count limit. Renamed case folders use case-folder-rename-recovery before the existing file consumers read the bound path."
+      "rules": [
+        {
+          "id": "quark-chat-scope",
+          "when": "AI 增强按名称或手选夸克文件及文件夹，并在新建、切换和恢复对话后提问。",
+          "requirement": "每次只提交本对话范围。同名或部分命中需要确认，失效、未命中及过期请求不能扩大检索。跨对话记忆不使用这些问答。",
+          "pitfall": "使用全局默认目录会把旧对话的资料带入新问题。只按服务名称判断问答范围无法隔离不同文件或不同对话。",
+          "anchors": [
+            "frontend/app-source/ai-quark-chat.js#applyAskQuarkItems",
+            "backend/quark_drive_mcp.py#parse_ask_items",
+            "backend/ai_context_scope.py#quark_selection"
+          ],
+          "tests": [
+            "tests/test_ask_single_source.py::DriveAskFormTests::test_isolated_file_and_folder_scopes_bypass_generic_models",
+            "tests/test_ask_single_source.py::DriveAskFormTests::test_invalid_or_disallowed_scope_never_invokes_any_provider",
+            "tests/test_ai_context.py::ContextTests::test_quark_context_stays_in_one_chat_and_one_selection"
+          ]
+        },
+        {
+          "id": "quark-folder-fid",
+          "when": "AI 增强按当前对话搜索、选择和使用夸克网盘文件或目录，旧客户端仍可读取原范围。",
+          "requirement": "新版 FID 在最后一个竖线后的尾串区分大小写，仅供本地识别同一目录。旧版按完整编号比较。保存和问答始终使用首次所选的完整编号，非法输入不得清空原范围。",
+          "pitfall": "只允许字母数字及 -~_ 会拒绝带竖线的合法结果。比较完整新版编号会在前缀改变后丢失勾选，按名称比较会合并不同目录。",
+          "anchors": [
+            "backend/quark_drive_mcp.py#folder_fid_key",
+            "backend/quark_drive_mcp.py#valid_folder_fid",
+            "backend/mcp_manager.py#update_quark_folder_scopes",
+            "frontend/app-source/ai-source-and-skill-menus.js#quarkFidKey"
+          ],
+          "tests": [
+            "tests/test_quark_drive_mcp.py::QuarkFolderScopeTests::test_save_search_result_preserves_full_fid_and_first_selection",
+            "tests/test_quark_drive_mcp.py::QuarkFolderScopeTests::test_invalid_fid_cannot_replace_or_clear_saved_scope",
+            "tests/test_quark_drive_mcp.py::QuarkDriveMCPTests::test_browse_matches_rotated_parent_and_path_but_not_same_name",
+            "tests/test_quark_drive_mcp.py::QuarkDriveMCPTests::test_scoped_answer_asks_selected_folders_without_whole_drive_search"
+          ]
+        }
+      ],
+      "compatibility": "ApexFilePicker renders file and directory choices for case workflows, AI, intake and Quark. Selection semantics stay with each caller. AI enhancement sends quark_items from the current conversation. Only legacy clients omitting this parameter use folder-scopes. Local setup accepts fixed actions and never takes an executable path from a web form. Preserve Finder copy/paste, upload, download, and private-mode restrictions. Local file list and search responses may add Finder tag metadata; the case-files page and AI file picker render the seven macOS tag colors, while the case-files context menu may update the selected file or folder's Finder tag color and recursively apply it to descendants when a folder is selected. Scanner case imports reuse store_case_file with download_material under #下载材料, retain source metadata and the existing import response, and validate the binding before retrieval and again at write. Judicial-delivery archive folders default to #Stella电子送达归档 and the Important/red Finder tag on creation or legacy migration; reuse the Finder metadata helpers, preserve other tags and later user edits, and do not tag descendants by default. Finder archive-folder decoration is best effort: missing optional helper/search dependencies or unsupported filesystem tags must not redirect successfully downloaded court attachments away from an available bound case folder. Court-service tests isolate default downloads and browser profiles in anonymous temporary directories. Explicit file research with multiple numbered class headings separates bounded issue searches, reports unsearched or failed classes, and retains the original question and file text for the final answer. Specific unrelated questions keep their own search scope. Case file preparation passes the current selected model, falling back to the configured default when no model is specified; list and search items expose ai_excluded for directory scopes. Whole-case and selected-subfolder Q&A defer enumeration to the question and do not inherit the explicit-file count limit. Renamed case folders use case-folder-rename-recovery before the existing file consumers read the bound path."
     },
     {
       "id": "case-folder-names",
@@ -891,6 +991,7 @@
         "backend/court_online_service.py",
         "backend/download_center.py",
         "backend/judicial_messages.py",
+        "backend/judicial_documents.py",
         "backend/scanner_inbox.py"
       ],
       "tests": [
@@ -966,6 +1067,11 @@
         "backend/mail_mime.py",
         "backend/mail_imap_metadata.py",
         "backend/judicial_messages.py",
+        "backend/judicial_documents.py",
+        "backend/judicial_document_routes.py",
+        "backend/judicial_delivery_court.py",
+        "backend/judicial_delivery_gdems.py",
+        "backend/judicial_delivery_gzac.py",
         "backend/judicial_download_progress.py",
         "backend/apple_messages_store.py",
         "backend/judicial_delivery_parsing.py",
@@ -978,6 +1084,7 @@
         "frontend/case-archive.html",
         "frontend/interest-calculator.html",
         "frontend/knowledge-expand.html",
+        "frontend/knowledge-expand-enterprise.js",
         "frontend/scanner-inbox.html"
       ],
       "data_source": [
@@ -1029,6 +1136,16 @@
         "backend/court_online_store.py",
         "backend/court_case_sync.py",
         "backend/judicial_messages.py",
+        "backend/judicial_documents.py",
+        "backend/judicial_document_routes.py",
+        "backend/judicial_delivery_court.py",
+        "backend/judicial_delivery_gdems.py",
+        "backend/judicial_delivery_gzac.py",
+        "backend/judicial_inbox.py",
+        "backend/judicial_message_outputs.py",
+        "backend/judicial_judgment_reminders.py",
+        "backend/case_hearing_ledger.py",
+        "backend/case_reminder_records.py",
         "backend/judicial_preservation.py",
         "backend/judicial_preservation_writes.py",
         "frontend/case-manager/judicial.js",
@@ -1052,6 +1169,7 @@
       "tests": [
         "tests/test_judicial_automation.py",
         "tests/test_judicial_messages.py",
+        "tests/test_manual_judicial_import.py",
         "tests/test_judicial_preservation_recognition.py",
         "tests/test_judicial_preservation_browser.py",
         "tests/test_court_online_service.py",
@@ -1059,7 +1177,7 @@
         "tests/test_reminder_edit_identity.py",
         "tests/test_database_migrations.py"
       ],
-      "compatibility": "Local SMS review can offer preservation drafts. Only explicit confirmation writes the selected records and binds their verified originals without fetching other deliveries. Additive switches and reminder groups. The shared delivery archive scope defaults to newly served materials using a persisted first-launch cutoff. An explicit choice can include the prior 30 days at time of selection or all synced deliveries. Automatic downloads use the portal delivery time or SMS receipt time, and undated records qualify only in the all-time scope. Explicit archive actions remain compatible. Background SMS download is opt-in and may send an electronic receipt. Disabling automation preserves suggestions and explicit write actions. Homepage notices count all visible automatic hearings, delivery records and new SMS before client pagination. Each delivery keeps its notice ID and includes up to three saved basenames in delivery_files, excluded from offline snapshots. Folder actions use the current managed delivery subdirectory and require a direct loopback request. Judgment reminders share the official holiday schedule. Unverified service and unavailable holiday schedules have an empty deadline and additive reminder_status. Migration 33 corrects only identifiable generated records, preserving external calendar mappings and SMS links. Homepage clients can stream local reminders before the shared mailbox refresh. Legacy JSON retains the combined result."
+      "compatibility": "Local SMS review can offer preservation drafts. Only explicit confirmation writes the selected records and binds their verified originals without fetching other deliveries. Additive switches and reminder groups. The shared delivery archive scope defaults to newly served materials using a persisted first-launch cutoff. An explicit choice can include the prior 30 days at time of selection or all synced deliveries. Automatic downloads use the portal delivery time or SMS receipt time, and undated records qualify only in the all-time scope. Explicit archive actions remain compatible. Background SMS download is opt-in and may send an electronic receipt. Disabling automation preserves suggestions and explicit write actions. Homepage notices count all visible automatic hearings, delivery records and new SMS before client pagination. Each delivery keeps its notice ID and includes up to three saved basenames in delivery_files, excluded from offline snapshots. Folder actions use the current managed delivery subdirectory and require a direct loopback request. Judgment reminders share the official holiday schedule. A first-instance civil dismissal ruling with explicit ten-day appeal instructions uses ten days. A confirmed same-link receipt on the SMS date allows a labeled provisional ruling reminder until service is entered. Unverified service and unavailable holiday schedules have an empty deadline and additive reminder_status. Migration 33 corrects only identifiable generated records, preserving external calendar mappings and SMS links. Homepage clients can stream local reminders before the shared mailbox refresh. Legacy JSON retains the combined result."
     },
     {
       "id": "notifications",
@@ -1145,16 +1263,21 @@
         "tests/search_shortcut_browser.js",
         "tests/test_case_home_browser.py"
       ],
-      "compatibility": "The host derives its desktop rail from the active tab, manual collapse and the default-on local preference. A work tab can expand the rail until the next page switch. Modified arrow bindings use the existing same-origin shortcut bridge outside text editors. Back and forward visit open workspace tabs in session order. The rail renders its own SVG glyphs and delegates each action to the existing workspace handler. The mobile drawer and reload snapshot retain their existing state model. Tab groups open the overview for their own pages, including the case group. A notes-only group opens its page directly. Hover, chevron and ArrowDown show the list. The empty tab strip opens case home. The global overview retains all categories. The return_home shortcut follows the local launch preference without rewriting key bindings. The workspace routes search keys to the topmost dialog or the active same-origin tab, using the same resolver as standalone pages. Repeated activation blurs the field and preserves the query. The apex:page-visibility message is version 1; host tab selection is independent from document visibility, so foreground recovery resumes only selected pages; setLocalActive adds an independent local selection gate, while hostVisible and onHostChange expose the outer host visibility for nested retained pages; overview cards remain visible without CSS entry animations; inactive pages may pause work but must preserve drafts. Low-risk read-only pages may be hibernated after their state is captured; editors, recordings, uploads, CAPTCHA flows and other unsafe pages remain mounted until they implement an explicit snapshot contract. File pages close subscriptions while inactive and share backend directory watchers; automation screenshots and polling pause while inactive. Interval callbacks serialize Promise-returning work. Visibility messages validate parent and same origin."
+      "compatibility": "The host derives its desktop rail from the active tab, manual collapse and the default-on local preference. A work tab can expand the rail until the next page switch. Modified arrow bindings use the existing same-origin shortcut bridge outside text editors. Back and forward visit open workspace tabs in session order. The rail renders its own SVG glyphs and delegates each action to the existing workspace handler. The mobile drawer and reload snapshot retain their existing state model. Clicking a tab group or pressing Enter or Space activates its only open page directly. Groups with two or more pages open their own overview. Hover, the chevron, the narrow-screen count and ArrowDown show the list. The empty tab strip opens case home. The global overview retains all categories. The return_home shortcut follows the local launch preference without rewriting key bindings. The workspace routes search keys to the topmost dialog or the active same-origin tab, using the same resolver as standalone pages. Repeated activation blurs the field and preserves the query. The apex:page-visibility message is version 1; host tab selection is independent from document visibility, so foreground recovery resumes only selected pages; setLocalActive adds an independent local selection gate, while hostVisible and onHostChange expose the outer host visibility for nested retained pages; overview cards remain visible without CSS entry animations; inactive pages may pause work but must preserve drafts. Low-risk read-only pages may be hibernated after their state is captured; editors, recordings, uploads, CAPTCHA flows and other unsafe pages remain mounted until they implement an explicit snapshot contract. File pages close subscriptions while inactive and share backend directory watchers; automation screenshots and polling pause while inactive. Interval callbacks serialize Promise-returning work. Visibility messages validate parent and same origin."
     },
     {
       "id": "mobile-offline-shell",
       "kind": "runtime",
       "source": [
+        "backend/access_routes.py",
         "backend/pwa.py",
         "backend/main.py",
+        "backend/page_routes.py",
+        "backend/brand_routes.py",
         "backend/case_manager.py",
+        "backend/case_manager_options.py",
         "backend/case_manager_queries.py",
+        "backend/case_reminder_records.py",
         "frontend/case-manager-sw.js",
         "frontend/case-manager.js",
         "frontend/app.js"
@@ -1188,6 +1311,9 @@
       "id": "article-domain-taxonomy",
       "kind": "data",
       "source": [
+        "backend/article_store.py",
+        "backend/domain_jobs.py",
+        "backend/article_summary.py",
         "backend/domain_taxonomy.py",
         "backend/domain_routes.py",
         "backend/national_law_workflow.py",
@@ -1199,6 +1325,11 @@
         "frontend/styles/workspace/taxonomy-dialogs-and-directory.css",
         "backend/tag_routes.py",
         "backend/main.py",
+        "backend/author_routes.py",
+        "backend/national_law_routes.py",
+        "backend/explore_routes.py",
+        "backend/explore_workspace_routes.py",
+        "backend/radar_routes.py",
         "backend/domain_classification.py",
         "backend/database_bootstrap.py",
         "backend/migrations.py",
@@ -1331,9 +1462,16 @@
       ],
       "kind": "service",
       "source": [
+        "backend/ai_provider_routes.py",
+        "backend/ask_ai_runtime.py",
+        "backend/ask_routes.py",
+        "backend/case_notice_recognition.py",
+        "backend/judicial_inbox.py",
+        "backend/interest_routes.py",
         "backend/evidence_semantics.py",
         "backend/ai_config.py",
         "backend/ai_catalog.py",
+        "backend/ai_provider_setup.py",
         "backend/ai_pricing.py",
         "backend/ai_transport.py",
         "backend/ai_responses.py",
@@ -1350,9 +1488,12 @@
         "backend/case_files.py",
         "backend/public_web_search.py",
         "backend/search_api.py",
+        "backend/search_provider_routes.py",
+        "backend/ai_strategy_routes.py",
         "backend/ai_custom.py",
         "backend/judicial_messages.py",
         "backend/case_manager.py",
+        "backend/case_party_directory.py",
         "backend/case_contacts.py",
         "backend/ai_input.py",
         "backend/ai_capabilities.py",
@@ -1360,6 +1501,8 @@
         "backend/file_vision.py",
         "backend/ask_cancel.py",
         "backend/case_research.py",
+        "backend/case_library_routes.py",
+        "backend/preference_routes.py",
         "backend/case_material_research.py",
         "backend/research_routes.py",
         "backend/public_case_web.py",
@@ -1380,6 +1523,7 @@
       "data_source": [
         "GET /api/ai-providers",
         "POST /api/ai-providers/sync-models",
+        "POST /api/ai-providers/{provider_id}/setup",
         "GET /api/ai-ask-models",
         "GET /api/ai-ask/case-sources",
         "GET /api/ai-providers/{provider_id}/balance",
@@ -1399,6 +1543,7 @@
         "backend/qq_mail_mcp.py",
         "backend/court_directory.py",
         "backend/case_manager.py",
+        "backend/case_party_directory.py",
         "frontend/index.html",
         "backend/agent_policy.py",
         "fada-wang/fada_wang_search.html"
@@ -1409,6 +1554,8 @@
         "tests/test_ai_messages.py",
         "tests/test_ai_generate_content.py",
         "tests/test_ai_catalog.py",
+        "tests/test_ai_provider_setup.py",
+        "tests/ai_provider_setup_ui.js",
         "tests/test_ai_pricing.py",
         "tests/test_ai_model_migration.py",
         "tests/ai_model_confirmation_ui.js",
@@ -1560,6 +1707,11 @@
       ],
       "kind": "service",
       "source": [
+        "backend/ask_progress_routes.py",
+        "backend/ask_routes.py",
+        "backend/ask_combined_routes.py",
+        "backend/ask_planning.py",
+        "backend/ask_history_routes.py",
         "backend/user_memory.py",
         "backend/main.py",
         "backend/fada_catalog.py",
@@ -1576,6 +1728,7 @@
         "backend/case_folder_materials.py",
         "backend/case_visualization.py",
         "frontend/app-source/ai-answer-rendering.js",
+        "frontend/app-source/ai-markdown.js",
         "frontend/app-source/ai-context-and-stream.js",
         "backend/ask_context.py",
         "backend/skill_manager.py"
@@ -1665,6 +1818,11 @@
       "kind": "service",
       "source": [
         "backend/judicial_messages.py",
+        "backend/judicial_documents.py",
+        "backend/judicial_document_routes.py",
+        "backend/judicial_delivery_court.py",
+        "backend/judicial_delivery_gdems.py",
+        "backend/judicial_delivery_gzac.py",
         "backend/judicial_download_progress.py",
         "backend/judicial_delivery_parsing.py",
         "frontend/case-manager.js",
@@ -1733,6 +1891,8 @@
       "id": "local-authentication-boundary",
       "kind": "data-adapter",
       "source": [
+        "backend/access_routes.py",
+        "backend/server_routes.py",
         "backend/biometric_bridge.py",
         "backend/main.py",
         "backend/personal_center.py",
@@ -1865,6 +2025,7 @@
         "PUT /api/case-workflows/cases/{case_id}/tasks/{job_id}/review",
         "POST /api/case-workflows/cases/{case_id}/timeline-classify",
         "PUT /api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline",
+        "PUT /api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-name",
         "POST /api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-export-files",
         "POST /api/case-workflows/cases/{case_id}/tasks/{job_id}/artifacts/{artifact_index}/export",
         "POST /api/case-workflows/cases/{case_id}/timeline-auto",
@@ -1911,7 +2072,7 @@
         "tests/timeline_progress_browser.py",
         "tests/timeline_confirmation_browser.py"
       ],
-      "compatibility": "Retired standalone case research tabs restore into the case workbench; historical project Q&A is read and exported there using existing research APIs. Additive fact-check and evidence-book workbench. Efficiency Center exposes case_workflows immediately before case_archive when migrating existing orders, while retaining per-case detail entry and tab reuse. Existing cases/folder bindings are the source of truth; JSON task metadata and immutable output versions live inside the bound folder. No schema migration. Validated literal quotes are AI preliminary classifications, with separate lawyer review and optimistic revision checks. Evidence booklet has independent numbering and original-page mapping, never changes case status. Shared PDF/image assembly is reused by existing archive export. Case-scoped source hashes, verified private input copies, fixed hash-checked parsed candidates and validated paths prevent stale citations and traversal. Shared PDF assembly flattens visible annotations/widgets in a private copy (PyMuPDF >=1.24.2). Workflow picker uses versioned apex:workflow-* messages; optional category description explains task-specific document/source roles. The shared assignment menu is a body-level, viewport-clamped overlay with keyboard navigation; archive messages remain compatible. Heavy job execution is bounded, hidden pages stop polling, process restarts mark unfinished tasks interrupted. Document-led evidence_plan jobs reuse fact checking and carry reviewed facts by immutable task/revision. Plans persist with optimistic revisions; normalized entries accept multiple source materials, physical page selection, summary, proof purpose, optional origin/group and validated document item IDs. Compilation verifies original inputs and records actual selected-page mapping, document-to-evidence relationships and explicit gap acknowledgement. Page images are served through case/task scoped material-info, material-preview and material-page routes. Legacy one-file book requests and stopped historical tasks are normalized on load and remain resumable. Converted preview caches carry SHA-256 manifests; altered previews are rejected. Atomic worker registration and a short-lived creation reservation prevent active jobs being marked interrupted between creation and launch. The evidence editor renders one active entry with a compact directory rail while validating every entry, including inactive page ranges. Splitting material clears proof summaries/associations for renewed lawyer review. Timeline jobs reuse verified source snapshots and parser caches. Every parsed chunk is processed with checkpointed batches; literal source citations are required, date precision is retained without inferring specific days. Same-topic date differences remain review candidates. Human edits and case-scoped manual additions require review notes and optimistic revisions; immutable DOCX/XLSX/Markdown/JSON/SVG/PDF exports retain sources. No schema migration. Fact and plan review exports recheck original hashes and folder binding after generation before publication; fact exports run outside the async event loop. DOCX chronology uses a fixed-width repeated-header event table and deduplicated indexed source/quote appendix, preserving complete event text, review states and citations. Citation headings use readable Chinese labels. Historical chunk-based paragraph locations are displayed as unverified positions. New Word workflow inputs prefer actual PDF conversion page markers, with explicit unlocated-text fallback. Local material index parser version v2 labels unpaginated chunks as extracted fragments rather than original paragraphs. Timeline export_options persist axis/table/cards and include_evidence via optimistic timeline reviews. Case-scoped SVG previews verify saved revision and original hashes and render at most eight included events without publishing files. Word exports use native decimal endnotes and bookmark NOTEREF reuse. Formal delivery omits review status and excluded events; the full JSON audit retains reviews and citations regardless of presentation options. Knowledge-match tasks reuse case snapshots, durable checkpoints and immutable outputs. Local FTS/LIKE retrieval produces bounded candidates; AI proposes grounded research topics and assesses article usefulness with literal article and case quotes. Explicit question-only matching uses verified article quotes and marks results as research leads without case evidence. Article snapshots are hash-checked and retain historical excerpts after article edits/deletion. No external retrieval or database migration; article attachment is explicit through the existing idempotent case-research route. Same-origin version-1 apex:workflow-open-article is accepted only from a registered workflow frame. Existing workflow types and messages remain compatible. Owned material_analysis children reuse the same timeline/parser and immutable publication, use deterministic internal IDs with atomic directory publication, and are hidden from the legacy history list. Parent-owned launch prevents bypassing model/request limits. Analysis citations and downloads revalidate their source versions. Material analysis presents records above the input and concise category views with collapsed verbatim evidence; all artifact/source endpoints remain compatible. New PDF parses exclude conservative margin furniture while retaining physical page markers and exclusion audit in the pinned parse cache; existing cached sources and finished artifacts are never rewritten. New analysis passages are bounded to 320 characters with exact offsets, and report evidence is deduplicated in a numbered appendix. Workflow pickers with one role assign directly using the unchanged apex:workflow-assign v1 payload; multi-role and archive menus remain unchanged. Second workbench review: new coordinator requests pin material_input_version=1 after computing the user request hash, preserving legacy idempotency keys and execution checkpoints. Pasted text is accepted alone or with files, added as immutable draft-* sources with nonphysical locators, included in audit exports, and exposed through the existing case/task-scoped source route. New material inputs do not generate a separate claim-check task; legacy jobs keep their prior semantics. Task lists add a bounded goal label without exposing request JSON. Atomic client selection, retry polling, disclosure preservation and explicit compose/result screens prevent stale reads and cross-case control completion from altering the current workspace. PDF filtering only excludes identifiable mastheads/page labels, never arbitrary repeated edge text. Shared context navigation is ordered consistently; a ResizeObserver aligns sticky content with actual context-bar height. Workbench CSS and workflow/task scripts use SHA-256 content-derived URLs; a regression check rejects reused immutable cache keys after asset edits. Existing tab mode and saved case/task data remain unchanged. Material task submission feedback remains next to the submit action while composing and in the workspace toolbar while reading results; initial fact-check mode is initialized consistently with subsequent mode switches. Default timeline entry performs idempotent pleading discovery; an explicitly created intake-folder case starts the same task. No pleading offers evidence selection. Incremental jobs preserve verified prior source snapshots, reviewed/excluded events and parent revisions; only new sources are extracted. Source parties, event types, possible conflicts, visual transcription labels and source-page previews remain case-scoped. Timeline classification uses case-scoped validated paths; optional party corrections apply only to newly appended sources and propagate into cited events. The timeline date index is centered in the visible workspace from the first screen, while source labels remain visible below the navigation during scrolling. Keyboard and reduced-motion behavior remain supported. Manual event entry now unifies optional quote checking, case file and folder links, and local native-picker file references. Picker tokens are scoped to the case and task; external absolute paths are omitted from API responses and audit exports, external opens and previews require a local client, and source hashes detect changes. Existing fragment-based manual-event API remains compatible. Removed events support batch selection, restore and revision-checked permanent removal; deletion IDs carry to successor timelines. Existing historical artifacts and downloaded files remain unchanged and the confirmation states this scope. Possible duplicate groups now show the actual records and source links, with an explicit non-merge explanation. Matching exact-day extractions and matching dated passages from sibling Word/PDF copies at day, month or year precision share a reversible display projection with individual IDs, reviews and source links. The projection also groups matching cross-file acts on the same day after verifying each citation, direction, object and numeric details. Optional duplicate_candidates from the existing model comparison are checked pairwise. A shared leading act can match across longer and shorter citations. Same-file property contract forms and narratives may share a group when the terms identify one contract. Refresh updates grouping without a saved revision change. Extraction uses the shared citation index and model budget. Oversized documents allow quote-only duplicate checks with an explicit coverage notice. After filtering, the index and timeline use one node per date or period. Per-side cards group distinct facts and literal payment details. Compact reading is a local preference and preserves saved text, export content and individual actions. Distinct dates, facts, conflicting accounts and manual or amended records remain separate. Legacy records receive date normalization on read; previews and exports share the projection while historical artifacts remain immutable. Unsaved-edit recovery appears beside the review save control. The chronology toolbar exposes click and keyboard disclosures. The source sheet uses verified converted pages or numbered Word paragraphs with matching excerpts. Export style and citation choices stay local until generation and render a bounded preview from saved events. Page layouts keep complete event text, citations and immutable history; Excel retains its factual table schema. Timeline progress reuses the article summary glow while keeping real task messages, progress and controls visible. Polling preserves the glow and expanded steps and historical versions; inactive pages and finished tasks release animation resources. Selecting a task from history dismisses the input stage and invalidates earlier timeline discovery responses. Timeline export adds explicit file format selection, case-folder delivery and paginated dual-PDF previews using the same renderer as portrait and landscape exports; legacy endpoints and immutable task versions remain compatible. Timeline auto-selection orders leaf jobs by creation time; existing jobs remain readable. Explicit exports invoke only selected format renderers while legacy complete artifact generation is retained. Initial automatic timelines with more than three discovered pleadings including PDF wait for an explicit editable material selection. Confirmation validates the bound folder and discovery versions; omitted candidates remain excluded from later automatic additions and incremental successors, but can be added explicitly. Existing timeline behavior remains compatible. Pending folder and material-confirmation cards align with the timeline workspace, retain a visible gap below navigation, and present compact selectable files with their parent folders; the existing confirmation, picker and recovery contracts are unchanged. Completed timeline materials can prefill a same-case fact check. Exact file versions, parser compatibility and OCR permissions gate native PDF reuse."
+      "compatibility": "Timeline file selection opts into synchronized checkboxes with timelineSelection in apex:workflow-status. The workbench expands folders locally, applies only resolved files and counts inherited files toward the 40-file limit. Other pickers keep explicit assignment. Retired standalone case research tabs restore into the case workbench; historical project Q&A is read and exported there using existing research APIs. Additive fact-check and evidence-book workbench. Efficiency Center exposes case_workflows immediately before case_archive when migrating existing orders, while retaining per-case detail entry and tab reuse. Existing cases/folder bindings are the source of truth; JSON task metadata and immutable output versions live inside the bound folder. No schema migration. Validated literal quotes are AI preliminary classifications, with separate lawyer review and optimistic revision checks. Evidence booklet has independent numbering and original-page mapping, never changes case status. Shared PDF/image assembly is reused by existing archive export. Case-scoped source hashes, verified private input copies, fixed hash-checked parsed candidates and validated paths prevent stale citations and traversal. Shared PDF assembly flattens visible annotations/widgets in a private copy (PyMuPDF >=1.24.2). Workflow picker uses versioned apex:workflow-* messages; optional category description explains task-specific document/source roles. The shared assignment menu is a body-level, viewport-clamped overlay with keyboard navigation; archive messages remain compatible. Heavy job execution is bounded, hidden pages stop polling, process restarts mark unfinished tasks interrupted. Document-led evidence_plan jobs reuse fact checking and carry reviewed facts by immutable task/revision. Plans persist with optimistic revisions; normalized entries accept multiple source materials, physical page selection, summary, proof purpose, optional origin/group and validated document item IDs. Compilation verifies original inputs and records actual selected-page mapping, document-to-evidence relationships and explicit gap acknowledgement. Page images are served through case/task scoped material-info, material-preview and material-page routes. Legacy one-file book requests and stopped historical tasks are normalized on load and remain resumable. Converted preview caches carry SHA-256 manifests; altered previews are rejected. Atomic worker registration and a short-lived creation reservation prevent active jobs being marked interrupted between creation and launch. The evidence editor renders one active entry with a compact directory rail while validating every entry, including inactive page ranges. Splitting material clears proof summaries/associations for renewed lawyer review. Timeline jobs reuse verified source snapshots and parser caches. Failed or interrupted timelines can be cancelled without deleting history. Reselection creates a fresh task, preserves exclusions and rechecks the completed parent revision for incremental jobs. Every parsed chunk is processed with checkpointed batches; literal source citations are required, date precision is retained without inferring specific days. Same-topic date differences remain review candidates. Human edits and case-scoped manual additions require review notes and optimistic revisions; immutable DOCX/XLSX/Markdown/JSON/SVG/PDF exports retain sources. No schema migration. Fact and plan review exports recheck original hashes and folder binding after generation before publication; fact exports run outside the async event loop. DOCX chronology uses a fixed-width repeated-header event table and deduplicated indexed source/quote appendix, preserving complete event text, review states and citations. Citation headings use readable Chinese labels. Historical chunk-based paragraph locations are displayed as unverified positions. New Word workflow inputs prefer actual PDF conversion page markers, with explicit unlocated-text fallback. Local material index parser version v2 labels unpaginated chunks as extracted fragments rather than original paragraphs. Timeline export_options persist axis/table/cards and include_evidence via optimistic timeline reviews. Case-scoped SVG previews verify saved revision and original hashes and render at most eight included events without publishing files. Word exports use native decimal endnotes and bookmark NOTEREF reuse. Formal delivery omits review status and excluded events; the full JSON audit retains reviews and citations regardless of presentation options. Knowledge-match tasks reuse case snapshots, durable checkpoints and immutable outputs. Local FTS/LIKE retrieval produces bounded candidates; AI proposes grounded research topics and assesses article usefulness with literal article and case quotes. Explicit question-only matching uses verified article quotes and marks results as research leads without case evidence. Article snapshots are hash-checked and retain historical excerpts after article edits/deletion. No external retrieval or database migration; article attachment is explicit through the existing idempotent case-research route. Same-origin version-1 apex:workflow-open-article is accepted only from a registered workflow frame. Existing workflow types and messages remain compatible. Owned material_analysis children reuse the same timeline/parser and immutable publication, use deterministic internal IDs with atomic directory publication, and are hidden from the legacy history list. Parent-owned launch prevents bypassing model/request limits. Analysis citations and downloads revalidate their source versions. Material analysis presents records above the input and concise category views with collapsed verbatim evidence; all artifact/source endpoints remain compatible. New PDF parses exclude conservative margin furniture while retaining physical page markers and exclusion audit in the pinned parse cache; existing cached sources and finished artifacts are never rewritten. New analysis passages are bounded to 320 characters with exact offsets, and report evidence is deduplicated in a numbered appendix. Workflow pickers with one role assign directly using the unchanged apex:workflow-assign v1 payload; multi-role and archive menus remain unchanged. Second workbench review: new coordinator requests pin material_input_version=1 after computing the user request hash, preserving legacy idempotency keys and execution checkpoints. Pasted text is accepted alone or with files, added as immutable draft-* sources with nonphysical locators, included in audit exports, and exposed through the existing case/task-scoped source route. New material inputs do not generate a separate claim-check task; legacy jobs keep their prior semantics. Task lists add a bounded goal label without exposing request JSON. Atomic client selection, retry polling, disclosure preservation and explicit compose/result screens prevent stale reads and cross-case control completion from altering the current workspace. PDF filtering only excludes identifiable mastheads/page labels, never arbitrary repeated edge text. Shared context navigation is ordered consistently; a ResizeObserver aligns sticky content with actual context-bar height. Workbench CSS and workflow/task scripts use SHA-256 content-derived URLs; a regression check rejects reused immutable cache keys after asset edits. Existing tab mode and saved case/task data remain unchanged. Material task submission feedback remains next to the submit action while composing and in the workspace toolbar while reading results; initial fact-check mode is initialized consistently with subsequent mode switches. Default timeline entry performs idempotent pleading discovery; an explicitly created intake-folder case starts the same task. No pleading offers evidence selection. Incremental jobs preserve verified prior source snapshots, reviewed/excluded events and parent revisions; only new sources are extracted. Source parties, event types, possible conflicts, visual transcription labels and source-page previews remain case-scoped. Timeline classification uses case-scoped validated paths; optional party corrections apply only to newly appended sources and propagate into cited events. The timeline date index is centered in the visible workspace from the first screen, while source labels remain visible below the navigation during scrolling. Keyboard and reduced-motion behavior remain supported. Manual event entry now unifies optional quote checking, case file and folder links, and local native-picker file references. Picker tokens are scoped to the case and task; external absolute paths are omitted from API responses and audit exports, external opens and previews require a local client, and source hashes detect changes. Existing fragment-based manual-event API remains compatible. Removed events support batch selection, restore and revision-checked permanent removal; deletion IDs carry to successor timelines. Existing historical artifacts and downloaded files remain unchanged and the confirmation states this scope. Possible duplicate groups now show the actual records and source links, with an explicit non-merge explanation. Matching exact-day extractions and matching dated passages from sibling Word/PDF copies at day, month or year precision share a reversible display projection with individual IDs, reviews and source links. The projection also groups matching cross-file acts on the same day after verifying each citation, direction, object and numeric details. Optional duplicate_candidates from the existing model comparison are checked pairwise. A shared leading act can match across longer and shorter citations. Same-file property contract forms and narratives may share a group when the terms identify one contract. Refresh updates grouping without a saved revision change. Extraction uses the shared citation index and model budget. Oversized documents allow quote-only duplicate checks with an explicit coverage notice. After filtering, the index and timeline use one node per date or period. Per-side cards group distinct facts and literal payment details. Compact reading is a local preference and preserves saved text, export content and individual actions. Distinct dates, facts, conflicting accounts and manual or amended records remain separate. Legacy records receive date normalization on read; previews and exports share the projection while historical artifacts remain immutable. Unsaved-edit recovery appears beside the review save control. The chronology toolbar exposes click and keyboard disclosures. The source sheet uses verified converted pages or numbered Word paragraphs with matching excerpts. Export style and citation choices stay local until generation and render a bounded preview from saved events. Page layouts keep complete event text, citations and immutable history; Excel retains its factual table schema. Timeline progress reuses the article summary glow while keeping real task messages, progress and controls visible. Polling preserves the glow and expanded steps and historical versions; inactive pages and finished tasks release animation resources. Selecting a task from history dismisses the input stage and invalidates earlier timeline discovery responses. Timeline export adds explicit file format selection, case-folder delivery and paginated dual-PDF previews using the same renderer as portrait and landscape exports; legacy endpoints and immutable task versions remain compatible. Timeline auto-selection orders leaf jobs by creation time; existing jobs remain readable. Explicit exports invoke only selected format renderers while legacy complete artifact generation is retained. Initial automatic timelines with more than three discovered pleadings including PDF wait for an explicit editable material selection. Confirmation validates the bound folder and discovery versions; omitted candidates remain excluded from later automatic additions and incremental successors, but can be added explicitly. Existing timeline behavior remains compatible. Pending folder and material-confirmation cards align with the timeline workspace, retain a visible gap below navigation, and present compact selectable files with their parent folders; the existing confirmation, picker and recovery contracts are unchanged. Completed timeline materials can prefill a same-case fact check. Exact file versions, parser compatibility and OCR permissions gate native PDF reuse."
     },
     {
       "id": "case-litigation-visualization",
@@ -1952,6 +2113,8 @@
       "id": "case-entry-resources",
       "kind": "service",
       "source": [
+        "backend/research_records.py",
+        "backend/research_exports.py",
         "backend/case_entry_resources.py",
         "backend/research_routes.py",
         "backend/main.py",
@@ -1990,6 +2153,8 @@
       "id": "health-recovery",
       "kind": "service",
       "source": [
+        "backend/ask_progress_routes.py",
+        "backend/ask_history_routes.py",
         "backend/health_maintenance.py",
         "backend/case_snapshot.py",
         "backend/file_watch.py",
@@ -2011,6 +2176,8 @@
         "authenticated /api/maintenance/recovery and /api/ask-stream"
       ],
       "consumers": [
+        "backend/home_reminder_routes.py",
+        "backend/server_routes.py",
         "backend/main.py",
         "backend/database.py",
         "backend/knowledge_relations.py",
@@ -2040,8 +2207,8 @@
           "anchors": [
             "backend/ask_stream.py#register_ask_stream",
             "backend/ask_cancel.py#owns_task",
-            "backend/main.py#_ask_store_result",
-            "backend/main.py#get_ai_ask_history",
+            "backend/ask_progress_routes.py#_ask_store_result",
+            "backend/ask_history_routes.py#get_ai_ask_history",
             "frontend/app-source/ai-history-storage-and-case-actions.js#saveAskHistory",
             "frontend/app-source/ai-question-routing.js#sendAskQuestion",
             "frontend/app-source/ai-message-progress.js#appendRecoveredAskAnswer"
@@ -2099,6 +2266,7 @@
         "Runtime-only localStorage acknowledgment for both firm-specific tools"
       ],
       "consumers": [
+        "backend/ask_export_routes.py",
         "frontend/index.html",
         "frontend/app.js",
         "backend/main.py",
@@ -2118,6 +2286,34 @@
         "tests/test_private_preview.py"
       ],
       "compatibility": "One local/public implementation; new runtime defaults are 新用户 and empty firm identity/logo. Existing configured runtime profile and browser preferences remain authoritative. Sidebar greeting defaults hidden; settings username synchronizes ordinary and contextual AI greetings without resetting chats. Firm identity is independent of application branding. PNG/WebP uploads are size/dimension bounded and re-encoded as PNG; the same profile drives browser previews, standalone DOCX, bundle exports, engagement contracts and case-folder saves. No document CSS or table/page geometry fork. Public packaging never copies the application logo into the firm-logo slot. Registered same-origin frames may request appearance settings. Form drafts survive foreground refresh. First entries to meeting/approval show a notice and optional shared remember flag; explicit experience navigation serves the original HTML/API flow. No new local database migration, user data export or live-db test."
+    },
+    {
+      "id": "mcp-service-setup",
+      "kind": "ui",
+      "source": [
+        "backend/mcp_manager.py",
+        "backend/mcp_setup.py",
+        "frontend/mcp-manager.html"
+      ],
+      "data_source": [
+        "GET /api/mcp-servers",
+        "POST /api/mcp-servers/{server_id}/setup"
+      ],
+      "consumers": [
+        "frontend/app-source/ai-source-and-skill-menus.js",
+        "backend/yuandian_mcp.py",
+        "backend/pkulaw_mcp.py",
+        "backend/qcc_mcp.py",
+        "backend/finchina_mcp.py"
+      ],
+      "tests": [
+        "tests/test_mcp_setup.py",
+        "tests/test_yuandian_mcp.py",
+        "tests/mcp_setup_ui.js",
+        "tests/quark_chat_ui.js",
+        "tests/extension_settings_ui.js"
+      ],
+      "compatibility": "Quick setup tests one official endpoint and only saves a new shared key on success. Existing keys, managed settings, independent QCC local credentials and the advanced editor remain separate. AI navigation preserves draft and selection."
     },
     {
       "id": "mail-account-configuration",
@@ -2165,9 +2361,8 @@
         "frontend/apex-windows-updates.js",
         "frontend/apex-windows-statistics.js",
         ".github/workflows/windows-source-test.yml",
-        ".github/workflows/windows-production.yml",
-        "backend/windows_picker.py",
-        ".github/workflows/windows-test-installer.yml"
+        ".github/workflows/windows-source-storage-test.yml",
+        "backend/windows_picker.py"
       ],
       "data_source": [
         "Signed Ed25519 component catalog; HTTPS host allowlist; SHA-256 content index",
@@ -2177,6 +2372,7 @@
       "consumers": [
         "backend/main.py",
         "backend/judicial_messages.py",
+        "backend/judicial_documents.py",
         "backend/case_manager.py",
         "frontend/index.html",
         "frontend/case-manager.html",
@@ -2317,6 +2513,56 @@
       "id": "court-online-filing-draft",
       "rules": [
         {
+          "id": "execution-property-content",
+          "when": "申请执行的一份财产线索材料对应一名或多名被执行人",
+          "requirement": "按材料版本和被执行人证件号分别保存可核对的正文。写入独立线索时核对被执行人、正文和附件，恢复和复核同样检查三者。",
+          "pitfall": "附件名不能充当线索内容。仅按文件名或正文匹配会把缺失或串人的明细误报为成功，不能覆盖或重复登记已有线索。",
+          "anchors": ["backend/workbuddy_filing.py#checked_draft", "backend/execution_filing.py#property_clue_details", "backend/execution_court.py#_read_property_write", "backend/execution_court.py#execution_official_check"],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_execution_property_details_require_matching_respondents_and_real_content",
+            "tests/test_execution_court.py::ExecutionDraftWorkflowTests::test_property_clue_requires_content_before_writing_and_rejects_filename_readback",
+            "tests/test_execution_court.py::ExecutionDraftWorkflowTests::test_property_clue_resumes_second_reviewed_respondent_without_repeating_first",
+            "tests/test_automated_filing_recognition.py::FilingRecognitionRegressionTests::test_edited_property_clue_survives_only_same_version_rescan"
+          ]
+        },
+        {
+          "id": "civil-review-title",
+          "when": "一审立案核对稿缺少案件名称或身份证号疑似误填电话",
+          "requirement": "外部任务仅使用本次完整当事人及案由生成空白案名。旧任务仅在未确认且无官网草稿的核对页补空。纯数字案名及居民身份证栏内的手机号必须核对。",
+          "pitfall": "不能用其他案件的案名、事实段金额或代理人手机号填空。不得覆盖用户编辑或在读取任务时改写原记录。",
+          "anchors": ["backend/filing_documents.py#_civil_case_name", "backend/filing_payloads.py#_civil_document_option", "backend/workbuddy_filing.py#checked_draft"],
+          "tests": ["tests/test_workbuddy_tasks.py::HandoffTests::test_objection_complaint_uses_civil_template_and_review", "tests/test_workbuddy_tasks.py::HandoffTests::test_previous_civil_review_title_preserves_user_values", "tests/test_automated_filing.py::AutomatedFilingTests::test_civil_review_rejects_phone_in_representative_id"]
+        },
+        {
+          "id": "filing-material-selection",
+          "when": "用户选择立案材料目录或重新扫描",
+          "requirement": "按所选路径递归列出普通文件，明确区分扫描总数、可选、勾选及未纳入原因。重新扫描只保留版本键未变的勾选项。",
+          "pitfall": "子目录不可读时须明确报错。不能用文件名猜测范围、去除同名原件或把新出现的文件静默加入已选清单。",
+          "anchors": ["backend/automated_filing.py#_filing_folder_files", "backend/workbuddy_filing.py#inventory", "frontend/workbuddy-tasks.js#filingScope"],
+          "tests": ["tests/test_workbuddy_tasks.py::HandoffTests::test_filing_inventory_includes_entire_selected_tree", "tests/test_workbuddy_tasks.py::HandoffTests::test_filing_inventory_reports_inaccessible_subfolder"]
+        },
+        {
+          "id": "filing-opponent-phone",
+          "when": "普通立案或 AI 任务中心发起民事、执行草稿写入，对方电话为空或与己方代理人、预置号码相同",
+          "requirement": "对方及其负责人只用本案明确提供的电话或保留官网已有值。单位和负责人分别取各自的第一个号码，再核对归属。写入前按人列出待核对项，勾选确认仅对本次写入有效。",
+          "pitfall": "对方档案可能保存过代理人号码。前端留空后，官网写入时再次使用代理人号码也会造成误填。",
+          "anchors": [
+            "frontend/automation-filing.html#confirmOpponentPhones",
+            "backend/filing_profiles.py#_filing_phones",
+            "backend/automated_filing.py#_require_opponent_phones",
+            "backend/filing_court_routes.py#start_token_api_execution",
+            "backend/filing_payloads.py#_party_payload",
+            "backend/execution_court.py#execution_party_payload"
+          ],
+          "tests": [
+            "tests/test_automated_filing.py::AutomatedFilingTests::test_keep_first_phone_per_contact",
+            "tests/test_automated_filing.py::AutomatedFilingTests::test_opponent_phone_reuse_is_limited_to_current_case",
+            "tests/test_automated_filing.py::AutomatedFilingTests::test_civil_representative_contact_is_a_filing_default_only",
+            "tests/test_execution_court.py::ExecutionDraftWorkflowTests::test_representative_uses_primary_agent_mobile_without_replacing_known_contacts",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_execution_write_uses_only_confirmed_job_and_no_stella_model"
+          ]
+        },
+        {
           "id": "execution-domestic-arbitration",
           "when": "申请执行材料包含仲裁裁决书、仲裁调解书，或旧任务自动识别为仲裁",
           "requirement": "结合本次文书、出具机构和仲裁文号识别国内仲裁。写入时核对官网唯一类别、机构全称和文号，保留文号前导零。",
@@ -2341,7 +2587,7 @@
           "requirement": "保留原文顺序和手工修改，识别断行及带格式的标题。同一版本的单份扫描 PDF 已完成转写却漏掉标题时可在本机复读，须确认首尾并显示来源。",
           "pitfall": "印章可能跨越正文末行和此致。落款无法辨认不影响已完整定位的正文，正文无法辨认、缺页和多版本冲突仍需核对。",
           "anchors": [
-            "backend/automated_filing.py#_vision_ocr_text",
+            "backend/filing_documents.py#_vision_ocr_text",
             "backend/execution_filing.py#_execution_reason_section",
             "backend/execution_filing.py#recover_execution_reason"
           ],
@@ -2358,12 +2604,24 @@
       "source": [
         "backend/court_online_service.py",
         "backend/automated_filing.py",
+        "backend/filing_values.py",
+        "backend/filing_causes.py",
+        "backend/filing_parties.py",
+        "backend/filing_documents.py",
+        "backend/filing_materials.py",
+        "backend/filing_readback.py",
+        "backend/filing_profiles.py",
+        "backend/filing_payloads.py",
+        "backend/filing_jobs.py",
+        "backend/filing_reference_routes.py",
+        "backend/filing_court_routes.py",
         "backend/court_filing_ocr.py",
         "backend/execution_filing.py",
         "backend/execution_court.py",
         "backend/pdf_body.py",
         "frontend/automation-filing.html",
         "frontend/automation-filing-menus.js",
+        "frontend/filing-review.js",
         "frontend/styles/automation-filing.css",
         "frontend/court-login.js",
         "frontend/case-manager/court.js"
@@ -2384,9 +2642,13 @@
         "automated_filing_events"
       ],
       "consumers": [
+        "backend/workbuddy_filing.py",
+        "frontend/workbuddy-tasks.js",
         "frontend/automation-filing.html"
       ],
       "tests": [
+        "tests/test_workbuddy_tasks.py",
+        "tests/workbuddy_tasks_ui.py",
         "tests/test_automated_filing.py",
         "tests/test_automated_filing_recognition.py",
         "tests/test_execution_filing.py",
@@ -2402,7 +2664,7 @@
         "tests/filing_court_login_browser.py",
         "tests/test_court_online_service.py"
       ],
-      "compatibility": "Existing Token API routes and seven civil stages are retained. The task index accepts optional filing_kind and applies its 100-row limit per selection. Omitting it retains the combined list. Both workbenches follow newly filled fields and share draft status and history. Empty legal representative contacts can use the primary lawyer's phone for filing only. Inferred civil causes require a unique enabled official match and remain visible at review. The execution writer verifies the complete reason twice. The controlled wizard can restore its verified session text over the portal's generated template without advancing or submitting. Civil confirm accepts expected_revision, automatic and agent_only. Agent writes preserve conflicting relationships, repair a uniquely matched unbound card, and reconcile uncertain creation by read-back before any further write. Initial civil draft creation reads the official court, available types, cause tree and current account profile without synced cases. Only read methods are accepted for the metadata routes. Job facts checkpoint the account and verified draft metadata. Uncertain creates pause for official review instead of guessing a draft ID or issuing another write. Older locally saved jobs can resume. Recognition retains current edits and rejects stale concurrent writes, reports incomplete source/OCR coverage, and reads only authorized or explicitly selected stored lawyer certificates. Court read-back exposes field warnings. A uniquely matched saved service address and a selected or sole signature can generate a service confirmation. Application-for-enforcement tasks use a separate folder namespace and recognition path, support direct visual reading of scanned pages with a capable configured model, and cannot call civil court-writing routes. Their writer supports a single applicant, lawyer representation and either a civil/commercial court basis or domestic arbitration. Arbitration uses a uniquely matched portal category, the institution name and the document number without a linked court case. An unchanged application PDF with a missed heading can recover a bounded section through disclosed local OCR. Recognized or previously saved civil merits case numbers can recover a blank basis category. New recognized numbers need attributable source text. Local field-level preflight stops before entering running state. Execution recognition retains paired identity documents for each person. Before remote writes, runtime reads the current portal document dictionary, matches the material pair and uses the configured model for unresolved label equivalents. Field-level portal issues remain retryable. The selected document pair drives read-back and safe draft retry. The writer matches the effective document number to a unique portal case or uses manual entry with court and status checks. The same original and effective number requires positive status evidence when absent from the list. Restart recovery reads the original draft and skips matching records and verified files. The combined action recognizes, writes or resumes, and reads back the same draft. Material classification can use scanned content. Unclassified attachments upload to a unique actual Other slot or are skipped without review when that slot is absent. Recognized documents without a usable destination remain actionable. Property clues link all explicitly evidenced or selected respondents. Lawyers use the court dictionary option for delegated representation on creation and resume. Payment contacts default to the primary lawyer for new confirmations; bank names are normalized and matched to the official branch directory. Payment OCR uses device-side recovery after visual errors, with editable suggestions and source-specific warnings. Payment-only recognition on the existing route updates the selected local task without starting court or cloud work. A unique signed profile can be reused for the matching applicant. Where a complete account has verified material provenance or an explicit confirmation, the writer matches the bank branch and can create a confirmation with the filing account's saved signature. It verifies the linked attachment for the applicant and preserves separate creation and attachment checkpoints. Final submission remains a lawyer action."
+      "compatibility": "Existing Token API routes and seven civil stages are retained. The task index accepts optional filing_kind and applies its 100-row limit per selection. Omitting it retains the combined list. Both workbenches follow newly filled fields and share draft status and history. Only plaintiffs and applicants can use filing-only lawyer phone defaults. Both ordinary and AI-assisted filings require per-write confirmation for missing opposing contacts or numbers matching an agent or preset. Inferred civil causes require a unique enabled official match and remain visible at review. The execution writer verifies the complete reason twice. The controlled wizard can restore its verified session text over the portal's generated template without advancing or submitting. Civil confirm accepts expected_revision, automatic and agent_only. Agent writes preserve conflicting relationships, repair a uniquely matched unbound card, and reconcile uncertain creation by read-back before any further write. Initial civil draft creation reads the official court, available types, cause tree and current account profile without synced cases. Only read methods are accepted for the metadata routes. Job facts checkpoint the account and verified draft metadata. Uncertain creates pause for official review instead of guessing a draft ID or issuing another write. Older locally saved jobs can resume. Recognition retains current edits and rejects stale concurrent writes, reports incomplete source/OCR coverage, and reads only authorized or explicitly selected stored lawyer certificates. Court read-back exposes field warnings. A uniquely matched saved service address and a selected or sole signature can generate a service confirmation. Application-for-enforcement tasks use a separate folder namespace and recognition path, support direct visual reading of scanned pages with a capable configured model, and cannot call civil court-writing routes. Their writer supports a single applicant, lawyer representation and either a civil/commercial court basis or domestic arbitration. Arbitration uses a uniquely matched portal category, the institution name and the document number without a linked court case. An unchanged application PDF with a missed heading can recover a bounded section through disclosed local OCR. Recognized or previously saved civil merits case numbers can recover a blank basis category. New recognized numbers need attributable source text. Local field-level preflight stops before entering running state. Execution recognition retains paired identity documents for each person. Before remote writes, runtime reads the current portal document dictionary, matches the material pair and uses the configured model for unresolved label equivalents. Field-level portal issues remain retryable. The selected document pair drives read-back and safe draft retry. The writer matches the effective document number to a unique portal case or uses manual entry with court and status checks. The same original and effective number requires positive status evidence when absent from the list. Restart recovery reads the original draft and skips matching records and verified files. The combined action recognizes, writes or resumes, and reads back the same draft. Material classification can use scanned content. Unclassified attachments upload to a unique actual Other slot or are skipped without review when that slot is absent. Recognized documents without a usable destination remain actionable. Property clues link all explicitly evidenced or selected respondents. Lawyers use the court dictionary option for delegated representation on creation and resume. Payment contacts default to the primary lawyer for new confirmations; bank names are normalized and matched to the official branch directory. Payment OCR uses device-side recovery after visual errors, with editable suggestions and source-specific warnings. Payment-only recognition on the existing route updates the selected local task without starting court or cloud work. A unique signed profile can be reused for the matching applicant. Where a complete account has verified material provenance or an explicit confirmation, the writer matches the bank branch and can create a confirmation with the filing account's saved signature. It verifies the linked attachment for the applicant and preserves separate creation and attachment checkpoints. Final submission remains a lawyer action."
     },
     {
       "id": "local-business-profile",
@@ -2419,8 +2681,13 @@
       "consumers": [
         "backend/case_automation.py",
         "backend/automated_filing.py",
+        "backend/filing_jobs.py",
+        "backend/filing_profiles.py",
+        "backend/filing_reference_routes.py",
         "backend/mingsi_chapter_service.py",
         "backend/main.py",
+        "backend/document_schema.py",
+        "backend/document_authorization_routes.py",
         "frontend/suohan-generator.html",
         "frontend/document-bundle-generator.html",
         "frontend/automation-filing.html",
@@ -2435,12 +2702,31 @@
       "compatibility": "Private firm and bank defaults plus the configured chapter approver are stored in the existing local SQLite preferences. Existing people, clients, cases and contacts retain their established tables. Empty installations do not seed people or clients; unconfigured firm fields remain blank. Source updates never carry private identity values. Engagement contracts resolve brand and bank details from Appearance settings, with legacy business values available until the matching settings are saved."
     },
     {
+      "id": "case-recognition-agents",
+      "kind": "service",
+      "source": [
+        "backend/case_recognition_agents.py", "backend/workbuddy_connector.py",
+        "backend/codex_tasks.py", "backend/codex_client.py",
+        "frontend/case-manager/records.js", "frontend/styles/cases/reminder-editor.css"
+      ],
+      "consumers": [
+        "backend/main.py", "backend/case_manager.py", "backend/case_notice_recognition.py",
+        "backend/reminder_recognition.py", "backend/case_contacts.py", "backend/judicial_messages.py",
+        "frontend/case-manager/workspace.js", "frontend/case-manager/contacts.js", "frontend/case-manager/judicial.js"
+      ],
+      "tests": [
+        "tests/test_case_recognition_agents.py", "tests/test_codex_tasks.py", "tests/case_recognition_agents_ui.py"
+      ],
+      "compatibility": "Local opt-in with X-Stella-Recognition-Agent. Without the header the original behavior is preserved. Selection runs one tool-free call and fails closed on a grant change or provider failure. Five forms return drafts. For manual SMS only the confirmation button selects an agent. Preview is local, case candidates stay local and the confirmed message and analysis are saved together."
+    },
+    {
       "id": "selection-reminder-recognition",
       "kind": "ui",
       "source": [
         "frontend/app.js",
         "frontend/case-manager.js",
         "backend/case_notice_recognition.py",
+        "backend/case_notice_matching.py",
         "backend/reminder_recognition.py",
         "backend/case_text_matching.py",
         "frontend/case-manager.css",
@@ -2481,6 +2767,8 @@
         "Private local_ai_secrets.py: SCNET_OCR_KEY_MODE and SCNET_OCR_API_KEY; default inherits SCNET_API_KEY"
       ],
       "consumers": [
+        "backend/interest_routes.py",
+        "backend/case_file_parser.py",
         "backend/main.py",
         "frontend/app.js",
         "frontend/index.html"
@@ -2495,7 +2783,9 @@
       "id": "standalone-todos",
       "kind": "service",
       "source": [
+        "backend/home_reminder_routes.py",
         "backend/case_manager.py",
+        "backend/case_reminder_records.py",
         "backend/main.py",
         "backend/migrations.py",
         "frontend/case-manager.js"
@@ -2510,7 +2800,9 @@
         "backend/case_snapshot.py",
         "backend/matter_local_links.py",
         "backend/case_ai.py",
-        "backend/series_manager.py"
+        "backend/series_manager.py",
+        "backend/series_queries.py",
+        "backend/series_bulk.py"
       ],
       "tests": [
         "tests/test_standalone_todos.py",
@@ -2524,6 +2816,7 @@
       "kind": "service",
       "source": [
         "backend/case_manager.py",
+        "backend/case_reminder_records.py",
         "backend/case_calendar.py",
         "backend/migrations.py"
       ],
@@ -2532,6 +2825,7 @@
         "POST /api/case-manager/calendar/settings"
       ],
       "consumers": [
+        "backend/home_reminder_routes.py",
         "backend/main.py",
         "frontend/case-manager.js",
         "frontend/case-manager.html"
@@ -2552,9 +2846,27 @@
         "frontend/case-manager.js",
         "frontend/case-manager.css",
         "frontend/case-manager/series.js",
+        "frontend/case-manager/series-table-tools.js",
+        "frontend/case-manager/series-public.js",
+        "frontend/case-manager/series-overview.js",
+        "frontend/case-manager/series-table-columns.js",
+        "frontend/case-manager/series-table-selection.js",
+        "frontend/case-manager/series-table-editing.js",
+        "frontend/case-manager/series-table-context.js",
+        "frontend/case-manager/series-table.js",
+        "frontend/case-manager/series-child-editor.js",
+        "frontend/case-manager/series-actions.js",
+        "frontend/case-manager/series-create.js",
+        "frontend/styles/cases/series-create.css",
         "frontend/case-manager/series-ai.js",
         "frontend/case-manager/series-intake.js",
         "backend/series_manager.py",
+        "backend/series_profile.py",
+        "backend/series_schema.py",
+        "backend/series_queries.py",
+        "backend/series_records.py",
+        "backend/series_bulk.py",
+        "backend/series_workbook.py",
         "backend/series_ai.py",
         "backend/series_intake.py",
         "backend/case_manager.py",
@@ -2564,6 +2876,8 @@
       ],
       "data_source": [
         "case_manager_case_numbers",
+        "POST /api/case-manager/series",
+        "POST /api/case-manager/series-create/import-preview",
         "GET /api/case-manager/series/{series_id}/overview",
         "GET /api/case-manager/series/{series_id}/children",
         "GET /api/case-manager/series/{series_id}/ai-scope",
@@ -2586,6 +2900,7 @@
       ],
       "tests": [
         "tests/test_series_manager.py",
+        "tests/test_case_home_browser.py",
         "tests/test_series_overview.py",
         "tests/test_series_ai.py",
         "tests/series_ai_ui.js",
@@ -2612,15 +2927,19 @@
         "tests/series_ribbon_browser.js",
         "tests/series_glass_header_browser.js"
       ],
-      "compatibility": "Series edits touch child and parent timestamps atomically. Online lists and offline snapshots include historical child/audit activity before limiting results, preserve pin priority, and return the same effective updated_at. Closing the series workspace refreshes the outer list after pending cell saves. Shell 291 retains offline data. Existing routes and schema remain unchanged. Whole displayed case_no/court edits replace their complete newline-delimited column; unchanged lines match their original records before edited lines are assigned, retaining counterpart fields and filing metadata across reorder/removal. No historical data is automatically cleaned. Mode transitions retain visible row/column anchors, ignore hidden/frozen overlays and await cell saves. Failed saves retain input. Concurrent mode clicks coalesce; workspace object identity fences navigation during saves. Shell asset versions advance together without clearing offline data. Table editing adds atomic POST cells/batch and table/insert-copy routes without schema changes. Copied rows receive fresh identities and codes; copied columns receive independent custom keys. Existing structured fields use their existing adapters. Row cut/paste uses stable child IDs and order updates. Selection supports header Shift and Command/Ctrl ranges; new keyboard actions avoid editable text and IME composition. Copy uses captured text/format snapshots. Paste expansion, cut clearing and structure deletes have bounded scoped undo journals (16 operations, 12 MB, 30 minutes, process-local); replay refuses subsequent edits. No schema migration or whole-series data replacement. Opt-in value validation preserves legacy values; exact decimal sorting/range filters do not convert stored strings. Optional row heights, conditional rules and ten named view templates extend existing table settings; legacy freeze-only clients preserve these keys. Literal find/replace, special paste and exact integer/date fills share atomic batch writes and UTF-16 style mapping. Shell 333 loads optional advanced table controls together with the existing case page. Mouse-dragging row and column handles selects contiguous axes; Option-drag retains reordering. A cross-cell drag returns focus to the grid for system clipboard events, and copied cells show a reduced-motion-aware animated perimeter. The main table keeps its tools below the fixed workspace navigation and displays one compact tool group at a time. Series workspace chrome uses local frosted segmented navigation and an accessible expandable action panel; existing actions and confirmations are retained. Current-page child details use the same batched projection as the full table. Material intake resolves normalized case numbers, checks matches again at confirmation and fills only blank fields on existing children. Cross-case review uses a bounded selection and one explicit model attempt, returns source-checked excerpts and keeps case data read-only. Subcase form number rows preserve procedural dates through save/reorder. Side-panel loads and saves are fenced to their workspace/session; repeat saves and lifecycle batches coalesce. Automatic numbering skips occupied manual/deleted codes, and repeated series deletion preserves pre-delete status. Lifecycle series endpoints commit once before invoking existing calendar clear/sync callbacks returned by the ordinary-case registrar and wired through main. Column reorder rollback is scoped to its original workspace. Late inline cell and batch value/format results cannot enter another workspace or its undo history; late inline additions, public-field saves and column saves cannot alter another workspace; successful writes refresh offline snapshots. Shell 361 preserves storage."
+      "compatibility": "Initial workbook previews include series_codes for all rows. Duplicate codes across pasted and workbook children reject the creation transaction without consuming the preview. Series edits touch child and parent timestamps atomically. Online lists and offline snapshots include historical child/audit activity before limiting results, preserve pin priority, and return the same effective updated_at. Closing the series workspace refreshes the outer list after pending cell saves. Shell 291 retains offline data. Existing routes and schema remain unchanged. Whole displayed case_no/court edits replace their complete newline-delimited column; unchanged lines match their original records before edited lines are assigned, retaining counterpart fields and filing metadata across reorder/removal. No historical data is automatically cleaned. Mode transitions retain visible row/column anchors, ignore hidden/frozen overlays and await cell saves. Failed saves retain input. Concurrent mode clicks coalesce; workspace object identity fences navigation during saves. Shell asset versions advance together without clearing offline data. Table editing adds atomic POST cells/batch and table/insert-copy routes without schema changes. Copied rows receive fresh identities and codes; copied columns receive independent custom keys. Existing structured fields use their existing adapters. Row cut/paste uses stable child IDs and order updates. Selection supports header Shift and Command/Ctrl ranges; new keyboard actions avoid editable text and IME composition. Copy uses captured text/format snapshots. Paste expansion, cut clearing and structure deletes have bounded scoped undo journals (16 operations, 12 MB, 30 minutes, process-local); replay refuses subsequent edits. No schema migration or whole-series data replacement. Opt-in value validation preserves legacy values; exact decimal sorting/range filters do not convert stored strings. Optional row heights, conditional rules and ten named view templates extend existing table settings; legacy freeze-only clients preserve these keys. Literal find/replace, special paste and exact integer/date fills share atomic batch writes and UTF-16 style mapping. Shell 333 loads optional advanced table controls together with the existing case page. Mouse-dragging row and column handles selects contiguous axes; Option-drag retains reordering. A cross-cell drag returns focus to the grid for system clipboard events, and copied cells show a reduced-motion-aware animated perimeter. The main table keeps its tools below the fixed workspace navigation and displays one compact tool group at a time. Series workspace chrome uses local frosted segmented navigation and an accessible expandable action panel; existing actions and confirmations are retained. Current-page child details use the same batched projection as the full table. Material intake resolves normalized case numbers, checks matches again at confirmation and fills only blank fields on existing children. Cross-case review uses a bounded selection and one explicit model attempt, returns source-checked excerpts and keeps case data read-only. Subcase form number rows preserve procedural dates through save/reorder. Side-panel loads and saves are fenced to their workspace/session; repeat saves and lifecycle batches coalesce. Automatic numbering skips occupied manual/deleted codes, and repeated series deletion preserves pre-delete status. Lifecycle series endpoints commit once before invoking existing calendar clear/sync callbacks returned by the ordinary-case registrar and wired through main. Column reorder rollback is scoped to its original workspace. Late inline cell and batch value/format results cannot enter another workspace or its undo history; late inline additions, public-field saves and column saves cannot alter another workspace; successful writes refresh offline snapshots. Shell 361 preserves storage."
     },
     {
       "id": "article-reading-layout",
       "kind": "component",
       "source": [
+        "backend/article_store.py",
+        "backend/ask_routes.py",
         "backend/main.py",
         "backend/article_authors.py",
         "backend/article_text.py",
+        "backend/article_import_routes.py",
+        "backend/article_proxy_routes.py",
         "backend/article_paragraphs.py",
         "backend/article_document_import.py",
         "backend/article_pdf_import.py",
@@ -2673,7 +2992,10 @@
         "frontend/article-tables.css"
       ],
       "consumers": [
+        "backend/article_store.py",
+        "backend/ask_routes.py",
         "backend/main.py",
+        "backend/article_import_routes.py",
         "frontend/app.js",
         "frontend/index.html"
       ],
@@ -2694,10 +3016,15 @@
         "frontend/case-manager/contacts.js",
         "frontend/case-manager.css",
         "backend/case_manager.py",
+        "backend/case_manager_options.py",
+        "backend/case_notice_matching.py",
+        "backend/case_reminder_records.py",
         "backend/case_contacts.py"
       ],
       "consumers": [
-        "frontend/case-manager.html"
+        "frontend/case-manager.html",
+        "frontend/case-manager/series-table-columns.js",
+        "frontend/case-manager/series-public.js"
       ],
       "tests": [
         "tests/test_contact_smart_split.py",
@@ -2713,8 +3040,11 @@
       "id": "local-knowledge-hybrid-search",
       "kind": "service",
       "source": [
+        "backend/article_store.py",
+        "backend/ask_local_evidence.py",
         "backend/knowledge_search.py",
         "backend/case_embeddings.py",
+        "scripts/install_case_embedding_model.py",
         "backend/main.py",
         "backend/knowledge_reranker.py",
         "backend/article_catalog.py",
@@ -2724,6 +3054,7 @@
       ],
       "data_source": [
         "local articles and approved verified knowledge claims",
+        "verified pending WorkBuddy and Codex cards for precomputation only",
         "disposable versioned local SQLite search cache"
       ],
       "consumers": [
@@ -2734,6 +3065,7 @@
       ],
       "tests": [
         "tests/test_knowledge_search.py",
+        "tests/test_workbuddy_articles.py",
         "tests/test_case_hybrid.py",
         "tests/test_legal_knowledge.py",
         "tests/knowledge_search_ui.js",
@@ -2744,14 +3076,343 @@
     {
       "id": "workbuddy-local-connector",
       "kind": "service",
+      "rules": [
+        {
+          "id": "workbuddy-handoff-resume",
+          "when": "WorkBuddy 预填后刷新页面或本机服务重启",
+          "requirement": "仅在原授权和有效期内接续，写入中断不得自动重放。第一次成功领取后尝试切回发起窗口。",
+          "pitfall": "预填不代表发送。只保存在进程内会丢失任务，刷新不得续期或重复触发审批。",
+          "anchors": ["backend/workbuddy_recovery.py#load", "backend/workbuddy_return.py#return_to_stella", "frontend/workbuddy-settings.js#takeClaim"],
+          "tests": [
+            "tests/test_workbuddy_recovery.py::NativeRecoveryTests::test_relaunch_keeps_id_pickup_and_result",
+            "tests/test_workbuddy_recovery.py::NativeRecoveryTests::test_expiry_revoke_and_replacing_connection_fail_closed",
+            "tests/test_workbuddy_recovery.py::NativeRecoveryTests::test_interrupted_publication_cannot_be_replayed",
+            "tests/test_workbuddy_return.py::WorkBuddyReturnTests::test_original_browser_window_only_while_workbuddy_is_active",
+            "tests/test_workbuddy_connector.py::WorkBuddyConnectorTests::test_stdio_never_replays_uncertain_writes_or_ordinary_503"
+          ]
+        },
+        {
+          "id": "agent-task-history",
+          "when": "在任务与历史查找原对话、接续工作或打开操作涉及的文件和页面",
+          "requirement": "按智能体和账号绑定任务及副本，先去重再翻页。只有可继续的原线程显示续聊。预填问答后由用户发送。文件位置仅按原回执标识和当前权限复核。",
+          "pitfall": "同名和相近时间不能作为正文或文件的关联依据。工具参数、授权和原件不进入历史摘要。只在用户请求时读取正文和核对文件。",
+          "anchors": ["backend/workbuddy_activity.py#file_target", "backend/workbuddy_connector.py#_task_api", "frontend/task-workspace.js#journalPage"],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_history_omits_bound_tasks_before_paging_and_restores_expired_copies",
+            "tests/test_codex_tasks.py::CodexTests::test_history_binds_only_resumable_tasks_and_searches_followups_without_tool_status",
+            "tests/test_workbuddy_connector.py::WorkBuddyConnectorTests::test_activity_file_targets_follow_stored_ids_and_grants_not_names_or_paths"
+          ]
+        },
+        {
+          "id": "agent-recent-tasks",
+          "when": "Codex 或 WorkBuddy 展示最近任务",
+          "requirement": "按智能体及账号分开保留最近 8 条，更多指向任务与历史。精确关联任务摘要与操作步骤，正文按保存偏好读取。",
+          "pitfall": "不能将同类任务混为一条，不能因临时会话失效而清空列表，也不能把临时正文复制到持久索引。",
+          "anchors": ["backend/workbuddy_activity.py#remember_handoff", "backend/workbuddy_activity.py#handoff_steps", "frontend/workbuddy-tasks.js#renderRows"],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_recent_handoffs_keep_only_bound_steps_after_expiry",
+            "tests/test_codex_tasks.py::CodexTests::test_recent_tasks_survive_session_and_follow_account"
+          ]
+        },
+        {
+          "id": "codex-public-task-progress",
+          "when": "Codex 任务中心显示执行进度和多轮对话",
+          "requirement": "只展示公开消息和工具状态，区分收到完成事件与结果未知。连续调用在页面分组，普通答复保留在交回处，聊天导出沿用原始下标。",
+          "pitfall": "工具启动不代表成功。把正文置于对话之外会打乱追问顺序，原始命令、工具参数和输出不得复制到进度记录。",
+          "anchors": ["backend/codex_tasks.py#_end_tool", "frontend/workbuddy-tasks.js#chatLines"],
+          "tests": [
+            "tests/test_codex_tasks.py::CodexTests::test_public_tool_activity_and_message_phases",
+            "tests/test_codex_tasks.py::CodexTests::test_result_position_survives_followups_and_progress_eviction"
+          ]
+        },
+        {
+          "id": "codex-filing-receipt",
+          "when": "Codex 交回立案草稿，用户尚未确认保存",
+          "requirement": "校验通过立即确认收到，预览保留至决定或任务失效。仅凭本机对应审批键和明确同意保存，重验授权、账号及原件。未收到草稿时支持原会话重试。",
+          "pitfall": "工具阻塞等待人工审批会令模型反复等待回执。回合结束不得覆盖待核对状态，文字答复不能充当保存凭证。",
+          "anchors": ["backend/codex_tasks.py#_tool", "backend/codex_tasks.py#control", "frontend/task-progress.js#retryFiling"],
+          "tests": [
+            "tests/test_codex_tasks.py::CodexTests::test_execution_judgments_attachment_only",
+            "tests/test_codex_tasks.py::CodexTests::test_filing_retry_without_new_materials_and_recheck_before_save"
+          ]
+        },
+        {
+          "id": "external-filing-review",
+          "when": "Codex 或 WorkBuddy 交回本地立案草稿",
+          "requirement": "先跨文件合并信息。Codex 在请求保存批准前校验，保存时重验原件。只在本地匹配唯一且有佐证的档案，再检查必填字段，保留实质冲突与用户决定。",
+          "pitfall": "不能按同名套用身份信息、复用对方旧电话或返回档案给外部模型。普通缺项、识别来源与已处理事项不重复要求人工确认。",
+          "anchors": ["backend/workbuddy_filing.py#checked_draft", "backend/execution_filing.py#complete_filing_profiles"],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_external_filing_profile_completion",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_external_filing_rejects_ambiguous_profiles",
+            "tests/test_codex_tasks.py::CodexTests::test_filing_98_parts_automatic_delivery"
+          ]
+        },
+        {
+          "id": "execution-basis-attachments",
+          "when": "Codex 或 WorkBuddy 通过执行申请书提取立案数据，所选材料含明确命名的裁判文书",
+          "requirement": "先确定申请执行。只作附件的裁判文书不加入模型清单和识别段数。按原文件编号恢复并预选，审批及保存仍检查源文件版本。缺项时只允许本地匹配首页原生文字。",
+          "pitfall": "保全与续封裁定可能包含财产线索，不能统按附件跳过。不能因缺少编号就把裁判附件遗漏、重新编号或当成已读。",
+          "anchors": ["backend/workbuddy_filing.py#_basis_attachment", "backend/workbuddy_filing.py#include_basis_attachments", "backend/workbuddy_filing.py#_complete_basis_from_headers"],
+          "tests": [
+            "tests/test_codex_tasks.py::CodexTests::test_execution_judgments_attachment_only",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_execution_attachments_skip_pdf_and_recheck_version",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_execution_missing_issuer_uses_only_matching_native_heading"
+          ]
+        },
+        {
+          "id": "codex-filing-batches",
+          "when": "Codex 自动化立案需要连续核对多份长文书和扫描页图",
+          "requirement": "建案与立案按传输大小尽量一轮送齐，长裁判文书保留正文与关键页图，支持原段号调图。启动回执后记录交付。超限分批只确认收到，全部提供后才接受交回。保留委托人选择与立案本地保存审批。",
+          "pitfall": "将整批页图塞入工具输出会截断。依赖模型逐段领取时可能仅取两段就提前报告失败。未送达的批次不得记入进度。",
+          "anchors": ["backend/codex_tasks.py#_material_turns", "backend/workbuddy_tasks.py#_text_layer_pages", "backend/workbuddy_tasks.py#mark_read"],
+          "tests": [
+            "tests/test_codex_tasks.py::CodexTests::test_filing_searchable_judgment_single_turn",
+            "tests/test_codex_tasks.py::CodexTests::test_filing_wire_limit_counts_escaped_text_and_images",
+            "tests/test_codex_tasks.py::CodexTests::test_intake_mixed_delivery_requires_review",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_workbuddy_judgment_batches_keep_scans_and_reread",
+            "tests/test_codex_tasks.py::CodexTests::test_filing_98_parts_automatic_delivery",
+            "tests/test_codex_tasks.py::CodexTests::test_filing_rejected_batch_not_counted",
+            "tests/test_codex_tasks.py::CodexTests::test_native_filing_uses_small_reusable_page_references"
+          ]
+        },
+        {
+          "id": "native-task-progress",
+          "when": "在新建案件或自动化立案页显示任务中心的智能体进度",
+          "requirement": "按实际交付的材料片段去重，复用原任务的委托人确认和立案审批。只用本次回执打开案件或回填本地草稿。",
+          "pitfall": "目录和检索命中不能视为已读。读取完毕不等于交回草稿。新任务不得覆盖已有表单或写入官网。",
+          "anchors": ["backend/workbuddy_tasks.py#mark_read", "frontend/case-intake.js#openTaskIntake", "frontend/automation-filing.html#watchFilingTask"],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_native_progress_tracks_actual_parts_and_reuses_confirmation",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_reviewed_intake_persists_only_checked_fields",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_contract_intake_reviews_evidence_without_saving_signatory_labels",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_contract_intake_whole_file_respects_model_cause_and_review_edits",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_intake_batched_read_stops_at_scans_and_preserves_required_pages",
+            "tests/test_codex_tasks.py::CodexTests::test_intake_first_turn_includes_selected_text_and_needs_no_read_call"
+          ]
+        },
+        {
+          "id": "codex-execution-mode",
+          "when": "任务中心切换 Codex 终端、插件、网络和文件访问权限",
+          "requirement": "新界面默认原生，旧请求保持隔离，完全访问逐任务确认。材料交接前核对会话策略，临时成果按任务下载。",
+          "pitfall": "提示词不能授予原生工具。审批不能跨任务或沿用到新线程，完全访问不能由模板或旧客户端开启。",
+          "anchors": ["backend/codex_modes.py#open_native", "backend/codex_tasks.py#tools_for"],
+          "tests": [
+            "tests/test_codex_tasks.py::CodexTests::test_native_tools_approvals_and_files",
+            "tests/test_codex_tasks.py::CodexTests::test_full_requires_fresh_confirmation_and_checks_server",
+            "tests/test_codex_tasks.py::CodexTests::test_native_study_and_isolated_default"
+          ]
+        },
+        {
+          "id": "task-agent-autonomy",
+          "when": "任务中心向两个智能体交接普通分析或研究任务",
+          "requirement": "提供目录和按需调阅，完整保留答复。写入前核对随附材料，限定来源的任务只按授权开放正文。",
+          "pitfall": "强制逐页读取或逐库检索妨碍自主判断。把进度与正文一起裁剪会丢失早期问答。",
+          "anchors": ["backend/workbuddy_tasks.py#attachment_view", "backend/codex_tasks.py#tools_for"],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_agent_attachment_directory_and_long_result_roundtrip",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_jump_does_not_fake_complete_write_review",
+            "tests/test_codex_tasks.py::CodexTests::test_long_answers_survive_progress_and_history",
+            "tests/test_codex_tasks.py::CodexTests::test_study_article_text_is_scoped_to_hits"
+          ]
+        },
+        {
+          "id": "case-workflow-results",
+          "when": "从中台或快捷操作交办关联案件的通用智能体任务",
+          "requirement": "按智能体、账号、案件和页签读取临时或已保存回执。用户修改要求不改变归属。临时结果不自动保存。",
+          "pitfall": "只保留 custom 或从自由文本猜测类型，会导致中台找不到图稿或显示无关成果。",
+          "anchors": [
+            "backend/workbuddy_quick.py#CASE_WORKFLOWS",
+            "backend/task_results.py#snapshot",
+            "frontend/case-task-results.js#StellaCaseTaskResults"
+          ],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_case_result_route_survives_restart_without_guessing_from_text",
+            "tests/test_codex_tasks.py::CodexTests::test_case_workflow_saved_with_codex_owner_and_free_form_goal"
+          ]
+        },
+        {
+          "id": "task-native-visualization",
+          "when": "通过任务中心交办诉讼图稿",
+          "requirement": "按明确的模板编号校验交付图稿并复用原生画布，区分原件核验和智能体给出的引文。",
+          "pitfall": "仅传模板名称会得到普通长文和字符画。扩展任务不能称为已核验的原生草稿。",
+          "anchors": ["backend/task_visualization.py#checked_result", "frontend/case-task-diagram.js#StellaCaseTaskDiagram"],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_native_visualization_contract",
+            "tests/test_codex_tasks.py::CodexTests::test_codex_native_visualization"
+          ]
+        },
+        {
+          "id": "task-native-case-deliveries",
+          "when": "新增或修改任意可以调用 AI 扩展生成工作成果的功能或页面",
+          "requirement": "成果使用对应原生 AI 功能的记录、编辑、复核、导出和文件生成器，仅在原有位置标注生成来源。禁止单列扩展任务卡片、重复工具栏或嵌套工作台。",
+          "pitfall": "在任务卡片中套用原生样式仍会产生重复操作。查看不能覆盖已有档案、触发第二次推理或把智能体引句当作已核验原件。",
+          "anchors": [
+            "backend/task_case_output.py#checked_output",
+            "backend/task_case_output.py#native_record",
+            "frontend/case-task-results.js#StellaCaseTaskResults",
+            "frontend/app-source/ai-conversations.js#openTaskAnswer"
+          ],
+          "tests": [
+            "tests/test_task_case_output.py::NativeOutput::test_files_use_native_templates_without_trusting_agent_fields",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_native_workbench_result_and_export",
+            "tests/test_case_workflows.py::WorkflowTests::test_delivered_records_use_native_review_and_save"
+          ]
+        },
+        {
+          "id": "pleading-draft-delivery",
+          "when": "通过案件中台或任务中心起草文书、整理证据或修改已有稿件",
+          "requirement": "每种文书可综合多份异案定稿，指定的版式仅影响排版。范本与选材分开，按当前授权调阅原件。交付前按最终 Word 核对版式和旧案残留，金额和引文仅与已引附件或已调阅的本案原件比对，缺乏原文时提示。仅交付所选成果，核对绑定、证据引用及版本，在副本上应用律师采纳的实质修改。",
+          "pitfall": "推荐不得覆盖手动选择。未发送的案件草稿不得串入普通任务或另一案件。将旧稿作为本案材料、全局替换证据序号、将未收齐的成果写为完整版本都会损坏成果可靠性。",
+          "anchors": [
+            "backend/pleading_tasks.py#prepare",
+            "backend/pleading_samples.py#Collection",
+            "backend/pleading_files.py#apply_layout",
+            "backend/pleading_review.py#SourceReview",
+            "backend/pleading_delivery.py#Delivery",
+            "backend/pleading_files.py#references",
+            "frontend/pleading-composer.js#StellaPleadings"
+          ],
+          "tests": [
+            "tests/test_pleadings.py::DraftTests::test_draft_reorder_supplement_and_accept",
+            "tests/test_pleadings.py::DraftTests::test_independent_multi_sample_preset_layout_and_isolation",
+            "tests/test_pleadings.py::DraftTests::test_common_layout_by_feature_and_explicit_override",
+            "tests/test_pleadings.py::DraftTests::test_chosen_layout_on_native_word_retains_arguments_and_formats_signature",
+            "tests/test_pleadings.py::DraftTests::test_checks_read_real_attachment_not_summary_or_unrelated_file",
+            "tests/test_pleadings.py::DraftTests::test_check_only_opened_cited_pages_local_ocr_and_missing_text",
+            "tests/test_pleadings.py::DraftTests::test_other_case_not_a_source_and_check_all_example_bodies",
+            "tests/test_codex_tasks.py::CodexTests::test_native_pleadings_deliver_original_and_keep_header"
+          ]
+        },
+        {
+          "id": "task-local-folder-materials",
+          "when": "在任务中心新建任意任务时选择或拖入本地文件夹",
+          "requirement": "选择只接受本机选择器回执，拖入仅暂存实际提供的文件。保留相对路径，发送后按编号调阅，独立核验原有任务权限。归档目录原件需明确勾选，立案及拆分的补充目录仅供参考。",
+          "pitfall": "只读首批目录项会遗漏材料。把本地文件名当成案件绑定路径会打开同名的其他文件。",
+          "anchors": ["backend/task_local_folders.py#combine", "backend/task_folder_drop.py#stage", "frontend/workbuddy-tasks.js#readDrop"],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_local_folder_ticket_and_selection_without_case_grants",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_dropped_folder_lifetime_and_bad_manifests",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_local_folder_archive_requires_explicit_opt_in_and_preserves_originals",
+            "tests/test_codex_tasks.py::CodexTests::test_isolated_local_folder_only_and_separate_agent_tickets",
+            "tests/test_task_local_folders.py::test_same_names_case_and_local_keep_separate_paths"
+          ]
+        },
+        {
+          "id": "task-case-agent-access",
+          "when": "WorkBuddy 或 Codex 任务选定案件目录、子目录或文件",
+          "requirement": "只准备授权清单，由智能体自主调阅任意原件，Codex 追问保留同一范围。",
+          "pitfall": "复用 AI 增强的排序和片段预算会阻止智能体查阅未入选原件。",
+          "anchors": [
+            "backend/task_case_scope.py#prepare",
+            "backend/task_case_scope.py#access"
+          ],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_agent_selects_any_original_without_stella_ranking",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_case_access_requires_selection_and_stops_on_rebind",
+            "tests/test_codex_tasks.py::CodexTests::test_bound_case_agent_reads_pages_and_followup"
+          ]
+        },
+        {
+          "id": "workbuddy-filing-pleading",
+          "when": "WorkBuddy 自动化立案选材含执行异议之诉起诉状或相关裁判文书",
+          "requirement": "领取前按勾选的主文书确定模板。执行异议之诉起诉状使用一审民商事诉讼，交回的主文书类别须与原件一致。",
+          "pitfall": "旧版默认申请执行会把起诉状错列为执行申请书。真正申请执行时，依据判决中出现执行异议之诉不能改变立案类型。",
+          "anchors": [
+            "backend/workbuddy_filing.py#prepare",
+            "backend/workbuddy_filing.py#save"
+          ],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_objection_complaint_uses_civil_template_and_review",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_auto_filing_checks_only_selected_pleadings_and_preserves_real_execution",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_image_application_transcript_source"
+          ]
+        }
+      ],
       "source": [
         "backend/workbuddy_connector.py",
+        "backend/codex_client.py",
+        "backend/codex_modes.py",
+        "backend/codex_tasks.py",
+        "backend/task_results.py",
+        "backend/task_pdf_split.py",
+        "backend/task_documents.py",
+        "frontend/case-task-results.js",
+        "frontend/case-task-results.css",
+        "frontend/case-task-diagram.js",
+        "backend/task_visualization.py",
+        "backend/task_case_output.py",
+        "backend/pleading_tasks.py",
+        "backend/pleading_samples.py",
+        "backend/pleading_files.py",
+        "backend/pleading_review.py",
+        "backend/pleading_delivery.py",
+        "backend/pleading_actions.py",
+        "frontend/pleading-goals.js",
+        "frontend/pleading-composer.js",
+        "frontend/pleading-composer.css",
+        "frontend/app-source/ai-conversations.js",
+        "frontend/app-source/ai-answer-rendering.js",
+        "frontend/case-workflows.js",
+        "frontend/vendor/mermaid-11.17.2.min.js",
+        "frontend/vendor/mermaid-LICENSE.txt",
+        "backend/codex_history.py",
+        "backend/codex_history_stdio.py",
+        "frontend/task-workspace.js",
+        "frontend/task-case-picker.js",
+        "backend/task_case_scope.py",
+        "backend/task_local_folders.py",
+        "backend/task_folder_drop.py",
+        "backend/word_sample.py",
+        "backend/word_sample_table.py",
+        "frontend/ai-task-center.js",
+        "frontend/filing-review.js",
+        "frontend/codex-brand.png",
+        "backend/workbuddy_activity.py",
+        "backend/workbuddy_quick.py",
+        "backend/workbuddy_tasks.py",
+        "backend/workbuddy_recovery.py",
+        "backend/workbuddy_return.py",
+        "backend/workbuddy_filing.py",
+        "backend/execution_filing.py",
+        "backend/workbuddy_study.py",
+        "backend/ask_export_rendering.py",
+        "frontend/app-source/ai-markdown.js",
+        "frontend/app-source/ai-word-export.js",
+        "frontend/case-question-presets.js",
+        "frontend/workbuddy-entry.js",
+        "frontend/workbuddy-entry.css",
+        "frontend/workbuddy-quick.js",
+        "frontend/workbuddy-tasks.js",
+        "frontend/apex-system-messages.js",
+        "frontend/case-manager/case-detail-fields.js",
+        "backend/workbuddy_actions.py",
+        "backend/workbuddy_articles.py",
+        "backend/workbuddy_index.py",
+        "backend/article_web_import.py",
+        "backend/public_web_search.py",
+        "frontend/app-source/article-rendering.js",
+        "backend/article_text.py",
+        "backend/legal_knowledge.py",
+        "backend/knowledge_search.py",
+        "backend/case_embeddings.py",
+        "backend/workbuddy_share.py",
+        "backend/case_contacts.py",
+        "frontend/case-manager/contacts.js",
+        "backend/case_manager.py",
+        "backend/case_party_directory.py",
+        "backend/case_automation.py",
         "backend/workbuddy_data.py",
         "backend/workbuddy_stdio.py",
+        "frontend/task-progress.js",
+        "frontend/task-progress.css",
+        "frontend/case-intake.js",
         "frontend/workbuddy-settings.js",
         "frontend/workbuddy-settings.css",
         "frontend/workbuddy-manager.html",
-        "frontend/workbuddy-guide/*.jpg",
+        "frontend/workbuddy-brand.png",
+        "frontend/workbuddy-guide.js",
+        "frontend/task-workspace-pins.js",
         "scripts/private_server.py",
         "native-shell/Sources/SourceDistribution.swift",
         "scripts/windows/source_worker.py",
@@ -2759,21 +3420,69 @@
         "backend/knowledge_center.py"
       ],
       "data_source": [
+        "GET /api/ai-task-center",
+        "GET/PUT/DELETE /api/codex/settings",
+        "POST /api/codex/check and /api/codex/login",
+        "GET/POST /api/codex/tasks and POST /api/codex/tasks/{operation}",
+        "Case-bound selections via case-scope and agent-directed stella_read_case_material (list/search/read/image/workspace/document)",
+        "POST /api/preferences/word-export-layouts/recognize",
+        "GET /api/codex/activity and POST /api/codex/activity/search",
         "GET/PUT/DELETE /api/workbuddy/settings",
         "POST /api/workbuddy/open",
+        "GET/POST /api/workbuddy/tasks",
+        "POST /api/workbuddy/tasks/{operation}",
         "POST /api/workbuddy/call",
+        "POST /api/workbuddy/embedding-model",
+        "GET /api/workbuddy/activity",
+        "POST /api/workbuddy/activity/search",
+        "per-runtime WorkBuddy operation receipts",
         "per-runtime WorkBuddy authorization",
+        "user-selected research sources and local filing review jobs",
         "existing article, approved knowledge card, case and schedule sources"
       ],
       "consumers": [
         "frontend/index.html",
+        "frontend/case-manager.html",
+        "frontend/case-workflows.js",
+        "frontend/case-visualization.js",
+        "frontend/case-workflows.html",
+        "frontend/automation-filing.html",
+        "frontend/case-files.html",
+        "frontend/case-archive.html",
+        "frontend/stella-welcome.js",
         "backend/main.py"
       ],
       "tests": [
         "tests/test_workbuddy_connector.py",
+        "tests/test_task_local_folders.py",
+        "tests/test_task_folder_drop.py",
+        "tests/test_workbuddy_recovery.py",
+        "tests/test_workbuddy_return.py",
+        "tests/test_codex_tasks.py",
+        "tests/test_word_sample.py",
+        "tests/task_progress_ui.py",
+        "tests/codex_tasks_ui.py",
+        "tests/codex_app_server_local.py",
+        "tests/test_workbuddy_tasks.py",
+        "tests/workbuddy_tasks_ui.py",
+        "tests/task_workspace_pins_ui.py",
+        "tests/workbuddy_entries_ui.py",
+        "tests/test_task_case_output.py",
+        "tests/test_pleadings.py",
+        "tests/pleadings_ui.py",
+        "tests/pleading_goals.js",
+        "tests/test_case_workflows.py",
+        "tests/case_hub_ui.js",
+        "tests/test_workbuddy_actions.py",
+        "tests/test_workbuddy_articles.py",
+        "tests/test_workbuddy_share.py",
+        "tests/web_article_fidelity_browser.py",
+        "tests/workbuddy_activity_ui.js",
+        "tests/case_intake_full_ui.js",
+        "tests/user_manual_ui.js",
         "tests/extension_settings_ui.js"
       ],
-      "compatibility": "Opt-in localhost connector, independent scopes, no cloud endpoint or data migration. Existing WorkBuddy entries are retained. The shared settings card can launch WorkBuddy through the verified local browser session. An ambiguous installation or an unreadable WorkBuddy configuration is surfaced to the user. Legacy grants keep their original scope. Newly selectable sources are off by default, validated against a public type enum and projected through fixed local queries. All authorization replaces the scope selection on explicit user action. The existing Stella library query routes retain their default behavior."
+      "compatibility": "Opt-in localhost connector, independent scopes, no cloud endpoint or data migration. Existing WorkBuddy entries are retained. Recent results support Markdown and the AI Word layout picker while keeping ZIP study packages. Codex uses separate opt-in grants and ephemeral local App Server threads. Local previews never start an agent. Results remain temporary by default. Saving a result grants no remote access. The optional stella-history stdio connector reads only individually shared Codex results or short-lived selections for new conversations. New content requires renewed consent. Only scoped Stella tools are exposed. Writes require confirmation. No automatic cross-agent fallback. The toolbar, welcome guide and settings reuse a local task tab. Opening the tab never authorizes a tool. Contextual entries prefill only. Case workflow actions create editable custom goals. Explicit workflow keys route results to matching case tabs without overwriting native drafts. Only explicit original selections enter recipient-specific review, with no native passage ranking or automatic whole-folder selection. Article study drafts pass the selected ID and title in memory. On submission, the article source requires article_details and supplies the selected text as task pages without enabling full-library search. The workspace accepts apex:workbuddy-draft v1 from the matching active same-origin tab and keeps pending input in memory. An ambiguous installation or an unreadable WorkBuddy configuration is surfaced to the user. Legacy grants keep their original scope. Newly selectable sources are off by default, validated against a public type enum and projected through fixed local queries. A read-only check distinguishes saved authorization from local registration without testing external trust. Bulk read authorization preserves existing write grants. The separate explicit full-access action saves all 11 read and 4 add scopes together. Direct shortcuts keep short fixed drafts. Per-agent quick action model defaults persist in local connector storage. A model-default operation changes only the selected shortcut and never starts a task. The task center passes a random identifier to WorkBuddy and supports whole-file handoff via X-Stella-Materials, with legacy page reads under the original grant. Isolated sessions receive bounded image and text batches without local path access. PDF splitting binds one picker selection to a task, validates continuous coverage and publishes a new sibling directory. Local directory links are separate from shared results. Result notices stay local. Drafts from the task center require browser confirmation before case creation. Case intake records only an explicit client selection or an explicit decision to leave it open. Case parties, profiles, native contact groups, numbers and claims commit together, with field counts in the receipt. Shared public legal links may use the existing article grant. Article writes require WorkBuddy summary and claims with verifiable quotes, or an explicit reason for no claims. URL previews return analysis_required until the same grant reads and submits the original. Unprocessed legacy writes get corrective feedback. WorkBuddy article analysis never invokes a configured Stella provider. The original sanitized web HTML stays local. The managed WorkBuddy launcher requires a source-verified outline and runs receipt-scoped BGE indexing using the shared local model. Older launchers retain local queuing. Missing models require explicit setup. Ambiguous materials require a decision in WorkBuddy. The four optional create permissions default off. Authorized writes execute immediately and reserve a per-grant operation ID before calling the business services. The local activity list is separate from the MCP grants and does not expose operation arguments. The existing article_details grant covers recent_articles in collection order. article_text accepts article_id or record_id. Registration recognizes directory aliases of the same runtime only. Schedule details expose next_offset without changing complete count results. The existing Stella library query routes retain their default behavior."
     },
     {
       "id": "public-source-boundary",
@@ -2826,6 +3535,7 @@
       "kind": "service",
       "source": [
         "backend/case_manager.py",
+        "backend/case_manager_audit.py",
         "frontend/app.js",
         "frontend/case-manager.js"
       ],
@@ -2914,12 +3624,31 @@
           ]
         },
         {
+          "id": "folder-document-date",
+          "when": "整案智能检索询问文书的出具日、签署日或落款日期",
+          "requirement": "先查标题相符的文书，在原有选页及识图额度内查找封面和落款。摘要和引文保留完整日期，识读不完整仍须提示。",
+          "pitfall": "多份异议、清单或编号附件会挤掉原件。合订扫描件的首页可能是通知，文件名、随附函件和收件日期不能代替文书日期。",
+          "anchors": [
+            "backend/case_folder_agent.py#_rank",
+            "backend/case_folder_focus.py#document_date_question",
+            "backend/case_page_reader.py#document_date_pages",
+            "backend/case_folder_agent.py#_evidence"
+          ],
+          "tests": [
+            "tests/test_case_folder_agent.py::FolderAsk::test_issuance_date_reaches_both_prompts_despite_objections_and_a_misleading_filename",
+            "tests/test_case_folder_agent.py::FolderAsk::test_long_native_signature_beats_repeated_titles_and_keeps_the_date_in_the_card",
+            "tests/test_case_folder_agent.py::FolderAsk::test_date_lookup_uses_parent_of_numbered_original_and_requested_act",
+            "tests/test_case_folder_ocr.py::CaseFolderOCRTests::test_date_lookup_keeps_marked_signature_in_exact_grant_and_obeys_page_limits"
+          ]
+        },
+        {
           "id": "bounded-folder-planning",
-          "when": "智能整案问答已调阅短文本或复用文件索引",
-          "requirement": "复用本轮已核验快照的摘要和分片，保留原件版本检查。多件短文本首轮全部可用且无需计算时可省略补查。并行选件复核必须有未读候选。",
-          "pitfall": "有命中片段不意味着选区内所有原文都已提供。不可跳过未读材料、长文选段或计算所需的检索。",
+          "when": "智能整案问答已调阅短文本、复用文件索引或需要补读扫描页",
+          "requirement": "复用本轮已核验快照的摘要和分片，保留原件版本检查。多件短文本首轮全部可用且无需计算时可省略补查。并行选件复核必须有未读候选。按线索分轮补读扫描页，共享整问识图额度，逐页检查用时和可估算费用，严格遵守 OCR 授权范围。",
+          "pitfall": "有命中片段不意味着选区内所有原文都已提供。不可跳过未读材料、长文选段或计算所需的检索。只查过文字层的页面仍应允许补读图像。",
           "anchors": [
             "backend/case_folder_agent.py#_smart",
+            "backend/case_folder_materials.py#followup_allowance",
             "backend/case_folder_materials.py#document",
             "backend/case_files.py#_store_index"
           ],
@@ -2927,7 +3656,14 @@
             "tests/test_case_folder_agent.py::FolderAsk::test_folder_index_reuses_snapshot_digest_and_chunks_on_cold_and_warm_reads",
             "tests/test_case_folder_agent.py::FolderAsk::test_complete_short_text_skips_planning_but_not_the_answer_or_citations",
             "tests/test_case_folder_agent.py::FolderAsk::test_small_selection_uses_subject_in_text_to_link_a_receipt",
-            "tests/test_case_folder_agent.py::FolderAsk::test_calculation_keeps_the_planner_but_does_not_review_an_empty_shortlist"
+            "tests/test_case_folder_agent.py::FolderAsk::test_calculation_keeps_the_planner_but_does_not_review_an_empty_shortlist",
+            "tests/test_case_folder_agent.py::FolderAsk::test_followup_scan_reaches_both_answers_and_cites_the_physical_page",
+            "tests/test_case_folder_ocr.py::CaseFolderOCRTests::test_sufficient_first_pass_stops_after_two_images",
+            "tests/test_case_folder_ocr.py::CaseFolderOCRTests::test_smart_follows_page_leads_without_repeating_scans",
+            "tests/test_case_folder_ocr.py::CaseFolderOCRTests::test_multiple_calls_share_each_round_and_the_question_ceiling",
+            "tests/test_case_folder_ocr.py::CaseFolderOCRTests::test_time_and_cost_stop_optional_reads_between_pages",
+            "tests/test_case_folder_ocr.py::CaseFolderOCRTests::test_lookalike_fallback_cannot_bypass_the_time_limit",
+            "tests/test_case_folder_ocr.py::CaseFolderOCRTests::test_explicit_eight_pages_keep_exact_consent"
           ]
         },
         {
@@ -2938,7 +3674,7 @@
           "anchors": [
             "backend/ask_intent.py#finish_task_review",
             "backend/ask_intent.py#review_task_coverage",
-            "backend/main.py#_call_ai_with_fallback",
+            "backend/ask_ai_runtime.py#_call_ai_with_fallback",
             "backend/ai_citation_reviews.py#decorate",
             "backend/ai_input.py#new_scope",
             "backend/ask_intent.py#finalize_answer",
@@ -3075,6 +3811,45 @@
           ]
         },
         {
+          "id": "ask-scope-coverage",
+          "when": "AI 增强按选定范围逐篇或逐条整理，或组合多个来源",
+          "requirement": "保留原始问题和资料范围，复用任务计划和原文检索。预算内读取完整选集，超限时提示覆盖范围。只能用本轮可见的对应记录核验引用。",
+          "pitfall": "固定条数截取会遗漏后续资料。其他记录中的同一句话不能证明该条答问已提供。只有标题或错误提示的来源不能算作有结果。",
+          "anchors": [
+            "backend/ask_routes.py#_answer_article_collection",
+            "backend/ask_local_search.py#scoped_article_texts",
+            "backend/fada_catalog.py#rank_fada_answers",
+            "backend/ask_intent.py#check_collection_citations",
+            "backend/ai_input.py#fit"
+          ],
+          "tests": [
+            "tests/test_ask_scope_pipeline.py::AskScopeTests::test_collection_forms_share_planning_evidence_and_review",
+            "tests/test_ask_scope_pipeline.py::AskScopeTests::test_selected_fada_and_mixed_scope_skip_neither_tail_nor_source",
+            "tests/test_ask_scope_pipeline.py::AskScopeTests::test_fada_citation_must_come_from_the_visible_record",
+            "tests/test_ask_scope_pipeline.py::AskScopeTests::test_provider_tail_uses_shared_budget_and_blank_headers_are_not_sources",
+            "tests/test_ask_scope_pipeline.py::AskScopeTests::test_partial_scope_reports_limits_in_both_prompt_and_answer"
+          ]
+        },
+        {
+          "id": "article-list-coverage",
+          "when": "AI 增强在指定文章内询问一组情形、条件或事项",
+          "requirement": "预算内按原序提供全部可引用段落。唯一匹配的清单须核对引导句、编号连续性及原文位置，保留每项依据。替换不完整模型回答时说明原因。",
+          "pitfall": "问题中的数量可能不准确。按相关度仅截取若干段会遗漏同组后续条目，已有引用核验通过也不能证明答齐。",
+          "anchors": [
+            "backend/ask_routes.py#ask_article_question",
+            "backend/ask_local_search.py#article_question_context",
+            "backend/ask_local_search.py#exact_article_list",
+            "backend/ask_local_search.py#recover_partial_article_list"
+          ],
+          "tests": [
+            "tests/test_article_exhaustive_ask.py::ArticleListTests::test_complete_local_list_includes_lead_and_every_verified_item",
+            "tests/test_article_exhaustive_ask.py::ArticleListTests::test_ordinary_question_gets_full_ordered_article_and_late_citation",
+            "tests/test_article_exhaustive_ask.py::ArticleListTests::test_long_article_and_model_missing_tail_use_whole_source_group",
+            "tests/test_article_exhaustive_ask.py::ArticleListTests::test_silent_short_list_is_recovered_without_overwriting_subset_questions",
+            "tests/test_article_exhaustive_ask.py::ArticleListTests::test_no_shortcut_for_ambiguous_broken_or_unrelated_groups"
+          ]
+        },
+        {
           "id": "scoped-article-originals",
           "when": "按题名及条号查询知识库原文，或引用模型检索结果",
           "requirement": "按选区、题名和版本逐条定位，完整匹配才能直出。模型引文同时核对该文原文和本轮提供的片段。单段索引合并原始换行时，仅恢复完整、唯一、连续可见且与原始偏移相符的行。",
@@ -3090,6 +3865,20 @@
             "tests/test_ask_local_article_tasks.py::test_visible_quotes_exclude_catalog_summary_cut_text_and_other_records",
             "tests/test_ask_local_article_tasks.py::test_kb_checks_visible_original_and_flags_citation_mismatches",
             "tests/test_ask_local_article_tasks.py::test_unmarked_lines_must_be_whole_unique_visible_and_in_one_paragraph"
+          ]
+        },
+        {
+          "id": "word-sample-paragraph-roles",
+          "when": "导入或套用含当事人及署名的法律文书范本",
+          "requirement": "识别和导出按文书顺序区分开头主体和落款，连续请求保留相同的正文格式，编号不能重排或重复。",
+          "pitfall": "不能只看申请人字样或编号段长度。开头的申请人不能套用右对齐落款，短请求不能变成标题。",
+          "anchors": [
+            "backend/word_sample.py#paragraph_roles",
+            "backend/word_sample.py#export_plan",
+            "backend/ask_export_rendering.py#render_docx"
+          ],
+          "tests": [
+            "tests/test_word_sample.py::WordSamples::test_pleading_uses_location_not_role_names_or_claim_length"
           ]
         },
         {
@@ -3115,6 +3904,24 @@
       ],
       "kind": "service",
       "source": [
+        "backend/ask_ai_runtime.py",
+        "backend/ask_planning.py",
+        "backend/ask_direct.py",
+        "backend/ask_progress_routes.py",
+        "backend/ask_routes.py",
+        "backend/ask_combined_routes.py",
+        "backend/ask_knowledge.py",
+        "backend/ask_evidence.py",
+        "backend/ask_research_answer.py",
+        "backend/ask_local_evidence.py",
+        "backend/ask_legal_evidence.py",
+        "backend/ask_company_evidence.py",
+        "backend/ask_personal_evidence.py",
+        "backend/ask_history_routes.py",
+        "backend/ask_export_routes.py",
+        "backend/word_layout_routes.py",
+        "backend/case_file_parser.py",
+        "backend/research_exports.py",
         "backend/evidence_semantics.py",
         "backend/public_case_semantics.py",
         "backend/ask_citations.py",
@@ -3132,11 +3939,14 @@
         "frontend/app-source/ai-case-report.js",
         "backend/ask_context.py",
         "backend/ask_export_rendering.py",
+        "backend/word_sample.py",
+        "backend/word_sample_table.py",
         "backend/ask_calculation_review.py",
         "backend/ask_intent.py",
         "backend/ask_routing.py",
         "backend/ask_prompt.py",
         "backend/ask_local_search.py",
+        "backend/fada_catalog.py",
         "backend/case_files.py",
         "backend/case_source_preview.py",
         "backend/file_text.py",
@@ -3150,6 +3960,8 @@
         "backend/public_web_search.py",
         "backend/search_api.py",
         "backend/legal_provisions.py",
+        "backend/national_law_mcp.py",
+        "backend/national_law_qa.py",
         "backend/ai_artifacts.py"
       ],
       "data_source": [
@@ -3177,6 +3989,9 @@
         "tests/test_public_case_channels.py",
         "tests/ask_case_report_ui.js",
         "tests/test_ask_local_article_tasks.py",
+        "tests/test_ask_scope_pipeline.py",
+        "tests/test_article_exhaustive_ask.py",
+        "tests/test_national_law_ask.py",
         "tests/test_case_files.py",
         "tests/test_case_folder_agent.py",
         "tests/benchmark_case_folder_recall.py",
@@ -3197,6 +4012,7 @@
         "tests/search_switch_ui.js",
         "tests/test_ask_boundaries.py",
         "tests/test_ai_artifacts.py",
+        "tests/test_word_sample.py",
         "tests/test_ai_ask_exports.py"
       ],
       "compatibility": "Combined ask supports knowledge, Fada, files and public cases with unified citations. Knowledge and case-file evidence is divided into contiguous citation spans; older saved citations remain readable but may only identify a broad excerpt. Case-file citations open an in-app preview with PDF page navigation or Word table and paragraph locations. Reused Word references can target distinct verbatim quotes in one source span. Legacy excerpts and nearby fields are labeled separately. Ambiguous or missing matches keep the original available for review. A single-answer Word export contains clean answer prose without citation markers or a source appendix, uses the saved firm logo in the header when available, and defaults to the bound case's Stella办案成果 folder with an alternate save location. Source citations remain available in the original answer. AI output remains excluded from whole-folder research; downloaded materials keep their existing locations. Case hub opens before a timeline exists. It prefers completed timeline paths, falls back to smart folder retrieval without a timeline, and uses knowledge_only with a notice for known unavailable folders or too many paths. Case hub explicitly adds opt-in case and legal MCPs, extracts search issues from selected case materials first, and defaults to the bound folder. The whole-folder sentinel selects a deferred scope of any file count. Relative paths ending in / select recursive directories and may be combined with individual files. This deferred union is validated per question and restricts the inventory, cache lookup, citations and OCR grants. The root sentinel must stand alone. case_read_mode defaults to smart and accepts full for explicit full review. The server reports actual coverage and accepts cloud OCR only with a single-use case_ocr_grant for the listed pages and unchanged files. Smart retrieval can report local_shape_pages for transient thumbnail comparisons. These only guide selection within the existing visual budget. Direct and combined answers preserve citations when withdrawing a clearly unsupported speaker attribution. Explicit attachments keep their existing limits and consent path. Knowledge-pack export uses full stored originals for all lexical matches, one Word document per item, with a coverage caveat. Retrieval is bounded and not a guarantee of exhaustive relevant results. Other MCP modes retain their existing isolation behavior. Direct AI enhancement may select the entire bound folder. A vision-capable selected/default model receives scanned pages directly; combined answers and knowledge packages do not silently omit them. Model transcriptions are explicitly unverified; OCR retains consent for nonvisual models. The explicit web source adds general web retrieval to the existing knowledge, Fada and file combinations, with attributed source links and no implicit network access in local-only mode. Optional applicable case preset/stance metadata supplements the original text. Structured public and professional citations retain case identification and verification metadata. Candidate-only cards remain accessible and carry an explicit citation_status in the existing citation payload. Restrictive case scope also applies to fallback results."

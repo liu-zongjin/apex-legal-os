@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import fitz
 from fastapi import HTTPException
 
-from backend import automated_filing as filing
+from backend import automated_filing as filing, filing_documents
 
 
 class App:
@@ -102,7 +102,7 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
             "applicants": [{"name": "示例公司", "identity_type": "legal_entity", "document_number": "FIXTURE-A",
                             "address": "示例地址甲", "nationality": "中国", "mobile": ""}],
             "respondents": [{"name": "示例被执行人公司", "identity_type": "legal_entity", "document_number": "FIXTURE-B",
-                             "address": "示例地址乙", "nationality": "中国"}],
+                             "address": "示例地址乙", "nationality": "中国", "mobile": "13800000009"}],
             "agents": [{"name": "示例代理人", "document_number": "FIXTURE-ID", "practice_number": "FIXTURE-LAW",
                         "law_firm": "示例律所", "mobile": "13800000001", "address": "示例律师地址"}],
             **extra_facts,
@@ -761,8 +761,8 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         ]
         data = {"items": [dict(x=x, y=y, width=w, height=h, text=t) for x, y, w, h, t in reversed(cells)]}
         output = subprocess.CompletedProcess([], 0, stdout=json.dumps(data).encode())
-        with patch.object(filing, '_VISION_OCR_BIN', sys.executable), patch.object(filing, 'run_desktop', return_value=output):
-            text = filing._vision_ocr_text(b'fixture', prose=True)
+        with patch.object(filing_documents, '_VISION_OCR_BIN', sys.executable), patch.object(filing_documents, 'run_desktop', return_value=output):
+            text = filing_documents._vision_ocr_text(b'fixture', prose=True)
         self.assertEqual(_execution_reason_section(text)[0], '示例第一段。仍属第一段。\n现申请依法执行。')
 
     def test_execution_recovers_previous_failed_scan_without_changing_reviewed_input(self):
@@ -925,6 +925,22 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         self.assertEqual(material['official_slot'], '其他材料')
         self.assertFalse(material['selected'])
 
+    def test_edited_property_clue_survives_only_same_version_rescan(self):
+        path = self.root / "续封裁定及清单.docx"
+        docx(path, "财产清单", "示例账户")
+        job = asyncio.run(self.scan(filing_kind="execution"))
+        save = self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/execution-save")]
+        details = [dict(document_number="TEST1", content="示例银行，账号000001，已冻结30元。", pages="2")]
+        item = dict(job["materials"][0], property_clues=details, property_respondents=["TEST1"], selected=True)
+        saved = asyncio.run(save(job["id"], Request({"expected_revision": job["revision"], "materials": [item]})))
+        refresh = self.app.routes[("POST", "/api/automated-filing/jobs/{job_id}/reclassify-materials")]
+        same = asyncio.run(refresh(job["id"], Request({"expected_revision": saved["revision"]})))
+        self.assertEqual(same["materials"][0]["property_clues"], details)
+        docx(path, "财产清单", "已换版，归属及账号另行核对")
+        changed = asyncio.run(refresh(job["id"], Request({"expected_revision": same["revision"]})))
+        self.assertNotIn("property_clues", changed["materials"][0])
+        self.assertNotIn("property_respondents", changed["materials"][0])
+
     def test_property_vision_reads_each_page_before_long_judgments_and_keeps_literal_owners(self):
         from PIL import Image
         from backend.execution_court import execution_property_owner_evidence
@@ -939,11 +955,11 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
                     page = pdf.new_page(width=100, height=100)
                     page.insert_image(page.rect, filename=str(bitmap))
                 pdf.save(path)
-        respondents = [{"name": "示例被执行人甲"}, {"name": "示例被执行人乙"}]
+        respondents = [{"name": "示例被执行人甲", "document_number": "TEST1"}, {"name": "示例被执行人乙", "document_number": "TEST2"}]
         self.answer = {"court_name": "示例人民法院", "respondents": respondents}
         replies = {
-            0: "民事裁定书\n裁定如下：继续查封示例被执行人甲名下财产。",
-            3: "财产清单\n所有权人：示例被执行人乙",
+            0: "民事裁定书\n裁定如下：继续冻结示例被执行人甲于示例银行甲支行开立的账号为0001的账户内存款100元。",
+            3: "财产清单\n户名：示例被执行人乙，示例银行乙支行，账号0002，应冻结100元，已冻结20元。",
         }
         read_clue_pages = []
         fail_page = True
@@ -988,6 +1004,10 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         expected_quotes = execution_property_owner_evidence("\n".join(replies.values()), respondents)
         self.assertEqual(len(expected_quotes), 2)
         self.assertEqual(item["property_owner_evidence"], expected_quotes)
+        self.assertEqual([entry["document_number"] for entry in item["property_clues"]], ["TEST1", "TEST2"])
+        self.assertIn("账号为0001", item["property_clues"][0]["content"])
+        self.assertNotIn("0002", item["property_clues"][0]["content"])
+        self.assertIn("应冻结100元，已冻结20元", item["property_clues"][1]["content"])
         self.assertNotIn(clue.name, self.messages[1]["content"])
 
     def test_execution_payment_uses_native_text_without_sending_bank_details_to_main_prompt(self):
@@ -1750,7 +1770,7 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         async def run():
             job = await self.scan()
             return await self.extract(job["id"])
-        with patch.object(filing, "_read_pdf", return_value="FIRST PAGE"), patch.object(filing, "_local_ocr_text", side_effect=local_ocr):
+        with patch.object(filing_documents, "_read_pdf", return_value="FIRST PAGE"), patch.object(filing, "_local_ocr_text", side_effect=local_ocr):
             result = asyncio.run(run())
         prompt = self.messages[-1]["content"]
         self.assertLess(prompt.index("FIRST PAGE"), prompt.index("SECOND SCANNED PAGE"))
@@ -1778,7 +1798,7 @@ class FilingRecognitionRegressionTests(unittest.TestCase):
         async def run():
             job = await self.scan()
             return await self.extract(job["id"])
-        with patch.object(filing, "_read_pdf", return_value="FIRST PAGE"), patch.object(filing, "_local_ocr_text", return_value=""):
+        with patch.object(filing_documents, "_read_pdf", return_value="FIRST PAGE"), patch.object(filing, "_local_ocr_text", return_value=""):
             result = asyncio.run(run())
         self.assertEqual(result["ai"]["status"], "partial")
         self.assertTrue(any("扫描页未完整识别：2" in note for note in result["ai"]["review_notes"]))
@@ -1951,7 +1971,7 @@ assert call.await_args.args == ("deepseek-flash", messages)
             writes = []
             async def api(method, path, payload=None):
                 if path.endswith("/yjsd/list"):
-                    return [{"bh": "one", "address": "甲地"}, {"bh": "two", "dz": "440100000000", "dzMc": "示例省示例市示例区", "xxdz": "示例路8号Ａ座16楼"}]
+                    return [{"bh": "one", "address": "甲地"}, {"bh": "two", "dz": "440100000000", "dzMc": "示例省示例市示例区", "xxdz": "示例市示例区示例路8号Ａ座16楼"}]
                 if path.endswith("/dzqmList"):
                     return [{"version": "example", "osspath": "signature"}]
                 if path.endswith("/ssclfj/upload"):

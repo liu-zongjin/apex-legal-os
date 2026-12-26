@@ -50,18 +50,26 @@ class DomainTaxonomyTests(unittest.TestCase):
         aid = self._article()
         bad = self._article("其他记录", "无关内容")
         with main.get_db() as conn:
-            conn.execute("UPDATE articles SET domains=?, manual_domains=? WHERE id=?",
+            conn.execute("UPDATE articles SET domains=?, manual_domains=?, excluded_auto_domains='not-json' WHERE id=?",
                          (json.dumps(["　建设工程 ", "合同法"]), json.dumps(["建设工程 "]), aid))
-            conn.execute("UPDATE articles SET domains='not-json' WHERE id=?", (bad,))
+            conn.execute("UPDATE articles SET domains='not-json', manual_domains='[  ]', excluded_auto_domains=? WHERE id=?",
+                         (json.dumps(["建设工程", "婚姻家事"]), bad))
         url = "/api/domains/rename"
         self.assertEqual(self.client.put(url, json={"old":"建设工程", "new":"example.org"}).status_code, 400)
         self.assertEqual(self.client.put(url, json={"old":"建设工程", "new":"工程专题"}).json()["updated"], 1)
         self.assertEqual(self.client.get(f"/api/articles/{aid}").json()["domains"], ["工程专题", "合同法"])
+        with main.get_db() as conn:
+            excluded = conn.execute("SELECT excluded_auto_domains FROM articles WHERE id=?", (bad,)).fetchone()[0]
+            self.assertEqual(json.loads(excluded), ["工程专题", "婚姻家事"])
         self.assertEqual(self.client.delete("/api/domains/工程专题").json()["updated"], 1)
         self.assertEqual(self.client.get(f"/api/articles/{aid}").json()["domains"], ["合同法"])
         with main.get_db() as conn:
-            self.assertEqual(conn.execute("SELECT domains FROM articles WHERE id=?", (bad,)).fetchone()[0], "not-json")
-            self.assertEqual(conn.execute("SELECT manual_domains FROM articles WHERE id=?", (aid,)).fetchone()[0], "[]")
+            row = conn.execute("SELECT domains,manual_domains,excluded_auto_domains FROM articles WHERE id=?", (bad,)).fetchone()
+            self.assertEqual(row["domains"], "not-json")
+            self.assertEqual(row["manual_domains"], "[  ]")
+            self.assertEqual(json.loads(row["excluded_auto_domains"]), ["婚姻家事"])
+            row = conn.execute("SELECT manual_domains,excluded_auto_domains FROM articles WHERE id=?", (aid,)).fetchone()
+            self.assertEqual(tuple(row), ("[]", "not-json"))
 
     def test_rename_preserves_identity_keywords_choices_and_suppresses_old_name(self):
         root = next(x for x in self.client.get("/api/domains").json() if x["domain"] == "建设工程")
@@ -924,6 +932,27 @@ class DomainTaxonomyTests(unittest.TestCase):
         with main.get_db() as conn:
             self.assertEqual(conn.execute("SELECT domains FROM articles WHERE id=?", (aid,)).fetchone()[0], "[]")
             self.assertEqual(conn.execute("SELECT status FROM domain_classification_jobs WHERE article_id=?", (aid,)).fetchone()[0], "queued")
+
+    def test_home_catalog_reads_during_an_unrelated_write(self):
+        aid = self._article()
+        with main.get_db() as conn:
+            conn.execute("UPDATE articles SET domains=? WHERE id=?", (json.dumps(["示例新领域"]), aid))
+        catalog = self.client.get("/api/domains").json()
+        self.assertEqual(next(row["count"] for row in catalog if row["domain"] == "示例新领域"), 1)
+        with main.get_db() as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("UPDATE articles SET domains='[]' WHERE id=?", (aid,))
+            self.assertEqual(self.client.get("/api/domains").json(), catalog)
+            writer.rollback()
+
+    def test_home_article_list_only_includes_snippets_for_body_search(self):
+        self._article(content="<p>验收记录已归档。</p>")
+        for params, expected in [({}, []), ({"q": "价款", "search_scope": "title"}, []),
+                                 ({"q": "记录", "search_scope": "content"}, ["验收记录已归档。"])]:
+            with self.subTest(params=params):
+                article = self.client.get("/api/articles", params=params).json()["articles"][0]
+                self.assertNotIn("content", article)
+                self.assertEqual([s["text"] for s in article["content_snippets"]], expected)
 
     def test_sidebar_count_matches_exact_parent_and_child_filter(self):
         root = self.client.post("/api/domains/categories", json={"name": "专题_%", "keywords": []}).json()

@@ -72,7 +72,6 @@ function renderTabs() {
   tabsHtml += renderWorkspaceTabGroupMarkup('knowledge-center', knowledgeCenterTabs, {
     label: notesOnly ? '我的笔记' : '知识中心',
     icon: TAB_ICONS[notesOnly ? TAB_TYPES.MY_NOTES : TAB_TYPES.LEGAL_KNOWLEDGE],
-    directTabId: notesOnly ? knowledgeCenterTabs[0].id : null,
     unit: '个页面'
   });
 
@@ -159,11 +158,12 @@ function renderWorkspaceTabGroupMarkup(kind, tabs, config) {
   if (!tabs.length) return '';
   const active = tabs.some(tab => tab.id === tabState.activeTabId) ? 'active' : '';
   const groupClass = kind === 'article' ? 'article-tab-group' : `workspace-tab-group ${kind}-tab-group`;
-  const action = config.directTabId ? '打开我的笔记' : '查看本组页面总览';
+  const singleTab = tabs.length === 1 ? tabs[0] : null;
+  const action = singleTab ? `打开${escapeHtml(singleTab.title || config.label)}` : '查看本组页面总览';
   return `
     <div class="tab-item ${groupClass} ${active}" role="button" aria-haspopup="menu" aria-expanded="false"
          aria-label="${config.label}，共 ${tabs.length} ${config.unit}" aria-description="${action}，按向下键展开列表"
-         tabindex="0" data-workspace-group="${kind}"${config.directTabId ? ` data-direct-tab-id="${escapeHtml(config.directTabId)}"` : ''}>
+         tabindex="0" data-workspace-group="${kind}"${singleTab ? ` data-direct-tab-id="${escapeHtml(singleTab.id)}"` : ''}>
       <span class="tab-icon">${config.icon}</span>
       <span class="tab-title" title="${action}">${config.label}</span>
       <span class="article-tab-count workspace-tab-count" aria-hidden="true">${tabs.length}</span>

@@ -7,13 +7,15 @@ function loadAskHistory(ctx = askContext, historyKeyOverride = '') {
 
 /** 保存当前上下文的历史记录到统一数据库；浏览器只保留页面生命周期内的内存副本。 */
 function saveAskHistory(history, historyKeyOverride = '', contextOverride) {
+  temporaryTaskAnswers.delete(history);
   const context = contextOverride === undefined ? askContext : contextOverride;
   const key = historyKeyOverride || getAskHistoryKey(context);
   askHistoryCache.set(key, history);
   if (history.length && askEmptyConversationCreatedAt.delete(key) && key === getAskHistoryKey(askContext)) {
     syncAskContextToActiveTab();
   }
-  const contextSnapshot = cloneAskContext(context);
+  const scope = askQuarkChats.get(key);
+  const contextSnapshot = scope ? {...cloneAskContext(context), quarkScope:scope} : cloneAskContext(context);
   const historySnapshot = JSON.parse(JSON.stringify(history));
   const last = historySnapshot.at(-1);
   const answering = last?.role === 'ai' && last.requestId && askConversationTasks.get(key)?.requestId === last.requestId;
@@ -107,6 +109,7 @@ async function clearAskHistory() {
   const key = getAskHistoryKey(askContext);
   await apiFetch(`/api/ai-ask/history?history_key=${encodeURIComponent(key)}`, { method: 'DELETE' });
   askHistoryCache.delete(key);
+  askQuarkChats.delete(key);
   askEmptyConversationCreatedAt.delete(key);
   if (key === askActiveHistoryKey) {
     askActiveHistoryKey = '';

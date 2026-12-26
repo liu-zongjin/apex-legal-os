@@ -793,7 +793,7 @@ def _compact_events(events: List[Dict[str, Any]], per_category: int) -> List[Dic
 
 async def _resolve_company_candidates(
     company_name: str,
-) -> Tuple[str, List[Dict[str, str]]]:
+) -> tuple[str, List[Dict[str, str]]]:
     """用多个关键词变体在财汇企业库中检索候选，返回命中关键词与候选清单。"""
     last_error = ""
     for keyword in _searchable_name(company_name):

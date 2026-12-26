@@ -13,13 +13,14 @@ import re
 import unicodedata
 from collections import Counter
 from decimal import Decimal
-from itertools import zip_longest
 
 from fastapi import HTTPException
 
 from . import ai_citation_reviews, case_material_research as material
+from .ask_intent import check_collection_citations
+from .ask_local_search import needs_collection_read, requests_entire_library, scoped_article_texts
 from .case_folder_focus import (EVIDENCE_LIST, SECONDARY, STATEMENT_FORM, STATEMENT_RULES,
-                                addressed_to, contrary_statement, issue_strength, speaker_claim,
+                                addressed_to, contrary_statement, date_excerpt, issue_strength, speaker_claim,
                                 statement_focus, statement_gap)
 
 SOURCE_LABELS = {"knowledge": "知识库文章", "fada": "法答网答问", "files": "所选文件", "publicweb": "互联网公开案例", "web": "互联网网页", "case_mcp": "专业法律数据库"}
@@ -60,13 +61,29 @@ def _tokens(text):
     return tokens(text)
 
 
+def _text_shares(texts, budget):
+    """Redistribute unused space from shorter records before clipping longer originals."""
+    shares = [_tokens(text) for text in texts]
+    for pos, index in enumerate(sorted(range(len(shares)), key=shares.__getitem__)):
+        shares[index] = min(shares[index], budget // (len(shares) - pos))
+        budget -= shares[index]
+    return shares
+
+
 def _clip(text, budget):
     text = str(text or "").strip()
     if budget <= 0:
         return ""
     if _tokens(text) <= budget:
         return text
-    return text[: max(0, int(budget))] + "\n…（本次因篇幅只提供上述原文）"
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if _tokens(text[:mid]) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low] + "\n…（本次因篇幅只提供上述原文）"
 
 
 def _escape_like(value):
@@ -161,31 +178,29 @@ def knowledge_evidence(question, conn, scope, budget, progress=None, *, search_a
         question, conn, top_k=MAX_KNOWLEDGE_ARTICLES, article_ids=ids,
         original_question=original_question or question, **options)
     notes = []
-    if not articles and case_articles:
-        from .article_paragraphs import _plain_article_text
-
-        # Broad prompts such as “总结这些文章” may contain none of the terms in the texts.
-        candidates = ids[:MAX_KNOWLEDGE_ARTICLES]
-        placeholders = ",".join("?" for _ in candidates)
-        rows = conn.execute(
-            f"SELECT id, title, content, summary, source_url, source_filename FROM articles WHERE id IN ({placeholders})",
-            candidates,
-        ).fetchall()
-        articles_by_id = {
-            article_id: {"id": article_id, "title": title, "content": _plain_article_text(content or summary or "")[:6000],
-                         "source": url or filename or ""}
-            for article_id, title, content, summary, url, filename in rows
-        }
-        articles = [articles_by_id[article_id] for article_id in candidates if article_id in articles_by_id]
-        notes.append("检索词未命中已绑定文章，已按关联顺序选取本案文章供本次回答使用。")
+    exhaustive = needs_collection_read(original_question or question) or needs_collection_read(question)
+    read_ids = ids
+    if ids is None and requests_entire_library(original_question or question):
+        total = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+        read_ids = [row[0] for row in conn.execute(
+            "SELECT id FROM articles ORDER BY created_at DESC,id LIMIT ?", (min(90000, budget) // 32 + 1,))]
+    else:
+        total = len(ids or [])
+    if ids and not articles:
+        notes.append("检索词未命中，已在所选文章范围内直接读取原文。")
+    articles = scoped_article_texts(conn, read_ids, articles, min(90000, budget), exhaustive=exhaustive)
     if not articles:
         return [], ["本次在所选知识库范围内没有检索到相关文章。"]
     if progress:
         progress(f"知识库检索完成，召回 {len(articles)} 篇相关文章")
-    share = max(400, budget // max(1, len(articles)))
+    shares = _text_shares([a.get("content") or "" for a in articles], budget)
     items = []
-    for article in articles:
-        body = _clip(article.get("content") or "", share)
+    clipped = False
+    for article, share in zip(articles, shares):
+        content = article.get("content") or ""
+        clipped |= bool(article.get("partial") or len(content) < article.get("content_len", 0)
+                        or _tokens(content) > share)
+        body = _clip(content, share)
         body = body.replace("\n…（本次因篇幅只提供上述原文）", "")
         if not body:
             continue
@@ -198,14 +213,19 @@ def knowledge_evidence(question, conn, scope, budget, progress=None, *, search_a
             "excerpt": span[:400],
             "block": block,
             })
-    if len(articles) >= MAX_KNOWLEDGE_ARTICLES:
-        notes.append("知识库回答上下文最多纳入 12 篇候选，不能据此认定已穷尽相关文章。")
+    shown = len({i['article_id'] for i in items})
+    if shown < total:
+        notes.append(f"所选 {total} 篇文章中，本轮提供 {shown} 篇正文。")
+    elif not total and len(articles) >= MAX_KNOWLEDGE_ARTICLES:
+        notes.append(f"本次知识库检索达到 {MAX_KNOWLEDGE_ARTICLES} 篇候选上限，不能认定已穷尽相关文章。")
+    if clipped:
+        notes.append("本轮知识库材料含节选，未提供的内容不能视为不存在。")
     return items, notes
 
 
-def fada_evidence(question, scope, budget, progress=None, *, load_fada_items, plan_tasks=None):
+def fada_evidence(question, scope, budget, progress=None, *, load_fada_items, plan_tasks=None, original_question=None):
     """法答网 authoritative answers, verbatim, trimmed to its share."""
-    from .fada_catalog import _fada_query_tokens, _fada_score_item
+    from .fada_catalog import rank_fada_answers
 
     scope = scope if isinstance(scope, dict) else {}
     try:
@@ -216,68 +236,38 @@ def fada_evidence(question, scope, budget, progress=None, *, load_fada_items, pl
     scoped = [item for item in library if str(item.get("id")) in ids] if ids else library
     if ids and not scoped:
         return [], ["所选法答网答问已不存在，本次未提供法答网材料。"]
-    tokens = _fada_query_tokens(question)
-    task_tokens = []
-    if plan_tasks and len(plan_tasks) >= 2 and len(tokens) >= 4:
-        groups = [_fada_query_tokens(task) for task in plan_tasks]
-        term_uses = Counter(token for group in groups for token in group)
-        groups = [[token for token in group if term_uses[token] == 1] for group in groups]
-        if sum(bool(group) for group in groups) >= 2:
-            interleaved = (token for row in zip_longest(*groups) for token in row if token is not None)
-            lead = tokens[:len(tokens) // 2]
-            tokens = list(dict.fromkeys([*lead, *interleaved, *tokens]))[:len(tokens)]
-            selected_tokens = set(tokens)
-            task_tokens = [terms for group in groups if len(terms := selected_tokens.intersection(group)) >= 2]
-    scored = []
-    for item in scoped:
-        score, snippets = _fada_score_item(dict(item), tokens, "all")
-        hit_tokens = set()
-        for snippet in snippets:
-            hit_tokens.update(snippet.get("tokens", []))
-        lanes = sum(1 << index for index, terms in enumerate(task_tokens) if len(terms & hit_tokens) >= 2)
-        scored.append((score, len(hit_tokens), lanes, item))
-    scored.sort(key=lambda row: (-row[0], row[3].get("idx", 0)))
-    # 与法答网单独问答一致：明确勾选时放宽，否则要求真正的相关性，
-    # 避免把不相关答问塞进组合回答。
-    threshold = 1 if ids else 8
-    ranked = [(lanes, item) for score, hits, lanes, item in scored
-              if score >= threshold and (ids or len(tokens) < 3 or hits >= 2)]
+    ranked, candidates = rank_fada_answers(
+        question, scoped, plan_tasks=plan_tasks, explicit=bool(ids),
+        exhaustive=needs_collection_read(original_question or question) or needs_collection_read(question),
+        limit=MAX_FADA_ITEMS, budget=budget)
     if not ranked:
-        if ids:
-            ranked = [(lanes, item) for _score, _hits, lanes, item in scored]
-        elif not tokens:
-            ranked = [(lanes, item) for _score, _hits, lanes, item in scored[:MAX_FADA_ITEMS]]
-        else:
-            return [], ["本次没有检索到与问题相关的法答网答问。"]
-    chosen = []
-    for lane in range(len(task_tokens)):
-        bit = 1 << lane
-        best = next((index for index, (matches, _) in enumerate(ranked) if matches & bit), None)
-        if best is not None and best not in chosen:
-            chosen.append(best)
-    order = list(dict.fromkeys([*chosen, *range(min(MAX_FADA_ITEMS, len(ranked)))]))[:MAX_FADA_ITEMS]
-    ranked = [ranked[index][1] for index in order]
+        return [], ["本次没有检索到与问题相关的法答网答问。"]
     if progress:
         progress(f"法答网检索完成，命中 {len(ranked)} 条答问")
-    share = max(500, budget // max(1, len(ranked)))
+    shares = _text_shares([a.get("answer") or "" for a in ranked], budget)
     items = []
-    for item in ranked:
+    clipped = False
+    for item, share in zip(ranked, shares):
+        clipped |= _tokens(item.get("answer") or "") > share
         basis = "；".join((item.get("legal_basis") or [])[:5]) or "未抽取到明确法律依据"
         note = str(item.get("note") or "").strip()
         answer_label = "答疑整理（按整理内容归述）" if item.get("source_summary") else "答"
+        visible = _clip(item.get("answer"), share)
         block = (f"【{item.get('batch')}｜{item.get('topic')}｜{item.get('procedure')}】\n"
                  f"问：{item.get('question')}\n"
-                 f"{answer_label}：{_clip(item.get('answer'), share)}\n"
+                 f"{answer_label}：{visible}\n"
                  f"法律依据：{basis}"
                  + (f"\n本人批注：{note}" if note else ""))
         items.append({
             "kind": "fada", "id": item.get("id"), "idx": item.get("idx"),
             "batch": item.get("batch"), "topic": item.get("topic"),
             "question": item.get("question"), "title": item.get("question"),
-            "excerpt": (item.get("answer") or "")[:400],
+            "excerpt": visible.partition("\n…（本次因篇幅只提供上述原文）")[0][:400],
             "block": block,
         })
-    notes = ['法答网回答上下文最多纳入 12 条候选，不能据此认定已穷尽相关答问。'] if len(ranked) >= MAX_FADA_ITEMS else []
+    notes = []
+    if len(ranked) < candidates or clipped:
+        notes.append(f'法答网本轮提供 {len(ranked)}/{candidates} 条候选答问' + ('，部分为节选。' if clipped else '。'))
     return items, notes
 
 
@@ -334,7 +324,8 @@ async def file_evidence(question, model, file_scope, budget, get_db, parse_file,
             "case_id": file_scope.get("case_id"),
             "session_id": file_scope.get("session_id") or "",
             "file_span": span, "sha256": row.get("sha256"), "unverified_text": row.get("unverified_text"),
-            "excerpt": span[:400], "vision": bool(row.get("vision")), "ocr": bool(row.get("ocr")),
+            "excerpt": date_excerpt(span, 400, row.get('date_labels')),
+            "vision": bool(row.get("vision")), "ocr": bool(row.get("ocr")),
             "derived": derived_file_row(row),
             "block": (f"《{row.get('display_name') or '所选文件'}》"
                       f"来源：{row.get('relative_path') or ''} · {row.get('locator') or ''}\n"
@@ -1317,7 +1308,7 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
                 progress("正在检索法答网答问")
             found, notes = fada_evidence(
                 search_question, fada_scope, shares["fada"], progress, load_fada_items=load_fada_items,
-                plan_tasks=(task_understanding or {}).get('tasks'),
+                plan_tasks=(task_understanding or {}).get('tasks'), original_question=original_question,
             )
             items.extend(found)
             warnings.extend(notes)
@@ -1466,6 +1457,9 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
     # Keep every explicitly selected file and each available source when fitting the prompt.
     if task_understanding and task_understanding.get('status') == 'ready':
         answer_question += '\n逐项核对以下原话要求。仍须覆盖本轮其余明确要求：\n' + '\n'.join(task_understanding['tasks'])
+    coverage = [note for note in warnings if note.startswith(('所选 ', '本轮知识库', '本次知识库', '法答网本轮'))]
+    if coverage:
+        answer_question += '\n本轮材料覆盖情况：' + ''.join(coverage)
     messages = build_messages(answer_question, items, skill_instruction)
     omitted = 0
     while ai_input.size(messages) > budget:
@@ -1474,13 +1468,16 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
         removable = [index for index, group in enumerate(groups) if counts[group] > 1]
         if not removable:
             raise HTTPException(status_code=413, detail="所选材料超出模型输入容量，请缩小材料范围后重试")
+        # Drop a redundant span before removing an article's only evidence.
+        articles = Counter(item['article_id'] for item in items if item['kind'] == 'knowledge')
         longest = max(removable, key=lambda index: (
             not items[index].get('issue_shortlist_slot'), -items[index].get('statement_rank', 0),
+            items[index]['kind'] == 'knowledge' and articles[items[index]['article_id']] > 1,
             _tokens(items[index]["block"]),
         ))
         items.pop(longest)
         omitted += 1
-        messages = build_messages(answer_question, items, skill_instruction)
+        messages = build_messages(answer_question + f'\n容量限制下又省略了 {omitted} 条材料。不得声称已穷尽。', items, skill_instruction)
     if omitted:
         warnings.append(f"因模型输入容量限制，{omitted} 条已召回材料未纳入回答；不能据此认定检索结果已穷尽。")
     breakdown = {name: sum(item["kind"] == name for item in items) for name in wanted}
@@ -1508,6 +1505,10 @@ async def answer_combined(question, model, sources, *, get_db, call_ai, parse_fi
         if checked != answer:
             answer, reasoning = checked, ''
     clean, cited, matched = map_citations(answer, items)
+    for kind, field in (('knowledge', 'article_id'), ('fada', 'id')):
+        check_collection_citations(
+            original_question, kind, (i[field] for i in items if i['kind'] == kind),
+            (i[field] for i in cited if matched and i['kind'] == kind), warnings)
     if speaker:
         warnings.extend(statement_warnings(items, cited))
     # Span numbers belong to a single file's own view; here every source shares

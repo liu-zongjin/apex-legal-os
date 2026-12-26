@@ -169,8 +169,8 @@ function caseHomeReceiveSnapshot(snapshot, { cached = true } = {}) {
   caseHomeRenderRecords(cached ? snapshot : state.offlineSnapshot);
 }
 function caseHomeSnapshotFailed() {
-  if (!$('caseHome')) return;
   caseHome.error = caseHome.ready ? '刷新未完成，请核对缓存时间' : '案件读取失败，请刷新重试';
+  if (!$('caseHome')) return;
   caseHomeRows(true);
   caseHome.layout?.refreshWidgets();
 }
@@ -333,7 +333,8 @@ function caseHomeDrawRows(first) {
   const rows = found.slice(first, first + CASE_HOME_WINDOW).map(({c,inds},offset) => {
     const i = first + offset;
     const n = c.numbers[inds[0]], series = c.raw.case_kind === 'series';
-    const reason = typed ? esc(n.no || n.court || '') : esc(c.reason) + (c.last ? `<span>·</span>${esc(c.last)}` : '');
+    const reason = typed ? esc(c.seriesSummary ? `${c.seriesSummary.total} 个子案` : n.no || n.court || '')
+      : esc(c.reason) + (c.last ? `<span>·</span>${esc(c.last)}` : '');
     const stage = series ? '系列案' : n.stage;
     const tone = n.arbitration ? 2 : /执行/.test(stage) ? 3 : /二审/.test(stage) ? 1 : 0;
     const icon = `<span class="miniFolder ink${i%5}" aria-hidden="true"><span></span></span>`;
@@ -341,7 +342,7 @@ function caseHomeDrawRows(first) {
     const hub = series ? '系列案中台' : '案件中台';
     return `<div class="liner" data-stella-case-id="${esc(c.id)}" data-stella-case-title="${esc(c.name)}">
       ${caseHomeBtn(icon + desc,'choose',i,'cardrow',c.name)}
-      ${caseHomeBtn(hub + caseHomeIcon('jump',13),'hub',c.id,'hub',c.name+' · '+hub)}</div>`;
+      ${caseHomeBtn(caseHomeIcon('jump',16),'hub',c.id,'hub','打开'+hub+' · '+c.name)}</div>`;
   });
   const gap = count => `<div class="home-case-gap" aria-hidden="true" style="--skipped:${count}"></div>`;
   const remaining = found.length - first - rows.length;
@@ -613,6 +614,59 @@ function caseHomeSection(section) {
     button.setAttribute('aria-pressed', String(button.dataset.ref === section));
   }
 }
+function caseHomeSeriesFacts(c) {
+  const {total, active} = c.seriesSummary;
+  const cause = c.raw.case_type || '系列案';
+  const progress = c.raw.current_stage?.trim();
+  return `<div class="facts home-series-facts">
+    <div class="home-series-info">
+      <strong title="${esc(cause)}">${esc(cause)}</strong>
+      ${progress ? `<span title="${esc(progress)}">系列阶段 · ${esc(progress)}</span>` : ''}
+    </div>
+    <div class="home-series-counts">
+      <span>子案 <b>${total}</b></span><span>在办 <b>${active}</b></span>
+    </div>
+  </div>`;
+}
+// One set of filled symbols for the selected case. The list keeps its lightweight jump glyphs.
+const CASE_HOME_ACTION_ART = {
+  hub: `<rect x="3" y="3" width="11.5" height="15.5" rx="3.4"/>
+    <rect x="17.5" y="3" width="11.5" height="9" rx="3.4" opacity=".76"/>
+    <rect x="3" y="21.5" width="11.5" height="7.5" rx="3.2" opacity=".76"/>
+    <rect x="17.5" y="15" width="11.5" height="14" rx="3.4"/>`,
+  detail: `<rect x="5" y="3" width="20" height="25" rx="4.5" transform="rotate(-11 15 16)" opacity=".45"/>
+    <path d="M12 3h8l7 7v15q0 5-5 5H12q-5 0-5-5V8q0-5 5-5Z"/>
+    <path d="M20 3v4q0 3 3 3h4Z" fill="white" opacity=".78"/>
+    <path d="M12 14h10m-10 5h10m-10 5h6" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round"/>`,
+  folder: `<path d="M2 9q0-5 5-5h4q2 0 3 1l2 2h9q5 0 5 5v10q0 5-5 5H7q-5 0-5-5Z" fill="currentColor"/>
+    <rect x="4" y="9" width="24" height="13" rx="2" fill="white" transform="rotate(-3 16 16)"/>
+    <rect x="1.5" y="11" width="29" height="17" rx="4" stroke="white" stroke-opacity=".45" stroke-width=".65"/>`,
+  onlineCase: `<path d="M14 3q2-1 4 0l11 6q2 1.2.3 3H2.7Q1 10.2 3 9Z"/>
+    <circle cx="16" cy="8" r="1.6" fill="white" opacity=".88"/>
+    <rect x="5" y="13.5" width="3.5" height="11" rx="1.3"/><rect x="14.25" y="13.5" width="3.5" height="11" rx="1.3"/>
+    <rect x="23.5" y="13.5" width="3.5" height="11" rx="1.3"/><rect x="2" y="26" width="28" height="3.5" rx="1.75"/>`,
+  seriesTable: `<rect x="2" y="4" width="28" height="24" rx="5"/>
+    <path d="M3 11h26M3 19h26M11 11v16" fill="none" stroke="white" stroke-width="1.6"/>`,
+};
+function caseHomeActions(c, n) {
+  const series = c.raw.case_kind === 'series';
+  const action = (act, title, short, note, hint) => {
+    const icon = `<svg viewBox="0 0 32 32" fill="url(#case-art-${act})" aria-hidden="true">
+      <defs><linearGradient id="case-art-${act}" x2=".25" y2="1">
+        <stop stop-color="var(--art-light)"/><stop offset="1" stop-color="currentColor"/>
+      </linearGradient></defs>${CASE_HOME_ACTION_ART[act]}</svg>`;
+    const text = `<span><span class="action-title">${title}</span><span class="action-short">${short}</span><small>${note}</small></span>`;
+    return caseHomeBtn(icon + text, act, c.id, 'case-action', hint || title + ' · ' + note);
+  };
+  const hub = series ? action('hub','系列案中台','中台','查看子案进度')
+    : action('hub','案件中台','中台','整理时间轴与证据');
+  const detail = series ? action('detail','系列案详情','详情','打开默认页面')
+    : action('detail','案件详情','详情','查看与编辑资料','查看案件详情');
+  const folder = Number(c.id) > 0 ? action('folder','案件文件夹','文件夹','打开本地材料','打开本地案件文件夹') : '';
+  const records = series ? action('seriesTable','子案主表','子案表','查看子案信息','查看子案信息主表')
+    : !n.arbitration && n.no ? action('onlineCase','一张网记录','一张网','查看送达与阅卷') : '';
+  return `<div class="case-actions" role="group" aria-label="本案快捷操作">${hub}${detail}${folder}${records}</div>`;
+}
 function caseHomeShow(keep = false, section = null) {
   const h = caseHome, match = h.found[h.index], f = h.f, details = $('dataView');
   const hint = $('instruction');
@@ -632,12 +686,11 @@ function caseHomeShow(keep = false, section = null) {
   const choose = !h.confirmed && h.found.length > 1;
   const stage = !h.confirmedNumber && inds.length > 1;
   if (!choose && !stage) h.copy = caseHomeValue(n, f);
-  hint.innerHTML = choose ? '请选择案件' : stage ? '请选择办理程序' : h.copy ? `<kbd>↵</kbd>复制${esc(f.word || '案号')}` : '请核对案件详情';
-  const field = (label, key, action) => `<div class="info">
+  hint.innerHTML = choose ? '请选择案件' : stage ? '请选择办理程序' : h.copy ? `<kbd>↵</kbd>复制${esc(f.word || '案号')}` : c.seriesSummary ? '可在子案主表查看案号' : '请核对案件详情';
+  const field = (label, key, action = '') => `<div class="info">
     <div class="fact-label"><label>${esc(label)}</label>${action}</div>
-    <div class="field"><span title="${esc(n[key])}" class="val${f.key===key?' hit':''}${key==='no' && n.no.startsWith('（')?' full-width-number':''}">${esc(n[key] || '未登记')}</span>
+    <div class="field"><span title="${esc(n[key])}" class="val${key==='no'?' case-number':''}${f.key===key?' hit':''}${key==='no' && n.no.startsWith('（')?' full-width-number':''}">${esc(n[key] || '未登记')}</span>
       ${caseHomeCopyBtn(n[key],label)}</div></div>`;
-  const courtLink = !n.arbitration && n.no ? caseHomeBtn('一张网 · 本案'+caseHomeIcon('jump',13),'onlineCase',c.id,'backnote') : '';
   const people = caseHomeValue(n,{key:'parties',word:''});
   const partyRows = n.parties.map(p => {
     const hit = f.key === 'parties' || (f.key === 'party' && (f.word === '委托人' ? p.client : f.word === p.role));
@@ -646,11 +699,10 @@ function caseHomeShow(keep = false, section = null) {
   });
   const contacts = caseHomeDisplayContacts(c, n);
   const registered = contacts.filter(p => p.name || p.phone || p.email).length;
-  const folder = Number(c.id) > 0 ? caseHomeBtn(caseHomeIcon('folder',16)+'<span>案件文件夹</span>','folder',c.id,'view','打开本地案件文件夹') : '';
   details.innerHTML = `<div class="head"><h2 title="${esc(c.name)}">${esc(c.name)}</h2>
-      <div class="case-actions">${folder}${caseHomeBtn('案件详情'+caseHomeIcon('jump',14),'detail',c.id,'view','查看案件详情')}</div></div>
+      ${caseHomeActions(c,n)}</div>
     <div class="vdetails">
-      <div class="facts">${field('案号','no',caseHomeStageSelector(c,n,h.proc))}${field(n.courtLabel,'court',courtLink)}</div>
+      ${c.seriesSummary ? caseHomeSeriesFacts(c) : `<div class="facts">${field('案号','no',caseHomeStageSelector(c,n,h.proc))}${field(n.courtLabel,'court')}</div>`}
       <div class="summary-sections" role="group" aria-label="本案资料">
         ${caseHomeBtn('日程','section','dates','','本案日程 · 未来 30 天 · 全部程序')}
         ${caseHomeBtn('当事人 <small>'+partyRows.length+'</small>','section','parties')}
@@ -664,8 +716,8 @@ function caseHomeShow(keep = false, section = null) {
       </section>
       <section class="contact-section">
         <div class="participants"><h3>联系人${registered ? ` <small>${registered}</small>` : ''}</h3>
-          ${n.unassigned ? caseHomeBtn('另有联系方式待核对'+caseHomeIcon('jump',13),'detail',c.id,'backnote unassigned','另有联系方式待核对，查看案件详情') : ''}</div>
-        <div class="contacts">${contacts.map(p=>caseHomeContact(p,f)).join('')}</div>
+          ${n.unassigned ? caseHomeBtn('另有联系方式待核对'+caseHomeIcon('jump',13),'reviewContacts',c.id,'backnote unassigned','另有联系方式待核对，展开联系与备忘') : ''}</div>
+        <div class="contacts">${contacts.map(p=>caseHomeContact(p,f)).join('') || '<small class="home-series-empty">暂无公共联系人</small>'}</div>
       </section>
     </div>`;
   caseHomeSection(keep ? details.dataset.section : section);
@@ -674,11 +726,13 @@ function caseHomeShow(keep = false, section = null) {
   if (contactTop) details.querySelector('.contacts').scrollTop = contactTop;
   caseHomeBindStages(details.querySelector('.hp-switch'), c, keep);
   if (h.query.trim() && h.found.length === 1) {
+    if (c.seriesSummary && !h.copy) return;
     const opts = ['案号', n.arbitration?'仲裁机构':'法院', '当事人', n.arbitration?'仲裁员电话':'法官电话', n.arbitration?'秘书电话':'书记员电话'];
     const extra = document.createElement('div');
     extra.id = 'echo';
-    extra.innerHTML = (h.confirmedNumber ? [h.proc] : inds).map(i => caseHomeAnswer(c.numbers[i],f)).join('') +
-      `<div class="try">${opts.map(t=>caseHomeBtn(t,'shortcut',t,t===f.word?'on':'')).join('')}</div>`;
+    extra.innerHTML = c.seriesSummary ? caseHomeAnswer({...n,label:'系列案'},f)
+      : (h.confirmedNumber ? [h.proc] : inds).map(i => caseHomeAnswer(c.numbers[i],f)).join('') +
+        `<div class="try">${opts.map(t=>caseHomeBtn(t,'shortcut',t,t===f.word?'on':'')).join('')}</div>`;
     $('bucket').append(extra);
   }
 }
@@ -814,6 +868,30 @@ function caseHomeChangeStage(i) {
   caseHomeShow(false, section);
   $('dataView').querySelector('.chooser .active, .hp-switch')?.focus({preventScroll:true});
 }
+async function caseHomeReviewContacts(id, series) {
+  let section;
+  if (series) {
+    await openSeriesWorkspace(id, 'public');
+    if (Number(state.seriesWorkspace?.id) !== id) return;
+    section = $('seriesWorkspaceBody').querySelector('.series-public-contact');
+  } else {
+    await openDetail('cases', id);
+    if (state.editing?.tab !== 'cases' || Number(state.editing.item?.id) !== id) return;
+    section = $('case-detail-contacts');
+  }
+  if (!section) return;
+  const expand = section.querySelector('[data-contact-expand][aria-expanded="false"]');
+  if (expand) toggleContactTable(expand);
+  // Use the section's own navigation after layout so late folder loads keep the heading in place.
+  const nav = series ? $('seriesWorkspaceBody').querySelector('.series-public-index') : $('caseDetailNav');
+  const target = nav?.querySelector(`[aria-controls="${section.id}"]`);
+  const jump = () => {
+    if (target?.offsetWidth && $(series ? 'seriesWorkspace' : 'drawer').classList.contains('show')) target.click();
+  };
+  // The series workspace restores its saved scroll position on the second frame.
+  if (series) requestAnimationFrame(() => requestAnimationFrame(jump));
+  else requestAnimationFrame(jump);
+}
 async function caseHomeAction(event) {
   const button = event.target.closest('button[data-act]');
   if (!button) return;
@@ -848,6 +926,10 @@ async function caseHomeAction(event) {
         return;
       }
       case 'detail': return await openDetail('cases', k);
+      case 'reviewContacts':
+        if (selected?.id === ref) return await caseHomeReviewContacts(k, selected.raw.case_kind === 'series');
+        return;
+      case 'seriesTable': return await openSeriesWorkspace(k,'children');
       case 'folder':
         if (state.offlineMode) return toast('连接本地服务后可打开案件文件夹');
         return await openCaseFolder(k);

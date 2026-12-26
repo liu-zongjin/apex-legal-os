@@ -221,7 +221,8 @@ function caseContactHub(item, editable = false, options = {}) {
   // 系列案主表映射出的联系人不是新的联系人分组；它们默认归入第一个
   // “联调/诉讼/仲裁阶段”分组，并沿用统一的联系人表格展示。
   const mappedContacts = (item._seriesDetailMappedContacts || []).filter(contactGroupHasData);
-  const content = contactTableHtml(groups, contactData, { mappedContacts, inlinePins: options.inlinePins, includeMemo: Boolean(options.includeMemo) });
+  const view = options.memoPreview ? {...contactData, memo: options.memoPreview} : contactData;
+  const content = contactTableHtml(groups, view, { mappedContacts, inlinePins: options.inlinePins, includeMemo: Boolean(options.includeMemo || options.memoPreview) });
   return editable ? caseDetailSection('联系与备忘', 'contacts', item, content) : `<section class="detail-section contact-section"><h3><span>联系与备忘</span></h3>${content}</section>`;
 }
 async function loadHearingContactSection(item) {
@@ -515,16 +516,19 @@ function contactDisplayOptionsHtml(group, options = {}) {
   }).join('')}</div>`;
 }
 function contactSmartAddHtml() {
+  const input = "this.closest('.contact-smart-field').querySelector('[data-contact-smart-input]')";
+  const action = `<button class="btn primary" type="button" onclick="aiAddContactRow(${input})">AI 分列并添加</button>`;
   return `<div class="contact-smart-add">
     <span class="contact-smart-icon">${contactSparkIcon()}</span>
     <span class="contact-smart-label">智能录入</span>
     <div class="contact-smart-field">
       <textarea class="input" rows="2" data-contact-smart-input placeholder="粘贴姓名、部门、电话等信息，AI 自动整理为表格；Shift+Enter 换行" aria-label="粘贴整段联系人信息" autocomplete="off" onkeydown="handleContactSmartKey(event)"></textarea>
-      <button class="btn primary" type="button" onclick="aiAddContactRow(this.closest('.contact-smart-field').querySelector('[data-contact-smart-input]'))">AI 分列并添加</button>
+      ${recognitionActions(action, `aiAddContactRow(${input}, agent)`)}
     </div>
   </div>`;
 }
 function contactEditorRowHtml(row) {
+  const split = `<button class="btn contact-icon-btn contact-ai-btn" type="button" aria-label="AI 智能分列本行信息" title="AI 智能分列本行信息" onclick="aiSplitContactRow(this)">${contactSparkIcon()}<span>AI 分列</span></button>`;
   const group = row.group || {};
   const category = row.category || CONTACT_CATEGORIES[0];
   const groupId = contactGroupId(group) || newContactGroupId();
@@ -539,7 +543,9 @@ function contactEditorRowHtml(row) {
     <td class="contact-col-org"><div class="lookup-field"><input class="input contact-org-input" name="contact_organization" value="${esc(group.organization || '')}" placeholder="搜索或输入单位" aria-label="单位" autocomplete="off" oninput="lookupContactOrganizations(this)" onfocus="lookupContactOrganizations(this)"><div class="lookup-results court-lookup-results"></div></div></td>
     <td class="contact-col-email"><input class="input" name="contact_email" type="email" value="${esc(group.email || '')}" placeholder="邮箱" aria-label="邮箱" autocomplete="off"></td>
     <td class="contact-col-notes"><textarea class="input contact-edit-inline contact-notes-input" name="contact_notes" rows="${notesRows}" placeholder="备注" aria-label="备注" title="${esc(group.notes || '')}" oninput="resizeContactNote(this)">${esc(group.notes || '')}</textarea></td>
-    <td class="contact-col-actions"><div class="contact-row-actions"><button class="btn contact-icon-btn contact-ai-btn" type="button" aria-label="AI 智能分列本行信息" title="AI 智能分列本行信息" onclick="aiSplitContactRow(this)">${contactSparkIcon()}<span>AI 分列</span></button><button class="btn contact-icon-btn contact-sync-btn contact-sync-icon" type="button" aria-label="同步通讯录" title="同步到 iCloud 通讯录" onclick="syncContactToICloud(this)">${contactSyncIcon()}</button><button class="btn contact-icon-btn contact-row-remove" type="button" title="删除联系人" aria-label="删除联系人" onclick="removeContactRow(this)">${contactCloseIcon()}</button></div></td>
+    <td class="contact-col-actions"><div class="contact-row-actions">
+      ${recognitionActions(split, 'aiSplitContactRow(this.previousElementSibling, agent)', {refresh: false})}
+      <button class="btn contact-icon-btn contact-sync-btn contact-sync-icon" type="button" aria-label="同步通讯录" title="同步到 iCloud 通讯录" onclick="syncContactToICloud(this)">${contactSyncIcon()}</button><button class="btn contact-icon-btn contact-row-remove" type="button" title="删除联系人" aria-label="删除联系人" onclick="removeContactRow(this)">${contactCloseIcon()}</button></div></td>
   </tr>`;
 }
 function resizeContactNote(textarea) {
@@ -822,10 +828,10 @@ function contactRowPointerDown(event) {
   document.addEventListener('pointercancel', finish, true);
   handle.setPointerCapture?.(pointerId);
 }
-async function contactSplitRequest(text) {
+async function contactSplitRequest(text, agent = '') {
   return api('/api/case-manager/contacts/ai-split', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...recognitionHeaders(agent) },
     body: JSON.stringify({ text }),
   });
 }
@@ -833,7 +839,7 @@ function contactSplitRows(result) {
   const rows = Array.isArray(result.contacts) ? result.contacts : [result.contact];
   return rows.filter(row => row && ['name', 'department', 'organization', 'phone', 'email', 'notes'].some(key => String(row[key] || '').trim()));
 }
-function previewContactSplit(text, initialResult) {
+function previewContactSplit(text, initialResult, agent = '') {
   return new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.className = 'court-link-modal contact-split-modal show';
@@ -849,7 +855,7 @@ function previewContactSplit(text, initialResult) {
       const rows = contactSplitRows(result).map(row => ({...row}));
       result = {...result, contacts: rows};
       const labels = [['name','联系人'],['phone','电话'],['department','审级 / 部门 / 岗位'],['organization','单位'],['email','邮箱'],['notes','备注']];
-      overlay.innerHTML = `<section class="court-link-dialog court-case-detail-dialog contact-preview-dialog"><div class="court-link-head"><strong>智能分列预览</strong></div><div class="contact-preview-source"><strong>识别原文</strong><div tabindex="0">${esc(text)}</div></div><div class="contact-preview-hint">请核对并修改识别结果，确认后才会录入。重新识别会替换当前预览修改。${result.warning ? `<p>${esc(result.warning)}</p>` : ''}</div><div class="contact-preview-results">${rows.map((row, i) => `<section class="contact-preview-row"><strong>第 ${i+1} 行</strong><div class="contact-preview-grid">${labels.map(([key,label]) => `<label class="${key === 'notes' ? 'contact-preview-notes' : ''}"><span>${label}</span><textarea class="input" rows="${key === 'notes' ? '3' : '1'}" data-preview-row="${i}" data-preview-field="${key}" aria-label="第 ${i+1} 行 ${label}">${esc(row[key] || '')}</textarea></label>`).join('')}</div></section>`).join('') || '<p>未识别到联系人，请重新识别或取消。</p>'}</div><div class="contact-preview-footer"><p data-preview-error role="status"></p><div><button class="btn" data-cancel>撤销此次分列</button><button class="btn" data-retry>AI 重新识别</button><button class="btn primary" data-confirm ${rows.length ? '' : 'disabled'}>确认录入</button></div></div></section>`;
+      overlay.innerHTML = `<section class="court-link-dialog court-case-detail-dialog contact-preview-dialog"><div class="court-link-head"><strong>智能分列预览</strong></div><div class="contact-preview-source"><strong>识别原文</strong><div tabindex="0">${esc(text)}</div></div><div class="contact-preview-hint">请核对并修改识别结果，确认后才会录入。重新识别会替换当前预览修改。${result.warning ? `<p>${esc(result.warning)}</p>` : ''}</div><div class="contact-preview-results">${rows.map((row, i) => `<section class="contact-preview-row"><strong>第 ${i+1} 行</strong><div class="contact-preview-grid">${labels.map(([key,label]) => `<label class="${key === 'notes' ? 'contact-preview-notes' : ''}"><span>${label}</span><textarea class="input" rows="${key === 'notes' ? '3' : '1'}" data-preview-row="${i}" data-preview-field="${key}" aria-label="第 ${i+1} 行 ${label}">${esc(row[key] || '')}</textarea></label>`).join('')}</div></section>`).join('') || '<p>未识别到联系人，请重新识别或取消。</p>'}</div><div class="contact-preview-footer"><p data-preview-error role="status"></p><div><button class="btn" data-cancel>撤销此次分列</button><button class="btn" data-retry>${agent ? recognitionAgentNames[agent] : 'AI'} 重新识别</button><button class="btn primary" data-confirm ${rows.length ? '' : 'disabled'}>确认录入</button></div></div></section>`;
       overlay.querySelectorAll('[data-preview-field]').forEach(input => input.addEventListener('input', () => {
         rows[Number(input.dataset.previewRow)][input.dataset.previewField] = input.value;
       }));
@@ -859,7 +865,7 @@ function previewContactSplit(text, initialResult) {
         busy = true;
         overlay.querySelectorAll('button').forEach(button => button.disabled = true);
         overlay.querySelector('[data-preview-error]').textContent = '正在重新识别…';
-        try { result = await contactSplitRequest(text); render(); }
+        try { result = await contactSplitRequest(text, agent); render(); }
         catch (error) { render(); overlay.querySelector('[data-preview-error]').textContent = error.message || '重新识别失败，请重试'; }
         finally { busy = false; }
       };
@@ -886,7 +892,7 @@ function insertSplitContactRows(row, contacts) {
   if (search) filterContactTable(search);
   else updateContactTableCount(hub);
 }
-async function aiSplitContactRow(button) {
+async function aiSplitContactRow(button, agent = '') {
   const row = button?.closest?.('.contact-row');
   if (!row || button.disabled) return;
   const fields = ['name', 'department', 'organization', 'phone', 'email', 'notes'];
@@ -896,17 +902,17 @@ async function aiSplitContactRow(button) {
   if (!Object.values(before).some(value => value.trim())) { toast('请先填写姓名、单位、电话等信息再智能分列'); return; }
   const text = fields.map((key, index) => `${labels[index]}：${before[key]}`).join('\n');
   const oldHtml = button.innerHTML;
-  button.disabled = true;
+  setRecognitionBusy(button, true);
   button.setAttribute('aria-busy', 'true');
   button.textContent = '…';
   try {
-    let result = await contactSplitRequest(text);
+    let result = await contactSplitRequest(text, agent);
     if (!row.isConnected) return;
     if (JSON.stringify(read()) !== JSON.stringify(before)) {
       toast('本行内容已修改，分列结果未覆盖；请重新分列');
       return;
     }
-    result = await previewContactSplit(text, result);
+    result = await previewContactSplit(text, result, agent);
     if (!result || !row.isConnected) return;
     if (JSON.stringify(read()) !== JSON.stringify(before)) { toast('本行内容已修改，分列结果未覆盖；请重新分列'); return; }
     const contacts = contactSplitRows(result);
@@ -916,35 +922,41 @@ async function aiSplitContactRow(button) {
   } catch (e) {
     toast(e.message);
   } finally {
-    button.disabled = false;
+    setRecognitionBusy(button, false);
     button.removeAttribute('aria-busy');
     button.innerHTML = oldHtml;
   }
 }
-async function aiAddContactRow(input) {
+async function aiAddContactRow(input, agent = '') {
   if (!input || input.disabled) return;
+  const owner = state.editing;
+  const isCurrent = () => input.isConnected && state.editing === owner;
   const text = String(input.value || '').trim();
   if (!text) { toast('请先粘贴联系人整段信息'); return; }
   const button = input.closest('.contact-smart-field')?.querySelector('button');
   const oldLabel = button?.textContent;
   input.disabled = true;
-  if (button) { button.disabled = true; button.textContent = '正在分列…'; button.setAttribute('aria-busy', 'true'); }
+  if (button) {
+    setRecognitionBusy(button, true);
+    button.textContent = agent ? `${recognitionAgentNames[agent]} 分列中…` : '正在分列…';
+    button.setAttribute('aria-busy', 'true');
+  }
   try {
-    let result = await contactSplitRequest(text);
-    if (!input.isConnected) return;
-    result = await previewContactSplit(text, result);
-    if (!result || !input.isConnected) return;
+    let result = await contactSplitRequest(text, agent);
+    if (!isCurrent()) return;
+    result = await previewContactSplit(text, result, agent);
+    if (!result || !isCurrent()) return;
     const contacts = contactSplitRows(result);
     if (!contacts.length) throw new Error('未能从这段信息中识别出联系人');
     input.value = '';
     contacts.forEach(contact => addContactRow(input, contact));
     toast(result.warning || `已添加 ${contacts.length} 行，每行一个联系电话，请核对后保存`);
   } catch (e) {
-    toast(e.message);
+    if (isCurrent()) toast(e.message);
   } finally {
     input.disabled = false;
-    if (button) { button.disabled = false; button.textContent = oldLabel; button.removeAttribute('aria-busy'); }
-    if (input.isConnected) input.focus();
+    if (button) { setRecognitionBusy(button, false); button.textContent = oldLabel; button.removeAttribute('aria-busy'); }
+    if (isCurrent()) input.focus();
   }
 }
 function handleContactSmartKey(event) {

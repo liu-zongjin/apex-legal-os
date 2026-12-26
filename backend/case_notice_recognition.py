@@ -14,8 +14,9 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import HTTPException, UploadFile
 
+from . import ai_config
 from .ai_client import call_ai_with_fallback
-from .ai_config import DEFAULT_AI_MODEL, effective_purpose_model
+from .ai_config import effective_purpose_model
 from .case_manager_values import norm, normalize_case_no
 from .native_helpers import macos_helper
 
@@ -684,7 +685,9 @@ def parse_preservation_notice_text(text: str) -> Dict[str, Any]:
     return fallback
 
 
-async def enhance_preservation_notice_with_ai(text: str, local: Dict[str, Any]) -> Tuple[Dict[str, Any], str, int]:
+async def enhance_preservation_notice_with_ai(
+    text: str, local: Dict[str, Any], ai_call: Optional[Callable[..., Any]] = None,
+) -> Tuple[Dict[str, Any], str, int]:
     prompt = {
         "notice_text": text[:12000],
         "local_extraction": {key: local.get(key, "") for key in (
@@ -693,8 +696,8 @@ async def enhance_preservation_notice_with_ai(text: str, local: Dict[str, Any]) 
         )},
         "current_date": dt.date.today().isoformat(),
     }
-    result, actual_model = await call_ai_with_fallback(
-        DEFAULT_AI_MODEL,
+    result, actual_model = await (ai_call or call_ai_with_fallback)(
+        ai_config.DEFAULT_AI_MODEL,
         [
             {
                 "role": "system",
@@ -728,7 +731,7 @@ async def enhance_preservation_notice_with_ai(text: str, local: Dict[str, Any]) 
         raise ValueError("AI 识别结果格式不正确")
 
     merged = dict(local)
-    for field, limit in {"case_no": 120, "title": 320, "applicant": 160, "respondent": 160}.items():
+    for field, limit in {"title": 320, "applicant": 160, "respondent": 160}.items():
         candidate = norm(data.get(field))
         if candidate:
             merged[field] = candidate[:limit]
@@ -780,20 +783,8 @@ async def enhance_preservation_notice_with_ai(text: str, local: Dict[str, Any]) 
         merged.update({key: normalized_items[0].get(key, merged.get(key, "")) for key in (
             "preservation_type", "start_at", "deadline_at", "period_years", "asset_content", "notes",
         )})
-    ai_case_numbers = data.get("case_numbers") if isinstance(data.get("case_numbers"), list) else []
-    candidates = [norm(item) for item in ai_case_numbers if norm(item)]
-    if merged.get("case_no"):
-        candidates.insert(0, norm(merged["case_no"]))
-    candidates.extend(local.get("case_numbers") or [])
-    seen_numbers = set()
-    case_numbers = []
-    for candidate in candidates:
-        normalized = normalize_case_no(candidate)
-        if normalized and normalized not in seen_numbers:
-            seen_numbers.add(normalized)
-            case_numbers.append(candidate)
-    merged["case_numbers"] = case_numbers
-    merged["case_no"] = norm(merged.get("case_no")) or (case_numbers[0] if case_numbers else "")
+    # Keep the dockets extracted from the actual notice. A generated number
+    # can belong to an unrelated case, even if it is syntactically valid.
     if merged.get("period_years") is not None and merged.get("start_at") and not merged.get("deadline_at"):
         merged["deadline_at"] = advance_preservation_date(merged["start_at"], float(merged["period_years"]))
     try:
@@ -870,7 +861,7 @@ async def enhance_opponent_profile_with_ai(text: str, local: Dict[str, Any]) -> 
         "current_date": dt.date.today().isoformat(),
     }
     result, actual_model = await call_ai_with_fallback(
-        DEFAULT_AI_MODEL,
+        ai_config.DEFAULT_AI_MODEL,
         [
             {
                 "role": "system",

@@ -587,16 +587,18 @@ function compactWebArticleLead(article) {
 
 // 公众号常用一个 p 加几十个 br 表示整篇文章。只按真实换行取完整的一行，
 // 不能把句中加粗、表格文字或跨行的长段落误当作标题。
-function webParagraphHeadings(node, text, decorate) {
+function webParagraphHeadings(node, text, decorate, lineLevels = null) {
   const headings = [];
   const multiline = node.querySelector('br');
   if (!multiline && text.length > 80) return headings;
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-  let parts = [], length = 0, afterHeading = false;
+  const limit = lineLevels ? 180 : 100;
+  let parts = [], length = 0, afterHeading = false, line = 0;
   function flush() {
-    if (!parts.length || length > 100) return;
+    const level = lineLevels?.get(line++);
+    if ((lineLevels && !level) || !parts.length || length > limit) return;
     const title = parts.map(t => t.data).join('').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim();
-    if (!title || title.length > 80 || /[。；;]/.test(title) || isWebOutlineNoise(title)) return;
+    if (!title || (!level && (title.length > 80 || /[。；;]/.test(title) || isWebOutlineNoise(title)))) return;
     const label = /^(?:【[^】]{1,12}】|\[[^\]]{1,12}\]|[\u4e00-\u9fff]{2,10})[:：]?$/.test(title)
       && classifyArticleBlockText(title) === 'body-label-heading';
     const numbered = /^[一二三四五六七八九十百千零〇两]{1,3}[、.．]\s*\S/.test(title)
@@ -605,7 +607,7 @@ function webParagraphHeadings(node, text, decorate) {
     const structured = /^第[一二三四五六七八九十百千零〇两\d]+(?:分编|编|章|节|部分)/.test(title) && !/[，,！？?!]/.test(title);
     // 独立的字号、字重可以分别设在祖先和子元素上。每个片段都须满足，
     // 避免把加粗的导语连同后面的普通文字带进目录。
-    if (!label && !(numbered && !/[？?]$/.test(title)) && !structured && !parts.every(part => {
+    if (!level && !label && !(numbered && !/[？?]$/.test(title)) && !structured && !parts.every(part => {
       let bold, size;
       for (let el = part.parentElement; el; el = el.parentElement) {
         const weight = el.style.fontWeight;
@@ -633,7 +635,7 @@ function webParagraphHeadings(node, text, decorate) {
         target.dataset.readerLineTitle = '';
       }
     }
-    headings.push({node: target, text: title, level: minor || (structured && /^第.+?节/.test(title)) ? 2 : 1});
+    headings.push({node: target, text: title, level: level || (minor || (structured && /^第.+?节/.test(title)) ? 2 : 1)});
   }
   for (let item = walker.nextNode(); item; item = walker.nextNode()) {
     if (item.nodeName === 'BR') {
@@ -644,7 +646,7 @@ function webParagraphHeadings(node, text, decorate) {
       length = 0;
     } else if (item.nodeType === Node.TEXT_NODE && /[^\s\u200b-\u200d\ufeff]/.test(item.data)) {
       length += item.length;
-      if (length <= 100) parts.push(item);
+      if (length <= limit) parts.push(item);
     }
   }
   flush();
@@ -691,7 +693,7 @@ function groupWebOutlineLevels(entries) {
   return entries;
 }
 
-function renderWebArticleToc(root, imports) {
+function renderWebArticleToc(root, imports, storedEntries) {
   const toc = [];
   const targetsByText = new Map();
   for (const [articleIndex, article] of imports.entries()) {
@@ -700,7 +702,7 @@ function renderWebArticleToc(root, imports) {
     restoreLegacyWebScrollPanels(article);
     restoreWebScrollHeadingColors(article);
     const prefix = `web-import-${articleIndex}-`;
-    const entries = webOutlineEntries(article, { decorate: true });
+    const entries = storedEntries || webOutlineEntries(article, { decorate: true });
     const sourceEntries = article.querySelectorAll('.body-web-toc-entry');
     if (entries.length && sourceEntries.length) markReaderSourceToc(article);
     const targetsBySource = new Map();
@@ -801,9 +803,39 @@ function enhanceArticleTocHtml(html, isWebArticle = false) {
   return {html: template.innerHTML, toc};
 }
 
-function prepareArticleTocDom(root, isWebArticle) {
+// WorkBuddy selects source headings and levels. Labels always come from the
+// matching article revision, never from generated HTML or an inserted TOC.
+function storedOutlineEntries(root, positions) {
+  if (!positions?.length) return null;
+  const blocks = root.querySelectorAll('p,h1,h2,h3,h4,h5,h6');
+  const entries = [];
+  for (let i = 0; i < positions.length; i++) {
+    const [index, level, line] = positions[i];
+    const node = blocks[index];
+    if (!node) return null;
+    if (line == null) {
+      entries.push({node, text: articleTocText(node), level});
+    } else {
+      const levels = new Map([[line, level]]);
+      while (positions[i + 1]?.[0] === index) {
+        const [, nextLevel, nextLine] = positions[++i];
+        levels.set(nextLine, nextLevel);
+      }
+      entries.push(...webParagraphHeadings(node, node.textContent, true, levels));
+    }
+  }
+  return entries.length === positions.length ? entries : null;
+}
+
+function prepareArticleTocDom(root, isWebArticle, positions) {
+  const stored = storedOutlineEntries(root, positions);
   const imports = [...root.querySelectorAll('.body-web-import')].filter(el => el.parentNode === root);
-  if (imports.length) return renderWebArticleToc(root, imports);
+  if (imports.length) return renderWebArticleToc(root, imports, stored);
+  if (stored) return stored.map(({node, text, level}, index) => {
+    const targetKey = 'stored-heading-' + index;
+    node.dataset.articleTocAnchor = targetKey;
+    return {text, level, targetKey};
+  });
   const explicitLayout = root.querySelector('.body-ai-layout');
 
   // 兼容历史入库数据：旧版会把法条列举项、案号和裁判文书中的句子残片

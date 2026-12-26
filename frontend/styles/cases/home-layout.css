@@ -133,7 +133,24 @@
 
 /* The summary has a bounded height on desktop and after a stacked resize.
    Keep natural reading height on a phone until the user moves the divider. */
-#caseHome #dataView > .head { min-height: 0; padding-block: var(--apex-space-4); }
+#caseHome #dataView > .head {
+  min-height: 0; padding-block: var(--apex-space-4); display: grid; grid-template-columns: minmax(0,1fr);
+  gap: var(--apex-space-3);
+}
+@container summary (width >= 600px) and (height >= 430px) {
+  #caseHome .case-actions { --tray-radius: var(--apex-radius-xl); }
+  #caseHome .case-actions .case-action svg { width: clamp(28px,4.6cqw,36px); }
+  #caseHome .case-action {
+    min-height: clamp(62px, 14.5cqh, 74px); gap: var(--apex-space-3);
+    font-size: clamp(14px, 1.95cqw, 15px);
+  }
+  #caseHome .case-action small { display: block; margin-top: 2px; font-size: clamp(12px,1.65cqw,13px); }
+}
+@container summary (width < 480px) {
+  #caseHome .case-action { flex-direction: column; gap: var(--apex-space-1); padding-block: var(--apex-space-2); font-size: 13px; }
+  #caseHome .case-action .action-title { display: none; }
+  #caseHome .case-action .action-short { display: block; }
+}
 #caseHome .vdetails {
   display: flex; flex-direction: column; flex: auto; min-height: 0;
   justify-content: space-around; gap: var(--apex-space-4); padding-bottom: var(--apex-space-4);
@@ -153,8 +170,6 @@
   #caseHome:not(.stack-sized) .contacts { row-gap: var(--apex-space-3); }
 }
 @container summary (max-width: 630px) {
-  #caseHome .case-actions { gap: var(--apex-space-2); }
-  #caseHome .view[data-act="folder"] span { display: none; }
   #caseHome .facts, #caseHome .contacts { column-gap: 3%; }
   #caseHome .chooser button { padding-inline: var(--apex-space-2); }
   #caseHome .contactBlock { gap: var(--apex-space-2); }
@@ -169,7 +184,7 @@
   #caseHome .facts .info { gap: 0; }
 }
 @container summary (height > 0px) {
-  #caseHome #dataView > .head { padding-block: clamp(14px, 4cqh, 28px); }
+  #caseHome #dataView > .head { padding-block: clamp(12px, 3.5cqh, 24px); }
   #caseHome .vdetails {
     --party-row: 38px; --contact-row: 60px;
     gap: clamp(14px, 4cqh, 28px); padding-bottom: clamp(16px, 4cqh, 28px);
@@ -200,8 +215,27 @@
   }
 }
 @container summary (height < 430px) {
+  #caseHome #dataView > .head { gap: var(--apex-space-2); }
+  #caseHome .case-action { min-height: clamp(32px,10cqh,40px); font-size: 13px; gap: var(--apex-space-1); }
+  #caseHome .case-actions { --tray-radius: var(--apex-radius-md); }
+  #caseHome .case-actions .case-action svg { width: clamp(20px,6.5cqh,24px); }
   #caseHome .details .head h2, #caseHome .facts .val { display: block; white-space: nowrap; text-overflow: ellipsis; }
   #caseHome .details .head h2 { font-size: clamp(17px, 2.5cqw, 19px); }
+}
+@container summary (310px <= height < 430px) and (width >= 580px) {
+  #caseHome .case-action { gap: var(--apex-space-2); font-size: 14px; }
+  #caseHome .case-actions { --tray-radius: var(--apex-radius-lg); }
+}
+@container summary (height < 310px) and (width >= 480px) {
+  #caseHome #dataView > .head { grid-template-columns: minmax(0,1fr) auto; }
+  #caseHome .case-actions { grid-auto-columns: auto; }
+  #caseHome .case-action { padding-inline: var(--apex-space-2); }
+  #caseHome .case-action .action-title { display: none; }
+  #caseHome .case-action .action-short { display: block; }
+}
+@container summary (height < 310px) and (width < 620px) {
+  #caseHome .case-action svg { display: none; }
+  #caseHome .case-action { padding-block: 0; }
 }
 /* In a wide, shallow overview, put the procedure beside both lists. */
 @container summary (height < 386px) {

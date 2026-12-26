@@ -78,7 +78,7 @@
             </div>
             ${dual ? `<div class="timeline-format-controls" role="group" aria-label="页面方向"><strong>页面方向</strong>${[['landscape','横版'],['portrait','竖版']].map(([value,label])=>`<button type="button" class="button small" data-timeline-orientation="${value}" aria-pressed="${orientation===value}">${label}</button>`).join('')}</div><p class="note">双侧时间轴提供 PDF 格式。</p>` : `<div class="timeline-format-controls" role="group" aria-label="选择文件格式"><strong>选择文件格式</strong><button type="button" class="button small" id="timelineSelectAllFormats">全选格式</button>${[['pdf','PDF'],['svg','SVG'],['docx','Word'],['xlsx','Excel'],['md','Markdown']].map(([value,label])=>`<label><input type="checkbox" data-timeline-format="${value}" ${formatsSelected.includes(value)?'checked':''}> ${label}</label>`).join('')}</div>`}
             <label class="timeline-export-option"><input id="timelineEvidence" type="checkbox" ${settings.include_evidence?'checked':''}><span><strong>附上原文依据</strong><small>随文件保留出处与引句，Word 使用尾注。</small></span></label>
-            <div class="timeline-export-submit"><p class="note">生成文件自动保存到办案成果文件夹内的“时间轴成果”。<br>${dual ? `按当前筛选导出 ${visibleCount} 项已保存事件。` : '涵盖已保存且纳入时间轴的全部事件。'}</p><button id="saveTimeline" class="button primary" type="button">生成文件</button></div>
+            <div class="timeline-export-submit"><p class="note">${job.delivery?.case_id===0?'未关联案件，生成后直接下载。':'生成文件自动保存到办案成果文件夹内的“时间轴成果”。'}<br>${dual ? `按当前筛选导出 ${visibleCount} 项已保存事件。` : '涵盖已保存且纳入时间轴的全部事件。'}</p><button id="saveTimeline" class="button primary" type="button">生成文件</button></div>
           </div>
           <details class="export-preview" ${previewOpen?'open':''}>
             <summary><span>${icon('document')}实际预览</span><span class="note">${dual ? 'PDF 分页预览' : '最多 8 项'} ${icon('chevron')}</span></summary>
@@ -99,13 +99,17 @@
       const showFailure = () => { image.hidden = true; loading.hidden = true; unavailable.hidden = false; };
       image.onload = () => { image.hidden = false; loading.hidden = true; };
       image.onerror = showFailure;
-      if (image.dataset.dual !== 'true') {
+      const job = getJob();
+      if (!job?.delivery && image.dataset.dual !== 'true') {
         releasePreview();
         image.src = image.dataset.previewSrc;
         return;
       }
       pendingPreviews.add(image);
-      fetch(image.dataset.previewSrc, {cache:'no-store'}).then(response => {
+      const request = job.delivery ? window.StellaCaseTaskResults.generate(job.delivery,'preview',{
+        ...getFilters(),...(draft || {style:'axis',include_evidence:true}),orientation,page:previewPage
+      }) : fetch(image.dataset.previewSrc, {cache:'no-store'});
+      request.then(response => {
         if (!response.ok) throw Error('预览不可用');
         const pages = Number(response.headers.get('X-Timeline-Pages')) || 1;
         return response.blob().then(blob => ({blob,pages}));
@@ -114,6 +118,7 @@
         releasePreview();
         previewUrl = URL.createObjectURL(blob);
         image.src = previewUrl;
+        if (image.dataset.dual !== 'true') return;
         $('timelinePreviewPage').textContent = `第 ${previewPage} / ${pages} 页`;
         $('timelinePreviewPrevious').disabled = previewPage <= 1;
         $('timelinePreviewNext').disabled = previewPage >= pages;
@@ -189,6 +194,13 @@
       if (!formats.length) { toast('请至少选择一种文件格式'); return true; }
       busy(true);
       try {
+        if (job.delivery?.case_id===0) {
+          for (const fmt of formats) {
+            const name=settings.style==='dual'?'双侧时间轴.pdf':job.artifacts.find(item=>item.name.endsWith('.'+fmt)).name;
+            await window.StellaCaseTaskResults.download(job,name,{...settings,orientation,filter,party,category});
+          }
+          return true;
+        }
         const result = await send(`${base()}/${job.id}/timeline-export-files`, 'POST', {
           revision: job.revision, style: settings.style, include_evidence: settings.include_evidence,
           orientation, formats, filter, party, category,

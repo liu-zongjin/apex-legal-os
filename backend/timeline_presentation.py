@@ -47,6 +47,8 @@ def presentation(events,settings=None):
 
 def confirmed_position(ref):
     locator=display_locator(ref['path'],ref['locator'])
+    if ref.get('verified') is False:
+        return (locator + ' · ' if locator else '') + '待核'
     return '' if any(word in locator for word in ('未取得','尚未确认','文本片段')) else locator
 
 

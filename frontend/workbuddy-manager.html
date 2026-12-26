@@ -4,156 +4,635 @@
   <meta charset="utf-8">
   <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>WorkBuddy 连接器</title>
-  <link rel="stylesheet" href="/static/style.min.css?v=10cdb2d4ee91e8a2">
+  <title>AI扩展任务中心</title>
+  <link rel="stylesheet" href="/static/style.min.css?v=8048def1692ad22d">
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=20261215settings">
   <link rel="stylesheet" href="/static/settings-return.css?v=3">
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=231e363f6a1e53fe">
   <script src="/static/color-theme.js?v=9"></script>
   <script defer src="/static/settings-return.js?v=2"></script>
-  <script defer src="/static/workbuddy-settings.js?v=5"></script>
+  <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
+  <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
+  <script defer src="/static/apex-file-picker.js?v=20261217fp1"></script>
+  <script defer src="/static/task-case-picker.js?v=165d4f81b1245399"></script>
+  <script defer src="/static/apex-case-picker.js?v=7f166d0b011ee7b6"></script>
+  <script defer src="/static/case-question-presets.js?v=e9eeeb45bf937725"></script>
+  <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
+  <script defer src="/static/workbuddy-quick.js?v=09f8a81247e96667"></script>
+  <script defer src="/static/app-source/ai-markdown.js?v=c0c5f1525f238d3c"></script>
+  <script defer src="/static/app-source/ai-word-export.js?v=9518ac45d2949951"></script>
+  <script defer src="/static/filing-review.js?v=d93d8b66e7e70c98"></script>
+  <script defer src="/static/task-workspace-pins.js?v=be4306c48969ced6"></script>
+  <script defer src="/static/task-workspace.js?v=dc96ea06063f2afe"></script>
+  <link rel="stylesheet" href="/static/task-progress.css?v=cb56419c222d0a07">
+  <script defer src="/static/task-progress.js?v=f3f57fbd51948d37"></script>
+  <script defer src="/static/case-task-results.js?v=f7e7d9d3f7d275b4"></script>
+  <link rel="stylesheet" href="/static/pleading-composer.css?v=cc7477c693235961">
+  <script defer src="/static/pleading-goals.js?v=6c741bd01ea60a8d"></script>
+  <script defer src="/static/pleading-composer.js?v=469e24b91821ed98"></script>
+  <script defer src="/static/workbuddy-tasks.js?v=0a55375f6ed7ee6a"></script>
+  <script defer src="/static/workbuddy-guide.js?v=186983e4728af0b2"></script>
+  <script defer src="/static/workbuddy-settings.js?v=124442e9f8f994eb"></script>
 </head>
 <body class="workbuddy-standalone">
   <main class="workbuddy-page">
-    <header class="workbuddy-page-header"><h1>WorkBuddy 连接器</h1><div>管理本机资料读取权限，查看连接与使用指引。</div></header>
-          <div id="settings-workbuddy-panel" class="workbuddy-panel" role="region" aria-label="WorkBuddy 授权与操作引导">
-            <section class="workbuddy-access" aria-labelledby="workbuddy-access-title">
-              <header class="workbuddy-access-head">
-                <div>
-                  <h3 id="workbuddy-access-title">本机读取权限</h3>
-                  <p>选中要让 WorkBuddy 查询的 Stella 资料。</p>
-                </div>
-                <div class="workbuddy-access-tools">
-                  <span class="workbuddy-access-state" id="workbuddy-access-state">读取状态中</span>
-                  <button class="btn-secondary" type="button" id="workbuddy-grant-all" disabled>全部授权</button>
-                </div>
-              </header>
-              <div class="workbuddy-scopes">
-                <div class="workbuddy-scope">
-                  <strong>知识库</strong>
-                  <button type="button" class="settings-switch" role="switch" aria-label="允许检索知识库" aria-checked="true" data-workbuddy-scope="knowledge"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                  <small>文章片段、已审核知识卡和本机链接</small>
-                </div>
-                <div class="workbuddy-scope">
-                  <strong>案件概况</strong>
-                  <button type="button" class="settings-switch" role="switch" aria-label="允许读取案件概况" aria-checked="false" data-workbuddy-scope="cases"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                  <small>案件名称、案号、阶段和承办法院</small>
-                </div>
-                <div class="workbuddy-scope">
-                  <strong>开庭和待办</strong>
-                  <button type="button" class="settings-switch" role="switch" aria-label="允许读取开庭和待办" aria-checked="false" data-workbuddy-scope="schedule"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                  <small>按案件或日期查看开庭和未完成待办</small>
-                </div>
-              </div>
-              <details class="workbuddy-extra-scopes">
-                <summary>更多资料权限<span id="workbuddy-extra-scope-count"></span></summary>
-                <div class="workbuddy-scopes">
-                  <div class="workbuddy-scope">
-                    <strong>文章全文与笔记</strong>
-                    <button type="button" class="settings-switch" role="switch" aria-label="允许读取文章全文与笔记" aria-checked="false" data-workbuddy-scope="article_details"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                    <small>知识库文章正文、选中文字和保存的笔记</small>
-                  </div>
-                  <div class="workbuddy-scope">
-                    <strong>当事人与联系人</strong>
-                    <button type="button" class="settings-switch" role="switch" aria-label="允许读取当事人与联系人" aria-checked="false" data-workbuddy-scope="contacts"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                    <small>委托人、对方当事人及保存的联系方式</small>
-                  </div>
-                  <div class="workbuddy-scope">
-                    <strong>办案记录与研究</strong>
-                    <button type="button" class="settings-switch" role="switch" aria-label="允许读取办案记录与研究" aria-checked="false" data-workbuddy-scope="case_records"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                    <small>案件事实、诉讼请求、台账、备忘录和研究专题</small>
-                  </div>
-                  <div class="workbuddy-scope">
-                    <strong>材料与归档</strong>
-                    <button type="button" class="settings-switch" role="switch" aria-label="允许读取材料与归档" aria-checked="false" data-workbuddy-scope="case_materials"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                    <small>材料清单、归档条目和已索引的文件正文</small>
-                  </div>
-                  <div class="workbuddy-scope">
-                    <strong>案件期限与历史待办</strong>
-                    <button type="button" class="settings-switch" role="switch" aria-label="允许读取案件期限与历史待办" aria-checked="false" data-workbuddy-scope="deadlines"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                    <small>保全、上诉、异议期限和已完成待办</small>
-                  </div>
-                  <div class="workbuddy-scope">
-                    <strong>业务费用与发票</strong>
-                    <button type="button" class="settings-switch" role="switch" aria-label="允许读取业务费用与发票" aria-checked="false" data-workbuddy-scope="business_finance"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                    <small>预支、团队费用和已保存的发票导出信息</small>
-                  </div>
-                  <div class="workbuddy-scope">
-                    <strong>文书和委托合同</strong>
-                    <button type="button" class="settings-switch" role="switch" aria-label="允许读取文书和委托合同" aria-checked="false" data-workbuddy-scope="documents"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                    <small>文书生成历史、委托范围及合同费用约定</small>
-                  </div>
-                  <div class="workbuddy-scope">
-                    <strong>已保存的记忆</strong>
-                    <button type="button" class="settings-switch" role="switch" aria-label="允许读取已保存的记忆" aria-checked="false" data-workbuddy-scope="saved_memories"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
-                    <small>手动保存并启用的个人和案件记忆</small>
-                  </div>
-                </div>
-              </details>
-              <p class="workbuddy-privacy">「全部授权」会立即启用并保存本页所有读取权限。返回内容可能交给 WorkBuddy 所用模型处理。</p>
-              <div class="workbuddy-access-footer">
-                <p id="workbuddy-status" role="status"></p>
-                <div class="workbuddy-actions">
-                  <button class="btn-secondary" type="button" id="workbuddy-revoke" hidden>撤销授权</button>
-                  <button class="btn-secondary" type="button" id="workbuddy-open-app" hidden>打开 WorkBuddy</button>
-                  <button class="btn-primary" type="button" id="workbuddy-connect">连接 WorkBuddy</button>
-                </div>
-              </div>
-              <div class="workbuddy-manual" id="workbuddy-manual" hidden>
-                <p>在「MCP 服务管理」点「添加 MCP」，把 <code>stella-local</code> 条目并入 <code>mcpServers</code>，保留原有条目，然后保存。</p>
-                <textarea id="workbuddy-config" class="form-input" aria-label="Stella 连接器配置" rows="8" readonly></textarea>
-                <div class="workbuddy-actions"><button class="btn-secondary" type="button" id="workbuddy-copy">复制配置</button></div>
-              </div>
+    <header class="workbuddy-page-header">
+      <h1><span class="ai-marks ai-dual" aria-hidden="true"><img data-logo="workbuddy" width="32" height="32" src="/static/workbuddy-brand.png" alt=""><img data-logo="codex" width="32" height="32" src="/static/codex-brand.png" alt=""></span><span class="ai-name" aria-live="polite">AI扩展任务中心</span></h1>
+      <button class="ai-switch" type="button" hidden><span class="ai-marks" aria-hidden="true"></span><span class="ai-alternate"></span></button>
+      <div class="wb-tools" hidden>
+        <a href="#wb-connect-title" id="workbuddy-access-state">正在检查</a>
+        <button type="button" id="wb-demo" class="wb-link" aria-controls="wb-trust" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2.5 5v14q5-2 9.5 1 4.5-3 9.5-1V5q-4.5-2-9.5 1v14"/></svg>连接图解</button>
+        <button class="btn-secondary" type="button" id="workbuddy-open-app">打开 WorkBuddy<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></button>
+      </div>
+    </header>
+    <div id="settings-workbuddy-panel" class="workbuddy-panel" role="region" aria-label="AI扩展任务中心">
+      <nav class="wb-nav" aria-label="任务中心导航" hidden>
+        <div class="wb-nav-main">
+          <span>工作区</span>
+          <button type="button" id="wb-manage-pins" class="wb-link" aria-label="编辑工作区" aria-haspopup="dialog" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 20l4.5-1L21 6.5a2 2 0 0 0 0-3l-.5-.5a2 2 0 0 0-3 0L5 15.5z"/></svg>编辑
+          </button>
+          <a href="#wb-quick-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V4q0-1 1-1Zm11 0h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1V4q0-1 1-1ZM4 14h5q1 0 1 1v5q0 1-1 1H4q-1 0-1-1v-5q0-1 1-1Zm11 0h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1v-5q0-1 1-1Z"/></svg>快捷操作</a>
+          <a href="#workbuddy-activity-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></svg>任务与历史</a>
+          <div id="wb-pinned" role="group" aria-label="自选操作" hidden>
+            <button type="button" id="wb-pleadings" data-workspace-action="pleadings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M16.5 4.5l3 3M10 11l7.5-7.5a2.12 2.12 0 0 1 3 3L13 14l-4 1z"/></svg>起草文书</button>
+          </div>
+        </div>
+        <div class="wb-nav-help">
+          <span>设置与帮助</span>
+          <a href="#wb-connect-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m2.7 4a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7"/></svg>连接管理</a>
+          <a href="#workbuddy-access-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 20 6v5c0 5.5-4.8 9-8 10.5C8.8 20 4 16.5 4 11V6ZM8.5 12l2.3 2.3 4.8-5"/></svg>权限设置</a>
+          <a href="#wb-phone-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18.5h2"/></svg>手机接入</a>
+          <a href="#workbuddy-guide-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2.5 5v14q5-2 9.5 1 4.5-3 9.5-1V5q-4.5-2-9.5 1v14"/></svg>使用指南</a>
+        </div>
+      </nav>
+      <div class="wb-content">
+        <dialog id="wb-pin-editor" aria-labelledby="wb-pins-title">
+          <header>
+            <div><h2 id="wb-pins-title">编辑工作区</h2><p id="wb-pins-info"></p></div>
+            <button type="button" class="wb-tool" id="wb-pins-close" aria-label="取消编辑"><i class="apex-close-icon" aria-hidden="true"></i></button>
+          </header>
+          <div class="wb-pins-body">
+            <section>
+              <h3>自选操作 <small id="wb-pins-count"></small></h3>
+              <div id="wb-pin-order"></div>
             </section>
-            <section class="workbuddy-guide" aria-labelledby="workbuddy-guide-title">
-              <header class="workbuddy-guide-head">
-                <h3 id="workbuddy-guide-title">操作引导</h3>
-                <p>点开步骤查看 WorkBuddy 实机截图和可以直接复制的问法。</p>
-              </header>
-              <details class="workbuddy-step">
-                <summary><span class="workbuddy-step-number">1</span><strong>搜索、置顶并选用 Stella 技能</strong><span class="workbuddy-disclosure" aria-hidden="true"></span></summary>
-                <div class="workbuddy-step-body">
-                  <p>打开 WorkBuddy 桌面版的「新建任务」。点击输入框左下角的「＋ → 技能」，搜索 <code>stella</code>。如果已安装 <code>stella-bridge</code>，点击该条目即可选用，也可先点右侧小图钉把技能置顶，方便下次找到。</p>
-                  <div class="workbuddy-shots">
-                    <figure><img src="/static/workbuddy-guide/installed-skill.jpg" alt="在技能菜单中搜索 stella，出现 stella-bridge 技能" loading="lazy"><figcaption>搜索并点击 stella-bridge。</figcaption></figure>
-                    <figure><img src="/static/workbuddy-guide/pin-skill.jpg" alt="stella-bridge 条目右侧的小图钉图标" loading="lazy"><figcaption>用右侧的小图钉置顶。已置顶时，图标提供取消置顶操作。</figcaption></figure>
-                  </div>
-                  <p>输入框出现 <code>stella-bridge</code> 标签后，直接在标签后提问并发送。</p>
-                  <figure class="workbuddy-single-shot workbuddy-compose-shot"><img src="/static/workbuddy-guide/compose.jpg" alt="输入框里已有 stella-bridge 技能标签，标签后输入了开庭统计问题" loading="lazy"><figcaption>选中技能后的实机截图，查询结果已裁去。</figcaption></figure>
-                </div>
-              </details>
-              <details class="workbuddy-step">
-                <summary><span class="workbuddy-step-number">2</span><strong>复制一句示例，开始查询</strong><span class="workbuddy-disclosure" aria-hidden="true"></span></summary>
-                <div class="workbuddy-step-body">
-                  <p>选中 Stella 技能后可以直接发送下面的问法。通过自定义 MCP 使用时，在问题开头加「请调用 stella-local」。请把示例编号换成自己的案件编号，并启用相应读取权限。</p>
-                  <div class="workbuddy-examples">
-                    <div><strong>知识库</strong><p id="workbuddy-prompt-knowledge">在 Stella 知识库里检索股东出资，给我 3 条相关资料并附 Stella 来源链接。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-knowledge" aria-label="复制知识库示例">复制</button></div>
-                    <div><strong>案件</strong><p id="workbuddy-prompt-case">查询 Stella 中案件编号 A017 的案号、审理阶段和承办法院，附上 Stella 案件链接。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-case" aria-label="复制案件示例">复制</button></div>
-                    <div><strong>开庭统计</strong><p id="workbuddy-prompt-schedule">统计 Stella 中上两个完整自然月的庭审活动，按月份和活动类型列出数量，另列其中的开庭次数。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-schedule" aria-label="复制开庭统计示例">复制</button></div>
-                    <div><strong>办案记录</strong><p id="workbuddy-prompt-ledger">查一下 Stella 中案件编号 A017 最近的台账和备忘录，按时间整理并附 Stella 链接。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-ledger" aria-label="复制办案记录示例">复制</button></div>
-                  </div>
-                  <p class="workbuddy-copy-status" id="workbuddy-guide-copy-status" role="status"></p>
-                </div>
-              </details>
-              <details class="workbuddy-step">
-                <summary><span class="workbuddy-step-number">3</span><strong>找不到技能？使用 stella-local 自定义连接器</strong><span class="workbuddy-disclosure" aria-hidden="true"></span></summary>
-                <div class="workbuddy-step-body">
-                  <p>本页的读取开关管理 <code>stella-local</code>。<code>stella-bridge</code> 是单独安装的技能，使用它原有的数据接口。想要按本页权限查询，请在任务中明确指定 <code>stella-local</code>。</p>
-                  <p>在 WorkBuddy 左侧点「专家·技能·连接器 → 连接器」，再点右上角的「自定义连接器」。在「MCP 服务管理」找到 <code>stella-local</code>，按提示信任并打开开关。新增权限保存后，如暂时看不到新工具，请重新打开 WorkBuddy。</p>
-                  <div class="workbuddy-shots workbuddy-entry-shots">
-                    <figure><img src="/static/workbuddy-guide/sidebar.jpg" alt="WorkBuddy 左侧导航中的专家、技能、连接器及其连接器入口" loading="lazy"><figcaption>侧栏入口 · 腾讯设计实机截图</figcaption></figure>
-                    <figure><img src="/static/workbuddy-guide/custom.jpg" alt="WorkBuddy 连接器页右上角的自定义连接器按钮" loading="lazy"><figcaption>连接器页右上角 · 腾讯设计实机截图</figcaption></figure>
-                  </div>
-                  <figure class="workbuddy-single-shot"><img src="/static/workbuddy-guide/enabled.jpg" alt="MCP 服务管理窗口内示例条目右侧的启用开关" loading="lazy"><figcaption>Ardot 为腾讯设计截图中的示例。请找自己的 stella-local 条目。</figcaption></figure>
-                  <details class="workbuddy-guide-troubleshoot">
-                    <summary>为什么在「＋ → 连接器」中搜不到？</summary>
-                    <p>这个搜索框不会列出自定义 MCP。请在「MCP 服务管理」确认启用，然后回到新建任务，直接发问。</p>
-                    <figure class="workbuddy-single-shot"><img src="/static/workbuddy-guide/connector-search.jpg" alt="从输入框连接器菜单搜索 stella，显示未找到连接器" loading="lazy"></figure>
-                  </details>
-                </div>
-              </details>
+            <section>
+              <input type="search" placeholder="搜索可添加的操作" id="wb-pin-search" aria-label="搜索可添加的操作" autocomplete="off">
+              <div id="wb-pin-options"></div>
             </section>
           </div>
+          <footer>
+            <button type="button" id="wb-pins-reset" class="wb-link">恢复默认</button>
+            <small id="wb-pins-feedback" role="status"></small>
+            <button type="button" class="btn-secondary" id="wb-pins-cancel">取消</button>
+            <button type="button" class="btn-primary" id="wb-pins-save">完成</button>
+          </footer>
+        </dialog>
+        <div id="wb-loading" role="status">正在检查本机连接…</div>
+        <p id="workbuddy-status" role="status"></p>
+        <section class="wb-connection cx-connect" aria-labelledby="cx-connect-title" hidden>
+          <div class="cx-heading"><img src="/static/codex-brand.png" width="52" height="52" alt="">
+            <div><h2 id="cx-connect-title" tabindex="-1">连接 Codex</h2><p id="cx-status" role="status"></p></div>
+          </div>
+          <ol class="wb-steps">
+            <li><strong>在本机安装 Codex</strong><p>使用支持隔离会话的桌面应用或 <a href="https://developers.openai.com/codex/cli/" target="_blank" rel="noopener noreferrer">Codex CLI ↗</a>。Windows 请安装本机版本。</p></li>
+            <li><strong>登录并检查账号</strong><p>可沿用 Codex 已登录的账号。ChatGPT 按套餐计量，API Key 按用量计费。Stella 不保存登录凭据。</p></li>
+            <li><strong>选择资料权限</strong><p>任务要求、所选材料和授权查询结果会交给 Codex 模型处理，可能发送至云端。只添加可分享的资料。写入前由你确认。</p></li>
+          </ol>
+          <div class="workbuddy-actions">
+            <button type="button" id="cx-check" class="btn-primary">检查 Codex 连接</button>
+            <button type="button" id="cx-login" class="btn-secondary" hidden>使用 ChatGPT 登录</button>
+            <a id="cx-auth" target="_blank" rel="noopener noreferrer" hidden>前往官方登录，完成后请重新检查 ↗</a>
+            <button type="button" id="cx-access" class="btn-secondary">选择权限</button>
+            <button type="button" id="cx-start" class="btn-primary" hidden>开始任务</button>
+          </div>
+          <p id="cx-usage"></p>
+          <p class="wb-intro">新任务默认使用原生模式，可使用 Codex 的终端、联网检索和已授权插件。敏感材料可选隔离模式。完全访问须按任务确认。关闭任务页后可继续执行。会话在本机临时保留 2 小时，重启本地服务后清除。操作记录保留摘要和保存回执。</p>
+          <div id="cx-bridge" class="wb-sheet" hidden></div>
+          <div id="cx-revoke-slot"></div>
+        </section>
+        <section class="wb-connection" aria-labelledby="wb-connect-title" hidden>
+          <ol class="wb-progress" aria-label="设置进度">
+            <li>连接应用</li><li>选择权限</li><li>快捷操作</li>
+          </ol>
+          <div class="wb-emblem" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M10 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m2.7 4a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7"/></svg>
+          </div>
+          <h2 id="wb-connect-title" tabindex="-1">连接 WorkBuddy 与 Stella</h2>
+          <p id="wb-connect-intro"></p>
+          <div class="workbuddy-actions">
+            <button class="btn-primary" type="button" id="workbuddy-connect">连接 WorkBuddy</button>
+            <button class="btn-secondary" type="button" id="wb-check">重新检查</button>
+          </div>
+          <p id="wb-connect-note"></p>
+          <a id="wb-download" href="https://www.workbuddy.cn/" target="_blank" rel="noopener noreferrer">还没安装？前往 WorkBuddy 官网 ↗</a>
+          <p id="wb-trust-note" hidden>首次使用，请在 WorkBuddy 的「自定义连接器」中信任并启用 <code>stella-local</code>。<a href="#wb-trust">查看图解</a></p>
+          <details class="workbuddy-manual" id="workbuddy-manual" hidden>
+            <summary>无法自动连接？手动添加配置</summary>
+            <p>在 WorkBuddy 打开「连接器 → 自定义连接器」，在「MCP 服务管理」点「添加 MCP」，把 <code>stella-local</code> 条目并入 <code>mcpServers</code>，保留原有条目，然后保存。</p>
+            <textarea id="workbuddy-config" class="form-input" aria-label="Stella 连接器配置" rows="8" readonly></textarea>
+            <div class="workbuddy-actions"><button class="btn-secondary" type="button" id="workbuddy-copy">复制配置</button></div>
+          </details>
+          <div id="wb-revoke-slot"></div><div class="wb-revoke" hidden>
+            <button class="wb-link" type="button" id="workbuddy-revoke" aria-expanded="false">撤销授权</button>
+            <div id="wb-confirm" hidden>
+              <p id="ai-revoke-note">撤销后，本机连接器将无法读写 Stella。已有资料、操作记录和独立技能的登录不受影响。</p>
+              <div class="workbuddy-actions">
+                <button type="button" class="btn-secondary" id="wb-cancel">取消</button>
+                <button type="button" class="btn-secondary" id="wb-revoke-confirm">确认撤销</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="workbuddy-quick" id="wb-quick" data-wb-quick aria-labelledby="wb-quick-title" hidden>
+          <div id="ai-welcome" hidden>
+            <h2>选择智能体，开始第一项任务</h2>
+            <div class="ai-choices">
+              <button type="button" data-setup="workbuddy"><img width="18" height="18" src="/static/workbuddy-brand.png" alt=""><span><strong>连接 WorkBuddy</strong><small>前往桌面端发送任务，也可从手机分享资料</small></span></button>
+              <button type="button" data-setup="codex"><img width="18" height="18" src="/static/codex-brand.png" alt=""><span><strong>连接 Codex</strong><small>在 Stella 内查看进度、补充要求和确认写入</small></span></button>
+            </div>
+          </div>
+          <div id="wb-task-home" hidden>
+            <div class="wb-onboard" id="wb-first-use" hidden></div>
+            <div class="wb-ask-line">
+              <h2 id="wb-ask">新任务</h2>
+              <div id="wb-draft-actions" hidden>
+                <button type="button" class="wb-link" id="wb-draft-hub" hidden>案件中台</button>
+              </div>
+              <div id="wb-speed" role="group" aria-label="本机速览">
+                <span>本机速览</span>
+                <button type="button" class="wb-link" data-preview="today" aria-controls="wb-preview">今日安排</button>
+                <button type="button" class="wb-link" data-preview="recent" aria-controls="wb-preview">最近收录</button>
+              </div>
+            </div>
+            <div id="wb-preview" class="wb-sheet" hidden></div>
+            <div id="wb-draft-choice" class="wb-compose-tools" role="status" hidden></div>
+            <div id="wb-compose" role="group" aria-labelledby="wb-ask">
+              <ol id="wb-filing-steps" aria-label="操作步骤" hidden></ol>
+              <div id="wb-guide" hidden></div>
+              <template id="wb-filing-start">
+                <div class="wb-filing-intro">
+                  <svg class="wb-folder-art" viewBox="0 0 84 68" aria-hidden="true">
+                    <path d="M9 42V14a6 6 0 0 1 6-6h18l8 8h28a6 6 0 0 1 6 6v20Z" fill="var(--kb-theme-soft)"/>
+                    <g transform="rotate(-7 43 31)">
+                      <rect x="21" y="6" width="43" height="48" rx="5" fill="var(--extension-surface)"/>
+                      <path d="M30 16h15M30 23h25M30 30h21"/>
+                    </g>
+                    <path d="M5 34a5 5 0 0 1 5-6h64a5 5 0 0 1 5 6l-5 23a6 6 0 0 1-6 5H16a6 6 0 0 1-6-5Z" fill="var(--kb-theme-surface)"/>
+                    <path d="M36 45h12m-6-6v12" stroke-width="2.6"/>
+                  </svg>
+                  <h3>选择立案材料所在的文件夹</h3>
+                  <p></p>
+                  <div class="wb-filing-actions"></div>
+                  <small>支持 PDF、DOCX 和图片。选取后仅在本机列出文件，确认前不会发送。</small>
+                </div>
+              </template>
+              <div class="wb-context">
+                <div class="wb-chips" id="wb-chips"></div>
+                <button type="button" id="wb-study-toggle" aria-expanded="false" aria-controls="wb-options" hidden>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
+                  检索设置<span id="wb-summary"></span><i class="wb-chevron" aria-hidden="true"></i>
+                </button>
+              </div>
+              <div class="wb-chips" id="wb-materials"></div>
+              <div id="wb-scope" hidden></div>
+              <div id="wb-options" hidden></div>
+              <div class="wb-request-line">
+                <textarea rows="2" id="wb-request" aria-label="交给 WorkBuddy 的任务" aria-describedby="wb-guidance" placeholder="输入任务要求，或拖入文件、文件夹…"></textarea>
+              </div>
+              <div class="wb-compose-tools" id="wb-toolbar" role="group" aria-label="任务工具与发送">
+                <input type="file" id="wb-files" multiple hidden accept=".pdf,.docx,.jpg,.jpeg,.png,.txt,.md,.csv">
+                <button type="button" id="wb-attach" class="wb-tool" aria-expanded="false">添加材料</button>
+                <button type="button" id="wb-relate" class="wb-tool" aria-controls="wb-case-select" aria-expanded="false">关联案件</button>
+                <div id="wb-case-select" class="wb-flyout" role="group" aria-label="选择案件" hidden>
+                  <input id="wb-case-search" type="text" maxlength="120" placeholder="浏览在办案件，或按案名、案号筛选" aria-label="搜索关联案件" autocomplete="off">
+                  <div id="wb-case-options"></div>
+                </div>
+                <button type="button" id="wb-presets" class="wb-tool" aria-controls="wb-library" aria-expanded="false">预置问题<i class="wb-chevron" aria-hidden="true"></i></button>
+                <div id="wb-library" class="wb-flyout" role="group" aria-label="预置问题" hidden>
+                  <div class="wb-categories" role="group" aria-label="问题分类"></div>
+                  <div class="wb-study-list"></div>
+                </div>
+                <button type="button" id="wb-public" class="wb-tool" aria-pressed="false">类案检索</button>
+                <button type="button" id="wb-filing-more" class="wb-link" aria-expanded="false" aria-controls="wb-extra-tools wb-models cx-models" hidden>更多设置<i class="wb-chevron" aria-hidden="true"></i></button>
+                <div class="wb-send-group">
+                  <div id="cx-models" class="cx-pickers" role="group" aria-label="本次 Codex 设置" hidden></div>
+                  <div id="wb-models" class="cx-pickers" role="group" aria-label="本次 WorkBuddy 设置" hidden>
+                    <button type="button" class="wb-tool" aria-label="选择 WorkBuddy 模型" aria-expanded="false"><span></span><i class="wb-chevron"></i></button>
+                  </div>
+                  <button type="button" class="wb-tool" id="wb-copy-task" aria-label="复制本次任务指令" title="复制本次任务指令，粘贴时需自行选择模型"><span>复制指令</span></button>
+                  <div class="wb-dispatch">
+                    <button type="button" class="wb-quick-back" id="wb-filing-back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5.5 8.5 12l6.5 6.5"/></svg>返回快捷操作</button>
+                    <button type="button" class="btn-primary" id="wb-send">交给 WorkBuddy</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div id="wb-suggestions" class="wb-compose-tools" hidden></div>
+            <div id="wb-after-compose">
+              <div id="wb-guidance">
+                <div id="cx-guidance">
+                  <div class="cx-mode-picker">
+                    <button type="button" class="wb-link" id="cx-mode" aria-expanded="false">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5c0 5 4 8 8 10 4-2 8-5 8-10V6Z"/></svg>
+                      <span></span><i class="wb-chevron" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                  <span id="cx-hint"></span>
+                </div>
+                <span id="wb-hint"></span>
+              </div>
+              <div id="wb-extra-tools" role="group" aria-label="指令、文书版式与结果保存">
+                <button type="button" class="wb-link" id="wb-templates" aria-expanded="false" aria-controls="wb-draft-panel">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1Z"/></svg>我的指令</button>
+                <button type="button" class="wb-link" id="wb-layout" aria-haspopup="dialog"><span>文书版式</span></button>
+                <button type="button" class="wb-link" id="wb-keep" aria-controls="wb-draft-panel" aria-expanded="false">
+                  <span>结果保存</span><span id="wb-period">临时使用</span><i class="wb-chevron" aria-hidden="true"></i>
+                </button>
+              </div>
+            </div>
+            <div id="wb-draft-panel" class="wb-sheet" hidden></div>
+            <p id="wb-prepare-status" role="status" hidden></p>
+            <div id="wb-prepared" hidden></div>
+            <section id="wb-attention" aria-label="待我处理" hidden></section>
+          </div>
+          <header class="workbuddy-access-head">
+            <h2 id="wb-quick-title" tabindex="-1">快捷操作中心</h2>
+            <div id="wb-category-slot" hidden></div>
+            <button type="button" class="wb-link" id="wb-defaults" aria-pressed="false" aria-controls="wb-grid" hidden>默认模型</button>
+            <button type="button" class="wb-link" id="wb-customize" aria-expanded="false" aria-controls="wb-grid wb-arrange" hidden>自定义常用</button>
+            <div class="wb-search" role="search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+              <input id="wb-search" type="text" aria-label="搜索全部快捷操作" placeholder="搜索全部操作" autocomplete="off">
+              <button type="button" id="wb-clear" aria-label="清除搜索" hidden><i class="apex-close-icon" aria-hidden="true"></i></button>
+            </div>
+          </header>
+          <p class="wb-intro" id="wb-note">选择操作，在 WorkBuddy 新任务中预填指令。补充材料后，由你发送。</p>
+          <div class="wb-categories" role="group" aria-label="快捷操作分类" id="wb-categories"></div>
+          <p id="wb-results" role="status" hidden></p>
+          <p id="wb-defaults-status" class="wb-intro" role="status" hidden></p>
+          <div id="wb-grid" class="wb-grid"></div>
+          <div id="wb-arrange" hidden>
+            <div class="workbuddy-access-head">
+              <strong>添加到常用</strong>
+              <span id="wb-pin-count" role="status"></span>
+              <button type="button" class="wb-link" id="wb-reset-pins">恢复默认</button>
+              <button type="button" class="wb-link" id="wb-cancel-pins">取消</button>
+            </div>
+            <div id="wb-pin-choices"></div>
+          </div>
+          <p data-wb-feedback role="status" hidden></p>
+          <p class="wb-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h12v12H9zM15 6V3H3v12h3"/></svg>已有草稿？点操作旁的复制按钮，保留原来的内容。</p>
+          <section id="wb-recent" aria-labelledby="wb-recent-title" hidden>
+            <header class="workbuddy-access-head">
+              <h3 id="wb-recent-title">最近任务</h3>
+              <button class="wb-link" id="wb-refresh-tasks" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6"/></svg>刷新任务</button>
+              <a href="#workbuddy-activity-title">任务与历史<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></a>
+            </header>
+            <div id="wb-task-list"></div>
+            <button class="wb-link" type="button" id="wb-more-tasks" hidden>在「任务与历史」中查看更多 ›</button>
+            <section id="wb-detail" tabindex="-1" aria-label="任务详情" hidden></section>
+          </section>
+          <p class="wb-tips" id="wb-article-note" hidden>Stella 保留网页格式并核对引文。WorkBuddy 生成目录、摘要和待审核的关联知识，连接器在本机生成向量，无需配置 AI API。</p>
+          <div class="wb-tips" id="wb-embedding" hidden>
+            <div class="wb-setup">
+              <div><h3 id="wb-embedding-title" tabindex="-1">本机向量化</h3>
+                <p id="wb-embedding-status" role="status"></p>
+              </div>
+              <button type="button" class="btn-secondary" id="wb-install-model" aria-describedby="wb-embedding-status">下载向量模型（约 24 MB）</button>
+            </div>
+          </div>
+        </section>
+        <section class="wb-mobile" id="wb-phone" data-wb-quick aria-labelledby="wb-phone-title" hidden>
+          <h2 id="wb-phone-title" tabindex="-1">手机接入</h2>
+          <p class="wb-intro">用手机分享文章、文书或待办，让这台电脑上的 Stella 接收。Stella 按网页原格式收录正文。WorkBuddy 生成智能目录、摘要和关联知识，并由连接器在本机生成向量。<a id="wb-phone-embedding-link" href="#wb-embedding-title" hidden>设置本机向量化 ↗</a></p>
+          <div class="wb-setup">
+            <div><h3>Stella 随手记</h3>
+              <p>已有置顶任务？复制指令到原对话，发送一次即可更新。</p>
+            </div>
+            <div class="wb-phone-buttons">
+              <button type="button" class="btn-primary" data-wb-start="phone">在 WorkBuddy 准备随手记</button>
+              <button type="button" class="btn-secondary" id="wb-copy-phone">仅复制指令</button>
+            </div>
+          </div>
+          <ol class="wb-steps">
+            <li><strong>电脑上置顶任务</strong><p>发送预填指令，等 WorkBuddy 回复可用权限。把这条任务置顶，方便手机找到。</p></li>
+            <li><strong>允许手机连接</strong><p>点电脑 WorkBuddy 左下角的设备图标，选「移动端 App」，开启「允许移动设备远程连接」。电脑需保持联网、唤醒。</p></li>
+            <li><strong>手机上选这台电脑</strong><p>用同一账号登录 WorkBuddy App，在侧栏顶部选择这台电脑，打开置顶任务。云端模式无法访问本机 Stella。</p></li>
+          </ol>
+          <div class="wb-phone-examples" id="wb-examples"></div>
+          <p class="wb-tips">公开判决按知识收录。遇到模板、培训通知或用途不清的材料，先在 WorkBuddy 点选。收到记录编号才算写入成功。电脑上的本机链接请回电脑打开。<a href="https://www.workbuddy.cn/docs/workbuddyapp/features/Multidevice" target="_blank" rel="noopener noreferrer">查看官方连接图解 ↗</a></p>
+          <p data-wb-feedback role="status" hidden></p>
+        </section>
+        <section class="workbuddy-activity" aria-labelledby="workbuddy-activity-title" hidden>
+          <header class="workbuddy-access-head wb-history-head">
+            <h2 id="workbuddy-activity-title" tabindex="-1">任务与历史</h2>
+            <div class="wb-history-case">
+              <button type="button" id="wb-history-case" aria-controls="wb-history-case-panel" aria-expanded="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12a23 23 0 0 0 18 0M12 13v2"/></svg>
+                <span>全部案件</span><small></small>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <button type="button" id="wb-history-case-clear" aria-label="清除案件筛选" title="清除案件筛选" hidden><i class="apex-close-icon apex-close-icon-sm" aria-hidden="true"></i></button>
+            </div>
+            <div class="wb-search" role="search" aria-label="任务与历史">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+              <input id="wb-history-search" type="text" aria-label="搜索操作明细" maxlength="160" autocomplete="off" spellcheck="false">
+              <button type="button" id="wb-history-clear" aria-label="清空搜索" hidden><i class="apex-close-icon apex-close-icon-sm" aria-hidden="true"></i></button>
+            </div>
+          </header>
+          <div id="wb-history-case-panel" class="wb-sheet" hidden>
+            <input id="wb-history-case-search" class="form-input" type="text" autocomplete="off" maxlength="160" spellcheck="false" placeholder="按案名、案号或当事人查找在办案件" aria-label="按案名、案号或当事人查找在办案件">
+            <div id="wb-history-case-menu"></div>
+          </div>
+          <div class="wb-history-bar">
+            <div id="wb-journal-tabs" class="wb-categories" role="group" aria-label="任务与历史分类">
+              <button type="button" value="all">任务对话</button>
+              <button type="button" value="saved">本机保存</button>
+              <button type="button" value="receipts">操作明细</button>
+            </div>
+            <div id="wb-task-states" class="wb-filter-options" role="group" aria-label="任务状态" hidden>
+              <button type="button" value="all" aria-pressed="true">全部</button>
+              <button type="button" value="pending" aria-pressed="false">待我处理</button>
+              <button type="button" value="running" aria-pressed="false">进行中</button>
+              <button type="button" value="done" aria-pressed="false">已完成</button>
+            </div>
+            <button type="button" class="wb-history-tool" id="wb-stars" aria-pressed="false" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5 1-4.7 4.6 1.1 6.4-5.8-3-5.8 3 1.1-6.4-4.7-4.6 6.5-1Z"/></svg>仅看收藏
+            </button>
+            <div class="wb-history-tools">
+              <button type="button" class="wb-history-tool" id="wb-history-filter" aria-expanded="false" aria-controls="wb-history-filters">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>筛选
+              </button>
+              <button type="button" class="wb-history-tool" id="workbuddy-refresh" aria-label="刷新记录" title="刷新记录">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="wb-history-filters" class="wb-sheet" hidden>
+            <div id="wb-receipt-filters">
+              <div class="wb-filter-options" id="wb-activity-categories" role="group" aria-label="业务分类" data-workbuddy-filter="category" hidden></div>
+              <div class="wb-filter-options" role="group" aria-label="操作类型" data-workbuddy-filter="kind">
+                <button type="button" value="all" aria-pressed="true">全部类型</button>
+                <button type="button" value="read" aria-pressed="false">读取</button>
+                <button type="button" value="write" aria-pressed="false">写入</button>
+                <button type="button" value="connection" aria-pressed="false">连接</button>
+              </div>
+              <div class="wb-filter-options" role="group" aria-label="执行状态" data-workbuddy-filter="status">
+                <button type="button" value="all" aria-pressed="true">全部状态</button>
+                <button type="button" value="success" aria-pressed="false">成功</button>
+                <button type="button" value="failed" aria-pressed="false">失败</button>
+                <button type="button" value="running" aria-pressed="false">执行中</button>
+              </div>
+            </div>
+            <div id="wb-task-filters" hidden>
+              <div class="wb-filter-options" id="wb-task-types" role="group" aria-label="任务类型"></div>
+              <div class="wb-history-dates" role="group" aria-label="创建日期">
+                <span>创建日期</span>
+                <input id="wb-history-from" type="text" placeholder="起始 YYYY-MM-DD" aria-label="起始日期" maxlength="10" autocomplete="off">
+                <span>至</span>
+                <input id="wb-history-to" type="text" placeholder="截止 YYYY-MM-DD" aria-label="截止日期" maxlength="10" autocomplete="off">
+              </div>
+            </div>
+          </div>
+          <div id="wb-applied" hidden>
+            <span></span><button type="button" class="wb-link" id="wb-reset-filters">清除筛选</button>
+          </div>
+          <p id="workbuddy-activity-message" role="status"></p>
+          <div id="wb-journal" role="region" hidden></div>
+          <div id="wb-receipts">
+            <ol id="workbuddy-activity-list" aria-label="操作记录" tabindex="-1"></ol>
+          </div>
+          <footer class="workbuddy-pagination" hidden>
+            <p id="workbuddy-page-range" role="status"></p>
+            <button type="button" class="btn-secondary" id="workbuddy-previous">上一页</button>
+            <button type="button" class="btn-secondary" id="workbuddy-next">下一页</button>
+          </footer>
+        </section>
+        <section class="workbuddy-access" aria-labelledby="workbuddy-access-title" hidden>
+          <header class="workbuddy-access-head">
+            <h2 id="workbuddy-access-title" tabindex="-1">权限设置</h2>
+          </header>
+          <p id="wb-access-block" hidden>请先完成本机连接，再开启权限。<a href="#wb-connect-title">前往连接管理</a></p>
+          <p class="wb-intro" id="wb-access-intro"></p>
+          <p class="wb-intro" id="wb-enable-tip" hidden>首次使用，请在 WorkBuddy 的「连接器 → 自定义连接器」中信任并启用 <code>stella-local</code>。<a href="#wb-trust">查看图解</a></p>
+          <div class="wb-preset">
+            <div>
+              <h3>全部权限 · 11 项读取与 4 项新增</h3>
+              <p id="ai-all-note">允许读取联系人、费用、记忆等资料，查询结果可能交由 WorkBuddy 的模型处理。允许直接建案、收录文章、新增待办和归档材料。通过任务中心交接的建案草稿仍需你确认。</p>
+            </div>
+            <button type="button" class="btn-primary" id="wb-grant-everything" disabled>一键开启全部权限</button>
+          </div>
+          <div class="wb-permission-bar">
+            <p id="wb-selection" role="status"></p>
+            <div class="workbuddy-actions">
+              <button class="wb-link" type="button" id="wb-discard" hidden>还原选择</button>
+              <button class="btn-primary" type="button" id="wb-save">保存权限</button>
+            </div>
+          </div>
+          <header class="workbuddy-access-head workbuddy-scope-heading">
+            <h3>读取资料</h3>
+            <button class="wb-link" type="button" id="workbuddy-grant-all" disabled>授权全部读取</button>
+          </header>
+          <p class="workbuddy-privacy">授权全部读取会立即保存 11 项读取权限，不改变已保存的新增权限。</p>
+          <div class="workbuddy-scopes">
+            <div class="workbuddy-scope">
+              <strong>知识库</strong>
+              <button type="button" class="settings-switch" role="switch" aria-label="允许检索知识库" aria-checked="true" data-workbuddy-scope="knowledge"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+              <small>文章片段、已审核知识卡和本机链接</small>
+            </div>
+            <div class="workbuddy-scope">
+              <strong>案件概况</strong>
+              <button type="button" class="settings-switch" role="switch" aria-label="允许读取案件概况" aria-checked="false" data-workbuddy-scope="cases"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+              <small>案件名称、案号、阶段和承办法院</small>
+            </div>
+            <div class="workbuddy-scope">
+              <strong>开庭和待办</strong>
+              <button type="button" class="settings-switch" role="switch" aria-label="允许读取开庭和待办" aria-checked="false" data-workbuddy-scope="schedule"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+              <small>按案件或日期查看开庭和未完成待办</small>
+            </div>
+          </div>
+          <details class="workbuddy-extra-scopes">
+            <summary>更多读取权限<span id="workbuddy-extra-scope-count"></span></summary>
+            <div class="workbuddy-scopes">
+              <div class="workbuddy-scope">
+                <strong>文章全文与笔记</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许读取文章全文与笔记" aria-checked="false" data-workbuddy-scope="article_details"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>最近收录、文章正文、选中文字和保存的笔记</small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>当事人与联系人</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许读取当事人与联系人" aria-checked="false" data-workbuddy-scope="contacts"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>委托人、对方当事人及保存的联系方式</small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>办案记录与研究</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许读取办案记录与研究" aria-checked="false" data-workbuddy-scope="case_records"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>案件事实、诉讼请求、台账、备忘录和研究专题</small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>材料与归档</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许读取材料与归档" aria-checked="false" data-workbuddy-scope="case_materials"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>材料清单、归档、已索引正文，以及任务中主动授权范围内的原件正文和页图</small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>案件期限与历史待办</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许读取案件期限与历史待办" aria-checked="false" data-workbuddy-scope="deadlines"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>保全、上诉、异议期限和已完成待办</small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>业务费用与发票</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许读取业务费用与发票" aria-checked="false" data-workbuddy-scope="business_finance"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>预支、团队费用和已保存的发票导出信息</small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>文书和委托合同</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许读取文书和委托合同" aria-checked="false" data-workbuddy-scope="documents"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>文书生成历史、委托范围及合同费用约定</small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>已保存的记忆</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许读取已保存的记忆" aria-checked="false" data-workbuddy-scope="saved_memories"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>手动保存并启用的个人和案件记忆</small>
+              </div>
+            </div>
+          </details>
+          <div class="workbuddy-writes">
+            <h3>新增资料</h3>
+            <p>可直接新增以下内容，不能删除或覆盖已有资料。</p>
+            <div class="workbuddy-scopes">
+              <div class="workbuddy-scope">
+                <strong>新建案件</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许新建案件" aria-checked="false" data-workbuddy-scope="create_case"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>分栏保存当事人、案号和请求。新主体会建档，同名档案不覆盖。</small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>新增知识库文章</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许新增知识库文章" aria-checked="false" data-workbuddy-scope="create_article"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>支持公开链接或最多 20 万字的正文。Stella 保留网页格式，所选智能体生成目录、摘要和关联知识。<a id="wb-embedding-link" href="#wb-embedding-title" hidden>设置本机向量化 ↗</a></small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>新增待办</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许新增待办" aria-checked="false" data-workbuddy-scope="create_todo"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>仅在 Stella 中新增，不主动同步到系统日历</small>
+              </div>
+              <div class="workbuddy-scope">
+                <strong>添加案件材料</strong>
+                <button type="button" class="settings-switch" role="switch" aria-label="允许添加案件材料" aria-checked="false" data-workbuddy-scope="add_material"><span class="settings-switch-thumb" aria-hidden="true"></span></button>
+                <small>写入已绑定目录的在办案件，单件不超过 4 MiB</small>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="workbuddy-guide" aria-labelledby="workbuddy-guide-title" hidden>
+          <div class="wb-guide-heading">
+            <h2 id="workbuddy-guide-title" tabindex="-1">使用指南</h2>
+            <div class="wb-guide-links">
+              <a href="#wb-guide-daily">日常任务</a>
+              <a href="#wb-guide-prompts">示例指令</a>
+              <a href="#wb-guide-help">常见问题</a>
+            </div>
+          </div>
+          <details id="wb-trust" open>
+            <summary>连接并验证 WorkBuddy<i class="wb-chevron" aria-hidden="true"></i></summary>
+            <div class="wb-guide-state">
+              <div>
+                <p id="wb-guide-status">登录电脑上的 WorkBuddy，再到「连接管理」添加连接器。</p>
+                <p>首次点「连接 WorkBuddy」仅开放知识库检索。其他资料可在<a href="#workbuddy-access-title">权限设置</a>中按需开启。</p>
+              </div>
+              <a href="#wb-connect-title" id="wb-guide-connect">前往连接管理</a>
+              <button class="btn-secondary" id="wb-guide-open" type="button" hidden>去 WorkBuddy 核对 ↗</button>
+            </div>
+            <div id="wb-guide-map"></div>
+            <div class="wb-guide-check">
+              <h3>试一下连接</h3>
+              <p>在 WorkBuddy 新建任务，粘贴下方指令并发送。无需附上案件材料。</p>
+              <div class="wb-guide-prompt">
+                <p id="workbuddy-prompt-check">请只调用 stella-local 的 stella_list_readable_data，告诉我调用是否成功。不要读取文章或案件，也不要新增资料。</p>
+                <button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-check">复制测试指令</button>
+              </div>
+              <p>在 WorkBuddy 查看工具调用结果。调用成功就表示连接可用，即使扩展权限列表为空也正常。<a href="#wb-guide-help">调用失败怎么办？</a></p>
+            </div>
+          </details>
+
+          <div class="wb-guide-section">
+            <h3 id="wb-guide-daily" tabindex="-1">从 Stella 发起任务</h3>
+            <ol class="wb-guide-route">
+              <li><strong>在 Stella 提要求</strong><p>从<a href="#wb-quick-title">快捷操作</a>选择任务，或直接输入要求。关联案件或拖入附件后，先核对可用材料范围。</p></li>
+              <li><strong>到 WorkBuddy 发送</strong><p>点「交给 WorkBuddy」，再检查预填指令并发送。也可点「复制指令」，把含任务编号的指令粘贴到已有对话。</p></li>
+              <li><strong>回 Stella 取结果</strong><p>在<a href="#workbuddy-activity-title">任务与历史</a>查看进度。临时任务从创建起保留 30 分钟，需要留存的成果请及时保存到本机。</p></li>
+            </ol>
+            <p>附件最多 1000 份，合计不超过 64 MiB。文件名、内容和查询结果可能交给云端模型处理，只添加允许分享的材料。</p>
+            <dl class="wb-guide-tasks">
+              <dt>编辑工作区</dt><dd>点快捷操作卡片上的图钉，将操作添加到「任务与历史」下方。点工作区右上角的「编辑」可增减和排序。WorkBuddy 和 Codex 分别保存。</dd>
+              <dt>起草文书</dt><dd>在案件中台点「起草文书」，写明要起草的文书和重点，核对我方身份、文书种类与材料。可先审阅方案，也可直接生成初稿。</dd>
+              <dt>从材料建案</dt><dd>添加起诉状等材料，等草稿交回后核对信息，点选委托人或暂不指定，再确认建案。原件需另行归档。</dd>
+              <dt>类案检索</dt><dd>输入争议焦点，或关联案件后选「预置问题」。在「检索设置」中选来源和立场。使用专业案例库还需在 WorkBuddy 授权。</dd>
+              <dt>一张网自动化立案</dt><dd>选择立案类型和目录，核对文件再发送。待材料识别完成，检查字段与原件，确认后自行写入官网草稿。</dd>
+              <dt>从手机分享</dt><dd>打开<a href="#wb-phone-title">手机接入</a>，在电脑上准备「Stella 随手记」，再从手机切换到这台电脑的置顶任务。</dd>
+            </dl>
+          </div>
+
+          <div class="wb-guide-section">
+            <h3 id="wb-guide-prompts" tabindex="-1">在 WorkBuddy 对话中直接提问</h3>
+            <p>复制示例后换成自己的关键词或案件编号。示例和卡片上的「复制通用提示词」都不含本次任务编号或材料。</p>
+            <details>
+              <summary>查询资料 · 5 个示例<i class="wb-chevron" aria-hidden="true"></i></summary>
+              <div class="workbuddy-examples">
+                <div><strong>知识库</strong><p id="workbuddy-prompt-knowledge">请调用 stella-local，检索知识库中有关股东出资的资料，列出 3 条并附 Stella 来源链接。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-knowledge" aria-label="复制知识库示例">复制</button></div>
+                <div><strong>最近收录 · 需开启文章全文与笔记</strong><p id="workbuddy-prompt-recent">请调用 stella-local，按入库时间从新到旧列出最近收录的三篇文章，附上标题、时间和链接。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-recent" aria-label="复制最近收录示例">复制</button></div>
+                <div><strong>案件概况</strong><p id="workbuddy-prompt-case">请调用 stella-local，查询案件编号 A017 的案号、审理阶段和承办法院，附上 Stella 案件链接。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-case" aria-label="复制案件示例">复制</button></div>
+                <div><strong>开庭统计 · 需开启开庭和待办</strong><p id="workbuddy-prompt-schedule">请调用 stella-local，统计上两个完整自然月的庭审活动，按月份和活动类型列出数量，另列开庭次数。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-schedule" aria-label="复制开庭统计示例">复制</button></div>
+                <div><strong>办案记录与研究</strong><p id="workbuddy-prompt-ledger">请调用 stella-local，查询案件编号 A017 最近的台账和备忘录，按时间整理并附 Stella 链接。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-ledger" aria-label="复制办案记录示例">复制</button></div>
+              </div>
+            </details>
+            <details>
+              <summary>新增资料 · 4 个示例<i class="wb-chevron" aria-hidden="true"></i></summary>
+              <p>在<a href="#workbuddy-access-title">权限设置</a>中单独开启对应的新增权限。直接在 WorkBuddy 发送这些指令可能立即写入 Stella，发送前请核对内容和目标案件。</p>
+              <div class="workbuddy-examples">
+                <div><strong>新建案件</strong><p id="workbuddy-prompt-new-case">请用 stella-local 按所附材料建案，先让我点选委托人。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-new-case" aria-label="复制新建案件示例">复制</button></div>
+                <div><strong>新增知识库文章</strong><p id="workbuddy-prompt-new-article">请用 stella-local 收录我提供的公开文章链接，保留网页原格式，生成目录、摘要和关联知识，并完成本机向量化。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-new-article" aria-label="复制新增文章示例">复制</button></div>
+                <div><strong>新增待办</strong><p id="workbuddy-prompt-new-todo">请用 stella-local 提醒我明天核对材料清单。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-new-todo" aria-label="复制新增待办示例">复制</button></div>
+                <div><strong>添加案件材料 · 需在办案件已绑定目录，单件不超过 4 MiB</strong><p id="workbuddy-prompt-new-material">请用 stella-local 把本次附件原件归档到我指定的案件。先与我核对案件 ID。</p><button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-new-material" aria-label="复制添加材料示例">复制</button></div>
+              </div>
+            </details>
+            <p class="workbuddy-copy-status" id="workbuddy-guide-copy-status" role="status"></p>
+          </div>
+
+          <div class="wb-guide-section">
+            <h3 id="wb-guide-help" tabindex="-1">常见问题</h3>
+            <details>
+              <summary>在 WorkBuddy 搜不到 stella-local<i class="wb-chevron" aria-hidden="true"></i></summary>
+              <p>请从侧栏进入<a href="#wb-trust">图示中的「自定义连接器」</a>，在「MCP 服务管理」查看。输入框旁的「＋」菜单可能找不到本机连接器。</p>
+              <p>如果管理页也没有，回到<a href="#wb-connect-title">连接管理</a>按提示连接或重新检查。自动添加失败时，可展开「手动添加配置」复制配置，将 <code>stella-local</code> 并入 <code>mcpServers</code>，保留其他条目。</p>
+            </details>
+            <details>
+              <summary>本机已配置，为什么调用失败？<i class="wb-chevron" aria-hidden="true"></i></summary>
+              <p>「重新检查」只能核对本机配置。请确认 WorkBuddy 桌面版已登录、已信任并启用 <code>stella-local</code>，再新建任务发送测试指令。若仅某项资料不可用，到<a href="#workbuddy-access-title">权限设置</a>勾选所需权限并保存。仍看不到新工具时，重新打开 WorkBuddy。</p>
+            </details>
+            <details>
+              <summary>任务一直显示「待发送或领取」<i class="wb-chevron" aria-hidden="true"></i></summary>
+              <p>先看 WorkBuddy 对话，确认预填指令已发出。若未发送，可在<a href="#workbuddy-activity-title">任务与历史</a>打开原任务，重新打开 WorkBuddy 或复制本次任务指令。若已发送，先检查连接及任务进度，避免重复写入。</p>
+            </details>
+            <details>
+              <summary>是否还要安装 stella-bridge 技能？<i class="wb-chevron" aria-hidden="true"></i></summary>
+              <p>不需要。任务中心使用 <code>stella-local</code> 连接器。独立技能 <code>stella-bridge</code> 另行登录和授权，撤销连接器授权不会停用该技能。</p>
+              <p>如已安装，可在 WorkBuddy 新建任务，点「＋」选「技能」，搜索并选择 <code>stella-bridge</code>。可用图钉置顶，在技能标签后输入问题并发送。</p>
+            </details>
+          </div>
+        </section>
+      </div>
+    </div>
   </main>
+  <dialog id="cx-confirm-full" aria-labelledby="cx-full-title" aria-describedby="cx-full-risk cx-full-scope">
+    <h3 id="cx-full-title">允许本次任务完全访问？</h3>
+    <p id="cx-full-risk">本任务和后续追问将关闭 Codex 文件与网络沙箱。命令可能无需逐次确认就能读取、修改或删除任务目录外的文件，并向外发送数据。系统和账号策略仍有效。</p>
+    <p id="cx-full-scope">Stella 内的业务写入仍需审批。只对信任的任务和材料开启。</p>
+    <form method="dialog" class="wb-compose-tools">
+      <button type="submit" value="cancel" class="btn-secondary" autofocus>取消</button>
+      <button type="submit" value="allow" class="btn-primary">允许本次完全访问并发送</button>
+    </form>
+  </dialog>
 </body>
 </html>

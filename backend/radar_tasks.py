@@ -64,6 +64,10 @@ def _radar_coverage(data: dict, is_enterprise: bool) -> tuple[str, str]:
     return "success", ""
 
 
+def unread_count(conn: sqlite3.Connection) -> int:
+    return conn.execute("SELECT COUNT(*) FROM authority_watch_results WHERE is_read=0 AND is_ignored=0").fetchone()[0]
+
+
 def list_radars(get_db: Callable[[], sqlite3.Connection]) -> dict:
     with get_db() as conn:
         rows = conn.execute("""SELECT t.*,

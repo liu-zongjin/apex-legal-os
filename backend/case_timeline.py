@@ -670,7 +670,7 @@ def artifacts(job,folder,formats=None):
     if ws: _style_timeline_sheet(ws, [9, 24, 24, 92] + ([12] if settings['include_evidence'] else []), {1, 2, 5})
     if refs:
         notes=wb.create_sheet('原文依据') if wb else None
-        if notes: notes.append(['尾注编号','来源文件','已核实位置','原文引句'])
+        if notes: notes.append(['尾注编号','来源文件','引文位置（待核）' if job.get('agent_preview') else '已核实位置','原文引句'])
         for number,ref in enumerate(refs,1):
             if notes: notes.append([number,ref['path'],confirmed_position(ref),ref['quote']])
             lines.append(f'[^{number}]: '+ref['path']+(' · '+confirmed_position(ref) if confirmed_position(ref) else '')+'\n    '+ref['quote'].replace('\n','\n    '))

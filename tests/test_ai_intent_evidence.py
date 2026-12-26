@@ -1,7 +1,7 @@
 import sqlite3
 from unittest.mock import patch
 
-from backend import main
+from backend import ask_legal_evidence, main
 
 
 def test_no_automatic_citation_for_uncited_answer():
@@ -113,7 +113,8 @@ def test_numbered_questions_get_bounded_scoped_retrieval():
         if '甲事项' in question:
             return [{'id': 2}]
         return [{'id': 3}]
-    with patch.object(main, 'search_articles_for_qa', side_effect=search):
+    with patch.object(main, 'supports_task_article_search', return_value=False), \
+            patch.object(main, 'search_articles_for_qa', side_effect=search):
         result, count = main._search_ask_articles('1. 甲事项\n2. 乙事项', None, 3, [7, 8])
     assert count == [1, 1]
     assert [row['id'] for row in result] == [1, 2, 3]
@@ -156,8 +157,8 @@ def test_local_question_uses_intent_tasks_without_expanding_scope(tmp_path):
     seen_queries, sent = [], []
     original = '比较甲和乙的合同期限，同时说明差异'
     plan = {'status': 'ready', 'tasks': ['甲和乙的合同期限', '说明差异'], 'uncertainties': []}
-    def search(question, conn, top_k, article_ids):
-        seen_queries.append((question, article_ids))
+    def search(question, conn, top_k, article_ids, *, task_queries=()):
+        seen_queries.extend((q, article_ids) for q in [question, *task_queries])
         return []
     async def generate(model, messages, **kwargs):
         sent.extend(messages)
@@ -458,8 +459,8 @@ def test_scoped_provision_lookup_searches_law_sources_but_local_only_does_not(tm
         with patch.object(main, 'DB_PATH', tmp_path / 'scope.db'), \
              patch.object(ai_context, 'CALL_AI', None), \
              patch.object(main, '_national_law_qa_context', law), \
-             patch.object(main, 'search_yuandian_mcp_laws', new=AsyncMock(return_value='')), \
-             patch.object(main, 'search_pkulaw_mcp_laws', new=AsyncMock(return_value={'result': ''})), \
+             patch.object(ask_legal_evidence, 'search_yuandian_mcp_laws', new=AsyncMock(return_value='')), \
+             patch.object(ask_legal_evidence, 'search_pkulaw_mcp_laws', new=AsyncMock(return_value={'result': ''})), \
              patch.object(main, '_call_ai_answer_with_continuation', new=AsyncMock(return_value=('资料不足', None, 'fixture'))):
             main.init_db()
             await main.ask_question(question='民法典关于工程款优先权规定的原文', model='fixture', source_mode=mode, article_ids='7,8')

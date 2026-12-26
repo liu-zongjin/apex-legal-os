@@ -10,6 +10,7 @@ from backend.mingsi_chapter_service import _load_metadata
 
 from backend.business_profile import KEY, chapter_approver, firm_defaults
 from backend.automated_filing import _ensure_schema
+from backend.document_schema import _init_power_attorney_tables
 from backend.main import _init_suohan_defaults, _init_suohan_tables
 
 
@@ -66,7 +67,31 @@ class BusinessProfileTests(unittest.TestCase):
         with self.get_db() as conn:
             _init_suohan_tables(conn)
             _init_suohan_defaults(conn)
+            conn.execute("UPDATE suohan_courts SET city='自定义' WHERE id=1")
+            _init_suohan_defaults(conn)
+            self.assertEqual(conn.execute("SELECT city FROM suohan_courts WHERE id=1").fetchone()[0], '自定义')
             for table in ('suohan_lawyers', 'suohan_clients', 'suohan_parties'):
                 self.assertEqual(conn.execute('SELECT COUNT(*) FROM ' + table).fetchone()[0], 0)
             self.assertGreater(conn.execute('SELECT COUNT(*) FROM suohan_case_types').fetchone()[0], 0)
             self.assertGreater(conn.execute('SELECT COUNT(*) FROM suohan_stages').fetchone()[0], 0)
+
+    def test_failed_taxonomy_insert_rolls_back_the_batch(self):
+        with self.get_db() as conn:
+            _init_suohan_tables(conn)
+            conn.execute("""CREATE TRIGGER stop_seed BEFORE INSERT ON suohan_case_types
+                            BEGIN SELECT RAISE(ABORT, 'seed failed'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'seed failed'), self.get_db() as conn:
+            _init_suohan_defaults(conn)
+        with self.get_db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM suohan_courts").fetchone()[0], 0)
+
+    def test_legacy_client_title_is_added_once_and_preserved(self):
+        with self.get_db() as conn:
+            conn.execute("CREATE TABLE power_attorney_client_details(name TEXT UNIQUE)")
+            conn.execute("INSERT INTO power_attorney_client_details VALUES ('测试委托人')")
+            _init_power_attorney_tables(conn)
+            self.assertEqual(conn.execute("SELECT title FROM power_attorney_client_details").fetchone()[0], '')
+            conn.execute("UPDATE power_attorney_client_details SET title='测试职务'")
+            _init_power_attorney_tables(conn)
+            row = conn.execute("SELECT name, title FROM power_attorney_client_details").fetchone()
+            self.assertEqual(tuple(row), ('测试委托人', '测试职务'))

@@ -133,6 +133,10 @@
 }
 .fact-filter { display: flex; flex-wrap: wrap; gap: var(--apex-space-1); padding: var(--apex-space-3); border-bottom: 1px solid var(--apex-border-subtle); }
 .fact-filter .button { min-height: 30px; box-shadow: none; white-space: nowrap; }
+.fact-mode .fact-filter .button[aria-pressed="true"]:hover:not(:disabled),
+.fact-mode .fact-reader .review-actions .button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--apex-accent);
+}
 .fact-filter span { font-variant-numeric: tabular-nums; }
 .fact-rail { min-height: 64px; overflow: auto; padding: var(--apex-space-1); }
 .fact-rail-item {

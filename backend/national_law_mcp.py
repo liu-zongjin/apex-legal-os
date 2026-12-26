@@ -273,6 +273,19 @@ async def download_national_law_docx(bbbs: str, timeout: float = 45.0) -> bytes:
     return content
 
 
+async def probe_national_law_search() -> int:
+    """Verify the catalog and an actual provision, independent of the homepage."""
+    title = "中华人民共和国民法典"
+    sample = await search_national_laws(title, search_scope="title", exact=True, statuses=[3], limit=5)
+    row = next((r for r in sample["results"] if r["normalized_title"] == title and r["status_code"] == 3), None)
+    if not row:
+        raise NationalLawError("国家法规库未返回现行法规目录，请稍后重试。")
+    hits = await get_national_law_hits(row["bbbs"], "第一百一十条")
+    if not any("第一百一十条" in text for text in hits):
+        raise NationalLawError("法规目录可用，但未能读取法条，请稍后重试。")
+    return sample["total"]
+
+
 async def check_national_law_update(
     bbbs: str,
     title: str,

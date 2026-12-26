@@ -167,6 +167,190 @@ class CaseHomeBrowser(unittest.TestCase):
         self.assert_header_blend(page, page.viewport_size["width"] - 330, depth=8, max_delta=6)
         self.assertEqual(errors, [])
 
+    def test_series_home_summary_and_intake(self):
+        progress = "核对变更事项与后续安排。" * 12
+        series = self.client.post(API + "series", json={
+            "title": "示例房屋买卖系列案", "case_type": "房屋买卖合同纠纷", "current_stage": progress,
+            "parties":[{"party_group":"client", "name":"示例甲公司"}],
+            "children":[{"display_name":"示例乙", "case_numbers":[{
+                "case_no":"（2026）示仲字第301号","court":"示例仲裁委员会","number_type":"仲裁"
+            }]},{"display_name":"示例丙"},{"display_name":"示例丁"}],
+        }).json()
+        with self.db() as con:
+            for name, status in [("示例丙","archived"),("示例丁","deleted")]:
+                con.execute("UPDATE case_manager_cases SET source_status=? WHERE parent_series_id=? AND series_display_name=?",
+                            (status,series["id"],name))
+        page, frame, errors, shot = self.open_home()
+        loc = frame.locator
+        page.set_viewport_size({"width":1600,"height":870})
+        loc("#searchQ").fill("示例房屋买卖")
+        loc(f'.liner[data-stella-case-id="{series["id"]}"] .cardrow').click()
+        summary = loc("#dataView .home-series-facts")
+        self.assertTrue(loc('.case-actions [data-act="seriesTable"]').is_visible())
+        self.assertFalse(loc('.case-actions [data-act="onlineCase"]').count())
+        self.assertEqual(loc(".home-series-counts b").all_text_contents(), ["2","1"])
+        self.assertEqual(loc(".home-series-info span").get_attribute("title"), progress)
+        self.assertNotIn("未登记", loc("#dataView").inner_text())
+        self.assertIn("示例甲公司", loc("#dataView").inner_text())
+        for view in ["classic","agenda","columns"]:
+            loc(".home-customize").click()
+            loc(f'[data-home-view="{view}"]').click()
+            loc('[data-layout="save"]').click()
+            for width, height in [(1600,870),(1024,740),(390,844)]:
+                page.set_viewport_size({"width":width,"height":height})
+                self.assertTrue(summary.evaluate("""async el => {
+                    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+                    const [info,counts]=[...el.children].map(n=>n.getBoundingClientRect());
+                    return el.scrollWidth<=el.clientWidth+1 && counts.right<=el.getBoundingClientRect().right+1
+                      && (info.right<=counts.left+1 || info.bottom<=counts.top+1);
+                }"""), (view,width))
+            page.set_viewport_size({"width":1600,"height":870})
+        shot("series-summary")
+        loc("#searchQ").fill("示例乙")
+        self.assertIn("示仲字第301号", loc("#dataView .facts").inner_text())
+        self.assertIn("示例仲裁委员会", loc("#dataView .facts").inner_text())
+        self.assertEqual(loc(".case-actions button").count(), 3)
+        self.assertFalse(loc('.case-actions [data-act="onlineCase"]').count())
+        loc("#searchQ").fill("示例房屋买卖")
+        loc(f'.liner[data-stella-case-id="{series["id"]}"] .cardrow').click()
+        loc('[data-act="seriesTable"]').click()
+        loc('.series-table-wrap').wait_for()
+        loc(".series-intake-entry").click()
+        self.assertTrue(loc("#seriesIntakeChoose").is_visible())
+        self.assertTrue(loc("#seriesIntakeReadText").is_disabled())
+        shot("series-intake")
+        self.assertFalse(errors,errors)
+
+    def test_series_create_form_and_intake(self):
+        from base64 import b64encode
+        from io import BytesIO
+        import openpyxl
+        page, frame, errors, shot = self.open_home()
+        loc = frame.locator
+        created = []
+
+        def create(route):
+            response = self.client.post(API + "series", json=route.request.post_data_json)
+            if response.is_success:
+                created.append(response.json())
+            route.fulfill(status=response.status_code, json=response.json())
+
+        def upload(route):
+            # Playwright WebKit exposes only the multipart headers in intercepted file requests.
+            if os.environ.get("STELLA_TEST_WEBKIT_PATH"):
+                self.assertIn(b'name="file"', route.request.post_data_buffer)
+                response = self.client.post(API + "series-create/import-preview",
+                                            files={"file":("示例子案.xlsx", output.getvalue())})
+            else:
+                response = self.client.post(API + "series-create/import-preview", content=route.request.post_data_buffer,
+                                            headers={"Content-Type":route.request.headers["content-type"]})
+            route.fulfill(status=response.status_code, json=response.json())
+
+        page.route(ORIGIN + API + "series", create)
+        page.route(ORIGIN + API + "series-create/import-preview", upload)
+        loc("#topAddCaret").click()
+        loc('#topAddMenu button:has-text("新建系列案件")').click()
+        submit = loc('#seriesCreateButton')
+        switch = loc('#seriesCreateIntake')
+        self.assertFalse(switch.is_checked())
+        self.assertTrue(loc('#seriesCreateExcel').evaluate("el=>el.getBoundingClientRect().bottom<innerHeight"))
+        shot("series-create")
+        for width in (1024, 768, 390):
+            page.set_viewport_size({"width": width, "height": 844})
+            self.assertTrue(loc('#seriesWorkspaceBody').evaluate("""async el=>{
+                await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+                const title = document.getElementById('seriesFormTitle');
+                return el.scrollWidth<=el.clientWidth+1 && title.clientWidth>=title.closest('.series-form-grid').clientWidth-4
+                    && document.getElementById('seriesCreateButton').getBoundingClientRect().right<=innerWidth+1;
+            }"""), width)
+            shot("series-create-"+str(width))
+        page.set_viewport_size({"width":1470,"height":923})
+        page.emulate_media(color_scheme="dark")
+        loc("html.dark-mode").wait_for()
+        shot("series-create-dark")
+        page.emulate_media(color_scheme="light")
+        loc("html:not(.dark-mode)").wait_for()
+        submit.click()
+        self.assertIn("系列案件名称", loc("#seriesFormNotice").inner_text())
+        self.assertTrue(loc("#seriesFormTitle").evaluate('el=>el===document.activeElement'))
+        loc("#seriesFormTitle").fill("示例锦园商品房买卖合同系列纠纷")
+        loc('#seriesCreateParties [data-series-lookup="clients"]').fill("示例甲公司")
+        loc(".series-create-add").click()
+        loc("#seriesCreateParties .series-create-remove").last.click()
+        self.assertEqual(loc("#seriesCreateParties [data-series-party-row]").count(),1)
+        loc(".series-create-extra summary").first.click()
+        loc("#seriesFormFacts").fill("示例共同事实")
+        loc(".series-create-extra summary").first.click()
+        claims = loc(".series-create-extra > details > summary").nth(1)
+        claims.click()
+        loc("#seriesPublicClaimRows + button").click()
+        loc('[data-public-claim-field="claim_text"]').fill("示例共同请求")
+        claims.click()
+        contacts = loc(".series-create-extra > details > summary").last
+        contacts.click()
+        loc('#seriesCreateForm [name="memo"]').fill("示例备忘")
+        loc('#seriesCreateForm [name="memo"]').scroll_into_view_if_needed()
+        shot("series-create-contacts")
+        contacts.click()
+        loc("#seriesCreatePaste summary").click()
+        paste = loc("#seriesFormChildren")
+        paste.fill("001\t")
+        submit.click()
+        self.assertIn("第 1 行",loc("#seriesCreatePasteStatus").inner_text())
+        self.assertFalse(created)
+        workbook = openpyxl.Workbook()
+        workbook.active.append(["序号", "案件名称", "标的金额"])
+        workbook.active.append(["001", "示例子案一", "130000"])
+        output = BytesIO()
+        workbook.save(output)
+        loc("#seriesCreateExcel").evaluate("""(target, encoded)=>{
+            const file = new File([Uint8Array.from(atob(encoded), c=>c.charCodeAt(0))], '示例子案.xlsx',
+                {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(file);
+            target.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles:true, cancelable:true}));
+        }""", b64encode(output.getvalue()).decode())
+        loc("#seriesInitialImportPreview :is(table,.series-create-error)").first.wait_for()
+        self.assertTrue(loc("#seriesInitialImportPreview table").is_visible(), (loc("#seriesInitialImportPreview").inner_text(), errors))
+        paste.fill("001\t示例子案二")
+        self.assertIn("重复",loc("#seriesCreatePasteStatus").inner_text())
+        paste.fill("\t示例子案二\t仲裁\t示例甲、示例乙")
+        self.assertIn("2 个子案",loc("#seriesCreateCount").inner_text())
+        switch.check()
+        self.assertIn("收案",submit.inner_text())
+        loc("#seriesCreatePaste summary").click()
+        loc("#seriesWorkspaceBody").evaluate("el=>el.scrollTop=0")
+        shot("series-create-preview")
+        submit.click()
+        loc("#seriesIntakeChoose").wait_for()
+        self.assertEqual(len(created), 1)
+        result = created[0]
+        self.assertEqual(result["profile"]["common_facts"], "示例共同事实")
+        self.assertEqual(result["memo"], "示例备忘")
+        self.assertEqual(result["parties"][0]["name"], "示例甲公司")
+        self.assertEqual(result["common_claims"][0]["claim_text"], "示例共同请求")
+        self.assertEqual({child["series_code"]:child["display_name"] for child in result["children"]},
+                         {"001":"示例子案一", "002":"示例子案二"})
+        loc("#seriesSide .series-side-head button").click()
+        loc("body").evaluate("()=>closeSeriesWorkspace()")
+        loc("#topAddCaret").click()
+        loc('#topAddMenu button:has-text("新建系列案件")').click()
+        self.assertFalse(switch.is_checked())
+        self.assertEqual(loc("#seriesInitialImportPreview").inner_text(), "")
+        loc("#seriesFormTitle").fill(result["title"])
+        submit.click()
+        loc("#seriesFormNotice.show").wait_for()
+        self.assertIn("同名", loc("#seriesFormNotice").inner_text())
+        self.assertEqual(loc("#seriesFormTitle").input_value(), result["title"])
+        loc("#seriesFormTitle").fill("仅填写名称的测试系列")
+        submit.click()
+        loc(".series-view-tab[aria-current]").wait_for()
+        self.assertEqual(len(created), 2)
+        self.assertEqual(created[-1]["parties"], [])
+        self.assertEqual(created[-1]["children"], [])
+        self.assertFalse(loc("#seriesSide").is_visible())
+        self.assertFalse(errors,errors)
+
     def test_series_header_continues_case_background(self):
         series = self.client.post(API + "series", json={
             "title": "示例买卖合同系列案", "children": [{"display_name": "示例子案"}],
@@ -652,6 +836,117 @@ class CaseHomeBrowser(unittest.TestCase):
         self.assertEqual(bucket.evaluate('el=>el.scrollTop'),0)
         self.assertFalse(errors,errors)
 
+    def test_home_action_group(self):
+        page, frame, errors, _ = self.open_home()
+        loc = frame.locator
+        actions = loc('.case-actions')
+        self.assertEqual(actions.locator('button').evaluate_all('nodes => nodes.map(n => n.dataset.act)'),
+                         ['hub', 'detail', 'folder', 'onlineCase'])
+        self.assertEqual(actions.locator('small:visible').count(), 4)
+        loc('.cardrow').filter(has_text='白榆').click()
+        self.assertEqual(actions.locator('button').evaluate_all('nodes => nodes.map(n => n.dataset.ref)'),
+                         [str(self.ids[1])] * 4)
+        actions.locator('[data-act="detail"]').press('Enter')
+        loc('#drawerMask.show').wait_for()
+        self.assertIn("白榆", loc("#drawer").inner_text())
+        loc('#drawerCloseButton').click()
+        loc('#drawerMask').wait_for(state='hidden')
+        loc('.home-split').press('Home')
+        self.assertEqual(actions.locator('small:visible').count(), 0)
+        actions.locator('[data-act="hub"]').click()
+        hub = page.locator('.tab-page.active iframe[title="案件中台"]')
+        hub.wait_for()
+        self.assertEqual(parse_qs(urlsplit(hub.get_attribute('src')).query)['case_id'], [str(self.ids[1])])
+        self.assertFalse(errors, errors)
+
+    def test_home_review_contacts(self):
+        page, frame, errors, shot = self.open_home(motion="no-preference")
+        loc = frame.locator
+        item = self.client.get(API + f"cases?case_id={self.ids[0]}").json()
+        item["court_contact"] = loc("#caseHome").evaluate("""() => serializeContactGroups({
+            litigation: Array.from({length: 5}, (_,i) => ({name:'示例联系人'+i, phone:'020-0000200'+i,
+                organization:'示例市其他法院', order:i}))}, 'court')""")
+        page.route("**/api/case-manager/cases?case_id=*", lambda r: r.fulfill(json=item))
+        loc("#caseHome").evaluate("(_,item)=>caseHomeReceiveSnapshot({cases:{active:[item]}})", item)
+        loc("#dataView .unassigned").click()
+        section = loc("#case-detail-contacts")
+        current = loc('#caseDetailNav [aria-controls="case-detail-contacts"][aria-current="location"]')
+        current.wait_for(timeout=2500)
+        section.locator('[data-contact-expand][aria-expanded="true"]').wait_for()
+        self.assertFalse(section.locator('.contact-table-collapsed').count())
+        self.assertIn('示例联系人4', section.inner_text())
+        self.assertTrue(section.evaluate("""async el => {
+            await Promise.all(document.getElementById('drawer').getAnimations().map(a=>a.finished));
+            await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            const body = document.getElementById('drawerBody').getBoundingClientRect();
+            const top = el.getBoundingClientRect().top;
+            return top >= body.top-1 && top < body.top+48 && el.hasAttribute('data-case-current');
+        }"""))
+        shot("review-contacts")
+        loc("#drawerCloseButton").click()
+        loc("#drawerMask").wait_for(state="hidden")
+        loc('.case-actions [data-act="detail"]').click()
+        section.locator('[data-contact-expand][aria-expanded="false"]').wait_for()
+        self.assertFalse(current.count())
+        self.assertFalse(errors, errors)
+
+    def test_home_review_series_contacts(self):
+        series = self.client.post(API+"series", json={
+            "title":"示例合同系列案", "current_stage":"一审", "children":[{"display_name":"示例乙"}],
+            "parties":[{"party_group":"client","name":"示例甲公司"}],
+        }).json()
+        page, frame, errors, _ = self.open_home()
+        loc = frame.locator
+        item = self.client.get(API+f"series/{series['id']}?view=public").json()
+        item["court_contact"] = loc("#caseHome").evaluate("""() => serializeContactGroups({
+            enforcement: Array.from({length:4}, (_,i)=>({name:'示例执行联系人'+i, order:i}))
+        },'court')""")
+        page.route("**/api/case-manager/series/*?view=public", lambda r: r.fulfill(json=item))
+        loc("#caseHome").evaluate("""(_,item)=>caseHomeReceiveSnapshot({cases:{
+            active:[{...item,case_kind:'series',current_stage:'一审'}]}})""", item)
+        loc('#dataView .unassigned').click()
+        loc('.series-public-contact [data-contact-expand][aria-expanded="true"]').wait_for()
+        loc('.series-public-index [aria-current="location"]').filter(has_text="共同联系与备忘").wait_for()
+        self.assertTrue(loc('.series-public-contact > h3').evaluate("el=>el.getBoundingClientRect().top>=0 && el.getBoundingClientRect().bottom < innerHeight"))
+        self.assertFalse(errors, errors)
+
+    def test_home_compressed_number(self):
+        page, frame, errors, shot = self.open_home()
+        loc = frame.locator
+        loc('.home-customize').click()
+        loc('[data-home-view="columns"]').click()
+        loc('[data-layout="save"]').click()
+        loc("#caseHome").evaluate("""() => {
+            const example = {...caseHomeSelected(), current_stage:'一审', case_numbers:
+                ['一审','诉前调解','财产保全'].map((number_type,i)=>({number_type,
+                    case_no:'（2026）例0106'+['民初','民诉前调','财保'][i]+(32543+i)+(i===1?'0':'')+'号',
+                    court:'示例市明湖区人民法院'}))};
+            caseHomeReceiveSnapshot({cases:{active:[example]}});
+        }""")
+        group = loc("#caseHome .group")
+        facts = loc("#dataView .facts")
+        for width, height in [(1470,410),(1360,340),(1080,310),(1080,200),(1360,200),(1470,435)]:
+            page.set_viewport_size({"width":width,"height":923})
+            group.evaluate("(el,h)=>el.style.flex='0 0 '+h+'px'", height)
+            for i in range(3):
+                facts.locator(f'.chooser [data-ref="{i}"]').click()
+                number = facts.locator('.field .val').first
+                self.assertTrue(number.inner_text().endswith(('32543号','325440号','32545号')[i]))
+                self.assertTrue(number.evaluate("""el=>{
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    const text = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+                    const copy = el.nextElementSibling.getBoundingClientRect();
+                    const facts = el.closest('.facts').getBoundingClientRect();
+                    return text.width>0 && text.right<=box.right+1 && text.bottom<=box.bottom+1 &&
+                        text.left>=box.left-1 && text.right<=copy.left+1 && copy.right<=facts.right+1 &&
+                        text.bottom<=facts.bottom+1 &&
+                        el.closest('.facts').scrollHeight<=el.closest('.facts').clientHeight+1;
+                }"""), (width,height,i))
+                if width == 1470 and height == 410 and not i:
+                    shot("compressed-number")
+        self.assertFalse(errors, errors)
+
     def test_home_case_folder(self):
         page, frame, errors, _ = self.open_home()
         opened = []
@@ -713,6 +1008,13 @@ class CaseHomeBrowser(unittest.TestCase):
                             Math.min(other.bottom,box.bottom)-Math.max(other.top,box.top)>1) result.push([sel,'overlap']);
                     }
                     boxes.push(box);
+                }
+                const actions = [...el.querySelectorAll('.case-actions button')];
+                const top = actions[0].getBoundingClientRect().top;
+                for (const button of actions) {
+                    const r = button.getBoundingClientRect();
+                    if (r.top !== top || r.height < 32 || r.right > bounds.right || button.scrollWidth > button.clientWidth+1 ||
+                        !button.innerText.trim()) result.push([button.dataset.act,'clipped']);
                 }
                 const visible = el.querySelector('.summary-sections').offsetWidth;
                 for (const sel of ['.people','.contacts']) {

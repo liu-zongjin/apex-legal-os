@@ -7,9 +7,8 @@ import json
 import re
 import uuid
 from html.parser import HTMLParser
-from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
@@ -18,24 +17,16 @@ from starlette.concurrency import run_in_threadpool
 
 from .ai_client import call_ai_with_fallback
 from .ai_config import DEFAULT_AI_MODEL, effective_purpose_model
+from .case_recognition_agents import recognition_agent
 from .case_automation import (
     get_folder_binding,
     register_case_automation_routes,
     store_case_file,
 )
-from .finchina_mcp import FinChinaError, lookup_company_profile, search_company_candidates
-from .qcc_mcp import (
-    QccMCPError,
-    lookup_company_profile as qcc_lookup_company_profile,
-    resolve_company_candidates as qcc_search_company_candidates,
-)
-from .judicial_messages import (
-    AUTO_FIRST_JUDGMENT_APPEAL_NOTE, AUTO_FIRST_JUDGMENT_HOLIDAY_NOTE, annotate_message_sources,
-    is_generated_judgment_reminder, judgment_deadline_fields, judgment_deadline_key, judgment_reminder_status,
-    register_judicial_message_routes,
-)
+from .judicial_inbox import annotate_message_sources
+from .judicial_judgment_reminders import judgment_reminder_status
+from .judicial_messages import register_judicial_message_routes
 from .judicial_preservation_writes import remove_preservation_source
-from .legal_deadlines import civil_judgment_appeal_deadline
 from .download_center import create_judicial_tracker, update_judicial_tracker
 from .prepaid_expenses import prepaid_expense_offline_snapshot, register_prepaid_expense_routes
 from .pwa import PWA_SHELL_VERSION
@@ -44,14 +35,12 @@ from .matter_local_links import (
     register_routes as register_matter_local_link_routes, renewal_material_paths, save_renewal_materials,
 )
 from .preservation_renewals import annotate_preservations, register_routes as register_preservation_renewal_routes
-from .hearing_case_numbers import sync_hearing_case_numbers
 from .case_calendar import (
     BASE_REMINDER_DAYS,
     DEFAULT_CALENDAR_NAME,
     DEFAULT_REMINDER_TIME,
     ICLOUD_CALENDAR_SOURCE,
     PRESERVATION_REMINDER_DAYS,
-    TODO_RECURRENCE_OPTIONS,
     CaseCalendar,
     calendar_item_label,
     calendar_names_via_applescript,
@@ -60,13 +49,32 @@ from .case_calendar import (
     parse_reminder_time,
     sync_icloud_contact,
 )
-from .case_stages import stage_options
+from .case_hearing_ledger import (
+    backfill_hearing_case_ledgers, delete_hearing_case_ledger,
+    ensure_case_research_project, sync_hearing_to_case_ledger,
+)
+from .case_manager_audit import (
+    CASE_AUDIT_LABELS, ENTITY_AUDIT_FIELDS, ENTITY_AUDIT_NAMES,
+    add_audit_log, audit_row, case_audit_state,
+)
+from .case_notice_matching import (
+    NoticeCaseMatcher, merge_matched_case_into_hearing, merge_matched_case_into_preservation,
+)
+from .case_reminder_records import (
+    annotate_appeal_status, appeal_event, is_current_reminder, reminder_bucket,
+    save_judgment_appeals, todo_occurrences_between,
+    upsert_appeal, upsert_hearing, upsert_preservation, upsert_todo,
+)
+from .case_manager_options import (
+    activate_case_managed_options,
+    register_case_option_routes,
+    register_reminder_option_routes,
+)
+from .case_party_directory import add_imported_party, register_party_directory_routes, upsert_party
 from .case_manager_queries import (
     case_list_updated_at_sql,
     case_status_where,
     list_table,
-    lookup_cases,
-    lookup_parties,
 )
 from .case_manager_schema import ensure_case_manager_schema
 from .case_number_display import (
@@ -74,18 +82,15 @@ from .case_number_display import (
     read_case_number_display_selection, save_case_number_display_selection,
 )
 from .case_manager_statistics import case_visualization_stats
-from .case_manager_values import norm, normalize_case_no, now_iso, parse_date, parse_datetime, row_dict, to_iso
+from .case_manager_values import norm, now_iso, parse_date, parse_datetime, row_dict, to_iso
 from .case_notice_recognition import (
     clean_notice_text,
     enhance_hearing_notice_with_ai,
-    enhance_opponent_profile_with_ai,
     enhance_preservation_notice_with_ai,
     extract_notice_case_numbers,
     extract_notice_upload_text,
-    normalize_notice_case_no,
     parse_hearing_notice_text,
     parse_notice_datetime,
-    parse_opponent_profile_text,
     parse_preservation_date,
     parse_preservation_notice_text,
 )
@@ -95,8 +100,6 @@ from .case_contacts import (
     split_contact_text_fallback, validate_contact_split, contact_person_spans,
     split_contact_rows, validate_contact_rows, register_contact_routes,
 )
-
-
 
 
 def case_record_plain_text(content: str) -> str:
@@ -117,259 +120,6 @@ def case_record_plain_text(content: str) -> str:
     parser = TextReader()
     parser.feed(content)
     return ''.join(parser.parts).strip('\n')
-
-
-COMMON_CIVIL_CASE_CAUSES = [
-    "人格权纠纷",
-    "生命权、身体权、健康权纠纷",
-    "名誉权纠纷",
-    "隐私权、个人信息保护纠纷",
-    "婚姻家庭纠纷",
-    "继承纠纷",
-    "物权保护纠纷",
-    "所有权纠纷",
-    "用益物权纠纷",
-    "担保物权纠纷",
-    "占有保护纠纷",
-    "合同纠纷",
-    "买卖合同纠纷",
-    "房屋买卖合同纠纷",
-    "商品房预售合同纠纷",
-    "商品房销售合同纠纷",
-    "借款合同纠纷",
-    "金融借款合同纠纷",
-    "民间借贷纠纷",
-    "保证合同纠纷",
-    "抵押合同纠纷",
-    "质押合同纠纷",
-    "租赁合同纠纷",
-    "房屋租赁合同纠纷",
-    "融资租赁合同纠纷",
-    "承揽合同纠纷",
-    "建设工程合同纠纷",
-    "建设工程施工合同纠纷",
-    "建设工程分包合同纠纷",
-    "装饰装修合同纠纷",
-    "运输合同纠纷",
-    "保管合同纠纷",
-    "仓储合同纠纷",
-    "委托合同纠纷",
-    "物业服务合同纠纷",
-    "服务合同纠纷",
-    "法律服务合同纠纷",
-    "居间合同纠纷",
-    "合伙合同纠纷",
-    "合资、合作开发房地产合同纠纷",
-    "股权转让纠纷",
-    "公司决议纠纷",
-    "公司盈余分配纠纷",
-    "损害公司利益责任纠纷",
-    "股东损害公司债权人利益责任纠纷",
-    "劳动争议",
-    "劳务合同纠纷",
-    "侵权责任纠纷",
-    "机动车交通事故责任纠纷",
-    "医疗损害责任纠纷",
-    "产品责任纠纷",
-    "环境污染责任纠纷",
-    "高度危险责任纠纷",
-    "饲养动物损害责任纠纷",
-    "不当得利纠纷",
-    "无因管理纠纷",
-    "知识产权合同纠纷",
-    "著作权权属、侵权纠纷",
-    "商标权权属、侵权纠纷",
-    "专利权权属、侵权纠纷",
-    "不正当竞争纠纷",
-    "票据纠纷",
-    "证券纠纷",
-    "保险纠纷",
-    "海事海商纠纷",
-    "破产债权确认纠纷",
-    "申请破产清算",
-    "执行异议之诉",
-    "案外人执行异议之诉",
-    "申请执行人执行异议之诉",
-    "确认调解协议效力",
-    "实现担保物权",
-]
-CASE_STAGE_OPTIONS = stage_options()
-PARTY_ROLE_OPTIONS = [
-    "原告",
-    "被告",
-    "申请人",
-    "被申请人",
-    "上诉人",
-    "被上诉人",
-    "申请执行人",
-    "被执行人",
-    "异议人",
-    "被异议人",
-    "再审申请人",
-    "再审被申请人",
-    "第三人",
-    "原审原告",
-    "原审被告",
-    "原审第三人",
-    "债权人",
-    "债务人",
-    "仲裁申请人",
-    "仲裁被申请人",
-]
-CASE_NUMBER_TYPE_OPTIONS = [
-    "一审",
-    "二审",
-    "再审审查",
-    "再审",
-    "再审执行",
-    "仲裁",
-    "执行",
-    "执行异议",
-    "执行复议",
-    "诉前调解",
-    "诉前财产保全",
-    "财产保全",
-    "破产",
-    "破产清算",
-    "破产重整",
-]
-PRESERVATION_TYPE_OPTIONS = [
-    "查封",
-    "冻结",
-    "扣押",
-    "续封",
-    "续冻",
-    "解除保全",
-    "诉前保全",
-    "诉中保全",
-    "仲裁保全",
-    "行为保全",
-    "证据保全",
-]
-
-
-COURT_OPTIONS = [
-    "最高人民法院",
-    "最高人民法院第一巡回法庭",
-    "最高人民法院第二巡回法庭",
-    "最高人民法院第三巡回法庭",
-    "最高人民法院第四巡回法庭",
-    "最高人民法院第五巡回法庭",
-    "最高人民法院第六巡回法庭",
-    "广东省高级人民法院",
-    "广州铁路运输中级法院",
-    "广州互联网法院",
-    "广州知识产权法院",
-    "广东自由贸易区南沙片区人民法院",
-    "广州市中级人民法院",
-    "广州市越秀区人民法院",
-    "广州市荔湾区人民法院",
-    "广州市海珠区人民法院",
-    "广州市天河区人民法院",
-    "广州市白云区人民法院",
-    "广州市黄埔区人民法院",
-    "广州市番禺区人民法院",
-    "广州市花都区人民法院",
-    "广州市南沙区人民法院",
-    "广州市从化区人民法院",
-    "广州市增城区人民法院",
-    "深圳市中级人民法院",
-    "深圳市福田区人民法院",
-    "深圳市罗湖区人民法院",
-    "深圳市南山区人民法院",
-    "深圳市盐田区人民法院",
-    "深圳市宝安区人民法院",
-    "深圳市龙岗区人民法院",
-    "深圳市龙华区人民法院",
-    "深圳市坪山区人民法院",
-    "深圳市光明区人民法院",
-    "深圳前海合作区人民法院",
-    "珠海市中级人民法院",
-    "汕头市中级人民法院",
-    "佛山市中级人民法院",
-    "佛山市禅城区人民法院",
-    "佛山市南海区人民法院",
-    "佛山市顺德区人民法院",
-    "佛山市三水区人民法院",
-    "佛山市高明区人民法院",
-    "韶关市中级人民法院",
-    "河源市中级人民法院",
-    "梅州市中级人民法院",
-    "惠州市中级人民法院",
-    "汕尾市中级人民法院",
-    "东莞市中级人民法院",
-    "东莞市第一人民法院",
-    "东莞市第二人民法院",
-    "东莞市第三人民法院",
-    "中山市中级人民法院",
-    "中山市第一人民法院",
-    "中山市第二人民法院",
-    "江门市中级人民法院",
-    "阳江市中级人民法院",
-    "湛江市中级人民法院",
-    "茂名市中级人民法院",
-    "肇庆市中级人民法院",
-    "清远市中级人民法院",
-    "潮州市中级人民法院",
-    "揭阳市中级人民法院",
-    "云浮市中级人民法院",
-    "北京市高级人民法院",
-    "北京市第一中级人民法院",
-    "北京市第二中级人民法院",
-    "北京市第三中级人民法院",
-    "北京市第四中级人民法院",
-    "北京金融法院",
-    "北京互联网法院",
-    "上海市高级人民法院",
-    "上海市第一中级人民法院",
-    "上海市第二中级人民法院",
-    "上海市第三中级人民法院",
-    "上海金融法院",
-    "上海知识产权法院",
-    "天津市高级人民法院",
-    "重庆市高级人民法院",
-    "河北省高级人民法院",
-    "山西省高级人民法院",
-    "内蒙古自治区高级人民法院",
-    "辽宁省高级人民法院",
-    "吉林省高级人民法院",
-    "黑龙江省高级人民法院",
-    "江苏省高级人民法院",
-    "浙江省高级人民法院",
-    "杭州互联网法院",
-    "宁波海事法院",
-    "安徽省高级人民法院",
-    "福建省高级人民法院",
-    "江西省高级人民法院",
-    "山东省高级人民法院",
-    "河南省高级人民法院",
-    "湖北省高级人民法院",
-    "湖南省高级人民法院",
-    "广西壮族自治区高级人民法院",
-    "海南省高级人民法院",
-    "四川省高级人民法院",
-    "贵州省高级人民法院",
-    "云南省高级人民法院",
-    "西藏自治区高级人民法院",
-    "陕西省高级人民法院",
-    "甘肃省高级人民法院",
-    "青海省高级人民法院",
-    "宁夏回族自治区高级人民法院",
-    "新疆维吾尔自治区高级人民法院",
-    "广州仲裁委员会",
-    "深圳国际仲裁院",
-    "中国国际经济贸易仲裁委员会",
-    "中国国际经济贸易仲裁委员会华南分会",
-    "北京仲裁委员会",
-    "上海仲裁委员会",
-    "深圳仲裁委员会",
-    "佛山仲裁委员会",
-    "珠海仲裁委员会",
-    "东莞仲裁委员会",
-    "中山仲裁委员会",
-    "汕头仲裁委员会",
-    "惠州仲裁委员会",
-]
 
 
 def court_online_links(conn: Any, case: Dict[str, Any]) -> Dict[str, Any]:
@@ -507,442 +257,7 @@ def register_case_manager_routes(
 ) -> Dict[str, Callable[..., Any]]:
     calendar = CaseCalendar(get_db)
 
-    MANAGED_OPTION_LABELS = {
-        "case_type": "案件类型",
-        "current_stage": "当前阶段",
-        "opponent": "对方当事人名称",
-    }
-
-    def hidden_managed_options(conn, option_kind: str) -> set[str]:
-        return {
-            norm(row[0])
-            for row in conn.execute(
-                "SELECT option_value FROM case_manager_managed_options WHERE option_kind=? AND is_hidden=1",
-                (option_kind,),
-            ).fetchall()
-            if norm(row[0])
-        }
-
-    def set_managed_option_hidden(conn, option_kind: str, option_value: str, hidden: bool) -> None:
-        value = norm(option_value)
-        if not value:
-            return
-        stamp = now_iso()
-        conn.execute(
-            """INSERT INTO case_manager_managed_options
-               (option_kind, option_value, is_hidden, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT(option_kind, option_value) DO UPDATE SET
-                 is_hidden=excluded.is_hidden, updated_at=excluded.updated_at""",
-            (option_kind, value, 1 if hidden else 0, stamp, stamp),
-        )
-
-    def activate_case_managed_options(conn, case_type: str, current_stage: str, parties: Iterable[Dict[str, Any]]) -> None:
-        set_managed_option_hidden(conn, "case_type", case_type, False)
-        set_managed_option_hidden(conn, "current_stage", current_stage, False)
-        for party in parties or []:
-            if norm(party.get("party_group")) != "client":
-                set_managed_option_hidden(conn, "opponent", norm(party.get("name")), False)
-
-    CASE_AUDIT_LABELS = {
-        "title": "案件名称",
-        "case_type": "案件类型",
-        "current_stage": "当前阶段",
-        "court_contact": "裁判机关经办人联系方式",
-        "party_contact": "委托方及对方当事人联系方式",
-        "memo": "备忘录",
-        "parties": "当事人",
-        "case_numbers": "案号及审理节点",
-        "source_status": "案件状态",
-        "pinned": "置顶状态",
-    }
-    ENTITY_AUDIT_FIELDS = {
-        "todo": {
-            "todo_title": "待办事项",
-            "remind_at": "提醒时间",
-            "recurrence": "重复提醒",
-            "status": "状态",
-            "completed_at": "完成时间",
-            "notes": "备注",
-        },
-        "hearing": {
-            "reminder_type": "类型",
-            "hearing_at": "开庭时间",
-            "location": "开庭地点",
-            "case_no": "案号",
-            "court": "受理机构",
-            "court_contact": "裁判机关经办人联系方式",
-            "party_contact": "委托方及对方联系方式",
-            "notes": "备注",
-        },
-        "preservation": {
-            "preservation_type": "类型",
-            "asset_content": "保全财产内容",
-            "start_at": "起算时间",
-            "deadline_at": "截止时间",
-            "period_years": "期限（年）",
-            "notes": "备注",
-        },
-        "appeal": {
-            "appeal_type": "类型",
-            "start_at": "起算时间",
-            "period_days": "期限（天）",
-            "deadline_at": "截止时间",
-            "case_no": "案号",
-            "court": "受理机构",
-            "court_contact": "裁判机关经办人联系方式",
-            "party_contact": "委托方及对方联系方式",
-            "notes": "备注",
-        },
-    }
-    ENTITY_AUDIT_NAMES = {
-        "case": "案件",
-        "todo": "待办事项",
-        "hearing": "开庭提醒",
-        "preservation": "财产保全",
-        "appeal": "上诉/异议期",
-    }
-
-    def audit_text(value: Any) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, bool):
-            return "是" if value else "否"
-        if isinstance(value, (dict, list)):
-            if not value:
-                return ""
-            return json.dumps(value, ensure_ascii=False, sort_keys=True)
-        return str(value).strip()
-
-    def case_audit_state(conn, case_id: int) -> Dict[str, Any]:
-        case = row_dict(conn.execute("SELECT * FROM case_manager_cases WHERE id=?", (case_id,)).fetchone())
-        if not case:
-            return {}
-        parties = [
-            row_dict(r) for r in conn.execute(
-                "SELECT party_group,role,name,credit_code FROM case_manager_parties WHERE case_id=? ORDER BY sort_order,id",
-                (case_id,),
-            ).fetchall()
-        ]
-        case_numbers = [
-            row_dict(r) for r in conn.execute(
-                """SELECT number_type,case_no,court,first_filing_at,first_judgment_served_at,
-                          second_filing_at,second_judgment_effective_at
-                   FROM case_manager_case_numbers WHERE case_id=? ORDER BY sort_order,id""",
-                (case_id,),
-            ).fetchall()
-        ]
-        return {
-            "title": case.get("title") or "",
-            "case_type": case.get("case_type") or "",
-            "current_stage": case.get("current_stage") or "",
-            "court_contact": case.get("court_contact") or "",
-            "party_contact": case.get("party_contact") or "",
-            "memo": case.get("memo") or "",
-            "parties": parties,
-            "case_numbers": case_numbers,
-            "source_status": case.get("source_status") or "active",
-            "pinned": bool(case.get("pinned")),
-        }
-
-    def add_audit_log(
-        conn,
-        case_id: int,
-        entity_type: str,
-        entity_id: int,
-        action: str,
-        summary: str,
-        before: Optional[Dict[str, Any]] = None,
-        after: Optional[Dict[str, Any]] = None,
-        labels: Optional[Dict[str, str]] = None,
-        created_at: str = "",
-    ) -> None:
-        if not case_id:
-            return  # Ordinary todos have no owning case audit timeline.
-        before = before or {}
-        after = after or {}
-        labels = labels or {}
-        changes = []
-        keys = list(labels.keys()) if labels else list(dict.fromkeys([*before.keys(), *after.keys()]))
-        for key in keys:
-            old = audit_text(before.get(key))
-            new = audit_text(after.get(key))
-            if old == new:
-                continue
-            changes.append({
-                "field": key,
-                "label": labels.get(key) or key,
-                "before": old,
-                "after": new,
-            })
-        if action == "updated" and not changes:
-            return
-        conn.execute(
-            """INSERT INTO case_manager_audit_logs
-               (case_id, entity_type, entity_id, action, summary, changes_json, actor, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, '本机用户', ?)""",
-            (
-                case_id,
-                entity_type,
-                int(entity_id or 0),
-                action,
-                summary,
-                json.dumps(changes, ensure_ascii=False),
-                created_at or now_iso(),
-            ),
-        )
-
-    def audit_row(conn, table: str, item_id: int) -> Dict[str, Any]:
-        if not item_id:
-            return {}
-        return row_dict(conn.execute(f"SELECT * FROM {table} WHERE id=?", (item_id,)).fetchone())
-
-    def option_matches(query: str, text: str) -> bool:
-        q = re.sub(r"\s+", "", norm(query))
-        target = re.sub(r"\s+", "", norm(text))
-        if not q:
-            return True
-        if q in target:
-            return True
-        pos = 0
-        for ch in q:
-            found = target.find(ch, pos)
-            if found < 0:
-                return False
-            pos = found + 1
-        return True
-
-    def add_months(value: dt.datetime, months: int) -> dt.datetime:
-        """Advance a timestamp while keeping month-end reminders predictable."""
-        month_index = value.month - 1 + months
-        year = value.year + month_index // 12
-        month = month_index % 12 + 1
-        next_month = dt.date(year + (month == 12), (month % 12) + 1, 1)
-        last_day = (next_month - dt.timedelta(days=1)).day
-        return value.replace(year=year, month=month, day=min(value.day, last_day))
-
-    def advance_todo_occurrence(value: dt.datetime, recurrence: str) -> Optional[dt.datetime]:
-        if recurrence == "weekly":
-            return value + dt.timedelta(days=7)
-        if recurrence == "semimonthly":
-            return value + dt.timedelta(days=15)
-        if recurrence == "monthly":
-            return add_months(value, 1)
-        if recurrence == "bimonthly":
-            return add_months(value, 2)
-        if recurrence == "quarterly":
-            return add_months(value, 3)
-        if recurrence == "semiannual":
-            return add_months(value, 6)
-        return None
-
-    def todo_occurrences_between(rows: Iterable[Any], start_date: dt.date, end_date: dt.date, limit: int) -> List[Dict[str, Any]]:
-        """Expand recurring todos for the in-app calendar without altering storage."""
-        start_at = dt.datetime.combine(start_date, dt.time.min)
-        results: List[Dict[str, Any]] = []
-        for row in rows:
-            item = row_dict(row)
-            occurrence = parse_datetime(item.get("remind_at"))
-            recurrence = normalize_todo_recurrence(item.get("recurrence"))
-            if not occurrence:
-                continue
-            if recurrence:
-                while occurrence < start_at:
-                    next_occurrence = advance_todo_occurrence(occurrence, recurrence)
-                    if not next_occurrence:
-                        break
-                    occurrence = next_occurrence
-            while occurrence and occurrence.date() <= end_date:
-                if occurrence.date() >= start_date:
-                    expanded = {**item, "due_at": occurrence.isoformat(sep=" ")}
-                    if recurrence:
-                        expanded["recurrence"] = recurrence
-                        expanded["recurrence_label"] = TODO_RECURRENCE_OPTIONS[recurrence]
-                    results.append(expanded)
-                    if len(results) >= limit:
-                        return results
-                if not recurrence:
-                    break
-                occurrence = advance_todo_occurrence(occurrence, recurrence)
-        return results
-
-    def source_key(*parts: Any) -> str:
-        raw = "|".join(norm(p) for p in parts)
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-    def match_case_by_case_numbers(
-        case_numbers: List[str], *, require_unique: bool = False,
-    ) -> Optional[Dict[str, Any]]:
-        normalized = [normalize_case_no(x) for x in case_numbers if normalize_case_no(x)]
-        if not normalized:
-            return None
-        with get_db() as conn:
-            rows = conn.execute(
-                """SELECT cn.case_id, cn.case_no, cn.court, c.title, c.case_type, c.court_contact, c.party_contact
-                   FROM case_manager_case_numbers cn JOIN case_manager_cases c ON c.id=cn.case_id
-                   WHERE COALESCE(c.source_status, 'active')='active'"""
-            ).fetchall()
-            if require_unique:
-                matches = {}
-                for row in rows:
-                    stored = extract_notice_case_numbers(row["case_no"]) or [normalize_notice_case_no(row["case_no"])]
-                    rank = min((normalized.index(number) for number in stored if number in normalized), default=len(normalized))
-                    if rank < len(normalized):
-                        previous = matches.get(row["case_id"])
-                        if previous is None or rank < previous[0]:
-                            matches[row["case_id"]] = (rank, row)
-                return row_dict(next(iter(matches.values()))[1]) if len(matches) == 1 else None
-            for row in rows:
-                if normalize_case_no(row["case_no"]) in normalized:
-                    return row_dict(row)
-        return None
-
-    def normalize_party_name(value: Any) -> str:
-        text = norm(value)
-        text = re.sub(r"[\s\u3000·•,，。；;、:：()（）【】\[\]]+", "", text)
-        text = text.lower().replace("有限责任公司", "有限公司")
-        return text
-
-    def party_name_similarity(left: str, right: str) -> int:
-        if not left or not right:
-            return 0
-        if left == right:
-            return 100
-        if len(left) >= 4 and (left in right or right in left):
-            return 92
-        if len(left) < 4 or len(right) < 4:
-            return 0
-        ratio = SequenceMatcher(None, left, right).ratio()
-        return round(ratio * 100) if ratio >= 0.78 else 0
-
-    def match_case_by_parties(
-        party_names: Optional[List[str]] = None,
-        applicant: str = "",
-        respondent: str = "",
-    ) -> Optional[Dict[str, Any]]:
-        raw_names = list(party_names or []) + [applicant, respondent]
-        names: List[str] = []
-        for value in raw_names:
-            normalized = normalize_party_name(value)
-            if normalized and normalized not in names:
-                names.append(normalized)
-        if not names:
-            return None
-        with get_db() as conn:
-            rows = conn.execute(
-                """SELECT c.id AS case_id, c.title, c.case_type, c.court_contact, c.party_contact,
-                          p.name AS party_name, p.role AS party_role, p.party_group,
-                          cn.case_no, cn.court
-                   FROM case_manager_cases c
-                   LEFT JOIN case_manager_parties p ON p.case_id=c.id
-                   LEFT JOIN case_manager_case_numbers cn ON cn.case_id=c.id
-                   WHERE COALESCE(c.source_status, 'active')='active'"""
-            ).fetchall()
-        candidates: Dict[int, Dict[str, Any]] = {}
-        for row in rows:
-            item = row_dict(row)
-            case_id = int(item.get("case_id") or 0)
-            party = normalize_party_name(item.get("party_name"))
-            title = normalize_party_name(item.get("title"))
-            if not case_id:
-                continue
-            candidate = candidates.setdefault(case_id, {
-                key: item.get(key) for key in ("case_id", "title", "case_type", "court_contact", "party_contact", "case_no", "court")
-            })
-            scores = candidate.setdefault("_party_scores", {})
-            matched_sources = candidate.setdefault("matched_parties", {})
-            if party:
-                for index, name in enumerate(names):
-                    similarity = party_name_similarity(name, party)
-                    if similarity and similarity > scores.get(index, 0):
-                        scores[index] = similarity
-                        matched_sources[index] = item.get("party_name") or name
-            # 有些旧案件只在案件名称中保留对方名称，兼容从 title 兜底匹配。
-            if title:
-                for index, name in enumerate(names):
-                    similarity = party_name_similarity(name, title)
-                    if similarity >= 92 and similarity > scores.get(index, 0):
-                        scores[index] = similarity - 3
-                        matched_sources[index] = item.get("title") or name
-            if not candidate.get("case_no") and item.get("case_no"):
-                candidate["case_no"] = item.get("case_no")
-            if not candidate.get("court") and item.get("court"):
-                candidate["court"] = item.get("court")
-        viable = []
-        for candidate in candidates.values():
-            scores = candidate.pop("_party_scores", {})
-            matched_sources = candidate.pop("matched_parties", {})
-            if not scores:
-                continue
-            # 被保全人通常是最稳定的主体；双主体同时命中时显著提高优先级。
-            exact_count = sum(1 for value in scores.values() if value >= 100)
-            score = sum(scores.values()) + len(scores) * 20 + exact_count * 15
-            candidate["_match_score"] = score
-            candidate["matched_parties"] = sorted(set(matched_sources.values()))
-            viable.append(candidate)
-        if not viable:
-            return None
-        winner = max(viable, key=lambda item: (item.get("_match_score", 0), bool(item.get("case_no"))))
-        winner.pop("_match_score", None)
-        return winner
-
-    def match_case_by_source_text(text: str) -> Optional[Dict[str, Any]]:
-        from .case_text_matching import match_case_text
-        with get_db() as conn:
-            rows = conn.execute("""SELECT c.id AS case_id, c.title, c.case_type,
-                c.court_contact, c.party_contact, p.name AS party_name
-                FROM case_manager_cases c LEFT JOIN case_manager_parties p ON p.case_id=c.id
-                WHERE COALESCE(c.source_status, 'active')='active'""").fetchall()
-        matched = match_case_text(text, [row_dict(row) for row in rows])
-        return {key: matched.get(key) for key in
-                ('case_id', 'title', 'case_type', 'court_contact', 'party_contact')} if matched else None
-
-    def merge_matched_case_into_hearing(
-        parsed: Dict[str, Any], matched: Optional[Dict[str, Any]], *, use_matched_number: bool = True,
-    ) -> Dict[str, Any]:
-        item = dict(parsed)
-        if matched:
-            item["case_id"] = matched.get("case_id")
-            item["title"] = matched.get("title") or item.get("title") or ""
-            if not item.get("court"):
-                item["court"] = matched.get("court") or ""
-            if use_matched_number and not item.get("case_no"):
-                item["case_no"] = matched.get("case_no") or ""
-            item["court_contact"] = "\n".join([x for x in [item.get("court_contact"), matched.get("court_contact")] if x])
-            if not item.get("party_contact"):
-                item["party_contact"] = matched.get("party_contact") or ""
-        return item
-
-    def merge_matched_case_into_preservation(parsed: Dict[str, Any], matched: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-        item = dict(parsed)
-        if matched:
-            item["case_id"] = matched.get("case_id")
-            item["title"] = matched.get("title") or item.get("title") or ""
-            if not item.get("case_no"):
-                item["case_no"] = matched.get("case_no") or ""
-            item["items"] = [
-                {**group, "case_id": matched.get("case_id"), "title": matched.get("title") or group.get("title") or ""}
-                for group in (item.get("items") or [item])
-            ]
-        return item
-
-    def merge_text_values(*values: Any) -> str:
-        seen = set()
-        merged: List[str] = []
-        for value in values:
-            text = norm(value)
-            if not text:
-                continue
-            for part in text.replace("；", "\n").replace(" | ", "\n").splitlines():
-                item = part.strip()
-                if item and item not in seen:
-                    seen.add(item)
-                    merged.append(item)
-        return "\n".join(merged)
-
-    def merge_record_text(existing: Dict[str, Any], incoming: Dict[str, Any], field: str) -> str:
-        return merge_text_values(existing.get(field), incoming.get(field))
-
+    notice_matcher = NoticeCaseMatcher(get_db)
     ensure_case_manager_schema(
         get_db,
         base_reminder_days=BASE_REMINDER_DAYS,
@@ -1016,65 +331,6 @@ def register_case_manager_routes(
         )
         return int(cur.lastrowid)
 
-    def upsert_party(conn, case_id: int, group: str, role: str, name: str, credit_code: str = "", sort_order: int = 0) -> None:
-        if not (role or name or credit_code):
-            return
-        stamp = now_iso()
-        client_id = None
-        opponent_id = None
-        if group == "client" and name:
-            existing_client = conn.execute(
-                "SELECT id, identity_code FROM case_manager_clients WHERE name=?",
-                (name,),
-            ).fetchone()
-            if existing_client:
-                client_id = int(existing_client["id"])
-                client_credit_code = norm(existing_client["identity_code"])
-                if client_credit_code:
-                    credit_code = client_credit_code
-                elif credit_code:
-                    conn.execute(
-                        "UPDATE case_manager_clients SET identity_code=?, updated_at=? WHERE id=?",
-                        (credit_code, stamp, client_id),
-                    )
-            else:
-                cur = conn.execute(
-                    """INSERT INTO case_manager_clients
-                       (client_type, name, identity_code, address, contact_person, phone, invoice_info, created_at, updated_at)
-                       VALUES ('单位', ?, ?, '', '', '', '', ?, ?)""",
-                    (name, credit_code, stamp, stamp),
-                )
-                client_id = int(cur.lastrowid)
-        elif name:
-            existing_opponent = conn.execute(
-                "SELECT id, identity_code FROM case_manager_opponents WHERE name=?",
-                (name,),
-            ).fetchone()
-            if existing_opponent:
-                opponent_id = int(existing_opponent["id"])
-                if credit_code and not norm(existing_opponent["identity_code"]):
-                    conn.execute(
-                        "UPDATE case_manager_opponents SET identity_code=?, updated_at=? WHERE id=?",
-                        (credit_code, stamp, opponent_id),
-                    )
-            else:
-                cur = conn.execute(
-                    """INSERT INTO case_manager_opponents
-                       (opponent_type, name, identity_code, address, contact_person, phone, notes, created_at, updated_at)
-                       VALUES ('单位', ?, ?, '', '', '', '', ?, ?)""",
-                    (name, credit_code, stamp, stamp),
-                )
-                opponent_id = int(cur.lastrowid)
-        conn.execute(
-            """INSERT INTO case_manager_parties
-               (case_id, party_group, role, name, credit_code, client_id, opponent_id, sort_order, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(case_id, party_group, role, name)
-               DO UPDATE SET credit_code=excluded.credit_code, client_id=excluded.client_id, opponent_id=excluded.opponent_id,
-                             sort_order=excluded.sort_order, updated_at=excluded.updated_at""",
-            (case_id, group, role, name, credit_code, client_id, opponent_id, sort_order, stamp, stamp),
-        )
-
     def upsert_case_no(
         conn,
         case_id: int,
@@ -1112,321 +368,7 @@ def register_case_manager_routes(
             ),
         )
 
-    def upsert_hearing(conn, item: Dict[str, Any]) -> int:
-        stamp = now_iso()
-        existing = conn.execute(
-            """SELECT * FROM case_manager_hearings
-               WHERE case_id=? AND title=? AND reminder_type=? AND hearing_at=? AND location=?
-               ORDER BY id LIMIT 1""",
-            (
-                item["case_id"],
-                item["title"],
-                item.get("reminder_type") or "开庭",
-                item.get("hearing_at") or "",
-                item.get("location") or "",
-            ),
-        ).fetchone()
-        if existing:
-            current = row_dict(existing)
-            conn.execute(
-                """UPDATE case_manager_hearings
-                   SET case_no=?, court=?, court_contact=?, party_contact=?, notes=?,
-                       created_at=COALESCE(NULLIF(created_at, ''), ?), updated_at=?
-                   WHERE id=?""",
-                (
-                    merge_record_text(current, item, "case_no"),
-                    merge_record_text(current, item, "court"),
-                    merge_record_text(current, item, "court_contact"),
-                    merge_record_text(current, item, "party_contact"),
-                    merge_record_text(current, item, "notes"),
-                    item.get("created_at") or stamp,
-                    item.get("updated_at") or stamp,
-                    current["id"],
-                ),
-            )
-            return int(current["id"])
-        key = item.get("source_key") or source_key("hearing", item.get("case_id"), item.get("title"), item.get("reminder_type"), item.get("hearing_at"), item.get("location"))
-        cur = conn.execute(
-            """INSERT INTO case_manager_hearings
-               (case_id, title, reminder_type, hearing_at, location, case_no, court, court_contact, party_contact, notes, created_at, updated_at, source_key)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(source_key) DO UPDATE SET
-                 case_id=excluded.case_id, title=excluded.title, reminder_type=excluded.reminder_type,
-                 hearing_at=excluded.hearing_at, location=excluded.location, case_no=excluded.case_no,
-                 court=excluded.court, court_contact=excluded.court_contact, party_contact=excluded.party_contact,
-                 notes=excluded.notes, updated_at=excluded.updated_at
-               RETURNING id""",
-            (
-                item["case_id"], item["title"], item.get("reminder_type") or "开庭", item.get("hearing_at") or "",
-                item.get("location") or "", item.get("case_no") or "", item.get("court") or "",
-                item.get("court_contact") or "", item.get("party_contact") or "", item.get("notes") or "",
-                item.get("created_at") or stamp, item.get("updated_at") or stamp, key,
-            ),
-        )
-        row = cur.fetchone()
-        return int(row[0])
-
-    def ensure_case_research_project(conn, case_id: int) -> int:
-        project = conn.execute(
-            "SELECT id FROM research_projects WHERE case_id=? ORDER BY updated_at DESC,id DESC LIMIT 1",
-            (case_id,),
-        ).fetchone()
-        if project:
-            return int(project["id"])
-        case = conn.execute("SELECT * FROM case_manager_cases WHERE id=?", (case_id,)).fetchone()
-        if not case:
-            raise HTTPException(status_code=404, detail="对应案件不存在")
-        clients = conn.execute(
-            """SELECT name FROM case_manager_parties
-               WHERE case_id=? AND party_group='client' AND COALESCE(name, '')<>''
-               ORDER BY sort_order,id""",
-            (case_id,),
-        ).fetchall()
-        client_names = "、".join(dict.fromkeys(norm(row["name"]) for row in clients if norm(row["name"])))
-        case_info = "\n".join(part for part in [norm(case["case_type"]), norm(case["memo"])] if part)
-        stamp = now_iso()
-        cur = conn.execute(
-            """INSERT INTO research_projects
-               (case_id,name,client,case_info,issues,status,notes,created_at,updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?)""",
-            (case_id, case["title"], client_names, case_info, "", case["source_status"] or "active", "", stamp, stamp),
-        )
-        return int(cur.lastrowid)
-
-    def sync_hearing_to_case_ledger(conn, hearing_id: int) -> int:
-        hearing = conn.execute("SELECT * FROM case_manager_hearings WHERE id=?", (hearing_id,)).fetchone()
-        if not hearing:
-            raise HTTPException(status_code=404, detail="开庭提醒不存在")
-        item = row_dict(hearing)
-        sync_hearing_case_numbers(conn, item)
-        project_id = ensure_case_research_project(conn, int(item["case_id"]))
-        reminder_type = norm(item.get("reminder_type")) or "开庭"
-        ledger_title = f"开庭提醒：{reminder_type}"
-        details = [
-            ("开庭时间", norm(item.get("hearing_at"))),
-            ("开庭地点", norm(item.get("location"))),
-            ("案号", norm(item.get("case_no"))),
-        ]
-        content = "\n".join(f"{label}：{value}" for label, value in details if value)
-        if not content:
-            content = f"已登记{reminder_type}提醒"
-        stamp = now_iso()
-        happened_at = norm(item.get("hearing_at"))
-        existing = conn.execute(
-            """SELECT id,project_id,title,content,happened_at,created_at FROM research_case_ledgers
-               WHERE source_type='case_manager_hearing' AND source_id=? LIMIT 1""",
-            (hearing_id,),
-        ).fetchone()
-        if existing:
-            ledger_id = int(existing["id"])
-            changed = (
-                int(existing["project_id"]) != project_id
-                or norm(existing["title"]) != ledger_title
-                or norm(existing["content"]) != content
-                or norm(existing["happened_at"]) != happened_at
-            )
-            if changed:
-                conn.execute(
-                    """UPDATE research_case_ledgers
-                       SET project_id=?,title=?,content=?,happened_at=?,updated_at=?
-                       WHERE id=?""",
-                    (project_id, ledger_title, content, happened_at, stamp, ledger_id),
-                )
-        else:
-            changed = True
-            cur = conn.execute(
-                """INSERT INTO research_case_ledgers
-                   (project_id,title,content,happened_at,source_type,source_id,created_at,updated_at)
-                   VALUES (?,?,?,?,?,?,?,?)""",
-                (
-                    project_id, ledger_title, content, happened_at,
-                    "case_manager_hearing", hearing_id, stamp, stamp,
-                ),
-            )
-            ledger_id = int(cur.lastrowid)
-        if changed:
-            conn.execute("UPDATE research_projects SET updated_at=? WHERE id=?", (stamp, project_id))
-        return ledger_id
-
-    def delete_hearing_case_ledger(conn, hearing_id: int) -> None:
-        conn.execute(
-            "DELETE FROM research_case_ledgers WHERE source_type='case_manager_hearing' AND source_id=?",
-            (hearing_id,),
-        )
-
-    def backfill_hearing_case_ledgers() -> None:
-        with get_db() as conn:
-            rows = conn.execute("SELECT id FROM case_manager_hearings ORDER BY id").fetchall()
-            for row in rows:
-                sync_hearing_to_case_ledger(conn, int(row["id"]))
-            conn.commit()
-
-    with get_db() as conn:
-        from .health_maintenance import ensure_health_schema
-        ensure_health_schema(conn)
-        backfill_done = conn.execute("SELECT 1 FROM case_manager_maintenance WHERE key='hearing-ledgers-v1'").fetchone()
-    if not backfill_done:
-        backfill_hearing_case_ledgers()
-        with get_db() as conn:
-            conn.execute("INSERT OR IGNORE INTO case_manager_maintenance VALUES('hearing-ledgers-v1')")
-            conn.commit()
-
-    def upsert_todo(conn, item: Dict[str, Any]) -> int:
-        stamp = now_iso()
-        todo_title = item.get("todo_title") or item.get("reminder_type") or "待办事项"
-        recurrence = normalize_todo_recurrence(item.get("recurrence"))
-        existing = conn.execute(
-            """SELECT * FROM case_manager_todos
-               WHERE case_id IS ? AND title=? AND todo_title=? AND remind_at=? AND COALESCE(recurrence, '')=?
-                 AND COALESCE(source_key, '') NOT LIKE 'case-record-todo:%'
-               ORDER BY id LIMIT 1""",
-            (
-                item["case_id"],
-                item["title"],
-                todo_title,
-                item.get("remind_at") or "",
-                recurrence,
-            ),
-        ).fetchone()
-        if existing:
-            current = row_dict(existing)
-            conn.execute(
-                """UPDATE case_manager_todos
-                   SET notes=?, recurrence=?, status=?, updated_at=?
-                   WHERE id=?""",
-                (
-                    merge_record_text(current, item, "notes"),
-                    recurrence,
-                    item.get("status") or current.get("status") or "pending",
-                    item.get("updated_at") or stamp,
-                    current["id"],
-                ),
-            )
-            return int(current["id"])
-        key = item.get("source_key") or source_key("todo", item.get("case_id"), item.get("title"), todo_title, item.get("remind_at"), recurrence)
-        cur = conn.execute(
-            """INSERT INTO case_manager_todos
-               (case_id, title, todo_title, remind_at, recurrence, notes, status, created_at, updated_at, source_key)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(source_key) DO UPDATE SET
-                 case_id=excluded.case_id, title=excluded.title, todo_title=excluded.todo_title,
-                 remind_at=excluded.remind_at, recurrence=excluded.recurrence, notes=excluded.notes, status=excluded.status,
-                 updated_at=excluded.updated_at
-               RETURNING id""",
-            (
-                item["case_id"], item["title"], todo_title, item.get("remind_at") or "",
-                recurrence, item.get("notes") or "", item.get("status") or "pending",
-                item.get("created_at") or stamp, item.get("updated_at") or stamp, key,
-            ),
-        )
-        row = cur.fetchone()
-        return int(row[0])
-
-    def upsert_preservation(conn, item: Dict[str, Any]) -> tuple[int, dict]:
-        stamp = now_iso()
-        existing = conn.execute(
-            """SELECT * FROM case_manager_preservations
-               WHERE case_id=? AND title=? AND preservation_type=? AND asset_content=?
-                 AND start_at=? AND deadline_at=? AND COALESCE(period_years, '')=COALESCE(?, '')
-               ORDER BY id LIMIT 1""",
-            (
-                item["case_id"],
-                item["title"],
-                item.get("preservation_type") or "",
-                item.get("asset_content") or "",
-                item.get("start_at") or "",
-                item.get("deadline_at") or "",
-                item.get("period_years"),
-            ),
-        ).fetchone()
-        if existing:
-            current = row_dict(existing)
-            conn.execute(
-                """UPDATE case_manager_preservations
-                   SET notes=?, created_at=COALESCE(NULLIF(created_at, ''), ?), updated_at=?
-                   WHERE id=?""",
-                (
-                    merge_record_text(current, item, "notes") if item.get("notes") else current["notes"],
-                    item.get("created_at") or stamp,
-                    item.get("updated_at") or stamp,
-                    current["id"],
-                ),
-            )
-            return int(current["id"]), current
-        key = item.get("source_key") or source_key("preservation", item.get("case_id"), item.get("title"), item.get("preservation_type"), item.get("asset_content"), item.get("start_at"), item.get("deadline_at"), item.get("period_years"))
-        cur = conn.execute(
-            """INSERT INTO case_manager_preservations
-               (case_id, title, preservation_type, asset_content, start_at, deadline_at, period_years, notes, created_at, updated_at, source_key)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(source_key) DO UPDATE SET
-                 case_id=excluded.case_id, title=excluded.title, preservation_type=excluded.preservation_type,
-                 asset_content=excluded.asset_content, start_at=excluded.start_at, deadline_at=excluded.deadline_at,
-                 period_years=excluded.period_years, notes=excluded.notes, updated_at=excluded.updated_at
-               RETURNING id""",
-            (
-                item["case_id"], item["title"], item.get("preservation_type") or "", item.get("asset_content") or "",
-                item.get("start_at") or "", item.get("deadline_at") or "", item.get("period_years"),
-                item.get("notes") or "", item.get("created_at") or stamp, item.get("updated_at") or stamp, key,
-            ),
-        )
-        row = cur.fetchone()
-        return int(row[0]), {}
-
-    def upsert_appeal(conn, item: Dict[str, Any]) -> int:
-        stamp = now_iso()
-        existing = conn.execute(
-            """SELECT * FROM case_manager_appeals
-               WHERE case_id=? AND title=? AND appeal_type=? AND start_at=?
-                 AND COALESCE(period_days, '')=COALESCE(?, '') AND deadline_at=?
-               ORDER BY id LIMIT 1""",
-            (
-                item["case_id"],
-                item["title"],
-                item.get("appeal_type") or "",
-                item.get("start_at") or "",
-                item.get("period_days"),
-                item.get("deadline_at") or "",
-            ),
-        ).fetchone()
-        if existing:
-            current = row_dict(existing)
-            conn.execute(
-                """UPDATE case_manager_appeals
-                   SET case_no=?, court=?, court_contact=?, party_contact=?, notes=?,
-                       created_at=COALESCE(NULLIF(created_at, ''), ?), updated_at=?
-                   WHERE id=?""",
-                (
-                    merge_record_text(current, item, "case_no"),
-                    merge_record_text(current, item, "court"),
-                    merge_record_text(current, item, "court_contact"),
-                    merge_record_text(current, item, "party_contact"),
-                    merge_record_text(current, item, "notes"),
-                    item.get("created_at") or stamp,
-                    item.get("updated_at") or stamp,
-                    current["id"],
-                ),
-            )
-            return int(current["id"])
-        key = item.get("source_key") or source_key("appeal", item.get("case_id"), item.get("title"), item.get("appeal_type"), item.get("start_at"), item.get("period_days"), item.get("deadline_at"))
-        cur = conn.execute(
-            """INSERT INTO case_manager_appeals
-               (case_id, title, appeal_type, start_at, period_days, deadline_at, case_no, court, court_contact, party_contact, notes, created_at, updated_at, source_key)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(source_key) DO UPDATE SET
-                 case_id=excluded.case_id, title=excluded.title, appeal_type=excluded.appeal_type,
-                 start_at=excluded.start_at, period_days=excluded.period_days, deadline_at=excluded.deadline_at,
-                 case_no=excluded.case_no, court=excluded.court, court_contact=excluded.court_contact,
-                 party_contact=excluded.party_contact, notes=excluded.notes, updated_at=excluded.updated_at
-               RETURNING id""",
-            (
-                item["case_id"], item["title"], item.get("appeal_type") or "", item.get("start_at") or "",
-                item.get("period_days"), item.get("deadline_at") or "", item.get("case_no") or "",
-                item.get("court") or "", item.get("court_contact") or "", item.get("party_contact") or "",
-                item.get("notes") or "", item.get("created_at") or stamp, item.get("updated_at") or stamp, key,
-            ),
-        )
-        row = cur.fetchone()
-        return int(row[0])
+    backfill_hearing_case_ledgers(get_db)
 
     def cleanup_deleted_cases() -> int:
         from .database import snapshot_active
@@ -1555,42 +497,6 @@ def register_case_manager_routes(
             case["court_online"] = court_online_links(conn, case)
             return case
 
-    def reminder_bucket(date_text: str) -> str:
-        due = parse_date(date_text)
-        if not due:
-            return "none"
-        today = dt.date.today()
-        delta = (due - today).days
-        if delta < 0:
-            return "overdue"
-        if delta == 0:
-            return "today"
-        if delta <= 7:
-            return "week"
-        if delta <= 30:
-            return "month"
-        return "future"
-
-    def is_current_reminder(date_text: str, overdue_days: int = 15) -> bool:
-        """Include future reminders and reminders overdue by no more than the grace period."""
-        due = parse_date(date_text)
-        if not due:
-            return False
-        return due >= dt.date.today() - dt.timedelta(days=overdue_days)
-
-    def annotate_appeal_status(item: Dict[str, Any]) -> Dict[str, Any]:
-        if status := judgment_reminder_status(item):
-            return {**item, "deadline_at": "", "period_days": None, "reminder_status": status}
-        return item
-
-    def appeal_event(row) -> Dict[str, Any]:
-        item = annotate_appeal_status(dict(row))
-        status = item.get("reminder_status")
-        return {**item, "item_type": "appeal", "label": status or "上诉/异议",
-                "event_type": status or item["appeal_type"], "reminder_type": status or item["appeal_type"],
-                "due_at": item["start_at"] if status else item["deadline_at"],
-                "detail": item["notes"] if status else item["case_no"]}
-
     def dashboard_data() -> Dict[str, Any]:
         cleanup_deleted_cases()
         today = dt.date.today()
@@ -1642,108 +548,6 @@ def register_case_manager_routes(
             key=lambda x: (parse_date(x.get("due_at")) or dt.date.max, x.get("id") or 0),
         )[:80]
         return {"counts": counts, "upcoming": upcoming, "calendar": settings or {"enabled": 0, "calendar_name": DEFAULT_CALENDAR_NAME}}
-
-
-    def save_judgment_appeals(conn, case_id: int, case_title: str) -> Tuple[List[int], List[int]]:
-        case_numbers = [dict(row) for row in conn.execute(
-            "SELECT * FROM case_manager_case_numbers WHERE case_id=? ORDER BY sort_order,id", (case_id,),
-        )]
-        existing = [dict(row) for row in conn.execute(
-            """SELECT a.*, EXISTS(SELECT 1 FROM case_manager_audit_logs l
-                   WHERE l.entity_type='appeal' AND l.entity_id=a.id AND l.action='updated') AS manually_edited
-               FROM case_manager_appeals a WHERE a.case_id=?""", (case_id,),
-        )]
-        existing_by_key = {row["source_key"]: row for row in existing}
-        manual_notes = {AUTO_FIRST_JUDGMENT_APPEAL_NOTE, AUTO_FIRST_JUDGMENT_HOLIDAY_NOTE}
-        auto_manual = {row["id"] for row in existing if row["notes"] in manual_notes and not row["manually_edited"]
-                       and row["source_key"] == source_key("first_judgment_appeal", case_id, row["case_no"], row["court"])}
-        removed_ids = set(auto_manual)
-        generated_sms = set()
-        changed_ids = []
-        for stage, field, types in (
-            ("first", "first_judgment_served_at", {"上诉", "上诉期"}),
-            ("second", "second_judgment_effective_at", {"再审审查", "申请再审", "再审申请"}),
-        ):
-            dates_by_number = {}
-            for number_row in case_numbers:
-                number = normalize_case_no(number_row["case_no"])
-                served = parse_date(number_row[field])
-                if number and served:
-                    dates_by_number.setdefault(number, set()).add(served)
-            for reminder in existing:
-                number = normalize_case_no(reminder["case_no"])
-                if (not number or reminder["appeal_type"] not in types
-                        or reminder["source_key"] != judgment_deadline_key(case_id, stage, number)):
-                    continue
-                generated_sms.add((stage, number))
-                if reminder["manually_edited"] or not is_generated_judgment_reminder(reminder, stage):
-                    continue
-                dates = dates_by_number.get(number, set())
-                recorded_start = next(iter(dates)) if len(dates) == 1 else None
-                received_at = None
-                if recorded_start is None:
-                    source = conn.execute(
-                        """SELECT m.received_at FROM case_manager_message_links l
-                           JOIN case_manager_judicial_messages m ON m.id=l.message_id
-                           WHERE l.target_type='appeal' AND l.target_id=? AND l.case_id=? ORDER BY l.id LIMIT 1""",
-                        (reminder["id"], case_id),
-                    ).fetchone()
-                    if source:
-                        received_at = source["received_at"]
-                    elif judgment_reminder_status(reminder) == "待核送达日":
-                        received_at = reminder["start_at"]
-                fields = judgment_deadline_fields(stage, recorded_start=recorded_start, received_at=received_at)
-                if any(reminder[key] != value for key, value in fields.items()):
-                    conn.execute(
-                        """UPDATE case_manager_appeals SET start_at=:start_at,period_days=:period_days,
-                           deadline_at=:deadline_at,notes=:notes,updated_at=:updated_at WHERE id=:id""",
-                        {**fields, "updated_at": now_iso(), "id": reminder["id"]},
-                    )
-                    changed_ids.append(reminder["id"])
-
-        for number_row in case_numbers:
-            served = parse_date(number_row["first_judgment_served_at"])
-            number = normalize_case_no(number_row["case_no"])
-            if not served or ("first", number) in generated_sms:
-                continue
-            if number and any(
-                row["id"] not in auto_manual
-                and row["appeal_type"] in {"上诉", "上诉期"} and normalize_case_no(row["case_no"]) == number
-                for row in existing
-            ):
-                continue
-            deadline = civil_judgment_appeal_deadline(served)
-            key = source_key("first_judgment_appeal", case_id, number_row["case_no"], number_row["court"])
-            row = existing_by_key.get(key)
-            fields = {
-                "title": case_title, "start_at": served.isoformat(),
-                "period_days": 15 if deadline else None, "deadline_at": deadline.isoformat() if deadline else "",
-                "notes": AUTO_FIRST_JUDGMENT_APPEAL_NOTE if deadline else AUTO_FIRST_JUDGMENT_HOLIDAY_NOTE,
-            }
-            if row:
-                if row["id"] not in auto_manual:
-                    continue
-                removed_ids.discard(row["id"])
-                if any(row[field] != value for field, value in fields.items()):
-                    conn.execute(
-                        """UPDATE case_manager_appeals SET title=:title,start_at=:start_at,period_days=:period_days,
-                           deadline_at=:deadline_at,notes=:notes,updated_at=:updated_at WHERE id=:id""",
-                        {**fields, "updated_at": now_iso(), "id": row["id"]},
-                    )
-                    changed_ids.append(row["id"])
-            else:
-                stamp = now_iso()
-                inserted = conn.execute(
-                    """INSERT INTO case_manager_appeals
-                       (case_id,title,appeal_type,start_at,period_days,deadline_at,case_no,court,notes,created_at,updated_at,source_key)
-                       VALUES (?,?,'上诉',?,?,?,?,?,?,?,?,?) ON CONFLICT(source_key) DO NOTHING""",
-                    (case_id, case_title, fields["start_at"], fields["period_days"], fields["deadline_at"],
-                     number_row["case_no"], number_row["court"], fields["notes"], stamp, stamp, key),
-                )
-                if inserted.rowcount:
-                    changed_ids.append(int(inserted.lastrowid))
-        conn.executemany("DELETE FROM case_manager_appeals WHERE id=?", [(item_id,) for item_id in removed_ids])
-        return changed_ids, sorted(removed_ids)
 
     def sync_judgment_calendar(changed_ids: List[int], removed_ids: List[int]) -> None:
         for item_id in removed_ids:
@@ -1857,875 +661,9 @@ def register_case_manager_routes(
                         count_owners[member_id][f"{kind}_count"] += count
         return {"items": items}
 
-    @app.get("/api/case-manager/case-types")
-    def get_case_types(q: str = "", limit: int = 120):
-        query = norm(q)
-        max_items = max(20, min(int(limit or 120), 300))
-        seen = set()
-        options: List[str] = []
-        with get_db() as conn:
-            hidden = hidden_managed_options(conn, "case_type")
-            managed = [
-                r[0] for r in conn.execute(
-                    "SELECT option_value FROM case_manager_managed_options WHERE option_kind='case_type' AND is_hidden=0 ORDER BY option_value"
-                ).fetchall()
-            ]
-            existing = [
-                r[0]
-                for r in conn.execute(
-                    "SELECT DISTINCT case_type FROM case_manager_cases WHERE case_type<>'' ORDER BY case_type"
-                ).fetchall()
-            ]
-        for value in [*existing, *managed, *COMMON_CIVIL_CASE_CAUSES]:
-            text = norm(value)
-            if not text or text in seen or text in hidden:
-                continue
-            if query and not option_matches(query, text):
-                continue
-            seen.add(text)
-            options.append(text)
-            if len(options) >= max_items:
-                break
-        return {"items": options}
-
-    @app.get("/api/case-manager/case-stages")
-    def get_case_stages(q: str = "", limit: int = 120):
-        query = norm(q)
-        max_items = max(20, min(int(limit or 120), 300))
-        with get_db() as conn:
-            hidden = hidden_managed_options(conn, "current_stage")
-            managed = [
-                r[0] for r in conn.execute(
-                    "SELECT option_value FROM case_manager_managed_options WHERE option_kind='current_stage' AND is_hidden=0 ORDER BY option_value"
-                ).fetchall()
-            ]
-            existing = [
-                r[0]
-                for r in conn.execute(
-                    "SELECT DISTINCT current_stage FROM case_manager_cases WHERE current_stage<>'' ORDER BY current_stage"
-                ).fetchall()
-            ]
-        seen = set()
-        options = []
-        for value in [*CASE_STAGE_OPTIONS, *existing, *managed]:
-            text = norm(value)
-            if not text or text in seen or (text in hidden and text not in CASE_STAGE_OPTIONS) or (query and not option_matches(query, text)):
-                continue
-            seen.add(text)
-            options.append(text)
-            if len(options) >= max_items:
-                break
-        return {"items": options}
-
-    @app.get("/api/case-manager/case-lookup")
-    def case_lookup(q: str = "", limit: int = 20, offset: int = 0):
-        return lookup_cases(get_db, q=q, limit=limit, offset=offset)
-
-    @app.get("/api/case-manager/party-roles")
-    def party_roles(q: str = "", limit: int = 120):
-        query = norm(q)
-        max_items = max(20, min(int(limit or 120), 300))
-        seen = set()
-        options: List[str] = []
-        with get_db() as conn:
-            existing = [
-                r[0]
-                for r in conn.execute(
-                    "SELECT DISTINCT role FROM case_manager_parties WHERE role<>'' ORDER BY role"
-                ).fetchall()
-            ]
-        for value in [*PARTY_ROLE_OPTIONS, *existing]:
-            text = norm(value)
-            if not text or text in seen:
-                continue
-            if query and not option_matches(query, text):
-                continue
-            seen.add(text)
-            options.append(text)
-            if len(options) >= max_items:
-                break
-        return {"items": options}
-
-    @app.get("/api/case-manager/party-lookup")
-    def party_lookup(q: str = "", party_group: str = "", limit: int = 20):
-        return lookup_parties(get_db, q=q, party_group=party_group, limit=limit)
-
-    def managed_option_rows(option_kind: str, q: str = "") -> List[Dict[str, Any]]:
-        if option_kind not in MANAGED_OPTION_LABELS:
-            raise HTTPException(status_code=404, detail="不支持的管理类型")
-        query = norm(q)
-        with get_db() as conn:
-            hidden = hidden_managed_options(conn, option_kind)
-            managed = [
-                norm(row[0])
-                for row in conn.execute(
-                    "SELECT option_value FROM case_manager_managed_options WHERE option_kind=? AND is_hidden=0 ORDER BY option_value",
-                    (option_kind,),
-                ).fetchall()
-                if norm(row[0])
-            ]
-            if option_kind == "case_type":
-                counts = {
-                    norm(row[0]): int(row[1] or 0)
-                    for row in conn.execute(
-                        "SELECT case_type, count(*) FROM case_manager_cases WHERE COALESCE(case_type, '')<>'' GROUP BY case_type"
-                    ).fetchall()
-                }
-                values = [*counts.keys(), *managed, *COMMON_CIVIL_CASE_CAUSES]
-            elif option_kind == "current_stage":
-                counts = {
-                    norm(row[0]): int(row[1] or 0)
-                    for row in conn.execute(
-                        "SELECT current_stage, count(*) FROM case_manager_cases WHERE COALESCE(current_stage, '')<>'' GROUP BY current_stage"
-                    ).fetchall()
-                }
-                values = [*counts.keys(), *managed, *CASE_STAGE_OPTIONS]
-            else:
-                counts = {
-                    norm(row[0]): int(row[1] or 0)
-                    for row in conn.execute(
-                        """SELECT name, count(DISTINCT case_id) FROM case_manager_parties
-                           WHERE party_group<>'client' AND COALESCE(name, '')<>'' GROUP BY name"""
-                    ).fetchall()
-                }
-                values = [*counts.keys(), *managed]
-        seen = set()
-        items = []
-        for raw_value in values:
-            value = norm(raw_value)
-            fixed_stage = option_kind == "current_stage" and value in CASE_STAGE_OPTIONS
-            if not value or value in seen or (value in hidden and not fixed_stage):
-                continue
-            if query and not option_matches(query, value):
-                continue
-            seen.add(value)
-            items.append({"value": value, "use_count": counts.get(value, 0), "fixed": fixed_stage})
-        items.sort(key=lambda item: (-int(item["use_count"]), item["value"]))
-        return items
-
-    @app.get("/api/case-manager/managed-options/{option_kind}")
-    def get_managed_options(option_kind: str, q: str = ""):
-        return {
-            "kind": option_kind,
-            "label": MANAGED_OPTION_LABELS.get(option_kind, ""),
-            "items": managed_option_rows(option_kind, q),
-        }
-
-    @app.put("/api/case-manager/managed-options/{option_kind}")
-    async def rename_managed_option(option_kind: str, request: Request):
-        if option_kind not in MANAGED_OPTION_LABELS:
-            raise HTTPException(status_code=404, detail="不支持的管理类型")
-        body = await request.json()
-        old_value = norm(body.get("old_value"))
-        new_value = norm(body.get("new_value"))
-        if not old_value or not new_value:
-            raise HTTPException(status_code=400, detail="原名称和新名称不能为空")
-        if option_kind == "current_stage" and old_value in CASE_STAGE_OPTIONS and old_value != new_value:
-            raise HTTPException(status_code=400, detail="固定阶段不能修改，可创建自定义阶段")
-        if old_value == new_value:
-            return {"updated": 0, "value": new_value}
-        stamp = now_iso()
-        with get_db() as conn:
-            if option_kind == "case_type":
-                cur = conn.execute(
-                    "UPDATE case_manager_cases SET case_type=?, updated_at=? WHERE case_type=?",
-                    (new_value, stamp, old_value),
-                )
-                updated = int(cur.rowcount or 0)
-            elif option_kind == "current_stage":
-                cur = conn.execute(
-                    "UPDATE case_manager_cases SET current_stage=?, updated_at=? WHERE current_stage=?",
-                    (new_value, stamp, old_value),
-                )
-                updated = int(cur.rowcount or 0)
-            else:
-                rows = conn.execute(
-                    """SELECT id,case_id,party_group,role FROM case_manager_parties
-                       WHERE party_group<>'client' AND name=? ORDER BY id""",
-                    (old_value,),
-                ).fetchall()
-                updated = 0
-                for row in rows:
-                    duplicate = conn.execute(
-                        """SELECT id FROM case_manager_parties
-                           WHERE case_id=? AND party_group=? AND role=? AND name=? AND id<>? LIMIT 1""",
-                        (row["case_id"], row["party_group"], row["role"], new_value, row["id"]),
-                    ).fetchone()
-                    if duplicate:
-                        conn.execute("DELETE FROM case_manager_parties WHERE id=?", (row["id"],))
-                    else:
-                        conn.execute(
-                            "UPDATE case_manager_parties SET name=?, updated_at=? WHERE id=?",
-                            (new_value, stamp, row["id"]),
-                        )
-                    updated += 1
-            set_managed_option_hidden(conn, option_kind, old_value, True)
-            set_managed_option_hidden(conn, option_kind, new_value, False)
-            conn.commit()
-        return {"updated": updated, "value": new_value}
-
-    @app.delete("/api/case-manager/managed-options/{option_kind}")
-    async def delete_managed_option(option_kind: str, request: Request):
-        if option_kind not in MANAGED_OPTION_LABELS:
-            raise HTTPException(status_code=404, detail="不支持的管理类型")
-        body = await request.json()
-        value = norm(body.get("value"))
-        if not value:
-            raise HTTPException(status_code=400, detail="名称不能为空")
-        if option_kind == "current_stage" and value in CASE_STAGE_OPTIONS:
-            raise HTTPException(status_code=400, detail="固定阶段不能删除")
-        stamp = now_iso()
-        with get_db() as conn:
-            if option_kind == "case_type":
-                cur = conn.execute(
-                    "UPDATE case_manager_cases SET case_type='', updated_at=? WHERE case_type=?",
-                    (stamp, value),
-                )
-            elif option_kind == "current_stage":
-                cur = conn.execute(
-                    "UPDATE case_manager_cases SET current_stage='', updated_at=? WHERE current_stage=?",
-                    (stamp, value),
-                )
-            else:
-                cur = conn.execute(
-                    "DELETE FROM case_manager_parties WHERE party_group<>'client' AND name=?",
-                    (value,),
-                )
-            deleted = int(cur.rowcount or 0)
-            set_managed_option_hidden(conn, option_kind, value, True)
-            conn.commit()
-        return {"deleted": deleted, "value": value}
-
-    def client_case_summary(conn, case: Dict[str, Any]) -> str:
-        case_id = int(case["id"])
-        numbers = [
-            norm(r[0])
-            for r in conn.execute(
-                "SELECT case_no FROM case_manager_case_numbers WHERE case_id=? AND COALESCE(case_no, '')<>'' ORDER BY sort_order,id LIMIT 3",
-                (case_id,),
-            ).fetchall()
-            if norm(r[0])
-        ]
-        counts = {
-            "待办": conn.execute("SELECT count(*) FROM case_manager_todos WHERE case_id=?", (case_id,)).fetchone()[0],
-            "开庭": conn.execute("SELECT count(*) FROM case_manager_hearings WHERE case_id=?", (case_id,)).fetchone()[0],
-            "保全": conn.execute("SELECT count(*) FROM case_manager_preservations WHERE case_id=?", (case_id,)).fetchone()[0],
-            "期限": conn.execute("SELECT count(*) FROM case_manager_appeals WHERE case_id=?", (case_id,)).fetchone()[0],
-        }
-        parts = []
-        if case.get("case_type"):
-            parts.append(f"案由：{case['case_type']}")
-        if numbers:
-            parts.append(f"案号：{'；'.join(numbers)}")
-        count_text = "、".join(f"{label}{count}" for label, count in counts.items() if count)
-        if count_text:
-            parts.append(count_text)
-        status = case.get("source_status") or "active"
-        if status == "archived":
-            parts.append("已归档")
-        return "；".join(parts) or "暂无案件综述"
-
-    def get_client_detail(client_id: int) -> Dict[str, Any]:
-        with get_db() as conn:
-            client = row_dict(conn.execute(
-                "SELECT * FROM case_manager_clients WHERE id=?",
-                (client_id,),
-            ).fetchone())
-            if not client:
-                raise HTTPException(status_code=404, detail="委托人不存在")
-            try:
-                contacts = json.loads(client.pop("contacts_json", "[]") or "[]")
-            except (TypeError, ValueError, json.JSONDecodeError):
-                contacts = []
-            client["contacts"] = [
-                {"name": norm(item.get("name")), "phone": norm(item.get("phone"))}
-                for item in contacts if isinstance(item, dict) and (norm(item.get("name")) or norm(item.get("phone")))
-            ]
-            rows = conn.execute(
-                """SELECT DISTINCT c.id,c.title,c.case_type,c.source_status,c.updated_at
-                   FROM case_manager_cases c
-                   JOIN case_manager_parties p ON p.case_id=c.id
-                   WHERE p.client_id=? AND COALESCE(c.source_status, 'active')<>'trash'
-                   ORDER BY CASE WHEN COALESCE(c.source_status, 'active')='active' THEN 0 ELSE 1 END,
-                            datetime(c.updated_at) DESC,c.id DESC""",
-                (client_id,),
-            ).fetchall()
-            client["cases"] = []
-            for row in rows:
-                case = row_dict(row)
-                case["summary"] = client_case_summary(conn, case)
-                client["cases"].append(case)
-            client["case_count"] = len(client["cases"])
-            return client
-
-    @app.get("/api/case-manager/clients")
-    def list_clients(q: str = "", limit: int = 500):
-        query = norm(q)
-        args: List[Any] = []
-        where = ""
-        if query:
-            pattern = f"%{query}%"
-            where = """WHERE c.name LIKE ? OR c.identity_code LIKE ? OR c.legal_representative LIKE ?
-                       OR c.contact_person LIKE ? OR c.phone LIKE ? OR c.contacts_json LIKE ? OR c.address LIKE ?
-                       OR c.registered_capital LIKE ? OR c.registration_status LIKE ? OR c.business_scope LIKE ?
-                       OR c.enterprise_nature LIKE ? OR c.industry LIKE ? OR c.region LIKE ?"""
-            args.extend([pattern] * 13)
-        args.append(max(1, min(int(limit or 500), 2000)))
-        with get_db() as conn:
-            rows = conn.execute(
-                f"""SELECT c.*,
-                           (SELECT count(DISTINCT p.case_id)
-                            FROM case_manager_parties p
-                            JOIN case_manager_cases k ON k.id=p.case_id
-                            WHERE p.client_id=c.id AND COALESCE(k.source_status, 'active')<>'trash') AS case_count
-                           ,(SELECT count(DISTINCT p.case_id)
-                             FROM case_manager_parties p
-                             JOIN case_manager_cases k ON k.id=p.case_id
-                             WHERE p.client_id=c.id AND COALESCE(k.source_status, 'active')='active') AS active_case_count
-                           ,(SELECT count(DISTINCT p.case_id)
-                             FROM case_manager_parties p
-                             JOIN case_manager_cases k ON k.id=p.case_id
-                             WHERE p.client_id=c.id AND k.source_status='archived') AS archived_case_count
-                    FROM case_manager_clients c
-                    {where}
-                    ORDER BY active_case_count DESC, case_count DESC, datetime(c.updated_at) DESC, c.name
-                    LIMIT ?""",
-                args,
-            ).fetchall()
-        return {"items": [row_dict(r) for r in rows]}
-
-    async def _ai_lookup_company(action: str, company_name: str) -> Dict[str, Any]:
-        """万得财汇查询失败时自动降级到企查查·企业信息，保证导入可用。"""
-        try:
-            if action == "profile":
-                return await lookup_company_profile(company_name)
-            return await search_company_candidates(company_name)
-        except FinChinaError as finchina_exc:
-            try:
-                if action == "profile":
-                    return await qcc_lookup_company_profile(company_name)
-                return await qcc_search_company_candidates(company_name)
-            except QccMCPError as qcc_exc:
-                if action == "profile":
-                    detail = f"万得财汇（{finchina_exc}）与企查查（{qcc_exc}）均未能提供企业信息"
-                else:
-                    detail = f"万得财汇（{finchina_exc}）与企查查（{qcc_exc}）均未能找到匹配企业"
-                raise HTTPException(status_code=502, detail=detail) from qcc_exc
-
-    @app.post("/api/case-manager/clients/ai-lookup")
-    async def ai_lookup_client(request: Request):
-        body = await request.json()
-        company_name = norm(body.get("name"))
-        if not company_name:
-            raise HTTPException(status_code=400, detail="请先输入法人客户名称")
-        return await _ai_lookup_company(norm(body.get("action")), company_name)
-
-    @app.get("/api/case-manager/client-case-numbers")
-    def client_case_numbers(name: str = ""):
-        name = norm(name)
-        if not name:
-            return {"items": []}
-        with get_db() as conn:
-            rows = conn.execute(
-                """SELECT n.case_no, n.number_type, n.court, c.updated_at
-                   FROM case_manager_cases c
-                   JOIN case_manager_parties p ON p.case_id=c.id AND p.party_group='client'
-                   LEFT JOIN case_manager_clients cl ON cl.id=p.client_id
-                   JOIN case_manager_case_numbers n ON n.case_id=c.id
-                   WHERE (cl.name=? OR (p.client_id IS NULL AND p.name=?))
-                     AND COALESCE(c.source_status,'active')<>'deleted'
-                     AND COALESCE(n.case_no,'')<>''
-                   ORDER BY datetime(c.updated_at) DESC, c.id DESC, n.sort_order, n.id""",
-                (name, name),
-            ).fetchall()
-            seen = set()
-            items = []
-            for row in rows:
-                item = row_dict(row)
-                if item["case_no"] not in seen:
-                    seen.add(item["case_no"])
-                    items.append(item)
-            return {"items": items}
-
-    @app.get("/api/case-manager/clients/{client_id}")
-    def client_detail(client_id: int):
-        return get_client_detail(client_id)
-
-    def normalized_client_body(body: Dict[str, Any]) -> Dict[str, Any]:
-        contacts = [
-            {"name": norm(item.get("name")), "phone": norm(item.get("phone"))}
-            for item in (body.get("contacts") or [])
-            if isinstance(item, dict) and (norm(item.get("name")) or norm(item.get("phone")))
-        ]
-        first_contact = contacts[0] if contacts else {"name": "", "phone": ""}
-        client_type = norm(body.get("client_type")) or "单位"
-        return {
-            "client_type": client_type,
-            "name": norm(body.get("name")),
-            "document_type": norm(body.get("document_type")),
-            "nationality": norm(body.get("nationality")) or "中国",
-            "gender": norm(body.get("gender")),
-            "identity_code": norm(body.get("identity_code")),
-            "address": norm(body.get("address")),
-            "legal_representative": norm(body.get("legal_representative")) if client_type == "单位" else "",
-            "legal_representative_title": norm(body.get("legal_representative_title")) if client_type == "单位" else "",
-            "legal_representative_document_type": norm(body.get("legal_representative_document_type")) if client_type == "单位" else "",
-            "legal_representative_document_number": norm(body.get("legal_representative_document_number")) if client_type == "单位" else "",
-            "legal_representative_mobile": norm(body.get("legal_representative_mobile")) if client_type == "单位" else "",
-            "registered_capital": norm(body.get("registered_capital")) if client_type == "单位" else "",
-            "establishment_date": norm(body.get("establishment_date")) if client_type == "单位" else "",
-            "registration_status": norm(body.get("registration_status")) if client_type == "单位" else "",
-            "business_scope": norm(body.get("business_scope")) if client_type == "单位" else "",
-            "enterprise_nature": norm(body.get("enterprise_nature")) if client_type == "单位" else "",
-            "industry": norm(body.get("industry")) if client_type == "单位" else "",
-            "region": norm(body.get("region")) if client_type == "单位" else "",
-            "data_source": norm(body.get("data_source")) if client_type == "单位" else "",
-            "source_checked_at": norm(body.get("source_checked_at")) if client_type == "单位" else "",
-            "contact_person": first_contact["name"],
-            "phone": first_contact["phone"],
-            "contacts": contacts,
-            "contacts_json": json.dumps(contacts, ensure_ascii=False),
-            "invoice_info": norm(body.get("invoice_info")),
-        }
-
-    @app.post("/api/case-manager/clients")
-    async def create_client(request: Request):
-        body = normalized_client_body(await request.json())
-        if not body["name"]:
-            raise HTTPException(status_code=400, detail="请填写委托人名称或姓名")
-        stamp = now_iso()
-        with get_db() as conn:
-            if conn.execute("SELECT id FROM case_manager_clients WHERE name=?", (body["name"],)).fetchone():
-                raise HTTPException(status_code=409, detail="该委托人已存在")
-            cur = conn.execute(
-                """INSERT INTO case_manager_clients
-                   (client_type,name,document_type,nationality,gender,identity_code,address,legal_representative,legal_representative_title,legal_representative_document_type,legal_representative_document_number,legal_representative_mobile,registered_capital,establishment_date,
-                    registration_status,business_scope,enterprise_nature,industry,region,data_source,source_checked_at,
-                    contact_person,phone,invoice_info,contacts_json,created_at,updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    body["client_type"], body["name"], body["document_type"], body["nationality"], body["gender"], body["identity_code"], body["address"],
-                    body["legal_representative"], body["legal_representative_title"], body["legal_representative_document_type"], body["legal_representative_document_number"], body["legal_representative_mobile"], body["registered_capital"], body["establishment_date"],
-                    body["registration_status"], body["business_scope"], body["enterprise_nature"],
-                    body["industry"], body["region"], body["data_source"], body["source_checked_at"],
-                    body["contact_person"], body["phone"], body["invoice_info"], body["contacts_json"], stamp, stamp,
-                ),
-            )
-            client_id = int(cur.lastrowid)
-            conn.commit()
-        return get_client_detail(client_id)
-
-    @app.put("/api/case-manager/clients/{client_id}")
-    async def update_client(client_id: int, request: Request):
-        body = normalized_client_body(await request.json())
-        if not body["name"]:
-            raise HTTPException(status_code=400, detail="请填写委托人名称或姓名")
-        stamp = now_iso()
-        with get_db() as conn:
-            existing = row_dict(conn.execute(
-                "SELECT * FROM case_manager_clients WHERE id=?",
-                (client_id,),
-            ).fetchone())
-            if not existing:
-                raise HTTPException(status_code=404, detail="委托人不存在")
-            duplicate = conn.execute(
-                "SELECT id FROM case_manager_clients WHERE name=? AND id<>?",
-                (body["name"], client_id),
-            ).fetchone()
-            if duplicate:
-                raise HTTPException(status_code=409, detail="同名委托人已存在")
-            conn.execute(
-                """UPDATE case_manager_clients
-                   SET client_type=?,name=?,document_type=?,nationality=?,gender=?,identity_code=?,address=?,legal_representative=?,legal_representative_title=?,legal_representative_document_type=?,legal_representative_document_number=?,legal_representative_mobile=?,contact_person=?,phone=?,
-                       invoice_info=?,contacts_json=?,registered_capital=?,establishment_date=?,registration_status=?,
-                       business_scope=?,enterprise_nature=?,industry=?,region=?,data_source=?,source_checked_at=?,
-                       updated_at=? WHERE id=?""",
-                (
-                    body["client_type"], body["name"], body["document_type"], body["nationality"], body["gender"], body["identity_code"], body["address"],
-                    body["legal_representative"], body["legal_representative_title"], body["legal_representative_document_type"], body["legal_representative_document_number"], body["legal_representative_mobile"], body["contact_person"], body["phone"], body["invoice_info"],
-                    body["contacts_json"], body["registered_capital"], body["establishment_date"],
-                    body["registration_status"], body["business_scope"], body["enterprise_nature"],
-                    body["industry"], body["region"], body["data_source"], body["source_checked_at"],
-                    stamp, client_id,
-                ),
-            )
-            conn.execute(
-                """UPDATE case_manager_parties
-                   SET name=?,credit_code=?,updated_at=? WHERE client_id=?""",
-                (body["name"], body["identity_code"], stamp, client_id),
-            )
-            conn.commit()
-        return get_client_detail(client_id)
-
-    @app.delete("/api/case-manager/clients/{client_id}")
-    def delete_client(client_id: int):
-        with get_db() as conn:
-            client = conn.execute("SELECT id FROM case_manager_clients WHERE id=?", (client_id,)).fetchone()
-            if not client:
-                raise HTTPException(status_code=404, detail="委托人不存在")
-            linked_cases = conn.execute(
-                "SELECT count(DISTINCT case_id) FROM case_manager_parties WHERE client_id=?",
-                (client_id,),
-            ).fetchone()[0]
-            conn.execute("DELETE FROM case_manager_parties WHERE client_id=?", (client_id,))
-            conn.execute("DELETE FROM case_manager_clients WHERE id=?", (client_id,))
-            conn.commit()
-        return {"ok": True, "linked_cases": linked_cases}
-
-    def get_opponent_detail(opponent_id: int) -> Dict[str, Any]:
-        with get_db() as conn:
-            opponent = row_dict(conn.execute(
-                "SELECT * FROM case_manager_opponents WHERE id=?",
-                (opponent_id,),
-            ).fetchone())
-            if not opponent:
-                raise HTTPException(status_code=404, detail="对方不存在")
-            try:
-                contacts = json.loads(opponent.pop("contacts_json", "[]") or "[]")
-            except (TypeError, ValueError, json.JSONDecodeError):
-                contacts = []
-            opponent["contacts"] = [
-                {"name": norm(item.get("name")), "phone": norm(item.get("phone"))}
-                for item in contacts if isinstance(item, dict) and (norm(item.get("name")) or norm(item.get("phone")))
-            ]
-            rows = conn.execute(
-                """SELECT DISTINCT c.id,c.title,c.case_type,c.source_status,c.updated_at
-                   FROM case_manager_cases c
-                   JOIN case_manager_parties p ON p.case_id=c.id
-                   WHERE p.opponent_id=? AND COALESCE(c.source_status, 'active')<>'trash'
-                   ORDER BY CASE WHEN COALESCE(c.source_status, 'active')='active' THEN 0 ELSE 1 END,
-                            datetime(c.updated_at) DESC,c.id DESC""",
-                (opponent_id,),
-            ).fetchall()
-            opponent["cases"] = []
-            for row in rows:
-                case = row_dict(row)
-                case["summary"] = client_case_summary(conn, case)
-                opponent["cases"].append(case)
-            opponent["case_count"] = len(opponent["cases"])
-            return opponent
-
-    @app.get("/api/case-manager/opponents")
-    def list_opponents(q: str = "", limit: int = 500):
-        query = norm(q)
-        args: List[Any] = []
-        where = ""
-        if query:
-            pattern = f"%{query}%"
-            where = """WHERE o.name LIKE ? OR o.identity_code LIKE ? OR o.legal_representative LIKE ?
-                       OR o.contact_person LIKE ? OR o.phone LIKE ? OR o.contacts_json LIKE ? OR o.address LIKE ?
-                       OR o.registered_capital LIKE ? OR o.registration_status LIKE ? OR o.business_scope LIKE ?
-                       OR o.enterprise_nature LIKE ? OR o.industry LIKE ? OR o.region LIKE ? OR o.notes LIKE ?"""
-            args.extend([pattern] * 14)
-        args.append(max(1, min(int(limit or 500), 2000)))
-        with get_db() as conn:
-            rows = conn.execute(
-                f"""SELECT o.*,
-                           (SELECT count(DISTINCT p.case_id)
-                            FROM case_manager_parties p
-                            JOIN case_manager_cases k ON k.id=p.case_id
-                            WHERE p.opponent_id=o.id AND COALESCE(k.source_status, 'active')<>'trash') AS case_count,
-                           (SELECT count(DISTINCT p.case_id)
-                            FROM case_manager_parties p
-                            JOIN case_manager_cases k ON k.id=p.case_id
-                            WHERE p.opponent_id=o.id AND COALESCE(k.source_status, 'active')='active') AS active_case_count,
-                           (SELECT count(DISTINCT p.case_id)
-                            FROM case_manager_parties p
-                            JOIN case_manager_cases k ON k.id=p.case_id
-                            WHERE p.opponent_id=o.id AND k.source_status='archived') AS archived_case_count
-                    FROM case_manager_opponents o
-                    {where}
-                    ORDER BY active_case_count DESC, case_count DESC, datetime(o.updated_at) DESC, o.name
-                    LIMIT ?""",
-                args,
-            ).fetchall()
-        return {"items": [row_dict(r) for r in rows]}
-
-    @app.post("/api/case-manager/opponents/ai-lookup")
-    async def ai_lookup_opponent(request: Request):
-        body = await request.json()
-        company_name = norm(body.get("name"))
-        if not company_name:
-            raise HTTPException(status_code=400, detail="请先输入对方单位名称")
-        return await _ai_lookup_company(norm(body.get("action")), company_name)
-
-    @app.post("/api/case-manager/opponents/recognize")
-    async def recognize_opponent_profile(
-        text: str = Form(""),
-        files: Optional[List[UploadFile]] = File(None),
-    ):
-        uploads = list(files or [])
-        if len(uploads) > 8:
-            raise HTTPException(status_code=400, detail="单次最多识别 8 张截图或文件")
-        parts: List[str] = [norm(text)]
-        file_results: List[Dict[str, Any]] = []
-        for file in uploads:
-            result = await extract_notice_upload_text(file)
-            file_results.append({k: result.get(k) for k in ("filename", "error")})
-            if result.get("text"):
-                parts.append(result["text"])
-        combined = clean_notice_text("\n\n".join(part for part in parts if part))
-        if not combined:
-            upload_errors = [
-                f"{item.get('filename') or '上传文件'}：{item.get('error')}"
-                for item in file_results if item.get("error")
-            ]
-            detail = "；".join(upload_errors) or "请粘贴用户信息截图，或选择图片、PDF、TXT 文件"
-            raise HTTPException(status_code=400, detail=detail)
-        local_parsed = parse_opponent_profile_text(combined)
-        parsed = local_parsed
-        ai_model = ""
-        ai_confidence = 0
-        ai_error = ""
-        try:
-            parsed, ai_model, ai_confidence = await enhance_opponent_profile_with_ai(combined, local_parsed)
-        except Exception as exc:
-            ai_error = str(exc)
-        populated = sum(bool(parsed.get(field)) for field in (
-            "opponent_type", "name", "identity_code", "address", "legal_representative",
-            "registered_capital", "establishment_date", "registration_status",
-        ))
-        confidence = min(max(ai_confidence, populated * 11), 100)
-        return {
-            "ok": True,
-            "item": {key: parsed.get(key, [] if key == "contacts" else "") for key in (
-                "opponent_type", "name", "identity_code", "address", "legal_representative",
-                "registered_capital", "establishment_date", "registration_status",
-                "business_scope", "enterprise_nature", "industry", "region", "contacts", "notes",
-            )},
-            "confidence": confidence,
-            "files": file_results,
-            "ai": {
-                "used": bool(ai_model),
-                "requested_model": DEFAULT_AI_MODEL,
-                "model": ai_model,
-                "confidence": ai_confidence,
-                "error": ai_error,
-            },
-        }
-
-    @app.get("/api/case-manager/opponents/{opponent_id}")
-    def opponent_detail(opponent_id: int):
-        return get_opponent_detail(opponent_id)
-
-    def normalized_opponent_body(body: Dict[str, Any]) -> Dict[str, Any]:
-        contacts = [
-            {"name": norm(item.get("name")), "phone": norm(item.get("phone"))}
-            for item in (body.get("contacts") or [])
-            if isinstance(item, dict) and (norm(item.get("name")) or norm(item.get("phone")))
-        ]
-        first_contact = contacts[0] if contacts else {"name": "", "phone": ""}
-        opponent_type = norm(body.get("opponent_type")) or "单位"
-        is_company = opponent_type == "单位"
-        return {
-            "opponent_type": opponent_type,
-            "name": norm(body.get("name")),
-            "document_type": norm(body.get("document_type")),
-            "nationality": norm(body.get("nationality")) or "中国",
-            "gender": norm(body.get("gender")),
-            "identity_code": norm(body.get("identity_code")),
-            "address": norm(body.get("address")),
-            "legal_representative": norm(body.get("legal_representative")) if is_company else "",
-            "legal_representative_document_type": norm(body.get("legal_representative_document_type")) if is_company else "",
-            "legal_representative_document_number": norm(body.get("legal_representative_document_number")) if is_company else "",
-            "legal_representative_mobile": norm(body.get("legal_representative_mobile")) if is_company else "",
-            "registered_capital": norm(body.get("registered_capital")) if is_company else "",
-            "establishment_date": norm(body.get("establishment_date")) if is_company else "",
-            "registration_status": norm(body.get("registration_status")) if is_company else "",
-            "business_scope": norm(body.get("business_scope")) if is_company else "",
-            "enterprise_nature": norm(body.get("enterprise_nature")) if is_company else "",
-            "industry": norm(body.get("industry")) if is_company else "",
-            "region": norm(body.get("region")) if is_company else "",
-            "data_source": norm(body.get("data_source")) if is_company else "",
-            "source_checked_at": norm(body.get("source_checked_at")) if is_company else "",
-            "contact_person": first_contact["name"],
-            "phone": first_contact["phone"],
-            "contacts": contacts,
-            "contacts_json": json.dumps(contacts, ensure_ascii=False),
-            "notes": norm(body.get("notes")),
-        }
-
-    @app.post("/api/case-manager/opponents")
-    async def create_opponent(request: Request):
-        body = normalized_opponent_body(await request.json())
-        if not body["name"]:
-            raise HTTPException(status_code=400, detail="请填写对方名称或姓名")
-        stamp = now_iso()
-        with get_db() as conn:
-            if conn.execute("SELECT id FROM case_manager_opponents WHERE name=?", (body["name"],)).fetchone():
-                raise HTTPException(status_code=409, detail="该对方已存在")
-            cur = conn.execute(
-                """INSERT INTO case_manager_opponents
-                   (opponent_type,name,document_type,nationality,gender,identity_code,address,legal_representative,legal_representative_document_type,legal_representative_document_number,legal_representative_mobile,registered_capital,establishment_date,
-                    registration_status,business_scope,enterprise_nature,industry,region,data_source,source_checked_at,
-                    contact_person,phone,notes,contacts_json,created_at,updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    body["opponent_type"], body["name"], body["document_type"], body["nationality"], body["gender"], body["identity_code"], body["address"],
-                    body["legal_representative"], body["legal_representative_document_type"], body["legal_representative_document_number"], body["legal_representative_mobile"], body["registered_capital"], body["establishment_date"],
-                    body["registration_status"], body["business_scope"], body["enterprise_nature"],
-                    body["industry"], body["region"], body["data_source"], body["source_checked_at"],
-                    body["contact_person"], body["phone"], body["notes"], body["contacts_json"], stamp, stamp,
-                ),
-            )
-            opponent_id = int(cur.lastrowid)
-            set_managed_option_hidden(conn, "opponent", body["name"], False)
-            conn.commit()
-        return get_opponent_detail(opponent_id)
-
-    @app.put("/api/case-manager/opponents/{opponent_id}")
-    async def update_opponent(opponent_id: int, request: Request):
-        body = normalized_opponent_body(await request.json())
-        if not body["name"]:
-            raise HTTPException(status_code=400, detail="请填写对方名称或姓名")
-        stamp = now_iso()
-        with get_db() as conn:
-            existing = row_dict(conn.execute("SELECT * FROM case_manager_opponents WHERE id=?", (opponent_id,)).fetchone())
-            if not existing:
-                raise HTTPException(status_code=404, detail="对方不存在")
-            if conn.execute("SELECT id FROM case_manager_opponents WHERE name=? AND id<>?", (body["name"], opponent_id)).fetchone():
-                raise HTTPException(status_code=409, detail="同名对方已存在")
-            conn.execute(
-                """UPDATE case_manager_opponents
-                   SET opponent_type=?,name=?,document_type=?,nationality=?,gender=?,identity_code=?,address=?,legal_representative=?,legal_representative_document_type=?,legal_representative_document_number=?,legal_representative_mobile=?,contact_person=?,phone=?,
-                       notes=?,contacts_json=?,registered_capital=?,establishment_date=?,registration_status=?,
-                       business_scope=?,enterprise_nature=?,industry=?,region=?,data_source=?,source_checked_at=?,
-                       updated_at=? WHERE id=?""",
-                (
-                    body["opponent_type"], body["name"], body["document_type"], body["nationality"], body["gender"], body["identity_code"], body["address"],
-                    body["legal_representative"], body["legal_representative_document_type"], body["legal_representative_document_number"], body["legal_representative_mobile"], body["contact_person"], body["phone"], body["notes"],
-                    body["contacts_json"], body["registered_capital"], body["establishment_date"],
-                    body["registration_status"], body["business_scope"], body["enterprise_nature"],
-                    body["industry"], body["region"], body["data_source"], body["source_checked_at"], stamp, opponent_id,
-                ),
-            )
-            conn.execute(
-                "UPDATE case_manager_parties SET name=?,credit_code=?,updated_at=? WHERE opponent_id=?",
-                (body["name"], body["identity_code"], stamp, opponent_id),
-            )
-            set_managed_option_hidden(conn, "opponent", existing.get("name", ""), True)
-            set_managed_option_hidden(conn, "opponent", body["name"], False)
-            conn.commit()
-        return get_opponent_detail(opponent_id)
-
-    @app.delete("/api/case-manager/opponents/{opponent_id}")
-    def delete_opponent(opponent_id: int):
-        with get_db() as conn:
-            opponent = row_dict(conn.execute("SELECT id,name FROM case_manager_opponents WHERE id=?", (opponent_id,)).fetchone())
-            if not opponent:
-                raise HTTPException(status_code=404, detail="对方不存在")
-            linked_cases = conn.execute(
-                "SELECT count(DISTINCT case_id) FROM case_manager_parties WHERE opponent_id=?",
-                (opponent_id,),
-            ).fetchone()[0]
-            conn.execute("DELETE FROM case_manager_parties WHERE opponent_id=?", (opponent_id,))
-            conn.execute("DELETE FROM case_manager_opponents WHERE id=?", (opponent_id,))
-            set_managed_option_hidden(conn, "opponent", opponent.get("name", ""), True)
-            conn.commit()
-        return {"ok": True, "linked_cases": linked_cases}
-
-    def option_response(
-        static_options: List[str],
-        existing_options: List[str],
-        q: str = "",
-        limit: int = 160,
-        priority_options: Optional[List[str]] = None,
-    ):
-        query = norm(q)
-        max_items = max(20, min(int(limit or 160), 500))
-        seen = set()
-        items: List[str] = []
-        for value in [*(priority_options or []), *static_options, *existing_options]:
-            text = norm(value)
-            if not text or text in seen:
-                continue
-            if query and not option_matches(query, text):
-                continue
-            seen.add(text)
-            items.append(text)
-            if len(items) >= max_items:
-                break
-        return {"items": items}
-
-    def split_options(values: List[str]) -> List[str]:
-        items: List[str] = []
-        for value in values:
-            items.extend([part.strip() for part in norm(value).splitlines() if part.strip()])
-        return items
-
-    @app.get("/api/case-manager/case-number-types")
-    def case_number_types(q: str = "", limit: int = 160):
-        with get_db() as conn:
-            existing = [
-                r[0]
-                for r in conn.execute(
-                    "SELECT DISTINCT number_type FROM case_manager_case_numbers WHERE number_type<>'' ORDER BY number_type"
-                ).fetchall()
-            ]
-        return option_response(CASE_NUMBER_TYPE_OPTIONS, split_options(existing), q, limit)
-
-    @app.get("/api/case-manager/preservation-types")
-    def preservation_types(q: str = "", limit: int = 160):
-        with get_db() as conn:
-            existing = [
-                r[0]
-                for r in conn.execute(
-                    "SELECT DISTINCT preservation_type FROM case_manager_preservations WHERE preservation_type<>'' ORDER BY preservation_type"
-                ).fetchall()
-            ]
-        return option_response(PRESERVATION_TYPE_OPTIONS, split_options(existing), q, limit)
-
-    def contact_unit_values(value: str) -> List[str]:
-        units: List[str] = []
-        for match in re.finditer(r"^单位[：:]\s*(.+)$", str(value or ""), re.M):
-            unit = norm(match.group(1))
-            if unit:
-                units.append(unit)
-        return units
-
-    @app.get("/api/case-manager/court-options")
-    def court_options(q: str = "", limit: int = 180, case_id: int = 0, include_contacts: int = 0):
-        priority: List[str] = []
-        contact_units: List[str] = []
-        with get_db() as conn:
-            existing_case_numbers = [
-                r[0]
-                for r in conn.execute(
-                    "SELECT DISTINCT court FROM case_manager_case_numbers WHERE court<>'' ORDER BY court"
-                ).fetchall()
-            ]
-            existing_reminders = [
-                r[0]
-                for sql in (
-                    "SELECT DISTINCT court FROM case_manager_hearings WHERE court<>'' ORDER BY court",
-                    "SELECT DISTINCT court FROM case_manager_appeals WHERE court<>'' ORDER BY court",
-                )
-                for r in conn.execute(sql).fetchall()
-            ]
-            if case_id:
-                row = conn.execute(
-                    "SELECT court_contact, party_contact FROM case_manager_cases WHERE id=?",
-                    (case_id,),
-                ).fetchone()
-                if row:
-                    priority.extend(contact_unit_values(row["court_contact"]))
-                    priority.extend(contact_unit_values(row["party_contact"]))
-                priority.extend(
-                    r[0]
-                    for sql in (
-                        "SELECT DISTINCT court FROM case_manager_case_numbers WHERE case_id=? AND court<>'' ORDER BY court",
-                        "SELECT DISTINCT court FROM case_manager_hearings WHERE case_id=? AND court<>'' ORDER BY court",
-                        "SELECT DISTINCT court FROM case_manager_appeals WHERE case_id=? AND court<>'' ORDER BY court",
-                    )
-                    for r in conn.execute(sql, (case_id,)).fetchall()
-                )
-            if include_contacts:
-                for row in conn.execute("SELECT court_contact, party_contact FROM case_manager_cases").fetchall():
-                    contact_units.extend(contact_unit_values(row["court_contact"]))
-                    contact_units.extend(contact_unit_values(row["party_contact"]))
-        existing_options = split_options([*existing_case_numbers, *existing_reminders])
-        first_options = [*priority, *contact_units] if include_contacts else priority
-        return option_response(COURT_OPTIONS, existing_options, q, limit, priority_options=first_options)
+    case_options = register_case_option_routes(app, get_db)
+    register_party_directory_routes(app, get_db)
+    reminder_options = register_reminder_option_routes(app, get_db)
 
     @app.get("/api/case-manager/events")
     def case_manager_events(types: str = "todo,hearing,preservation,appeal", start: str = "", end: str = "", limit: int = 1000):
@@ -2789,13 +727,15 @@ def register_case_manager_routes(
 
     def court_online_offline_snapshot() -> Dict[str, Any]:
         """把一张网最近同步的数据纳入离线快照，APEX 后端不可达时仍可查看、搜索。"""
+        from .court_online_service import _active_account_id
+        account_id = _active_account_id()
         with get_db() as conn:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'case_manager_court_online_%'").fetchall()}
 
             def rows_of(table: str, order: str, limit: int = 500) -> List[Dict[str, Any]]:
                 if table not in tables:
                     return []
-                return [dict(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY {order} LIMIT ?", (limit,)).fetchall()]
+                return [dict(r) for r in conn.execute(f"SELECT * FROM {table} WHERE account_id=? ORDER BY {order} LIMIT ?", (account_id, limit)).fetchall()]
 
             records = rows_of("case_manager_court_online_records", "datetime(COALESCE(NULLIF(published_at,''),stored_at)) DESC,id DESC", 500)
             cases = rows_of("case_manager_court_online_cases", "datetime(updated_at) DESC,id DESC", 500)
@@ -2803,7 +743,7 @@ def register_case_manager_routes(
             hearings = rows_of("case_manager_court_online_hearings", "datetime(updated_at) DESC,id DESC", 500)
             unread_count = 0
             if "case_manager_court_online_records" in tables:
-                unread_count = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_records WHERE unread=1 OR (kind='delivery' AND delivery_status='1')").fetchone()[0])
+                unread_count = int(conn.execute("SELECT COUNT(*) FROM case_manager_court_online_records WHERE account_id=? AND (unread=1 OR (kind='delivery' AND delivery_status='1'))", (account_id,)).fetchone()[0])
         return {
             "records": records,
             "cases": cases,
@@ -2892,20 +832,15 @@ def register_case_manager_routes(
             "appeals": [annotate_appeal_status(item) for item in list_table(get_db, "appeals", limit=1000)],
             "prepaid_expenses": prepaid_expense_offline_snapshot(get_db),
             "events": all_events,
-            "options": {
-                "case_types": get_case_types(limit=300).get("items", []),
-                "case_stages": get_case_stages(limit=300).get("items", []),
-                "party_roles": party_roles(limit=300).get("items", []),
-                "case_number_types": case_number_types(limit=300).get("items", []),
-                "preservation_types": preservation_types(limit=300).get("items", []),
-                "courts": court_options(limit=500).get("items", []),
-            },
+            "options": {**case_options(), **reminder_options()},
             "court_online": court_online_offline_snapshot(),
         }
 
     @app.post("/api/case-manager/cases")
     async def create_case(request: Request):
-        body = await request.json()
+        return get_case_detail(save_case_record(await request.json()))
+
+    def save_case_record(body: Dict[str, Any], *, on_new_case=None) -> int:
         requested_stage = norm(body.get("current_stage"))
         if not requested_stage and body.get("stage_selection_explicit") is not True:
             requested_stage = next(
@@ -2913,8 +848,11 @@ def register_case_manager_routes(
                 "",
             )
         with get_db() as conn:
+            if body.get("require_new_case") or on_new_case:
+                # Keep the name check and ensure_case's lookup in one write transaction.
+                conn.execute("BEGIN IMMEDIATE")
             existing_case = db_get_case(conn, norm(body.get("title")))
-            if existing_case and body.get("require_new_case"):
+            if existing_case and (body.get("require_new_case") or on_new_case):
                 raise HTTPException(status_code=409, detail="已存在同名案件，请修改案件名称后保存，避免覆盖原案件及文件夹绑定")
             before_state = case_audit_state(conn, int(existing_case["id"])) if existing_case else {}
             case_id = ensure_case(
@@ -2948,6 +886,8 @@ def register_case_manager_routes(
                     saved["second_judgment_effective_at"],
                 )
             save_case_number_display_selection(conn, case_id, body)
+            if on_new_case:
+                on_new_case(conn, case_id, add_imported_party)
             activate_case_managed_options(
                 conn,
                 norm(body.get("case_type")),
@@ -2969,7 +909,7 @@ def register_case_manager_routes(
             calendar_changes = save_judgment_appeals(conn, case_id, norm(body.get("title")))
             conn.commit()
         sync_judgment_calendar(*calendar_changes)
-        return get_case_detail(case_id)
+        return case_id
 
     @app.put("/api/case-manager/cases/{case_id}")
     async def update_case(case_id: int, request: Request):
@@ -3546,16 +1486,18 @@ def register_case_manager_routes(
     register_reminder_recognition_routes(
         app, extract_upload=extract_notice_upload_text, clean_text=clean_notice_text,
         parse_datetime=parse_notice_datetime, parse_date=parse_preservation_date,
-        extract_numbers=extract_notice_case_numbers, match_case=match_case_by_case_numbers,
-        merge_case=merge_matched_case_into_hearing, match_text=match_case_by_source_text, call_ai=ai_call or call_ai_with_fallback,
+        extract_numbers=extract_notice_case_numbers, match_case=notice_matcher.by_case_numbers,
+        merge_case=merge_matched_case_into_hearing, match_text=notice_matcher.by_source_text, call_ai=ai_call or call_ai_with_fallback,
         requested_model=lambda: effective_purpose_model("hearing_notice"),
     )
 
     @app.post("/api/case-manager/hearings/recognize")
     async def recognize_hearing_notice(
+        request: Request,
         text: str = Form(""),
         files: Optional[List[UploadFile]] = File(None),
     ):
+        agent = recognition_agent(request, "hearings")
         parts: List[str] = [norm(text)]
         file_results: List[Dict[str, Any]] = []
         for file in files or []:
@@ -3579,12 +1521,14 @@ def register_case_manager_routes(
         ai_confidence = 0
         ai_error = ""
         try:
-            parsed, ai_model, ai_confidence = await enhance_hearing_notice_with_ai(combined, local_parsed, ai_call)
+            parsed, ai_model, ai_confidence = await enhance_hearing_notice_with_ai(combined, local_parsed, agent or ai_call)
         except Exception as exc:
+            if agent:
+                raise
             ai_error = str(exc)
         # A docket from either instance can identify the archived matter. If
         # the numbers point to different cases, leave the association for review.
-        matched = match_case_by_case_numbers(local_parsed["case_numbers"], require_unique=True)
+        matched = notice_matcher.by_case_numbers(local_parsed["case_numbers"], require_unique=True)
         item = merge_matched_case_into_hearing(parsed, matched, use_matched_number=False)
         confidence = 0
         for field in ("case_no", "hearing_at", "location", "court"):
@@ -3607,7 +1551,7 @@ def register_case_manager_routes(
             "raw_text": combined[:5000],
             "ai": {
                 "used": bool(ai_model),
-                "requested_model": effective_purpose_model("hearing_notice"),
+                "requested_model": agent.name if agent else effective_purpose_model("hearing_notice"),
                 "model": ai_model,
                 "confidence": ai_confidence,
                 "error": ai_error,
@@ -3651,9 +1595,11 @@ def register_case_manager_routes(
 
     @app.post("/api/case-manager/preservations/recognize")
     async def recognize_preservation_notice(
+        request: Request,
         text: str = Form(""),
         files: Optional[List[UploadFile]] = File(None),
     ):
+        agent = recognition_agent(request, "preservations")
         uploads = list(files or [])
         if len(uploads) > 8:
             raise HTTPException(status_code=400, detail="单次最多识别 8 张截图或文件")
@@ -3680,16 +1626,20 @@ def register_case_manager_routes(
         ai_confidence = 0
         ai_error = ""
         try:
-            parsed, ai_model, ai_confidence = await enhance_preservation_notice_with_ai(combined, local_parsed)
+            parsed, ai_model, ai_confidence = await enhance_preservation_notice_with_ai(combined, local_parsed, agent)
         except Exception as exc:
+            if agent:
+                raise
             ai_error = str(exc)
-        matched = match_case_by_case_numbers(parsed.get("case_numbers") or [])
+        numbers = local_parsed["case_numbers"]
+        matched = notice_matcher.by_case_numbers(numbers, require_unique=True)
         match_method = "case_number" if matched else ""
-        if not matched:
-            matched = match_case_by_parties(
+        if not numbers:
+            matched = notice_matcher.by_parties(
                 parsed.get("party_names") or [],
                 parsed.get("applicant", ""),
                 parsed.get("respondent", ""),
+                source_text=combined,
             )
             match_method = "party" if matched else ""
         item = merge_matched_case_into_preservation(parsed, matched)
@@ -3721,7 +1671,7 @@ def register_case_manager_routes(
             "raw_text": combined[:5000],
             "ai": {
                 "used": bool(ai_model),
-                "requested_model": DEFAULT_AI_MODEL,
+                "requested_model": agent.name if agent else DEFAULT_AI_MODEL,
                 "model": ai_model,
                 "confidence": ai_confidence,
                 "error": ai_error,
@@ -4007,6 +1957,13 @@ def register_case_manager_routes(
             ),
         },
     )
+    def save_imported_todo(conn, item: Dict[str, Any]) -> int:
+        # The importer owns the transaction and any duplicate check. It does
+        # not request the interactive editor's forced system-calendar sync.
+        item_id, before, after = write_reminder_record(conn, "case_manager_todos", "todo", item, {}, 0)
+        add_reminder_write_audit(conn, "todo", item_id, before, after)
+        return item_id
+
     def save_imported_hearing(conn, item: Dict[str, Any]) -> int:
         item = {**item, "hearing_at": to_iso(item["hearing_at"])}
         hearing_id = upsert_hearing(conn, item)
@@ -4016,6 +1973,9 @@ def register_case_manager_routes(
         return hearing_id
 
     return {
+        "save_case_record": save_case_record,
+        "save_imported_todo": save_imported_todo,
+        "case_status_lock": lambda: calendar.preservation_sync_lock,
         "clear_case_calendar_items": calendar.clear_case_calendar_items,
         "sync_case_calendar_items_if_enabled": calendar.sync_case_calendar_items_if_enabled,
         "save_hearing": save_imported_hearing,

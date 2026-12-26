@@ -31,6 +31,27 @@ class CaseStageCatalogTests(unittest.TestCase):
         self.assertEqual(self.client.request('DELETE','/api/case-manager/managed-options/current_stage',json={'value':'一审'}).status_code,400)
         self.assertEqual(self.client.put('/api/case-manager/managed-options/current_stage',json={'old_value':'一审','new_value':'别名'}).status_code,400)
 
+    def test_offline_options_match_live_pickers_after_custom_stage_rename(self):
+        api = '/api/case-manager'
+        case = self.client.post(f'{api}/cases', json={
+            'title': '匿名案件', 'current_stage': '自定义阶段', 'case_type': '示例案由',
+            'case_numbers': [{'number_type': '示例程序', 'case_no': '匿名1号', 'court': '示例法院'}],
+            'parties': [{'party_group': 'client', 'name': '匿名委托人', 'role': '示例身份'}],
+        })
+        self.assertEqual(case.status_code, 200, case.text)
+        renamed = self.client.put(f'{api}/managed-options/current_stage', json={
+            'old_value': '自定义阶段', 'new_value': '重命名阶段',
+        })
+        self.assertEqual(renamed.json()['updated'], 1)
+        options = self.client.get(f'{api}/offline-snapshot').json()['options']
+        self.assertIn('重命名阶段', options['case_stages'])
+        self.assertNotIn('自定义阶段', options['case_stages'])
+        self.assertIn('示例法院', options['courts'])
+        for key in ('case_types', 'case_stages', 'party_roles', 'case_number_types', 'preservation_types', 'courts'):
+            path = 'court-options' if key == 'courts' else key.replace('_', '-')
+            live = self.client.get(f'{api}/{path}', params={'limit': 500 if key == 'courts' else 300})
+            self.assertEqual(options[key], live.json()['items'], key)
+
     def test_custom_stage_survives_case_save_and_blank_does_not_inherit_a_historical_number(self):
         path = '/api/case-manager/cases'
         custom = self.client.post(path, json={'title':'匿名案例一','current_stage':'自定义特殊阶段','stage_selection_explicit':True})

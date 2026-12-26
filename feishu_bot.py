@@ -5,18 +5,45 @@
 通过飞书机器人发送访问链接
 """
 
+import os
+import re
+
 import requests
-import json
 
-# 飞书机器人 Webhook URL（请替换为您的实际 Webhook）
-FEISHU_WEBHOOK_URL = "https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxxxxxxxxxxx"
 
-# 您的知识库访问地址（ngrok 生成的公网地址）
-KB_ACCESS_URL = "https://your-ngrok-url.ngrok.io"
+def send_feishu_card(webhook, message):
+    """只向飞书或 Lark 的自定义机器人直接提交，日志不记录凭据和消息。"""
+    if not re.fullmatch(r"https://open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/[\w-]+", webhook):
+        print("飞书机器人地址格式不正确，跳过发送")
+        return False
+    try:
+        response = requests.post(webhook, json=message, timeout=10, allow_redirects=False)
+        if response.status_code != 200:
+            print(f"飞书通知发送失败，HTTP {response.status_code}")
+            return False
+        result = response.json()
+    except (requests.RequestException, ValueError):
+        # 请求异常可能包含完整的机器人地址，响应正文也可能回显敏感信息。
+        print("飞书通知发送异常，请检查网络和机器人配置")
+        return False
+    if not isinstance(result, dict) or result.get("code", result.get("StatusCode")) != 0:
+        print("飞书未确认发送成功，请检查机器人设置")
+        return False
+    print("飞书通知已发送")
+    return True
 
 
 def send_access_link():
-    """发送访问链接到飞书"""
+    """仅在本机配置了群机器人和访问地址后发送链接。"""
+    webhook = os.environ.get("FEISHU_WEBHOOK_URL", "").strip()
+    access_url = os.environ.get("KB_ACCESS_URL", "").strip()
+    if not webhook or not access_url:
+        print("未配置 FEISHU_WEBHOOK_URL 或 KB_ACCESS_URL，跳过发送")
+        return False
+
+    if not access_url.startswith("https://") or "/open-apis/bot/" in access_url:
+        print("请使用知识库的 HTTPS 访问地址，跳过发送")
+        return False
 
     message = {
         "msg_type": "interactive",
@@ -49,7 +76,7 @@ def send_access_link():
                                 "content": "📖 打开知识库"
                             },
                             "type": "primary",
-                            "url": KB_ACCESS_URL
+                            "url": access_url
                         },
                         {
                             "tag": "button",
@@ -58,7 +85,7 @@ def send_access_link():
                                 "content": "🔄 刷新链接"
                             },
                             "type": "default",
-                            "url": KB_ACCESS_URL
+                            "url": access_url
                         }
                     ]
                 },
@@ -66,26 +93,15 @@ def send_access_link():
                     "tag": "div",
                     "text": {
                         "tag": "lark_md",
-                        "content": f"**访问地址：** {KB_ACCESS_URL}\n\n💡 提示：请确保本地服务已启动（运行 start.py）"
+                        "content": f"**访问地址：** {access_url}\n\n💡 提示：请确保本地服务已启动（运行 start.py）"
                     }
                 }
             ]
         }
     }
 
-    try:
-        response = requests.post(FEISHU_WEBHOOK_URL, json=message)
-        result = response.json()
-
-        if result.get("StatusCode") == 0 or result.get("code") == 0:
-            print("✅ 消息发送成功！请检查飞书群聊")
-        else:
-            print(f"❌ 发送失败：{result}")
-
-    except Exception as e:
-        print(f"❌ 发送出错：{e}")
+    return send_feishu_card(webhook, message)
 
 
 if __name__ == "__main__":
-    print("🚀 正在发送访问链接到飞书...")
     send_access_link()

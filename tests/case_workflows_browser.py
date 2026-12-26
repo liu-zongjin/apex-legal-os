@@ -104,9 +104,10 @@ def run(output):
                 classifications=[]
                 page.route('**/timeline-classify',lambda route:classifications.append(route))
                 page.locator('#chooseTimelineEvidence').click()
-                frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
+                frame.locator('html.timeline-live-picker').wait_for(state='attached')
                 with page.expect_request('**/timeline-classify'):
-                    frame.locator('#archiveAssignBtn').click()
+                    frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
+                assert page.locator('#submit').is_disabled()
                 page.locator('#factMode').click()
                 page.locator('#chooseDraft').wait_for()
                 with page.expect_event('requestfinished',predicate=lambda request:request.url.endswith('/timeline-classify')):
@@ -390,9 +391,11 @@ def run(output):
                 page.locator('#timelineMode').click()
                 page.locator('#timelineDiscovery').wait_for()
                 page.locator('#chooseTimelineEvidence').click()
+                frame.locator('html.timeline-live-picker').wait_for(state='attached')
+                assert frame.locator('#archiveAssignBtn').is_hidden()
+                assert page.locator('#submit').is_disabled()
                 frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
                 frame.locator('.file-row').filter(has_text='02_付款凭证.pdf').click(modifiers=['Meta'])
-                frame.locator('#archiveAssignBtn').click()
                 page.locator('.timeline-source-choice').nth(1).wait_for()
                 page.locator('#submit').click()
                 page.locator('#saveTimeline').wait_for(state='attached',timeout=20000)
@@ -549,6 +552,7 @@ def run(output):
                 assert page.locator('.case-bar').bounding_box()['y']<30
                 page.screenshot(path=str(output/'时间轴-1024-阅读视图.png'))
                 page.reload()
+                page.locator('#timelineMode').hover()
                 page.locator('#tasks [data-job]').first.wait_for()
                 page.locator('#tasks [data-job]').first.click()
                 page.locator('#saveTimeline').wait_for(state='attached');page.locator('.timeline-delivery > summary').click()
@@ -586,15 +590,15 @@ def run(output):
                 assert frame.locator('.search-row[data-path^="Stella办案成果/"]').count()==0
                 frame.locator('#fileSearch').fill('')
                 frame.locator('.file-row').filter(has_text='01_合同.pdf').wait_for()
-                frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
-                notice=page.locator('#timelineDuplicateNotice')
-                notice.wait_for()
-                assert '已分析过' in notice.inner_text() and '01_合同.pdf' in notice.inner_text()
+                prior = frame.locator('.file-row').filter(has_text='01_合同.pdf')
+                assert '已分析' in prior.inner_text() and not prior.locator('input').count()
+                prior.click()
+                assert page.locator('#submit').is_disabled()
+                assert page.locator('#sourceCount').inner_text() == '0 / 38'
                 assert frame.locator('#hideAnalyzedControl').is_visible()
                 frame.locator('#hideAnalyzed').check()
                 frame.locator('.file-row').filter(has_text='01_合同.pdf').wait_for(state='detached')
                 assert frame.locator('.file-row').filter(has_text='03_草稿.txt').is_visible()
-                notice.wait_for(state='hidden')
                 width=frame.locator('.column').last.bounding_box()['width']
                 area=frame.locator('#workspace').bounding_box()['width']
                 assert width>=area-3, (width,area)
@@ -606,12 +610,12 @@ def run(output):
                 frame.locator('#fileSearch').fill('')
                 frame.locator('.file-row').filter(has_text='03_草稿.txt').wait_for()
                 frame.locator('.file-row').filter(has_text='03_草稿.txt').click()
-                notice.wait_for(state="hidden")
-                box=page.locator('.work-grid').bounding_box();picker=page.locator('#filePicker').bounding_box();submit=page.locator('#submit').bounding_box()
-                assert picker['width']>box['width']*.9 and submit['x']>box['x']+box['width']*.6
-                assert submit['y']>picker['y']+picker['height']
-                frame.locator('#archiveAssignBtn').click()
                 page.locator('#sources').get_by_text('03_草稿.txt').wait_for()
+                picker=page.locator('#filePicker').bounding_box()
+                selected=page.locator('#sources').bounding_box()
+                submit=page.locator('#submit').bounding_box()
+                assert selected['x'] >= picker['x'] + picker['width'] - 1
+                assert submit['y'] >= picker['y'] + picker['height'] and submit['x'] > selected['x']
                 page.locator('#sources details > summary').click()
                 page.locator('#sources [data-source-party="被告方"]').click()
                 assert '被告方' in page.locator('#sources summary').inner_text()

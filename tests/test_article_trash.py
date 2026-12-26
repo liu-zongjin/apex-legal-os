@@ -90,6 +90,17 @@ class ArticleTrashTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT payload FROM article_assets WHERE article_id=?", (article_id,)).fetchone()[0], b"\x00\xff")
         self.assertEqual(list_articles(self.conn, 20, 0)["total"], 0)
 
+    def test_restore_uses_exact_table_and_column_names_from_the_schema(self):
+        self.conn.execute('CREATE TABLE "旧""表" ("文章 id" REFERENCES articles(id) ON DELETE CASCADE, "select" TEXT)')
+        article_id = self.add_article("测试文章", "quoted")
+        with self.conn:
+            self.conn.execute('INSERT INTO "旧""表" VALUES (?,?)', (article_id, "原值"))
+            trash_id = move_articles(self.conn, [article_id])["items"][0]["id"]
+            self.assertIsNone(self.conn.execute('SELECT * FROM "旧""表"').fetchone())
+            restore_articles(self.conn, [trash_id])
+        row = self.conn.execute('SELECT "文章 id", "select" FROM "旧""表"').fetchone()
+        self.assertEqual(tuple(row), (article_id, "原值"))
+
     def test_selection_questions_follow_only_their_article_through_trash(self):
         first = self.add_article("第一篇", "first")
         second = self.add_article("第二篇", "second")

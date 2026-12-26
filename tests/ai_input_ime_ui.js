@@ -1,4 +1,4 @@
-const fs = require('fs'), assert = require('assert'), {chromium} = require('playwright');
+const fs = require('fs'), assert = require('assert'), {chromium} = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const src = fs.readFileSync('frontend/app.js', 'utf8');
 function extract(name) {
   const m = new RegExp('^function '+name+'\\(', 'm').exec(src); assert(m, name);
@@ -7,10 +7,10 @@ function extract(name) {
   return rest.slice(0, Math.min(end ? end.index : rest.length, decl ? decl.index : rest.length));
 }
 (async () => {
-  const browser = await chromium.launch({headless:true, channel:process.env.STELLA_UI_BROWSER || 'chrome'});
+  const browser = await chromium.launch({headless:true});
   const page = await browser.newPage();
   await page.setContent('<textarea id="ask-input"></textarea>');
-  await page.addScriptTag({content: `let askInputComposing=false, askInputCompositionEndedAt=-Infinity;let sends=0;function sendAskQuestion(){sends++}\n` + ['onAskInputCompositionStart','onAskInputCompositionEnd','onAskInputKeydown'].map(extract).join('\n')});
+  await page.addScriptTag({content: `let askQuarkLookup=null, askInputComposing=false, askInputCompositionEndedAt=-Infinity;let sends=0;function sendAskQuestion(){sends++}\n` + ['handleAskQuarkKey','onAskInputCompositionStart','onAskInputCompositionEnd','onAskInputKeydown'].map(extract).join('\n')});
   await page.evaluate(() => {const input=document.querySelector('#ask-input');input.addEventListener('compositionstart',onAskInputCompositionStart);input.addEventListener('compositionend',onAskInputCompositionEnd);input.addEventListener('keydown',onAskInputKeydown)});
   const run = await page.evaluate(async () => {
     const input=document.querySelector('#ask-input');

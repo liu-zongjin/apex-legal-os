@@ -1,0 +1,5 @@
+/* Author attribution belongs to the existing toolbar, including narrow windows. */
+#timelineAuthor { white-space: nowrap; }
+@media (max-width: 760px) {
+  #timelineAuthor { font-size: 12px; }
+}

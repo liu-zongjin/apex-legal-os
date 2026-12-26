@@ -337,41 +337,72 @@ async def run(service, root, job, folder):
 
 
 def build(service, job, folder):
-    from docx import Document
-    from .case_archive import _readable_template_fonts
     with service.build_lock:
-        doc = Document()
-        _readable_template_fonts(doc)
-        doc.add_heading('案件关联知识报告', 0)
-        coverage = job['knowledge_coverage']
-        doc.add_paragraph(coverage['limitation'])
-        doc.add_paragraph(f"知识库{coverage['library_total']}篇，召回{coverage['candidate_count']}篇，分析{coverage['assessed']}篇，失败{coverage['failed']}篇。")
-        if coverage.get('omitted_topics'):
-            doc.add_paragraph(f"研究问题上限48项，另有{coverage['omitted_topics']}项未进入检索，请拆分材料另行分析。")
-        doc.add_heading('研究问题', 1)
-        for topic in job['knowledge_topics']:
-            doc.add_paragraph(topic['id'] + '. ' + topic['question'])
-        if not job['knowledge_recommendations']:
-            message = ('本次未找到与研究问题匹配且通过引用核对的文章。' if job.get('knowledge_question_only')
-                       else '本次未取得有充分双向依据的相关文章。')
-            doc.add_paragraph(message + '检索使用有限候选，知识库可能另有相关内容。')
-        for i, row in enumerate(job['knowledge_recommendations'], 1):
-            doc.add_heading(f"{i}. {row['title']}", 1)
-            doc.add_paragraph('参考类型：' + '、'.join(TYPES[k] for k in row['types']))
-            doc.add_paragraph('关联问题：' + '；'.join(t['question'] for t in job['knowledge_topics'] if t['id'] in row['topic_ids']))
-            doc.add_paragraph('可用理由：' + row['reason'])
-            doc.add_paragraph('适用边界：' + row['limits'])
-            for ref in row['article_evidence']:
-                doc.add_paragraph('文章依据 · ' + ref['locator'] + '：' + ref['quote'])
-            for ref in row['case_evidence']:
-                doc.add_paragraph('案件依据 · ' + ref['path'] + ' · ' + ref['locator'] + '：' + ref['quote'])
-        doc.save(folder / '案件关联知识报告.docx')
-        audit = {key: job.get(key) for key in ('case_id', 'sources', 'draft', 'knowledge_position', 'knowledge_focus', 'knowledge_topic_override', 'knowledge_topics',
-                    'knowledge_question_only', 'knowledge_reference_task_id', 'knowledge_coverage', 'knowledge_trace', 'knowledge_assessments', 'knowledge_recommendations', 'knowledge_snapshot_sha256')}
-        (folder / '案件关联知识核验底稿.json').write_text(json.dumps(audit, ensure_ascii=False, indent=2), encoding='utf-8')
+        build_report(job, folder)
         if job['status'] == 'cancelled':
             import shutil
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def build_report(job, folder):
+    from docx import Document
+    from .case_archive import _readable_template_fonts
+    doc = Document()
+    _readable_template_fonts(doc)
+    doc.add_heading('案件关联知识报告', 0)
+    coverage = job['knowledge_coverage']
+    doc.add_paragraph(coverage['limitation'])
+    if not job.get('agent_preview'):
+        doc.add_paragraph(f"知识库{coverage['library_total']}篇，召回{coverage['candidate_count']}篇，分析{coverage['assessed']}篇，失败{coverage['failed']}篇。")
+    if coverage.get('omitted_topics'):
+        doc.add_paragraph(f"研究问题上限48项，另有{coverage['omitted_topics']}项未进入检索，请拆分材料另行分析。")
+    doc.add_heading('研究问题', 1)
+    for topic in job['knowledge_topics']:
+        doc.add_paragraph(topic['id'] + '. ' + topic['question'])
+    if not job['knowledge_recommendations']:
+        message = ('本次未找到与研究问题匹配且通过引用核对的文章。' if job.get('knowledge_question_only')
+                   else '本次未取得有充分双向依据的相关文章。')
+        doc.add_paragraph('本次未返回相关文章。' if job.get('agent_preview') else message + '检索使用有限候选，知识库可能另有相关内容。')
+    for i, row in enumerate(job['knowledge_recommendations'], 1):
+        doc.add_heading(f"{i}. {row['title']}", 1)
+        doc.add_paragraph('参考类型：' + '、'.join(TYPES[k] for k in row['types']))
+        doc.add_paragraph('关联问题：' + '；'.join(t['question'] for t in job['knowledge_topics'] if t['id'] in row['topic_ids']))
+        doc.add_paragraph('可用理由：' + row['reason'])
+        doc.add_paragraph('适用边界：' + row['limits'])
+        for ref in row['article_evidence']:
+            doc.add_paragraph('文章依据 · ' + ref['locator'] + '：' + ref['quote'])
+        for ref in row['case_evidence']:
+            doc.add_paragraph('案件依据 · ' + ref['path'] + ' · ' + ref['locator'] + '：' + ref['quote'])
+    doc.save(folder / '案件关联知识报告.docx')
+    audit = {key: job.get(key) for key in ('case_id', 'sources', 'draft', 'knowledge_position', 'knowledge_focus', 'knowledge_topic_override', 'knowledge_topics',
+                'knowledge_question_only', 'knowledge_reference_task_id', 'knowledge_coverage', 'knowledge_trace', 'knowledge_assessments', 'knowledge_recommendations', 'knowledge_snapshot_sha256')}
+    (folder / '案件关联知识核验底稿.json').write_text(json.dumps(audit, ensure_ascii=False, indent=2), encoding='utf-8')
+
+
+def match_cited_articles(service, recommendations):
+    """Resolve a citation only if the local title is unique and the quoted text matches."""
+    titles = {item['title'] for item in recommendations if item['article_evidence']}
+    if not titles:
+        return
+    matches = {}
+    with service.get_db() as conn:
+        if not {'id','title','content'} <= {row[1] for row in conn.execute('PRAGMA table_info(articles)')}:
+            return
+        params = ','.join('?' for _ in titles)
+        for title, aid in conn.execute(f'SELECT title,MIN(id) FROM articles WHERE title IN ({params}) '
+                                       'GROUP BY title HAVING COUNT(*)=1', tuple(titles)):
+            matches[title] = aid
+        for item in recommendations:
+            aid = matches.pop(item['title'], None)
+            if not aid or not item['article_evidence']:
+                continue
+            row = conn.execute('SELECT id,title,content FROM articles WHERE id=?', (aid,)).fetchone()
+            if not row:
+                continue
+            article = dict(row)
+            article['content'] = _plain_text(article['content'] or '').strip()
+            if all(len(ref['quote'])>=4 and ref['quote'] in article['content'] for ref in item['article_evidence']):
+                item.update(article_id=aid, matched_sha256=fingerprint(article))
 
 
 def article_snapshot(service, case_id, job_id, article_id):
@@ -379,6 +410,16 @@ def article_snapshot(service, case_id, job_id, article_id):
     root, job = service.load(case_id, job_id)
     if job['kind'] != 'knowledge_match':
         raise HTTPException(404, '该任务没有文章分析快照')
+    if job.get('agent_preview'):
+        row = next((r for r in job['knowledge_recommendations'] if r['article_id']==article_id and r.get('matched_sha256')),None)
+        if not row:
+            raise HTTPException(404, '尚未匹配到知识库原文')
+        state = service.article_repository.current(article_id)
+        if state.get('sha256') == row['matched_sha256']:
+            state = dict(state='unchanged', label='已匹配知识库原文，请结合上下文核对。')
+        elif state['state']=='available':
+            state = dict(state='changed', label='文章已修改，请核对当前原文。')
+        return dict(article_id=article_id, title=row['title'], fragments=[], current=state)
     cache = service.directory(root, job_id) / 'knowledge-snapshot.json'
     if cache.is_symlink() or not cache.is_file() or digest(cache) != job.get('knowledge_snapshot_sha256'):
         raise HTTPException(409, '文章分析快照不可用或已变化')

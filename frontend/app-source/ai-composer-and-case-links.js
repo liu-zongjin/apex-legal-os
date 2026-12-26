@@ -87,6 +87,7 @@ function onAskInputCompositionEnd() {
 }
 
 function onAskInputKeydown(event) {
+  if (handleAskQuarkKey(event)) return;
   if (event.key !== 'Enter' || event.shiftKey) return;
   // WebKit may emit the confirmation key after compositionend, with no
   // isComposing flag. 229 is the legacy IME keyCode used by some input methods.

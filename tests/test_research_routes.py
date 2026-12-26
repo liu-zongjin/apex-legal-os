@@ -38,6 +38,32 @@ class ResearchRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text[:300])
         return response
 
+    def test_case_library_reads_saved_source_unless_explicitly_overridden(self):
+        self.request("PUT", "/api/preferences/case-search-source", json={"value": "public_web"})
+        result = {
+            "query_plan": {"core_issue": "匿名争点"}, "cases": [], "result": "匿名结果",
+            "coverage": {}, "metrics": {}, "retrieval_runs": [], "errors": [],
+        }
+        with patch("backend.case_library_routes.search_cases_structured", new=AsyncMock(return_value=result)) as search:
+            path = "/api/case-library/search"
+            run = self.request("POST", path, json={"query": "匿名争点"}).json()
+            self.assertEqual(search.await_args.kwargs["sources"], ["wikisource"])
+            self.request("POST", path, json={"query": "匿名争点", "sources": ["aluris"]})
+            self.assertEqual(search.await_args.kwargs["sources"], ["aluris"])
+        record = self.request("GET", f"/api/case-library/search-runs/{run['run_id']}").json()
+        self.assertEqual(record["query_plan"], result["query_plan"])
+
+    def test_ai_strategy_debug_uses_the_question_handler(self):
+        ask = AsyncMock(return_value={"answer": "模拟调试答复"})
+        with patch.object(main, "ask_question", ask):
+            response = self.request("POST", "/api/ai-strategies/debug-run", json={
+                "question": "匿名提问", "source_mode": "local", "model": "fixture",
+            }).json()
+        self.assertTrue(response["debug_run"])
+        self.assertEqual(response["answer"], "模拟调试答复")
+        self.assertEqual(ask.await_args.kwargs["source_mode"], "local")
+        self.assertTrue(ask.await_args.kwargs["request_id"].startswith("debug_"))
+
     def test_case_snapshot_and_exports_share_project_data(self):
         project = self.request("POST", "/api/research-projects", json={
             "case_id": self.case_id, "name": "匿名研究项目",

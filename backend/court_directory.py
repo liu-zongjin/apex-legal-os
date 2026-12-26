@@ -12,7 +12,7 @@ import subprocess
 import unicodedata
 from bisect import bisect_right
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
 from urllib.parse import urlencode, urljoin, urlparse
 
 import httpx
@@ -25,6 +25,9 @@ from .ai_client import call_ai_with_fallback
 from .ai_config import effective_default_model
 from .native_helpers import macos_helper
 from .public_web_search import public_get
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 
 PROVINCES = [

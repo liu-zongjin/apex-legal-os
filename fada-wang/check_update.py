@@ -2,15 +2,23 @@
 # -*- coding: utf-8 -*-
 """
 法答网自动检查更新脚本
-每周一上午9点自动检查是否有新增答问，如有则重新抓取并发送飞书通知
+检查是否有新增答问，按需重新抓取。可选用 FADA_FEISHU_WEBHOOK 环境变量开启通知。
 """
+
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
 
 import requests
 from bs4 import BeautifulSoup
-import json
-import os
-from datetime import datetime
-import sys
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if __name__ == "__main__":
+    sys.path.insert(0, str(SCRIPT_DIR.parent))
+
+from feishu_bot import send_feishu_card
 
 # 请求头
 headers = {
@@ -20,14 +28,12 @@ headers = {
 # 法答网精选答问搜索页URL（官方列表页）
 SEARCH_URL = 'https://www.court.gov.cn/search.html?content=法答网精选答问'
 
-# 飞书机器人Webhook地址（需要用户配置）
-FEISHU_WEBHOOK = 'https://open.feishu.cn/open-apis/bot/v2/hook/d31124aa-3e71-4c90-a5c8-05818375e5d1'
 
 def send_feishu_notification(title, content, is_update=False):
     """发送飞书通知"""
-    if not FEISHU_WEBHOOK:
+    webhook = os.environ.get("FADA_FEISHU_WEBHOOK", "").strip()
+    if not webhook:
         print("未配置飞书Webhook地址，跳过通知发送")
-        print(f"通知内容：{title}\n{content}")
         return False
 
     # 根据是否更新设置不同颜色
@@ -56,17 +62,8 @@ def send_feishu_notification(title, content, is_update=False):
         }
     }
 
-    try:
-        response = requests.post(FEISHU_WEBHOOK, json=data, timeout=10)
-        if response.status_code == 200:
-            print(f"飞书通知已发送")
-            return True
-        else:
-            print(f"飞书通知发送失败: {response.status_code} - {response.text}")
-            return False
-    except Exception as e:
-        print(f"飞书通知发送异常: {e}")
-        return False
+    return send_feishu_card(webhook, data)
+
 
 def get_latest_batch_from_web():
     """从官网获取最新一批答问的标题和链接"""
@@ -144,14 +141,14 @@ def get_latest_batch_from_web():
                 page_title = title.get_text(strip=True)
                 latest_title = page_title.replace(' - 中华人民共和国最高人民法院', '').strip()
                 return latest_title, 'https://www.court.gov.cn/zixun/xiangqing/488441.html'
-        except:
-            pass
+        except requests.RequestException as exc:
+            print(f"备用链接访问失败（{type(exc).__name__}）", file=sys.stderr)
         
         return None, None
 
 def load_existing_data():
     """加载已保存的数据"""
-    data_file = 'data/fada_wang_data.json'
+    data_file = SCRIPT_DIR / 'data' / 'fada_wang_data.json'
     if not os.path.exists(data_file):
         return []
 
@@ -194,7 +191,7 @@ def run_crawler():
     try:
         # 动态导入
         import importlib.util
-        spec = importlib.util.spec_from_file_location("crawl_fada", "crawl_fada.py")
+        spec = importlib.util.spec_from_file_location("crawl_fada", SCRIPT_DIR / "crawl_fada.py")
         crawl_module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(crawl_module)
 
@@ -257,10 +254,10 @@ def main():
 
 {summary}
 
-请访问搜索页面查看完整内容：https://liuzongjin.gitee.io/fada-wang-search/"""
+请在 Stella 的法答网页面查看完整内容。"""
 
             send_feishu_notification(notification_title, notification_content, is_update=True)
-            print("\n✓ 更新完成并已发送通知")
+            print("\n✓ 更新完成")
         else:
             # 发送失败通知
             notification_title = "法答网更新失败"
@@ -273,7 +270,7 @@ def main():
 建议手动执行更新脚本。"""
 
             send_feishu_notification(notification_title, notification_content, is_update=False)
-            print("\n✗ 更新失败，已发送错误通知")
+            print("\n✗ 更新失败")
     else:
         # 获取当前数据的统计信息
         existing_data = load_existing_data()
@@ -298,7 +295,6 @@ def main():
 下次检查时间：下周一、三或五上午9点"""
 
         send_feishu_notification(notification_title, notification_content, is_update=False)
-        print("✓ 已发送无更新通知")
 
     print("=" * 60)
 

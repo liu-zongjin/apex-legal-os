@@ -50,7 +50,7 @@ assert.equal(await p.locator('#seriesActionsToggle').count(), 1);
 for(const mode of [{width:1440,dark:false},{width:1024,dark:true},{width:700,dark:false},{width:320,dark:true}]){await p.setViewportSize({width:mode.width,height:900});await p.evaluate(dark=>{document.documentElement.classList.toggle('dark-mode',dark);document.documentElement.dataset.theme=dark?'dark':'light'},mode.dark);assert.equal(await p.locator('#seriesWorkspaceTitle').textContent(),'示例系列案件');await p.locator('#seriesActionsToggle').click();assert.equal(await p.locator('#seriesActionsToggle').getAttribute('aria-expanded'),'true');assert.equal(await p.getByRole('menuitem',{name:/导出 Excel/}).count(),1);await p.getByRole('menuitem',{name:/导出 Excel/}).click();assert.equal(await p.evaluate(()=>window.lastAction),'export');assert(await p.locator('#seriesActionsMenu').isHidden());await p.getByRole('tab',{name:'数据'}).click();assert.equal(await p.locator('[data-ribbon-panel]:visible').getAttribute('data-ribbon-panel'),'data');assert(await p.locator('.series-workspace-head').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
 const nav=p.locator('.series-view-segments'),navBounds=await nav.boundingBox();
 const originalTab=await p.getByRole('button',{name:'子案信息主表',exact:true}).elementHandle();
-await p.getByRole('button',{name:'材料收案',exact:true}).click();
+await p.getByRole('button',{name:'AI 快捷收案',exact:true}).click();
 for(const destination of ['系列案中台','系列案公共信息','子案信息主表']) {
   const button=p.getByRole('button',{name:destination,exact:true});
   await button.focus();await button.press('Enter');
@@ -61,7 +61,7 @@ for(const destination of ['系列案中台','系列案公共信息','子案信�
     const overview=await p.locator('.series-tab-panel.series-overview').boundingBox();
     const workspace=await p.locator('#seriesWorkspace').boundingBox();
     assert(overview.width>=workspace.width-48);
-    await p.getByRole('button',{name:'材料收案',exact:true}).click();
+    await p.getByRole('button',{name:'AI 快捷收案',exact:true}).click();
   }
 }
 assert(await originalTab.evaluate(el=>el.isConnected));

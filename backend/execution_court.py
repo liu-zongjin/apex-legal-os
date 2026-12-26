@@ -530,9 +530,9 @@ def execution_party_payload(party: dict[str, Any], role: str, draft: dict[str, A
         # The execution wizard renders company registration and representative
         # nationality separately. The civil adapter only has the latter (gj).
         payload.update({"zcdq": payload["gj"], "czcdq": payload["cgj"]})
-        payload.pop("fddbrgddh", None)
+        company_phone = payload.pop("fddbrgddh", "")
         if company_phone_field in _COMPANY_PHONE_FIELDS and _text(party.get("mobile")):
-            payload[company_phone_field] = _text(party["mobile"])
+            payload[company_phone_field] = company_phone
         representative = party.get("legal_representative") if isinstance(party.get("legal_representative"), dict) else {}
         if _text(representative.get("document_number")):
             label = _text(representative.get("document_type")) or "居民身份证"
@@ -642,20 +642,41 @@ def _property_name(item: dict[str, Any]) -> str:
     return Path(_text(item.get("path"))).name
 
 
+def _property_content(item: dict[str, Any], party: dict[str, Any]) -> str:
+    from .automated_filing import _party_document_number
+    from .execution_filing import substantive_property_content
+
+    number = _party_document_number(party)
+    matches = [_text(row.get("content")) for row in item.get("property_clues", [])
+               if number and _party_document_number(row) == number]
+    if len(matches) != 1 or not substantive_property_content(matches[0], _property_name(item)):
+        return ""
+    return matches[0].replace("\r\n", "\n")
+
+
+def _property_files_named(row, name):
+    return [file for file in row.get("wjs") or [] if isinstance(file, dict)
+            and _text(file.get("wjmc") or file.get("name")) == name]
+
+
 async def _read_property_write(api, draft_id: str, detail: dict[str, Any], marker: dict[str, Any]) -> dict[str, Any]:
     name = marker["name"]
-    rows = [row for row in _property_rows(detail)
-            if _text(row.get("bzxrId")) == marker["respondent_id"] and _text(row.get("xsnr")) == name]
-    if len(rows) != 1:
-        raise HTTPException(409, f"财产线索「{name}」的写入结果未确认，请先在官网核对")
-    files = await _property_files(api, draft_id, rows[0])
-    matches = [file for file in files if _text(file.get("wjmc") or file.get("name")) == name
-               and _text(file.get("wjbh") or file.get("path")) == marker["object_path"]]
+    matches = []
+    for row in _property_rows(detail):
+        if _text(row.get("bzxrId")) != marker["respondent_id"]:
+            continue
+        content = _text(row.get("xsnr")).replace("\r\n", "\n")
+        if not content or _identity_fingerprint((content,)) != marker.get("content_hash"):
+            continue
+        row["wjs"] = await _property_files(api, draft_id, row)
+        matches.extend((row, file) for file in _property_files_named(row, name)
+                       if _text(file.get("wjbh") or file.get("path")) == marker["object_path"])
     if len(matches) != 1:
-        raise HTTPException(409, f"未能确认财产线索「{name}」的官网附件")
+        raise HTTPException(409, f"财产线索「{name}」的被执行人、线索内容或附件未回读一致，请先在官网核对")
+    row, file = matches[0]
     return {"slot": EXECUTION_PROPERTY_SLOT, "name": name, "size": marker["size"],
-            "mtime_ns": marker["mtime_ns"], "clue_id": _text(rows[0]["id"]),
-            "respondent_id": marker["respondent_id"], "reference": _material_reference(matches[0])}
+            "mtime_ns": marker["mtime_ns"], "clue_id": _text(row["id"]), "content_hash": marker["content_hash"],
+            "respondent_id": marker["respondent_id"], "reference": _material_reference(file)}
 
 
 def _execution_property_documents(item: dict[str, Any]) -> list[str]:
@@ -692,6 +713,7 @@ def _property_owner_statements(text: str, respondents: list[dict[str, Any] | str
     statements = re.finditer(
         rf"{labelled}(?P<labelled>{owner_list})(?=[^\S\n]*(?:[\n，,。；;]|$))"
         rf"|{boundary}(?P<designated>{owner_list})(?:的)?\s*名下"
+        rf"|{action}\s*(?P<account>{owner})\s*[于在][^。；;\n]{{2,100}}银行[^。；;\n]{{0,60}}开[立设]"
         rf"|{action}\s*(?P<attached>{owner_list})\s*{possession}\s*{property_intro}{property_type}"
         rf"|{operative_start}(?P<targeted>{owner_list})\s*{possession}\s*{property_intro}{property_type}[^。；;]{{0,80}}?{action}"
         rf"|{operative_start}(?P<role_target>{named_targets})\s*[,，]?\s*{action}",
@@ -704,7 +726,7 @@ def _property_owner_statements(text: str, respondents: list[dict[str, Any] | str
         prefix = re.split(r"[\n。；;：:]", text[max(0, quote_start - 8):quote_start])[-1]
         if not statement.group("labelled") and negative_action.search(prefix + quote):
             continue
-        owners = (statement.group("labelled") or statement.group("designated") or statement.group("attached")
+        owners = (statement.group("labelled") or statement.group("designated") or statement.group("account") or statement.group("attached")
                   or statement.group("targeted") or statement.group("role_target") or "")
         yield quote, {
             re.sub(r"\s+", "", candidate[0]) for candidate in re.finditer(name_pattern, owners)
@@ -714,6 +736,23 @@ def _property_owner_statements(text: str, respondents: list[dict[str, Any] | str
 def execution_property_owner_evidence(text: str, respondents: list[dict[str, Any] | str]) -> list[str]:
     """Retain literal ownership statements from native or transcribed material."""
     return list(dict.fromkeys(quote for quote, _ in _property_owner_statements(text, respondents)))
+
+
+def execution_property_quotes(text: str, respondents: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """For local transcription, keep only literal, single-owner asset lines for review."""
+    from .automated_filing import _party_document_number
+
+    quotes = {}
+    for line in re.split(r"[\n。；;]", text):
+        if not re.search(r"(?:账号|账户|卡号|银行|产权证|权证|车牌|坐落|房产|不动产|股权).{0,120}\d", line):
+            continue
+        if re.search(r"不予|解除|未予|撤销|无法辨认|申请执行人收款", line):
+            continue
+        owners = _property_owners_from_evidence(line, respondents)
+        if len(owners) == 1 and (number := _party_document_number(owners[0])):
+            quotes.setdefault(number, {})[line.strip()] = None
+    return [{"document_number": number, "content": "\n".join(lines), "pages": ""}
+            for number, lines in quotes.items() if sum(len(line)+1 for line in lines) <= 10000]
 
 
 def _property_owners_from_evidence(text: str, respondents: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -787,6 +826,7 @@ def execution_property_matches(facts: dict[str, Any], materials: list[dict[str, 
             ids = set(target.get("respondent_ids") or [])
             checked = {entry.get("respondent_id") for entry in run.get("uploaded", [])
                        if isinstance(entry, dict) and entry.get("name") == name and entry.get("clue_id")
+                       and entry.get("content_hash") and not facts.get("execution_local_changes")
                        and all(entry.get(key) == value for key, value in version.items())}
             verified = len(ids) == len(keys) and ids <= checked
         owner_objects = {id(party) for party in owners}
@@ -1036,21 +1076,34 @@ def execution_official_check(facts: dict[str, Any], materials: list[dict[str, An
             resolved_ids = set(resolved.get("respondent_ids") or []) if same_source and not reviewed_docs else set()
             if resolved_ids:
                 valid_respondents &= resolved_ids
-            attached = Counter(_text(row.get("bzxrId")) for row in clue_rows
-                               if _text(row.get("xsnr")) == name
-                               for file in row.get("wjs") or [] if _text(file.get("wjmc") or file.get("name")) == name)
+            expected = {_text(party.get("id")): _property_content(item, party) for party in parties
+                        if _text(party.get("id")) in valid_respondents}
+            attached = Counter()
+            mismatched = False
+            for row in clue_rows:
+                owner = _text(row.get("bzxrId"))
+                for file in _property_files_named(row, name):
+                    prior = [entry for entry in state.get("uploaded", []) if _is_property_checkpoint(entry, name, owner)]
+                    if (not expected.get(owner) or _text(row.get("xsnr")).replace("\r\n", "\n") != expected[owner]
+                            or len(prior) != 1 or prior[0]["clue_id"] != _text(row.get("id"))
+                            or prior[0].get("reference") != _material_reference(file)):
+                        mismatched = True
+                    else:
+                        attached[owner] += 1
             expected_links = len(reviewed_docs) or len(resolved_ids) or 1
             expected_material_count += expected_links - 1
             missing_links = max(0, expected_links - len(valid_respondents.intersection(attached)))
             pending_material_count += missing_links
-            if changed_source or missing_links or sum(attached.values()) != expected_links or attached.keys() - valid_respondents:
+            if changed_source or mismatched or missing_links or sum(attached.values()) != expected_links or attached.keys() - valid_respondents:
                 message = f"财产线索「{name}」未在官网唯一回读，请核对对应被执行人及附件"
                 if changed_source:
                     message = f"财产线索「{name}」的本地文件与已登记的附件版本不同，请核对附件"
+                elif mismatched:
+                    message = f"财产线索「{name}」的官网线索内容、对应被执行人或附件与本地不一致，请逐人核对"
                 elif not reviewed_docs and not resolved_ids and not attached:
                     message = f"财产线索「{name}」尚未关联。材料中未找到明确的对应被执行人，请核对裁定或清单后选择。"
                 elif (reviewed_docs or resolved_ids) and missing_links:
-                    message = f"财产线索「{name}」还有 {missing_links} 名对应被执行人未回读到附件"
+                    message = f"财产线索「{name}」还有 {missing_links} 名对应被执行人未回读到线索内容和附件"
                 issue("property_clue", message, index=material_indices[id(item)])
             continue
         slot = _execution_material_destination(item, slot_names)
@@ -1798,7 +1851,7 @@ def execution_draft_facts(facts: dict[str, Any]) -> dict[str, Any]:
 def execution_preflight(facts: dict[str, Any], materials: list[dict[str, Any]], *, check_files=False,
                         agent_address_default="") -> list[dict[str, Any]]:
     """Report actionable blockers before allocating or mutating an official draft."""
-    from .automated_filing import _gender_from_id_number, _validate_agent_certificates
+    from .automated_filing import _gender_from_id_number, _validate_agent_certificates, _party_document_number, _party_name
     from .execution_filing import arbitration_basis_issues, execution_basis_number_category
 
     facts = execution_draft_facts(facts)
@@ -1888,6 +1941,27 @@ def execution_preflight(facts: dict[str, Any], materials: list[dict[str, Any]], 
     issues.extend(target_issues)
 
     selected = _execution_upload_materials(materials)
+    for index, item in enumerate(materials):
+        if item not in selected or _execution_slot_kind(execution_material_slot(item)) != EXECUTION_PROPERTY_SLOT:
+            continue
+        docs = _execution_property_documents(item)
+        respondents = [p for p in facts.get("respondents", []) if isinstance(p, dict)]
+        if docs:
+            owners = [p for p in respondents if _party_document_number(p) in docs]
+            if len(owners) != len(docs) or {_party_document_number(p) for p in owners} != set(docs):
+                issue("property_clues", f"请重新选择「{item['name']}」对应的被执行人", index=index)
+                continue
+        else:
+            owners = _property_owners_from_evidence(_property_evidence_text(item, _property_version(item)), respondents)
+        missing = [_party_name(owner) for owner in owners if not _property_content(item, owner)]
+        if missing:
+            issue("property_clues", f"请在「{item['name']}」中补充{'、'.join(missing)}的具体财产线索", index=index)
+        elif not owners and item.get("property_clues") == []:
+            issue("property_clues", f"请选择「{item['name']}」对应的被执行人并填写财产线索", index=index)
+        if check_files and "size_bytes" in item and _property_version(item) != {
+            "size": item["size_bytes"], "mtime_ns": item.get("mtime_ns")
+        } and (docs or item.get("property_clues")):
+            issue("property_clues", f"「{item['name']}」已发生变化，请重新识别财产线索", index=index)
     if any(m.get("category") == "lawyer_certificate" for m in selected):
         try:
             _validate_agent_certificates(facts, selected, require_all=False)
@@ -2136,12 +2210,12 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
         if match is None:
             raise HTTPException(409, "待确认的财产线索已移除，请先在官网核对")
         reviewed = _execution_property_documents(match)
-        if reviewed and not any(
-            isinstance(row, dict) and _text(row.get("ssdw")) == EXECUTION_ROLES["respondents"]
-            and _text(row.get("id")) == pending.get("respondent_id") and _party_document_number(row) in reviewed
-            for row in detail.get("dsrs") or []
-        ):
-            raise HTTPException(409, "待确认财产线索的被执行人已变化，请先在官网核对")
+        owner = next((row for row in detail.get("dsrs") or [] if isinstance(row, dict)
+                      and _text(row.get("ssdw")) == EXECUTION_ROLES["respondents"]
+                      and _text(row.get("id")) == pending.get("respondent_id")), None)
+        if (not owner or (reviewed and _party_document_number(owner) not in reviewed)
+                or pending.get("content_hash") != _identity_fingerprint((_property_content(match, owner),))):
+            raise HTTPException(409, "待确认财产线索的被执行人或线索内容已变化，请先在官网核对")
         stat = Path(match["path"]).stat()
         if (stat.st_size, stat.st_mtime_ns) != (pending.get("size"), pending.get("mtime_ns")):
             raise HTTPException(409, "待确认的财产线索已变化，请先在官网核对")
@@ -2324,6 +2398,12 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
     official_respondents = [row for row in detail.get("dsrs") or [] if isinstance(row, dict)
                             and _text(row.get("ssdw")) == EXECUTION_ROLES["respondents"]]
     property_targets = dict(state.get("property_targets") or {})
+    if properties:
+        # The portal may return only clue IDs in the draft. A filename identifies
+        # the attachment, never the text of a clue.
+        for row in _property_rows(detail):
+            row["wjs"] = await _property_files(api, draft_id, row)
+    existing_clues = _property_rows(detail)
     for item in properties:
         source, name = Path(item["path"]), _property_name(item)
         stat = source.stat()
@@ -2338,7 +2418,15 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
         source_after_read = source.stat()
         if (source_after_read.st_size, source_after_read.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
             raise HTTPException(409, "财产线索识别期间发生变化，请重新核对")
-        rows = [row for row in _property_rows(detail) if _text(row.get("xsnr")) == name]
+        if any(not _property_content(item, owner) for owner in owners):
+            deferred_names.append(f"{name}（请补充具体财产线索）")
+            continue
+        prior_ids = {entry["clue_id"] for entry in state.get("uploaded", [])
+                     if entry.get("clue_id") and entry.get("name") == name}
+        rows = [row for row in existing_clues if _property_files_named(row, name)
+                or _text(row["id"]) in prior_ids or _text(row.get("xsnr")) == name]
+        if prior_ids - {_text(row["id"]) for row in rows}:
+            raise HTTPException(409, f"官网已登记的财产线索「{name}」未能回读，请先核对")
         owner_ids = [_text(owner["id"]) for owner in owners]
         if any(_text(row.get("bzxrId")) not in owner_ids for row in rows):
             raise HTTPException(409, f"官网仍保留「{name}」原关联的被执行人，请先核对线索记录")
@@ -2350,6 +2438,7 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
             await mark("materials", f"已匹配财产线索对应的被执行人：{name}", property_targets=dict(property_targets))
         for respondent in owners:
             respondent_id = _text(respondent["id"])
+            content = _property_content(item, respondent)
             owner_rows = [row for row in rows if _text(row.get("bzxrId")) == respondent_id]
             if owner_rows:
                 prior = [entry for entry in state.get("uploaded", [])
@@ -2357,9 +2446,11 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
                 if (len(owner_rows) != 1 or len(prior) != 1 or _text(owner_rows[0]["id"]) != prior[0]["clue_id"]
                         or any(prior[0].get(key) != value for key, value in version.items())):
                     raise HTTPException(409, f"官网已有同名财产线索「{name}」，请核对被执行人和附件")
-                files = await _property_files(api, draft_id, owner_rows[0])
-                if len(files) != 1 or prior[0].get("reference") != _material_reference(files[0]):
+                files = owner_rows[0]["wjs"]
+                if len(files) != 1 or not _property_files_named(owner_rows[0], name) or prior[0].get("reference") != _material_reference(files[0]):
                     raise HTTPException(409, f"财产线索「{name}」的官网附件已发生变化")
+                if _text(owner_rows[0].get("xsnr")).replace("\r\n", "\n") != content:
+                    raise HTTPException(409, f"「{_party_name(respondent)}」已有线索内容与本地不一致，请在官网编辑原线索并保存，避免重复登记")
                 continue
             await mark("materials", f"正在上传财产线索：{name}")
             object_path = await upload(source, court_id, "")
@@ -2367,11 +2458,11 @@ async def run_execution_draft(facts: dict[str, Any], materials: list[dict[str, A
             if any(value != getattr(after_upload, "st_" + key) for key, value in version.items()):
                 raise HTTPException(409, "财产线索上传期间发生变化，请重新核对")
             marker = {"kind": "property_clue", "name": name, "respondent_id": respondent_id,
-                      "object_path": object_path, **version}
+                      "object_path": object_path, "content_hash": _identity_fingerprint((content,)), **version}
             await mark("materials", f"正在登记财产线索：{name}", pending=marker)
             await api("POST", EXECUTION_PROPERTY_API, {
                 "id": "", "layyid": draft_id, "fyId": court_id, "bzxrId": respondent_id,
-                "bzxrMc": _party_name(respondent), "xsnr": name, "xsTgr": _text(layy.get("sqrmc")),
+                "bzxrMc": _party_name(respondent), "xsnr": content, "xsTgr": _text(layy.get("sqrmc")),
                 "ywlx": "layy", "path": "layy", "clmc": "线索材料", "edit": True,
                 "wjs": [{"wjbh": object_path, "layyid": draft_id, "fyId": court_id, "wjmc": name,
                          "path": object_path, "name": name, "extname": source.suffix.lower().lstrip("."),

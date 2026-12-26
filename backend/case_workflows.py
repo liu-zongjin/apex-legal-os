@@ -503,7 +503,7 @@ class CaseWorkflowService:
         with self.lock, case_folder_lock:
             return self._load_locked(case_id,job_id)
 
-    def _read_task(self, root, case_id, job_id):
+    def _read_task(self, root, case_id, job_id, *, resolve_parties=True):
         record = self.directory(root, job_id) / 'task.json'
         if record.is_symlink():
             raise HTTPException(404, '任务记录不可用')
@@ -515,7 +515,7 @@ class CaseWorkflowService:
             raise HTTPException(404, '任务记录不可用')
         if job.get('case_id') != case_id:
             raise HTTPException(404, '任务不属于本案')
-        if job.get('kind') == 'timeline' and job.get('status') == 'completed':
+        if resolve_parties and job.get('kind') == 'timeline' and job.get('status') == 'completed':
             self.resolve_timeline_parties(job)
         return job
 
@@ -673,6 +673,8 @@ class CaseWorkflowService:
                           'sha256': sha, 'source_kind': 'external_file'}
 
     def reference_source(self, root, ref):
+        if ref.get('verified') is False and not ref.get('sha256'):
+            raise HTTPException(404, '本次引句未关联可核验的原件')
         kind = ref.get('source_kind')
         if kind == 'external_file':
             return self.manual_external_source(ref.get('external_path'), ref.get('sha256'))[0]
@@ -685,6 +687,8 @@ class CaseWorkflowService:
 
     def input_path(self, root, job, item):
         """Read a hash-verified private copy; legacy tasks retain live-file checks."""
+        if item.get('verified') is False and not item.get('sha256'):
+            raise HTTPException(404, '本次引句未关联可核验的原件')
         if not item.get('snapshot'):
             return self.source(root, item['path'], item['sha256'], job.get('created_at'))[0]
         folder = self.directory(root, job['id'])
@@ -783,6 +787,20 @@ class CaseWorkflowService:
         paths = body.get('paths')
         parent_timeline = None
         regenerated_timeline = None
+        if kind == 'timeline' and body.get('reselect_timeline_id'):
+            if body.get('parent_timeline_id') or body.get('regenerate_from_timeline_id'):
+                raise HTTPException(422, '重新选材时不能另行指定原时间轴')
+            _, previous = self.load(case_id, body['reselect_timeline_id'])
+            if (previous.get('kind') != 'timeline' or previous.get('owner_task')
+                    or previous.get('status') not in {'failed', 'cancelled', 'interrupted'}):
+                raise HTTPException(409, '任务状态已变化，请刷新办理记录后重新选材')
+            # Reuse selection metadata only. An interrupted append must inherit
+            # reviewed events from the completed parent, never partial results.
+            regenerated_timeline = previous
+            source_details = previous['sources']
+            if previous.get('parent_timeline_id'):
+                body = dict(body, parent_timeline_id=previous['parent_timeline_id'],
+                            parent_revision=previous['parent_revision'])
         if kind == 'timeline' and body.get('regenerate_from_timeline_id'):
             if body.get('parent_timeline_id'):
                 raise HTTPException(422, '重新生成与追加材料不能同时使用')
@@ -1017,6 +1035,7 @@ class CaseWorkflowService:
         if key in self.jobs:
             raise HTTPException(409, '任务正在办理')
         job['status'], job['error'] = 'queued', ''
+        job.pop('timeline_dismissed', None)
         with self.lock:
             task = asyncio.create_task(self.run(root, job))
             self.jobs[key] = task
@@ -1625,7 +1644,8 @@ class CaseWorkflowService:
         job['suggestions']=json.loads(json.dumps(entries))
         self.plan_artifacts(job, folder)
 
-    def plan_artifacts(self, job, folder):
+    @staticmethod
+    def plan_artifacts(job, folder):
         from .evidence_planning import gaps
         job['gaps'] = gaps(job['results'], job['plan_entries'])
         _atomic_json(folder / '证据编排草案.json', {key:job[key] for key in ('claims','results','plan_entries','gaps','revision')})
@@ -1646,7 +1666,8 @@ class CaseWorkflowService:
                 shutil.rmtree(folder, ignore_errors=True)
             job['_writer_active'] = False
 
-    def fact_artifacts(self, job, folder):
+    @staticmethod
+    def fact_artifacts(job, folder):
         from openpyxl import Workbook
         from docx import Document
         from .case_archive import _readable_template_fonts
@@ -1658,10 +1679,14 @@ class CaseWorkflowService:
         doc = Document()
         _readable_template_fonts(doc)
         doc.add_heading('事实核对报告', 0)
-        doc.add_paragraph('AI分类为初步核对，原文引句已作存在性校验，语义、证据证明力及法律适用仍须律师复核。')
+        if not job.get('agent_preview'):
+            doc.add_paragraph('AI分类为初步核对，原文引句已作存在性校验，语义、证据证明力及法律适用仍须律师复核。')
         doc.add_paragraph(job.get('coverage', {}).get('method', ''))
-        doc.add_paragraph(f"已解析{job.get('coverage', {}).get('files', 0)}份材料；候选检索并不代表全部事实均已覆盖。")
+        if not job.get('agent_preview'):
+            doc.add_paragraph(f"已解析{job.get('coverage', {}).get('files', 0)}份材料；候选检索并不代表全部事实均已覆盖。")
         lines = ['# 事实核对报告', '', 'AI初核结果不等于人工确认；未找到出处不等于事实不存在。', '']
+        if job.get('agent_preview'):
+            lines[2] = job['coverage']['method']
         for row in job['results']:
             refs = row['evidence']
             values = [row['id'], row['claim'], LABELS[row['status']], row['reason'], REVIEW_LABELS[row['review_status']], row['review_note'],
@@ -1719,7 +1744,6 @@ class CaseWorkflowService:
 
     def evidence_book(self, root, job, folder):
         import fitz
-        from openpyxl import Workbook
         from .evidence_planning import page_selection
         merged = fitz.open()
         mapping = []
@@ -1776,11 +1800,22 @@ class CaseWorkflowService:
         if job['status']=='cancelled':
             return
         self.event(root,job,'同步目录、文书对应关系及原件选页映射',95)
+        self.evidence_catalog(job, mapping, folder)
+        from .evidence_planning import gaps
+        _atomic_json(folder / '原件页码映射.json',{'case_id':job['case_id'],'pages':mapping[-1]['end'],'entries':mapping,
+            'plan_id':job.get('plan_id',''),'plan_revision':job.get('plan_revision',0),'claims':job['claims'],
+            'gaps':gaps(job['results'],job['entries']), 'gaps_acknowledged':job.get('gaps_acknowledged',False)})
+        job['mapping']=mapping
+
+    @staticmethod
+    def evidence_catalog(job, mapping, folder):
+        from openpyxl import Workbook
         wb = Workbook()
         ws = wb.active
         ws.title = '证据目录'
         # Preserve the existing first eight columns for older consumers.
-        ws.append(['证据编号','证据名称','证明内容','来源文件','页码起','页码止','页数','原件SHA256','证据摘要','证据来源（选填）','分组','对应文书事项'])
+        preview = job.get('agent_preview')
+        ws.append(['证据编号','证据名称','证明内容','来源文件','页码起','页码止','原件选页（待核）' if preview else '页数','原件SHA256','证据摘要','证据来源（选填）','分组','对应文书事项'])
         for row in mapping:
             ws.append([row['number'],row['title'],row['purpose'],row['path'],row['start'],row['end'],row['pages'],row['sha256'],row['summary'],row['origin'],row['group'],','.join(row['claim_ids'])])
         relation = wb.create_sheet('文书对应（内部）')
@@ -1788,7 +1823,7 @@ class CaseWorkflowService:
         for claim in job['results']:
             related = [row for row in mapping if claim['id'] in row['claim_ids']]
             relation.append([claim['id'],claim.get('document_locator',''),claim['claim'],LABELS[claim['status']],
-                ','.join(str(row['number']) for row in related),'; '.join(f'{row["start"]}-{row["end"]}' for row in related),claim['review_status'],claim['review_note']])
+                ','.join(str(row['number']) for row in related),'' if preview else '; '.join(f'{row["start"]}-{row["end"]}' for row in related),claim['review_status'],claim['review_note']])
         from openpyxl.styles import Alignment
         for sheet in wb:
             sheet.freeze_panes='A2'
@@ -1809,13 +1844,13 @@ class CaseWorkflowService:
         section.page_width, section.page_height = Cm(29.7),Cm(21)
         section.left_margin=section.right_margin=Cm(1.5)
         doc.add_heading('证据目录',0)
-        doc.add_paragraph('目录独立，不计入证据册页码。页码为编册连续页码。')
+        doc.add_paragraph('目录草稿，页码为原件选页，尚未编册。' if preview else '目录独立，不计入证据册页码。页码为编册连续页码。')
         table=doc.add_table(rows=1,cols=6)
         table.style='Table Grid'
         for cell,value in zip(table.rows[0].cells,['编号','证据名称','证据摘要','证明内容','证据来源','页码']):
             cell.text=value
         for row in mapping:
-            for cell,value in zip(table.add_row().cells,[str(row['number']), (row['group']+' · ' if row['group'] else '')+row['title'],row['summary'],row['purpose'],row['origin'],f'{row["start"]}-{row["end"]}']):
+            for cell,value in zip(table.add_row().cells,[str(row['number']), (row['group']+' · ' if row['group'] else '')+row['title'],row['summary'],row['purpose'],row['origin'],row['pages'] if preview else f'{row["start"]}-{row["end"]}']):
                 cell.text=value
         # Apply shared readable fonts after authoring, including table runs.
         _readable_template_fonts(doc)
@@ -1841,11 +1876,29 @@ class CaseWorkflowService:
                 for paragraph in cell.paragraphs:
                     paragraph.paragraph_format.space_after=Pt(4)
         doc.save(folder / '证据目录.docx')
-        from .evidence_planning import gaps
-        _atomic_json(folder / '原件页码映射.json',{'case_id':job['case_id'],'pages':mapping[-1]['end'],'entries':mapping,
-            'plan_id':job.get('plan_id',''),'plan_revision':job.get('plan_revision',0),'claims':job['claims'],
-            'gaps':gaps(job['results'],job['entries']), 'gaps_acknowledged':job.get('gaps_acknowledged',False)})
-        job['mapping']=mapping
+
+
+def render_material_page(pdf, count, page, ref, locate):
+    import fitz
+    from .case_source_preview import render_pdf_citation
+    if not 1 <= page <= count:
+        raise HTTPException(422,'预览页码超出范围')
+    headers = {'Cache-Control':'no-store'}
+    if locate and ref.get('quote'):
+        try:
+            (image,status,focus),actual = render_pdf_citation(pdf,page,ref['quote'])
+        except (OSError, ValueError, fitz.FileDataError) as error:
+            raise HTTPException(422, '无法定位引用原页') from error
+        headers['X-Stella-Citation-Status'] = status
+        headers['X-Stella-Citation-Page'] = str(actual)
+        if focus is not None:
+            headers['X-Stella-Citation-Y'] = f'{focus:.5f}'
+        return Response(image,media_type='image/png',headers=headers)
+    with fitz.open(pdf) as document:
+        source=document[page-1]
+        scale=min(1.6,1600/max(source.rect.width,source.rect.height))
+        pixels=source.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False,annots=True)
+        return Response(pixels.tobytes('png'),media_type='image/png',headers=headers)
 
 
 def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call_ai, require_action, article_repository=None):
@@ -2042,6 +2095,11 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         root, job = service.load(case_id, job_id)
         if job.get('owner_task'):
             raise HTTPException(409, '请在材料分析任务中停止办理')
+        if job['kind'] == 'timeline' and job['status'] in {'failed', 'interrupted'}:
+            job['status'] = 'cancelled'
+            job['timeline_dismissed'] = True
+            service.event(root, job, '本次办理已取消，原材料和办理记录已保留。')
+            return public_job(job)
         active = service.jobs.get(job_id)
         if active:
             # The worker holds a separate in-memory object. Cancellation stops
@@ -2168,6 +2226,29 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 service.manual_selections.pop(min(service.manual_selections, key=lambda key: service.manual_selections[key]['expires']))
             service.manual_selections[token] = {'case_id': case_id, 'job_id': job_id, 'ref': ref, 'expires': now + 1200}
         return {'token': token, 'name': path.name, 'path': str(path)}
+
+    @app.put('/api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline-name')
+    async def rename_timeline(case_id: int, job_id: str, request: Request):
+        require_action(request)
+        body = await request.json()
+        name = body.get('name') if isinstance(body, dict) else None
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or re.search(r'[\x00-\x1f\x7f]', name):
+            raise HTTPException(422, '请输入 1 至 80 个字符的单行时间轴名称')
+
+        def rename():
+            # A display name is independent of event reviews and immutable exports.
+            with service.lock, case_folder_lock:
+                root = service.root(case_id, writable=True)
+                job = service._read_task(root, case_id, job_id, resolve_parties=False)
+                if job.get('id') != job_id or job.get('owner_task') or job.get('kind') != 'timeline' or job.get('status') != 'completed':
+                    raise HTTPException(409, '请选择本案已生成的时间轴')
+                if job.get('timeline_name', '') != body.get('previous_name', ''):
+                    raise HTTPException(409, '时间轴名称已更改，请刷新记录后重试')
+                job['timeline_name'] = name.strip()
+                _atomic_json(service.directory(root, job_id) / 'task.json', job)
+                return {'id': job_id, 'timeline_name': job['timeline_name']}
+
+        return await _run_in_thread(rename)
 
     @app.put('/api/case-workflows/cases/{case_id}/tasks/{job_id}/timeline')
     async def save_timeline(case_id: int,job_id: str,request: Request):
@@ -2467,6 +2548,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         if job['kind']!='timeline':raise HTTPException(404,'时间轴不存在')
         row=next((row for row in job['timeline_events'] if row['id']==event_id),None)
         if not row:raise HTTPException(404,'事件不存在')
+        if not row.get('evidence'):raise HTTPException(404,'该事件没有关联原件')
         ref=row['evidence'][0]
         if ref.get('source_kind') == 'external_file':
             from .matter_local_links import local
@@ -2483,6 +2565,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         root,job=service.load(case_id,job_id)
         row=next((row for row in job.get('timeline_events',[]) if row['id']==body.get('event_id')),None)
         if job['kind']!='timeline' or not row: raise HTTPException(404,'事件不存在')
+        if not row.get('evidence'):raise HTTPException(404,'该事件没有关联原件')
         ref=row['evidence'][0]
         if ref.get('source_kind') in ('external_file', 'case_folder'):
             from .matter_local_links import local
@@ -2518,7 +2601,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     raise HTTPException(409,'编排草案已变化或尚未完成，请重新载入')
                 for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
                     service.source(root,item['path'],item['sha256'])
-                job['plan_entries']=normalize_entries(body.get('entries'),job['sources'],job['claims'])
+                job['plan_entries']=normalize_entries(body.get('entries'),job['sources']+job.get('plan_materials',[]),job['claims'])
                 for entry in job['plan_entries']:
                     paths={material['path'] for material in entry['materials']}
                     suggestions=[row for row in job.get('suggestions',[]) if any(material['path'] in paths for material in row['materials'])]
@@ -2542,6 +2625,8 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         return await _run_in_thread(save_draft)
 
     def verified_preview_source(root, job, item, request=None):
+        if item.get('verified') is False and not item.get('sha256'):
+            raise HTTPException(404,'该引句尚未关联原件')
         if item.get('source_kind') == 'external_file':
             from .matter_local_links import local
             if request is None:
@@ -2631,29 +2716,9 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
 
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/material-page')
     def material_page(case_id: int,job_id: str,path: str,request: Request,page: int = 1,event_id: str = '',locate: bool = True):
-        import fitz
-        from .case_source_preview import render_pdf_citation
-
         root,item,original,ref=preview_material(case_id,job_id,path,event_id,request)
         pdf,count=service.material_pdf(root,job_id,item,original)
-        if not 1 <= page <= count:
-            raise HTTPException(422,'预览页码超出范围')
-        headers = {'Cache-Control':'no-store'}
-        if locate and ref.get('quote'):
-            try:
-                (image,status,focus),actual = render_pdf_citation(pdf,page,ref['quote'])
-            except (OSError, ValueError, fitz.FileDataError) as error:
-                raise HTTPException(422, '无法定位引用原页') from error
-            headers['X-Stella-Citation-Status'] = status
-            headers['X-Stella-Citation-Page'] = str(actual)
-            if focus is not None:
-                headers['X-Stella-Citation-Y'] = f'{focus:.5f}'
-            return Response(image,media_type='image/png',headers=headers)
-        with fitz.open(pdf) as document:
-            source=document[page-1]
-            scale=min(1.6,1600/max(source.rect.width,source.rect.height))
-            pixels=source.get_pixmap(matrix=fitz.Matrix(scale,scale),alpha=False,annots=True)
-            return Response(pixels.tobytes('png'),media_type='image/png',headers=headers)
+        return render_material_page(pdf,count,page,ref,locate)
 
     def artifact(case_id, job_id, artifact_index, revision):
         root, job = service.load(case_id, job_id)
@@ -2713,7 +2778,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         if job['kind'] == 'knowledge_match':
             refs += [p for row in job.get('knowledge_recommendations', []) for p in row['case_evidence'] if p['id'] == source_id]
             refs += [p for row in job.get('knowledge_topics', []) for p in row['evidence'] if p['id'] == source_id]
-        if not refs:
+        if not refs or not refs[0].get('sha256'):
             raise HTTPException(404, '出处不存在')
         ref = refs[0]
         if (job['kind'] == 'knowledge_match' or job.get('material_input_version') == 1) and source_id.startswith('draft-') and ref['path'] == '本次粘贴文书':

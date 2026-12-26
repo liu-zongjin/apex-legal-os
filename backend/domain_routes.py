@@ -72,8 +72,13 @@ def create_router(
         """Return legacy fields plus the approved two-level taxonomy."""
         conn = get_db()
         try:
-            conn.execute("BEGIN IMMEDIATE")
-            domain_taxonomy_module.ensure_roots(conn, legal_domains)
+            # Read the whole sidebar from one snapshot without waiting for a writer.
+            conn.execute("BEGIN")
+            if domain_taxonomy_module.missing_roots(conn, legal_domains):
+                # Recheck under the write lock in case a root was added or suppressed.
+                conn.rollback()
+                conn.execute("BEGIN IMMEDIATE")
+                domain_taxonomy_module.ensure_roots(conn, legal_domains)
             result = domain_taxonomy_module.category_rows(conn)
             conn.commit()
             return result
@@ -699,15 +704,9 @@ def create_router(
                 )
                 updated += 1
             conn.execute("UPDATE domain_taxonomy SET name=? WHERE name=? AND parent_id IS NULL", (new, old))
-            domain_taxonomy_module.update_job_domain_names(conn, {old: new}, set())
+            domain_taxonomy_module.update_domain_references(conn, {old: new}, set())
             conn.execute("INSERT OR IGNORE INTO domain_taxonomy_suppressed_roots(name) VALUES (?)", (old,))
             conn.execute("DELETE FROM domain_taxonomy_suppressed_roots WHERE name=?", (new,))
-            for column in ("manual_domains", "excluded_auto_domains"):
-                for article in conn.execute(f"SELECT id,{column} FROM articles"):
-                    values = domain_taxonomy_module._items(article[column])
-                    if old in values:
-                        conn.execute(f"UPDATE articles SET {column}=? WHERE id=?",
-                                     (domain_taxonomy_module._json(dict.fromkeys(new if value == old else value for value in values)), article["id"]))
             conn.commit()
         finally:
             conn.close()
@@ -735,14 +734,8 @@ def create_router(
                 )
                 updated += 1
             conn.execute("DELETE FROM domain_taxonomy WHERE name=? AND parent_id IS NULL", (target,))
-            domain_taxonomy_module.update_job_domain_names(conn, {}, {target})
+            domain_taxonomy_module.update_domain_references(conn, {}, {target})
             conn.execute("INSERT OR IGNORE INTO domain_taxonomy_suppressed_roots(name) VALUES (?)", (target,))
-            for column in ("manual_domains", "excluded_auto_domains"):
-                for article in conn.execute(f"SELECT id,{column} FROM articles"):
-                    values = domain_taxonomy_module._items(article[column])
-                    if target in values:
-                        conn.execute(f"UPDATE articles SET {column}=? WHERE id=?",
-                                     (json.dumps([value for value in values if value != target], ensure_ascii=False), article["id"]))
             conn.commit()
         finally:
             conn.close()

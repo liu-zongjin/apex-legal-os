@@ -1,5 +1,8 @@
 # Windows 轻量引导安装器与发布验收
 
+> 历史记录。旧安装器和二进制构建流程已停止维护，不再执行下列构建、留存或发布步骤。
+> Windows 仅维护源码网页版。当前部署和升级规则见 [源码稳定更新通道](SOURCE_UPDATE_CHANNEL.md)。
+
 ## 启动交接诊断（2026-10-23，本地修正）
 
 收到真实反馈：引导器停留在启动阶段，但 Edge 可通过 `http://127.0.0.1:18865/`
@@ -118,7 +121,7 @@ NSIS 安装应用壳至当前用户的程序目录；组件缓存、版本和业
 ## 稳定签名通道与完整候选构建
 
 - `scripts/windows/production-trust.json` 仅包含稳定 Ed25519 公钥、固定 Pages 清单地址与 HTTPS 主机白名单。私钥在发布者本机受限目录 `~/.config/stella-windows/release-ed25519.key`，不得提交或传入 CI。
-- `.github/workflows/windows-production.yml` 只构建私有候选；`build_components.py` 使用固定 Playwright Chromium、conda-forge Tesseract 及官方 LibreOffice MSI，记录来源、SHA-256 和许可。第三方程序不在开发者本机全局安装。
+- 旧流程 `windows-production.yml` 曾构建候选并向运行所在仓库写入报告，报告可见性取决于仓库权限。`build_components.py` 使用固定 Playwright Chromium、conda-forge Tesseract 及官方 LibreOffice MSI，记录来源、SHA-256 和许可。第三方程序不在开发者本机全局安装。
 - NSIS 在临时中文目录实际解包安装，检查安装后的主程序、工作进程、内嵌公开配置及中文资料路径探测。Server CI 仍不能替代实体 Windows 10/11 的桌面安装验收。
 - 冻结服务逐页浏览器检查并验证法答网导出、匿名资料升级备份与保留。完整组件必须实际完成浏览器渲染、OCR 识别及 PDF 转换；Windows Visual C++ 运行库随组件提供并检查 PE 引用，防止依赖构建机的全局环境。
 - 子程序避免在不可变组件目录写 Python 字节码，浏览器日志输出重定向；自检后再次逐文件核验，任何内容变化都不能激活新版本。

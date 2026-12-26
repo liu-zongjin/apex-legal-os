@@ -455,6 +455,10 @@ def register_download_center_routes(app, get_db):
         fields = {k:str(body.get(k) or '')[:200] for k in ('name','source','category','purpose')}
         if fields['category'] not in CATEGORIES: raise HTTPException(400,'无效下载来源')
         if fields['purpose'] not in ('case','invoice','other'): raise HTTPException(400,'无效文件用途')
+        # Explicit scanner case saves use /scanner-inbox/import. Ignore stale page context.
+        if fields['category'] == 'scanner':
+            fields['purpose'] = 'other'
+            return store.create(**fields, **case_info(0), client_owned=True)
         return store.create(**fields, **case_info(body.get('case_id')),client_owned=True)
 
     @app.post('/api/download-center/clear-completed')
@@ -524,6 +528,8 @@ def register_download_center_routes(app, get_db):
         path = trusted_file(item)
         name = path.name if item.get('category') == 'mail' and item.get('case_saved') else filename(item['name'])
         headers = {'Content-Encoding':'identity'} if item.get('category')=='scanner' else None
+        if headers and not item.get('case_id') and not item.get('case_saved'):
+            headers['X-Stella-Save-Directory'] = 'downloads'
         return FileResponse(path, filename=name, headers=headers)
 
     @app.post('/api/download-center/records/{identity}/open')

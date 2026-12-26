@@ -76,7 +76,7 @@ async function showCaseFolderRecoveryNotice(panel, caseId, binding, context = ''
   const element = document.createElement('div');
   element.className = 'case-folder-recovery case-folder-recovery-notice';
   element.setAttribute('role', 'status');
-  element.innerHTML = `<p>检测到原路径文件夹名称变化，Stella 已自动路由至新文件夹。若路由有误，请手动修改。</p><small>${esc(notice.old_path)} → ${esc(notice.new_path)}</small><div><button class="btn" type="button" onclick="selectCaseFolder(${id}, '${context}')">手动修改</button><button class="btn" type="button" onclick="this.closest('.case-folder-recovery').remove()">知道了</button></div>`;
+  element.innerHTML = `<p>案件文件夹已移动或改名，Stella 已核对并更新绑定路径。</p><small>${esc(notice.old_path)} → ${esc(notice.new_path)}</small><div><button class="btn" type="button" onclick="selectCaseFolder(${id}, '${context}')">手动修改</button><button class="btn" type="button" onclick="this.closest('.case-folder-recovery').remove()">知道了</button></div>`;
   panel.querySelector('.case-folder-summary')?.after(element);
   caseFolderClaimedNotices.delete(id);
 }
@@ -153,8 +153,9 @@ function renderCaseFolderUnboundPanel() {
   const bundleAction = caseId ? `openCaseDocumentBundleTool(${caseId})` : `toast('请先保存案件后再打开文书合集')`;
   const bindAction = caseId ? `selectCaseFolder(${caseId})` : `selectIntakeFolder(true)`;
   const pendingFolder = state.editing?.intake?.folderPath || "";
-  if (!caseId && state.editing?.isNew && !pendingFolder) {
-    panel.innerHTML = caseIntakeHtml();
+  const intake = !caseId && state.editing?.isNew ? caseIntakeHtml() : '';
+  if (intake && !pendingFolder) {
+    panel.innerHTML = intake;
     return;
   }
   panel.innerHTML = `<h3>案件文件夹与文书</h3>
@@ -167,9 +168,9 @@ function renderCaseFolderUnboundPanel() {
         <button class="btn" type="button" onclick="${bindAction}">${pendingFolder ? '重新选择文件夹' : '绑定案件文件夹'}</button>
       </div>
     </div>
-    ${!caseId && state.editing?.isNew ? caseIntakeHtml() : ''}`;
+    ${intake}`;
   makeDetailFieldsCopyable(panel);
-  if (!caseId && state.editing?.isNew) refreshIntake();
+  if (intake) refreshIntake();
 }
 let caseFolderMenuTrigger = null;
 let caseFolderMenuMotion = null;

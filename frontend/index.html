@@ -24,9 +24,9 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=2266adf37e0d3a6c" />
+  <link rel="stylesheet" href="/static/style.min.css?v=8048def1692ad22d" />
   <link rel="stylesheet" href="/static/work-sidebar.css?v=20261217nav1" />
-  <link rel="stylesheet" href="/static/home-workbench.css?v=2026121301" />
+  <link rel="stylesheet" href="/static/home-workbench.css?v=d9eadd78575223b4" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
   <link rel="stylesheet" href="/static/user-memory.css?v=2026121801" />
   <script src="/static/brand-logo.js?v=2026100401"></script>
@@ -236,7 +236,7 @@
 <script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
 <meta name="stella-system-messages" content="https://stella-admin.pages.dev/v1/messages">
 <link rel="stylesheet" href="/static/apex-system-messages.css?v=2026121301">
-<script src="/static/apex-system-messages.js?v=4a6105f9acd5b6c7" defer></script>
+<script src="/static/apex-system-messages.js?v=f2923576361c4469" defer></script>
 <link rel="stylesheet" href="/static/apex-appearance.css?v=2026102003">
 <script src="/static/apex-appearance.js?v=20261203contract-review" defer></script>
   <link rel="stylesheet" href="/static/apex-case-record-editor.css?v=2026102108">
@@ -245,6 +245,8 @@
   <link rel="stylesheet" href="/static/navigation-glass.css?v=2026121301">
   <script defer src="/static/navigation-glass.js?v=20261218inbox"></script>
 <link rel="stylesheet" href="/static/summary-generation-glow.css?v=1">
+  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=31e77b51d075fe59">
+  <script defer src="/static/workbuddy-entry.js?v=c423c2e03cbe0395"></script>
 </head>
 <body class="main-tab-active">
   <!-- 阅读页和详情浮窗共用同一套图标，选中态继承按钮颜色。 -->
@@ -559,6 +561,11 @@
     <div class="tab-bar-actions">
       <button class="tab-bar-action-btn" id="work-sidebar-mobile-toggle" type="button" aria-label="打开工作区导航" aria-controls="sidebar" aria-expanded="false" title="工作区导航">
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M7 4v10" stroke="currentColor" stroke-width="1.5"/></svg>
+      </button>
+      <button type="button" class="wb-task-entry" id="workbuddy-task-btn" hidden
+              aria-label="AI扩展任务中心" title="AI扩展任务中心">
+        <span class="ai-marks ai-dual" data-ai-marks aria-hidden="true"><img data-logo="workbuddy" width="16" height="16" src="/static/workbuddy-brand.png" alt=""><img data-logo="codex" width="16" height="16" src="/static/codex-brand.png" alt=""></span>
+        <span data-ai-title>AI扩展任务中心</span>
       </button>
       <div class="assist-island-anchor" id="tools-anchor">
         <div class="assist-island-shell show-trigger" id="tools-header"
@@ -2139,11 +2146,10 @@
       <section class="ask-quark-scope-modal apf-picker" role="dialog" aria-modal="true" aria-labelledby="ask-quark-scope-modal-title">
         <header class="ask-quark-scope-head">
           <div>
-            <span class="ask-quark-scope-eyebrow">QUARK DRIVE · FOLDER SCOPE</span>
-            <h2 id="ask-quark-scope-modal-title">夸克网盘 · 文件夹范围</h2>
-            <p id="ask-quark-scope-modal-summary">正在读取检索范围…</p>
+            <h2 id="ask-quark-scope-modal-title">夸克网盘 · 选择材料</h2>
+            <p id="ask-quark-scope-modal-summary" aria-live="polite">可多选文件和文件夹</p>
           </div>
-          <button class="ask-quark-scope-close" type="button" onclick="closeAskQuarkScopeModal()" aria-label="关闭文件夹范围设置"><i class="apex-close-icon" aria-hidden="true"></i></button>
+          <button class="ask-quark-scope-close" type="button" onclick="closeAskQuarkScopeModal()" aria-label="关闭夸克材料选择"><i class="apex-close-icon" aria-hidden="true"></i></button>
         </header>
         <div class="ask-quark-scope-selectedwrap">
           <div class="ask-quark-scope-selected" id="ask-quark-scope-modal-selected"></div>
@@ -2153,14 +2159,15 @@
             <button class="active" type="button" data-quark-scope-tab="search" onclick="setAskQuarkScopeTab('search')">关键词搜索</button>
             <button type="button" data-quark-scope-tab="browse" onclick="setAskQuarkScopeTab('browse')">浏览文件夹</button>
           </div>
-          <span class="ask-quark-scope-tip" id="ask-quark-scope-modal-tip">输入名称关键词查找文件与文件夹，可查看类型与所在位置</span>
+          <span class="ask-quark-scope-tip">勾选材料，点击文件夹名称进入目录</span>
+          <button type="button" class="ask-quark-scope-setup" onclick="openAskQuarkSetup(event)">登录与设置</button>
         </div>
         <div class="ask-quark-scope-body">
           <section class="ask-quark-scope-pane" id="ask-quark-scope-pane-search">
             <div class="ask-quark-scope-searchbar">
               <label class="ask-quark-scope-searchinput apf-search">
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.35"/><path d="m10.5 10.5 3.5 3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
-                <input id="ask-quark-scope-modal-keyword" aria-label="查找夸克文件或文件夹" type="search" autocomplete="off" placeholder="输入名称关键词，回车查找">
+                <input id="ask-quark-scope-modal-keyword" aria-label="查找夸克文件或文件夹" type="search" autocomplete="off" placeholder="输入名称关键词，回车查找" maxlength="50">
               </label>
               <div class="ask-quark-scope-filters" role="group" aria-label="结果过滤">
                 <button class="active" type="button" data-quark-scope-filter="all" onclick="setAskQuarkScopeFilter('all', this)">全部类型</button>
@@ -2177,14 +2184,20 @@
               <nav class="ask-quark-scope-crumb" id="ask-quark-scope-modal-crumb" aria-label="当前位置"></nav>
               <button class="ask-quark-scope-addcurrent" id="ask-quark-scope-add-current" type="button" hidden onclick="addCurrentAskQuarkScope(event)"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg> 添加当前文件夹</button>
             </div>
+            <div class="ask-quark-scope-searchbar">
+              <label class="apf-search">
+                <input id="ask-quark-scope-browse-locate" type="search" autocomplete="off" maxlength="50" placeholder="在此目录中查找" aria-label="在当前夸克目录中查找" oninput="if (!this.value) resetAskQuarkBrowseSearch()">
+              </label>
+              <button type="button" onclick="locateAskQuarkScopeFolder(event)">查找</button>
+            </div>
             <div class="ask-quark-scope-contents" id="ask-quark-scope-modal-contents"></div>
           </section>
         </div>
         <footer class="ask-quark-scope-footer">
-          <span id="ask-quark-scope-modal-hint">仅所选文件夹参与问答；不选则按问题检索整个网盘。</span>
+          <span id="ask-quark-scope-modal-hint">仅在当前对话使用所选材料，后续追问沿用。</span>
           <div>
             <button type="button" onclick="closeAskQuarkScopeModal()">取消</button>
-            <button class="primary" type="button" onclick="saveAskQuarkScopes(event)">保存范围</button>
+            <button class="primary" id="ask-quark-scope-apply" type="button" onclick="saveAskQuarkScopes(event)">用于当前对话</button>
           </div>
         </footer>
       </section>
@@ -2207,10 +2220,11 @@
              accept=".txt,.md,.pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
              onchange="handleAskLocalFiles(this.files)" hidden>
       <div class="ask-composer-card">
+      <section id="ask-quark-suggestions" aria-label="夸克网盘" hidden></section>
       <textarea
         id="ask-input"
         class="ask-input"
-        placeholder="输入您的问题，例如：合同违约的赔偿标准是什么？"
+        placeholder="输入问题，或输入 @夸克 加关键词查找文件和文件夹"
         rows="3"
         onkeydown="onAskInputKeydown(event)"
         oncompositionstart="onAskInputCompositionStart()"
@@ -2278,7 +2292,7 @@
             </div>
           </div>
         </div>
-      <button class="ask-send-btn" id="ask-send-btn" type="button" title="发送问题" aria-label="发送问题" onclick="sendAskQuestion()">
+      <button class="ask-send-btn" id="ask-send-btn" type="button" aria-label="发送问题" onclick="sendAskQuestion()">
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
           <path d="M2 9h14M9 2l7 7-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
@@ -2414,11 +2428,11 @@
               <h4 id="ask-mcp-group-personal-title">个人资料</h4>
               <button type="button" role="checkbox" data-mcp-source="quark_drive" aria-checked="false">
                 <span class="ask-mcp-menu-check"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-                <span><strong>夸克网盘</strong><small id="ask-quark-scope-summary">正在读取检索范围…</small></span>
+                <span><strong>夸克网盘</strong><small id="ask-quark-scope-summary">未指定材料时按问题检索网盘</small></span>
               </button>
               <div class="ask-quark-scope-panel" id="ask-quark-scope-panel">
                 <button class="ask-quark-scope-toggle" type="button" onclick="openAskQuarkScopeModal(event)">
-                  <span>设置文件夹范围</span><svg class="ask-quark-scope-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6.5 4 4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span>选择文件和文件夹</span><svg class="ask-quark-scope-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6.5 4 4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </button>
               </div>
               <button type="button" role="checkbox" data-mcp-source="qq_mail" aria-checked="false">
@@ -2464,6 +2478,10 @@
         <button type="button" class="ask-file-action" id="ask-case-files-btn" onclick="closeAskWorkspaceMenu('files', true); openAskCaseFilePicker()" title="选择一个或多个文件夹和文件">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11zM5 2.8h5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span>案件文件与子文件夹</span>
+        </button>
+        <button type="button" class="ask-file-action" id="ask-quark-files-btn" onclick="openAskQuarkScopeModal(event)" aria-haspopup="dialog" aria-controls="ask-quark-scope-overlay">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 12.5h7a3 3 0 0 0 .5-5.95 4.5 4.5 0 0 0-8.82.58A2.75 2.75 0 0 0 4.5 12.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          <span>夸克网盘文件与文件夹</span>
         </button>
     </section>
     <div class="ask-skill-menu ask-search-menu" id="ask-search-menu" role="menu" aria-label="选择联网搜索引擎" hidden>
@@ -2782,7 +2800,7 @@
     }
   </script>
 
-  <!-- 已打开页面总览：快捷键查看全部，点击标签查看本组 -->
+  <!-- 已打开页面总览：快捷键查看全部，点击多页标签查看本组 -->
   <div class="open-pages-overview" id="open-pages-overview" aria-hidden="true">
     <div class="open-pages-overview-shell" role="dialog" aria-modal="true" aria-labelledby="open-pages-overview-title">
       <div class="open-pages-overview-header">
@@ -3251,7 +3269,7 @@
             <span class="settings-list-icon settings-list-icon-ai">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3c1.3 5.7 2.7 7.5 8 9-5.3 1.5-6.7 3.3-8 9-1.3-5.7-2.7-7.5-8-9 5.3-1.5 6.7-3.3 8-9Z" fill="currentColor" fill-opacity=".12"/><path d="M19 2v6m-3-3h6m-2.5 11v4m-2-2h4"/></svg>
             </span>
-            <span class="settings-list-copy"><strong>AI API 管理</strong><small>服务商、模型与用途</small></span>
+            <span class="settings-list-copy"><strong>AI API 管理</strong><small>首次接入指引、密钥与模型设置</small></span>
             <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
           <button class="settings-list-item" type="button" onclick="openSearchApiManagerFromSettings()">
@@ -3284,8 +3302,8 @@
             <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
           <button class="settings-list-item" type="button" id="workbuddy-card" hidden>
-            <span class="settings-list-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m2.7 4a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
-            <span class="settings-list-copy"><strong>WorkBuddy 连接器</strong><small>本机连接与访问权限</small></span>
+            <span class="settings-list-icon"><span class="ai-marks ai-dual" data-ai-marks aria-hidden="true"><img data-logo="workbuddy" width="16" height="16" src="/static/workbuddy-brand.png" alt=""><img data-logo="codex" width="16" height="16" src="/static/codex-brand.png" alt=""></span></span>
+            <span class="settings-list-copy"><strong data-ai-title>AI扩展任务中心</strong><small>WorkBuddy 与 Codex · 任务、连接与权限</small></span>
             <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
 
@@ -3589,21 +3607,23 @@
   </div>
 
   <link rel="stylesheet" href="/static/settings-accordion.css?v=20261215settings">
-  <link rel="stylesheet" href="/static/stella-welcome.css?v=20261220film3">
-  <script defer src="/static/stella-welcome.js?v=53244d02fa4d6c10"></script>
+  <link rel="stylesheet" href="/static/stella-welcome.css?v=92af364dbab4777d">
+  <script defer src="/static/workbuddy-guide.js?v=186983e4728af0b2"></script>
+  <script defer src="/static/stella-welcome.js?v=a7423da497f4e09e"></script>
   <script defer src="/static/settings-accordion.js?v=20261215settings"></script>
   <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
   <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
-  <script defer src="/static/home-workbench.js?v=20261217caseqa2"></script>
+  <script defer src="/static/home-workbench.js?v=bb244c7262fe6120"></script>
   <script defer src="/static/mail-cache.js?v=1"></script>
-  <script src="/static/apex-feature-loader.js?v=de8045b49a8a0be6"></script>
+  <script src="/static/apex-feature-loader.js?v=e42292f3c50df659"></script>
   <script src="/static/ask-reasoning-slider.js?v=20261217depth1"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=20261215settings">
-  <script defer src="/static/workbuddy-settings.js?v=5"></script>
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=231e363f6a1e53fe">
+  <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
+  <script defer src="/static/workbuddy-settings.js?v=124442e9f8f994eb"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=8c1601078fe05a42"></script>
+  <script src="/static/app-bootstrap.js?v=78ddbbe5c51b990d"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=770bee2d6eac7d66"></script>
   <script src="/static/sidebar-directory.js?v=55b1851efd873fbd"></script>
@@ -3618,14 +3638,14 @@
         const target = url.searchParams.get('manual');
         url.searchParams.delete('manual');
         history.replaceState(history.state, '', url);
-        const links = await import('/static/user-manual-links.js?v=2026121501')
+        const links = await import('/static/user-manual-links.js?v=1888ecebd61878a4')
           .catch(() => showToast('未能加载说明书链接，请检查本机服务。', 'warning'));
         if (links) links.openManualTarget(window, target);
       }, { once: true });
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=567', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=616', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

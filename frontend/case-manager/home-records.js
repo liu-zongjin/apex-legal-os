@@ -218,6 +218,7 @@ function caseHomeContacts(item, numbers, rows) {
 function caseHomeDisplayContacts(c, n) {
   const contacts = [...n.contacts];
   if (!c.pinnedContacts.length) {
+    if (c.raw.case_kind === 'series') return contacts;
     if (!contacts.some(p => p.key === 'judge')) contacts.unshift({key:'judge',label:n.judgeLabel});
     if (!contacts.some(p => p.key === 'clerk')) contacts.push({key:'clerk',label:n.clerkLabel});
     return contacts;
@@ -260,7 +261,13 @@ function caseHomeRecords(snapshot = state.offlineSnapshot) {
       n.search = [n.stage, n.no, n.court, ...n.contacts.flatMap(c => [c.name, c.phone])].filter(Boolean).map(caseHomeNorm);
     }
     const rank = caseHomeRank(item, visits.get(id) || [], deliveries.get(id) || [], now);
-    result.push({ id, raw: item, name, numbers, pinnedContacts, search, ...rank });
+    // A series-level stage can contain a full progress note. It is not a child's procedure.
+    let seriesSummary;
+    if (item.case_kind === 'series' && !numbers.some(n => n.no || n.court)) {
+      const children = (item.series_children || []).filter(child => child.source_status !== 'deleted');
+      seriesSummary = {total:children.length, active:children.filter(child => !child.source_status || child.source_status === 'active').length};
+    }
+    result.push({ id, raw: item, name, numbers, pinnedContacts, search, seriesSummary, ...rank });
     for (const child of item.series_children || []) add(child, item);
   }
   for (const item of snapshot?.cases?.active || []) add(item);

@@ -201,6 +201,9 @@ class CaseAutomationTests(unittest.TestCase):
         self.assertEqual((other / "资料.pdf").read_bytes(), b"stella")
         self.assertEqual((self.case_folder / "手工材料" / "资料.pdf").read_bytes(), b"manual")
 
+    # Renaming a parent alone is recoverable. An ejected volume also
+    # makes the native reference unavailable.
+    @patch('backend.case_folder_native.locate', new=lambda locator: None)
     def test_offline_folder_applies_most_recent_names_when_remounted(self):
         volume = self.root / "测试卷"
         case = volume / "测试案"
