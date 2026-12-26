@@ -56,6 +56,10 @@ consumer of this route and uses `total` to offer additional pages.
 
 ## Storage breakdown (2026-10-15)
 
+`GET /api/storage-info?compact=true` returns bounded source summaries and omits general file lists. The default response retains existing lists. Where `file_pages` is true, the management-authorized `GET /api/storage/files` accepts a category, optional search term `q` and page number, and returns 50 files per page. The request never takes a filesystem path.
+
+`POST /api/storage/cleanup` accepts `cache_batch` with a unique list of the supported cache categories and returns per-category results. Legacy single-cache operations share validation. Article originals have optional preview revisions, and both original-file deletion modes exclude unrelated business uploads.
+
 `GET /api/storage-info` keeps existing fields and adds named categories with optional `files` entries (relative name, size, size_fmt, cleanable). All sizes retain path-based logical accounting, including hard links. Only explicitly named generated images directly under data/dossier-ui-review are eligible for the additive `review_artifact_files` cleanup type. It validates the entire selection and rejects traversal, symlinks, runtime and business files before deleting anything. The main frontend is the sole consumer; selection and confirmation are required.
 
 

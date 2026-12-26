@@ -39,6 +39,56 @@ ARTICLE = {"title": TITLE, "author": "李明", "content": BODY, **ANALYSIS}
 LINK = "https://example.org/article"
 
 
+class CodexArticleApprovalTests(unittest.TestCase):
+    def test_only_cached_article_pages_skip_approval(self):
+        from tests.test_codex_tasks import CodexTests
+        codex = CodexTests()
+        self.addCleanup(codex.doCleanups)
+        codex.setUp()
+        codex.grant(create_article=True)
+        codex.start("save_article")
+        text = BODY * 210
+        action = codex.fixture.action
+        action.side_effect = [
+            dict(analysis_required=True, title=TITLE, content=text, url=LINK, intent="explicit",
+                 author="", heading_hints=[], article_source={}),
+            action.return_value,
+        ]
+
+        def submit(**fields):
+            codex.server.tool("stella_create_article", request_id=codex.key, **fields)
+
+        def decide(allow):
+            approval = codex.wait(lambda task: task["approval"])["approval"]
+            codex.post("approve", key=approval["key"], allow=allow)
+            return codex.tool_result(allow)
+
+        submit(url=LINK, intent="explicit")
+        page = decide(True)
+        source = page["source_id"]
+        submit(source_id="unknown", offset=page["next_offset"])
+        codex.tool_result(False)
+        submit(source_id=source, offset=page["next_offset"] + 1)
+        codex.tool_result(False)
+        content = page["content"]
+        while page["next_offset"]:
+            submit(source_id=source, offset=page["next_offset"])
+            page = codex.tool_result()
+            self.assertFalse(page["saved"])
+            content += page["content"]
+        self.assertEqual(content, text)
+        submit(source_id=source)
+        self.assertEqual(codex.tool_result()["offset"], 0)
+        submit(source_id=source, offset=0, url=LINK)
+        decide(False)
+        submit(source_id=source, **ANALYSIS)
+        decide(False)
+        self.assertEqual(action.call_count, 1)
+        submit(source_id=source, **ANALYSIS)
+        self.assertEqual(decide(True)["id"], action.return_value["id"])
+        self.assertEqual(action.call_count, 2)
+
+
 class WorkBuddyArticleTests(unittest.TestCase):
     def setUp(self):
         from backend import main
@@ -209,6 +259,8 @@ class WorkBuddyArticleTests(unittest.TestCase):
         self.assertFalse(index_receipt(self.pairing.parent, task["id"], receipt["activity_id"]))
 
     def test_reader_uses_workbuddy_analysis_with_or_without_a_provider(self):
+        # This reader skips app startup. Refresh its source sample even after a long preceding suite.
+        self.main._SOURCE_MONITOR.refresh()
         reader = TestClient(self.main.app)
         self.addCleanup(reader.close)
         for i, provider in enumerate(("", "configured-provider")):

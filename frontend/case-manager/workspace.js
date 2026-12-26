@@ -399,6 +399,9 @@ const OFFLINE_KEY = 'latest';
 const LOCAL_PIN_KEY = 'case-manager-local-pinned-case-ids';
 const PENDING_CASE_OPS_KEY = 'case-manager-pending-case-ops';
 const OFFLINE_SYNCED_AT_KEY = 'case-manager-offline-synced-at';
+// LAN devices use the top-level phone outbox and a compact case index.
+// Never submit the legacy full-record edit queue on that connection.
+const phoneLan = document.documentElement?.dataset?.phoneSync === 'lan';
 const OFFLINE_REFRESH_AGE = 60 * 60 * 1000;
 const OFFLINE_DB_STARTUP_TIMEOUT_MS = 800;
 const PWA_SESSION_STATUS_URL = '/api/pwa/session-status';
@@ -490,6 +493,7 @@ async function readOfflineSnapshot() {
   });
 }
 async function writeOfflineSnapshot(snapshot) {
+  if (phoneLan) return;
   const db = await openOfflineDb(3000);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(OFFLINE_STORE, 'readwrite');
@@ -499,6 +503,7 @@ async function writeOfflineSnapshot(snapshot) {
   });
 }
 function pendingCaseOps() {
+  if (phoneLan) return [];
   try {
     return JSON.parse(localStorage.getItem(PENDING_CASE_OPS_KEY) || '[]');
   } catch (e) {
@@ -622,12 +627,13 @@ async function syncPendingCaseOps() {
   return false;
 }
 function canOfflineEditCase() {
-  return state.offlineMode && state.offlineReady;
+  return !phoneLan && state.offlineMode && state.offlineReady;
 }
 async function initOfflineSupport() {
+  if (phoneLan) return;
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=618', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=629', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -652,6 +658,7 @@ function snapshotTime(snapshot = state.offlineSnapshot) {
   return snapshot?.generated_at ? fmt(snapshot.generated_at) : '';
 }
 function offlineStatusText() {
+  if (phoneLan) return state.offlineMode ? '电脑已断开，可在离线工作台查案和新增记录' : '已连接电脑';
   if (state.offlineMode) {
     return state.offlineReady ? `离线缓存 ${snapshotTime()}` : '离线无缓存';
   }
@@ -722,9 +729,13 @@ async function syncOfflineSnapshotOnce(silent = true) {
     }
     state.offlineReady = true;
     state.offlineMode = false;
-    rememberCaseOfflineSync(Date.now());
+    if (!phoneLan) rememberCaseOfflineSync(Date.now());
     caseHomeReceiveSnapshot(state.offlineSnapshot);
     updateOfflineStatus();
+    if (phoneLan) {
+      if (!silent) toast('已从电脑更新案件');
+      return true;
+    }
     if (!silent) {
       toast('离线缓存已更新');
     } else if (!state.offlineReadyToastShown && activeTab !== 'home') {
@@ -741,7 +752,8 @@ async function syncOfflineSnapshotOnce(silent = true) {
 }
 function requireOnlineAction() {
   if (isOfflineReadonly()) {
-    toast('离线模式下仅支持检索和查看，联网后可新增、编辑或删除');
+    if (phoneLan) window.top.StellaOfflineView?.open('cases');
+    else toast('离线模式下仅支持检索和查看，联网后可新增、编辑或删除');
     return false;
   }
   return true;
@@ -1506,7 +1518,8 @@ function updateTopAdd() {
   menu.style.display = visible ? 'inline-flex' : 'none';
   const narrow = window.matchMedia('(max-width: 900px)').matches;
   const series = (activeTab === 'home' || activeTab === 'cases') && !narrow;
-  btn.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline();
+  btn.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline() &&
+    !(phoneLan && ['cases', 'home', 'todos'].includes(activeTab) && window.top.StellaOfflineView);
   if (btn.disabled || (!series && !calendar) || menu.classList.contains('calendar-add') !== calendar) closeTopAddMenu();
   menu.classList.toggle('calendar-add', calendar);
   caret.style.display = series ? 'inline-flex' : 'none';
@@ -1542,6 +1555,9 @@ function updateTopAdd() {
 }
 
 function runTopAddAction() {
+  if (phoneLan && (state.offlineMode || window.top.StellaOffline?.offline) && window.top.StellaOfflineView) {
+    return window.top.StellaOfflineView.open(activeTab === 'todos' ? 'cases' : 'case');
+  }
   if (activeTab === 'caseCalendar') return toggleTopAddMenu();
   if (activeTab === 'judicialMessages') return openManualJudicialImport();
   if (activeTab === 'prepaidExpenses') return openPrepaidEditor();

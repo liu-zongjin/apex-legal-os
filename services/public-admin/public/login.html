@@ -2,26 +2,31 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>登录 · Stella 管理后台</title>
   <link rel="stylesheet" href="/apex-design-tokens.css">
   <link rel="stylesheet" href="/admin.css">
   <script src="/login.js" defer></script>
 </head>
-<body>
+<body class="login-page">
 <main class="login">
-  <div class="brand"><span class="brand-mark" aria-hidden="true">✦</span><div><strong>Stella</strong><span>管理后台</span></div></div>
   <section class="panel" aria-labelledby="login-title">
+    <img class="wordmark" src="/stella-brand.png" alt="Stella">
     <h1 id="login-title">管理员登录</h1>
-    <p>输入管理员密码，查看官网访问、应用统计和系统消息。</p>
-    <form id="login" method="post" action="/api/login">
+    <p>管理官网访问、应用统计与系统消息</p>
+    <form id="login" method="post" action="/api/login" novalidate>
       <label for="password">管理员密码</label>
-      <input type="password" id="password" name="password" autocomplete="current-password" maxlength="128" required>
-      <button type="submit" class="primary">登录</button>
+      <div class="password-field">
+        <input type="password" id="password" name="password" autocomplete="current-password" maxlength="128" required aria-describedby="message" placeholder="输入密码" autocapitalize="none" spellcheck="false">
+        <button type="button" class="quiet" id="reveal" aria-label="显示密码" aria-pressed="false" aria-controls="password">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="strike" d="M4 4l16 16"/></svg>
+        </button>
+      </div>
       <p id="message" role="status"></p>
+      <button type="submit" class="primary">登录<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
     </form>
   </section>
-  <p>每次登录有效期为 8 小时。</p>
+  <p class="session-note"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>登录后 8 小时内有效</p>
 </main>
 </body>
 </html>

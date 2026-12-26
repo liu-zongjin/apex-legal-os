@@ -8,6 +8,7 @@ let submitResultTabId = null;
 let submitReturnFocus = null;
 
 function openSubmitModal() {
+  if (window.StellaOfflineView) return window.StellaOfflineView.open('collect');
   if (!$('submit-modal').classList.contains('open')) submitReturnFocus = document.activeElement;
   $('submit-modal').classList.add('open');
   if (urlImportInProgress) {

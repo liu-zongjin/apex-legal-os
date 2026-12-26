@@ -431,13 +431,12 @@ function seriesPublicClaimRowHtml(item={}) {
   });
   return `<article class="series-subrecord" data-public-claim-id="${Number(item.id)||''}">
     <div class="series-subrecord-toolbar">
-      <button class="btn" type="button" onclick="moveSeriesPublicClaim(this,-1)">上移</button>
-      <button class="btn" type="button" onclick="moveSeriesPublicClaim(this,1)">下移</button>
+      <button type="button" class="apex-reorder-grip" aria-label="拖动排序 · 共同请求${esc(item.claim_code||'')}"></button>
       <button class="btn danger" type="button" onclick="this.closest('[data-public-claim-id]').remove()">删除</button>
     </div><div class="series-subrecord-grid">${fields.join('')}</div></article>`;
 }
 function seriesPublicClaimEditorHtml(items) {
-  return `<div class="series-subrecord-list" id="seriesPublicClaimRows">${items.map(seriesPublicClaimRowHtml).join('')}</div>
+  return `<div class="series-subrecord-list" id="seriesPublicClaimRows" data-reorder-list>${items.map(seriesPublicClaimRowHtml).join('')}</div>
     <button class="btn" type="button" onclick="addSeriesPublicClaim()">＋ 添加共同请求</button>
     <details><summary>从表格粘贴新请求</summary>
       <textarea class="input" id="seriesPublicClaimPaste" aria-label="粘贴新请求" placeholder="每行：请求编号 [Tab] 请求内容 [Tab] 金额 [Tab] 币种 [Tab] 计算口径 [Tab] 依据 [Tab] 备注"></textarea>
@@ -453,12 +452,17 @@ function appendSeriesPublicClaims() {
   items.forEach(addSeriesPublicClaim);
   input.value = '';
 }
-function moveSeriesPublicClaim(button,direction) {
-  const row=button.closest('[data-public-claim-id]');
-  const neighbor=direction<0?row?.previousElementSibling:row?.nextElementSibling;
-  if (neighbor) direction<0?neighbor.before(row):neighbor.after(row);
-  button.focus();
-}
+document.addEventListener('apex:reorder',event=>{
+  if (event.target.id !== 'seriesPublicClaimRows') return;
+  const {row,from,to} = event.detail;
+  // Keep the original controls, including any edits that have not been saved.
+  const target = event.target.children[to];
+  if (from < to) target.after(row);
+  else target.before(row);
+  const grip = row.querySelector('.apex-reorder-grip');
+  grip.focus({preventScroll:true});
+  grip.scrollIntoView({block:'nearest'});
+});
 function collectSeriesPublicClaims() {
   return [...($('seriesPublicClaimRows')?.children||[])].map(row=>({
     id:Number(row.dataset.publicClaimId)||null,

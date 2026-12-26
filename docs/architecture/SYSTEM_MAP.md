@@ -258,6 +258,16 @@ draft can change meaning, so the reminder is read-only and never decides
 the new review. No separate store, global memory, automatic OCR, model
 request or report entry is created by this comparison.
 
+## Manual list ordering (2026-12-27)
+
+`apex-reorder.js` and `apex-reorder.css` serve vertical lists in the task
+center, AI strategy editor, case hub, series editor and archive. Each direct
+child of a `data-reorder-list` is one row. Its `apex-reorder-grip` button
+provides touch and keyboard access. Pointer movement only previews the order.
+On drop or keyboard movement the list emits a bubbling `apex:reorder` with the
+row element and zero-based `from` and `to` indices. The owning editor updates
+the row, restores focus and keeps its existing save and undo behavior.
+
 ## Shared file picker (2026-12-17)
 
 `frontend/apex-file-picker.js` and its stylesheet provide the row renderer,
@@ -483,6 +493,11 @@ switching shortcuts. Both updaters can skip releases after checking ancestry.
 On macOS the updater passes the existing virtual environment's base Python to
 the candidate, even when Finder supplies a minimal PATH; initial source checks
 also validate Python 3.12 in common user and system installation locations.
+Both platforms run `scripts/python_dependency_locks.py` with the selected
+interpreter to verify 64-bit CPython 3.12 and the checkout's actual virtual
+environment. The application and candidate launchers repeat the check before
+opening the profile database. Optimized Python runs the same checks. Source
+verification also exercises drafting, saving, reopening and revising a document.
 Mac Git fetches report progress and bounded retries, using a per-command
 HTTP/1.1 fallback without changing the user's proxy or Git configuration.
 Both source installers use the same pip runner. Completed downloads can be
@@ -1181,7 +1196,8 @@ views, and merges old calculator tabs on session restore.
 - 传输使用 `custom` 的 `options.pleadings`。范本通过独立的 `sample` 字段传递。原生模式由智能体写入任务目录，再通过 `stella_submit_task` 交回文件名、选证和待核清单。隔离模式仅允许正文、Stella 技能说明和本地版式参数。授权按智能体及账号分开，智能体没有本机版本管理接口。
 - 每种文书的 `samples` 引用上传序号或本机常用搭配中的成员，兼容旧单份记录。按内容去重，行文参考用 `style-only-*/S序号.docx` 临时副本，S 不属于附件 A 或案卷 C。版式默认按多份测量值逐项取共识，`layout_index` 仅覆盖排版。仅套版式不提供该用途的原文。智能体以 `style_samples` 回报实际阅读的原文编号，漏报提示复核。跨文书核对所有范本的正文和旧案特征，硬性拒绝原稿、相同正文及将范本列作来源，不依据案由或文种匹配限制参考资格。
 - 单份或已指定排版的文书在交回副本上按首节及段落角色应用可识别样式，正文和证据引用保持原位。复杂页眉、旧案签章不整段复制。仅仿行文不套版。交付前以最终 DOCX 核对版式及各份旧案特征。`pleading_review.py` 只比对该文书引用的 A 附件和已实际调阅且重新验证的 C 原件。优先使用原生文字，指定扫描页可限量本机识别，不调用云端。没有原文的摘要不作为核实依据。结果的 `checks` 按类别返回交回当时需复核的差异，兼容旧客户端的扁平 `review`。核对不会修改事实、金额、引文或法律结论。
-- `pleading_actions.py` 复核任务授权，`pleading_delivery.py` 接收原格式文书并按原件编号和页段从本机整理证据。临时成果支持下载或重试保存。已存版本只写入本案实际工作成果目录的文书起草子目录，文件齐备才整体移入。对应关系存放在本机运行目录，常用搭配需主动保存。历史查看与续改重新校验绑定。编辑仅在副本上进行，`pleading_files.py` 依稳定证据标识和原段落定位我方引用，无法唯一定位时交律师核实。修改主张须逐项采纳，禁止全局替换裸数字。
+- `task_case_scope.py` 按发送时确认的案卷清单调阅和复核原件。工作成果目录改名不会扩大清单。若新名称与已选案卷路径冲突、案件改绑或所读文件版本变化，停止相应调阅。
+- `pleading_actions.py` 复核任务授权，`pleading_delivery.py` 接收原格式文书并按原件编号和页段从本机整理证据。临时成果支持下载或重试保存。保存时先在案件根目录的隐藏临时目录内复制并核验文件，再持有案件目录锁复核绑定，按本案已生效的工作成果目录名整体移入文书起草子目录。对应关系存放在本机运行目录，常用搭配需主动保存。历史查看与续改重新校验绑定。编辑仅在副本上进行，`pleading_files.py` 依稳定证据标识和原段落定位我方引用，无法唯一定位时交律师核实。修改主张须逐项采纳，禁止全局替换裸数字。
 
 - 一审外部任务在 `checked_draft` 归一案由、当事人后调用 `_civil_case_name` 补空，旧的未确认核对稿在 `_job_dict` 只读补空并标注来源。纯数字案名和居民身份证栏内的手机号由核对页和后端分别检查。标的额不从事实段推算，单位电话和负责人证件不使用代理人电话。
 - 立案选材由 `_filing_folder_files` 遍历所选目录，跳过隐藏项，目录读取失败时中止并提示。两种任务中心共用 `inventory` 返回的相对路径、原件版本键和未纳入原因。`filingScope` 按所在目录列出文件数，重新扫描只保留版本一致的勾选项。路径及排除原因仅在本机核对。
@@ -1196,6 +1212,7 @@ views, and merges old calculator tabs on session restore.
 - Codex 隔离模式的建案和自动化立案共用分批投递。按实际报文大小、图数、字数及段数尽量一次送齐。turn/start 返回后记交付，当前轮成功结束后自动续批，中途不接受提前交回。长裁判文书可按原段号复核页图。其他隔离附件按文件聚合图文，超出单次预算可按 next_page 续读。
 - Codex 设置可提供最近的本地可见模型预览。菜单后台更新，模型与档位组合由同一账号和 App Server 的实时目录校验，发送时最多复用 30 秒内的校验目录。
 
+- 任务中心的关联列表复用 ApexCasePicker 的 association 布局。普通任务和研究任务新建关联时，当前智能体有材料权限且案件绑定可用才默认预选整个目录。指定原件与本案索引互斥。重选同案、切换预置问题、恢复草稿不扩大手选范围。限定来源、原有明确选材和沿用历史回答的任务保留来源约束。调整时在选材窗口暂存改动，确认后替换本次范围。切换案件保留本地附件，选材与发送授权分开。
 - 本机速览由同一按钮展开和收起，过期响应不重新展开。案件选择用统一 ApexFilePicker 和案件原件目录接口。任务页调用 case-scope 校验材料权限并绑定本次目录，本机 case-review 先展示指定接收方、每份原件相对路径及云端处理提示。提交须显式确认接收方，携带 agent_read_v1 和单次五分钟凭据，绑定本连接及全清单路径与版本摘要。取消不会发送。task_case_scope.py 只建立选定范围的相对路径和版本清单，不用 AI 增强的检索、排名、片段预算或云 OCR。stella_read_task 返回首页目录，stella_read_case_material 支持 list、search、read、image，整份副本用 workspace，隔离模式用 document 按文件批量读取，由智能体决定查词、跳页和续读。工具仅接收本任务编号和清单内文件编号，不接收路径。每次调用校验任务、授权和案件绑定，按需读取临时验证副本，变更文件须重新选材。目录和搜索不计入调阅数。WorkBuddy 交回后结束调阅。Codex 仅在原临时会话执行追问时可以继续读取，不能扩大清单。任务来源与全案索引互斥。选材路径仅在临时会话保留，不写入指令或长期成果。
 - task_legacy_doc.py 校验二进制 DOC，在本机隔离目录转换副本并检查 DOCX。整件交接、归档及常用搭配保留输入字节，起草范本按原文件去重。对照旧案与证据时同步校验原件和转换副本的摘要。
 - POST /api/preferences/word-export-layouts/recognize 将 DOC 或 DOCX 解析为有界的排版参数和匿名分组。AI 只可指定分组编号，正文、文件名和样式名称不进入模型。保存沿用自定义版式偏好，新增可选 sample 和 document_type，保留旧版式。导出按标题、提问匹配，显式选择优先。sample.version=2 复用有序段落分类，区分当事人、请求、事实理由、致送语、签字和附件。仅保存白名单数值、字体及对齐等版式参数。连续请求编号按原序重建，同列附表仅合并空白延续格。页眉图像只测量尺寸，选择启用时从本机外观设置取律所标识。旧版仍可用，重新识别需用户选取文件并确认更新原 ID。
@@ -1206,7 +1223,9 @@ views, and merges old calculator tabs on session restore.
 - `backend/codex_client.py` 通过本机 Codex App Server 的标准输入输出通信。发送材料前核对临时会话与所选权限。隔离会话不加载客户端的历史连接器，不代为保存账号凭据。`backend/codex_tasks.py` 只公开任务与授权范围内的 Stella 工具。对话和输入最多在内存中保留两小时，重启服务、变更授权或撤销连接后清除。持久化的业务记录、操作摘要和用户选择保存的结果独立保留。
 - `frontend/task-workspace.js` 和 `workbuddy-tasks.js` 复用工作区、任务详情与历史。常用排序、保存偏好和用户主动保存的指令按智能体保存在本机浏览器。建议仅匹配当前输入及文件名，切换保留草稿，仍须用户发送。两个 `/tasks/preview` 接口使用当前智能体的日程、文章或期限读取权限。期限速览合并保全、上诉和异议记录，按到期日升序分页，只查本机今天至第七天，有案件概况权限才附案名。速览只返回列表，分析文章时按用户点选的 ID 读取正文，避免入库顺序变化导致错发。
 - 「任务与历史」默认合并当前智能体的临时任务和已保存问答，临时任务在前，按同一任务的保存键在历史分页前去重。沿用本机同源任务接口，`search` 搜索用户要求、公开问答和材料名，`X-Stella-History` 仅在列表需要时提供短摘要。按原位置还原交回结果，原线程可回复时才可继续。带上问答新建只预填可核对的文字附件，不继承原材料权限。通过 `trace` 和 `activity` 按准确绑定往返，推测关联不取正文。回执只保留必要的展示信息和本地编号。`activity-file` 点击后根据操作编号、清单位置复核材料权限、所属案件、文件记录及摘要，调用既有案件文件定位入口。案管识别按表单区分，跳转功能页不代表识别已保存。
-- `backend/task_results.py` 按智能体在各自的连接器目录维护可选 `results.sqlite3`。Codex 临时会话只在内存中。WorkBuddy 临时恢复记录与成果库独立。用户可通过 `X-Stella-Retention` 选择 7、30 天或长期保存，`X-Stella-Layout` 记录 Word 版式。只保存结果、任务要求、允许的对话与必要的元数据。原件、任务令牌、工具参数、审批对象不入成果库。查询、启动及定时清理过期副本。复用已有任务操作路由的 save、history、saved、modify、saved-export。操作明细仅按任务摘要键关联，无法推断旧记录正文。
+- `backend/task_results.py` 按智能体在各自的连接器目录维护 `results.sqlite3`。Codex 临时会话只在内存中。WorkBuddy 临时恢复记录与成果库独立。材料授权仍分别最长 2 小时、30 分钟。新任务默认长期保存，`X-Stella-Retention` 可选 always、7、30、temporary（兼容空值），仅本次临时选项在发送成功后复原。`X-Stella-Layout` 记录 Word 版式。选择保留时从创建开始按任务摘要键更新同一行，交回立即保存，结束时补全对话。只保存结果、任务要求、允许的对话与必要的元数据。起草文书保留方案或案件版本引用，按原授权另取版本。原件、临时文书文件、任务令牌、工具参数、审批对象不入成果库。查询、启动及定时清理非收藏的过期副本。复用已有任务操作路由的 save、history、saved、modify、saved-export。操作明细仅按任务摘要键关联，无法推断旧记录正文。
+- 历史检索从同库 FTS5 索引筛选，再按可见文字核对。首次建索引时包含原有记录，之后随新增、修改和删除更新。SQLite 不支持 trigram 时使用原文本检索。设置的储存管理通过本机 `/tasks/storage` 按当前账号统计内容字节数，按创建日期、案件和任务类型预览。确认清理时在同一事务内重新核对账号、预览范围和内容，跳过收藏与处理中的任务。清除对应的保存绑定，保留原件、业务文件、操作摘要和有效期内的临时任务。
+- `interrupted` 默认为 0，兼容已有成果。未完成副本只在本机任务历史呈现，有活动任务时优先使用实时状态。刷新通过按智能体区分的 sessionStorage 记录摘要与当前授权列表匹配，不存正文或任务令牌，不重放审批或业务动作。
 - `backend/codex_history.py` 仅在用户开启客户端接续时调用 Codex CLI 注册本机 `stella-history`。独立的 `codex_history_stdio.py` 只访问 `POST /api/codex/history-call`，此端点与 WorkBuddy 传输一样使用回环地址和独立凭据校验，拒绝浏览器及转发请求。在同一账号和授权下只读逐条分享的结果或按随机编号领取的临时内容。内容更新后需再次分享。更改连接权限、断开连接、关闭读取均使旧授权失效。交接内容留在内存，按页取完、来源到期或最多 10 分钟后清除。打开新对话仅预填通用指令和编号，不恢复隔离线程。补充材料与交接通过 multipart 的 supplement、handoff 提交。
 - 任务中心在展开模型菜单时按需读取当前连接器的目录。Codex 追问和思考强度菜单共用同一刷新流程。关闭菜单、切换智能体后忽略迟到的响应。目录没有后台轮询。
 - WorkBuddy 的 handoff_models 可附带白名单字段 credit_multiplier、efforts、default_effort、context_windows 和 default_window。缺少窗口档位时可单列 max_input_tokens 输入上限。以上仅用于展示目录信息。繁忙程度、实际消耗和会话档位由客户端提供，任务仅保留模型标识及名称。
@@ -1222,6 +1241,8 @@ views, and merges old calculator tabs on session restore.
 - 建案材料使用 stella_read_task 原授权和审计通道。交付进度与委托人选择、最终建案确认分开。
 - 立案复用原有保存审批和本地任务回执，按回执编号载入原生表单并逐项回填。此路径不调用 Stella 的识别模型，不启动官网写入。
 - Codex 建案沿用委托人选择和确认流程，其他业务写入逐次审批。立案仅回填待核对的本地草稿。手机接入、定时任务和外部研究来源仍走 WorkBuddy。
+- 任务详情和建案、立案进度共用 task-progress.js 的决策说明。操作范围以实际请求为准，插件原话和模型说明单列，技术详情默认折叠。普通命令、运行中输入、本人确认、联网、文件改动与本轮授权分别说明风险和拒绝后果。无法核实的权限范围不授权。未设置偏好时，首次核对案件材料可选择本机长期保留、保存 7 天或仅临时使用，完全访问另行确认。
+- 原生和完全访问任务可用 stella_preview_document 检查任务目录内生成的 DOCX。限定本机程序读取临时副本，按文件摘要和页码只缓存最近一次结果。识别到仅预览本任务文书的快速查看请求时，拒绝原命令并改用内置检查。首页缩略图和结构核验不能代替逐页视觉检查。只读续取同一缓存原文和核对已归档回执无需重复审批。保存前仍核验账号、任务和输入。
 
 ## WorkBuddy local connector (2026-11-24)
 
@@ -1579,16 +1600,27 @@ emitted by the corresponding server operations, including a WeChat fallback
 when it runs. The terminal response reports the saved rule summary and whether
 an AI update is queued. Shell 397 refreshes the cached reader and inbox.
 
-## Settings storage and backups (2026-11-22)
+## Settings storage and backups (2026-12-27)
 
 Expanded accordion headers pin inside the settings scroll container. Reload
 restores the storage scroll position after its asynchronous inventory loads.
 The storage report counts logical bytes once per canonical regular-file path
 across the runtime and configured roots, including active SQLite sidecars and
-recognized scheduled/rollback backups. Independent source checkouts and links
-are skipped. Browser offline article bytes are estimated separately but appear
-in the filter counts. The server category controls which actions are shown.
-Legacy databases and Feishu task queues are protected from bulk cleanup.
+recognized scheduled/rollback backups. Known maintenance archives, local
+retrieval models and the current database's search indexes have separate
+protected entries. Independent source checkouts and links are skipped.
+The compact inventory sends source summaries. The management gate protects
+searchable, largest-first file pages for reviewable categories. The AI
+conversation summary is a separate view of data already counted on disk.
+
+Only Python bytecode, Swift compiler caches and recognized court browser
+caches qualify for one batch. The server validates the full category set,
+rechecks each file before removal, serializes batches and holds the court
+browser guard during removal. It reports results by category. Business
+attachments sharing the uploads folder are excluded from original-file
+cleanup, which rechecks preview revisions. Browser article snapshots and
+shared images have their own estimate and opt-in action. The page invalidates
+in-flight snapshot refreshes and preserves unrelated keys and pending uploads.
 
 Backup management joins the existing scheduled and rollback inventories. Both
 retain the original filenames and expose optional display metadata and file
@@ -2344,7 +2376,62 @@ work; unquantifiable startup waits have explicit text without looping animation.
 Download ETA excludes local installation and startup time. These local source changes
 do not publish or update existing installers.
 
+## Source phone connections and offline capture
+
+The macOS and Windows source launchers install `backend/phone_sync.py` on
+the loopback desktop app.
+The permanent runtime owns pairing state. Only direct desktop requests get
+the script that activates the top-level Settings group before Backup.
+The existing private login remains required. Paired requests on the separate
+phone listener carry a server-set ASGI grant only after the device and route
+checks succeed. Neither a request header nor a copied phone cookie grants
+access on the private server or on a reverse proxy. Only an explicit desktop action creates a separate
+HTTPS listener on one private interface. The listener checks peers, Host,
+Origin, cookie grants and the method/path allowlist in `phone_sync_routes.py`.
+The QR fragment expires after 120 seconds and is consumed on a phone tap.
+Device secrets are stored as digests and expire in 90 days. A visible window
+polls for invalidations, deferring refresh during editing. No cloud relay,
+port mapping or change to standalone private deployments is required.
+
+The phone homepage replaces the desktop tour with a dismissible home screen
+hint. Settings keeps the installation action available. Installed apps omit
+both controls. System installers can fetch the manifest and fixed icon names
+without cookies on the LAN listener. These responses use packaged Stella
+artwork and never query custom branding or clear device cookies. The phone,
+case, pairing and offline pages include the 180 px PNG in their initial HTML
+alongside a conventional touch icon URL. Only fixed installation resources
+permit cookie-free HEAD requests and an opaque Origin. The launch
+URL is always `/`. If an installed app has a separate cookie store, it can
+accept a fresh, same-origin QR link and use the existing confirmation flow.
+
+The phone entry uses a separate origin and service worker. Only a data-free
+shell and its static assets are cached. The browser reports actual offline
+launch readiness. The phone keeps a searchable IndexedDB projection from
+`phone_offline.read_cases` plus an installation-specific outbox. The desktop
+must identify the original workspace before submission. Re-pairing at the
+same origin can recover unsent work. Revocation rejects further access and
+retires the cached index when observed. Remote deletion while disconnected
+is impossible. An address change creates a distinct browser storage origin.
+
+Case creation, additive memos and reminders use transaction-bound receipts
+in `phone_case_inbox.py`. Temporary IDs and pending dependent items are
+remapped together after acknowledgement. Same-name conflicts require review.
+`phone_article_inbox.py` accepts plain text or validated public URLs, with
+a receipt, index and eligible extraction job in the article transaction.
+Network failures retain queued data. Hidden tabs pause retries and foreground
+return resumes them. Existing desktop cache and private PWA stores are separate.
+
 ## iPhone offline shell
+
+The deferred `frontend/mobile-layout.js` entry checks the same-origin top
+window, excluding Windows and the macOS desktop shell. A mobile or touch-first
+host uses the phone layout through 760 CSS pixels or in landscape up to
+1024 × 540. An embedded panel cannot opt in by shrinking on desktop.
+The root class `stella-mobile` gates the shared material tokens and one of
+the workspace, cases, centers or tools stylesheets. Resizing and page
+restoration update the class. Login uses only the shared sheet. Keep the
+loader, shared, home and case assets in the offline shell and public static
+allowlist. Center and tool sheets follow their authenticated pages.
 
 Shell 436 keeps the case-manager create button's content stable across
 unchanged status refreshes, so an API completion during a pointer press does

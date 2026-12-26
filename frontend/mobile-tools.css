@@ -1,0 +1,579 @@
+/* The host enables these layouts only in a mobile workspace. Keep control
+   sizing outside generated documents, exported files and chart content. */
+@media screen and (max-width: 760px) {
+  html.stella-mobile:is([data-mobile-page$="-generator"], [data-mobile-page="interest-calculator"],
+    [data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"], [data-mobile-page="case-archive"],
+    [data-mobile-page="case-stats"], [data-mobile-page="court-directory"], [data-mobile-page="court-online-downloads"]) body {
+    background: var(--mobile-bg);
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] .page-wrapper,
+  html.stella-mobile:is([data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"]) .page,
+  html.stella-mobile[data-mobile-page="case-archive"] .archive-app,
+  html.stella-mobile[data-mobile-page="case-stats"] .shell,
+  html.stella-mobile[data-mobile-page="court-online-downloads"] .download-shell {
+    padding: var(--apex-space-5) var(--mobile-gutter) var(--apex-space-6);
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.form-card, .preview-card),
+  html.stella-mobile:is([data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"],
+    [data-mobile-page="interest-calculator"], [data-mobile-page="case-stats"]) .card,
+  html.stella-mobile[data-mobile-page="case-stats"] :is(.work-card, .health-item, .metric:not(.primary)),
+  html.stella-mobile[data-mobile-page="case-archive"] :is(.panel, .empty-state),
+  html.stella-mobile[data-mobile-page="court-online-downloads"] :is(.task-sidebar, .task-detail) {
+    min-width: 0;
+    border: 1px solid var(--mobile-line);
+    border-radius: var(--mobile-radius);
+    background: var(--mobile-card);
+    box-shadow: var(--mobile-shadow);
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] .header h1,
+  html.stella-mobile:is([data-mobile-page="mingsi-meeting"], [data-mobile-page="quick-approval"],
+    [data-mobile-page="case-archive"], [data-mobile-page="court-online-downloads"], [data-mobile-page="case-stats"]) h1 {
+    font-size: clamp(21px, 6vw, 26px);
+    letter-spacing: -.025em;
+    line-height: 1.25;
+    font-weight: 700;
+    color: var(--apex-text);
+    text-wrap: balance;
+  }
+
+  /* Keep the case title, search and browsing area independent. The existing
+     file toolbar owns the horizontal scroll. Its checkbox labels matter on touch. */
+  html.stella-mobile[data-mobile-page="case-files"]:not(.archive-picker) .app {
+    height: 100dvh;
+    padding: var(--mobile-gutter);
+    gap: var(--apex-space-2);
+    background: var(--mobile-bg);
+  }
+  html.stella-mobile[data-mobile-page="case-files"] .titlebar {
+    padding: 0;
+    min-height: 0;
+    gap: var(--apex-space-2);
+    flex-wrap: nowrap;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  html.stella-mobile[data-mobile-page="case-files"] .identity { min-width: 0; gap: var(--apex-space-3); }
+  html.stella-mobile[data-mobile-page="case-files"] .identity p { max-width: 100%; }
+  html.stella-mobile[data-mobile-page="case-files"] .app-icon {
+    background: var(--mobile-card);
+    border: 1px solid var(--mobile-line);
+    box-shadow: var(--mobile-shadow);
+  }
+  html.stella-mobile[data-mobile-page="case-files"]:not(.archive-picker) .toolbar {
+    background: var(--mobile-glass);
+    border-color: var(--mobile-line);
+    padding: var(--apex-space-1);
+    scroll-padding-inline: var(--apex-space-1);
+  }
+  html.stella-mobile[data-mobile-page="case-files"]:not(.archive-picker) .toolbar :is(.btn, .source-toggle, .file-search, .select) {
+    min-height: var(--mobile-hit);
+    min-width: var(--mobile-hit);
+    border-radius: var(--apex-radius-md);
+  }
+  html.stella-mobile[data-mobile-page="case-files"].archive-picker .toolbar .file-search { flex-basis: min(184px, 100%); }
+  html.stella-mobile[data-mobile-page="case-files"] .source-toggle { color: var(--apex-text); }
+  html.stella-mobile[data-mobile-page="case-files"] .source-toggle span { display: inline; }
+  html.stella-mobile[data-mobile-page="case-files"] .file-search input[type="search"] { font-size: 16px; }
+  html.stella-mobile[data-mobile-page="case-files"]:not(.archive-picker) .workspace {
+    background: var(--mobile-card);
+    border-color: var(--mobile-line);
+    box-shadow: var(--mobile-shadow);
+    border-radius: var(--mobile-radius);
+  }
+  html.stella-mobile[data-mobile-page="case-files"] .column {
+    min-width: min(var(--column-width, 310px), 100%);
+    flex-basis: min(var(--column-width, 310px), 100%);
+  }
+  html.stella-mobile[data-mobile-page="case-files"] .column:only-child {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+  html.stella-mobile[data-mobile-page="case-files"] :is(.file-row, .search-row) { min-height: var(--mobile-hit); }
+  html.stella-mobile[data-mobile-page="case-files"] :is(.preview-mask, .mask) { padding: var(--apex-space-2); }
+  html.stella-mobile[data-mobile-page="case-files"] .preview-panel {
+    background: var(--mobile-card);
+    width: calc(100vw - var(--apex-space-4));
+    height: calc(100dvh - var(--apex-space-4));
+  }
+  html.stella-mobile[data-mobile-page="case-files"] .preview-text { padding: var(--apex-space-3); }
+  html.stella-mobile[data-mobile-page="case-files"] .dialog { max-height: 90dvh; overflow: auto; }
+
+  /* Show every workflow, including the active item on a direct link. Let
+     the additional rows scroll away instead of pinning them over the editor. */
+  html.stella-mobile[data-mobile-page="case-workflows"] .workflow-app {
+    --case-top-inset: var(--mobile-gutter);
+    padding: var(--mobile-gutter);
+  }
+  html.stella-mobile[data-mobile-page="case-workflows"] .workflow-app > .case-bar {
+    position: relative;
+    padding: var(--apex-space-2) var(--mobile-gutter);
+    gap: var(--apex-space-2);
+    background: var(--mobile-glass);
+    border: 0;
+    border-bottom: 1px solid var(--mobile-line);
+    box-shadow: var(--mobile-shadow);
+  }
+  html.stella-mobile[data-mobile-page="case-workflows"] .case-bar-controls {
+    flex-wrap: wrap;
+    gap: var(--apex-space-1);
+    padding-top: var(--apex-space-1);
+  }
+  html.stella-mobile[data-mobile-page="case-workflows"] .case-navigation.segmented {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  html.stella-mobile[data-mobile-page="case-workflows"] .case-navigation .button {
+    flex: 1 0 auto;
+    min-height: 38px;
+    padding-inline: var(--apex-space-1);
+    gap: var(--apex-space-1);
+    justify-content: center;
+    border-radius: var(--apex-radius-md);
+  }
+  html.stella-mobile[data-mobile-page="case-workflows"] .case-actions {
+    max-width: 100%;
+    margin-inline-start: auto;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  html.stella-mobile[data-mobile-page="case-workflows"] :is(#caseHubBack, #knowledgePlus, #pleadingsMode, .case-title-switch, .case-actions .button) {
+    min-height: 40px;
+    border-radius: var(--apex-radius-md);
+  }
+  html.stella-mobile[data-mobile-page="case-workflows"] :is(.case-picker-popover input, textarea) { font-size: 16px; }
+  html.stella-mobile[data-mobile-page="case-workflows"] :is(.case-research-heading, .timeline-purge-actions) { flex-wrap: wrap; }
+  html.stella-mobile[data-mobile-page="case-workflow-preview"] #pageViewer header {
+    gap: var(--apex-space-1);
+    padding-inline: var(--apex-space-2);
+  }
+  html.stella-mobile[data-mobile-page="case-workflow-preview"] #position { min-width: 0; flex: 1; }
+  html.stella-mobile[data-mobile-page="case-workflow-preview"] button { flex: none; min-height: var(--mobile-hit); }
+  html.stella-mobile[data-mobile-page="case-workflow-preview"] :is(#page, .text-paper) {
+    width: calc(100% - var(--apex-space-4));
+    margin-block: var(--apex-space-2);
+  }
+  html.stella-mobile[data-mobile-page="case-workflow-preview"] #textSummary { overflow-wrap: anywhere; }
+
+  /* Archive: two secondary actions share the row above the full-width export. */
+  html.stella-mobile[data-mobile-page="case-archive"] :is(.archive-header, .case-bar, .workspace, .right-column) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mobile-gap);
+  }
+  html.stella-mobile[data-mobile-page="case-archive"] .archive-header { padding: 0 0 var(--mobile-gap); }
+  html.stella-mobile[data-mobile-page="case-archive"] .header-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--apex-space-2);
+  }
+  html.stella-mobile[data-mobile-page="case-archive"] #exportButton { grid-column: 1 / -1; }
+  html.stella-mobile[data-mobile-page="case-archive"] .button {
+    min-height: var(--mobile-hit);
+    padding-inline: var(--apex-space-2);
+    font-size: 13px;
+    flex: none;
+  }
+  html.stella-mobile[data-mobile-page="case-archive"] .button.small { min-height: 36px; font-size: 12px; }
+  html.stella-mobile[data-mobile-page="case-archive"] .case-bar {
+    padding: var(--apex-space-4);
+    margin-bottom: var(--mobile-gap);
+    border-radius: var(--mobile-radius);
+    border-color: var(--mobile-line);
+    background: var(--mobile-glass);
+    box-shadow: var(--mobile-shadow);
+  }
+  html.stella-mobile[data-mobile-page="case-archive"] :is(.picker, .edit-item input, .check-row > div) { min-width: 0; }
+  html.stella-mobile[data-mobile-page="case-archive"] :is(.picker input, .edit-item input) { min-height: var(--mobile-hit); font-size: 16px; }
+  html.stella-mobile[data-mobile-page="case-archive"] :is(.subline, .check-title, .picker-results button, .export-row) { overflow-wrap: anywhere; }
+  html.stella-mobile[data-mobile-page="case-archive"] :is(.category-wrap:has(.segmented:empty), .summary:empty) { display: none; }
+  html.stella-mobile[data-mobile-page="case-archive"] .segmented button { flex: 1 0 auto; font-size: 13px; min-height: 38px; }
+  html.stella-mobile[data-mobile-page="case-archive"] .empty-state { padding: var(--apex-space-6); }
+  html.stella-mobile[data-mobile-page="case-archive"] .panel-head { padding: var(--apex-space-4) var(--apex-space-3); }
+  html.stella-mobile[data-mobile-page="case-archive"] .check-row {
+    grid-template-columns: 1.25em minmax(0, 1fr) auto;
+    gap: var(--apex-space-1);
+    padding-inline: 0;
+  }
+  html.stella-mobile[data-mobile-page="case-archive"] .check-actions { flex-direction: column; }
+  html.stella-mobile[data-mobile-page="case-archive"].dark-mode .pill.alert { color: color-mix(in srgb, var(--apex-danger) 40%, var(--apex-text)); }
+  html.stella-mobile[data-mobile-page="case-archive"].dark-mode .pill.good { color: color-mix(in srgb, #198153 48%, var(--apex-text)); }
+  html.stella-mobile[data-mobile-page="case-archive"] .check-title { font-size: 14px; line-height: 1.5; }
+  html.stella-mobile[data-mobile-page="case-archive"] .export-row { flex-wrap: wrap; }
+  html.stella-mobile[data-mobile-page="case-archive"] .export-row a { display: inline-block; margin: 0; }
+  html.stella-mobile[data-mobile-page="case-archive"] .modal { background: var(--mobile-card); max-height: 90dvh; }
+  html.stella-mobile[data-mobile-page="case-archive"] .edit-item { flex-wrap: wrap; }
+  html.stella-mobile[data-mobile-page="case-archive"] .edit-item input { flex-basis: 100%; }
+
+  /* Status totals stay together and retain the original chart colours. */
+  html.stella-mobile[data-mobile-page="case-stats"] .topbar { gap: var(--mobile-gap); padding: 0; border: 0; margin-bottom: var(--mobile-gap); }
+  html.stella-mobile[data-mobile-page="case-stats"] .toolbar { width: 100%; gap: var(--apex-space-2); }
+  html.stella-mobile[data-mobile-page="case-stats"] .seg { flex: 1 0 auto; background: var(--mobile-glass); }
+  html.stella-mobile[data-mobile-page="case-stats"] .seg button { flex: 1; min-height: 38px; font-size: 13px; }
+  html.stella-mobile[data-mobile-page="case-stats"] .stamp { background: none; border: 0; box-shadow: none; padding: 0; }
+  html.stella-mobile[data-mobile-page="case-stats"] :is(.scoreboard, .health, .workbench, .grid) {
+    gap: var(--mobile-gap);
+    margin-bottom: var(--mobile-gap);
+  }
+  html.stella-mobile[data-mobile-page="case-stats"] :is(.scoreboard, .health) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html.stella-mobile[data-mobile-page="case-stats"] :is(.metric, .health-item) { min-height: 0; padding: var(--apex-space-3); }
+  html.stella-mobile[data-mobile-page="case-stats"] .metric .value { font-size: clamp(24px, 7vw, 32px); margin-top: var(--apex-space-2); }
+  html.stella-mobile[data-mobile-page="case-stats"] .metric .hint { white-space: normal; margin-top: var(--apex-space-2); }
+  html.stella-mobile[data-mobile-page="case-stats"] .scoreboard .metric.primary {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    padding: var(--apex-space-4);
+    border-radius: var(--mobile-radius);
+    box-shadow: var(--mobile-shadow);
+  }
+  html.stella-mobile[data-mobile-page="case-stats"] .metric.primary .value { grid-area: 1 / 2 / 3; margin: 0; font-size: 34px; }
+  html.stella-mobile[data-mobile-page="case-stats"] .health-head { flex-wrap: wrap; gap: var(--apex-space-1); }
+  html.stella-mobile[data-mobile-page="case-stats"] .year-chart {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(52px, 1fr);
+    overflow-x: auto;
+  }
+
+  /* Keep the three court actions readable and allow filters to use another
+     row on small phones. Only the results own the vertical scroll. */
+  html.stella-mobile[data-mobile-page="court-directory"] body { height: 100dvh; }
+  html.stella-mobile[data-mobile-page="court-directory"] .top {
+    padding: var(--apex-space-3) var(--mobile-gutter);
+    background: var(--mobile-glass);
+    border-color: var(--mobile-line);
+  }
+  html.stella-mobile[data-mobile-page="court-directory"] .brand { font-size: 21px; letter-spacing: -.025em; }
+  html.stella-mobile[data-mobile-page="court-directory"] .top-actions {
+    flex: 1 0 min(100%, 370px);
+    display: grid;
+    grid-template-columns: auto auto auto;
+    gap: var(--apex-space-1);
+  }
+  html.stella-mobile[data-mobile-page="court-directory"] .top .btn {
+    min-height: 40px;
+    white-space: nowrap;
+    padding-inline: var(--apex-space-1);
+    border-radius: var(--apex-radius-md);
+  }
+  html.stella-mobile[data-mobile-page="court-directory"] .layout { padding: var(--mobile-gap) var(--mobile-gutter); }
+  html.stella-mobile[data-mobile-page="court-directory"] :is(.filters, .pane) {
+    background: var(--mobile-card);
+    border-color: var(--mobile-line);
+    border-radius: var(--mobile-radius);
+  }
+  html.stella-mobile[data-mobile-page="court-directory"] .filters { gap: var(--apex-space-2); }
+  html.stella-mobile[data-mobile-page="court-directory"] :is(.filters .btn, .tree-name, .tree-toggle) { min-height: 40px; }
+  html.stella-mobile[data-mobile-page="court-directory"] .search-form { flex-basis: 100%; }
+  html.stella-mobile[data-mobile-page="court-directory"] .search-form input { min-height: var(--mobile-hit); font-size: 16px; }
+  html.stella-mobile[data-mobile-page="court-directory"] .filter-btn {
+    flex: 1 1 72px;
+    min-width: 72px;
+    padding-inline: var(--apex-space-1);
+    font-size: 13px;
+  }
+  html.stella-mobile[data-mobile-page="court-directory"] .result-table :is(th, td) { padding-inline: var(--apex-space-2); }
+  html.stella-mobile[data-mobile-page="court-online-downloads"] .download-layout { gap: var(--mobile-gap); }
+  html.stella-mobile[data-mobile-page="court-online-downloads"] :is(.glass-button, .actions button, .download-link, .pagination button) {
+    min-height: var(--mobile-hit);
+  }
+  html.stella-mobile[data-mobile-page="court-online-downloads"] .job-list { scroll-snap-type: x proximity; }
+  html.stella-mobile[data-mobile-page="court-online-downloads"] .job { scroll-snap-align: start; }
+  html.stella-mobile[data-mobile-page="court-online-downloads"] .empty { min-height: clamp(160px, 32dvh, 280px); }
+
+  html.stella-mobile[data-mobile-page="automation-filing"] .shell[data-filing-kind] {
+    height: 100dvh;
+    min-height: 0;
+    --filing-well: var(--mobile-bg);
+    --filing-chrome: var(--mobile-glass);
+    --filing-surface: var(--mobile-card);
+    --filing-stroke: var(--mobile-line);
+  }
+  html.stella-mobile[data-mobile-page="automation-filing"] .shell[data-filing-kind] .filing-chrome {
+    padding: var(--apex-space-2) var(--mobile-gutter);
+  }
+  html.stella-mobile[data-mobile-page="automation-filing"] .shell[data-filing-kind] .workspace {
+    margin: var(--mobile-gap) var(--mobile-gutter);
+    box-shadow: var(--mobile-shadow);
+  }
+  html.stella-mobile[data-mobile-page="automation-filing"] .shell[data-filing-kind] :is(.filing-types button, #courtLoginBtn, .filing-section-nav > button) {
+    min-height: 38px;
+  }
+  html.stella-mobile[data-mobile-page="automation-filing"] :is(#toggleRail, .empty-stage button, .main-actions button) {
+    min-height: var(--mobile-hit);
+  }
+  html.stella-mobile[data-mobile-page="automation-filing"] :is(.facts input, .facts textarea, .filing-choices input) {
+    min-width: 0;
+    font-size: 16px;
+  }
+
+  /* Shared document form chrome. Keep the editable document and the typography
+     within it independent of button and form-field sizing. */
+  html.stella-mobile[data-mobile-page$="-generator"] body .page-wrapper > .header:not(.modal-header) {
+    padding: 0;
+    margin-bottom: var(--apex-space-4);
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.header p, .form-card-head .form-hint) {
+    color: var(--apex-text-secondary);
+    white-space: normal;
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] .main-content { gap: var(--mobile-gap); }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.form-card, .preview-card) {
+    padding: var(--apex-space-4);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.form-card-head, .preview-header) {
+    gap: var(--apex-space-2);
+    align-items: center;
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] .form-group-title {
+    color: var(--apex-text-secondary);
+    font-size: 13px;
+    letter-spacing: 0;
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] .form-group-title::before { content: none; }
+  html.stella-mobile[data-mobile-page$="-generator"] .form-section { min-width: 0; }
+  html.stella-mobile[data-mobile-page$="-generator"] .form-input {
+    font-size: 16px;
+    min-width: 0;
+    min-height: var(--mobile-hit);
+    max-width: 100%;
+    border-radius: var(--apex-radius-md);
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] .client-info-section { padding: var(--apex-space-3); }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.action-chip, .manage-btn) {
+    min-height: 36px;
+    padding-inline: var(--apex-space-2);
+    font-size: 12px;
+    color: var(--kb-theme-ink);
+    background: var(--kb-theme-surface);
+    border-radius: var(--apex-radius-md);
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] .seg-control .radio-item span {
+    display: grid;
+    place-items: center;
+    min-height: 38px;
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.lawyer-contact-item, .lawyer-contact-row) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--apex-space-2);
+    padding-block: var(--apex-space-2);
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.lawyer-contact-item, .lawyer-contact-row) > :nth-child(2) { grid-column: 1; }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.btn-remove-lawyer, .lawyer-remove) {
+    grid-area: 1 / 2 / 3;
+    min-height: var(--mobile-hit);
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.button-group, .modal-actions, .modal-footer) {
+    flex-wrap: wrap;
+    gap: var(--apex-space-2);
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] .button-group .btn {
+    flex: 1 0 auto;
+    justify-content: center;
+    min-height: var(--mobile-hit);
+    border-radius: var(--apex-radius-md);
+    max-width: 100%;
+    white-space: normal;
+  }
+  html.stella-mobile[data-mobile-page$="-generator"] .button-group .form-hint:empty { display: none; }
+  html.stella-mobile[data-mobile-page$="-generator"] :is(.preview-nav-item, #resetPreviewBtn, .btn-add-lawyer) { min-height: 38px; }
+  html.stella-mobile[data-mobile-page$="-generator"] .modal-content { max-height: 90dvh; overflow-y: auto; }
+
+  /* Calculator: avoid min-content sizing from long rate options, dates and
+     fixed-width inputs. Only genuinely tabular data scrolls horizontally. */
+  html.stella-mobile[data-mobile-page="interest-calculator"] .calculator-toolbar {
+    padding-inline: var(--apex-space-2);
+    background: var(--mobile-glass);
+  }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .tool-tabs { gap: 0; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .calculator-toolbar .tool-tab {
+    flex: 1 0 auto;
+    min-height: 40px;
+    padding-inline: var(--apex-space-1);
+  }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .page-index {
+    padding: var(--apex-space-1) var(--mobile-gutter);
+    background: var(--mobile-card);
+  }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .page-index-btn { min-height: 40px; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .main-container { padding-inline: var(--mobile-gutter); }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .card { padding: var(--apex-space-4); margin-bottom: var(--mobile-gap); }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .card-title { font-size: 17px; color: var(--apex-text); }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .card-title::before { content: none; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] :is(.rate-seg-header, .rate-seg-body, .parse-panel) { padding: var(--apex-space-3); }
+  html.stella-mobile[data-mobile-page="interest-calculator"] :is(.rate-seg-header, .seg-lpr-params, .add-seg-bar, .modal-footer, .calculator-result-actions) {
+    flex-wrap: wrap;
+    gap: var(--apex-space-2);
+  }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .parse-panel.smart-sticky { position: static; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .rate-seg-label { flex: 1 0 auto; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] :is(.form-group, .seg-lpr-params, .seg-mode-select, .delayed-interest-range .form-group, .history-filter) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .seg-lpr-params input { flex: 1 1 56px; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .seg-bp-hint { flex-basis: 100%; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .card :is(input[type="text"], input[type="number"], input[type="date"], select, textarea) {
+    min-width: 0;
+    max-width: 100%;
+    min-height: var(--mobile-hit);
+    font-size: 16px;
+  }
+  html.stella-mobile[data-mobile-page="interest-calculator"] :is(.btn, .history-btn, .add-seg-btn) {
+    min-height: 40px;
+    justify-content: center;
+    padding-inline: var(--apex-space-3);
+  }
+  html.stella-mobile[data-mobile-page="interest-calculator"] :is(.btn-actions, .add-seg-bar, .parse-actions) button { flex: 1 0 auto; max-width: 100%; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .result-totals-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--mobile-gap);
+  }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .result-total-sep { width: 100%; height: 1px; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .result-total-item .amount {
+    font-size: clamp(20px, 6vw, 28px);
+    font-variant-numeric: tabular-nums;
+    padding-inline: 0;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+  html.stella-mobile[data-mobile-page="interest-calculator"] :is(.fee-result-value, .fee-process) { overflow-wrap: anywhere; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] :is(.modal-body, .modal-header, .modal-footer) { padding: var(--apex-space-3); }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .lpr-table-edit { min-width: 450px; }
+
+  /* Meeting time is in quarter hours. Four columns keep each hour on its own row. */
+  html.stella-mobile:is([data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"]) :is(.head, .grid, .layout, .stack) {
+    gap: var(--mobile-gap);
+  }
+  html.stella-mobile:is([data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"]) .head {
+    margin-bottom: var(--mobile-gap);
+    align-items: flex-start;
+  }
+  html.stella-mobile:is([data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"]) :is(.connection-button, .status-control) {
+    min-height: 40px;
+    padding-inline: var(--apex-space-3);
+    border-radius: var(--mobile-radius);
+    border: 1px solid var(--mobile-line);
+    background: var(--mobile-glass);
+  }
+  html.stella-mobile:is([data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"]) .card { padding: var(--apex-space-4); }
+  html.stella-mobile:is([data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"]) :is(.field, .fields, .modal-card) :is(input:not([type="file"]), textarea, .room-choice, .date-trigger) {
+    min-height: var(--mobile-hit);
+    min-width: 0;
+    max-width: 100%;
+    font-size: 16px;
+    border-radius: var(--apex-radius-md);
+  }
+  html.stella-mobile:is([data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"]) .modal-card { max-height: 90dvh; overflow: auto; }
+  html.stella-mobile[data-mobile-page="quick-approval"] body {
+    --qa-accent-text: var(--kb-theme-ink);
+    min-width: 0;
+  }
+  html.stella-mobile[data-mobile-page="quick-approval"] .account-state[hidden] { display: none; }
+  html.stella-mobile[data-mobile-page="quick-approval"] .modal-card { background: var(--mobile-card); }
+  html.stella-mobile[data-mobile-page="quick-approval"] .secondary-button:disabled { opacity: .55; }
+  html.stella-mobile[data-mobile-page="quick-approval"] .modal-actions { flex-wrap: wrap; }
+  html.stella-mobile[data-mobile-page="quick-approval"] .modal-actions button { flex: 1 0 auto; width: auto; }
+  html.stella-mobile[data-mobile-page="quick-approval"] :is(.card-head, .form-footer) { gap: var(--apex-space-2); flex-wrap: wrap; }
+  html.stella-mobile[data-mobile-page="quick-approval"] :is(.type-trigger, .primary-button, .secondary-button) { min-height: var(--mobile-hit); }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .time-axis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--apex-space-1);
+  }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .time-picker {
+    padding: var(--apex-space-2);
+    background: var(--apex-surface-muted);
+    border-radius: var(--apex-radius-lg);
+  }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .time-summary { color: var(--apex-text); }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .time-slot {
+    height: var(--mobile-hit);
+    border-radius: var(--apex-radius-md);
+    font: 500 13px var(--apex-font-sans);
+    font-variant-numeric: tabular-nums;
+  }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .time-slot:not(.booked, .selected, .in-range) {
+    background: var(--mobile-card);
+    color: var(--apex-text);
+  }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .time-slot.in-range { background: var(--kb-theme-soft); color: var(--kb-theme-ink); }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .time-slot.selected { background: var(--kb-theme-primary); color: white; }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .calendar-popover {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - var(--mobile-gutter) * 2);
+  }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .calendar-head { gap: var(--apex-space-1); }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .actions { flex-wrap: wrap; }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .actions button { flex: 1 0 auto; min-height: var(--mobile-hit); }
+
+  /* The external OA application owns its own document. */
+  html.stella-mobile[data-mobile-page="oa-system"] body { height: 100dvh; background: var(--mobile-bg); }
+
+  @media (prefers-reduced-transparency: reduce) {
+    html.stella-mobile[data-mobile-page="case-files"] :is(.toolbar, .statusbar, .mask, .preview-mask) {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    html.stella-mobile[data-mobile-page="case-files"] :is(.toolbar, .statusbar) { background: var(--mobile-card); }
+  }
+  @media (max-width: 720px) and (max-height: 540px) {
+    html.stella-mobile[data-mobile-page="court-directory"] .layout {
+      display: block;
+      overflow-y: auto;
+    }
+    html.stella-mobile[data-mobile-page="court-directory"] .content { min-height: 100%; }
+    html.stella-mobile[data-mobile-page="court-directory"] .results { min-height: 50dvh; }
+  }
+  @media (max-width: 600px) {
+    html.stella-mobile[data-mobile-page="interest-calculator"] .calculator-toolbar-title { display: none; }
+    html.stella-mobile[data-mobile-page="interest-calculator"] :is(.rate-seg-body, .form-grid, .fee-input-row) { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 359px) {
+    html.stella-mobile[data-mobile-page="case-stats"] .health-head { flex-direction: column; }
+    html.stella-mobile[data-mobile-page="case-workflows"] .case-navigation .button { padding-inline: 2px; }
+    html.stella-mobile[data-mobile-page="court-directory"] .top-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    html.stella-mobile[data-mobile-page="court-directory"] #discover-action { grid-column: 1 / -1; }
+  }
+  @media (min-width: 560px) {
+    html.stella-mobile[data-mobile-page="mingsi-meeting"] .time-axis { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+    html.stella-mobile[data-mobile-page="case-archive"] .header-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    html.stella-mobile[data-mobile-page="case-archive"] #exportButton { grid-column: auto; }
+  }
+}
+
+/* Short landscape viewports need the same access to the main actions as
+   portrait. The surrounding desktop and narrow desktop frames stay untouched. */
+@media screen and (min-width: 761px) and (max-width: 1024px) and (max-height: 540px) and (orientation: landscape) {
+  html.stella-mobile[data-mobile-page="automation-filing"] .shell[data-filing-kind] {
+    height: 100dvh;
+    min-height: 0;
+  }
+  html.stella-mobile[data-mobile-page="automation-filing"] .shell[data-filing-kind] .workspace { overflow-y: auto; }
+  html.stella-mobile[data-mobile-page="case-workflows"] .workflow-app > .case-bar { position: relative; }
+  html.stella-mobile[data-mobile-page="case-workflows"] .case-bar-controls { flex-wrap: wrap; }
+  html.stella-mobile[data-mobile-page="case-workflows"] .case-navigation.segmented { flex-basis: 100%; }
+  html.stella-mobile[data-mobile-page="case-workflows"] .case-actions { margin-inline-start: auto; }
+  html.stella-mobile[data-mobile-page="case-archive"] .category-wrap:has(.segmented:empty) { display: none; }
+  html.stella-mobile[data-mobile-page="case-archive"] .archive-header { flex-wrap: wrap; }
+  html.stella-mobile[data-mobile-page="case-archive"] .header-actions { flex: none; }
+  html.stella-mobile[data-mobile-page="interest-calculator"] .parse-panel.smart-sticky { position: static; }
+  html.stella-mobile:is([data-mobile-page="quick-approval"], [data-mobile-page="mingsi-meeting"]) .modal-card {
+    max-height: calc(100dvh - var(--apex-space-6) * 2);
+    overflow: auto;
+  }
+  html.stella-mobile[data-mobile-page="mingsi-meeting"] .modal { align-items: center; padding: var(--apex-space-4); }
+}

@@ -127,7 +127,7 @@
     const rows = data.checklist.map((item,index) => {
       const count = data.counts?.[item.code] || 0;
       const na = item.applicability === 'na';
-      const generated = (data.category==='litigation' && index===14) || (data.category==='non_litigation' && index===6);
+      const generated = (data.category==='litigation' && item.code==='li_15') || (data.category==='non_litigation' && item.code==='no_7');
       const files = data.materials.filter(m=>m.state==='confirmed' && m.item_code===item.code).sort((a,b)=>(a.position||9999)-(b.position||9999)||a.path.localeCompare(b.path,'zh-CN'));
       const expanded = state.expanded.has(item.code);
       return `<div class="check-row ${na?'na':''}" data-code="${esc(item.code)}"><span class="number">${index+1}</span><div><button class="check-title" data-action="expand" aria-expanded="${expanded}" type="button">${files.length ? (expanded?'▾':'▸') : '·'} ${esc(item.name)}</button><small>${generated ? '生成案卷时自动编写' : na ? '不适用' : count ? `${count} 份已确认材料` : '待补或待核对'}</small>${expanded ? `<div class="check-files">${files.map(m=>`<div class="check-file-row"><button class="check-file-preview" type="button" data-action="preview" data-path="${esc(m.path)}" title="预览 ${esc(m.name)}">${esc(m.name)}</button><button class="check-file-remove" type="button" data-action="unassign" data-path="${esc(m.path)}" aria-label="将 ${esc(m.name)} 移出归档清单" title="移出归档清单">移出</button></div>`).join('') || '<small>此类暂无已入卷文件</small>'}</div>` : ''}</div><div class="check-actions"><span class="pill ${count||generated?'good':na?'':'alert'}">${generated?'自动生成':na?'不适用':count?'已齐':'待补'}</span>${generated?'':`<button class="button small" data-action="toggle-na" title="切换适用状态" type="button" aria-pressed="${na}">${na?'恢复':'不适用'}</button>`}</div></div>`;
@@ -249,9 +249,50 @@
   }
   function editChecklist() {
     const items = state.data.checklist.map(item=>({...item}));
-    function draw() { $('modalBody').innerHTML = `<p>可调整名称与顺序，新增清单项。移除已分类项目后，相关材料须重新分类。</p><div id="editRows">${items.map((item,index)=>`<div class="edit-item" data-index="${index}"><input class="row-input" value="${esc(item.name)}" aria-label="第 ${index+1} 项名称" ${['办案小结','工作小结'].includes(item.name)?'disabled':''}><button class="button small" data-edit="up" type="button" aria-label="上移">↑</button><button class="button small" data-edit="down" type="button" aria-label="下移">↓</button>${['办案小结','工作小结'].includes(item.name)?'':`<button class="button small warning" data-edit="remove" type="button" aria-label="移除"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>`}</div>`).join('')}</div><button class="button small" id="addItem" type="button">添加项目</button>`; $('addItem').onclick=()=>{capture();items.push({code:'custom_'+crypto.randomUUID().replace(/-/g,'').slice(0,14),name:'新项目',applicability:'review'});draw();}; $('editRows').onclick=event=>{const control=event.target.closest('[data-edit]');if(!control)return;capture();const i=Number(control.closest('[data-index]').dataset.index);const kind=control.dataset.edit;if(kind==='remove')items.splice(i,1);if(kind==='up'&&i>0)[items[i-1],items[i]]=[items[i],items[i-1]];if(kind==='down'&&i<items.length-1)[items[i+1],items[i]]=[items[i],items[i+1]];draw();}; }
-    function capture(){ document.querySelectorAll('#editRows .edit-item').forEach(row=>{items[Number(row.dataset.index)].name=row.querySelector('input').value.trim();}); }
-    modal('编辑归档清单','', '保存清单',async()=>{capture();state.data=await send(`/api/case-archive/cases/${state.caseId}/checklist`,'PUT',{category:state.data.category,items});render();}); draw();
+    const summaries = new Set(items.filter(item=>['办案小结','工作小结'].includes(item.name)));
+    modal('编辑归档清单', `
+      <p>拖动左侧手柄调整顺序。移除已分类项目后，相关材料须重新分类。</p>
+      <div id="editRows" data-reorder-list></div>
+      <button class="button small" id="addItem" type="button">添加项目</button>`, '保存清单', async()=>{
+      state.data = await send(`/api/case-archive/cases/${state.caseId}/checklist`,'PUT',{category:state.data.category,items});
+      render();
+    });
+    const list = $('editRows');
+    function draw() {
+      list.innerHTML = items.map((item,index)=>{
+        const fixed = summaries.has(item);
+        return `<div class="edit-item" data-index="${index}">
+          ${items.length>1 ? `<button type="button" class="apex-reorder-grip" aria-label="拖动排序 · ${esc(item.name)}"></button>` : ''}
+          <input class="row-input" value="${esc(item.name)}" aria-label="第 ${index+1} 项名称" ${fixed?'disabled':''}>
+          ${fixed ? '' : '<button class="button small warning" data-edit="remove" type="button" aria-label="移除"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>'}
+        </div>`;
+      }).join('');
+    }
+    list.oninput = event => {
+      const row = event.target.closest('.edit-item');
+      items[Number(row.dataset.index)].name = event.target.value;
+      row.querySelector('.apex-reorder-grip')?.setAttribute('aria-label','拖动排序 · '+event.target.value);
+    };
+    list.addEventListener('apex:reorder', event => {
+      const {from,to} = event.detail;
+      items.splice(to,0,items.splice(from,1)[0]);
+      draw();
+      list.children[to].querySelector('.apex-reorder-grip').focus();
+    });
+    list.onclick = event => {
+      const remove = event.target.closest('[data-edit="remove"]');
+      if (!remove) return;
+      const index = Number(remove.closest('.edit-item').dataset.index);
+      items.splice(index,1);
+      draw();
+      ((list.children[index] || list.lastElementChild)?.querySelector('[data-edit="remove"]') || $('addItem')).focus();
+    };
+    $('addItem').onclick = () => {
+      items.push({code:'custom_'+crypto.randomUUID().replace(/-/g,'').slice(0,14),name:'新项目',applicability:'review'});
+      draw();
+      list.lastElementChild.querySelector('input').select();
+    };
+    draw();
   }
   $('exportButton').addEventListener('click', () => {
     if (!state.data?.bound || state.busy || !$('modal').hidden) return;

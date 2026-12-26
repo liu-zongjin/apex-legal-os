@@ -3,14 +3,18 @@ from __future__ import annotations
 
 from base64 import b64decode
 from binascii import Error
+import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import traceback
 
 from fastapi import HTTPException
 
 from . import pleading_tasks as intake
 from .pleading_delivery import Delivery, download, view
 from .workbuddy_tasks import MAX_SUBMISSION, _check
+
+LOG = logging.getLogger(__name__)
 
 
 def submit(task, arguments, runtime, db, agent, lock, tasks, grant):
@@ -39,6 +43,12 @@ def submit(task, arguments, runtime, db, agent, lock, tasks, grant):
                 info = delivery.publish(info,Path(temp.name).resolve(),verify)
             except (OSError,HTTPException) as exc:
                 info["save_error"] = exc.detail if isinstance(exc,HTTPException) else "请检查工作成果目录权限与剩余空间。"
+            except Exception as exc:
+                # Only publication failed. Keep the checked draft after revalidating the task below.
+                # Exception messages may contain private paths or document text.
+                frame = traceback.extract_tb(exc.__traceback__, limit=-1)[0]
+                LOG.error("文书自动保存异常 (%s, %s:%d)", type(exc).__name__, Path(frame.filename).name, frame.lineno)
+                info["save_error"] = "自动保存时发生内部错误。请先下载初稿，再点「重试保存」。"
         with lock:
             current_task()
             if temp:
@@ -111,6 +121,8 @@ def local(operation, body, runtime, db, agent, lock, tasks, grant):
                     _check(tasks.get(task["id"],grant(task["scopes"])["token"]) is task, "任务已变化。",409)
                     task.update(draft_info=info,draft_result=view(info),result="已存入案件工作成果。")
                     task.pop("draft_temp",None)
+                    if tasks.results:
+                        tasks.results.completed(task)
             return view(info)
         if operation=="revise" and info["saved"]:
             action = {k:body[k] for k in ("order","accept","decline","replacement") if k in body}

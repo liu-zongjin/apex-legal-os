@@ -1,0 +1,215 @@
+/* This module also runs from a cached page without the workspace stylesheet. */
+#phone-offline-entry, #phone-offline-view {
+  --po-ink: var(--apex-text, #1e293b);
+  --po-muted: var(--apex-text-secondary, #64748b);
+  --po-card: var(--apex-surface-solid, #fff);
+  --po-bg: var(--mobile-bg, #f3f4f7);
+  --po-line: color-mix(in srgb, var(--po-ink) 10%, transparent);
+  --po-fill: color-mix(in srgb, var(--po-ink) 6%, var(--po-card));
+  --po-accent: var(--kb-theme-primary, #971e21);
+  --po-link: var(--kb-theme-ink, #971e21);
+  --po-soft: color-mix(in srgb, var(--po-link) 9%, var(--po-card));
+  --po-danger: var(--apex-danger, #c83333);
+  --po-r: var(--apex-radius-xl, 18px);
+  --po-s: var(--apex-radius-md, 10px);
+  --po-gap: var(--apex-space-3, 12px);
+  --po-shadow: var(--mobile-shadow, 0 2px 10px #14233a08);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-offline-shell] #phone-offline-view {
+    --po-bg: #0e1219;
+    --po-card: #1c2330;
+    --po-ink: #f1f5fc;
+    --po-muted: #aab6c9;
+    --po-link: #ffaaa7;
+    --po-danger: #ffaca9;
+    color-scheme: dark;
+  }
+}
+#phone-offline-entry {
+  position: relative;
+  width: 36px;
+  height: 40px;
+  flex: none;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  color: var(--po-muted);
+  border: 0;
+  border-radius: 50%;
+  background: var(--po-card);
+}
+#phone-offline-entry[data-offline=true] { color: var(--po-link) !important; }
+#phone-offline-entry span:not([hidden]) {
+  position: absolute;
+  right: 0;
+  top: 0;
+  padding: 0 3px;
+  border-radius: var(--po-s);
+  min-width: 15px;
+  font: 600 10px/15px var(--apex-font-sans, system-ui);
+  text-align: center;
+  color: white;
+  background: var(--po-accent);
+}
+body > #phone-offline-entry {
+  position: fixed;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  right: 16px;
+  z-index: 2000;
+  box-shadow: var(--po-shadow);
+}
+@media (max-width: 360px) {
+  /* Leave space for the active tab when every action is present. */
+  html.stella-mobile body #tab-bar.tab-bar:has(#phone-offline-entry) {
+    padding-inline: 4px !important;
+    gap: 2px !important;
+  }
+  html.stella-mobile #tab-bar .tab-bar-actions:has(#phone-offline-entry) {
+    padding-inline-start: 0 !important;
+    gap: 0 !important;
+  }
+}
+#phone-offline-entry svg, #phone-offline-view svg { width: 20px; height: 20px; flex: none; }
+#phone-offline-view:not([open]), #phone-offline-view [hidden], #phone-offline-view :is(p, small, .po-error, #po-message):empty { display: none !important; }
+#phone-offline-view {
+  inset: 0;
+  position: fixed;
+  border: 0;
+  padding: 0;
+  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  background: var(--po-bg);
+  color: var(--po-ink);
+  text-align: left;
+  overflow: hidden;
+  font: 400 15px/1.52 var(--apex-font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+  overflow-wrap: anywhere;
+  -webkit-text-size-adjust: 100%;
+  --po-edge: max(clamp(12px, 4vw, 24px), (100% - 680px) / 2, env(safe-area-inset-left), env(safe-area-inset-right));
+}
+#phone-offline-view[open] { display: flex; flex-direction: column; }
+#phone-offline-view::backdrop { background: var(--po-bg); }
+#phone-offline-view *, #phone-offline-view { box-sizing: border-box; }
+#phone-offline-view :where(h1, h2, dl, dt, dd, p, form, header, section, nav, label) { margin: 0; padding: 0; border: 0; }
+#phone-offline-view :is(h1, h2) { color: inherit; font-size: 21px; font-weight: 700; letter-spacing: -.02em; line-height: 1.3; }
+#phone-offline-view strong { font-weight: 600; }
+#phone-offline-view #po-title { outline: none; }
+#phone-offline-view #po-warning { margin: 0 0 var(--po-gap); color: var(--po-muted); font-size: 13px; }
+body.dark-mode #phone-offline-view, html.dark-mode #phone-offline-view {
+  --po-danger: color-mix(in srgb, var(--apex-danger, #c83333) 50%, white);
+}
+#phone-offline-view :is(input, textarea, button) {
+  -webkit-appearance: none;
+  appearance: none;
+  font: inherit;
+  line-height: 1.4;
+  padding: 0 var(--po-gap);
+  min-height: 44px;
+  min-width: 0;
+  color: var(--po-ink);
+  background: var(--po-fill);
+  box-shadow: none;
+  border: 0;
+  border-radius: var(--po-s);
+}
+#phone-offline-view button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#phone-offline-view button.po-primary { color: white; background: var(--po-accent); }
+#phone-offline-view button:disabled { opacity: .55; cursor: default; }
+#phone-offline-view button:enabled:active { filter: brightness(.92); }
+#phone-offline-view :is(button, summary, input, textarea):focus-visible, #phone-offline-entry:focus-visible { outline: 2px solid var(--po-link); outline-offset: 1px; }
+#phone-offline-view .po-head {
+  flex: none;
+  padding: calc(var(--po-gap) + env(safe-area-inset-top)) var(--po-edge) var(--po-gap);
+  border-bottom: 1px solid var(--po-line);
+  background: var(--po-card);
+}
+#phone-offline-view :is(.po-headline, .po-between, .po-tools, .po-dates) { display: flex; align-items: center; gap: 8px; }
+#phone-offline-view .po-heading { flex: 1 1 auto; }
+#phone-offline-view .po-headline button { flex: none; border-radius: 24px; color: var(--po-link); background: var(--po-soft); }
+#phone-offline-view .po-headline button:not([data-action=online]) { width: 40px; min-height: 40px; color: var(--po-ink); background: var(--po-fill); }
+#phone-offline-view .apex-close-icon { display: inline-block; position: relative; width: 16px; height: 16px; }
+html[data-offline-shell] #phone-offline-view .apex-close-icon::before, html[data-offline-shell] #phone-offline-view .apex-close-icon::after {
+  content: ''; position: absolute; inset: 7px 0; transform: rotate(45deg); background: currentColor;
+}
+html[data-offline-shell] #phone-offline-view .apex-close-icon::after { transform: rotate(-45deg); }
+#phone-offline-view #po-status { font-size: 12px; color: var(--po-muted); margin-top: 3px; }
+#phone-offline-view #po-status::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; vertical-align: 1px; border-radius: 50%;
+  background: var(--apex-success, #329674);
+}
+#phone-offline-view.po-disconnected #po-status::before { background: var(--po-muted); }
+#phone-offline-view :is(nav, .po-collect) { display: flex; gap: 4px; border-radius: var(--po-r); }
+#phone-offline-view nav { margin-top: var(--po-gap); padding: 4px; background: var(--po-fill); }
+#phone-offline-view :is(nav, .po-collect) button { flex: 1; padding: 0 4px; white-space: nowrap; border-radius: var(--po-r); }
+#phone-offline-view nav button { min-height: 36px; font-size: 13px; color: var(--po-muted); background: transparent; }
+#phone-offline-view nav button[aria-pressed=true] { background: var(--po-card); color: var(--po-link); box-shadow: var(--po-shadow); }
+#phone-offline-view #po-count { color: var(--po-link); font-variant-numeric: tabular-nums; }
+#phone-offline-view .po-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 20px;
+  padding: 16px var(--po-edge) calc(32px + env(safe-area-inset-bottom));
+}
+#phone-offline-view :is(.po-help, small, dt, .po-caption, #po-queue, #po-cases) { color: var(--po-muted); font-size: 13px; }
+#phone-offline-view :is(.po-help, dt, .po-caption) { margin-top: 14px; }
+#phone-offline-view :is(.po-caption, [data-page=pending] > .po-help, .po-collect, #po-message:not(:empty)) { margin-bottom: var(--po-gap); }
+#phone-offline-view .po-between { justify-content: space-between; }
+#phone-offline-view .po-search {
+  flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; background: var(--po-card); color: var(--po-muted);
+  height: 44px; border-radius: var(--po-s); padding-left: var(--po-gap);
+}
+#phone-offline-view .po-search input { padding: 0 6px 0 0; flex: 1; background: none; }
+#phone-offline-view .po-tools button { flex: none; }
+#phone-offline-view :is(.po-card, #po-cases:not(:empty)) { background: var(--po-card); border-radius: var(--po-r); box-shadow: var(--po-shadow); }
+#phone-offline-view :is(.po-card, #po-cases:not(:has(button))) { padding: 16px; }
+#phone-offline-view #po-cases button {
+  display: flex; width: 100%; gap: var(--po-gap); padding: 15px 14px; background: transparent; text-align: left;
+  justify-content: flex-start; border-radius: 0;
+}
+#phone-offline-view #po-cases button + button { border-top: 1px solid var(--po-line); }
+#phone-offline-view #po-cases button span { min-width: 0; flex: 1; }
+#phone-offline-view #po-cases button svg:first-child { color: var(--po-link); }
+#phone-offline-view #po-cases button svg:last-child { color: var(--po-muted); width: 16px; }
+#phone-offline-view #po-cases strong { font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#phone-offline-view #po-cases small {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; margin-top: 4px;
+}
+#phone-offline-view .po-more { margin-top: var(--po-gap); width: 100%; color: var(--po-link); }
+#phone-offline-view .po-card { font-size: 15px; color: var(--po-ink); }
+#phone-offline-view .po-card h2 + .po-collect { margin: 16px 0; }
+#phone-offline-view dd { margin-top: 3px; white-space: pre-wrap; }
+#phone-offline-view .po-collect button[aria-pressed=true] { color: var(--po-link); background: var(--po-soft); }
+#phone-offline-view form label { display: grid; gap: 6px; color: var(--po-muted); font-size: 13px; }
+#phone-offline-view :is(input,textarea) { width: 100%; font-size: 16px; }
+#phone-offline-view textarea { resize: vertical; padding-block: 10px; }
+#phone-offline-view form > * + * { margin-top: 14px; }
+#phone-offline-view form [type=submit] { width: 100%; }
+#phone-offline-view .po-dates button { flex: 1; color: var(--po-link); }
+#phone-offline-view .po-card + .po-card { margin-top: var(--po-gap); }
+#phone-offline-view summary { cursor: pointer; padding: 4px 0; }
+#phone-offline-view summary :is(strong, .po-error) { display: block; margin-top: 6px; }
+#phone-offline-view .po-preview { max-height: 45dvh; overflow: auto; overscroll-behavior: contain; }
+#phone-offline-view .po-remove, #phone-offline-view .po-error { color: var(--po-danger); }
+#phone-offline-view .po-error { font-size: 13px; }
+#phone-offline-view :is(.po-confirm, .po-remove, [data-action=rename], .po-confirm .po-collect) { margin-top: var(--po-gap); }
+#phone-offline-view #po-message:not(:empty) { background: var(--po-soft); border-radius: var(--po-s); padding: 10px 12px; font-size: 13px; }
+@media (max-height: 520px) {
+  #phone-offline-view .po-head { padding-block: 4px; }
+  #phone-offline-view nav { margin-top: 4px; }
+  #phone-offline-view .po-scroll { padding-block-start: 10px; }
+}

@@ -4,12 +4,26 @@ from __future__ import annotations
 
 from typing import Callable, NamedTuple, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from . import storage_bridge_logs
 from .storage_cleanup import execute_storage_cleanup
 from .storage_inventory import _storage_format_size
+
+
+# Only expose file names for reviewable categories. Profiles, credentials,
+# account-specific task stores and private archives stay aggregate-only.
+_FILE_CATEGORIES = frozenset({
+    "article_images", "app_runtime_data", "database_sidecars", "download_records",
+    "invoice_collections", "mail_invoice_data", "project_files", "deployment_files",
+    "mail_attachments", "recording_files", "article_workbooks", "case_entry_resources",
+    "judicial_downloads", "contract_previews", "document_templates", "search_models",
+    "search_index", "public_case_cache", "legacy_databases", "maintenance_backups",
+    "fada-wang", "swift_bin", "backend", "frontend", "project_docs", "project_scripts",
+    "test_code", "native_shell", "node_modules", "logos", "package_files", "mcp-server",
+})
+_PAGE_SIZE = 50
 
 
 class StorageRoutes(NamedTuple):
@@ -23,12 +37,42 @@ def create_router(get_db, *, inventory, require_remote_management_enabled, runti
     router = APIRouter()
 
     @router.get("/api/storage-info")
-    def get_storage_info():
+    def get_storage_info(compact: bool = False):
         """返回项目各类文件的存储占用情况。
 
     统计口径：每个文件只归入一个分类，列表项之和应等于总占用。
     """
-        return inventory().get_storage_info()
+        report = inventory().get_storage_info(compact=compact)
+        for item in report["items"]:
+            if item["raw"] in _FILE_CATEGORIES:
+                item["file_pages"] = True
+        return report
+
+    @router.get("/api/storage/files")
+    def get_storage_files(request: Request, category: str, q: str = Query("", max_length=256),
+                          page: int = Query(1, ge=1)):
+        """Read-only, largest first. Never interpret caller input as a path."""
+        require_remote_management_enabled(request)
+        if category not in _FILE_CATEGORIES:
+            raise HTTPException(400, "该分类不提供文件列表")
+        source = inventory()
+        term = q.strip().casefold()
+        matches = []
+        for path, size, key in source.iter_classified_files():
+            if key != category:
+                continue
+            name = source.display_path(path)
+            if not term or term in name.casefold():
+                matches.append((size, name))
+        matches.sort(key=lambda row: (-row[0], row[1]))
+        pages = max(1, (len(matches) + _PAGE_SIZE - 1) // _PAGE_SIZE)
+        page = min(page, pages)
+        return {
+            "files": [{"name": name, "size": size, "size_fmt": _storage_format_size(size)}
+                      for size, name in matches[(page - 1) * _PAGE_SIZE:page * _PAGE_SIZE]],
+            "page": page, "pages": pages, "count": len(matches),
+            "size": sum(size for size, _ in matches),
+        }
 
 
     @router.get("/api/storage/uploads")
@@ -95,6 +139,7 @@ def create_router(get_db, *, inventory, require_remote_management_enabled, runti
     清理存储空间
     - type: "dist" | "uploads" | "files" | "safe_cache" | "swift_cache" | "browser_runtime_cache" | "node_aux" | "project_archives" | "legacy_databases" | "pending_tasks.db" | "runtime_logs" | "log_files" | "history_backup_files" | "bridge_log_sections" | "temp_files"
     - paths: ["path1", "path2", ...]  # 当 type="files" 或 "log_files" 时使用
+    - type="cache_batch" 仅接受 categories 中的 browser_runtime_cache、safe_cache、swift_cache
     - categories: ["node_missing", ...]  # 当 type="bridge_log_sections" 时使用
     """
         require_remote_management_enabled(request)

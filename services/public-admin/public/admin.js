@@ -10,9 +10,9 @@
   const formatNumber = value => Number.isFinite(value) ? formatter.format(value) : '—';
   const sourceArchive = byId('application-source');
   const sourcePageSize = 30;
-  let applicationRequest, sourceRequest;
-  let sourceHistory, sourceRows = [], sourcePage = 0;
-  let hasSummary = false;
+  let applicationRequest, sourceRequest, pollTimer;
+  let sourceSummary = '', sourceRows = [], sourcePage = 0;
+  let lastSummaryAt;
 
   function node(tag, text, className = '') {
     const item = document.createElement(tag);
@@ -67,9 +67,10 @@
     const timer = setTimeout(() => controller.abort('timeout'), 15000);
     try {
       const response = await fetch(path, { cache: 'no-store', signal: controller.signal });
+      if (controller.signal.aborted) return;
       if (response.status === 401) {
         if (active()) window.StellaAdmin.showLogin();
-        return null;
+        return;
       }
       if (!response.ok) throw new Error('request_failed');
       return await response.json();
@@ -102,12 +103,19 @@
   }
 
   function renderSummary(data) {
+    // Reject an incomplete response before mixing new cards with the previous chart.
+    if (!data || ![data.as_of, data.today_active, data.online, data.active_month, data.installations].every(Number.isFinite)
+        || ![data.days, data.systems, data.versions, data.channels ?? [], data.legacy_days ?? [], data.telemetry_health ?? []]
+          .every(rows => Array.isArray(rows) && rows.every(row => Number.isFinite(row?.count)))
+        || (data.downloads && (!Array.isArray(data.downloads.assets) || !Number.isFinite(data.downloads.checked_at)))) {
+      throw new Error('invalid_summary');
+    }
     score('today-active', data.today_active);
     score('active-six-hours', data.online);
     score('active_month', data.active_month);
     score('installations', data.installations);
     score('downloads', data.downloads?.total);
-    const systems = new Map((data.systems || []).map(item => [item.system, item.count]));
+    const systems = new Map(data.systems.map(item => [item.system, item.count]));
     const deviceSystems = [['mac', 'macOS'], ['windows', 'Windows'], ['unknown', '无法识别']];
     byId('device-systems').replaceChildren(...deviceSystems.map(([key, label]) =>
       metricRow(label, systems.get(key) ?? 0, data.active_month)));
@@ -115,15 +123,17 @@
     const channels = (data.channels || []).map(item => (channelLabels[item.channel] || '其他') + ' ' + formatNumber(item.count));
     byId('application-coverage').textContent = channels.length ? '近 30 天的安装来源 · ' + channels.join('、') : '近 30 天暂无安装来源记录。';
 
+    const includesEarlierSamples = data.as_of - 30 * 86400 < data.application_clean_since;
     byId('application-quality').textContent = data.application_clean_since
-      ? '从 ' + when.format(data.application_clean_since * 1000) + '（北京时间）起，已隔离已知自动化测试。此前数据可能包含测试，仍会影响累计和近 30 天数字。'
+      ? '从 ' + when.format(data.application_clean_since * 1000) + '（北京时间）起，已隔离已知自动化测试。此前测试可能影响累计' +
+        (includesEarlierSamples ? '和近 30 天' : '') + '数据。'
       : '历史数据可能包含自动化测试，目前没有可用的隔离起点。';
     renderActivity(data);
 
     const versions = data.versions.map(item => {
       const row = node('div', '', 'version');
-      row.append(node('span', item.channel === 'source' ? '源码统计格式 ' + item.version : '应用构建编号 ' + item.version),
-        node('span', formatNumber(item.count) + ' 个'));
+      const label = item.channel === 'source' ? '源码统计格式' : item.channel === 'package' ? '应用构建编号' : '来源未记录';
+      row.append(node('span', label + ' ' + item.version), node('span', formatNumber(item.count) + ' 个'));
       return row;
     });
     byId('versions').replaceChildren(...(versions.length ? versions : [node('p', '暂无上报版本记录。', 'empty-state')]));
@@ -149,16 +159,16 @@
     window.StellaAdmin.setStatus('application', '正在更新…', 'loading');
     try {
       const data = await read('/api/summary', controller);
-      if (!data || controller.signal.aborted) return;
+      if (data === undefined || controller.signal.aborted) return;
       renderSummary(data);
-      hasSummary = true;
+      lastSummaryAt = when.format(data.as_of * 1000);
       byId('application-data').hidden = false;
       byId('application-feedback').hidden = true;
       window.StellaAdmin.setStatus('application', '已更新 · ' + clock.format(data.as_of * 1000), 'ready');
     } catch {
       if (applicationRequest !== controller) return;
       const feedback = byId('application-feedback');
-      feedback.textContent = hasSummary ? '更新失败，当前显示上次成功读取的数据。可以点“刷新”重试。' : '暂时读不到应用统计。请点“刷新”重试。';
+      feedback.textContent = lastSummaryAt ? '更新失败，当前显示 ' + lastSummaryAt + '（北京时间）的数据。请点“刷新”重试。' : '暂时读不到应用统计。请点“刷新”重试。';
       feedback.dataset.state = 'error';
       feedback.hidden = false;
       window.StellaAdmin.setStatus('application', '读取失败', 'error');
@@ -168,6 +178,8 @@
   }
 
   function renderSourcePage() {
+    const pageCount = Math.max(1, Math.ceil(sourceRows.length / sourcePageSize));
+    sourcePage = Math.min(sourcePage, pageCount - 1);
     const start = sourcePage * sourcePageSize;
     byId('source-days').replaceChildren(...(sourceRows.length ? sourceRows.slice(start, start + sourcePageSize).map(row =>
       tableRow([row.day, formatNumber(row.views), formatNumber(row.view_uniques), formatNumber(row.clones), formatNumber(row.clone_uniques)]))
@@ -175,7 +187,22 @@
     byId('source-pages').hidden = sourceRows.length <= sourcePageSize;
     byId('source-prev').disabled = sourcePage === 0;
     byId('source-next').disabled = start + sourcePageSize >= sourceRows.length;
-    byId('source-page').textContent = '第 ' + (sourcePage + 1) + ' / ' + Math.ceil(sourceRows.length / sourcePageSize) + ' 页';
+    byId('source-page').textContent = '第 ' + (sourcePage + 1) + ' / ' + pageCount + ' 页';
+  }
+
+  function seriesRange(rows) {
+    const dates = rows.map(row => row.timestamp.slice(0, 10)).sort();
+    if (!dates.length) return '无逐日记录';
+    if (dates.length === 1) return dates[0] + ' UTC';
+    return dates[0] + ' 至 ' + dates.at(-1) + '，共 ' + dates.length + ' 天（UTC）';
+  }
+
+  function cancelSource() {
+    if (!sourceRequest) return;
+    sourceRequest.abort();
+    sourceRequest = undefined;
+    byId('refresh-source').disabled = false;
+    byId('source-traffic').textContent = sourceSummary;
   }
 
   async function refreshSource() {
@@ -184,36 +211,36 @@
     const status = byId('source-traffic');
     const button = byId('refresh-source');
     button.disabled = true;
-    status.textContent = '正在读取仓库流量…';
+    status.textContent = '正在读取仓库流量…' + sourceSummary;
     try {
       const history = await read('/api/source-traffic', controller);
-      if (controller.signal.aborted) return;
-      if (!history) {
+      if (controller.signal.aborted || history === undefined) return;
+      if (history === null) {
+        sourceSummary = '';
+        sourceRows = [];
+        sourcePage = 0;
+        byId('source-detail').hidden = true;
         status.textContent = '尚无仓库流量快照。';
         return;
       }
-      sourceHistory = history;
-      sourcePage = 0;
       const daily = new Map(history.days.map(row => [row.day, { ...row }]));
-      const dates = new Set();
       for (const key of ['views', 'clones']) {
         for (const item of history[key][key]) {
           const day = item.timestamp.slice(0, 10);
-          dates.add(day);
           const record = daily.get(day) || { day };
           record[key] = item.count;
           record[key === 'views' ? 'view_uniques' : 'clone_uniques'] = item.uniques;
           daily.set(day, record);
         }
       }
-      sourceRows = Array.from(daily.values()).sort((a, b) => b.day.localeCompare(a.day));
-      const snapshotDays = Array.from(dates).sort();
       const age = Date.now() / 1000 - history.updated_at;
-      status.textContent = (age > 36 * 3600 ? '同步延迟，以下为上次快照。' : '') +
-        (snapshotDays.length ? snapshotDays[0] + ' 至 ' + snapshotDays.at(-1) + '（UTC）。' : '最近快照没有逐日日期。') +
-        '浏览 ' + formatNumber(history.views.count) + ' 次（去重访客 ' + formatNumber(history.views.uniques) + '），' +
-        '获取源码 ' + formatNumber(history.clones.count) + ' 次（去重来源 ' + formatNumber(history.clones.uniques) + '）。' +
+      // GitHub reports two independent series; a missing date is not a zero.
+      sourceSummary = (age > 36 * 3600 ? '同步延迟，以下为上次快照。' : '') +
+        '浏览 ' + formatNumber(history.views.count) + ' 次（去重访客 ' + formatNumber(history.views.uniques) + '），' + seriesRange(history.views.views) + '。' +
+        '获取源码 ' + formatNumber(history.clones.count) + ' 次（去重来源 ' + formatNumber(history.clones.uniques) + '），' + seriesRange(history.clones.clones) + '。' +
         '同步于 ' + when.format(history.updated_at * 1000) + '（北京时间）。';
+      status.textContent = sourceSummary;
+      sourceRows = Array.from(daily.values()).sort((a, b) => b.day.localeCompare(a.day));
       renderSourcePage();
       for (const [id, items, key] of [['source-referrers', history.referrers, 'referrer'], ['source-paths', history.paths, 'path']]) {
         byId(id).replaceChildren(...(items.length
@@ -222,7 +249,7 @@
       }
       byId('source-detail').hidden = false;
     } catch {
-      if (sourceRequest === controller) status.textContent = sourceHistory ? '更新失败，保留上次成功读取的记录。' : '读取失败，可以点下方按钮重试。';
+      if (sourceRequest === controller) status.textContent = sourceSummary ? '更新失败，保留上次结果。' + sourceSummary : '读取失败，可以点下方按钮重试。';
     } finally {
       if (sourceRequest === controller) {
         sourceRequest = undefined;
@@ -234,26 +261,34 @@
   function checkVisibility() {
     if (active()) {
       refresh();
-      if (sourceArchive.open && !sourceHistory) refreshSource();
+      refreshSource();
+      pollTimer ??= setInterval(refresh, 30000);
       return;
     }
-    const oldApplication = applicationRequest;
-    const oldSource = sourceRequest;
-    applicationRequest = sourceRequest = undefined;
-    oldApplication?.abort();
-    oldSource?.abort();
-    byId('refresh-source').disabled = false;
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+    applicationRequest?.abort();
+    applicationRequest = undefined;
+    cancelSource();
   }
 
-  byId('refresh').addEventListener('click', refresh);
+  byId('refresh').addEventListener('click', () => {
+    refresh();
+    refreshSource();
+  });
   byId('refresh-source').addEventListener('click', refreshSource);
   sourceArchive.addEventListener('toggle', () => {
-    if (sourceArchive.open && !sourceHistory) refreshSource();
+    if (sourceArchive.open) refreshSource();
+    else cancelSource();
   });
-  byId('source-prev').addEventListener('click', () => { sourcePage -= 1; renderSourcePage(); });
-  byId('source-next').addEventListener('click', () => { sourcePage += 1; renderSourcePage(); });
+  function changeSourcePage(delta) {
+    sourcePage += delta;
+    renderSourcePage();
+    byId('source-table').scrollTop = 0;
+  }
+  byId('source-prev').addEventListener('click', () => changeSourcePage(-1));
+  byId('source-next').addEventListener('click', () => changeSourcePage(1));
   document.addEventListener('apex:admin-view', checkVisibility);
   document.addEventListener('visibilitychange', checkVisibility);
-  setInterval(refresh, 30000);
   checkVisibility();
 })();

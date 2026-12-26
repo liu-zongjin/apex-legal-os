@@ -26,6 +26,13 @@ export function validateEvent(body) {
   }
   return body;
 }
+const loginAssets = new Map([
+  ['/login', 'text/html; charset=utf-8'],
+  ['/login.js', 'text/javascript'],
+  ['/admin.css', 'text/css'],
+  ['/apex-design-tokens.css', 'text/css'],
+  ['/stella-brand.png', 'image/png'],
+]);
 const SESSION_COOKIE = '__Host-stella_admin';
 const sessionKey = env => new TextEncoder().encode(env.ADMIN_SESSION_SECRET || '');
 export async function authorized(request, env) {
@@ -208,13 +215,13 @@ export default {
         response.headers.set('Set-Cookie',`${SESSION_COOKIE}=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
         return response;
       }
-      if (['/login', '/login.js', '/admin.css', '/apex-design-tokens.css'].includes(path)) {
+      if (loginAssets.has(path)) {
         if(request.method!=='GET' && request.method!=='HEAD')return json({error:'method_not_allowed'},405);
         const url=new URL(request.url);if(path==='/login')url.pathname='/login.html';
         const asset=await env.ASSETS.fetch(new Request(url,request));
         const response=new Response(asset.body,asset);
         for (const [name,value] of Object.entries(headers)) response.headers.set(name,value);
-        response.headers.set('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html; charset=utf-8');
+        response.headers.set('Content-Type',loginAssets.get(path));
         return response;
       }
       // Every dashboard route/API is protected, including workers.dev and preview URLs.

@@ -180,10 +180,11 @@ def check_entries(browser, engine):
         shot("hub", frame)
         action.click()
         chips.filter(has_text=names[1]).wait_for()
-        assert center.locator("#wb-summary").inner_text() == "知识库 · 本案索引"
+        assert center.locator("#wb-summary").inner_text() == "知识库 · 所选案件材料"
+        assert "整个案件文件夹" in center.locator("#wb-scope-trigger").inner_text()
         assert center.locator("#wb-request").evaluate("e=>document.activeElement===e")
         shot("linked")
-        assert center.locator('#wb-options [aria-pressed=true]').all_text_contents() == ["知识库","本案索引","标准版"]
+        assert center.locator('#wb-options [aria-pressed=true]').all_text_contents() == ["知识库","标准版"]
         page.evaluate("id=>switchTab(id)", hub)
         hover(plus)
         plus.click()
@@ -367,8 +368,8 @@ def check_entries(browser, engine):
         assert center.locator("#wb-scope-trigger").get_attribute("title") == "材料/付款.pdf"
         assert not reviewed and not native
         center.locator("#wb-send").click()
-        center.locator("#wb-prepare-status").get_by_text("仅临时使用").click()
         center.locator("#wb-case-review").filter(has_text="付款.pdf").wait_for()
+        assert center.locator("#wb-case-review").get_by_text("长期保留",exact=True).get_attribute("aria-pressed") == "true"
         assert reviewed == [dict(case_id=2,scope=dict(paths=["材料/付款.pdf"],binding="fixture",access="agent_read_v1"))]
         center.get_by_text("返回调整",exact=True).click()
         center.locator("#wb-filing-back").click()
@@ -425,7 +426,9 @@ def check_entries(browser, engine):
             if mode == "visualization":
                 assert "资金流向" in center.locator("#wb-request").input_value()
                 center.locator("#wb-send").click()
-                center.locator("#wb-prepare-status").get_by_text("仅临时使用").click()
+                center.locator("#wb-case-review").get_by_text("仅临时使用").click()
+                assert reviewed[-1]["scope"]["paths"] == ["__CASE_ROOT__"]
+                center.locator("#wb-approve-case").click()
                 center.get_by_text("已核对模拟模板").wait_for()
             page.evaluate("id=>switchTab(id)",hub)
         assert frame.locator("#caseResearchInstruction").input_value() == "模拟要求research"
@@ -689,7 +692,7 @@ if __name__ == "__main__":
     if os.getenv("STELLA_RUN_BROWSER_TESTS") != "1":
         raise SystemExit("Set STELLA_RUN_BROWSER_TESTS=1 for the isolated browser check")
     with sync_playwright() as playwright:
-        for engine in ("chromium", "webkit"):
+        for engine in (("chromium",) if os.getenv("STELLA_CHROMIUM_ONLY") else ("chromium","webkit")):
             executable = os.getenv("STELLA_TEST_BROWSER_PATH") if engine == "webkit" else None
             if executable:
                 assert Path(executable).resolve().name == "pw_run.sh"

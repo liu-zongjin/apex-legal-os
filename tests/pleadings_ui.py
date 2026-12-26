@@ -404,9 +404,14 @@ def exercise(engine, fixture, origin, launcher):
             el(".pl-materials summary").click()
             el(".pl-area").get_by_text("先审阅方案",exact=True).click()
             assert "生成方案" in el("#wb-send").inner_text()
+            el("#wb-keep").filter(has_text="对话保存").click()
+            el("#wb-draft-panel").filter(has_text="不含文书文件").get_by_text("长期保留",exact=True).click()
+            assert el("#wb-period").inner_text()=="长期保留"
             el("#wb-copy-task").click()
             el("#wb-prepare-status").filter(has_text="已复制").wait_for()
             task_id=el(".wb-task-row").first.get_attribute("data-id")
+            assert fixture.post("details",id=task_id)["keep"]=="always"
+            el(".wb-task-row").first.filter(has_text="进度已存本机").wait_for()
             data=mcp("stella_read_task",task_id=task_id)["pleadings"]
             assert data["mode"]=="plan" and data["priority"]
             assert [r["kind"] for r in data["items"]]==["appeal","response","list","folder"]
@@ -421,6 +426,8 @@ def exercise(engine, fixture, origin, launcher):
                 assert paths[2].read_bytes()==examples[0]["buffer"]
             assert not data["items"][0].get("samples")
             mcp("stella_submit_task",task_id=task_id,result='{"plan":"建议先核实付款"}')
+            plan_id=fixture.post("details",id=task_id)["saved_id"]
+            assert fixture.post("saved",id=plan_id)["draft_result"]["plan"]=="建议先核实付款"
             assert all(not p.exists() for p in paths)
             el("#wb-refresh-tasks").click()
             el(".wb-task-row").first.click()
@@ -468,10 +475,15 @@ def exercise(engine, fixture, origin, launcher):
             mcp("stella_read_case_material",task_id=new_id,action="workspace",file_id=int(source[1:]))
             output=dict(documents=[dict(kind="response",file="二审稿.docx",sources=[source+" 第1页 交货记录"],style_samples=["S1","S2","S3"]),
                                    dict(kind="appeal",text="提请核对[[E1]]。",sources=[source+" 第1页 交货记录"])],
-                        evidence=[dict(name="原件",purpose="对照内容",source=source)])
+                        evidence=[dict(name="原件",purpose="对照内容",source=source),
+                                  dict(name="签收单",purpose="核对交付日期",source=source)])
             mcp("stella_submit_task",task_id=new_id,result=json.dumps(output))
-            saved=fixture.post("details",id=new_id)["draft_result"]
+            details=fixture.post("details",id=new_id)
+            saved=details["draft_result"]
             assert saved["saved"]
+            saved_id=details["saved_id"]
+            version=dict(case_id=saved["case_id"],version_id=saved["id"])
+            assert fixture.post("saved",id=saved_id)["draft_version"]==version
             path=fixture.app.runtime/saved["destination"]
             assert (path/"证据合集/01 原件.docx").is_file()
             assert Document(path/"二审答辩状.docx").sections[0].header.paragraphs[0].text=="模拟律所页眉"
@@ -497,6 +509,22 @@ def exercise(engine, fixture, origin, launcher):
             el(".pl-result summary").filter(has_text="查看依据").first.click()
             assert "交货记录" in el(".pl-result").inner_text() and "申请材料/附件.docx" in el(".pl-result").inner_text()
             capture("results")
+            evidence=el(".pl-result .pl-evidence")
+            evidence.scroll_into_view_if_needed()
+            grips=evidence.locator(".apex-reorder-grip")
+            grips.last.drag_to(grips.first)
+            assert evidence.locator("strong").all_text_contents()==["1　签收单","2　原件"]
+            assert "核对交付日期" in evidence.locator(".pl-evidence-item").first.inner_text()
+            el(".pl-result").get_by_text("恢复原顺序",exact=True).click()
+            assert evidence.locator("strong").all_text_contents()==["1　原件","2　签收单"]
+            grips.first.press("End")
+            with page.expect_response("**/pleading-revise") as revision:
+                el(".pl-result").get_by_text("联动清单、合集和引用，另存新版",exact=True).click()
+            assert revision.value.ok
+            revised=fixture.app.runtime/revision.value.json()["destination"]
+            assert revised!=path and (revised/"证据合集/01 签收单.docx").is_file()
+            assert "我方证据2" in Document(revised/"二审答辩状.docx").paragraphs[1].text
+            assert "我方证据1" in Document(path/"二审答辩状.docx").paragraphs[1].text
             page.evaluate("""()=>StellaOpenWorkBuddyDraft({kind:'case_workflow',workflow:'pleadings',caseId:1,
                         caseTitle:'甲公司与乙公司商品房销售合同纠纷（匿名示例）',paths:[]})""")
             el(".pl-history").click()
@@ -506,6 +534,21 @@ def exercise(engine, fixture, origin, launcher):
             el("#wb-request").fill("请写一份质证意见")
             assert history.get_by_text("下载全部",exact=True).is_visible()
             capture("history")
+            el('.wb-nav a[href="#workbuddy-activity-title"]').click()
+            el("#wb-journal-tabs").get_by_text("本机保存",exact=True).click()
+            el(f'#wb-journal .wb-record-toggle[data-id="{plan_id}"]').click()
+            assert el(f"#wb-saved-{plan_id} .pl-plan").input_value()=="建议先核实付款"
+            el(f'#wb-journal .wb-record-toggle[data-id="{saved_id}"]').click()
+            archived=el(f"#wb-saved-{saved_id}")
+            archived.get_by_text("查看本案文稿",exact=True).wait_for()
+            assert not archived.locator(".pl-result").count()
+            with page.expect_request("**/api/workbuddy/tasks/pleading-load") as opened:
+                archived.get_by_text("查看本案文稿",exact=True).click()
+            assert opened.value.post_data_json==version
+            archived.get_by_text("下载全部",exact=True).wait_for()
+            el("#workbuddy-refresh").click()
+            archived.get_by_text("查看本案文稿",exact=True).wait_for()
+            assert el(f"#wb-saved-{plan_id} .pl-plan").input_value()=="建议先核实付款"
             assert not launcher.called
             assert not failures,failures
             print(engine,"pleadings passed")

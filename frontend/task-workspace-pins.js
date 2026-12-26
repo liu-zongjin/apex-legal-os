@@ -81,14 +81,6 @@
     };
     card.append(button);
   }
-  function control(label,mark,click) {
-    const button = node('button','','wb-pin-'+mark);
-    button.title = label;
-    button.setAttribute('aria-label',label);
-    button.append(icon(mark));
-    button.onclick = click;
-    return button;
-  }
   function showOptions() {
     options.replaceChildren();
     const text = query.value.trim().toLowerCase();
@@ -112,34 +104,46 @@
   }
   function populate() {
     feedback.textContent = '';
+    get('pins-position').textContent = '';
     get('pins-count').textContent = editing.length + ' 项';
+    get('pins-hint').hidden = editing.length < 2;
     order.replaceChildren();
-    editing.forEach((id,index) => {
+    editing.forEach(id => {
       const {title} = actions.get(id);
       const row = node('div');
-      const move = offset => {
-        const to = index + offset;
-        editing.splice(to,0,editing.splice(index,1)[0]);
-        populate();
-        const target = order.children[to];
-        const again = target.querySelector(offset<0?'.wb-pin-up':'.wb-pin-down');
-        (again.disabled ? target.querySelector('button:enabled') : again).focus();
-      };
-      const up = control('上移'+title,'up',()=>move(-1));
-      const down = control('下移'+title,'down',()=>move(1));
-      up.disabled = !index;
-      down.disabled = index===editing.length-1;
-      const remove = control('从工作区移除 · '+title,'minus',()=>{
+      row.setAttribute('role','listitem');
+      if (editing.length > 1) {
+        const grip = node('button','','apex-reorder-grip');
+        grip.title = '拖动排序，也可用上下方向键移动';
+        grip.setAttribute('aria-label','移动'+title+'，'+grip.title);
+        row.append(grip);
+      }
+      const remove = node('button','','wb-pin-minus');
+      remove.title = '从工作区移除 · '+title;
+      remove.setAttribute('aria-label',remove.title);
+      remove.append(icon('minus'));
+      remove.onclick = () => {
+        const index = editing.indexOf(id);
         editing.splice(index,1);
         populate();
         ((order.children[index]||order.lastElementChild)?.querySelector('.wb-pin-minus')||query).focus();
-      });
-      row.append(icon(id),node('span',title),up,down,remove);
+      };
+      row.append(icon(id),node('span',title),remove);
       order.append(row);
     });
     if (!editing.length) order.append(node('p','从列表中添加你常用的操作。'));
     showOptions();
   }
+  order.addEventListener('apex:reorder', ({detail:{row,from,to}}) => {
+    const [id] = editing.splice(from,1);
+    editing.splice(to,0,id);
+    const target = order.children[to];
+    if (to < from) target.before(row);
+    else target.after(row);
+    row.querySelector('.apex-reorder-grip').focus({preventScroll:true});
+    row.scrollIntoView({block:'nearest'});
+    get('pins-position').textContent = actions.get(id).title+'已移至第 '+(to+1)+' 位';
+  });
   query.oninput = showOptions;
   edit.onclick = () => {
     editing = ids.slice();

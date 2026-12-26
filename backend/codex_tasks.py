@@ -84,6 +84,7 @@ def tools_for(task, permissions):
     native = task.get("mode") in ("native", "full")
     if native and not task.get("workflow"):
         specs["stella_return_files"] = modes.RETURN_FILES
+        specs["stella_preview_document"] = modes.PREVIEW_DOCUMENT
     for name in names:
         description, fields, required = TOOLS[name]
         fields = dict(fields)
@@ -514,6 +515,17 @@ class CodexTasks:
             else:
                 line.pop("outcome")
 
+    def _checkpoint(self, task, *, streaming=False):
+        if not task.get("keep") or not self.tasks.results:
+            return
+        # Bound writes for streaming text. A completed message always flushes the tail.
+        now = time.monotonic()
+        if streaming and now < task.get("next_snapshot", 0):
+            return
+        self.tasks.results.checkpoint(task)
+        if streaming:
+            task["next_snapshot"] = now + 5
+
     def start(self, task, port, grant, model, effort):
         task.update(codex=True, port=port, model=model, effort=effort, revision=1, running=True, phase="正在连接",
                     run_started=time.monotonic(),
@@ -529,6 +541,7 @@ class CodexTasks:
                      or sum(len(p["text"]) for p in task["pages"]) > 18000))):
             task["prompt"] = "由 Stella 分批提供材料，任务 " + task["id"]
             task["feeding"] = True
+        self._checkpoint(task)
         threading.Thread(target=self._run, args=(task, None), daemon=True).start()
 
     @staticmethod
@@ -541,6 +554,8 @@ class CodexTasks:
     def stop(self, task):
         if "codex" not in task:
             return
+        if task.get("running"):
+            self._checkpoint(task)
         task["stopped"].set()
         self._close_tools(task, interrupted=True)
         if task.get("turn"):
@@ -656,6 +671,7 @@ class CodexTasks:
                 task["names"].extend(names)
                 text += "\n本轮新增材料 · " + "、".join(names)
             self._line(task, "user", text)
+            self._checkpoint(task)
         task["revision"] += 1
         return self.tasks.view(task, True)
 
@@ -917,7 +933,28 @@ class CodexTasks:
                         with self.lock:
                             if not task["stopped"].is_set():
                                 self._line(task, "status", message)
-                    result = modes.approval(method, params, changes, confirm, unsupported)
+                    filename = (method == "item/commandExecution/requestApproval"
+                                and "stella_preview_document" in task["specs"]
+                                and modes.local_preview_request(params, task["work"]))
+                    if filename:
+                        # The command RPC can only convey a decision, never a substitute result.
+                        # Prepare the image for the task-bound preview tool. Grant no shell access.
+                        with self.lock:
+                            line = self._end_tool(task, "commandExecution", None, params.get("itemId"))
+                            if line:
+                                line["text"] = "已改用本机预览，未运行终端命令"
+                        preview = self._tool(task, {"tool": "stella_preview_document",
+                            "arguments": {"task_id": task["id"], "filename": filename}})
+                        with self.lock:
+                            line = self._end_tool(task, "stella", "completed" if preview["success"] else "failed")
+                            if line:
+                                note = preview["contentItems"][0]["text"]
+                                if preview["success"]:
+                                    note = json.loads(note)["note"]
+                                line["text"] = "检查文书排版 · " + note
+                        result = {"decision": "decline"}
+                    else:
+                        result = modes.approval(method, params, changes, confirm, unsupported)
                     with self.lock:
                         if not task["stopped"].is_set() and task["turn"] == turn:
                             self.tasks.get(task["id"], task["token"])
@@ -971,6 +1008,7 @@ class CodexTasks:
                     else:
                         line["text"] += params.get("delta", "")
                     task["revision"] += 1
+                    self._checkpoint(task, streaming=method == "item/agentMessage/delta")
                 elif method == "turn/plan/updated":
                     step = next((s["step"] for s in params.get("plan", []) if s.get("status") == "inProgress"), "")
                     if step:
@@ -995,8 +1033,7 @@ class CodexTasks:
                             raise CodexError("Codex 没有交回结果，请重新发起任务。")
                     task.update(running=False, turn=None)
                     task["revision"] += 1
-                    if self.tasks.results:
-                        self.tasks.results.completed(task)
+                    self._checkpoint(task)
                     return
 
     def _attachment_batch(self, task, data):
@@ -1032,7 +1069,7 @@ class CodexTasks:
                 schema = task["specs"][name]["inputSchema"]
                 fields = schema["properties"]
                 _check(set(schema["required"]) <= set(args) <= fields.keys(), "请检查工具字段。")
-                if name in TASK_TOOLS or name == "stella_return_files":
+                if name in TASK_TOOLS or name in ("stella_return_files", "stella_preview_document"):
                     _check(args.get("task_id") == task["id"], "仅可操作当前任务。", 403)
                 if task.get("feeding"):
                     _check(name != "stella_submit_task", "尚有后续材料。请仅回复“收到”并结束本轮，Stella 将自动继续。", 409)
@@ -1056,17 +1093,30 @@ class CodexTasks:
                         _check(name != "stella_find_cases" and args.get("case_id") == task["case"]["case_id"],
                                "仅可查询本次关联案件，须传入对应 case_id。", 403)
                 write = name in WRITE_LABELS
+                # A page of an existing source cannot initiate a fetch or a save. Archive
+                # retries only return the existing receipt after another exact binding check.
+                article_page = (name == "stella_create_article" and "source_id" in args
+                                and args.keys() <= {"request_id", "source_id", "offset"})
+                replay = False
                 if write:
                     _check(task["state"] == "reading" and str(args.get("request_id")).split(".")[0] == task["id"],
                            "仅可按当前任务编号提交。", 403)
+                    _check(self.tasks.bind_write(task["token"], name, args, attach=False) is task,
+                           "仅可操作当前任务。", 403)
+                    replay = name == "stella_add_material" and args["request_id"] in task["receipts"]
                 label = READ_LABELS.get(name) or WRITE_LABELS.get(name) or {
                     "stella_read_task": "检索选定来源" if args.get("source") else "读取任务与材料",
                     "stella_read_case_material": "检索原件" if args.get("action") == "search" else "调阅案件材料",
-                    "stella_return_files": "交回成果文件", "stella_submit_task": "交回处理结果"}.get(name, "查询授权资料")
+                    "stella_preview_document": "检查文书排版", "stella_return_files": "交回成果文件",
+                    "stella_submit_task": "交回处理结果"}.get(name, "查询授权资料")
                 if name == "stella_read_records":
                     label = "查看最近收录" if args["type"] == "recent_articles" else "读取" + RECORD_KINDS[args["type"]][1]
+                if article_page:
+                    label = "继续读取原文"
+                elif replay:
+                    label = "核对已归档记录"
                 self._begin_tool(task, "stella", label)
-                if (write or "filing_draft" in args) and task["state"] == "reading":
+                if "filing_draft" in args and task["state"] == "reading":
                     self.tasks.check_complete(task)
             if "filing_draft" in args:
                 from .workbuddy_filing import checked_draft, include_basis_attachments
@@ -1075,7 +1125,7 @@ class CodexTasks:
                 _check(not ({"case_draft", "result", "error"} & args.keys()), "请只提交一份立案草稿。")
                 args = dict(args, filing_draft=include_basis_attachments(task, args["filing_draft"]))
                 checked_draft(task, args["filing_draft"])
-            if write:
+            if write and not article_page and not replay:
                 self._approval(task, label, args)
             with self.lock:
                 _check(not task["stopped"].is_set(), "任务已停止。", 409)
@@ -1134,6 +1184,7 @@ class CodexTasks:
             task.update(approval={"key": secrets.token_hex(12), "title": title, "fields": summary, "native": native},
                         phase="等待审批", decision=decision, allow=False)
             task["revision"] += 1
+            self._checkpoint(task)
         answered = decision.wait(600)
         with self.lock:
             task["approval"] = None

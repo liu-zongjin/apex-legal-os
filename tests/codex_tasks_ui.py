@@ -61,6 +61,7 @@ def check(browser, session, mock, engine):
     page.set_default_timeout(6500)
     origin = session.origin
     recent = {}
+    checkpoint = {}
 
     def route_handler(route):
         req = route.request
@@ -84,6 +85,15 @@ def check(browser, session, mock, engine):
             return route.fulfill(json={"items":[{"path":"答辩状.docx","name":"答辩状.docx","ai_supported":True}]})
         if req.method == "GET" and path in recent and req.headers.get("x-stella-recent") == "1":
             return route.fulfill(json=recent[path])
+        if checkpoint and path in ("/api/codex/tasks/details", "/api/codex/tasks/saved"):
+            if req.post_data_json.get("id")==checkpoint["id"]:
+                if path.endswith("/details"):
+                    assert req.post_data_json.get("past")
+                    return route.fulfill(json={"steps":[]})
+                return route.fulfill(json=checkpoint)
+        if checkpoint and path=="/api/codex/tasks/history" and req.post_data_json.get("state")=="failed":
+            assert req.post_data_json.get("omit_active")
+            return route.fulfill(json={"items":[checkpoint]})
         if recent and path == "/api/codex/tasks/details" and req.post_data_json.get("past"):
             if req.post_data_json["id"] == expired[0]["id"]:
                 return route.fulfill(json={"steps":[dict(at=expired[0]["created_at"], label="领取 · 自定义任务",
@@ -280,6 +290,7 @@ def check(browser, session, mock, engine):
         el("#wb-send").click()
         dialog = el("#cx-confirm-full")
         dialog.wait_for()
+        assert dialog.locator("#cx-full-task").inner_text().strip()
         original_size = page.viewport_size
         for width, height in [(1440, 850), (320, 560), (710, 220)]:
             page.set_viewport_size({"width": width, "height": height})
@@ -309,8 +320,24 @@ def check(browser, session, mock, engine):
         # Wait for the first task read before injecting an event into its thread.
         assert mock.responses.get(timeout=3)["success"]
         el(".cx-reply textarea").fill("保留未发送的补充要求")
-        mock.emit("item/commandExecution/requestApproval","anon",command="python -V",cwd="fixture")
-        el(".cx-action").filter(has_text="python -V").wait_for()
+        mock.emit("item/commandExecution/requestApproval","anon",command="python -V",cwd="fixture",
+                  reason="检查可用工具 <b>示例</b>", proposedExecpolicyAmendment=["python"])
+        card = el(".cx-action")
+        card.filter(has_text="查看技术详情").wait_for()
+        assert "查看本机安装的版本" in card.inner_text() and "可能的风险" in card.inner_text()
+        assert "如果拒绝" in card.inner_text() and "检查可用工具 <b>示例</b>" in card.inner_text()
+        assert "proposedExecpolicyAmendment" not in card.inner_text() and card.locator("pre").is_hidden()
+        assert card.locator(".cx-command").inner_text() == "python -V"
+        assert not card.locator("b").count()
+        for width in (320, 768, 1440):
+            page.set_viewport_size({"width":width,"height":800})
+            assert card.evaluate("e=>e.scrollWidth<=e.clientWidth+1"), width
+            if os.getenv("STELLA_UI_CAPTURE") and width in (320,1440):
+                card.screenshot(path=str(Path(os.environ["STELLA_UI_CAPTURE"])/f"{engine}-request-{width}.png"),scale="css")
+        page.set_viewport_size(original_size)
+        card.locator("summary").click()
+        assert "python -V" in card.inner_text()
+        card.locator("summary").click()
         assert el(".cx-reply textarea").is_hidden()
         el(".cx-action button").filter(has_text="拒绝").click()
         el(".cx-action .cx-preview").wait_for(state="hidden")
@@ -319,6 +346,12 @@ def check(browser, session, mock, engine):
         el("#wb-detail.wb-focus").wait_for()
         page.keyboard.press("Escape")
         el("#wb-detail.wb-focus").wait_for(state="detached")
+        assert mock.responses.get(timeout=2)=={"decision":"decline"}
+        mock.emit("item/commandExecution/requestApproval","net",networkApprovalContext={"host":"example.invalid","protocol":"https"})
+        card.get_by_text("允许这次联网？",exact=True).wait_for()
+        assert "example.invalid" in card.inner_text() and "对方可能收到" in card.inner_text()
+        assert "连接会被阻止" in card.inner_text() and card.locator("pre").is_hidden()
+        card.get_by_role("button",name="拒绝").click()
         assert mock.responses.get(timeout=2)=={"decision":"decline"}
         assert mock.model=="test-model" and mock.params["effort"]=="high"
         assert "请新增一条核对材料的待办" in el(".cx-lines .cx-user").inner_text()
@@ -420,7 +453,8 @@ def check(browser, session, mock, engine):
             page.keyboard.press("Escape")
         el("#cx-models").filter(has_text="思考强度 · 高").wait_for()
         el('.wb-task-row').filter(has_text="等待审批").click()
-        el(".cx-action button").filter(has_text="确认本次操作").click()
+        assert "不会添加待办" in el(".cx-action").inner_text()
+        el(".cx-action button").filter(has_text="添加待办").click()
         el(".cx-action .cx-preview").wait_for(state="hidden")
         assert mock.responses.get(timeout=2)["success"] and session.action.call_count==1
         mock.complete()
@@ -468,6 +502,8 @@ def check(browser, session, mock, engine):
         assert mock.start_params["sandbox"] == "danger-full-access"
         assert mock.model == "small" and mock.params["effort"] == "low"
         assert execution.inner_text() == "原生模式"
+        assert "完全访问" in el("#wb-detail .cx-reply textarea").get_attribute("placeholder")
+        assert "结束会话" in el("#wb-detail .cx-stop").get_attribute("title")
         el("#wb-detail button").filter(has_text="停止执行").click()
         el("#wb-detail").filter(has_text="已取消").wait_for()
         from docx import Document
@@ -535,7 +571,14 @@ def check(browser, session, mock, engine):
         el(".wb-chip-article").filter(has_text="测试文章").wait_for()
         el("#wb-relate").click()
         el("#wb-case-options [data-case-index]").first.click()
+        assert "整个案件文件夹" in el("#wb-scope-trigger").inner_text()
+        assert "Codex 可按需调阅" in el(".wb-chip-case").inner_text()
+        with page.expect_request("**/api/codex/tasks/case-review") as review_request:
+            el("#wb-send").click()
+        assert review_request.value.post_data_json["scope"]["paths"] == ["__CASE_ROOT__"]
+        el("#wb-case-review").get_by_role("button",name="返回调整").click()
         el("#wb-scope-trigger").click()
+        el(".wb-scope-modes").get_by_role("button",name="按需勾选").click()
         el("#wb-scope-tree input.apf-check").first.check()
         el("#wb-scope button").filter(has_text="使用所选").click()
         assert "所选案件材料" in el("#wb-summary").inner_text()
@@ -543,8 +586,9 @@ def check(browser, session, mock, engine):
         sizes("case-scope")
         el("#wb-send").click()
         el("#wb-case-review").filter(has_text="答辩状.docx").wait_for()
+        assert not el("#wb-case-review").get_by_role("group",name="本次成果保存期限").count()
         assert el("#wb-approve-case").inner_text() == "授权并交给 Codex"
-        el("#wb-case-review").get_by_text("返回调整").click()
+        el("#wb-case-review").get_by_role("button",name="返回调整").click()
         assert el("#wb-request").input_value()=="这篇文章讲了啥？"
         el(".wb-chip-case .wb-remove").click()
         assert el("#wb-scope").is_hidden()
@@ -762,6 +806,14 @@ def check(browser, session, mock, engine):
         assert turns.count("测试文章回答")==1
         assert turns.index("测试文章回答") < turns.index("请简要说明依据") < turns.index("收到补充问题")
         el('#wb-journal button').filter(has_text="更多操作").click()
+        remove = el('#wb-journal button').filter(has_text="删除本机副本")
+        remove.click()
+        el("#wb-journal").filter(has_text="无法恢复").wait_for()
+        page.keyboard.press("Escape")
+        assert remove.evaluate("e=>e===document.activeElement")
+        el('#wb-journal button').filter(has_text="允许客户端读取").click()
+        el('#wb-journal').get_by_role('button',name='取消',exact=True).click()
+        assert not desktop_search(session)
         el('#wb-journal button').filter(has_text="允许客户端读取").click()
         el('#wb-journal button').filter(has_text="确认允许").click()
         el('#wb-journal .wb-record-toggle').click()
@@ -808,6 +860,37 @@ def check(browser, session, mock, engine):
         assert turns.index("测试文章回答") < turns.index("请简要说明依据") < turns.index("收到补充问题")
         assert el("#wb-detail .cx-commentary").count() == 1
         assert not el("#wb-detail .cx-commentary .wb-result-tools").count()
+        # A restart can replace an open task with its last authorized checkpoint.
+        # Nothing below sends a second request or grants desktop access.
+        rows.nth(0).click()
+        record=live["record_id"]
+        assert page.evaluate("sessionStorage.getItem('stella.tasks.codex.detail')")==record
+        checkpoint.update(id=record+"f"*32,record_id=record,title="起草文书",kind="custom",drafting=True,
+                          state="failed",interrupted=True,archived=True,draft_temporary=True,desktop=True,
+                          created_at=live["created_at"],request="匿名起草要求",result="",revision=1,
+                          chat=[dict(who="codex",text="匿名中断前的消息")])
+        original=recent["/api/codex/tasks"]
+        recent["/api/codex/tasks"]=dict(items=[],past=[dict(checkpoint,past=True)])
+        el("#wb-refresh-tasks").click()
+        rows.filter(has_text="已中断").wait_for()
+        interrupted=el("#wb-detail")
+        interrupted.filter(has_text="匿名中断前的消息").wait_for()
+        interrupted.filter(has_text="这条对话未保存文书文件").wait_for()
+        interrupted.get_by_text("复用起草要求",exact=True).wait_for()
+        assert not interrupted.locator(".cx-reply textarea:visible").count()
+        assert "在 Codex 中继续" not in interrupted.inner_text()
+        el('.wb-nav a[href="#workbuddy-activity-title"]').click()
+        el("#wb-journal-tabs").get_by_text("任务对话",exact=True).click()
+        el('#wb-task-states button[value="failed"]').click()
+        el(f'#wb-journal .wb-record-toggle[data-id="{checkpoint["id"]}"]').click()
+        stored=el(f'#wb-saved-{checkpoint["id"]}')
+        stored.get_by_text("更多操作",exact=True).click()
+        assert "在 Codex 中继续" not in stored.inner_text() and "客户端读取" not in stored.inner_text()
+        assert "带上对话新建" not in stored.inner_text()
+        checkpoint.clear()
+        recent["/api/codex/tasks"]=original
+        el('.wb-nav a[href="#wb-quick-title"]').click()
+        more.wait_for()
         rows.nth(2).click()
         step = el("#wb-detail").get_by_text("领取 · 自定义任务", exact=True)
         step.wait_for(state="attached")

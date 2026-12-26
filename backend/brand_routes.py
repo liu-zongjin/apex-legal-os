@@ -13,6 +13,16 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from . import mobile_brand
 
 
+APPLE_TOUCH_SIZES = {f"{size}x{size}": size for size in (57, 60, 72, 76, 114, 120, 144, 152, 167, 180)}
+
+
+def web_manifest(root: Path, revision: str) -> dict:
+    value = json.loads((root / 'frontend/static/site.webmanifest').read_text(encoding='utf-8'))
+    for icon in value['icons']:
+        icon['src'] = icon['src'].split('?')[0] + '?v=' + revision
+    return value
+
+
 def create_router(resource_dir: Callable[[], Path]) -> APIRouter:
     router = APIRouter()
 
@@ -55,16 +65,14 @@ def create_router(resource_dir: Callable[[], Path]) -> APIRouter:
 
     @router.get("/apple-touch-icon-{size}.png")
     async def apple_touch_icon_sized(size: str):
-        allowed_sizes = {"57x57", "60x60", "72x72", "76x76", "114x114", "120x120", "144x144", "152x152", "167x167", "180x180"}
-        if size not in allowed_sizes:
+        if size not in APPLE_TOUCH_SIZES:
             raise HTTPException(status_code=404, detail="Icon not found")
         return _serve_web_app_icon(f"apple-touch-icon-{size}.png")
 
 
     @router.get("/apple-touch-icon-{size}-precomposed.png")
     async def apple_touch_icon_sized_precomposed(size: str):
-        allowed_sizes = {"57x57", "60x60", "72x72", "76x76", "114x114", "120x120", "144x144", "152x152", "167x167", "180x180"}
-        if size not in allowed_sizes:
+        if size not in APPLE_TOUCH_SIZES:
             raise HTTPException(status_code=404, detail="Icon not found")
         return _serve_web_app_icon(f"apple-touch-icon-{size}.png")
 
@@ -81,10 +89,8 @@ def create_router(resource_dir: Callable[[], Path]) -> APIRouter:
 
     @router.get("/manifest.webmanifest")
     async def web_app_manifest():
-        value = json.loads((resource_dir() / 'frontend/static/site.webmanifest').read_text(encoding='utf-8'))
-        revision = mobile_brand.read_brand(resource_dir())['revision']
-        for icon in value['icons']:
-            icon['src'] = icon['src'].split('?')[0] + '?v=' + revision
+        root = resource_dir()
+        value = web_manifest(root, mobile_brand.read_brand(root)['revision'])
         return JSONResponse(value, headers={'Cache-Control': 'no-cache'})
 
 

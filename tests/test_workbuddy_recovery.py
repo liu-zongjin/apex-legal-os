@@ -86,6 +86,7 @@ class NativeRecoveryTests(_Servers, unittest.TestCase):
         self.assertEqual(len(self.client.get("/api/workbuddy/activity?kind=read").json()["items"]),10)
 
     def test_relaunch_keeps_id_pickup_and_result(self):
+        self.headers["X-Stella-Retention"] = ""
         key = self.prepare("research", text="匿名查询甲")
         with patch.object(workbuddy_connector, "_open_workbuddy"), \
                 patch.object(workbuddy_connector, "return_target", return_value={"bundle":"example"}):

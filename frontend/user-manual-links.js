@@ -56,6 +56,10 @@ group('', [
   'kb_stats', 'recording', 'court_downloads', 'download_center',
 ], (app, id) => app.getShortcutActions().find(action => action.id === id).run());
 
+links.set('group.phone-sync', app => {
+  if (!app.document.getElementById('settings-section-phone-sync')) return app.showToast('请在电脑本机打开手机同步设置。', 'warning');
+  app.openSettingsModal('phone-sync');
+});
 group('group.', ['ai-extensions', 'workspace', 'productivity', 'appearance', 'security', 'system', 'backup'],
   (app, name) => app.openSettingsModal(name));
 group('setting.', [

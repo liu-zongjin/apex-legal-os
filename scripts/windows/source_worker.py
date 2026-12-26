@@ -11,6 +11,7 @@ import threading
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.python_dependency_locks import check_python
 from scripts.windows.source_storage import CheckoutError, checked_revision, run_git
 
 
@@ -61,6 +62,11 @@ def main():
         return
     if action != 'launch':
         emit(event='error', message='源码模式请通过部署说明维护，暂不支持此操作。')
+        return
+    try:
+        check_python(venv=True)
+    except ValueError as exc:
+        emit(event='error', message=str(exc))
         return
     import ctypes
     import msvcrt

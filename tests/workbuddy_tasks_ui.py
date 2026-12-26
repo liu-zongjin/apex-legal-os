@@ -49,9 +49,9 @@ def test_ui(engine, fixture, origin, launcher):
         page.route("**/api/automated-filing/folder/select", lambda route: route.fulfill(
             json={"folder_path": str(fixture.app.runtime / "申请材料")}))
         case_name = "示例合同争议 · 甲建设集团有限公司与乙工程有限公司建设工程施工合同纠纷"
-        page.route("**/api/case-manager/case-lookup?*", lambda route: route.fulfill(
-            json={"items": [{"id": 1, "title": case_name, "current_stage": "一审", "case_type": "模拟案由",
-                             "case_numbers":[{"case_no":"（2099）示例01号"}]}]}))
+        case_items = [{"id": 1, "title": case_name, "current_stage": "一审", "case_type": "模拟案由",
+                       "case_numbers":[{"case_no":"（2099）示例01号"}]}]
+        page.route("**/api/case-manager/case-lookup?*", lambda route: route.fulfill(json={"items":case_items}))
         page.route("**/api/case-manager/court-online/**", lambda route: route.fulfill(json={"logged_in":False}))
         writes, intercepted = [], []
         def intercept_draft(route):
@@ -301,7 +301,7 @@ def test_ui(engine, fixture, origin, launcher):
                 assert el("#wb-compose").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
                 page.set_viewport_size({"width":1440,"height":860})
                 el("#wb-filing-back").click()
-                el(".wb-chip-case button").click()
+                el(".wb-chip-case .wb-remove").click()
                 if action=="archive":
                     el(".wb-chip-file button").click()
             request.fill("保留草稿")
@@ -547,18 +547,95 @@ def test_ui(engine, fixture, origin, launcher):
             assert not el("#wb-case-search").input_value()
             shot("picker")
             options.first.click()
-            el("#wb-scope-trigger").click()
+            case_chip = el(".wb-chip-case")
+            scope_trigger = el("#wb-scope-trigger")
+            scope_dialog = el("#wb-scope").get_by_role("dialog")
+            use_selected = scope_dialog.locator("button").filter(has_text="使用所选")
+            whole_case = scope_dialog.get_by_role("button", name="整个案件文件夹", exact=True)
+            choose_files = scope_dialog.get_by_role("button", name="按需勾选", exact=True)
+            remove_scope = scope_dialog.get_by_role("button", name="移除本案材料", exact=True)
+            assert case_name in case_chip.inner_text()
+            assert "更换案件" in case_chip.locator("#wb-relate").inner_text()
+            assert "解除关联" in case_chip.locator(".wb-remove").get_attribute("aria-label")
+            assert "添加本地材料" in el("#wb-attach").inner_text()
+            assert "整个案件文件夹" in scope_trigger.inner_text()
+            assert "WorkBuddy 可按需调阅" in case_chip.inner_text()
+            request.fill("梳理本案材料")
+            with page.expect_request("**/api/workbuddy/tasks/case-review") as review_request:
+                el("#wb-copy-task").click()
+            assert review_request.value.post_data_json["scope"]["paths"] == ["__CASE_ROOT__"]
+            el("#wb-case-review").get_by_role("button",name="返回调整").click()
+            request.fill("")
+            scope_trigger.scroll_into_view_if_needed()
+            before = request.bounding_box()
+            scope_trigger.click()
+            assert whole_case.get_attribute("aria-pressed") == "true"
+            choose_files.click()
             el("#wb-scope-tree .apf-open").filter(has_text="申请材料").first.click()
             el('#wb-scope-tree input[aria-label="选择文件 申请材料/附件.docx"]').check()
+            assert before and before == request.bounding_box()
+            assert "整个案件文件夹" in scope_trigger.inner_text()
             shot("scope")
-            el("#wb-scope button").filter(has_text="使用所选").click()
-            assert "1 个文件" in el("#wb-scope-trigger").inner_text()
-            el("#wb-scope-trigger").click()
-            el("#wb-scope button").filter(has_text="整个案件文件夹").click()
-            assert "整个案件文件夹" in el("#wb-scope-trigger").inner_text()
-            el("#wb-scope-trigger").click()
+            use_selected.click()
+            scope_dialog.wait_for(state="hidden")
+            assert "1 个文件" in scope_trigger.inner_text()
+            assert scope_trigger.get_attribute("title") == "申请材料/附件.docx"
+            case_chip.locator("#wb-relate").click()
+            options.first.click()
+            assert scope_trigger.get_attribute("title") == "申请材料/附件.docx"
+            for cancel in ("取消", "Escape"):
+                scope_trigger.click()
+                whole_case.click()
+                assert scope_dialog.is_visible() and scope_trigger.get_attribute("title") == "申请材料/附件.docx"
+                if cancel == "取消":
+                    scope_dialog.get_by_role("button", name=cancel, exact=True).click()
+                else:
+                    page.keyboard.press(cancel)
+                scope_dialog.wait_for(state="hidden")
+                assert "1 个文件" in scope_trigger.inner_text()
+                assert scope_trigger.get_attribute("title") == "申请材料/附件.docx"
+            scope_trigger.click()
+            remove_scope.click()
+            assert case_name in case_chip.inner_text() and "选取本案材料" in scope_trigger.inner_text()
+            case_chip.locator("#wb-relate").click()
+            options.first.click()
+            assert "选取本案材料" in scope_trigger.inner_text()
+            scope_trigger.click()
+            whole_case.click()
+            assert "选取本案材料" in scope_trigger.inner_text()
+            use_selected.click()
+            assert "整个案件文件夹" in scope_trigger.inner_text()
+            scope_trigger.click()
+            remove_scope.click()
+            case_items.append({"id":2, "title":"另案示例"})
+            def binding(route):
+                if route.request.post_data_json["case_id"] == 2:
+                    return route.fulfill(json={"binding":"case-two","access":"agent_read_v1"})
+                route.continue_()
+            page.route("**/api/workbuddy/tasks/case-scope", binding)
+            case_chip.locator("#wb-relate").click()
+            options.filter(has_text="另案示例").click()
+            case_items.pop()
+            assert "另案示例" in case_chip.inner_text() and "整个案件文件夹" in scope_trigger.inner_text()
+            page.unroute("**/api/workbuddy/tasks/case-scope", binding)
+            case_items.append({"id":3, "title":"未绑目录示例","folder_bound":False})
+            case_chip.locator("#wb-relate").click()
+            options.filter(has_text="未绑目录示例").click()
+            case_items.pop()
+            assert "尚未绑定案件文件夹" in case_chip.inner_text()
+            assert "整个案件文件夹" not in scope_trigger.inner_text()
+            case_chip.locator(".wb-remove").click()
+            assert case_chip.is_hidden() and scope_trigger.is_hidden()
+            assert "关联案件" in el("#wb-relate").inner_text()
+            el("#wb-relate").click()
+            options.first.click()
+            assert case_name in case_chip.inner_text() and "整个案件文件夹" in scope_trigger.inner_text()
+            scope_trigger.click()
+            choose_files.click()
             el('#wb-scope-tree input[aria-label="选择文件夹 申请材料"]').check()
-            el("#wb-scope button").filter(has_text="使用所选").click()
+            assert "整个案件文件夹" in scope_trigger.inner_text()
+            use_selected.click()
+            assert scope_trigger.get_attribute("title") == "申请材料/"
             el("#wb-categories [data-group=案件]").click()
             el('[data-wb-start="material_analysis"]').click()
             assert "分析案件材料" in el("#wb-request").input_value()
@@ -566,9 +643,10 @@ def test_ui(engine, fixture, origin, launcher):
             el("#wb-options").get_by_text("查找证据缺口").click()
             el("#wb-request").fill("比较两份材料")
             el("#wb-copy-task").click()
-            el("#wb-prepare-status").get_by_text("仅临时使用").click()
             review = el("#wb-case-review")
             review.wait_for()
+            keep = review.get_by_role("button", name="本次保存 7 天")
+            assert keep.get_attribute("aria-pressed") == "false" and not el("#wb-prepare-status button").count()
             assert "WorkBuddy" in review.inner_text() and "申请材料/附件.docx" in review.inner_text()
             assert "云端" in review.inner_text() and "民事起诉状" not in review.inner_text()
             assert len(review.locator(".wb-prompt").inner_text().splitlines()) == 3
@@ -577,11 +655,14 @@ def test_ui(engine, fixture, origin, launcher):
             assert review.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
             shot("review-mobile")
             page.set_viewport_size({"width":1440,"height":860})
-            review.get_by_text("返回调整").click()
+            keep.click()
+            review.get_by_role("button",name="返回调整").click()
             assert el("#wb-request").input_value() == "比较两份材料"
             assert launcher.call_count == 1
             el("#wb-copy-task").click()
-            el("#wb-prepare-status").get_by_text("本次保存 7 天并继续").click()
+            assert keep.get_attribute("aria-pressed") == "false"
+            keep.click()
+            assert keep.get_attribute("aria-pressed") == "true"
             el("#wb-approve-case").click()
             el("#wb-prepare-status").filter(has_text="已复制").wait_for()
             el("#wb-categories [data-group=常用]").click()
@@ -725,6 +806,8 @@ def test_ui(engine, fixture, origin, launcher):
             key = today.get_attribute("data-id")
             check_reference(key, mcp("stella_read_task", task_id=key))
             el("#wb-detail button").filter(has_text="取消任务").click()
+            el("#wb-detail").get_by_text("保留任务",exact=True).click()
+            el("#wb-detail").get_by_text("取消任务",exact=True).click()
             el("#wb-detail button").filter(has_text="确认取消").click()
             el("#wb-detail").filter(has_text="已取消").wait_for()
             el("#wb-detail button").filter(has_text="收起").first.click()
@@ -742,7 +825,7 @@ def test_ui(engine, fixture, origin, launcher):
             el("#wb-relate").click()
             options.first.click()
             el("body").evaluate("()=>window.scrollTo(0,0)")
-            assert el(".wb-chip-case span").get_attribute("title") == case_name
+            assert case_chip.locator(":scope > span[title]").get_attribute("title") == case_name
             before = request.bounding_box()
             el("#wb-presets").click()
             assert request.bounding_box() == before
@@ -753,8 +836,20 @@ def test_ui(engine, fixture, origin, launcher):
             el("#wb-presets").click()
             el(".wb-study-item").filter(has_text="法答网观点").click()
             assert el("#wb-library").is_hidden() and el("#wb-options").is_hidden()
-            assert el("#wb-summary").inner_text() == "法答网 · 本案索引"
             assert request.evaluate("e=>document.activeElement === e")
+            assert "更换案件" in case_chip.locator("#wb-relate").inner_text()
+            assert "整个案件文件夹" in scope_trigger.inner_text()
+            assert "本案索引" not in el("#wb-summary").inner_text()
+            scope_trigger.click()
+            remove_scope.click()
+            assert el("#wb-summary").inner_text() == "法答网"
+            assert "选取本案材料" in scope_trigger.inner_text() and "添加本地材料" in el("#wb-attach").inner_text()
+            el("#wb-study-toggle").click()
+            case_index = el('#wb-options [aria-label="Stella 本地"]').get_by_role("button", name="本案索引", exact=True)
+            assert case_index.get_attribute("aria-pressed") == "false"
+            case_index.click()
+            assert el("#wb-summary").inner_text() == "法答网 · 本案索引"
+            el("#wb-study-toggle").click()
             shot("overview")
             el("#wb-presets").click()
             el(".wb-study-item[aria-current]").filter(has_text="法答网观点").wait_for()
@@ -770,7 +865,7 @@ def test_ui(engine, fixture, origin, launcher):
                     shot("selected-" + str(width))
             el("#wb-relate").click()
             assert el("#wb-library").is_hidden()
-            request.click()
+            request.click(position={"x":10,"y":10})
             assert el("#wb-case-select").is_hidden()
             el("#wb-presets").click()
             el("#wb-library button").filter(has_text="类案检索").click()
@@ -805,6 +900,9 @@ def test_ui(engine, fixture, origin, launcher):
             progress = el("#wb-detail .wb-process")
             progress.filter(has_text="检索 · ").wait_for()
             assert el('.wb-task-row[aria-expanded=true]').get_attribute("data-id")==key
+            record=page.evaluate("sessionStorage.getItem('stella.tasks.workbuddy.detail')")
+            assert record==fixture.post("details",id=key)["record_id"] and len(record)==32 and int(record,16)>=0
+            assert key not in page.evaluate("JSON.stringify(sessionStorage)")
             progress.locator("button").click()
             progress.locator("ol").filter(has_text="领取 · 法律研究").wait_for()
             el("#wb-recent").evaluate("e=>e.scrollIntoView({block:'start'})")

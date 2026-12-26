@@ -263,3 +263,12 @@ test('system breakdown uses audited source protocol, preserves unknowns and limi
   assert.equal(data.systems.reduce((n,r)=>n+r.count,0),beforeRows.n+4);
  } finally {for(const [id] of fixtures)await env.DB.prepare('DELETE FROM installations WHERE id=?').bind(id).run();}
 });
+
+test('login loads only the named Stella wordmark without a dashboard session', async () => {
+  const response = await worker.fetch(new Request(origin+'/stella-brand.png'), env);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Content-Type'), 'image/png');
+  for (const path of ['/index.html', '/navigation.js', '/source-traffic.json', '/other.png']) {
+    assert.equal((await worker.fetch(new Request(origin+path), env)).status, 303);
+  }
+});

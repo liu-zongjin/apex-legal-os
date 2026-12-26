@@ -209,43 +209,99 @@ function showTemporaryFilesModal() {
   render(); overlay.querySelector('button')?.focus();
 }
 
-function showStorageFileDetails(raw) {
-  document.getElementById('storage-file-details')?.remove();
+function showStorageFileDetails(raw, opener = document.activeElement) {
   const item = storageDataCache?.items?.find(entry => entry.raw === raw);
-  if (!item || !Array.isArray(item.files)) return;
+  if (!item) return;
+  document.getElementById('storage-file-details')?.remove();
+  const review = raw === 'review_artifacts' && item.kind !== 'system';
+  const files = item.files || [];
+  const remote = item.file_pages && !files.length;
   const overlay = document.createElement('div');
   overlay.id = 'storage-file-details';
-  overlay.className = 'upload-files-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:var(--overlay-bg,rgba(0,0,0,.6));display:flex;align-items:center;justify-content:center;z-index:10001';
-  overlay.innerHTML = `<div role="dialog" aria-modal="true" aria-labelledby="storage-detail-title" style="background:var(--bg-card);color:var(--text);border-radius:16px;padding:24px;width:90%;max-width:820px;max-height:86vh;display:flex;flex-direction:column;gap:16px">
-    <strong id="storage-detail-title">${escapeHtml(item.name)} · ${escapeHtml(item.size_fmt)}</strong>
-    <div style="color:var(--text-muted)">${escapeHtml(item.desc)}</div>
-    <div style="overflow:auto;min-height:80px">${item.files.map((file, index) => `<label style="display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);align-items:center">
-      ${file.cleanable ? `<input type="checkbox" data-index="${index}" aria-label="选择 ${escapeHtml(file.name)}">` : ''}
-      <span style="flex:1;overflow-wrap:anywhere">${escapeHtml(file.name)}</span><span style="white-space:nowrap">${escapeHtml(file.size_fmt)}</span></label>`).join('') || '暂无文件'}</div>
-    <div id="storage-detail-feedback" role="status"></div>
-    <div style="display:flex;gap:12px;justify-content:flex-end">
-      ${raw === 'review_artifacts' ? '<button class="storage-action-btn" id="storage-detail-delete">删除所选截图</button>' : ''}
-      <button class="storage-action-btn" id="storage-detail-close">关闭</button>
-    </div></div>`;
-  const previousFocus = document.activeElement;
-  const close = () => { overlay.remove(); previousFocus?.focus(); };
+  overlay.className = 'storage-export-overlay';
+  const breakdown = item.breakdown || [];
+  const remainder = (item.size || 0) - breakdown.reduce((n, row) => n + row.size, 0);
+  const sources = breakdown.map(row => `<span>${escapeHtml(row.name)} · ${row.count} 个 <b>${formatStorageBytes(row.size)}</b></span>`);
+  if (sources.length && remainder > 0) sources.push(`<span>其余文件 <b>${formatStorageBytes(remainder)}</b></span>`);
+  overlay.innerHTML = `<section role="dialog" aria-modal="true" aria-labelledby="storage-detail-title" class="storage-export-dialog storage-details">
+    <div class="storage-export-head"><strong id="storage-detail-title">${escapeHtml(item.name)} · ${escapeHtml(item.size_fmt)}</strong>
+      <button type="button" id="storage-detail-close" class="btn-icon" aria-label="关闭明细"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
+    <p>${escapeHtml(item.desc)}${review ? '' : '。仅供查看。'}</p>
+    ${sources.length ? `<div class="storage-sources">${sources.join('')}</div>` : ''}
+    ${remote ? `<form class="storage-export-toolbar"><input type="search" placeholder="输入文件名或路径" aria-label="搜索文件名或路径" maxlength="256">
+      <button class="storage-action-btn" type="submit">搜索</button></form>` : ''}
+    <div class="storage-export-list" data-files ${!remote && !files.length ? 'hidden' : ''}></div>
+    <div class="storage-export-toolbar">
+      <span id="storage-detail-feedback" role="status"></span>
+      ${remote || files.length > 50 ? `<button type="button" class="storage-action-btn" data-page="-1" disabled>上一页</button>
+      <button type="button" class="storage-action-btn" data-page="1" disabled>下一页</button>` : ''}
+      ${review ? '<button type="button" class="storage-action-btn" id="storage-detail-delete">删除所选截图</button>' : ''}
+    </div>
+  </section>`;
+  const list = overlay.querySelector('[data-files]');
+  const feedback = overlay.querySelector('#storage-detail-feedback');
+  const search = overlay.querySelector('input[type=search]');
+  const deleteButton = overlay.querySelector('#storage-detail-delete');
+  const pagination = overlay.querySelectorAll('[data-page]');
+  let page = 1, term = '', busy = false, loading = false;
+  const close = () => {
+    if (busy) return;
+    overlay.remove();
+    opener?.focus({preventScroll: true});
+  };
   overlay.querySelector('#storage-detail-close').onclick = close;
   overlay.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { event.preventDefault(); close(); }
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     if (event.key === 'Tab') {
-      const controls = [...overlay.querySelectorAll('button:not(:disabled),input')];
+      const controls = [...overlay.querySelectorAll('button:enabled,input:enabled')];
       const first = controls[0], last = controls[controls.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault(); (event.shiftKey ? last : first).focus();
+      }
     }
   });
-  const deleteButton = overlay.querySelector('#storage-detail-delete');
+  async function load(number) {
+    if (loading || busy) return;
+    loading = true;
+    pagination.forEach(button => { button.disabled = true; });
+    let rows = files.slice((number - 1) * 50, number * 50);
+    let count = files.length, pages = Math.max(1, Math.ceil(count / 50)), size = item.size;
+    if (remote) {
+      feedback.textContent = '正在查找文件…';
+      const submit = overlay.querySelector('button[type=submit]');
+      submit.disabled = true;
+      try {
+        const params = new URLSearchParams({category: raw, q: term, page: String(number)});
+        const data = await fetchStorageJson('/api/storage/files?' + params);
+        if (!overlay.isConnected) return;
+        ({files: rows, count, pages, page: number, size} = data);
+      } catch (error) {
+        feedback.textContent = error.message || '暂时无法读取文件，请重新搜索。';
+        list.replaceChildren();
+        return;
+      } finally { submit.disabled = loading = false; }
+    }
+    page = number;
+    list.innerHTML = rows.map((file, index) => `<label>
+      ${review && file.cleanable ? `<input type="checkbox" data-index="${index}" aria-label="选择 ${escapeHtml(file.name)}">` : ''}
+      <span>${escapeHtml(file.name)}</span><b>${escapeHtml(file.size_fmt)}</b></label>`).join('') || '没有匹配文件';
+    list.scrollTop = 0;
+    if (remote || pages > 1) {
+      feedback.textContent = `${count} 个文件 · ${formatStorageBytes(size)} · 第 ${page} / ${pages} 页`;
+      pagination.forEach(button => { button.disabled = button.dataset.page === '1' ? page === pages : page === 1; });
+    }
+    loading = false;
+  }
+  pagination.forEach(button => { button.onclick = () => load(page + Number(button.dataset.page)); });
+  if (search) {
+    search.form.onsubmit = event => { event.preventDefault(); if (!loading) { term = search.value.trim(); load(1); } };
+  }
   let confirmedSelection = '';
-  overlay.addEventListener('change', () => { confirmedSelection = ''; if (deleteButton) deleteButton.textContent = '删除所选截图'; });
+  overlay.addEventListener('change', () => {
+    if (deleteButton) { confirmedSelection = ''; feedback.textContent = ''; deleteButton.textContent = '删除所选截图'; }
+  });
   if (deleteButton) deleteButton.onclick = async () => {
-    const paths = [...overlay.querySelectorAll('input:checked')].map(input => item.files[Number(input.dataset.index)].name);
-    const feedback = overlay.querySelector('#storage-detail-feedback');
+    const paths = [...list.querySelectorAll('input:checked')].map(input => files[Number(input.dataset.index)].name);
     if (!paths.length) { feedback.textContent = '请先选择截图'; return; }
     const selection = JSON.stringify(paths);
     if (confirmedSelection !== selection) {
@@ -254,19 +310,21 @@ function showStorageFileDetails(raw) {
       deleteButton.textContent = '确认删除所选截图';
       return;
     }
-    deleteButton.disabled = true;
+    busy = deleteButton.disabled = true;
     try {
       const result = await fetchStorageJson('/api/storage/cleanup', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({type: 'review_artifact_files', paths})
       });
       if (!result.ok) throw new Error(result.message || '清理失败');
+      busy = false;
       close(); refreshStorageAfterCleanup(result.message);
     } catch (error) { feedback.textContent = error.message || '清理失败，请刷新后重试'; }
-    finally { deleteButton.disabled = false; }
+    finally { busy = deleteButton.disabled = false; }
   };
   document.body.appendChild(overlay);
-  overlay.querySelector('input,button')?.focus();
+  if (remote || files.length) load(1);
+  overlay.querySelector('#storage-detail-close').focus();
 }
 
 function showHistoryBackupsModal() {
@@ -284,7 +342,7 @@ function renderHistoryBackupsModal(files, data = {}) {
 
   const fileRows = files.map(f => {
     return `
-      <div class="db-backup-item" data-path="${escapeHtml(f.path)}" style="display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;background:rgba(248,250,252,.72)">
+      <div class="db-backup-item" data-path="${escapeHtml(f.path)}" style="display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--border);margin-bottom:10px;background:var(--bg-soft)">
         <input type="checkbox" class="db-backup-checkbox" data-path="${escapeHtml(f.path)}" data-size="${Number(f.size) || 0}" data-revision="${escapeHtml(f.revision || '')}" aria-label="选择 ${escapeHtml(f.display_name || '历史数据库备份')}" style="width:18px;height:18px;cursor:pointer;accent-color:var(--kb-theme-ink);margin-top:3px">
         <div style="min-width:0">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px">
@@ -321,7 +379,7 @@ function renderHistoryBackupsModal(files, data = {}) {
         </label>
         <span id="selectedDbBackupCount" style="font-size:13px;color:var(--text-muted)">已选 0 个备份</span>
       </div>
-      <div style="padding:12px 24px;background:rgba(183,121,31,.08);border-bottom:1px solid var(--border);font-size:13px;color:#92400e;line-height:1.6">
+      <div style="padding:12px 24px;background:rgba(183,121,31,.08);border-bottom:1px solid var(--border);font-size:13px;color:var(--text);line-height:1.6">
         当前历史备份合计 ${escapeHtml(data.total_size_fmt || '0 B')}。建议至少保留最新一个备份，除非你确定近期不需要回滚。
       </div>
       <div style="flex:1;overflow-y:auto;padding:16px 20px;min-height:220px;max-height:460px">
@@ -393,12 +451,13 @@ function showUploadFilesModal() {
   document.body.appendChild(overlay);
   fetchStorageJson('/api/storage/uploads')
     .then(data => {
+      if (!overlay.isConnected) return;
       uploadFilesCache = data.files || [];
       renderUploadFilesModal(uploadFilesCache);
     })
     .catch(error => {
       const current = document.getElementById('upload-files-overlay');
-      if (current) current.innerHTML = `<div class="storage-submodal storage-submodal-error"><strong>上传文件读取失败</strong><span>${escapeHtml(error.message || '请稍后重试')}</span><div><button type="button" class="btn-secondary" onclick="closeUploadFilesModal()">关闭</button><button type="button" class="btn-primary" onclick="showUploadFilesModal()">重新加载</button></div></div>`;
+      if (current === overlay) current.innerHTML = `<div class="storage-submodal storage-submodal-error"><strong>上传文件读取失败</strong><span>${escapeHtml(error.message || '请稍后重试')}</span><div><button type="button" class="btn-secondary" onclick="closeUploadFilesModal()">关闭</button><button type="button" class="btn-primary" onclick="showUploadFilesModal()">重新加载</button></div></div>`;
     });
 }
 
@@ -435,8 +494,8 @@ function renderUploadFilesModal(files) {
     <div style="background:var(--bg-card);border-radius:16px;max-width:580px;width:95%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3)">
       <div style="padding:20px 24px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
         <div>
-          <div style="font-size:16px;font-weight:600;color:var(--text)">选择要清理的文件</div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px">删除原始文件不会删除文章正文；已关联文件会同步解除原件关联</div>
+          <div style="font-size:16px;font-weight:600;color:var(--text)">选择要删除的文章原件</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px">删除后会解除原件关联，文章正文保留。请先确认已另存所需原件。</div>
         </div>
         <button onclick="closeUploadFilesModal()" class="btn-icon" type="button" aria-label="关闭上传文件列表"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
@@ -456,7 +515,7 @@ function renderUploadFilesModal(files) {
       </div>
       <div style="padding:16px 24px;border-top:1px solid var(--border);display:flex;gap:12px">
         <button id="cleanSelectedBtn" onclick="cleanSelectedUploads()" style="flex:1;padding:12px 20px;border-radius:10px;border:none;background:var(--kb-theme-primary);color:white;cursor:pointer;font-size:14px;font-weight:600;transition:opacity .2s">删除所选</button>
-        <button onclick="cleanAllUploads()" style="flex:1;padding:12px 20px;border-radius:10px;border:2px solid #c0392b;background:transparent;color:#c0392b;cursor:pointer;font-size:14px;font-weight:600;transition:all .2s">一键清除全部</button>
+        <button id="cleanAllUploadsBtn" onclick="cleanAllUploads()" style="flex:1;padding:12px 20px;border-radius:10px;border:2px solid #c0392b;background:transparent;color:#c0392b;cursor:pointer;font-size:14px;font-weight:600;transition:all .2s">删除全部原件</button>
       </div>
     </div>`;
 
@@ -464,7 +523,7 @@ function renderUploadFilesModal(files) {
   document.body.appendChild(overlay);
 
   // 绑定复选框事件
-  document.querySelectorAll('.file-checkbox').forEach(cb => {
+  overlay.querySelectorAll('.file-checkbox').forEach(cb => {
     cb.addEventListener('change', updateSelectedCount);
   });
 
@@ -478,7 +537,9 @@ function closeUploadFilesModal() {
 
 function toggleSelectAllUploads() {
   const checked = document.getElementById('selectAllUploads').checked;
-  document.querySelectorAll('.file-checkbox').forEach(cb => cb.checked = checked);
+  document.querySelectorAll('#uploadFilesList .upload-file-item').forEach(row => {
+    if (!row.hidden && row.style.display !== 'none') row.querySelector('.file-checkbox').checked = checked;
+  });
   updateSelectedCount();
 }
 
@@ -487,67 +548,58 @@ function filterUploadFiles(value) {
   document.querySelectorAll('#uploadFilesList .upload-file-item').forEach(row => {
     row.style.display = !query || String(row.dataset.name || '').includes(query) ? 'flex' : 'none';
   });
+  updateSelectedCount();
 }
 
 function updateSelectedCount() {
-  const selected = Array.from(document.querySelectorAll('.file-checkbox:checked'));
+  const visible = [...document.querySelectorAll('#uploadFilesList .upload-file-item')].filter(row => row.style.display !== 'none');
+  const selectAll = document.getElementById('selectAllUploads');
+  selectAll.checked = !!visible.length && visible.every(row => row.querySelector('input').checked);
+  selectAll.indeterminate = !selectAll.checked && visible.some(row => row.querySelector('input').checked);
+  const selected = Array.from(document.querySelectorAll('#uploadFilesList .file-checkbox:checked'));
   const checked = selected.length;
-  const total = document.querySelectorAll('.file-checkbox').length;
+  const total = uploadFilesCache.length;
+  document.getElementById('cleanAllUploadsBtn').hidden = !total || visible.length !== total;
+  const hiddenCount = selected.filter(cb => cb.closest('.upload-file-item').style.display === 'none').length;
   const selectedFiles = selected.map(cb => uploadFilesCache.find(file => file.path === cb.dataset.path)).filter(Boolean);
   const bytes = selectedFiles.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
   const linked = selectedFiles.filter(file => Number(file.article_count) > 0).length;
   const label = document.getElementById('selectedCount');
   if (label) label.textContent = checked
-    ? `已选 ${checked} / ${total} 个 · 释放 ${formatStorageBytes(bytes)}${linked ? ` · ${linked} 个有关联` : ''}`
+    ? `已选 ${checked} / ${total} 个${hiddenCount ? `（筛选外 ${hiddenCount} 个）` : ''} · 约 ${formatStorageBytes(bytes)}${linked ? ` · ${linked} 个有关联` : ''}`
     : `已选 0 / ${total} 个文件`;
   const btn = document.getElementById('cleanSelectedBtn');
   if (btn) {
     btn.textContent = checked > 0 ? `删除所选 (${checked})` : '删除所选';
     btn.style.opacity = checked > 0 ? '1' : '0.5';
-    btn.disabled = checked === 0;
+    btn.disabled = checked === 0 || checked > 200;
+    if (checked > 200) btn.textContent = '每次最多选择 200 个';
   }
 }
 
-async function cleanSelectedUploads() {
-  const paths = Array.from(document.querySelectorAll('.file-checkbox:checked')).map(cb => cb.dataset.path);
-  if (paths.length === 0) return alert('请先选择要删除的文件');
-  const selectedFiles = paths.map(path => uploadFilesCache.find(file => file.path === path)).filter(Boolean);
-  const linked = selectedFiles.filter(file => Number(file.article_count) > 0).length;
-  const bytes = selectedFiles.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
-  if (!confirm(`确定要删除选中的 ${paths.length} 个文件并释放约 ${formatStorageBytes(bytes)} 吗？${linked ? `其中 ${linked} 个文件已关联文章，删除后会解除原件关联，但不会删除文章正文。` : '这些文件未关联文章。'}`)) return;
-
-  closeUploadFilesModal();
-  const body = document.getElementById('storage-modal-body');
-  if (body) body.innerHTML = `
-    <div style="padding:60px 24px;text-align:center">
-      <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--border);border-top-color:var(--kb-theme-ink);animation:spin .8s linear infinite"></div>
-      <div style="font-size:14px;color:var(--text-muted)">正在删除…</div>
-    </div>
-    <style>@keyframes spin{to{transform:rotate(360deg)}}</style>`;
-
-  try {
-    const result = await fetchStorageJson('/api/storage/cleanup', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({type: 'files', paths: paths})
-    });
-    if (result.ok) {
-      if (typeof showToast === 'function') showToast(result.message || '文件已删除', 'success');
-      refreshStorageAfterCleanup(result.message || '文件已删除');
-    } else {
-      if (body) body.innerHTML = `<div class="storage-error">${escapeHtml(result.message || '删除失败')}<button class="storage-retry-btn" type="button" onclick="openStorageModal()">刷新状态</button></div>`;
-    }
-  } catch (e) {
-    if (body) body.innerHTML = `<div class="storage-error">删除失败：${escapeHtml(e.message || '请稍后重试')}<button class="storage-retry-btn" type="button" onclick="openStorageModal()">刷新状态</button></div>`;
-  }
+function cleanSelectedUploads() {
+  const selected = [...document.querySelectorAll('#uploadFilesList .file-checkbox:checked')];
+  const paths = new Set(selected.map(cb => cb.dataset.path));
+  const hiddenCount = selected.filter(cb => cb.closest('.upload-file-item').style.display === 'none').length;
+  return confirmArticleOriginalDeletion(uploadFilesCache.filter(file => paths.has(file.path)), false, hiddenCount);
 }
 
-async function cleanAllUploads() {
-  const bytes = uploadFilesCache.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
-  const linked = uploadFilesCache.filter(file => Number(file.article_count) > 0).length;
-  if (!confirm(`确定要删除全部 ${uploadFilesCache.length} 个上传文件并释放约 ${formatStorageBytes(bytes)} 吗？${linked ? `其中 ${linked} 个文件已关联文章，删除后会解除原件关联，但不会删除文章正文。` : '当前没有文件关联文章。'}`)) return;
+function cleanAllUploads() {
+  return confirmArticleOriginalDeletion(uploadFilesCache, true);
+}
+
+async function confirmArticleOriginalDeletion(selected, all, hiddenCount = 0) {
+  if (!selected.length) return showToast('请先选择要删除的文件');
+  const linked = selected.filter(file => Number(file.article_count) > 0).length;
+  const bytes = selected.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+  const revisions = Object.fromEntries(selected.map(file => [file.path, file.revision]));
+  const title = all ? '删除全部文章原件？' : '删除所选文章原件？';
+  const scope = hiddenCount ? `其中 ${hiddenCount} 个不在当前筛选结果中。` : '';
+  const message = `将永久删除 ${selected.length} 个文件，约 ${formatStorageBytes(bytes)}。${scope}` +
+    (linked ? `其中 ${linked} 个文件会解除原件关联。` : '') + '文章正文会保留，删除后无法再从文章下载这些原件。';
+  if (!await confirmArticleTrashAction(title, message, '删除原件', true)) return;
   closeUploadFilesModal();
-  doClean('uploads');
+  return doClean(all ? 'uploads' : 'files', all ? {revisions} : {paths: Object.keys(revisions), revisions});
 }
 
 // 运行日志选择弹窗
@@ -560,7 +612,7 @@ function showRuntimeLogsModal() {
       runtimeLogFilesCache = data.files || [];
       renderRuntimeLogsModal(data.files || [], data);
     })
-    .catch(error => alert(`运行日志明细加载失败：${error.message || '请稍后再试'}`));
+    .catch(error => showToast(`运行日志明细加载失败：${error.message || '请稍后再试'}`, 'error'));
 }
 
 function renderRuntimeLogsModal(files, data = {}) {
@@ -608,7 +660,7 @@ function renderRuntimeLogsModal(files, data = {}) {
         </label>
         <span id="selectedLogCount" style="font-size:13px;color:var(--text-muted)">已选 0 个日志</span>
       </div>
-      <div style="padding:12px 24px;background:rgba(183,121,31,.08);border-bottom:1px solid var(--border);font-size:13px;color:#92400e;line-height:1.6">
+      <div style="padding:12px 24px;background:rgba(183,121,31,.08);border-bottom:1px solid var(--border);font-size:13px;color:var(--text);line-height:1.6">
         建议优先清空体积较大的 <strong>bridge.log</strong> 或 <strong>server.log</strong>。<strong>server.pid</strong> 是重启脚本使用的小文件，页面会展示用途，但不提供勾选清理。
       </div>
       <div id="runtimeLogsList" style="flex:1;overflow-y:auto;padding:16px 20px;min-height:220px;max-height:460px">
@@ -686,12 +738,12 @@ function renderBridgeLogSectionsUnavailable(bridgeFile, message = '') {
         <button onclick="closeBridgeLogSectionsModal()" class="btn-icon" type="button" aria-label="关闭日志详情"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </div>
       <div style="padding:28px 28px 8px">
-        <div style="border:1px solid rgba(183,121,31,.28);background:rgba(183,121,31,.08);border-radius:12px;padding:18px 20px;color:#92400e;line-height:1.7;font-size:14px">
+        <div style="border:1px solid rgba(183,121,31,.28);background:rgba(183,121,31,.08);border-radius:12px;padding:18px 20px;color:var(--text);line-height:1.7;font-size:14px">
           <div style="font-size:16px;font-weight:800;margin-bottom:8px;color:#7c2d12">细分接口还没有加载成功</div>
           <div>页面已经是新版，但当前后端服务还在使用旧接口，所以点进来会看不到分类内容；这不是日志已经清空。</div>
           ${message ? `<div style="margin-top:6px;color:#9a3412">接口返回：${escapeHtml(message)}</div>` : ''}
         </div>
-        <div style="margin-top:16px;border:1px solid var(--border);border-radius:12px;padding:16px 18px;background:rgba(248,250,252,.72)">
+        <div style="margin-top:16px;border:1px solid var(--border);border-radius:12px;padding:16px 18px;background:var(--bg-soft)">
           <div style="font-size:14px;font-weight:800;color:var(--text);margin-bottom:8px">你现在可以怎么做</div>
           <div style="font-size:13px;color:var(--text-muted);line-height:1.75">
             1. 双击“重启法律操作系统.command”，刷新后即可看到按用途拆分的桥接日志类别。<br>
@@ -755,7 +807,7 @@ function renderBridgeLogSectionsModal(data) {
         </label>
         <span id="selectedBridgeSectionCount" style="font-size:13px;color:var(--text-muted)">已选 0 个类别</span>
       </div>
-      <div style="padding:12px 24px;background:rgba(183,121,31,.08);border-bottom:1px solid var(--border);font-size:13px;color:#92400e;line-height:1.6">
+      <div style="padding:12px 24px;background:rgba(183,121,31,.08);border-bottom:1px solid var(--border);font-size:13px;color:var(--text);line-height:1.6">
         当前 bridge.log 共 ${escapeHtml(data.total_size_fmt || '0 B')}。如仍在排查 WorkBuddy 连接问题，建议保留最新的“Node 启动失败记录”；若只是释放空间，可以清理体积最大的类别。
       </div>
       <div style="flex:1;overflow-y:auto;padding:16px 20px;min-height:240px;max-height:480px">
@@ -801,8 +853,8 @@ function updateSelectedBridgeSectionCount() {
 
 async function cleanSelectedBridgeLogSections() {
   const categories = Array.from(document.querySelectorAll('.bridge-section-checkbox:checked')).map(cb => cb.dataset.category);
-  if (categories.length === 0) return alert('请先选择要清理的桥接日志类别');
-  if (!confirm(`确定要清理选中的 ${categories.length} 个桥接日志类别吗？这只会移除 bridge.log 中对应类别的历史记录。`)) return;
+  if (categories.length === 0) return showToast('请先选择要清理的桥接日志类别');
+  if (!await confirmArticleTrashAction('确认清理', `确定要清理选中的 ${categories.length} 个桥接日志类别吗？这只会移除 bridge.log 中对应类别的历史记录。`, '确认清理', true)) return;
 
   closeBridgeLogSectionsModal();
   closeRuntimeLogsModal();
@@ -833,8 +885,8 @@ async function cleanSelectedBridgeLogSections() {
 
 async function cleanWholeBridgeLogFromFallback() {
   const bridgeFile = runtimeLogFilesCache.find(f => String(f.name || '').endsWith('bridge.log'));
-  if (!bridgeFile || !bridgeFile.path) return alert('没有找到 bridge.log 文件路径');
-  if (!confirm('确定要清空整个 bridge.log 吗？这只会清空历史桥接日志，不影响知识库数据。')) return;
+  if (!bridgeFile || !bridgeFile.path) return showToast('没有找到 bridge.log 文件路径', 'warning');
+  if (!await confirmArticleTrashAction('确认清理', '确定要清空整个 bridge.log 吗？这只会清空历史桥接日志，不影响知识库数据。', '确认清理', true)) return;
 
   closeBridgeLogSectionsModal();
   closeRuntimeLogsModal();
@@ -888,8 +940,8 @@ function updateSelectedLogCount() {
 
 async function cleanSelectedRuntimeLogs() {
   const paths = Array.from(document.querySelectorAll('.log-checkbox:checked')).map(cb => cb.dataset.path);
-  if (paths.length === 0) return alert('请先选择要清空的日志');
-  if (!confirm(`确定要清空选中的 ${paths.length} 个日志吗？这只会清空历史日志内容，不影响知识库数据。`)) return;
+  if (paths.length === 0) return showToast('请先选择要清空的日志');
+  if (!await confirmArticleTrashAction('确认清理', `确定要清空选中的 ${paths.length} 个日志吗？这只会清空历史日志内容，不影响知识库数据。`, '确认清理', true)) return;
 
   closeRuntimeLogsModal();
   const body = document.getElementById('storage-modal-body');
@@ -918,7 +970,7 @@ async function cleanSelectedRuntimeLogs() {
 }
 
 async function cleanAllRuntimeLogs() {
-  if (!confirm('确定要清空全部可清理日志吗？这只会清空 *.log 历史内容，不会清理 server.pid，也不影响知识库数据。')) return;
+  if (!await confirmArticleTrashAction('确认清理', '确定要清空全部可清理日志吗？这只会清空 *.log 历史内容，不会清理 server.pid，也不影响知识库数据。', '确认清理', true)) return;
   closeRuntimeLogsModal();
   doClean('runtime_logs');
 }

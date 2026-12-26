@@ -25,8 +25,6 @@
     folder: 'M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 2h18',
     minus: 'M5 12h14',
     pin: 'm14 3 7 7m-8-6-3 5-5 2 8 8 2-5 5-3M9 15l-6 6',
-    up: 'm6 15 6-6 6 6',
-    down: 'm6 9 6 6 6-6',
     grip: 'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',
     send: 'M12 20V4M5 11l7-7 7 7',
     stop: 'M7 6h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z',
@@ -145,7 +143,8 @@
         subtitle:'按内容拆分扫描合集，逐份重命名', scopes:[]}];
     }
     window.StellaWorkBuddy.workspacePins.configure(enabled && data.task_handoff && !data.welcome ? desktopActions() : [],data.agent);
-    window.StellaWorkBuddy.tasks?.configure(enabled && !!data.task_handoff, codex, codex ? data.model_preview : data.handoff_models, data.model_defaults);
+    window.StellaWorkBuddy.tasks?.configure(enabled && !!data.task_handoff, codex, codex ? data.model_preview : data.handoff_models,
+      data.model_defaults, !!permissions.case_materials);
     if (setup) {
       const state = data.embedding_model;
       setup.hidden = !(enabled && permissions.create_article &&

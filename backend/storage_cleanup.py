@@ -1,20 +1,23 @@
 """Operations dispatched by the storage management endpoint."""
 
+import asyncio
 import os
 import re
 import shutil
 import stat
+import threading
+from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 
 from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
 
-from .backup_management import backup_revision
+from .backup_management import backup_revision, backup_root
 from .storage_bridge_logs import _bridge_log_category_meta, _iter_bridge_log_blocks
 from .storage_inventory import (
     StorageInventory,
-    _storage_browser_runtime_cache_dirs,
+    _storage_browser_runtime_cache_root,
     _storage_format_size,
-    _storage_is_browser_runtime_cache,
     _storage_is_review_artifact,
     _storage_is_upload_file,
     _storage_is_within,
@@ -23,10 +26,24 @@ from .storage_inventory import (
 )
 
 
+_CACHE_TYPES = {"browser_runtime_cache", "safe_cache", "swift_cache"}
+_CACHE_LOCK = threading.Lock()
+
+
 async def execute_storage_cleanup(body, storage_inventory: StorageInventory, *, get_db, runtime_state):
     if not isinstance(body, dict):
         return {"ok": False, "message": "清理请求格式不正确"}
     cleanup_type = body.get("type")
+    if not isinstance(cleanup_type, str):
+        return {"ok": False, "message": "清理类型格式不正确"}
+    if cleanup_type == "cache_batch":
+        selected = body.get("categories")
+        if (set(body) != {"type", "categories"} or not isinstance(selected, list)
+                or not 1 <= len(selected) <= len(_CACHE_TYPES)
+                or any(not isinstance(key, str) or key not in _CACHE_TYPES for key in selected)
+                or len(set(selected)) != len(selected)):
+            return _cache_rejected("请选择可清理的缓存，不可重复选择或指定文件路径。")
+        return await _clean_caches(storage_inventory, runtime_state, selected)
     file_paths = body.get("paths", [])
     categories = body.get("categories", [])
     if not isinstance(file_paths, list) or not isinstance(categories, list):
@@ -42,14 +59,9 @@ async def execute_storage_cleanup(body, storage_inventory: StorageInventory, *, 
     if cleanup_type == "dist":
         return _clean_dist(kb_dir)
 
-    if cleanup_type == "browser_runtime_cache":
-        return await _clean_browser_runtime_cache(kb_dir, runtime_state)
-
-    if cleanup_type == "safe_cache":
-        return _clean_safe_cache(kb_dir, storage_inventory)
-
-    if cleanup_type == "swift_cache":
-        return _clean_swift_module_cache(kb_dir)
+    if cleanup_type in _CACHE_TYPES:
+        batch = await _clean_caches(storage_inventory, runtime_state, [cleanup_type])
+        return batch["results"][0] if batch["results"] else batch
 
     if cleanup_type == "temp_files":
         return _delete_selected_temporary_files(kb_dir, storage_inventory, body)
@@ -78,11 +90,8 @@ async def execute_storage_cleanup(body, storage_inventory: StorageInventory, *, 
     if cleanup_type == "bridge_log_sections":
         return _delete_bridge_log_sections(kb_dir, body, categories)
 
-    if cleanup_type == "uploads":
-        return _clean_uploads(kb_dir, storage_inventory, get_db)
-
-    if cleanup_type == "files":
-        return _delete_selected_uploads(kb_dir, storage_inventory, get_db, file_paths)
+    if cleanup_type in {"uploads", "files"}:
+        return _delete_article_uploads(storage_inventory, get_db, body)
 
     raise HTTPException(status_code=400, detail="无效的清理类型")
 
@@ -135,94 +144,123 @@ def _clean_dist(kb_dir):
     return {"ok": False, "message": "打包文件目录不存在"}
 
 
-async def _clean_browser_runtime_cache(kb_dir, runtime_state):
-    # The court integration owns the persistent Chrome/CDP session. Stop
-    # it first so Chrome cannot recreate the directories while this
-    # endpoint is removing them. The hook keeps storage management decoupled
-    # from the browser scheduler and preserves profile login data.
-    prepare_browser_cleanup = getattr(
-        runtime_state, "prepare_court_browser_runtime_cache_cleanup", None
-    )
-    if prepare_browser_cleanup:
-        try:
-            await prepare_browser_cleanup()
-        except Exception as exc:
-            return {
-                "ok": False,
-                "message": f"浏览器运行缓存清理已取消：无法先关闭受控法院浏览器（{exc}）",
-            }
-    deleted_dirs = 0
-    freed_bytes = 0
-    errors = []
-    for directory in _storage_browser_runtime_cache_dirs(kb_dir):
-        try:
-            if (not directory.is_dir() or directory.resolve() != directory
-                    or not _storage_is_browser_runtime_cache(directory, kb_dir)):
-                continue
-            size = sum(
-                item.stat().st_size for item in directory.rglob("*")
-                if item.is_file() and not item.is_symlink()
-            )
-            shutil.rmtree(directory)
-            freed_bytes += size
-            deleted_dirs += 1
-        except Exception as exc:
-            errors.append(f"{directory.name}: {exc}")
-    return {
-        "ok": not errors,
-        "message": (
-            f"已清理 {deleted_dirs} 个浏览器运行缓存目录，约释放 {_storage_format_size(freed_bytes)}；登录状态和下载文件未改动"
-            if not errors else
-            f"已清理 {deleted_dirs} 个目录，约释放 {_storage_format_size(freed_bytes)}；{len(errors)} 个失败：{'；'.join(errors)}"
-        ),
-        "freed": "browser_runtime_cache",
-        "count": deleted_dirs,
-        "bytes": freed_bytes,
-        "bytes_fmt": _storage_format_size(freed_bytes),
-    }
+def _cache_rejected(message):
+    return {"ok": False, "message": message, "count": 0, "bytes": 0,
+            "bytes_fmt": _storage_format_size(0), "results": []}
 
 
-def _clean_safe_cache(kb_dir, storage_inventory):
-    deleted_files = 0
-    freed_bytes = 0
-    errors = []
-    for path, size in storage_inventory.inventory_files(kb_dir):
-        if storage_inventory.category_for_path(path, kb_dir) != "safe_cache":
+def _cache_candidates(inventory, selected):
+    """Take one server-owned snapshot before stopping the court browser."""
+    backups = backup_root()
+    files = {key: [] for key in selected}
+    for path, _size, key in inventory.iter_classified_files():
+        if key not in files or backups in path.parents:
             continue
         try:
-            path.unlink()
-            freed_bytes += size
-            deleted_files += 1
-        except OSError as exc:
-            errors.append(f"{path.name}: {exc}")
-    return {
-        "ok": not errors,
-        "message": f"已清理 {deleted_files} 个缓存文件" + (f"，{len(errors)} 个失败" if errors else ""),
-        "freed": "safe_cache", "count": deleted_files, "bytes": freed_bytes,
-        "bytes_fmt": _storage_format_size(freed_bytes), "errors": errors,
-    }
+            files[key].append((path, backup_revision(path.lstat())))
+        except FileNotFoundError:
+            continue
+    return files
 
 
-def _clean_swift_module_cache(kb_dir):
-    swift_cache = kb_dir / ".swift-module-cache"
-    if swift_cache.exists() and swift_cache.is_dir():
+def _remove_cache_files(inventory, files, browser_error):
+    root = inventory.base_dir.resolve()
+    results = []
+    empty_dirs = set()
+    for key, candidates in files.items():
+        count = freed = skipped = 0
+        error = browser_error if key == "browser_runtime_cache" else ""
+        if error:
+            candidates = []
+        for path, revision in candidates:
+            try:
+                info = path.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or backup_revision(info) != revision or path.resolve(strict=True) != path
+                        or inventory.category_for_path(path, root) != key):
+                    skipped += 1
+                    continue
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except (OSError, RuntimeError):
+                skipped += 1
+                continue
+            freed += info.st_size
+            count += 1
+            if key == "browser_runtime_cache":
+                cache_root = _storage_browser_runtime_cache_root(path, root)
+            elif key == "swift_cache":
+                cache_root = root / ".swift-module-cache"
+            else:
+                continue
+            if cache_root in path.parents:
+                for parent in path.parents:
+                    empty_dirs.add(parent)
+                    if parent == cache_root:
+                        break
+        size = _storage_format_size(freed)
+        message = error or f"已清理 {count} 个缓存文件，共 {size}"
+        if skipped:
+            message += f"，另有 {skipped} 个文件已变化或无法删除，请刷新后核对"
+        results.append({"type": key, "freed": key, "ok": not error and not skipped,
+                        "count": count, "bytes": freed, "bytes_fmt": size, "message": message,
+                        "errors": [message] if error or skipped else []})
+
+    # Only prune empty, canonical cache directories. New files, links and
+    # unrecognized occupants must survive even in a recognized cache tree.
+    for directory in sorted(empty_dirs, key=lambda entry: len(entry.parts), reverse=True):
+        with suppress(OSError, RuntimeError):
+            if directory.resolve(strict=True) == directory:
+                directory.rmdir()
+    return results
+
+
+async def _clean_caches(inventory, runtime_state, selected):
+    if not _CACHE_LOCK.acquire(blocking=False):
+        return _cache_rejected("缓存正在清理，请稍后刷新。")
+    async with AsyncExitStack() as stack:
+        stack.callback(_CACHE_LOCK.release)
         try:
-            size = sum(
-                f.stat().st_size for f in swift_cache.rglob("*")
-                if f.is_file() and not f.is_symlink()
-            )
-            shutil.rmtree(swift_cache)
-            return {
-                "ok": True,
-                "message": f"Swift 编译缓存已清理，约释放 {_storage_format_size(size)}；需要时会自动重新生成",
-                "freed": "swift_cache",
-                "count": 1,
-                "bytes": size,
-                "bytes_fmt": _storage_format_size(size),
-            }
-        except Exception as exc:
-            return {"ok": False, "message": f"Swift 编译缓存清理失败：{exc}"}
-    return {"ok": False, "message": "Swift 编译缓存目录不存在"}
+            files = await run_in_threadpool(_cache_candidates, inventory, selected)
+        except (OSError, RuntimeError):
+            return _cache_rejected("无法核对缓存文件，本次未清理，请刷新后重试。")
+        browser_error = ""
+        if files.get("browser_runtime_cache"):
+            context = getattr(runtime_state, "court_browser_cache_cleanup_context", None)
+            prepare = getattr(runtime_state, "prepare_court_browser_runtime_cache_cleanup", None)
+            try:
+                if context:
+                    await stack.enter_async_context(context())
+                elif prepare:
+                    await prepare()
+                else:
+                    browser_error = "无法确认法院浏览器状态，已跳过浏览器缓存。"
+            except Exception as exc:
+                # This hook owns CDP and refuses to close a browser in use.
+                browser_error = f"已跳过浏览器缓存，无法关闭法院浏览器（{exc}）"
+        # A request may be cancelled again while waiting for the thread. Keep
+        # every wait shielded so both locks outlive the filesystem operations.
+        worker = asyncio.create_task(run_in_threadpool(_remove_cache_files, inventory, files, browser_error))
+        cancellation = None
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError as exc:
+                cancellation = exc
+        results = worker.result()
+        if cancellation is not None:
+            raise cancellation
+
+    count = sum(row["count"] for row in results)
+    total = sum(row["bytes"] for row in results)
+    size = _storage_format_size(total)
+    failed = sum(not row["ok"] for row in results)
+    message = f"已清理 {count} 个缓存文件，共 {size}"
+    if failed:
+        message += f"，{failed} 项未完全清理"
+    return {"ok": not failed, "message": message, "count": count, "bytes": total,
+            "bytes_fmt": size, "results": results}
 
 
 def _delete_selected_temporary_files(kb_dir, storage_inventory, body):
@@ -394,16 +432,21 @@ def _delete_history_backups(kb_dir, storage_inventory, body, file_paths):
                 raise ValueError
         except (OSError, ValueError):
             return {"ok": False, "message": "包含已变化或不可删除的备份，请刷新后核对"}
-        selected.append((path, info.st_size))
+        selected.append((path, backup_revision(info)))
     deleted = 0
     freed_bytes = 0
     errors = []
-    for path, size in selected:
+    for path, revision in selected:
         try:
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or path.resolve(strict=True) != path
+                    or backup_revision(info) != revision):
+                errors.append(f"{path.name}: 备份已变化，已跳过")
+                continue
             path.unlink()
             deleted += 1
-            freed_bytes += size
-        except OSError as exc:
+            freed_bytes += info.st_size
+        except (OSError, RuntimeError) as exc:
             errors.append(f"{path.name}: {exc}")
     if deleted == 0:
         return {"ok": False, "message": f"没有成功删除历史备份；请刷新页面后重试{('；' + '；'.join(errors)) if errors else ''}", "errors": errors}
@@ -471,94 +514,55 @@ def _delete_bridge_log_sections(kb_dir, body, categories):
     }
 
 
-def _clean_uploads(kb_dir, storage_inventory, get_db):
-    # 清理全部上传文件（含子目录）
-    uploads_dir = storage_inventory.upload_dir
-    if uploads_dir.exists():
-        all_files = [f for f in uploads_dir.rglob('*') if _storage_is_upload_file(f)
-                     and f.resolve() == f and storage_inventory.category_for_path(f, kb_dir) == "uploads"]
-        conn = get_db()
-        try:
-            associations = _storage_upload_associations(all_files, uploads_dir, storage_inventory.base_dir, conn)
-        finally:
-            conn.close()
-
-        deleted_files = []
-        errors = []
-        for f in all_files:
-            try:
-                size = f.stat().st_size
-                f.unlink()
-                deleted_files.append((f.resolve(), size))
-            except Exception as exc:
-                errors.append(f"{f.name}: {exc}")
-
-        deleted_paths = {path for path, _size in deleted_files}
-        deleted_article_ids = set()
-        for path in deleted_paths:
-            deleted_article_ids.update(associations.get(path, {}).get("ids", set()))
-        db_error = None
-        if deleted_article_ids:
-            try:
-                conn = get_db()
-                try:
-                    conn.executemany(
-                        "UPDATE articles SET source_localpath = NULL, source_filename = NULL WHERE id = ?",
-                        [(article_id,) for article_id in sorted(deleted_article_ids)],
-                    )
-                    conn.commit()
-                finally:
-                    conn.close()
-            except Exception as exc:
-                db_error = str(exc)
-                errors.append(f"数据库关联更新失败：{exc}")
-
-        freed_bytes = sum(size for _path, size in deleted_files)
-        return {
-            "ok": not errors,
-            "message": (
-                f"已清理 {len(deleted_files)} 个上传文件，释放 {_storage_format_size(freed_bytes)}"
-                if not errors else
-                f"已清理 {len(deleted_files)} 个上传文件，释放 {_storage_format_size(freed_bytes)}；{len(errors)} 个失败：{'；'.join(errors)}"
-            ),
-            "freed": "uploads",
-            "count": len(deleted_files),
-            "bytes": freed_bytes,
-            "bytes_fmt": _storage_format_size(freed_bytes),
-            "article_count": len(deleted_article_ids),
-            "errors": errors,
-            "database_error": db_error,
-        }
-    return {"ok": False, "message": "上传文件目录不存在"}
-
-
-def _delete_selected_uploads(kb_dir, storage_inventory, get_db, file_paths):
-    # 删除指定的文件
-    if not file_paths:
-        return {"ok": False, "message": "未指定要删除的文件"}
+def _delete_article_uploads(storage_inventory, get_db, body):
+    """Always review the entire selection before deleting any article originals."""
+    all_uploads = body["type"] == "uploads"
     uploads_root = storage_inventory.upload_dir.resolve()
-    requested_files = []
-    errors = []
-    if len(file_paths) > 200 or any(not isinstance(value, str) for value in file_paths):
-        return {"ok": False, "message": "请选择 1–200 个上传文件"}
-    for value in dict.fromkeys(file_paths):
-        path = Path(value)
-        if (not path.is_absolute() or path.resolve() != path or path == uploads_root
-                or not _storage_is_within(path, uploads_root) or not _storage_is_upload_file(path)
-                or storage_inventory.category_for_path(path, kb_dir) != "uploads"):
-            return {"ok": False, "message": "包含不可清理的文件，请刷新后核对"}
-        requested_files.append(path)
+    if all_uploads:
+        if not uploads_root.is_dir():
+            return {"ok": False, "message": "上传文件目录不存在"}
+        requested_files = list(storage_inventory.article_uploads())
+    else:
+        file_paths = body.get("paths", [])
+        if not 1 <= len(file_paths) <= 200 or any(not isinstance(value, str) for value in file_paths):
+            return {"ok": False, "message": "请选择 1–200 个上传文件"}
+        requested_files = [Path(value) for value in dict.fromkeys(file_paths)]
 
+    def original_info(path):
+        if (not path.is_absolute() or not _storage_is_within(path, uploads_root) or path == uploads_root
+                or path.resolve(strict=True) != path or not _storage_is_upload_file(path)
+                or storage_inventory.category_for_path(path, storage_inventory.base_dir) != "uploads"):
+            raise ValueError("包含不可清理的文件")
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("文件类型已变化")
+        return info
+
+    try:
+        versions = {str(p): backup_revision(original_info(p)) for p in requested_files}
+    except (ValueError, OSError, RuntimeError):
+        return {"ok": False, "message": "包含不可清理的文件，请刷新后核对"}
+    # Older clients omit revisions. New clients must match the exact preview,
+    # including the file set for the separate 'all article originals' action.
+    if "revisions" in body and body["revisions"] != versions:
+        return {"ok": False, "message": "预览后文件已变动，本次未删除，请刷新后核对"}
+
+    originals = {}
     conn = get_db()
     try:
-        associations = _storage_upload_associations(requested_files, storage_inventory.upload_dir, storage_inventory.base_dir, conn)
+        associations = _storage_upload_associations(
+            requested_files, storage_inventory.upload_dir, storage_inventory.base_dir, conn, originals=originals)
     finally:
         conn.close()
 
+    errors = []
     deleted_files = []
     for p in requested_files:
         try:
-            size = p.stat().st_size
+            info = original_info(p)
+            if backup_revision(info) != versions[str(p)]:
+                raise ValueError("预览后文件已变动")
+            size = info.st_size
             p.unlink()
             deleted_files.append((p, size))
         except Exception as exc:
@@ -568,32 +572,40 @@ def _delete_selected_uploads(kb_dir, storage_inventory, get_db, file_paths):
     deleted_article_ids = set()
     for path in deleted_paths:
         deleted_article_ids.update(associations.get(path, {}).get("ids", set()))
+    db_error = None
+    article_count = 0
     if deleted_article_ids:
         try:
             conn = get_db()
             try:
-                conn.executemany(
-                    "UPDATE articles SET source_localpath = NULL, source_filename = NULL WHERE id = ?",
-                    [(article_id,) for article_id in sorted(deleted_article_ids)],
+                # Another operation may have attached a replacement while the
+                # originals were being removed. Compare both nullable fields.
+                updated = conn.executemany(
+                    "UPDATE articles SET source_localpath = NULL, source_filename = NULL "
+                    "WHERE id = ? AND source_localpath IS ? AND source_filename IS ?",
+                    [(article_id, *originals[article_id]) for article_id in sorted(deleted_article_ids)],
                 )
                 conn.commit()
+                article_count = updated.rowcount
             finally:
                 conn.close()
         except Exception as exc:
+            db_error = str(exc)
             errors.append(f"数据库关联更新失败：{exc}")
 
     freed_bytes = sum(size for _path, size in deleted_files)
     return {
-        "ok": bool(deleted_files) and not errors,
+        "ok": (all_uploads or bool(deleted_files)) and not errors,
         "message": (
             f"已删除 {len(deleted_files)} 个文件，释放 {_storage_format_size(freed_bytes)}"
             if not errors else
             f"已删除 {len(deleted_files)} 个文件，释放 {_storage_format_size(freed_bytes)}；{len(errors)} 个失败：{'；'.join(errors)}"
         ),
-        "freed": "files",
+        "freed": body["type"],
+        "database_error": db_error,
         "count": len(deleted_files),
         "bytes": freed_bytes,
         "bytes_fmt": _storage_format_size(freed_bytes),
-        "article_count": len(deleted_article_ids),
+        "article_count": article_count,
         "errors": errors,
     }

@@ -276,7 +276,7 @@ def _child(root, relative):
     _check(isinstance(relative,str) and relative and not Path(relative).is_absolute() and
            ".." not in Path(relative).parts and "\\" not in relative, "成果路径无效。", 409)
     path = root / relative
-    _check(path.resolve() == path and path.is_relative_to(root) and path.is_file() and
+    _check(path.resolve() == path and root in path.parents and path.is_file() and
            path.stat().st_nlink == 1, "成果文件已移走或替换，请重新关联。",409)
     return path
 
@@ -321,11 +321,13 @@ class Delivery:
         _check(file.is_file(),"未找到当前账号的文书版本。",404)
         info = json.loads(file.read_text(encoding="utf-8"))
         _check(info["case_id"] == case_id and info["id"]==record_id, "案件归属已变化。",409)
-        root = case_files._bound_root(self.db, case_id)
-        _check(task_case_scope.binding(self.db, case_id)==info["binding"], "案件目录绑定已变化，请重新关联。",409)
-        output = get_case_folder_names(self.db,root)["ai_answer"]
-        folder = root / output / CATEGORY / info["series"] / ("初稿 %02d"%info["version"])
-        _check(folder.resolve()==folder and folder.is_dir() and folder.is_relative_to(root), "未找到原版本文件夹。",409)
+        with case_folder_lock:
+            root = case_files._bound_root(self.db, case_id)
+            _check(task_case_scope.binding(self.db, case_id)==info["binding"], "案件目录绑定已变化，请重新关联。",409)
+            output = get_case_folder_names(self.db,root)["ai_answer"]
+            folder = root / output / CATEGORY / info["series"] / ("初稿 %02d"%info["version"])
+            _check(folder.resolve()==folder and folder.is_dir() and root in folder.parents, "未找到原版本文件夹。",409)
+        info["output"] = output
         info["destination"] = folder.relative_to(root).as_posix()
         return info,folder
 
@@ -398,16 +400,11 @@ class Delivery:
     def publish(self, info, source, verify):
         _check(not info["missing"],"成果尚未齐全，请先补齐后保存。",409)
         case_id = info["case_id"]
-        root = case_files._bound_root(self.db,case_id,writable=True)
-        def bound():
-            return (task_case_scope.binding(self.db,case_id)==info["binding"]
-                    and get_case_folder_names(self.db,root)["ai_answer"]==info["output"])
-        _check(bound(),"案件或保存目录已变化，请重新核对。",409)
-        series = root / info["output"] / CATEGORY / info["series"]
-        _check(series.resolve()==series and series.is_relative_to(root), "请核对保存位置。",409)
         with case_folder_lock:
-            series.mkdir(exist_ok=True,parents=True)
-        with TemporaryDirectory(prefix=".起草-",dir=series) as name:
+            root = case_files._bound_root(self.db,case_id,writable=True)
+            _check(task_case_scope.binding(self.db,case_id)==info["binding"], "案件目录绑定已变化，未写入。",409)
+        # Stage on the same volume, outside the folder that settings can rename mid-copy.
+        with TemporaryDirectory(prefix=".起草-",dir=root) as name:
             staging = Path(name)
             for row in _files(info):
                 src = _child(source,row["file"])
@@ -417,13 +414,17 @@ class Delivery:
                 _check(word.digest(dest)==row["sha"], "写入过程中成果已改变，请刷新。",409)
             verify()
             with case_folder_lock:
-                _check(bound() and series.resolve()==series,"目录绑定已变化，未写入。",409)
+                _check(task_case_scope.binding(self.db,case_id)==info["binding"], "案件目录绑定已变化，未写入。",409)
+                output = get_case_folder_names(self.db,root)["ai_answer"]
+                series = root / output / CATEGORY / info["series"]
+                _check(series.resolve()==series and root in series.parents, "请核对保存位置。",409)
+                series.mkdir(exist_ok=True,parents=True)
                 version = info["version"]
                 target = series / ("初稿 %02d" % version)
                 while target.exists():
                     version += 1
                     target = series / ("初稿 %02d" % version)
-                record = dict(info,version=version,destination=target.relative_to(root).as_posix(),saved=True)
+                record = dict(info,output=output,version=version,destination=target.relative_to(root).as_posix(),saved=True)
                 record.pop("save_error",None)
                 directory = self.store / str(case_id)
                 directory.mkdir(parents=True,exist_ok=True,mode=0o700)

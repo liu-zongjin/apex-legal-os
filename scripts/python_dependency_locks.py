@@ -24,6 +24,7 @@ TARGETS = {
 }
 HEADER = '# Stella Python 3.12 dependency input SHA-256: '
 MACOS_DEPLOYMENT_TARGET = '12.0'
+PYTHON_VERSION = (3, 12)
 
 
 def lock_header(name):
@@ -45,9 +46,22 @@ def verify_lock(name):
     return path
 
 
+def check_python(*, venv=False, root=ROOT):
+    """Check the interpreter actually executing the install or running the service."""
+    if (sys.version_info[:2] != PYTHON_VERSION or sys.implementation.name != 'cpython'
+            or sys.maxsize <= 2**32):
+        raise ValueError(f'Stella 需要 64 位 CPython 3.12，当前为 {platform.python_implementation()} '
+                         f'{sys.version_info[0]}.{sys.version_info[1]}（{64 if sys.maxsize > 2**32 else 32} 位）。')
+    if venv:
+        # The executable itself can be a symlink to the base Python on macOS.
+        prefix = Path(sys.prefix).resolve()
+        expected = root / '.venv'
+        if prefix == Path(sys.base_prefix).resolve() or prefix != expected or not (expected / 'pyvenv.cfg').is_file():
+            raise ValueError('Stella 未使用本次安装的 Python 虚拟环境，已停止启动。')
+
+
 def current_target():
-    if sys.version_info[:2] != (3, 12):
-        raise ValueError('安装锁定依赖需要 Python 3.12。')
+    check_python()
     operating_system = {'darwin': 'macos', 'linux': 'linux', 'win32': 'windows'}.get(sys.platform)
     machine = {'arm64': 'arm64', 'aarch64': 'arm64', 'x86_64': 'x64', 'amd64': 'x64'}.get(
         platform.machine().lower()
@@ -89,15 +103,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument('--check', action='store_true', help='check all lock input fingerprints')
+    actions.add_argument('--check-python', action='store_true', help='validate a base interpreter')
+    actions.add_argument('--check-venv', action='store_true', help='validate this checkout’s runtime')
     actions.add_argument('--compile', action='store_true', help='regenerate all locks with uv')
     parser.add_argument('--upgrade', action='store_true', help='reevaluate versions when compiling locks')
     args = parser.parse_args()
     if args.upgrade and not args.compile:
         parser.error('--upgrade requires --compile')
     try:
-        if args.compile:
+        if args.check_python or args.check_venv:
+            check_python(venv=args.check_venv)
+            print(sys.executable)
+        elif args.compile:
             compile_locks(args.upgrade)
         elif args.check:
+            check_python()
+            if (ROOT / '.python-version').read_text(encoding='utf-8').strip() != '.'.join(map(str, PYTHON_VERSION)):
+                raise ValueError('.python-version 与 Stella 的运行环境要求不一致。')
             for name in TARGETS:
                 verify_lock(name)
             print(f'Python 3.12 依赖锁：{len(TARGETS)} 个目标与输入清单一致。')

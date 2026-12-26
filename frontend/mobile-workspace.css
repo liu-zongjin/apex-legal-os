@@ -1,0 +1,916 @@
+/* Phone workspace. A single vertical viewport owns the home feed. */
+@media screen and (max-width: 760px),
+       screen and (min-width: 761px) and (max-width: 1024px) and (max-height: 540px) and (orientation: landscape) {
+  html.stella-mobile[data-mobile-page="index"] body,
+  html.stella-mobile #tab-page-main {
+    background: var(--mobile-bg) !important;
+  }
+  html.stella-mobile #tab-page-main {
+    scroll-padding-top: calc(112px + env(safe-area-inset-top));
+    scroll-padding-bottom: var(--mobile-gap);
+  }
+  html.stella-mobile #tab-page-main > .topbar {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    grid-template-rows: auto auto !important;
+    gap: var(--apex-space-1) !important;
+    padding: calc(env(safe-area-inset-top) + var(--apex-space-1)) var(--mobile-gutter) var(--apex-space-2) !important;
+    height: auto !important;
+    min-height: 0 !important;
+    background: color-mix(in srgb, var(--mobile-bg) 85%, transparent) !important;
+    -webkit-backdrop-filter: blur(var(--apex-blur)) saturate(145%);
+    backdrop-filter: blur(var(--apex-blur)) saturate(145%);
+    box-shadow: none !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar .topbar-left {
+    grid-area: 1 / 1 !important;
+    width: auto !important;
+    min-width: 0 !important;
+    margin-inline-start: -10px;
+    gap: var(--apex-space-1) !important;
+    justify-content: flex-start !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar .sidebar-toggle {
+    width: 38px !important;
+    flex-basis: 38px !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar #page-title {
+    display: block !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    font-size: clamp(15px, 4.6vw, 20px) !important;
+    line-height: 1.35;
+    font-weight: 700 !important;
+    color: var(--apex-text) !important;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  html.stella-mobile #tab-page-main > .topbar .topbar-right {
+    --tool-width: clamp(36px, 11vw, var(--mobile-hit));
+    grid-area: 1 / 2 !important;
+    width: auto !important;
+    display: grid !important;
+    grid-template-columns: var(--tool-width) 52px repeat(3, var(--tool-width)) !important;
+    column-gap: 0 !important;
+    align-items: center;
+    margin-right: -4px;
+  }
+  html.stella-mobile #tab-page-main > .topbar .topbar-right > :is(.btn-icon, .btn-primary),
+  html.stella-mobile #tab-page-main > .topbar .density-trigger {
+    width: 100% !important;
+    min-width: 0 !important;
+    height: var(--mobile-hit) !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+  }
+  html.stella-mobile #tab-page-main > .topbar .topbar-right :is(.btn-icon, .tactile-add-label) svg,
+  html.stella-mobile #tab-page-main > .topbar .sidebar-toggle svg {
+    width: 19px !important;
+    height: 19px !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar .topbar-right .topbar-tactile-add {
+    background: transparent !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    order: 10 !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar .topbar-tactile-add :is(.tactile-add-outer, .tactile-add-inner, .tactile-add-label) {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    min-width: 0 !important;
+    width: 34px !important;
+    height: 34px !important;
+    font-size: 0 !important;
+    line-height: 0;
+    gap: 0 !important;
+    box-shadow: none !important;
+    border-radius: 50% !important;
+    background: var(--kb-theme-primary) !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar .search-bar {
+    grid-area: 2 / 1 / auto / -1 !important;
+    width: 100% !important;
+    max-width: none !important;
+    gap: var(--apex-space-2) !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar .search-input-wrap {
+    border: 1px solid var(--mobile-line) !important;
+    border-radius: 24px !important;
+    background: var(--mobile-card) !important;
+    padding-inline: var(--apex-space-3) var(--apex-space-2) !important;
+    box-shadow: var(--mobile-shadow) !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar .search-input-wrap:focus-within {
+    box-shadow: 0 0 0 3px var(--kb-theme-soft) !important;
+    border-color: var(--kb-theme-line) !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar #search-scope {
+    height: 36px !important;
+    border-radius: 0 var(--mobile-radius) var(--mobile-radius) 0 !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar #fuzzy-toggle-container {
+    padding: 0 !important;
+    width: auto !important;
+    max-width: none !important;
+    gap: var(--apex-space-1) !important;
+    background: none !important;
+    border: 0 !important;
+    flex-direction: column-reverse;
+  }
+  html.stella-mobile #tab-page-main > .topbar #fuzzy-toggle-container .toggle-text {
+    display: block !important;
+    color: var(--apex-text-secondary);
+    font-size: 11px;
+    line-height: 1;
+  }
+  html.stella-mobile #tab-page-main > .topbar #fuzzy-toggle-container .toggle-label {
+    flex: 0 0 22px;
+  }
+  html.stella-mobile #tab-page-main > .topbar #fuzzy-toggle {
+    top: -20px;
+    height: 44px;
+  }
+
+  /* One workbench with three configurable actions and its live figures. */
+  html.stella-mobile #tab-page-main .kb-home-workspace {
+    padding: var(--apex-space-1) var(--mobile-gutter) 0 !important;
+    background: none !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid {
+    display: flex !important;
+    flex-direction: column;
+    gap: 0 !important;
+    box-shadow: none !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid > * {
+    flex: none;
+    width: 100%;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    border-radius: var(--mobile-radius) !important;
+    border: 0 !important;
+    background: var(--mobile-card) !important;
+    box-shadow: var(--mobile-shadow) !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-hero {
+    border-radius: var(--mobile-radius) var(--mobile-radius) 0 0 !important;
+    padding: var(--apex-space-5) var(--mobile-gutter) var(--apex-space-4) !important;
+    background: radial-gradient(ellipse 75% 100% at 100% 0, var(--kb-theme-soft), transparent),
+                linear-gradient(160deg, var(--kb-theme-surface), var(--mobile-card) 70%) !important;
+    box-shadow: none !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-hero::after { content: none !important; }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-hero-copy {
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0;
+    flex: 1;
+  }
+  html.stella-mobile #tab-page-main .kb-home-hero .kb-home-kicker {
+    font-size: 12px !important;
+    line-height: 18px;
+    padding: 0 !important;
+    font-weight: 600 !important;
+    background: none !important;
+    letter-spacing: .04em;
+    margin: 0 0 var(--apex-space-1) !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-hero h2 {
+    color: var(--apex-text) !important;
+    font-size: clamp(22px, 6vw, 28px) !important;
+    font-weight: 720 !important;
+    line-height: 1.3 !important;
+    margin: 0 !important;
+    letter-spacing: -.025em;
+  }
+  html.stella-mobile #tab-page-main .home-workbench-switch {
+    z-index: 2;
+    inset: var(--apex-space-3) var(--mobile-gutter) auto auto;
+    gap: 0;
+    border-radius: 24px;
+    padding: 3px;
+    background: var(--mobile-fill);
+    color: var(--apex-text-secondary);
+  }
+  html.stella-mobile #tab-page-main .home-workbench-switch button {
+    width: 48px;
+    height: 34px;
+    background: transparent;
+    border-radius: inherit;
+    opacity: 1;
+    color: var(--apex-text-secondary);
+  }
+  html.stella-mobile #tab-page-main .home-workbench-switch button::before { font: 600 13px var(--apex-font-sans); }
+  html.stella-mobile #tab-page-main .home-workbench-switch [data-page="case"]::before { content: "案件"; }
+  html.stella-mobile #tab-page-main .home-workbench-switch [data-page="knowledge"]::before { content: "知识"; }
+  html.stella-mobile #tab-page-main .home-workbench-switch [aria-pressed="true"] {
+    background: var(--mobile-card);
+    color: var(--kb-theme-ink);
+    box-shadow: var(--apex-shadow-sm);
+  }
+  html.stella-mobile #tab-page-main .kb-home-hero .kb-home-actions {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: stretch;
+    width: 100%;
+    margin: var(--apex-space-4) 0 0;
+    gap: 6px !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-hero .kb-home-actions > button {
+    display: inline-flex !important;
+    flex: 1 1 auto !important;
+    justify-content: center;
+    align-items: center;
+    min-width: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: var(--mobile-hit) !important;
+    margin: 0 !important;
+    padding: 6px var(--apex-space-2) !important;
+    border-radius: var(--apex-radius-lg) !important;
+    border: 0 !important;
+    background: var(--mobile-fill) !important;
+    color: var(--apex-text) !important;
+    box-shadow: none !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-hero .kb-home-actions .btn-primary {
+    background: var(--kb-theme-primary) !important;
+    color: white !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-side {
+    order: 1;
+    border-radius: 0 0 var(--mobile-radius) var(--mobile-radius) !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-side .kb-home-overview {
+    height: auto !important;
+    padding: 0 var(--mobile-gutter) var(--apex-space-4);
+    background: none;
+    border: 0;
+  }
+  html.stella-mobile #tab-page-main .kb-home-side .kb-home-overview .kb-home-section-title {
+    padding: 0;
+    margin: 0;
+    min-height: 36px;
+    border: 0;
+    border-top: 1px solid var(--mobile-line);
+  }
+  html.stella-mobile #tab-page-main .kb-home-side .kb-home-section-title h3 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--apex-text-secondary);
+  }
+  html.stella-mobile #tab-page-main .kb-home-section-title > div > span { display: none !important; }
+  html.stella-mobile #tab-page-main .kb-home-side .kb-home-link-btn {
+    color: var(--kb-theme-ink) !important;
+    background: none !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    min-height: 36px;
+    font-size: 12px !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-side .kb-home-overview-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 0;
+    padding: 0;
+    margin: 0;
+    align-items: start;
+  }
+  html.stella-mobile #tab-page-main .kb-home-overview-grid > div {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 0 2px;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  html.stella-mobile #tab-page-main .kb-home-overview-grid strong {
+    font-size: clamp(16px, 4.5vw, 21px);
+    letter-spacing: -.025em;
+    line-height: 1.25;
+  }
+  html.stella-mobile #tab-page-main .kb-home-overview-grid strong:empty::before { content: "—"; }
+  html.stella-mobile #tab-page-main .kb-home-overview-grid span {
+    font-size: 12px;
+    line-height: 1.4;
+    margin-top: 3px;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid.home-has-image .kb-home-hero {
+    /* Preserve the configured image opacity, then protect the two title lines
+       over bright skies or dark foregrounds. */
+    background:
+      radial-gradient(ellipse 80% 72% at 15% 31%, color-mix(in srgb, var(--home-image-base) 52%, transparent), transparent),
+      linear-gradient(rgba(0,0,0,var(--home-overlay-opacity,.25)),rgba(0,0,0,var(--home-overlay-opacity,.25))),
+      var(--home-image) center / cover var(--home-image-base) !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid.home-has-image .kb-home-side {
+    background: var(--mobile-card) !important;
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid.home-has-image .kb-home-side .kb-home-overview :is(strong,h3) { color: var(--apex-text) !important; }
+  html.stella-mobile #tab-page-main .kb-home-grid.home-has-image .kb-home-side .kb-home-overview span { color: var(--apex-text-secondary) !important; }
+  html.stella-mobile #tab-page-main .kb-home-grid.home-has-image:not(.home-image-light) .kb-home-hero :is(h2,.kb-home-kicker) { color: white !important; }
+  html.stella-mobile #tab-page-main .kb-home-grid.home-has-image.home-image-light .kb-home-hero :is(h2,.kb-home-kicker) { color: #172131 !important; }
+
+  /* A reminder title shares neither its line nor its width with its due date. */
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-reminder-center {
+    order: 2;
+    padding: var(--apex-space-2) var(--mobile-gutter);
+    margin-top: var(--mobile-gap) !important;
+  }
+  html.stella-mobile #tab-page-main .kb-reminder-heading {
+    padding: 0;
+    margin: 0;
+    border: 0;
+    min-height: 36px;
+  }
+  html.stella-mobile #tab-page-main .kb-reminder-trigger {
+    min-height: 36px;
+    font-size: 16px;
+  }
+  html.stella-mobile #tab-page-main .kb-reminder-trigger::after {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin: 0 0 2px 5px;
+    transform: rotate(45deg);
+    border: solid var(--apex-text-secondary);
+    border-width: 1.5px 1.5px 0 0;
+  }
+  html.stella-mobile #tab-page-main .kb-reminder-list {
+    margin: 0;
+    max-height: min(216px, 36dvh);
+    overscroll-behavior: contain;
+  }
+  html.stella-mobile #tab-page-main .kb-reminder-list .kb-reminder-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--apex-space-2);
+    min-height: var(--mobile-hit);
+    padding: var(--apex-space-2) 0;
+    border-color: var(--mobile-line);
+  }
+  html.stella-mobile #tab-page-main .kb-reminder-list .kb-reminder-item.is-automation {
+    padding-inline: var(--apex-space-2);
+  }
+  html.stella-mobile #tab-page-main .kb-reminder-item .kb-reminder-copy {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  html.stella-mobile #tab-page-main .kb-reminder-item .kb-reminder-copy strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    font-weight: 560;
+    color: var(--apex-text);
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  html.stella-mobile #tab-page-main .kb-reminder-item .kb-reminder-time {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--apex-text-secondary);
+  }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-flow-card {
+    align-items: stretch;
+    order: 3;
+    margin-top: var(--mobile-gap) !important;
+    padding: var(--apex-space-2) var(--apex-space-3) !important;
+  }
+  html.stella-mobile #tab-page-main .mobile-flow-heading { display: none !important; }
+  html.stella-mobile #tab-page-main .kb-home-workspace #kb-workflow-bar {
+    width: 100%;
+    padding: 0 !important;
+    background: none !important;
+    gap: 0;
+  }
+  html.stella-mobile #tab-page-main #kb-workflow-bar .kb-workflow-right {
+    display: grid !important;
+    grid-template-columns: auto auto auto;
+    margin-top: var(--apex-space-1) !important;
+    padding-top: var(--apex-space-1);
+    border-top: 1px solid var(--mobile-line);
+    gap: 0 !important;
+  }
+  html.stella-mobile #tab-page-main #kb-workflow-bar .kb-workflow-right .kb-tool-btn {
+    border: none !important;
+    background: none !important;
+    padding: 0 3px !important;
+    min-width: 0;
+    font-size: 13px !important;
+    color: var(--apex-text) !important;
+    box-shadow: none !important;
+    min-height: 40px !important;
+  }
+  html.stella-mobile #tab-page-main #kb-workflow-bar .kb-workflow-right #home-recommend-toggle {
+    color: var(--kb-theme-ink) !important;
+  }
+
+  /* While typing, bring matches up but retain result actions and saved views. */
+  html.stella-mobile #tab-page-main:has(#search-input:not(:placeholder-shown))
+    :is(.kb-home-side, .kb-reminder-center, .mobile-article-heading, .kb-home-kicker, .kb-home-hero h2) {
+    display: none !important;
+  }
+  html.stella-mobile #tab-page-main:has(#search-input:not(:placeholder-shown)) .kb-home-grid .kb-home-hero {
+    border-radius: var(--mobile-radius) !important;
+    padding: var(--apex-space-2) !important;
+  }
+  html.stella-mobile #tab-page-main:has(#search-input:not(:placeholder-shown)) .kb-home-hero .kb-home-actions {
+    margin-top: 0;
+  }
+  html.stella-mobile #tab-page-main:has(#search-input:not(:placeholder-shown)) .kb-home-hero:has(.home-workbench-switch:not([hidden])) {
+    padding-top: 56px !important;
+  }
+  html.stella-mobile #tab-page-main:has(#search-input:not(:placeholder-shown)) .kb-home-hero:has(.home-workbench-switch:not([hidden])) .kb-home-kicker {
+    display: block !important;
+    position: absolute;
+    bottom: calc(100% + 12px);
+    inset-inline-start: var(--apex-space-2);
+  }
+  html.stella-mobile #tab-page-main :is(.knowledge-search-feedback, .authoritative-search-fallback, .law-search-guide, .bulk-action-bar) {
+    margin: var(--apex-space-2) var(--mobile-gutter);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  html.stella-mobile #tab-page-main .bulk-action-bar {
+    flex-wrap: wrap;
+    height: auto;
+    gap: var(--apex-space-1);
+  }
+  html.stella-mobile #tab-page-main .bulk-action-bar button { min-height: 36px; }
+  html.stella-mobile #tab-page-main .mobile-article-heading {
+    padding: var(--apex-space-2) var(--mobile-gutter) 0 !important;
+    background: none !important;
+  }
+  html.stella-mobile #tab-page-main .mobile-article-heading small { display: none; }
+  html.stella-mobile #tab-page-main .mobile-article-heading span { font-weight: 680; font-size: 18px; }
+  html.stella-mobile #tab-page-main .mobile-article-heading button {
+    height: var(--mobile-hit);
+    border: none !important;
+    background: none !important;
+    color: var(--kb-theme-ink) !important;
+    padding: 0 var(--apex-space-1);
+  }
+  html.stella-mobile body #tab-page-main #article-grid.list-view {
+    background: none !important;
+    padding: var(--apex-space-2) var(--mobile-gutter) var(--mobile-gap) !important;
+    gap: var(--mobile-gap) !important;
+    scroll-margin-top: var(--apex-space-2);
+  }
+  html.stella-mobile #tab-page-main #article-grid.list-view > .article-card-list {
+    display: grid !important;
+    padding: var(--apex-space-4) var(--mobile-gutter) var(--apex-space-2) !important;
+    gap: var(--apex-space-2) !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    border-radius: var(--mobile-radius) !important;
+    border: none !important;
+    box-shadow: var(--mobile-shadow) !important;
+    background: var(--mobile-card) !important;
+  }
+  html.stella-mobile #tab-page-main #article-grid .article-card-list::after { content: none !important; }
+  html.stella-mobile #article-grid .article-card-list .card-title {
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    line-height: 1.45 !important;
+    font-weight: 660 !important;
+    color: var(--apex-text) !important;
+  }
+  html.stella-mobile #article-grid .article-card-list .card-summary {
+    color: var(--apex-text-secondary) !important;
+    font-size: 14px !important;
+  }
+  html.stella-mobile .density-compact #tab-page-main #article-grid .card-summary { -webkit-line-clamp: 1 !important; }
+  html.stella-mobile .density-comfortable #tab-page-main #article-grid .card-summary { -webkit-line-clamp: 4 !important; }
+  html.stella-mobile #article-grid .article-metadata-bar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--apex-space-1);
+  }
+  html.stella-mobile #article-grid .article-tag-row:has(.article-tag-items:empty) { display: none; }
+  html.stella-mobile #article-grid .article-reader-provenance {
+    padding: 0;
+    border: 0;
+    min-height: 24px;
+    font-size: 12px;
+    color: var(--apex-text-secondary);
+  }
+  html.stella-mobile #article-grid .article-reader-provenance .meta-tag {
+    padding: 0;
+    color: inherit;
+    background: none;
+    font-size: inherit;
+  }
+  html.stella-mobile #article-grid .article-reader-provenance .meta-tag.date { order: 1; }
+  html.stella-mobile #tab-page-main #article-grid .card-list-right {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    grid-template-areas: "actions status" !important;
+    padding-top: var(--apex-space-1) !important;
+    border-color: var(--mobile-line) !important;
+    order: 2;
+  }
+  html.stella-mobile #tab-page-main #article-grid .card-actions { justify-self: start; justify-content: start; }
+  html.stella-mobile #tab-page-main #article-grid :is(.card-pin,.article-select-inline) {
+    width: 40px !important;
+    height: 40px !important;
+    flex-basis: 40px !important;
+  }
+  html.stella-mobile #tab-page-main #article-grid .card-status-select {
+    width: 90px !important;
+    max-width: 100% !important;
+    padding-inline: var(--apex-space-2) !important;
+    color: var(--apex-text) !important;
+    background-color: var(--mobile-fill) !important;
+    border: 0 !important;
+  }
+  html.stella-mobile #tab-page-main #floating-pagination {
+    position: relative !important;
+    inset: auto !important;
+    transform: none !important;
+    flex: none;
+    margin: 0 auto var(--mobile-gap) !important;
+    width: calc(100% - 2 * var(--mobile-gutter)) !important;
+    border: none !important;
+    border-radius: var(--mobile-radius) !important;
+    background: var(--mobile-card) !important;
+    box-shadow: var(--mobile-shadow) !important;
+  }
+  html.stella-mobile #tab-page-main #floating-pagination #fp-page-size-select {
+    width: 56px !important;
+    padding: 0 4px !important;
+    font-size: 14px;
+  }
+  html.stella-mobile #tab-page-main #fp-pages {
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+  html.stella-mobile #tab-page-main #fp-pages .fp-page-btn {
+    width: auto !important;
+    min-width: clamp(28px,9vw,36px) !important;
+    flex: 0 0 auto !important;
+    padding-inline: 4px !important;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    html.stella-mobile #tab-page-main > .topbar { background: var(--mobile-bg) !important; }
+  }
+}
+
+@media screen and (max-width: 344px) {
+  html.stella-mobile #tab-page-main > .topbar .topbar-left { gap: 0 !important; }
+  html.stella-mobile #tab-page-main > .topbar .topbar-right {
+    grid-template-columns: var(--tool-width) 48px repeat(3, var(--tool-width)) !important;
+  }
+}
+
+@media screen and (max-width: 760px) {
+  /* The floating navigation and each active child occupy separate viewports. */
+  html.stella-mobile body #tab-bar.tab-bar,
+  html.stella-mobile body:has(.tab-page.active[data-tab-type]) #tab-bar.tab-bar {
+    border-radius: 28px !important;
+    background: var(--mobile-glass) !important;
+    border: 1px solid var(--apex-glass-border) !important;
+    box-shadow: 0 0 0 1px var(--mobile-line), 0 8px 24px -10px #15213432 !important;
+    padding-inline: var(--apex-space-2) !important;
+    -webkit-backdrop-filter: blur(var(--apex-blur)) saturate(145%) !important;
+    backdrop-filter: blur(var(--apex-blur)) saturate(145%) !important;
+  }
+  html.stella-mobile #tab-bar .tab-bar-actions {
+    border-color: var(--mobile-line) !important;
+    padding-inline-start: var(--apex-space-1) !important;
+    gap: 2px !important;
+  }
+  html.stella-mobile #tab-bar .tab-bar-actions > button:not([hidden]) {
+    height: 40px !important;
+    border-radius: 50% !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    border: 0 !important;
+  }
+  html.stella-mobile #tab-bar .tab-bar-actions #tools-anchor .assist-island-trigger {
+    border-radius: 50% !important;
+    border: none !important;
+    background: var(--mobile-fill) !important;
+    box-shadow: none !important;
+  }
+  html.stella-mobile #tab-bar .tab-bar-actions #tab-bar-close-all-btn:disabled { display: none !important; }
+  html.stella-mobile #tab-bar #tab-bar-tabs .tab-case-home-entry,
+  html.stella-mobile body.main-tab-active #tab-bar .tab-bar-actions #tab-bar-home-btn {
+    background: var(--kb-theme-soft) !important;
+    color: var(--kb-theme-ink) !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    border-radius: 24px !important;
+  }
+  html.stella-mobile #tab-bar #tab-bar-tabs .tab-case-home-entry { width: 100%; max-width: 188px; }
+  html.stella-mobile #tab-bar #tab-bar-tabs { min-width: 0; }
+  html.stella-mobile #tab-bar .tab-bar-actions #tab-bar-home-btn svg { width: 18px; height: 18px; }
+  html.stella-mobile #open-pages-overview .open-pages-group-close {
+    display: grid;
+    place-items: center;
+    width: var(--mobile-hit);
+    height: var(--mobile-hit);
+  }
+  html.stella-mobile #open-pages-overview .open-pages-overview-brand { display: none; }
+  html.stella-mobile #open-pages-overview .open-pages-overview-categories:empty { display: none; }
+  html.stella-mobile #open-pages-overview .open-pages-category-empty { min-height: 144px; color: white; }
+  html.stella-mobile #sidebar.sidebar {
+    background: var(--mobile-bg) !important;
+    color: var(--apex-text) !important;
+  }
+  html.stella-mobile #sidebar .sidebar-footer {
+    padding-inline: var(--mobile-gutter) !important;
+    background: var(--mobile-glass) !important;
+  }
+  html.stella-mobile #sidebar .sidebar-mobile-close {
+    background: var(--mobile-card) !important;
+    color: var(--apex-text) !important;
+    border: 1px solid var(--mobile-line);
+    box-shadow: var(--mobile-shadow) !important;
+  }
+  html.stella-mobile #sidebar :is(.directory-search-field input, .directory-search-input) { font-size: 16px; }
+
+  /* Fullscreen efficiency center: fixed navigation over an inset list. */
+  html.stella-mobile .tools-mobile-fullscreen #tools-popup-categories {
+    display: grid;
+    grid-template-columns: 1.65fr repeat(4, minmax(0,1fr));
+    padding-inline: var(--mobile-gutter);
+    gap: var(--apex-space-1);
+  }
+  html.stella-mobile #tools-popup-categories button {
+    padding-inline: 2px;
+    white-space: nowrap;
+    color: var(--apex-text);
+    background: var(--mobile-fill);
+    border-radius: var(--apex-radius-lg);
+  }
+  html.stella-mobile .tools-mobile-fullscreen #tools-popup-list {
+    background: var(--mobile-bg);
+    padding-inline: var(--mobile-gutter);
+  }
+  html.stella-mobile .tools-mobile-fullscreen .tools-popup-group-list:not(:has(.is-editing)) {
+    grid-template-columns: repeat(auto-fit, minmax(min(158px,100%), 1fr));
+  }
+  html.stella-mobile .tools-mobile-fullscreen .tools-popup-item:not(.is-editing) {
+    background: var(--mobile-card) !important;
+    border: 0 !important;
+    border-radius: var(--mobile-radius) !important;
+    box-shadow: var(--mobile-shadow);
+    min-height: 76px !important;
+    align-items: center;
+  }
+  html.stella-mobile .tools-mobile-fullscreen .tools-popup-col-title { font-size: 15px; color: var(--apex-text); }
+  html.stella-mobile .tools-mobile-fullscreen .tools-popup-item-body strong { font-size: 14px !important; line-height: 1.35 !important; }
+  html.stella-mobile .tools-mobile-fullscreen .tools-popup-item-body small { font-size: 12px !important; }
+  html.stella-mobile .settings-modal .settings-modal-body {
+    background: var(--mobile-bg) !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding-bottom: max(var(--apex-space-6), env(safe-area-inset-bottom));
+  }
+  html.stella-mobile .settings-modal .settings-section.active:not([data-settings-static]) {
+    background: var(--mobile-card);
+    box-shadow: var(--mobile-shadow);
+    border-radius: var(--mobile-radius);
+  }
+  html.stella-mobile .settings-modal .settings-sidebar .settings-nav-item {
+    min-height: var(--mobile-hit);
+    padding-inline: var(--apex-space-3);
+  }
+  html.stella-mobile .settings-modal #settings-home-workbench :is(.home-segment,.home-settings-actions) {
+    display: flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  html.stella-mobile .settings-modal #settings-home-workbench .home-segment button {
+    flex: 1 0 auto;
+    padding-inline: var(--apex-space-2);
+    min-height: 36px;
+  }
+  html.stella-mobile .settings-modal #settings-home-workbench .home-settings-row {
+    padding: var(--apex-space-3);
+    gap: var(--apex-space-2);
+  }
+  html.stella-mobile .settings-modal #settings-home-workbench .home-action-menu { width: 100%; }
+  html.stella-mobile .settings-modal .settings-search-label input { font-size: 16px; }
+  html.stella-mobile .modal-overlay > .modal:not(.settings-modal) {
+    max-width: calc(100vw - var(--apex-space-4));
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--apex-space-4));
+    border-radius: var(--mobile-radius);
+  }
+  html.stella-mobile .modal :is(.modal-header,.modal-footer) {
+    flex-shrink: 0;
+    min-width: 0;
+  }
+  html.stella-mobile .modal .modal-footer { flex-wrap: wrap; }
+  html.stella-mobile #submit-modal-card .submit-source-tabs { background: var(--mobile-bg); }
+
+  /* Reading surfaces and the AI composer use their own scrolling controls. */
+  html.stella-mobile .tab-article-detail .tab-article-toolbar {
+    padding-inline: var(--mobile-gutter);
+    padding-top: max(var(--apex-space-2), env(safe-area-inset-top));
+    background: var(--mobile-glass) !important;
+  }
+  html.stella-mobile .tab-article-toolbar .tab-article-toolbar-left { min-width: 0; }
+  html.stella-mobile .tab-article-toolbar .tab-article-title { overflow-wrap: anywhere; }
+  html.stella-mobile .tab-article-toolbar .detail-search-input { font-size: 16px; }
+  html.stella-mobile .tab-article-detail .article-reading-actions {
+    box-shadow: var(--mobile-shadow);
+    background: var(--mobile-glass);
+    border: 1px solid var(--mobile-line);
+    border-radius: var(--mobile-radius);
+  }
+  html.stella-mobile .tab-article-detail .article-reading-action { min-height: 36px; }
+  html.stella-mobile .mn-workspace {
+    --mn-canvas: var(--mobile-bg);
+    --mn-depth: var(--mobile-shadow);
+    --mn-line: var(--mobile-line);
+  }
+  html.stella-mobile .mn-workspace .mn-head { background: var(--mobile-glass); padding-inline: var(--mobile-gutter); }
+  html.stella-mobile .mn-workspace .mn-find input { font-size: 16px; }
+  html.stella-mobile #ask-panel .ask-chat-area {
+    padding-inline: var(--mobile-gutter) !important;
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+  html.stella-mobile #ask-panel .ask-welcome {
+    width: 100%;
+    min-height: 0;
+    height: auto;
+    flex: none;
+    gap: var(--apex-space-2);
+    padding: var(--apex-space-4) 0;
+    margin-block: auto;
+  }
+  html.stella-mobile #ask-panel:not(.case-ai-mode) .ask-welcome :is(.ask-welcome-logo,.ask-welcome-badge) {
+    width: min(150px, 45vw);
+    height: min(72px, 10dvh);
+  }
+  html.stella-mobile #ask-panel .ask-welcome p {
+    font-size: 15px;
+    margin: 0;
+    line-height: 1.5;
+    text-wrap: balance;
+  }
+  html.stella-mobile #ask-panel .ask-suggestion-grid {
+    width: min(100%, 360px);
+    gap: var(--apex-space-2);
+    margin-top: var(--apex-space-2);
+  }
+  html.stella-mobile #ask-panel .ask-suggestion-grid button {
+    min-height: var(--mobile-hit);
+    height: auto;
+    padding: var(--apex-space-2);
+    font-size: 14px;
+  }
+  html.stella-mobile #ask-panel .ask-shortcut-hint { display: none; }
+  html.stella-mobile #ask-panel .ask-input-area {
+    padding: var(--apex-space-2) var(--mobile-gutter) max(var(--apex-space-3), env(safe-area-inset-bottom)) !important;
+  }
+  html.stella-mobile #ask-panel .ask-composer-card .ask-input {
+    font-size: 16px;
+    min-height: 58px !important;
+    max-height: 20dvh;
+  }
+  html.stella-mobile #ask-panel #ask-send-btn { width: 38px; height: 38px; }
+  html.stella-mobile #ask-panel .ask-file-actions .ask-file-action { min-height: 34px; }
+  @media (max-height: 650px) {
+    html.stella-mobile #ask-panel .ask-welcome { margin: 0 auto; padding-block: 0; }
+    html.stella-mobile #ask-panel .ask-welcome .ask-welcome-badge { display: none; }
+    html.stella-mobile #ask-panel .ask-chat-area { padding-block: var(--apex-space-2) !important; }
+    html.stella-mobile #ask-panel .ask-panel-hint { max-height: 16dvh; overflow: auto; }
+  }
+  /* 法答网 uses a separate HTML entry. Keep topic navigation above the answers. */
+  html.stella-mobile[data-mobile-page="fada_wang_search"] body { background: var(--mobile-bg); }
+  html.stella-mobile #headerSearchContainer {
+    padding: var(--apex-space-4) var(--mobile-gutter);
+    border: 0;
+    border-radius: var(--mobile-radius);
+    box-shadow: var(--mobile-shadow);
+    background: var(--mobile-card);
+  }
+  html.stella-mobile #headerSearchContainer .search-controls { gap: var(--apex-space-2); flex-wrap: wrap; }
+  html.stella-mobile #headerSearchContainer #searchInput { font-size: 16px; }
+  html.stella-mobile #topicOverview {
+    display: flex;
+    gap: var(--apex-space-2);
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    padding: var(--apex-space-1);
+    margin-block: var(--apex-space-2);
+  }
+  html.stella-mobile #topicOverview .topic-chip {
+    flex: none;
+    white-space: nowrap;
+    scroll-snap-align: start;
+    min-height: var(--mobile-hit);
+    border: 0;
+    border-radius: 24px;
+    gap: var(--apex-space-3);
+  }
+  html.stella-mobile #results .qa-card {
+    padding: var(--apex-space-4);
+    border: 0;
+    border-radius: var(--mobile-radius);
+    box-shadow: var(--mobile-shadow);
+  }
+}
+
+/* Give short, wide phones one search row and keep pagination in the feed.
+   The existing tab and sidebar logic still owns the boundary at 768px. */
+@media screen and (min-width: 600px) and (max-width: 1024px) and (max-height: 540px) and (orientation: landscape) {
+  /* Keep the entire sidebar and each embedded page inside the safe area. */
+  html.stella-mobile :is(#tab-bar.tab-bar, #tab-content-area) {
+    margin-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+  @media (min-width: 769px) {
+    html.stella-mobile #sidebar { margin-inline-start: env(safe-area-inset-left, 0px); }
+  }
+  @media (min-width: 761px) {
+    html.stella-mobile #tab-content-area { margin-bottom: env(safe-area-inset-bottom, 0px); }
+  }
+  html.stella-mobile #tab-page-main { scroll-padding-top: 64px; }
+  html.stella-mobile #tab-page-main > .topbar {
+    display: grid !important;
+    grid-template-columns: 112px minmax(0, 1fr) 204px !important;
+    grid-template-rows: auto !important;
+    padding-inline: var(--apex-space-3) !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar .topbar-left {
+    max-width: 126px;
+    overflow: hidden;
+  }
+  @media (min-width: 769px) and (max-width: 920px) {
+    /* The expanded sidebar already names the current collection. */
+    html.stella-mobile body:not(.sidebar-collapsed) #tab-page-main > .topbar {
+      grid-template-columns: 30px minmax(0, 1fr) 204px !important;
+    }
+    html.stella-mobile body:not(.sidebar-collapsed) #tab-page-main > .topbar #page-title {
+      display: none !important;
+    }
+  }
+  html.stella-mobile #tab-page-main > .topbar .search-bar {
+    grid-area: 1 / 2 !important;
+    min-width: 0 !important;
+    height: var(--mobile-hit) !important;
+    display: grid !important;
+    grid-template-columns: minmax(0,1fr) auto !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar .search-input-wrap {
+    min-width: 0 !important;
+    width: 100% !important;
+    gap: 2px;
+  }
+  html.stella-mobile #tab-page-main > .topbar #search-input {
+    min-width: 0 !important;
+    text-overflow: ellipsis;
+  }
+  html.stella-mobile #tab-page-main > .topbar .topbar-right {
+    --tool-width: 38px;
+    height: var(--mobile-hit) !important;
+    grid-area: 1 / 3 !important;
+  }
+  html.stella-mobile #tab-page-main > .topbar #topbar-explore-btn { grid-area: 1 / 1 !important; }
+  html.stella-mobile #tab-page-main > .topbar #density-menu { grid-area: 1 / 2 !important; }
+  html.stella-mobile #tab-page-main > .topbar #theme-toggle-btn { grid-area: 1 / 3 !important; }
+  html.stella-mobile #tab-page-main > .topbar #sort-toggle-btn { grid-area: 1 / 4 !important; }
+  html.stella-mobile #tab-page-main > .topbar .topbar-tactile-add { grid-area: 1 / 5 !important; }
+  html.stella-mobile #tab-page-main > .topbar .density-trigger > span { display: none; }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-hero { padding-block: var(--apex-space-3) !important; }
+  html.stella-mobile #tab-page-main .kb-home-hero .kb-home-actions { margin-top: var(--apex-space-2); }
+  html.stella-mobile #tab-page-main .kb-home-grid .kb-home-hero h2 { font-size: 22px !important; }
+  html.stella-mobile #tab-page-main .kb-home-side .kb-home-overview-grid strong { font-size: 18px; }
+  html.stella-mobile #tab-page-main .kb-home-grid { border: 0 !important; background: none !important; }
+  html.stella-mobile #tab-page-main .kb-home-workspace #kb-workflow-bar { flex-wrap: wrap; }
+  html.stella-mobile #tab-page-main #kb-workflow-bar .kb-workflow-right { margin-inline-start: auto; border: 0; }
+  html.stella-mobile #tab-page-main #article-grid .card-list-right {
+    display: flex !important;
+    width: 100% !important;
+    max-width: none !important;
+    flex-direction: row !important;
+    justify-content: space-between !important;
+    grid-column: 1 / -1;
+    align-items: center;
+  }
+  html.stella-mobile #tab-page-main #article-grid .article-metadata-bar { grid-template-columns: minmax(0,1fr) minmax(210px,1fr); }
+  html.stella-mobile #tab-page-main #floating-pagination { max-width: 100% !important; }
+  html.stella-mobile #tab-page-main #fp-pages { display: flex; }
+  html.stella-mobile #tab-page-main #article-grid.list-view { padding-bottom: var(--mobile-gap) !important; }
+  html.stella-mobile #tab-page-main #article-grid .card-list-left { min-width: 0; }
+  html.stella-mobile #tab-page-main #article-grid .card-title { text-overflow: initial !important; }
+  html.stella-mobile #tab-page-main #article-grid .card-list-meta { display: contents; }
+}

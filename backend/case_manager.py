@@ -556,16 +556,19 @@ def register_case_manager_routes(
             calendar.auto_sync_if_enabled("appeal", item_id)
 
     @app.get("/case-manager")
-    def case_manager_page():
-        return FileResponse(
-            str(frontend_dir / "case-manager.html"),
-            headers={
-                "Cache-Control": "no-cache, no-store, must-revalidate",
-                "Pragma": "no-cache",
-                "X-APEX-Shell-Version": PWA_SHELL_VERSION,
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
+    def case_manager_page(request: Request):
+        headers = {
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "X-APEX-Shell-Version": PWA_SHELL_VERSION,
+            "X-Content-Type-Options": "nosniff",
+        }
+        page = frontend_dir / "case-manager.html"
+        if hasattr(request.app.state, 'phone_sync'):
+            from .phone_sync import render_page
+            content = render_page(page.read_text(encoding='utf-8'), request)
+            return Response(content, media_type='text/html', headers=headers)
+        return FileResponse(str(page), headers=headers)
 
     @app.get("/case-manager-sw.js")
     def case_manager_service_worker():
@@ -773,7 +776,7 @@ def register_case_manager_routes(
         from .performance_monitor import measure_phase
         cleanup_deleted_cases()
         with measure_phase('case-snapshot'), read_snapshot(get_db):
-            snapshot = build_case_manager_offline_snapshot()
+            snapshot = build_case_manager_offline_snapshot(phone=bool(request.scope.get('stella.phone')))
         if request.headers.get("x-stella-snapshot-validation") != "1":
             return snapshot
 
@@ -790,12 +793,15 @@ def register_case_manager_routes(
         response.headers["ETag"] = etag
         return response
 
-    def build_case_manager_offline_snapshot():
+    def build_case_manager_offline_snapshot(*, phone=False):
         from .case_snapshot import build_details
         with get_db() as snapshot_conn:
             status_ids = {}
             list_updated_at = {}
             for status in ('active', 'archived', 'trash'):
+                if phone and status == 'trash':
+                    status_ids[status] = []
+                    continue
                 where, args = case_status_where(status)
                 rows = snapshot_conn.execute(
                     f"SELECT id, {case_list_updated_at_sql()} AS list_updated_at FROM case_manager_cases WHERE {where} AND COALESCE(case_kind,'ordinary')<>'series_child' ORDER BY CASE WHEN ?='active' THEN COALESCE(pinned,0) ELSE 0 END DESC,datetime(list_updated_at) DESC,id DESC LIMIT 5000",
@@ -833,14 +839,14 @@ def register_case_manager_routes(
             "prepaid_expenses": prepaid_expense_offline_snapshot(get_db),
             "events": all_events,
             "options": {**case_options(), **reminder_options()},
-            "court_online": court_online_offline_snapshot(),
+            "court_online": {} if phone else court_online_offline_snapshot(),
         }
 
     @app.post("/api/case-manager/cases")
     async def create_case(request: Request):
         return get_case_detail(save_case_record(await request.json()))
 
-    def save_case_record(body: Dict[str, Any], *, on_new_case=None) -> int:
+    def save_case_record(body: Dict[str, Any], *, on_new_case=None, lookup_creation=None) -> int:
         requested_stage = norm(body.get("current_stage"))
         if not requested_stage and body.get("stage_selection_explicit") is not True:
             requested_stage = next(
@@ -851,6 +857,12 @@ def register_case_manager_routes(
             if body.get("require_new_case") or on_new_case:
                 # Keep the name check and ensure_case's lookup in one write transaction.
                 conn.execute("BEGIN IMMEDIATE")
+                # An add-only importer can replay the original receipt before
+                # checking the name, even if the user has since renamed the case.
+                if lookup_creation:
+                    previous_id = lookup_creation(conn)
+                    if previous_id is not None:
+                        return previous_id
             existing_case = db_get_case(conn, norm(body.get("title")))
             if existing_case and (body.get("require_new_case") or on_new_case):
                 raise HTTPException(status_code=409, detail="已存在同名案件，请修改案件名称后保存，避免覆盖原案件及文件夹绑定")

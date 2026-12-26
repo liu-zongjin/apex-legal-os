@@ -54,3 +54,9 @@ html.dark-mode .check-row:hover,html[data-theme="dark"] .check-row:hover{backgro
 html.dark-mode .check-files button,html[data-theme="dark"] .check-files button{background:rgba(48,51,59,.82);border-color:rgba(255,255,255,.05)}html.dark-mode .check-files .check-file-remove,html[data-theme="dark"] .check-files .check-file-remove{background:transparent;color:var(--apex-text-secondary)}html.dark-mode .check-files .check-file-remove:hover,html[data-theme="dark"] .check-files .check-file-remove:hover{background:rgba(255,90,90,.12);color:#ff8b86}
 @media(prefers-reduced-transparency:reduce){.case-bar{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--apex-surface)}}
 @media(prefers-reduced-motion:reduce){.check-row,.button{transition:none}}
+#editRows {
+  display:grid; grid-template-columns:minmax(0,1fr);
+  gap:var(--apex-space-2); margin-block:var(--apex-space-3);
+}
+#editRows .edit-item { margin:0; flex-wrap:nowrap; }
+#editRows .row-input { min-width:0; }

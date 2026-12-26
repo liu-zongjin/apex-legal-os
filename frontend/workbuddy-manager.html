@@ -5,34 +5,37 @@
   <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>AI扩展任务中心</title>
-  <link rel="stylesheet" href="/static/style.min.css?v=8048def1692ad22d">
+  <link rel="stylesheet" href="/static/style.min.css?v=78a4bcae5c1fa444">
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/settings-return.css?v=3">
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=231e363f6a1e53fe">
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=01837e4edce9026e">
   <script src="/static/color-theme.js?v=9"></script>
   <script defer src="/static/settings-return.js?v=2"></script>
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
   <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
   <script defer src="/static/apex-file-picker.js?v=20261217fp1"></script>
-  <script defer src="/static/task-case-picker.js?v=165d4f81b1245399"></script>
-  <script defer src="/static/apex-case-picker.js?v=7f166d0b011ee7b6"></script>
+  <script defer src="/static/task-case-picker.js?v=1ad5673a98a6670a"></script>
+  <script defer src="/static/apex-case-picker.js?v=1b140c2cd9e617cd"></script>
   <script defer src="/static/case-question-presets.js?v=e9eeeb45bf937725"></script>
   <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
-  <script defer src="/static/workbuddy-quick.js?v=09f8a81247e96667"></script>
+  <script defer src="/static/workbuddy-quick.js?v=43ac6ca5c7ba18f3"></script>
   <script defer src="/static/app-source/ai-markdown.js?v=c0c5f1525f238d3c"></script>
   <script defer src="/static/app-source/ai-word-export.js?v=db02f78f401a4d51"></script>
   <script defer src="/static/filing-review.js?v=d93d8b66e7e70c98"></script>
-  <script defer src="/static/task-workspace-pins.js?v=be4306c48969ced6"></script>
-  <script defer src="/static/task-workspace.js?v=330e29788d8f9806"></script>
-  <link rel="stylesheet" href="/static/task-progress.css?v=cb56419c222d0a07">
-  <script defer src="/static/task-progress.js?v=f3f57fbd51948d37"></script>
+  <script defer src="/static/task-workspace-pins.js?v=5765453aaf6b28ec"></script>
+  <script defer src="/static/task-workspace.js?v=cb6afa04e6966fcd"></script>
+  <link rel="stylesheet" href="/static/task-progress.css?v=58da5a05b048fc9b">
+  <script defer src="/static/task-progress.js?v=24470de52d69b33a"></script>
   <script defer src="/static/case-task-results.js?v=f7e7d9d3f7d275b4"></script>
-  <link rel="stylesheet" href="/static/pleading-composer.css?v=4684f449acbb5e71">
+  <link rel="stylesheet" href="/static/pleading-composer.css?v=a10c0a321004e030">
   <script defer src="/static/pleading-goals.js?v=6c741bd01ea60a8d"></script>
-  <script defer src="/static/pleading-composer.js?v=ed900c45a27ac165"></script>
-  <script defer src="/static/workbuddy-tasks.js?v=48abdcf1d9a802d8"></script>
+  <script defer src="/static/pleading-composer.js?v=1f5e8b082a587708"></script>
+  <script defer src="/static/workbuddy-tasks.js?v=87aff7f1e91dbfcd"></script>
   <script defer src="/static/workbuddy-guide.js?v=186983e4728af0b2"></script>
-  <script defer src="/static/workbuddy-settings.js?v=124442e9f8f994eb"></script>
+  <script defer src="/static/workbuddy-settings.js?v=c6cefafa63be3eb8"></script>
+  <link rel="stylesheet" href="/static/apex-reorder.css?v=d7a2fa910630102f">
+  <script defer src="/static/apex-reorder.js?v=bdfdd42548991657"></script>
+  <script defer src="/static/mobile-layout.js?v=2026122701" data-page="workbuddy-manager" data-sheet="centers"></script>
 </head>
 <body class="workbuddy-standalone">
   <main class="workbuddy-page">
@@ -74,8 +77,9 @@
           </header>
           <div class="wb-pins-body">
             <section>
-              <h3>自选操作 <small id="wb-pins-count"></small></h3>
-              <div id="wb-pin-order"></div>
+              <h3>自选操作 <small id="wb-pins-count"></small><small id="wb-pins-hint">拖动排序</small></h3>
+              <div id="wb-pin-order" role="list" aria-label="自选操作" data-reorder-list></div>
+              <span id="wb-pins-position" role="status"></span>
             </section>
             <section>
               <input type="search" placeholder="搜索可添加的操作" id="wb-pin-search" aria-label="搜索可添加的操作" autocomplete="off">
@@ -108,7 +112,7 @@
             <button type="button" id="cx-start" class="btn-primary" hidden>开始任务</button>
           </div>
           <p id="cx-usage"></p>
-          <p class="wb-intro">新任务默认使用原生模式，可使用 Codex 的终端、联网检索和已授权插件。敏感材料可选隔离模式。完全访问须按任务确认。关闭任务页后可继续执行。会话在本机临时保留 2 小时，重启本地服务后清除。操作记录保留摘要和保存回执。</p>
+          <p class="wb-intro">新任务默认使用原生模式，可使用 Codex 的终端、联网检索和已授权插件。敏感材料可选隔离模式。完全访问须按任务确认。关闭任务页后可继续执行。对话默认在本机长期保留，可选「仅本次临时使用」。材料调阅最长 2 小时，重启本地服务后授权结束。</p>
           <div id="cx-bridge" class="wb-sheet" hidden></div>
           <div id="cx-revoke-slot"></div>
         </section>
@@ -137,7 +141,7 @@
           <div id="wb-revoke-slot"></div><div class="wb-revoke" hidden>
             <button class="wb-link" type="button" id="workbuddy-revoke" aria-expanded="false">撤销授权</button>
             <div id="wb-confirm" hidden>
-              <p id="ai-revoke-note">撤销后，本机连接器将无法读写 Stella。已有资料、操作记录和独立技能的登录不受影响。</p>
+              <p id="ai-revoke-note">撤销后，本机连接器将无法读写 Stella。已有资料、操作记录和独立技能的登录不受影响。取消则保留现有权限。</p>
               <div class="workbuddy-actions">
                 <button type="button" class="btn-secondary" id="wb-cancel">取消</button>
                 <button type="button" class="btn-secondary" id="wb-revoke-confirm">确认撤销</button>
@@ -206,7 +210,10 @@
                 <button type="button" id="wb-attach" class="wb-tool" aria-expanded="false">添加材料</button>
                 <button type="button" id="wb-relate" class="wb-tool" aria-controls="wb-case-select" aria-expanded="false">关联案件</button>
                 <div id="wb-case-select" class="wb-flyout" role="group" aria-label="选择案件" hidden>
-                  <input id="wb-case-search" type="text" maxlength="120" placeholder="浏览在办案件，或按案名、案号筛选" aria-label="搜索关联案件" autocomplete="off">
+                  <label class="wb-case-query">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+                    <input id="wb-case-search" type="text" maxlength="120" placeholder="搜索案名、案号或当事人" aria-label="搜索关联案件" autocomplete="off">
+                  </label>
                   <div id="wb-case-options"></div>
                 </div>
                 <button type="button" id="wb-presets" class="wb-tool" aria-controls="wb-library" aria-expanded="false">预置问题<i class="wb-chevron" aria-hidden="true"></i></button>
@@ -248,7 +255,7 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1Z"/></svg>我的指令</button>
                 <button type="button" class="wb-link" id="wb-layout" aria-haspopup="dialog"><span>文书版式</span></button>
                 <button type="button" class="wb-link" id="wb-keep" aria-controls="wb-draft-panel" aria-expanded="false">
-                  <span>结果保存</span><span id="wb-period">临时使用</span><i class="wb-chevron" aria-hidden="true"></i>
+                  <span>结果保存</span><span id="wb-period">长期保留</span><i class="wb-chevron" aria-hidden="true"></i>
                 </button>
               </div>
             </div>
@@ -357,6 +364,7 @@
               <button type="button" value="pending" aria-pressed="false">待我处理</button>
               <button type="button" value="running" aria-pressed="false">进行中</button>
               <button type="button" value="done" aria-pressed="false">已完成</button>
+              <button type="button" value="failed" aria-pressed="false">未完成</button>
             </div>
             <button type="button" class="wb-history-tool" id="wb-stars" aria-pressed="false" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5 1-4.7 4.6 1.1 6.4-5.8-3-5.8 3 1.1-6.4-4.7-4.6 6.5-1Z"/></svg>仅看收藏
@@ -435,7 +443,7 @@
             <h3>读取资料</h3>
             <button class="wb-link" type="button" id="workbuddy-grant-all" disabled>授权全部读取</button>
           </header>
-          <p class="workbuddy-privacy">授权全部读取会立即保存 11 项读取权限，不改变已保存的新增权限。</p>
+          <p class="workbuddy-privacy">授权全部读取会立即保存 11 项读取权限，不改变已保存的新增权限。查询结果可能发往云端。只需部分资料时，请逐项勾选后保存。</p>
           <div class="workbuddy-scopes">
             <div class="workbuddy-scope">
               <strong>知识库</strong>
@@ -561,11 +569,11 @@
             <ol class="wb-guide-route">
               <li><strong>在 Stella 提要求</strong><p>从<a href="#wb-quick-title">快捷操作</a>选择任务，或直接输入要求。关联案件或拖入附件后，先核对可用材料范围。</p></li>
               <li><strong>到 WorkBuddy 发送</strong><p>点「交给 WorkBuddy」，再检查预填指令并发送。也可点「复制指令」，把含任务编号的指令粘贴到已有对话。</p></li>
-              <li><strong>回 Stella 取结果</strong><p>在<a href="#workbuddy-activity-title">任务与历史</a>查看进度。临时任务从创建起保留 30 分钟，需要留存的成果请及时保存到本机。</p></li>
+              <li><strong>回 Stella 取结果</strong><p>在<a href="#workbuddy-activity-title">任务与历史</a>查看进度。对话默认在本机长期保留，原件调阅最长 30 分钟。临时成果请及时另存。</p></li>
             </ol>
             <p>附件最多 1000 份，合计不超过 64 MiB。文件名、内容和查询结果可能交给云端模型处理，只添加允许分享的材料。</p>
             <dl class="wb-guide-tasks">
-              <dt>编辑工作区</dt><dd>点快捷操作卡片上的图钉，将操作添加到「任务与历史」下方。点工作区右上角的「编辑」可增减和排序。WorkBuddy 和 Codex 分别保存。</dd>
+              <dt>编辑工作区</dt><dd>点快捷操作卡片上的图钉，将操作添加到「任务与历史」下方。点工作区右上角的「编辑」可增减操作，拖动自选操作调整顺序，点「完成」保存。WorkBuddy 和 Codex 分别保存。</dd>
               <dt>起草文书</dt><dd>在案件中台点「起草文书」，写明要起草的文书和重点，核对我方身份、文书种类与材料。可先审阅方案，也可直接生成初稿。</dd>
               <dt>从材料建案</dt><dd>添加起诉状等材料，等草稿交回后核对信息，点选委托人或暂不指定，再确认建案。原件需另行归档。</dd>
               <dt>类案检索</dt><dd>输入争议焦点，或关联案件后选「预置问题」。在「检索设置」中选来源和立场。使用专业案例库还需在 WorkBuddy 授权。</dd>
@@ -625,12 +633,13 @@
       </div>
     </div>
   </main>
-  <dialog id="cx-confirm-full" aria-labelledby="cx-full-title" aria-describedby="cx-full-risk cx-full-scope">
+  <dialog id="cx-confirm-full" aria-labelledby="cx-full-title" aria-describedby="cx-full-task cx-full-risk cx-full-scope">
     <h3 id="cx-full-title">允许本次任务完全访问？</h3>
+    <p id="cx-full-task" class="wb-prompt"></p>
     <p id="cx-full-risk">本任务和后续追问将关闭 Codex 文件与网络沙箱。命令可能无需逐次确认就能读取、修改或删除任务目录外的文件，并向外发送数据。系统和账号策略仍有效。</p>
-    <p id="cx-full-scope">Stella 内的业务写入仍需审批。只对信任的任务和材料开启。</p>
+    <p id="cx-full-scope">在 Stella 建案、归档或收录仍需确认。取消后不会发送任务，已填写的内容保留，可改用原生或隔离模式。</p>
     <form method="dialog" class="wb-compose-tools">
-      <button type="submit" value="cancel" class="btn-secondary" autofocus>取消</button>
+      <button type="submit" value="cancel" class="btn-secondary" autofocus>取消发送</button>
       <button type="submit" value="allow" class="btn-primary">允许本次完全访问并发送</button>
     </form>
   </dialog>

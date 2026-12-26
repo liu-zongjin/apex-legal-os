@@ -36,6 +36,7 @@
       for (const id of ['savePlan', 'restorePlan', 'bookConfirmed', 'gapsAcknowledged']) {
         $(id).disabled = value;
       }
+      $('evidenceRail').querySelectorAll('button').forEach(button => { button.disabled = value; });
       $('entries').querySelectorAll('input, textarea, button').forEach(element => {
         if (value) {
           element.dataset.busyDisabled = String(element.disabled);
@@ -203,10 +204,13 @@
       const index = activeEntry;
       const row = entries[index];
       $('evidenceIndexCount').textContent = `${entries.length} 项`;
-      $('evidenceRail').innerHTML = entries.map((entry, i) => `<button class="evidence-order-item" type="button" data-entry-select="${i}" aria-pressed="${i === index}">
-        <span class="evidence-order-number">${String(i + 1).padStart(2, '0')}</span>
-        <span><strong data-rail-title title="${esc(entry.title)}">${esc(entry.title || '未命名证据')}</strong><small data-rail-range>${entry.materials.length} 份材料</small></span>
-      </button>`).join('');
+      $('evidenceRail').innerHTML = entries.map((entry, i) => `<div class="evidence-order-row">
+        ${entries.length > 1 ? `<button type="button" class="apex-reorder-grip" aria-label="拖动排序 · 证据 ${i + 1}" aria-describedby="evidence-name-${i}"></button>` : ''}
+        <button class="evidence-order-item" type="button" data-entry-select="${i}" aria-pressed="${i === index}">
+          <strong><span class="evidence-order-number">${String(i + 1).padStart(2, '0')} · </span><span id="evidence-name-${i}" data-rail-title title="${esc(entry.title)}">${esc(entry.title || '未命名证据')}</span></strong>
+          <small data-rail-range>${entry.materials.length} 份材料</small>
+        </button>
+      </div>`).join('');
       const used = new Set(entries.flatMap(entry => entry.materials.map(material => material.path)));
       const unused = plan.sources.map(source => source.path).filter(path => !used.has(path));
       $('addEvidence').hidden = !unused.length || entries.length >= 80;
@@ -221,8 +225,6 @@
         <header class="evidence-entry-header">
           <div><h3>证据 ${index + 1}</h3><span class="note" data-page-range></span></div>
           <div class="evidence-order-actions">
-            <button class="button small" type="button" data-entry-action="up" data-index="${index}" ${index === 0 ? 'disabled' : ''}>上移</button>
-            <button class="button small" type="button" data-entry-action="down" data-index="${index}" ${index === entries.length - 1 ? 'disabled' : ''}>下移</button>
             <details class="evidence-picker evidence-more">
               <summary class="button small" aria-label="更多证据操作">${icon('more')}</summary>
               <div class="evidence-picker-list">
@@ -382,6 +384,16 @@
       showMaterial();
     }
 
+    $('evidenceRail').setAttribute('data-reorder-list', '');
+    $('evidenceRail').addEventListener('apex:reorder', ({detail: {from, to}}) => {
+      if (workspace.busy || !entries[from] || !entries[to]) return;
+      captureEntries();
+      const selected = entries[activeEntry];
+      entries.splice(to, 0, entries.splice(from, 1)[0]);
+      activeEntry = entries.indexOf(selected);
+      refreshEvidenceEditor(`#evidenceRail > :nth-child(${to + 1}) .apex-reorder-grip`);
+      $('evidenceRail').children[to].scrollIntoView({block:'nearest'});
+    });
     $('evidenceRail').onclick = event => {
       const button = event.target.closest('[data-entry-select]');
       if (!button || workspace.busy) return;
@@ -434,11 +446,6 @@
         entries.splice(index + 1, 0, ...materials.map(material => ({...structuredClone(entry),
           title:evidenceLabel(material.path).replace(/\.[^.]+$/, ''), materials:[material],
           summary_refs:refs.filter(ref => ref.path === material.path)})));
-      } else if (action === 'up' || action === 'down') {
-        const target = index + (action === 'up' ? -1 : 1);
-        if (!entries[target]) return false;
-        [entries[index], entries[target]] = [entries[target], entry];
-        activeEntry = target;
       }
       return true;
     }

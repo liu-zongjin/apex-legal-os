@@ -30,7 +30,7 @@ from .workbuddy_stdio import MAX_MESSAGE, MAX_SUBMISSION, RECORD_KINDS, MCP_TOOL
 from .workbuddy_return import return_target, return_to_stella
 from .workbuddy_recovery import Recovery
 from .workbuddy_quick import CASE_WORKFLOWS, CENTER_TASKS, SHORTCUTS, handoff_models, task_url
-from .workbuddy_tasks import (Tasks, MAX_FILES, MAX_REQUEST, MAX_UPLOAD, attachment_view,
+from .workbuddy_tasks import (ACTIVE, Tasks, MAX_FILES, MAX_REQUEST, MAX_UPLOAD, attachment_view,
                               find_attachments, prepare_files)
 from .workbuddy_activity import Activity, DESKTOP, ERRORS, MCP, READ_LABELS, WRITE_LABELS, _digest, _search_text
 from .task_results import Results, RETENTION, matches_terms, page_number, search_fields
@@ -894,6 +894,9 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             tasks.prune(settings)
             views, fields = [], {}
             for task in reversed(tasks.items.values()):
+                # Cancellation clears live input. The journal must use the retained copy instead.
+                if history and task["state"] == "cancelled" and task.get("snapshot_id"):
+                    continue
                 view = tasks.view(task)
                 if not recent:
                     view["can_continue"] = can_continue(task)
@@ -916,8 +919,11 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             older = activity.handoffs(live, owner)
             for item in tasks.results.recent(owner, len(live)+9):
                 if item["id"] not in live:
-                    older[item["id"]] = dict(item, past=True, archived=True, state="done")
+                    older[item["id"]] = dict(item, past=True, archived=True, interrupted=bool(item["interrupted"]),
+                                             state="failed" if item["interrupted"] else "done")
             data["past"] = sorted(older.values(), key=lambda t: t["created_at"], reverse=True)[:9]
+            for item in data["past"]:
+                item["record_id"] = item["id"][:32]
         if query or history or recent:
             with lock:
                 check_grant(settings, port)
@@ -995,7 +1001,10 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
         # Only updated composers disclose handing over actual files. Old clients retain page delivery.
         documents = request.headers.get("x-stella-materials") == "originals-v1"
         whole = documents and (not codex or mode != "isolated")
-        keep = request.headers.get("x-stella-retention", "")
+        # Browsers can drop empty headers. Accept the legacy empty value too.
+        keep = request.headers.get("x-stella-retention", "always")
+        if keep == "temporary":
+            keep = ""
         layout = request.headers.get("x-stella-layout", "legal_standard")
         if (keep and keep not in RETENTION) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}",layout):
             raise HTTPException(422, "请核对保存期限与导出版式。")
@@ -1275,12 +1284,25 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 task["handoff_model"] = {"model": choice["model"], "name": choice["name"]}
             if not codex:
                 task["_owner"] = record.get("account", "")
+                tasks.results.checkpoint(task)
             view = tasks.view(task, True)
             if draft and draft["saved_presets"]:
                 # Only the originating composer needs the refreshed stamps to resume after plan review.
                 view["saved_presets"] = draft["saved_presets"]
         await run_in_threadpool(activity.remember_handoff, view, record.get("account", ""))
         return view
+
+    def detach_saved(removed):
+        # A later checkpoint must not recreate a deleted conversation.
+        for item in tasks.items.values():
+            if item.get("saved_id") in removed or item.get("snapshot_id") in removed:
+                item.update(saved_id=None, snapshot_id=None, keep="", save_error=False)
+                tasks.checkpoint(item["id"])
+        if codex:
+            for key, pending in list(codex.desktop.pending.items()):
+                if pending["id"] in removed or _digest(pending["id"]) in removed:
+                    pending["timer"].cancel()
+                    codex.desktop.expire(key)
 
     def task_action(operation: str, request: Request, response: Response, body: dict):
         if operation == "search":
@@ -1513,11 +1535,22 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 for item in items:
                     item["record_id"] = record_id(item["id"],item.get("archived"))
                 return {"items": items[:20]}
-        if operation in ("save","history","saved","modify","saved-export"):
+        if operation in ("save","history","saved","modify","saved-export","storage"):
             from .workbuddy_study import export
             with lock:
                 record = task_settings("custom",port)
                 owner = record.get("account","")
+                if operation == "storage":
+                    if request.headers.get("x-stella-tasks") != "1":
+                        raise HTTPException(403, "请从本机储存管理操作。")
+                    from .task_result_storage import manage
+                    tasks.prune(record)
+                    active = {_digest(t["id"]) for t in tasks.items.values()
+                              if t["state"] in ACTIVE or t.get("running") or t.get("writing") or t.get("approval")}
+                    result, removed = manage(tasks.results, owner, record["token"], body, active)
+                    if removed:
+                        detach_saved(removed)
+                    return result
                 if operation == "save":
                     task = tasks.get(body.get("id"),record["token"])
                     task_settings(task["kind"],port,task["scopes"])
@@ -1526,9 +1559,12 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                     return tasks.results.save(task,body.get("keep"),body.get("star") is True)
                 if operation in ("history", "saved"):
                     tasks.prune(record)
-                    active = {task["saved_id"]: task for task in tasks.items.values()
-                              if task.get("account", "") == owner and task.get("saved_id")
-                              and task["saved_id"] == _digest(task["id"])}
+                    active = {}
+                    for task in tasks.items.values():
+                        binding = task.get("saved_id") or task.get("snapshot_id")
+                        if (binding and task["state"] != "cancelled" and task.get("account", task.get("_owner", "")) == owner
+                                and binding == _digest(task["id"])):
+                            active[binding] = task
 
                     def mark_live(item):
                         live = active.get(item["id"])
@@ -1536,8 +1572,10 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                             item["live_id"] = live["id"]
 
                 if operation == "history":
-                    page = tasks.results.search(owner, body, history=True,
-                                                omit_ids=tuple(active) if body.get("omit_active") is True else ())
+                    # Until the live task ends its checkpoint is not an interrupted history entry.
+                    omit = tuple(k for k, t in active.items() if body.get("omit_active") is True
+                                 or (t.get("snapshot_id") and (t.get("running") or t["state"] in ACTIVE)))
+                    page = tasks.results.search(owner, body, history=True, omit_ids=omit)
                     for item in page["items"]:
                         mark_live(item)
                     return page
@@ -1546,15 +1584,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 if operation == "modify":
                     result = tasks.results.update(owner,body,grant)
                     if body["op"] == "delete":
-                        for item in tasks.items.values():
-                            if item.get("saved_id") == body["id"]:
-                                item.update(saved_id=None,keep="")
-                                tasks.checkpoint(item["id"])
-                        if codex:
-                            for key, pending in list(codex.desktop.pending.items()):
-                                if body["id"] in (pending["id"],_digest(pending["id"])):
-                                    pending["timer"].cancel()
-                                    codex.desktop.expire(key)
+                        detach_saved({body["id"]})
                     return result
                 saved = tasks.results.get(owner,body.get("id"),grant=grant)
                 if operation == "saved":
@@ -1658,7 +1688,8 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                             raise
                     else:
                         return {k: saved[k] for k in ("id", "kind", "request", "result", "case", "workflow",
-                                                       "names", "archived", "expires") if k in saved}
+                                                       "names", "archived", "expires", "state", "interrupted",
+                                                       "drafting", "draft_result", "draft_version", "draft_temporary") if k in saved}
                 raise HTTPException(404, "此任务已无可用的对话正文，仍可核对操作记录。")
         if operation == "details":
             with lock:
@@ -1802,19 +1833,26 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             raise HTTPException(401, "本次连接已失效，请检查授权。")
         permissions = settings.get("permissions", {})
         origin = f"http://127.0.0.1:{port}"
-        if codex and name == "stella_return_files":
+        if codex and name in ("stella_return_files", "stella_preview_document"):
             from .codex_modes import collect
             def owner():
                 task = tasks.get(arguments["task_id"], token)
                 record = task_settings(task["kind"], port, task["scopes"])
-                if (record["token"] != token or not task.get("work") or not task["running"]
+                if (record["token"] != token or not task.get("work") or not task["running"] or name not in task["specs"]
                         or task["state"] not in ("reading", "done") or task["stopped"].is_set()):
-                    raise HTTPException(403, "只能交回当前有效任务生成的文件。")
+                    raise HTTPException(403, "只能处理当前有效任务生成的文件。")
                 return task
             with lock:
                 task = owner()
                 work = task["work"]
                 existing = task.get("outputs", {})
+            if name == "stella_preview_document":
+                from .task_document_preview import preview
+                result = preview(work, arguments["filename"], arguments.get("page", 1))
+                with lock:
+                    if owner() is not task or task.get("work") is not work:
+                        raise HTTPException(409, "任务已变化。")
+                    return result
             outputs = collect(work, arguments["files"], existing)
             with lock:
                 if owner() is not task:

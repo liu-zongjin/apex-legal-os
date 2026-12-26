@@ -1,5 +1,7 @@
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -7,7 +9,67 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from scripts import source_constraints
+from scripts import python_dependency_locks as locks, source_constraints
+
+
+class SourceInterpreterTests(unittest.TestCase):
+    def test_installer_and_service_use_the_release_python(self):
+        import tomllib
+
+        locks.check_python()
+        version = (locks.ROOT / '.python-version').read_text().strip()
+        metadata = tomllib.loads((locks.ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+        self.assertEqual(locks.PYTHON_VERSION, tuple(map(int, version.split('.'))))
+        self.assertEqual(metadata['project']['requires-python'], f'=={version}.*')
+        for version in [(3, 8), (3, 11), (3, 13)]:
+            with self.subTest(version=version), patch.object(sys, 'version_info', version):
+                with self.assertRaisesRegex(ValueError, '3.12'):
+                    locks.check_python()
+        with patch.object(sys, 'maxsize', 2**31 - 1), self.assertRaisesRegex(ValueError, '64 位'):
+            locks.check_python()
+
+    def test_optimized_interpreter_requires_own_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / '候选 版本'
+            helper = root / 'scripts/python_dependency_locks.py'
+            helper.parent.mkdir(parents=True)
+            shutil.copyfile(locks.__file__, helper)
+            subprocess.run([sys.executable, '-I', '-B', '-m', 'venv', '--without-pip', root / '.venv'], check=True)
+            python = root / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+            env = dict(os.environ, PYTHONOPTIMIZE='1', VIRTUAL_ENV=str(root / '.venv'))
+            for executable, mode, success in [(sys.executable, '--check-python', True),
+                                              (sys.executable, '--check-venv', False),
+                                              (python, '--check-venv', True)]:
+                with self.subTest(executable=executable, mode=mode):
+                    result = subprocess.run([executable, '-I', '-B', '-O', '-X', 'utf8', helper, mode],
+                                            env=env, text=True, encoding='utf-8', capture_output=True)
+                    self.assertEqual(result.returncode == 0, success, result.stderr)
+                    if success:
+                        self.assertEqual(Path(result.stdout.strip()), Path(executable))
+
+    def test_wrong_environment_stops_before_profile_creation(self):
+        entries = [('windows/source_server.py', []), ('windows/source_worker.py', ['launch'])]
+        if os.name == 'posix':
+            entries.append(('macos/source_server.py', ['--ready-token', '0' * 32]))
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / 'StellaSource'
+            env = dict(os.environ, LOCALAPPDATA=directory, HOME=directory)
+            for entry, args in entries:
+                with self.subTest(entry=entry):
+                    worker = entry.endswith('source_worker.py')
+                    cmd = [sys.executable, '-I', '-B', '-O', '-S', '-X', 'utf8', locks.ROOT / 'scripts' / entry]
+                    if not worker:
+                        cmd.extend(['--runtime', profile])
+                    result = subprocess.run([*cmd, *args], capture_output=True, env=env, text=True,
+                                            encoding='utf-8', timeout=15)
+                    if worker:
+                        event = json.loads(result.stdout)
+                        self.assertEqual(event['event'], 'error')
+                        self.assertIn('虚拟环境', event['message'])
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('虚拟环境', result.stderr)
+                    self.assertFalse(profile.exists())
 
 
 class SourceDependencyLockTests(unittest.TestCase):

@@ -12,7 +12,7 @@ const server=http.createServer((req,res)=>{
   res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="stella-system-messages" content="https://messages.example.test/v1/messages"><link rel="stylesheet" href="/apex-design-tokens.css"><link rel="stylesheet" href="/apex-system-messages.css"><style>body{margin:0;background:var(--apex-surface-muted);font:14px var(--apex-font-sans);color:var(--apex-text)}nav{padding:16px 28px;display:flex;justify-content:space-between;background:var(--apex-glass);border-bottom:1px solid var(--apex-border-subtle)}.tab-bar-actions{display:flex;gap:20px}.tab-bar-action-btn{background:none;border:0;color:inherit;min-width:32px;min-height:32px;cursor:pointer}.welcome{padding:64px}h1{font-size:32px}</style><script src="/apex-system-messages.js" defer></script></head><body><nav><strong>Stella</strong><div class="tab-bar-actions"><button class="tab-bar-action-btn" id="download-center-btn">下载中心</button></div></nav><main class="welcome"><h1>工作，从容开始。</h1><p>本地界面验证 · 不包含用户数据</p></main></body></html>`);return;
  }
  if(url.pathname==='/admin'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(fs.readFileSync(path.join(root,'services/public-admin/public/index.html')));return;}
- if(url.pathname==='/api/summary'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({as_of:1792440000,installations:0,online:0,today_active:0,active_month:0,downloads:null,versions:[],days:[]}));return;}
+ if(url.pathname==='/api/summary'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({as_of:1792440000,installations:0,online:0,today_active:0,active_month:0,downloads:null,versions:[],days:[],systems:[]}));return;}
  if(url.pathname==='/api/messages' && req.method==='GET'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({messages:items,has_more:false}));return;}
  if(url.pathname==='/api/messages' && req.method==='POST'){
   let content='';req.on('data',chunk=>content+=chunk);req.on('end',()=>{const data=JSON.parse(content);items=[{...fixture,...data}];res.setHeader('Content-Type','application/json');res.end(JSON.stringify(items[0]));});return;
@@ -20,13 +20,13 @@ const server=http.createServer((req,res)=>{
  if(url.pathname.endsWith('/withdraw')){items=items.map(i=>({...i,withdrawn_at:1792440300}));res.setHeader('Content-Type','application/json');res.end('{"ok":true}');return;}
  const file=path.basename(url.pathname);
  const candidate=['apex-system-messages.js','apex-system-messages.css','apex-design-tokens.css'].includes(file)?path.join(root,'frontend',file):path.join(root,'services/public-admin/public',file);
- if(fs.existsSync(candidate) && fs.statSync(candidate).isFile()){res.setHeader('Content-Type',file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':'text/html');res.end(fs.readFileSync(candidate));return;}
+ if(fs.existsSync(candidate) && fs.statSync(candidate).isFile()){res.setHeader('Content-Type',file.endsWith('.png')?'image/png':file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':'text/html');res.end(fs.readFileSync(candidate));return;}
  res.writeHead(404);res.end();
 });
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({channel:'chrome',headless:true});
+ const browser=await chromium.launch({headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
@@ -69,8 +69,8 @@ const server=http.createServer((req,res)=>{
   // Admin authoring, preview, explicit publish, retract and responsive layout.
   await page.clock.resume();await page.setViewportSize({width:1440,height:900});await page.goto(origin+'/admin#application');
   await page.getByText('今日活跃',{exact:true}).waitFor();
-  await page.waitForFunction(()=>document.getElementById('online').textContent==='0');
-  assert.ok((await page.locator('#view-application').innerText()).includes('每六小时采样'));
+  await page.waitForFunction(()=>document.getElementById('active-six-hours').textContent==='0');
+  assert.ok((await page.locator('#view-application').innerText()).includes('每六小时最多采样一次'));
   assert.ok(!(await page.locator('#view-application').innerText()).includes('运行状态约每分钟更新'));
   for(const width of [1440,390]){
    await page.setViewportSize({width,height:900});
@@ -78,13 +78,13 @@ const server=http.createServer((req,res)=>{
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }
   await page.goto(origin+'/admin#messages');
-  await page.getByRole('button',{name:'发布消息',exact:true}).click();
+  await page.getByRole('button',{name:'撰写消息',exact:true}).click();
   await page.locator('#message-title').fill('服务维护提示');await page.locator('#message-body').fill('本地验证消息\n请稍后重试。');
   await page.getByRole('button',{name:'预览消息',exact:true}).click();
   await page.locator('#message-preview').waitFor();assert.equal(items.length,0);
   await page.screenshot({path:path.join(output,'admin-preview.png')});
-  await page.getByRole('button',{name:'确认发布给所有用户'}).click();
-  await page.getByText('已发布，用户联网后将自动获取。').waitFor();assert.equal(items[0].title,'服务维护提示');
+  await page.getByRole('button',{name:'确认公开发布'}).click();
+  await page.getByText('消息已发布。支持系统消息的应用联网后会自动获取。').waitFor();assert.equal(items[0].title,'服务维护提示');
   for(const width of [1440,1024,390]){
    await page.setViewportSize({width,height:900});
    for(const dark of [false,true]){
@@ -93,8 +93,8 @@ const server=http.createServer((req,res)=>{
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    }
   }
-  await page.getByRole('button',{name:'撤回',exact:true}).click();assert.equal(items[0].withdrawn_at,null);
-  await page.getByRole('button',{name:'确认撤回',exact:true}).click();await page.getByText(/已撤回 ·/).waitFor();assert.ok(items[0].withdrawn_at);
+  await page.getByRole('button',{name:'撤回消息：服务维护提示',exact:true}).click();assert.equal(items[0].withdrawn_at,null);
+  await page.getByRole('button',{name:'确认撤回',exact:true}).click();await page.locator('.message-state[data-state=withdrawn]').waitFor();assert.ok(items[0].withdrawn_at);
   assert.deepEqual(errors,[]);console.log('SYSTEM_MESSAGES_UI_OK: publish/preview/withdraw, text safety, read persistence, offline cache, hidden pause, modal keyboard, light/dark responsive');
  }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

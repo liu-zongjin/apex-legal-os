@@ -4,7 +4,7 @@ const assert = require('assert/strict');
 const {chromium} = require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 const source = fs.readFileSync('frontend/app.js','utf8');
 (async()=>{
- const browser=await chromium.launch({headless:true,channel:'chrome'});
+ const browser=await chromium.launch({headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.setContent('<button id="opener">明细</button>');

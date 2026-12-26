@@ -5,6 +5,8 @@ const byId = id => document.getElementById(id);
 const pageSize = 50;
 const editor = byId('message-editor');
 const form = byId('message-form');
+const titleInput = byId('message-title');
+const bodyInput = byId('message-body');
 const withdrawDialog = byId('withdraw-dialog');
 const messageList = byId('message-list');
 const previousPage = byId('messages-prev');
@@ -14,9 +16,11 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai',
 });
 let offset = 0;
+let requestedOffset = 0;
+let hasMore = false;
 let notice = '';
 let listRequest;
-let preview = false;
+let preview;
 let submitting = false;
 let withdrawing;
 let pendingPublication;
@@ -42,7 +46,7 @@ async function request(path, {controller = new AbortController(), ...options} = 
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
     const response = await fetch(path, {cache: 'no-store', ...options, signal: controller.signal});
-    if (response.status === 401) window.StellaAdmin.showLogin();
+    if (response.status === 401 && viewIsActive() && !controller.signal.aborted) window.StellaAdmin.showLogin();
     if (response.ok) return await response.json();
 
     const expected = [400, 409, 413].includes(response.status);
@@ -72,9 +76,11 @@ function renderMessage(item) {
   heading.append(details);
 
   if (!withdrawn) {
-    const button = text('button', '撤回');
+    const button = text('button', '撤回', 'withdraw-message');
+    button.type = 'button';
     button.setAttribute('aria-label', '撤回消息：' + item.title);
     button.addEventListener('click', () => {
+      if (submitting) return;
       withdrawing = item;
       byId('withdraw-title').textContent = item.title;
       setStatus('withdraw-status', '');
@@ -83,7 +89,14 @@ function renderMessage(item) {
     });
     heading.append(button);
   }
-  article.append(heading, text('div', item.body, 'message-body'));
+  const body = text('div', item.body, 'message-body');
+  article.append(heading);
+  if (item.body.length > 240 || item.body.split('\n').length > 6) {
+    const fullText = document.createElement('details');
+    fullText.className = 'inline-details';
+    fullText.append(text('summary', '查看全文'), body);
+    article.append(fullText);
+  } else article.append(body);
   return article;
 }
 
@@ -91,11 +104,20 @@ function viewIsActive() {
   return !document.hidden && document.body.dataset.view === 'messages';
 }
 
-async function loadPage(target = offset, moveFocus = false) {
+function updatePagination() {
+  previousPage.disabled = Boolean(listRequest) || offset === 0;
+  nextPage.disabled = Boolean(listRequest) || !hasMore;
+  pageLabel.textContent = listRequest ? '正在读取…' : '第 ' + (offset / pageSize + 1) + ' 页';
+}
+
+async function loadPage(target = requestedOffset) {
+  // A publication can finish in a background tab. Refresh its first page on return.
+  requestedOffset = target;
   if (!viewIsActive()) return;
   listRequest?.abort();
   const controller = new AbortController();
   listRequest = controller;
+  updatePagination();
   messageList.setAttribute('aria-busy', 'true');
   setStatus('message-status', notice || '正在读取消息…', 'loading');
   setDashboardStatus('正在读取消息', 'loading');
@@ -104,18 +126,26 @@ async function loadPage(target = offset, moveFocus = false) {
     if (listRequest !== controller || !viewIsActive()) return;
 
     const focus = document.activeElement;
-    const restorePageFocus = moveFocus && [previousPage, nextPage].includes(focus);
+    const changingPage = target !== offset;
     const focusedMessage = focus?.closest('[data-message-id]');
+    const expanded = new Set(Array.from(messageList.children)
+      .filter(article => article.querySelector('details')?.open)
+      .map(article => article.dataset.messageId));
     const messages = data.messages.map(renderMessage);
+    for (const article of messages) {
+      if (expanded.has(article.dataset.messageId)) article.querySelector('details').open = true;
+    }
     messageList.replaceChildren(...messages);
     offset = target;
-    previousPage.disabled = offset === 0;
-    nextPage.disabled = !data.has_more;
-    pageLabel.textContent = '第 ' + (offset / pageSize + 1) + ' 页';
-    if (restorePageFocus) pageLabel.focus();
-    else if (focusedMessage) {
+    hasMore = data.has_more;
+    if (changingPage && !editor.open && !withdrawDialog.open) {
+      const first = messages[0]?.querySelector('h3') || pageLabel;
+      first.focus({preventScroll: true});
+      first.scrollIntoView({block: 'center'});
+    } else if (focusedMessage) {
       const replacement = messages.find(item => item.dataset.messageId === focusedMessage.dataset.messageId);
-      (replacement?.querySelector('button') || replacement?.querySelector('h3') || pageLabel)
+      const control = focus.tagName.toLowerCase();
+      (replacement?.querySelector(control) || replacement?.querySelector('h3') || pageLabel)
         .focus({preventScroll: true});
     }
     const message = data.messages.length ? '' : '还没有发布过系统消息。点击“撰写消息”创建第一条。';
@@ -124,11 +154,14 @@ async function loadPage(target = offset, moveFocus = false) {
     notice = '';
   } catch (error) {
     if (listRequest !== controller || !viewIsActive() || error.status === 401) return;
-    setStatus('message-status', notice + '消息列表读取失败。点击上方的刷新按钮重试。', 'error');
+    const previous = messageList.children.length ? '仍显示第 ' + (offset / pageSize + 1) + ' 页上次读取的记录。' : '';
+    setStatus('message-status', notice + '消息列表读取失败。' + previous + '点击上方的刷新按钮重试。', 'error');
+    if (target !== offset && !editor.open && !withdrawDialog.open) byId('message-status').focus();
     setDashboardStatus('消息列表读取失败', 'error');
   } finally {
     if (listRequest === controller) {
       listRequest = undefined;
+      updatePagination();
       messageList.removeAttribute('aria-busy');
     }
   }
@@ -142,22 +175,40 @@ function refresh() {
 function restoreOnReturn() {
   if (viewIsActive()) refresh();
   else {
+    if (document.body.dataset.view !== 'messages') {
+      if (editor.open) editor.close();
+      if (withdrawDialog.open) withdrawDialog.close();
+    }
     listRequest?.abort();
     listRequest = undefined;
+    updatePagination();
     messageList.removeAttribute('aria-busy');
   }
 }
 
-function setPreview(value) {
-  preview = value;
+function updateCounts() {
+  byId('title-count').textContent = titleInput.value.length + ' / ' + titleInput.maxLength;
+  byId('body-count').textContent = bodyInput.value.length + ' / ' + bodyInput.maxLength;
+}
+
+function setPreview(content) {
+  preview = content;
+  const value = Boolean(content);
   byId('message-fields').hidden = value;
   byId('message-preview').hidden = !value;
   byId('back-editor').hidden = !value;
   byId('publish-message').textContent = value ? '确认公开发布' : '预览消息';
   byId('editor-heading').textContent = value ? '核对发布内容' : '撰写系统消息';
   setStatus('publish-status', '');
-  if (value) byId('editor-heading').focus();
-  else if (editor.open) byId('message-title').focus();
+  if (value) {
+    byId('preview-title').textContent = content.title;
+    byId('preview-body').textContent = content.body;
+    byId('preview-body').scrollTop = 0;
+    byId('editor-heading').focus();
+  } else {
+    updateCounts();
+    if (editor.open) titleInput.focus();
+  }
 }
 
 function setSubmitting(value, ...buttons) {
@@ -165,36 +216,49 @@ function setSubmitting(value, ...buttons) {
   for (const button of buttons) byId(button).disabled = value;
 }
 
+function fieldIssue(input, value, label, invalidCharacters) {
+  if (!value) return '请填写' + label + '。';
+  if (value.length > input.maxLength) return label + '最多 ' + input.maxLength + ' 字。';
+  if (invalidCharacters.test(value)) return '请移除' + label + '中的控制字符。';
+  return '';
+}
+
 byId('editor-heading').tabIndex = -1;
+byId('message-status').tabIndex = -1;
 pageLabel.tabIndex = -1;
 form.noValidate = true;
+titleInput.addEventListener('input', updateCounts);
+bodyInput.addEventListener('input', updateCounts);
 byId('compose-message').addEventListener('click', () => {
-  setPreview(false);
+  if (submitting) return;
+  setPreview();
   editor.showModal();
-  byId('message-title').focus();
+  titleInput.focus();
 });
 byId('close-editor').addEventListener('click', () => editor.close());
 editor.addEventListener('cancel', event => { if (submitting) event.preventDefault(); });
-byId('back-editor').addEventListener('click', () => setPreview(false));
+byId('back-editor').addEventListener('click', () => setPreview());
+byId('publish-message').addEventListener('click', event => {
+  if (preview && event.detail > 1) event.preventDefault();
+});
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (submitting) return;
-  const titleInput = byId('message-title');
-  const bodyInput = byId('message-body');
-  const title = titleInput.value.trim();
-  const body = bodyInput.value.trim();
+  if (submitting || !editor.open || !viewIsActive()) return;
   if (!preview) {
-    if (!title || title.length > 80 || !body || body.length > 6000) {
-      setStatus('publish-status', '请填写标题和正文。标题最多 80 字，正文最多 6000 字。', 'error');
-      (!title || title.length > 80 ? titleInput : bodyInput).focus();
+    const title = titleInput.value.trim();
+    const body = bodyInput.value.trim();
+    const titleIssue = fieldIssue(titleInput, title, '标题', /[\x00-\x1f]/);
+    const bodyIssue = fieldIssue(bodyInput, body, '正文', /[\x00-\x08\x0b\x0c\x0e-\x1f]/);
+    if (titleIssue || bodyIssue) {
+      setStatus('publish-status', titleIssue || bodyIssue, 'error');
+      (titleIssue ? titleInput : bodyInput).focus();
       return;
     }
-    byId('preview-title').textContent = title;
-    byId('preview-body').textContent = body;
-    setPreview(true);
+    setPreview({title, body});
     return;
   }
 
+  const {title, body} = preview;
   const controls = ['publish-message', 'back-editor', 'close-editor'];
   setSubmitting(true, ...controls);
   setStatus('publish-status', '正在发布…', 'loading');
@@ -210,6 +274,7 @@ form.addEventListener('submit', async event => {
     pendingPublication = undefined;
     editor.close();
     form.reset();
+    updateCounts();
     notice = publication.withdrawn_at != null
       ? '这条消息此前已发布，现已撤回。如需再次发布，请撰写新消息。'
       : '消息已发布。支持系统消息的应用联网后会自动获取。';
@@ -226,22 +291,34 @@ form.addEventListener('submit', async event => {
 
 byId('cancel-withdraw').addEventListener('click', () => withdrawDialog.close());
 withdrawDialog.addEventListener('cancel', event => { if (submitting) event.preventDefault(); });
+
+function finishWithdrawal(found) {
+  withdrawDialog.close();
+  // A failed history refresh must not offer a second withdrawal for this record.
+  const article = Array.from(messageList.children).find(item => item.dataset.messageId === withdrawing.id);
+  const button = article?.querySelector('button');
+  if (button) {
+    if (document.activeElement === button) article.querySelector('h3').focus({preventScroll: true});
+    button.remove();
+    const badge = article.querySelector('.message-state');
+    badge.dataset.state = 'withdrawn';
+    badge.textContent = found ? '已撤回' : '记录不存在';
+  }
+  notice = found ? '消息已撤回。支持的应用会在下次更新消息时移除。' : '找不到这条消息。';
+  loadPage(offset);
+}
+
 byId('confirm-withdraw').addEventListener('click', async () => {
-  if (!withdrawing || submitting) return;
+  if (!withdrawing || submitting || !withdrawDialog.open || !viewIsActive()) return;
   const controls = ['confirm-withdraw', 'cancel-withdraw'];
   setSubmitting(true, ...controls);
   setStatus('withdraw-status', '正在撤回…', 'loading');
   try {
     await request('/api/messages/' + withdrawing.id + '/withdraw', {method: 'POST'});
-    withdrawDialog.close();
-    notice = '消息已撤回。支持的应用会在下次更新消息时移除。';
-    loadPage();
+    finishWithdrawal(true);
   } catch (error) {
-    if (error.status === 404) {
-      withdrawDialog.close();
-      notice = '找不到这条消息。';
-      loadPage();
-    } else if (error.status !== 401) {
+    if (error.status === 404) finishWithdrawal(false);
+    else if (error.status !== 401) {
       setStatus('withdraw-status', '暂时无法确认撤回结果。可以再次尝试撤回。', 'error');
     }
   } finally {
@@ -249,8 +326,8 @@ byId('confirm-withdraw').addEventListener('click', async () => {
   }
 });
 
-previousPage.addEventListener('click', () => { if (!listRequest) loadPage(offset - pageSize, true); });
-nextPage.addEventListener('click', () => { if (!listRequest) loadPage(offset + pageSize, true); });
+previousPage.addEventListener('click', () => { if (!listRequest) loadPage(offset - pageSize); });
+nextPage.addEventListener('click', () => { if (!listRequest) loadPage(offset + pageSize); });
 byId('refresh').addEventListener('click', refresh);
 document.addEventListener('visibilitychange', restoreOnReturn);
 document.addEventListener('apex:admin-view', restoreOnReturn);

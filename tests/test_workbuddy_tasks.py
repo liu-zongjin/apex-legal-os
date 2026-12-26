@@ -1592,6 +1592,7 @@ class HandoffTests(unittest.TestCase):
             self.assertNotIn(private, str(history))
 
     def test_activity_search_keeps_same_name_tasks_distinct_and_pages_after_grouping(self):
+        self.headers["X-Stella-Retention"] = ""
         path = "/api/workbuddy/activity/search"
         with patch("backend.workbuddy_connector._open_workbuddy"):
             keys = [self.prepare("custom", case_id="1", text="私密指令") for _ in range(2)]
@@ -1678,6 +1679,7 @@ class HandoffTests(unittest.TestCase):
             self.assertFalse(self.post("search", query="核对")["items"])
 
     def test_recent_handoffs_keep_only_bound_steps_after_expiry(self):
+        self.headers["X-Stella-Retention"] = ""
         headers = {**self.headers, "X-Stella-Recent": "1"}
         first = self.prepare("research", text="内部问题甲")
         second = self.prepare("research", text="内部问题乙")
@@ -1831,6 +1833,7 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(second["document"]["rows"][0]["cells"],["交付","否认"])
 
     def test_case_result_route_survives_restart_without_guessing_from_text(self):
+        self.headers["X-Stella-Retention"] = ""
         workflow = "case_visualization"
         search = {"case_id": 1, "workflow": workflow}
         query = lambda: self.post("case-results", **search)["items"]
@@ -1945,7 +1948,23 @@ class HandoffTests(unittest.TestCase):
             restored = self.post("history", omit_active=True)["items"][0]
             self.assertEqual(restored, latest)
 
+    def test_cancelled_task_does_not_hide_its_retained_input_in_the_journal(self):
+        self.headers["X-Stella-History"] = "1"
+        key = self.prepare("custom", text="核对签收日期", case_id="1")
+        self.assertFalse(self.post("history", omit_active=True)["items"])
+        cancelled = self.post("cancel", id=key)
+        self.assertEqual(cancelled["state"], "cancelled")
+        self.assertFalse(self.client.get(BASE, headers=self.headers).json()["items"])
+        row, = self.post("history", query="签收日期", case_id=1, state="failed", omit_active=True)["items"]
+        self.assertEqual(row["id"], cancelled["snapshot_id"])
+        self.assertEqual(row["brief"], "核对签收日期")
+        self.assertNotIn("live_id", row)
+        self.post("modify", id=row["id"], op="delete")
+        self.assertFalse(self.post("history", query="签收日期")["items"])
+        self.assertFalse(self.post("search", query="签收日期")["items"])
+
     def test_optional_local_result_search_export_and_expiry(self):
+        self.headers["X-Stella-Retention"] = ""
         result_path = self.app.pairing.with_name("results.sqlite3")
         key = self.prepare("custom", files=[("证据.txt","仅原件中的信息".encode())], text="核对付款",case_id="1")
         self.read(key)
@@ -1983,6 +2002,108 @@ class HandoffTests(unittest.TestCase):
         with patch("backend.task_results.time.time",return_value=item["expires"]+1):
             self.assertFalse(self.post("history")["items"])
         self.post("saved",404,id=item["id"])
+
+    def test_task_storage_preview_rechecks_scope_and_protects_stars(self):
+        def add(name, case="1", kind="custom"):
+            key = self.prepare(kind, text=name, case_id=case)
+            self.read(key)
+            self.submit(key, result="已核实" + name)
+            return key, self.post("details", id=key)["saved_id"]
+
+        denied = self.client.post(BASE+"/storage", headers={"Origin":self.app.origin}, json={"op":"summary"})
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.post("storage", op="summary")["count"], 0)
+        key, first = add("待清理甲")
+        _, favorite = add("保留乙")
+        _, other = add("另案丙", "3")
+        _, other_type = add("研究丁", "", "research")
+        stats = self.post("storage", op="summary")
+        self.assertEqual(stats["count"], 4)
+        self.assertEqual({c["id"] for c in stats["cases"]}, {0,1,3})
+        self.assertNotIn("待清理甲", str(stats))
+        self.assertEqual(len(stats["types"]),2)
+        item, = self.post("history", query="甲")["items"]
+        stamp = item["created_at"][:10]
+        filters = {"from":stamp, "to":stamp, "case_id":1, "type":item["title"]}
+        for bad in ({"from":"x"}, {"from":"2027-01-01","to":"2026-01-01"}, {"case_id":False}, {"unsafe":1}):
+            self.post("storage", 422, op="preview", filters=bad)
+        for excluded in ({"from":"2099-12-31"}, {"to":"2001-01-01"}, {"type":"其他"}):
+            self.assertEqual(self.post("storage", op="preview", filters=excluded)["count"], 0)
+        initial = self.post("storage", op="preview", filters=filters)
+        self.assertEqual(initial["count"], 2)
+        self.post("modify", op="star", id=favorite, value=True)
+        self.post("storage", 409, op="clear", filters=filters, confirmation=initial["confirmation"])
+        preview = self.post("storage", op="preview", filters=filters)
+        self.assertEqual((preview["count"],preview["stars"]), (1,1))
+        self.assertGreater(preview["bytes"],0)
+        self.post("storage",409,op="clear",filters=filters)
+        self.post("storage",409,op="clear",filters={"case_id":1},confirmation=preview["confirmation"])
+        cleared = self.post("storage",op="clear",filters=filters,confirmation=preview["confirmation"])
+        self.assertEqual(cleared["count"], 1)
+        self.post("storage",409,op="clear",filters=filters,confirmation=preview["confirmation"])
+        self.post("saved",404,id=first)
+        self.assertNotIn("saved_id", self.post("details", id=key))
+        self.assertEqual({r["id"] for r in self.post("history",query="已核实")["items"]}, {favorite,other,other_type})
+        updated = self.post("storage",op="summary")
+        self.assertEqual(updated["bytes"], stats["bytes"]-preview["bytes"])
+        self.assertEqual(updated["stars"], 1)
+
+    def test_index_and_cleanup_stay_with_owner_and_revision(self):
+        from fastapi import HTTPException
+        from backend.task_result_storage import manage
+        from backend.task_results import Results
+        from backend.workbuddy_activity import Activity
+        store = Results(Activity(self.app.runtime))
+        self.addCleanup(store.close)
+        def add(key, owner, answer):
+            task = dict(id=key,account=owner,state="done",kind="custom",title="自定义任务",
+                        created_at="2026-12-26 12:00:00",request="核对",result=answer,names=[],case=None,
+                        chat=[{"who":"user","text":"（２０２６）粤甲"}, {"who":"tool","text":"无关字段"}])
+            return store.save(task,"always")["id"]
+
+        def search(owner, query):
+            return [r["id"] for r in store.search(owner,{"query":query},history=True)["items"]]
+
+        first = add("first","one",'合同 "金额"')
+        second = add("second","two","另案收款")
+        self.assertEqual(search("one",'(2026)粤 "金额" 合同'), [first])
+        self.assertEqual(search("one","甲"), [first])
+        self.assertFalse(search("one","无关字段"))
+        self.assertFalse(search("one","另案"))
+        with store.db() as db:
+            if store.indexed:
+                self.assertTrue(db.execute("SELECT rowid FROM history_fts WHERE history_fts MATCH ?", ('"合 同"',)).fetchone())
+        def action(op, **kwargs):
+            return manage(store, "one", "test", dict(op=op,filters={},**kwargs), set())[0]
+        self.assertEqual(action("summary")["count"], 1)
+        preview = action("preview")
+        self.assertEqual(add("first","one","复核交付"),first)
+        self.assertFalse(search("one","金额"))
+        self.assertEqual(search("one","复核交付"),[first])
+        with self.assertRaises(HTTPException) as conflict:
+            action("clear",confirmation=preview["confirmation"])
+        self.assertEqual(conflict.exception.status_code,409)
+        action("clear",confirmation=action("preview")["confirmation"])
+        self.assertFalse(search("one","复核交付"))
+        self.assertEqual(search("two","另案"),[second])
+        with store.db() as db:
+            if store.indexed:
+                for term in ("合 同","复 核"):
+                    self.assertFalse(db.execute("SELECT rowid FROM history_fts WHERE history_fts MATCH ?", ('"'+term+'"',)).fetchone())
+
+    def test_expired_favorite_survives_until_unstarred(self):
+        self.headers["X-Stella-Retention"] = "7"
+        key = self.prepare("custom", text="到期收藏")
+        self.read(key)
+        self.submit(key,result="确认收藏")
+        row, = self.post("history")["items"]
+        self.post("modify", op="star", id=row["id"], value=True)
+        with patch("backend.task_results.time.time", return_value=row["expires"]+1):
+            kept, = self.post("history", query="确认收藏")["items"]
+            self.assertTrue(kept["star"])
+            self.assertIsNone(kept["expires"])
+            self.post("modify", op="star", id=row["id"], value=False)
+            self.assertFalse(self.post("history")["items"])
 
     def test_delete_persistent_copy_leaves_live_result_and_no_automatic_resave(self):
         self.headers["X-Stella-Retention"] = "always"

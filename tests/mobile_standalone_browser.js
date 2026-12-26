@@ -38,10 +38,13 @@ const server=http.createServer((req,res)=>{
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
 const useWebKit=process.env.STELLA_QA_WEBKIT==='1';
 const publicCases=process.env.STELLA_QA_PUBLIC_CASES==='1';
-const browser=await (useWebKit?webkit:chromium).launch(useWebKit?{headless:true,timeout:30000,executablePath:process.env.STELLA_TEST_WEBKIT_PATH}:publicCases?{headless:true}:{headless:true,executablePath:process.env.STELLA_CHROME_EXECUTABLE || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+const browser=await (useWebKit?webkit:chromium).launch(useWebKit?{headless:true,timeout:30000,executablePath:process.env.STELLA_TEST_WEBKIT_PATH}:{headless:true});
 const desktopReview=publicCases||process.env.STELLA_QA_DESKTOP_DISPLAY==='1';
 const context=await browser.newContext({viewport:desktopReview?{width:1440,height:900}:{width:390,height:phoneHeight},...(desktopReview?{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15 LegalKB-NativeShell'}:{}),hasTouch:process.env.STELLA_QA_TOUCH==='1',reducedMotion:'reduce'});
-if(!desktopReview)await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));
+if(!desktopReview)await context.addInitScript(()=>{
+  Object.defineProperty(navigator,'standalone',{get:()=>true});
+  if (window === top) localStorage.setItem('stella.homeWorkbench.v1',JSON.stringify({mode:'both',interval:0}));
+});
 await context.addInitScript(()=>{
   if (window.top===window) localStorage.setItem('stella.welcome.dismissed.v1','1');
 });
@@ -56,6 +59,8 @@ if(desktopReview){
  await context.addCookies([{name:'fixture_session',value:'yes',url:origin}]);
  await page.goto(origin+'/?native-shell=1');
  await page.waitForFunction(()=>appStartupComplete&&typeof openAskPanel==='function');
+ assert(await page.evaluate(()=>!document.documentElement.classList.contains('stella-mobile')));
+
  if(publicCases)await require('./ask_case_report_ui')(page,useWebKit?'webkit':'chromium');
  else await require('./desktop_display_review_ui')(page,useWebKit?'webkit':'chromium');
  if(process.env.STELLA_QA_DISPLAY==='1')await require('./display_layout_review_ui')(page,useWebKit?'webkit':'chromium');
@@ -80,6 +85,58 @@ await page.waitForFunction(()=>typeof initKnowledgeDirectory==='function' && app
 if(process.env.STELLA_QA_DISPLAY==='1'){await require('./display_layout_review_ui')(page,useWebKit?'webkit':'chrome');assert.deepEqual(errors,[]);await browser.close();server.close();return;}
 if(process.env.STELLA_QA_EFFICIENCY==='1'){await require('./mobile_efficiency_menu_ui')(page,useWebKit?'webkit':'chrome');assert.deepEqual(errors,[]);await browser.close();server.close();return;}
 
+// The second dashboard used to lose its first action on a phone. Also test
+// the real narrow toolbar and long metadata, not only the document width.
+await page.evaluate(()=>switchTab('main'));
+for (const [width,height] of [[320,568],[390,844],[760,900],[780,390],[844,390]]) {
+ await page.setViewportSize({width,height});
+ await page.waitForFunction(()=>getComputedStyle(document.body).getPropertyValue('--mobile-hit').trim()==='44px');
+ for (const kind of ['case','knowledge']) {
+  await page.locator('.home-workbench-switch [data-page="'+kind+'"]').click();
+  const actions = page.locator('.kb-home-hero-copy:not([hidden]) .kb-home-actions > button');
+  assert.equal(await actions.count(),3);
+  for (const btn of await actions.all()) {
+   assert(await btn.evaluate(el=>{
+    const r=el.getBoundingClientRect(), outer=el.closest('.kb-home-hero').getBoundingClientRect();
+    return r.width>0 && r.height>=40 && r.x>=outer.x-1 && r.right<=outer.right+1 &&
+      r.bottom<=outer.bottom+1 && el.scrollWidth<=el.clientWidth+1;
+   }),width+' '+kind+' '+await btn.innerText());
+  }
+ }
+ const issues=await page.evaluate(()=>{
+  const errors=[];
+  const header=document.querySelector('#tab-page-main > .topbar');
+  const inputs=[...header.querySelectorAll('.sidebar-toggle,#page-title,.search-input-wrap,#fuzzy-toggle-container,#density-trigger,.topbar-right > button')];
+  const visible=inputs.filter(n=>n.offsetWidth>0);
+  for(const [i,n] of visible.entries()){
+   const r=n.getBoundingClientRect();
+   if(r.left<0 || r.right>innerWidth+1) errors.push(n.id||n.className);
+   for(const other of visible.slice(i+1)){
+    const p=other.getBoundingClientRect();
+    if(Math.min(p.right,r.right)-Math.max(p.left,r.left)>1 && Math.min(p.bottom,r.bottom)-Math.max(p.top,r.top)>1)
+     errors.push([n.id||n.className,other.id||other.className]);
+   }
+  }
+  if(document.querySelector('#tab-page-main').scrollWidth>document.querySelector('#tab-page-main').clientWidth+1)errors.push('page');
+  return errors;
+ });
+ assert.deepEqual(issues,[],JSON.stringify({width,issues}));
+}
+await page.setViewportSize({width:320,height:568});
+await page.evaluate(()=>{
+ renderArticles([{id:99,title:'匿名长标题'.repeat(8),source_filename:'example_'.repeat(16)+'.docx',
+  created_at:'2026-11-15',tags:['作者:'+'示例'.repeat(15),'实务','案例'],domains:[]}]);
+ renderHomeReminderCenter({items:[{type:'todos',label:'待办',due_at:'2026-11-18 09:30',title:'核实证据交换时间及地点',target:{}}]});
+});
+assert(await page.locator('.article-metadata-bar').first().evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+assert(await page.locator('#reminder-center-list .kb-reminder-copy').first().evaluate(n=>n.offsetWidth>200));
+await page.locator('#search-input').fill('示例');
+assert(!await page.locator('.kb-reminder-center').isVisible());
+assert(await page.locator('.kb-home-hero-copy:not([hidden]) .kb-home-actions').isVisible());
+await page.locator('#search-clear').click();
+await page.locator('.kb-reminder-center').waitFor({state:'visible'});
+await page.setViewportSize({width:761,height:900});
+await page.waitForFunction(()=>!getComputedStyle(document.body).getPropertyValue('--mobile-hit'));
 for(const width of (process.env.STELLA_QA_WIDTH?[Number(process.env.STELLA_QA_WIDTH)]:[320,375,390,430,768])){
  await page.setViewportSize({width,height:phoneHeight});
  for(const dark of [false,true]){
@@ -154,6 +211,11 @@ if(useWebKit)serverUnavailable=true;else await context.setOffline(true);await pa
 
 const offlineFrame=await (await page.locator('.tab-page.active iframe[src*="case-manager"]').elementHandle()).contentFrame();
 await offlineFrame.waitForFunction(()=>window.__apexCaseManagerInteractive===true);
+for (const [target, sheet] of [[page,'workspace'],[offlineFrame,'cases']]) {
+ await target.waitForFunction(()=>getComputedStyle(document.body).getPropertyValue('--mobile-hit').trim()==='44px');
+ const styles=await target.evaluate(()=>Array.from(document.styleSheets).filter(s=>s.href).map(s=>new URL(s.href).pathname));
+ for (const name of ['layout',sheet]) assert(styles.includes('/static/mobile-'+name+'.css'),name+' styles must be available offline');
+}
 assert((await offlineFrame.evaluate(()=>offlineCaseById(1).title)).startsWith('测试案件'));
 assert(await offlineFrame.evaluate(async()=>{
  const response=await fetch('/static/apex-case-stage-catalog.json?v=1');

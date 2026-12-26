@@ -23,11 +23,11 @@ function searchSettings(value) {
   document.querySelectorAll('.settings-section[data-settings-group]').forEach(section => {
     const group = section.dataset.settingsGroup;
     const category = document.querySelector(`.settings-nav-item[data-settings-section="${group}"] strong`)?.textContent || '';
-    const candidates = section.querySelectorAll('.settings-section-head, .settings-list-item, .settings-brand-about, .pc-security-row, .settings-launch-row, .settings-command-side-row, .backup-field, label');
+    const candidates = section.querySelectorAll('.settings-section-head, .settings-list-item, .settings-brand-about, .pc-security-row, .settings-launch-row, .settings-command-side-row, .backup-field, label, [data-settings-search]');
     candidates.forEach(item => {
-      const title = (item.querySelector('h3, h4, strong')?.textContent || item.textContent || '').trim().replace(/\s+/g, ' ');
+      const title = (item.dataset.settingsSearch || item.querySelector('h3, h4, strong')?.textContent || item.textContent || '').trim().replace(/\s+/g, ' ');
       const description = (item.textContent || '').trim().replace(/\s+/g, ' ');
-      if (title && fuzzy(`${category} ${description}`) && !matches.some(m => m.item === item)) matches.push({item, section, group, title, category});
+      if (title && fuzzy(`${category} ${item.dataset.settingsSearch || ''} ${description}`) && !matches.some(m => m.item === item)) matches.push({item, section, group, title, category});
     });
   });
   if (!matches.length) { results.textContent = '没有找到相关设置，试试其他关键词。'; return; }

@@ -33,9 +33,12 @@ def create_shell_router(frontend_dir: Path) -> APIRouter:
 
     @router.get("/app-shell")
     @router.get("/")
-    def index():
+    def index(request: Request):
         html_path = frontend_dir / "index.html"
         content = html_path.read_text(encoding="utf-8")
+        if hasattr(request.app.state, 'phone_sync'):
+            from .phone_sync import render_page
+            content = render_page(content, request, workspace=True)
         return HTMLResponse(
             content=content,
             headers={

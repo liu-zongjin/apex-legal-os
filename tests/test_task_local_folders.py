@@ -83,6 +83,13 @@ def test_same_names_case_and_local_keep_separate_paths(tmp_path):
         task = dict(materials=scope, case_output=dict(sources=[dict(path=n) for n in ("合同.txt","其他.txt","独有.txt")]))
         task_case_output.source_bindings(task)
         assert list(task["case_links"]) == ["独有.txt"]
+        # Only actual case paths can collide with a renamed output folder.
+        conn.execute("""UPDATE case_manager_folder_bindings SET subdirs_json='{"ai_answer":"材料 (2)"}'""")
+        scope.verify(db)
+        conn.execute("""UPDATE case_manager_folder_bindings SET subdirs_json='{"ai_answer":"材料"}'""")
+        with pytest.raises(HTTPException) as exc:
+            task_case_scope.access(scope, dict(action="list"), db, parse)
+        assert exc.value.status_code == 409 and "重名" in exc.value.detail
         conn.execute("DELETE FROM case_manager_folder_bindings")
         with pytest.raises(HTTPException) as exc:
             scope.verify(db)

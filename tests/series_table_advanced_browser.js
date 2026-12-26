@@ -3,10 +3,12 @@ const fs=require('fs'),path=require('path'),assert=require('assert'),acorn=requi
 const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'frontend/case-manager.js'),'utf8'),ast=acorn.parse(source,{ecmaVersion:'latest'});
 const funcs=['showSeriesSide','closeSeriesSide','seriesMatchesColumnFilter'].map(name=>{const node=ast.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name===name);assert(node,name);return source.slice(node.start,node.end)}).join('\n');
-(async()=>{for(const engine of [chromium,webkit]){
- const browser=await engine.launch(engine===chromium?{headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'}:{headless:true}),page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+(async()=>{for(const engine of process.argv.includes('--chromium')?[chromium]:[chromium,webkit]){
+ const browser=await engine.launch({headless:true}),page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.setContent('<div id="seriesChildTableHost"></div><aside class="series-side" id="seriesSide"><h2 id="seriesSideTitle"></h2><p id="seriesSideSubtitle"></p><div class="series-side-body" id="seriesSideBody"></div><footer id="seriesSideFoot"></footer></aside>');
- await page.addStyleTag({content:fs.readFileSync(path.join(root,'frontend/case-manager.css'),'utf8')});
+ for(const css of ['apex-design-tokens.css','case-manager.css','apex-reorder.css'])
+   await page.addStyleTag({path:path.join(root,'frontend',css)});
+ await page.addScriptTag({path:path.join(root,'frontend/apex-reorder.js')});
  await page.addScriptTag({content:`const $=id=>document.getElementById(id);const state={seriesWorkspace:{id:1,title:'匿名系列',children:[{id:101,custom_money:'9007199254740993.01',memo:'甲'},{id:102,custom_money:'9007199254740993.02',memo:'乙'}]},seriesColumnFilters:{},seriesSortRules:[],seriesUndoStack:[],seriesAdvancedCells:[]};
 let columns=[{key:'custom_money',label:'金额',field_type:'text',validation:{type:'amount'},width:160},{key:'memo',label:'备注',width:160}],settings={freeze_columns:0,freeze_rows:0};
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -23,7 +25,19 @@ async function saveSeriesCellBatch(updates){updates.forEach(u=>state.seriesWorks
  });
  assert.deepEqual(exact,{compare:-1,sorted:[102,101],inRange:false,leap:false,filter:false});
  await page.evaluate(()=>openSeriesAdvancedPanel());
- await page.getByRole('button',{name:'上移 备注',exact:true}).click();
+ const memo=page.getByRole('button',{name:'拖动排序 · 备注',exact:true});
+ const amount=page.getByRole('button',{name:'拖动排序 · 金额',exact:true});
+ await memo.hover();
+ const target=await amount.boundingBox();
+ await page.mouse.down();
+ await page.mouse.move(target.x+target.width/2,target.y+target.height/4,{steps:8});
+ await page.mouse.up();
+ assert.deepEqual(await page.evaluate(()=>state.seriesSortRules),[{key:'memo',direction:'asc'},{key:'custom_money',direction:'desc'}]);
+ assert.deepEqual(await page.evaluate(()=>seriesSortItems(state.seriesWorkspace.children,columns).map(item=>item.id)),[101,102]);
+ assert(await memo.evaluate(el=>el===document.activeElement));
+ await page.keyboard.press('End');
+ assert.deepEqual(await page.evaluate(()=>state.seriesSortRules.map(rule=>rule.key)),['custom_money','memo']);
+ await page.keyboard.press('Home');
  assert.deepEqual(await page.evaluate(()=>state.seriesSortRules.map(rule=>rule.key)),['memo','custom_money']);
  await page.getByRole('button',{name:'移除 备注',exact:true}).click();
  await page.getByText('添加排序字段',{exact:true}).click();

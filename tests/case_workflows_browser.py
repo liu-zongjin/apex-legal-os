@@ -289,8 +289,16 @@ def run(output):
                 page.locator('[data-entry="1"] [data-field="purpose"]').fill('证明履行付款义务')
                 page.locator('[data-edit-book-claims]').click()
                 page.locator('#basisItems [data-book-claim="3"]').check()
-                page.locator('[data-entry="1"] [data-entry-action="up"]').click()
+                grips = page.locator('#evidenceRail .apex-reorder-grip')
+                grips.nth(1).drag_to(grips.first)
                 assert '02_付款凭证.pdf' in page.locator('[data-entry="0"]').inner_text()
+                assert page.locator('[data-entry="0"] [data-field="purpose"]').input_value() == '证明履行付款义务'
+                # Moving an inactive entry keeps the editor on the same material.
+                grips.nth(1).press('Home')
+                assert '02_付款凭证.pdf' in page.locator('[data-entry="1"]').inner_text()
+                assert grips.first.evaluate('el => el === document.activeElement')
+                grips.first.press('End')
+                assert page.locator('[data-entry="0"] [data-field="summary"]').input_value() == '付款凭证载明付款金额与日期'
                 page.locator('[data-entry="0"] [data-pages]').fill('99')
                 assert page.locator('#reviewBook').is_disabled()
                 page.locator('[data-entry="0"] [data-pages]').fill('1')

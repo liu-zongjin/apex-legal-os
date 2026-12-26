@@ -189,8 +189,8 @@ a weak user-chosen password without adding an appropriate password KDF.
 A successful login issues an eight-hour HMAC-signed, Secure/HttpOnly/SameSite=Strict
 host-only cookie. Login is rate limited, requires same-origin POST and bounded
 JSON; logout is same-origin POST too. All dashboard APIs and content require a
-valid session, including workers.dev/preview routes. Only the login screen and
-its non-sensitive styles/script are public. Content is no-store with a restrictive
+valid session, including workers.dev/preview routes. The public login assets consist of the login screen,
+its styles and script, and the Stella wordmark. Content is no-store with a restrictive
 CSP. Rotating the session secret invalidates all sessions. Rotating the password
 alone does not revoke existing sessions; rotate both after exposure.
 
@@ -594,3 +594,9 @@ GitHub 源码流量在展开明细时读取，可手动刷新。最新快照保�
 北京时间 19:07 部署已获用户确认的源码提交 `a4785a5`。Worker 版本 `41dbba2d-9c6d-4536-99e3-64fe9ad805ad` 承载全部生产流量，沿用现有 Pages 入口、D1 数据库及定时任务。此次无数据库迁移。
 
 正式域名已验证登录限制、后台页面与构建资源、统计接口和公告只读接口。桌面及手机宽度验证了章节导航吸顶和跳转，三张图的提示值与明细表一致，窗口缩窄时提示框仍在图内。后台 39 项测试全部通过。
+
+### 生产部署（2026-12-26）
+
+经用户确认，北京时间 23:05 从本地管理服务发布响应式界面、统计图表与公告流程修复。Cloudflare 已确认 `stella-public-admin` 版本 `251b3c61-9244-405f-a952-9589fd237c3f`（部署标签 `admin-ui-20261226`）承载 100% 生产流量。上一版本为 `41dbba2d-9c6d-4536-99e3-64fe9ad805ad`。沿用 Pages 服务绑定、D1、限流和两项定时任务，无数据库迁移。
+
+后台 54 项测试通过。正式域名核对了未登录跳转和统计接口访问限制、管理员登录、12 个静态文件与本地内容一致性、官网两组筛选、应用统计及系统分类合计、仓库流量和公告列表。线上未发布或撤回公告。验收时本机网络出现间歇性连接超时，使用已有本地代理完成文件和接口复核，未修改系统代理设置。随后隔离 Chromium 直连正式域名成功，验证桌面图表切换、390 像素宽度的章节跳转、应用统计、系统消息和公告预览。

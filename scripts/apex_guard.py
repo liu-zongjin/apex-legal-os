@@ -17,6 +17,11 @@ import zipfile
 from pathlib import Path
 from typing import Iterable, List, Sequence
 
+if __package__:
+    from .python_dependency_locks import check_python
+else:
+    from python_dependency_locks import check_python
+
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / "docs" / "architecture" / "shared-capabilities.json"
@@ -432,6 +437,7 @@ def unit_tests(extended: bool) -> None:
             # registry_check already validates unique IDs and referenced paths.
             "tests.test_shared_capabilities.SharedCapabilityRegistryTests.test_shared_capabilities_document_compatibility",
             "tests.test_shared_capabilities.RuleLookupTests",
+            "tests.test_source_constraints.SourceInterpreterTests",
             "tests.test_public_source_boundary",
             "tests.test_client_picker_contract",
             "tests.test_database_migrations",
@@ -456,10 +462,12 @@ def guard(level: str) -> None:
 
 
 def main() -> int:
-    if sys.version_info < (3, 12):
+    try:
+        check_python()
+    except ValueError as exc:
         python = r".venv\Scripts\python.exe" if os.name == "nt" else ".venv/bin/python"
         print(
-            f"apex_guard 需要 Python 3.12 或更高版本，当前为 {sys.version_info[0]}.{sys.version_info[1]}。"
+            f"apex_guard 需要 Python 版本与发布环境一致。{exc}"
             f"请在项目根目录使用 {python} scripts/apex_guard.py 并附上原参数。",
             file=sys.stderr,
         )

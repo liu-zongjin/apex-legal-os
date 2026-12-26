@@ -8,6 +8,8 @@
 
 ## 源码网页版
 
+安装、更新和打开桌面快捷方式时都会检查本次安装的 `.venv` 是否使用 64 位 CPython 3.12。仅激活其他项目的虚拟环境无法通过检查。候选版本校验失败时保留原快捷方式。
+
 1. 检查系统架构、Git 和现有 Stella 安装。首次安装用 `git clone --depth 1 --single-branch --branch stella-stable https://github.com/liu-zongjin/apex-legal-os.git` 克隆到用户可写的长期目录。已有浏览器模式快捷方式时，先核对它指向的源码目录，使用下文的更新步骤。如电脑尚无 Git，可通过官方 Git for Windows 安装，或从官方源码 ZIP 临时执行文档所列的预检；完成后用 Git 克隆正式安装目录。不要将 ZIP、仅复制可见文件的目录或上级仓库下的普通子目录直接用作安装目录。
 2. 在已核实的源码根目录打开 PowerShell，执行：
 

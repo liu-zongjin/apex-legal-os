@@ -314,6 +314,14 @@
 }
 .pl-plan { min-height: 220px; resize: vertical; }
 .pl-result { padding: var(--apex-space-3) 0; }
+.pl-evidence-item {
+  display:grid; grid-template-columns:minmax(0,1fr); align-items:center;
+  gap:var(--apex-space-1) var(--apex-space-2);
+  padding-block:var(--apex-space-2);
+}
+.pl-evidence[data-reorder-list] .pl-evidence-item { grid-template-columns:auto minmax(0,1fr); }
+.pl-evidence-item .apex-reorder-grip { grid-row:1 / span 3; align-self:start; }
+.pl-evidence-item + .pl-evidence-item { border-top:1px solid var(--extension-line); }
 .pl-result p { white-space: pre-wrap; margin: 0; }
 .pl-result small { color: var(--text-secondary); }
 .pl-result ins { text-decoration: none; color: var(--kb-theme-ink); }

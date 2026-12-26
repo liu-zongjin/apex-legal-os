@@ -11,6 +11,7 @@ import uuid
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.python_dependency_locks import check_python
 from scripts.windows.source_server import mark_source_ready, prepare_runtime
 from scripts.macos.source_check import checkout, CheckoutProblem
 
@@ -24,6 +25,10 @@ def main():
     if not 1024 <= args.port <= 65535:
         parser.error('port must be between 1024 and 65535')
     token = str(uuid.UUID(args.ready_token))
+    try:
+        check_python(venv=True)
+    except ValueError as exc:
+        parser.error(str(exc))
     runtime = args.runtime.expanduser().resolve()
     runtime.mkdir(parents=True, exist_ok=True)
     with (runtime / 'source.lock').open('a+b') as lock:
@@ -48,6 +53,9 @@ def main():
         os.environ['LEGAL_KB_CORS_ORIGINS'] = f'http://localhost:{args.port},http://127.0.0.1:{args.port}'
         os.chdir(ROOT)
         import uvicorn
+        from backend.main import app
+        from backend.phone_sync import install_phone_sync
+        install_phone_sync(app, runtime, args.port)
         ready = runtime / ('server-ready-' + token)
         class Server(uvicorn.Server):
             async def startup(self, sockets=None):
@@ -58,7 +66,7 @@ def main():
                                       'written': bool(revision)}, ensure_ascii=False), flush=True)
                     ready.touch()
         try:
-            Server(uvicorn.Config('backend.main:app', host='127.0.0.1', port=args.port,
+            Server(uvicorn.Config(app, host='127.0.0.1', port=args.port,
                                   access_log=False, log_level='warning')).run()
         finally:
             ready.unlink(missing_ok=True)

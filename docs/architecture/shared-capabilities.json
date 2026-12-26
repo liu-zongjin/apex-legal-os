@@ -2,6 +2,87 @@
   "schema_version": 1,
   "capabilities": [
     {
+      "id": "local-phone-sync",
+      "kind": "service",
+      "source": [
+        "backend/phone_sync.py",
+        "backend/brand_routes.py",
+        "backend/mobile_brand.py",
+        "frontend/mobile-install.js",
+        "frontend/mobile-install.css",
+        "frontend/mobile-brand.js",
+        "backend/phone_sync_material.py",
+        "backend/phone_sync_routes.py",
+        "backend/phone_offline.py",
+        "backend/phone_case_inbox.py",
+        "backend/phone_article_inbox.py",
+        "frontend/phone-pair.html",
+        "frontend/phone-sync-settings.js",
+        "frontend/phone-sync-settings.css",
+        "frontend/phone-sync-refresh.js",
+        "frontend/phone-offline.js",
+        "frontend/phone-offline.css",
+        "frontend/phone-offline-ui.js",
+        "frontend/phone-offline.html",
+        "frontend/phone-offline-sw.js"
+      ],
+      "data_source": [
+        "Local TLS grants, in-memory change cursor, browser IndexedDB outbox, case records, phone_case_receipts, article import receipts"
+      ],
+      "consumers": [
+        "backend/main.py",
+        "backend/access_routes.py",
+        "frontend/user-manual-links.js",
+        "frontend/user-manual.html",
+        "frontend/stella-welcome.js",
+        "frontend/app-source/appearance-and-brand.js",
+        "frontend/index.html",
+        "scripts/macos/source_server.py",
+        "scripts/windows/source_server.py",
+        "backend/page_routes.py",
+        "backend/case_manager.py",
+        "backend/appearance.py",
+        "frontend/home-workbench.js",
+        "frontend/case-manager/workspace.js",
+        "frontend/app-source/settings-navigation.js",
+        "frontend/app-source/knowledge-import.js",
+        "frontend/app-source/storage-inventory.js",
+        "frontend/case-manager/lifecycle.js",
+        "frontend/app-source/offline-data-and-pending-links.js"
+      ],
+      "tests": [
+        "tests/test_phone_home_icons.py",
+        "tests/test_mobile_brand.py",
+        "tests/test_phone_settings_browser.py",
+        "tests/user_manual_ui.js",
+        "tests/test_phone_sync.py",
+        "tests/test_phone_sync_material.py",
+        "tests/test_phone_case_inbox.py",
+        "tests/test_phone_article_inbox.py",
+        "tests/test_phone_offline_browser.py",
+        "tests/phone_sync_refresh.js"
+      ],
+      "compatibility": "Opt-in on direct source desktop windows only. Pairing grants apply only on the separate mobile gateway. Single-use invitations and revocable per-browser grants protect the phone listener. A standalone phone shell caches only its assets. Reconnect submits add-only operations with transactional receipts scoped to the original installation. Desktop UI and private server PWA paths retain their existing storage."
+    },
+    {
+      "id": "manual-list-order",
+      "kind": "component",
+      "source": ["frontend/apex-reorder.js", "frontend/apex-reorder.css"],
+      "data_source": ["data-reorder-list children and apex:reorder"],
+      "consumers": [
+        "frontend/task-workspace-pins.js", "frontend/pleading-composer.js",
+        "frontend/case-workflow-evidence.js", "frontend/case-visualization.js",
+        "frontend/case-manager/series.js", "frontend/series-table-advanced.js",
+        "frontend/case-archive.js", "frontend/app-source/ai-capabilities-and-source-selection.js"
+      ],
+      "tests": [
+        "tests/task_workspace_pins_ui.py", "tests/pleadings_ui.py", "tests/case_workflows_browser.py",
+        "tests/case_visualization_browser.py", "tests/test_case_home_browser.py", "tests/series_table_advanced_browser.js",
+        "tests/test_offline_app_shell.py"
+      ],
+      "compatibility": "Preview leaves form and persisted order untouched. Each drop or keyboard move emits one apex:reorder with {row, from, to}. Indexes are zero-based. The owner handles focus, cancellation of edits and persistence."
+    },
+    {
       "id": "managed-source-updates",
       "kind": "runtime",
       "source": [
@@ -26,6 +107,7 @@
         "scripts/windows/source_storage.py",
         "scripts/windows/source_update_cleanup.py",
         "scripts/windows/source-install.ps1",
+        "scripts/windows/source-prerequisites.ps1",
         "scripts/windows/source-update-inspect.py",
         "scripts/windows/source-update.ps1",
         "scripts/windows/source-process.ps1",
@@ -70,6 +152,21 @@
         "scripts/macos/test_source_client.py",
         ".github/workflows/macos-source-test.yml",
         ".github/workflows/windows-source-test.yml"
+      ],
+      "rules": [
+        {
+          "id": "source-python-environment",
+          "when": "源码版选择 Python、安装依赖、更新候选版本或启动本机服务",
+          "requirement": "安装和验证使用 64 位 CPython 3.12。候选版本和正式服务在打开用户数据库前还须核对当前项目的虚拟环境。",
+          "pitfall": "优化模式会跳过 assert。系统解释器和其他安装的同版本 Python 均不能代替本项目的虚拟环境。",
+          "anchors": ["scripts/python_dependency_locks.py#check_python", "scripts/windows/source_server.py#main", "scripts/macos/source_server.py#main"],
+          "tests": [
+            "tests/test_source_constraints.py::SourceInterpreterTests::test_installer_and_service_use_the_release_python",
+            "tests/test_source_constraints.py::SourceInterpreterTests::test_optimized_interpreter_requires_own_environment",
+            "tests/test_source_constraints.py::SourceInterpreterTests::test_wrong_environment_stops_before_profile_creation",
+            "tests/test_windows_source_update.py::WindowsSourceUpdateCheckTests::test_install_and_diagnose_reject_missing_or_wrong_venv_before_changes"
+          ]
+        }
       ],
       "compatibility": "In-app updates use only the promoted stable source ref, while Windows manual updates can explicitly select the official main ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. Both validate an exact descendant; Windows candidates have independent Git metadata so unreferenced caches can be removed. Git failures identify the command, exit code and stderr with URL credentials redacted. Mac and Windows fetches expose progress and bounded retries; Mac uses a per-command HTTP/1.1 fallback, while Windows supports a configurable deadline and bypasses locked caches. Only unreferenced caches without active Git processes are reclaimed. Explicit manual adoption and temporary bootstrap cleanup require source identity, unchanged revision, no extra files or references and no active processes. On each platform, managed installation, startup, menu checks and updates validate the exact Git root and commit. A missing Mac .git can be restored offline only on confirmation, from a unique exact tree and original commit, with exclusive creation. Recovery never assigns the latest remote revision to unidentified files. A lost managed worktree pointer can use a unique private reverse link for read-only checks. Recovery preserves the original directory. The macOS helper reports the latest log activity and verifies disposable-profile startup. A separate update lock serializes preparation while the current app can still use its profile. Backup and switching take the live profile lock and recheck app identity. Both platforms recognize legacy and per-account court browser locations when checking liveness. Mac backups copy only known Chromium links without following them. It passes its existing Python base interpreter to new and older candidate installers when no explicit override is set; initial checks validate Python 3.12 in common installation paths even with a minimal Finder PATH. Exact installed dependency versions are retained. Both installers reuse the pip cache and retry transient download errors. Fresh locked installs prepare a compatible pip for in-process resumption when needed. Dependency conflicts and checksum failures fail immediately. Source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full profile backups precede switching. Windows starts the new service privately, stops and restarts it, validates the real profile including key rows, settings and attachment hashes, and audits cleanup of identifiable transaction artifacts; unknown, modified or referenced sources are retained. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
     },
@@ -222,6 +319,12 @@
       "id": "frontend-display-layout",
       "kind": "component",
       "source": [
+        "frontend/mobile-layout.js",
+        "frontend/mobile-layout.css",
+        "frontend/mobile-workspace.css",
+        "frontend/mobile-cases.css",
+        "frontend/mobile-centers.css",
+        "frontend/mobile-tools.css",
         "frontend/document-generator-mobile.css",
         "frontend/style.css",
         "frontend/style.min.css",
@@ -255,9 +358,10 @@
         "tests/mobile_standalone_browser.js",
         "tests/control_icon_sizes_browser.js",
         "tests/test_offline_app_shell.py",
+        "tests/test_security.py",
         "tests/test_theme_sync.py"
       ],
-      "compatibility": "Desktop layout takes priority. Retain full case/file text in accessible content or title tooltips. Long names and paths may shrink/wrap while actions keep readable labels; intentional local toolbar/table scrollers do not widen pages. Above 760px AI keeps its integrated composer and separate history column; narrow remaining desktop panes reserve two control rows, attachments never overlap multiline input. Mobile composers use independent rows. Model, menu and send behavior, themes, reduced motion/transparency and offline storage remain intact. Test 761-2560px native desktop windows in tab/drawer and history states, both sides of responsive boundaries, light/dark and Chromium/WebKit. Rules are component scoped and do not change document typography. Shell 427 refreshes the home toolbar while preserving control geometry and navigation. The in-app search scope menu shares the existing settings preference, saved views and server synchronization. Shell 435 removes the outer desktop card around case and reminder lists while retaining their separate header, scrolling list and mobile layout."
+      "compatibility": "Desktop layout takes priority. Only a mobile top-level viewport activates html.stella-mobile and its page-specific stylesheet. Desktop windows and their narrow frames retain existing styles. Test orientation changes and offline shell startup with both home dashboards enabled. Retain full case/file text in accessible content or title tooltips. Long names and paths may shrink/wrap while actions keep readable labels; intentional local toolbar/table scrollers do not widen pages. Above 760px AI keeps its integrated composer and separate history column; narrow remaining desktop panes reserve two control rows, attachments never overlap multiline input. Mobile composers use independent rows. Model, menu and send behavior, themes, reduced motion/transparency and offline storage remain intact. Test 761-2560px native desktop windows in tab/drawer and history states, both sides of responsive boundaries, light/dark and Chromium/WebKit. Rules are component scoped and do not change document typography. Shell 427 refreshes the home toolbar while preserving control geometry and navigation. The in-app search scope menu shares the existing settings preference, saved views and server synchronization. Shell 435 removes the outer desktop card around case and reminder lists while retaining their separate header, scrolling list and mobile layout."
     },
     {
       "id": "case-manager-edit-safety",
@@ -464,6 +568,14 @@
         "backend/storage_inventory.py",
         "backend/storage_cleanup.py",
         "backend/storage_bridge_logs.py",
+        "backend/court_online_service.py",
+        "frontend/app-source/storage-inventory.js",
+        "frontend/app-source/storage-cleanup-dialogs.js",
+        "frontend/app-source/offline-data-and-pending-links.js",
+        "frontend/styles/workspace/storage-management.css",
+        "backend/task_result_storage.py",
+        "frontend/task-result-storage.js",
+        "frontend/task-result-storage.css",
         "backend/main.py",
         "backend/storage_routes.py",
         "frontend/index.html",
@@ -483,7 +595,11 @@
       ],
       "data_source": [
         "GET /api/storage-info",
+        "GET /api/storage-info?compact=true and GET /api/storage/files by category, page and search term",
+        "POST /api/storage/cleanup type cache_batch with rebuildable cache categories",
+        "GET /api/storage/uploads and POST /api/storage/cleanup types files or uploads with preview revisions",
         "GET /api/storage/history-backups",
+        "POST /api/{codex,workbuddy}/tasks/storage (summary, preview, clear)",
         "GET /api/backup-management",
         "PUT /api/backup-management/settings",
         "DELETE /api/backup-management/files/{category}/{name}",
@@ -499,6 +615,14 @@
       ],
       "tests": [
         "tests/test_storage_management.py",
+        "tests/test_storage_batch.py",
+        "tests/test_storage_categories.py",
+        "tests/test_storage_dashboard.py",
+        "tests/storage_breakdown_ui.js",
+        "tests/storage_temporary_ui.js",
+        "tests/storage_exports_ui.js",
+        "tests/test_court_online_service.py",
+        "tests/task_result_storage_ui.py",
         "tests/test_backup_management.py",
         "tests/test_security.py",
         "tests/test_windows_source_storage.py",
@@ -511,7 +635,7 @@
         "tests/test_case_home_browser.py",
         "tests/workspace_refresh_browser.js"
       ],
-      "compatibility": "Additive display metadata and optional revision checks preserve original file identities and API paths. Backup management combines scheduled backups and rollback snapshots. The inventory counts each canonical regular-file path once by logical byte length. Browser offline data is estimated separately. Old databases and Feishu queues are protected. The local welcome guide can be dismissed and reopened from settings. Model setup precedes AI intake. Local video recordings support playback speed, seeking and synchronized captions. Settings targets reuse existing forms. Closing a destination or returning home resumes the same step. Mac-only sync topics are hidden on Windows."
+      "compatibility": "Additive display metadata and optional revision checks preserve original file identities and API paths. Backup management combines scheduled backups and rollback snapshots. The inventory counts each canonical regular-file path once by logical byte length. Browser offline data is estimated separately and requires explicit selection. Only rebuildable local caches qualify for batch cleanup. Sensitive categories keep aggregate source labels. Business uploads are excluded from article-original cleanup. Old databases and Feishu queues are protected. The local welcome guide can be dismissed and reopened from settings. Model setup precedes AI intake. Local video recordings support playback speed, seeking and synchronized captions. Settings targets reuse existing forms. Closing a destination or returning home resumes the same step. Mac-only sync topics are hidden on Windows."
     },
     {
       "id": "storage-output-review",
@@ -2244,6 +2368,8 @@
       ],
       "tests": [
         "services/public-admin/test/worker.test.js",
+        "services/public-admin/test/messages-admin.test.js",
+        "services/public-admin/test/admin_ui.py",
         "tests/test_private_preview.py",
         "tests/system_messages_ui.js"
       ],
@@ -2402,6 +2528,10 @@
       "source": [
         "services/public-admin/src/website.js",
         "services/public-admin/migrations/0003_website.sql",
+        "services/public-admin/public/login.html",
+        "services/public-admin/public/login.js",
+        "services/public-admin/public/navigation.js",
+        "services/public-admin/public/stat-chart.js",
         "services/public-admin/public/website-admin.js",
         "services/public-admin/public/admin.js",
         "services/public-admin/migrations/0004_website_channels.sql",
@@ -2420,6 +2550,8 @@
       "tests": [
         "services/public-admin/test/website.test.js",
         "services/public-admin/test/website-admin.test.js",
+        "services/public-admin/test/application-admin.test.js",
+        "services/public-admin/test/admin_ui.py",
         "services/public-admin/test/worker.test.js",
         "services/public-admin/test/entrance.test.js"
       ],
@@ -3196,11 +3328,27 @@
           "when": "任务中心切换 Codex 终端、插件、网络和文件访问权限",
           "requirement": "新界面默认原生，旧请求保持隔离，完全访问逐任务确认。材料交接前核对会话策略，临时成果按任务下载。",
           "pitfall": "提示词不能授予原生工具。审批不能跨任务或沿用到新线程，完全访问不能由模板或旧客户端开启。",
-          "anchors": ["backend/codex_modes.py#open_native", "backend/codex_tasks.py#tools_for"],
+          "anchors": ["backend/codex_modes.py#open_native", "backend/codex_tasks.py#tools_for", "backend/codex_approvals.py#describe", "frontend/task-progress.js#approvalInfo"],
           "tests": [
+            "tests/test_codex_tasks.py::CodexTests::test_only_explained_permission_scopes_can_be_granted",
             "tests/test_codex_tasks.py::CodexTests::test_native_tools_approvals_and_files",
             "tests/test_codex_tasks.py::CodexTests::test_full_requires_fresh_confirmation_and_checks_server",
             "tests/test_codex_tasks.py::CodexTests::test_native_study_and_isolated_default"
+          ]
+        },
+        {
+          "id": "task-local-review",
+          "when": "Codex 请求排版检查、读取已缓存的长文后续段落或重查归档回执",
+          "requirement": "只在原任务权限内自动处理。文书按快照核对并区分页图、缩略图和结构。外访、实际写入和额外权限仍由用户决定，任务详情与原生进度共用操作、风险和拒绝影响说明。",
+          "pitfall": "本机预览不能批准模型提供的终端命令。不可依赖操作理由、跨任务缓存、复用写入许可或把仅有的首页当作完整分页。",
+          "anchors": ["backend/codex_modes.py#local_preview_request", "backend/task_document_preview.py#preview", "backend/codex_tasks.py#_tool", "frontend/task-progress.js#approvalPreview"],
+          "tests": [
+            "tests/test_codex_tasks.py::CodexTests::test_preview_substitutes_for_local_command_without_shell_grant",
+            "tests/test_task_document_preview.py::DocumentPreviewTests::test_rejects_inputs_invalid_paths_and_links",
+            "tests/test_task_document_preview.py::DocumentPreviewTests::test_no_renderer_reports_structure_and_snapshot_only",
+            "tests/test_task_document_preview.py::DocumentPreviewTests::test_no_renderer_for_external_or_active_content",
+            "tests/test_codex_tasks.py::CodexTests::test_archive_approves_only_new_valid_writes",
+            "tests/test_workbuddy_articles.py::CodexArticleApprovalTests::test_only_cached_article_pages_skip_approval"
           ]
         },
         {
@@ -3214,6 +3362,42 @@
             "tests/test_workbuddy_tasks.py::HandoffTests::test_jump_does_not_fake_complete_write_review",
             "tests/test_codex_tasks.py::CodexTests::test_long_answers_survive_progress_and_history",
             "tests/test_codex_tasks.py::CodexTests::test_study_article_text_is_scoped_to_hits"
+          ]
+        },
+        {
+          "id": "task-conversation-retention",
+          "when": "任务中心保存与检索会话，或在设置的储存管理中批量清理",
+          "requirement": "无偏好时默认长期保留，尊重明确期限和仅本次临时使用。保存对话不延长原件调阅期限。全文索引与本机副本同步。批量清理必须复核当前账号、筛选条件和预览版本，排除收藏和进行中的任务。",
+          "pitfall": "过期清理误删收藏，清理同时影响另一个账号、另存文件或操作记录，或已删除的会话被活动任务再次写入。",
+          "anchors": [
+            "backend/task_result_storage.py#manage",
+            "backend/task_results.py#_ensure_index",
+            "frontend/task-workspace.js#retention"
+          ],
+          "tests": [
+            "tests/test_codex_tasks.py::CodexTests::test_default_history_outlasts_material_access_and_excludes_files",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_expired_favorite_survives_until_unstarred",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_task_storage_preview_rechecks_scope_and_protects_stars",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_index_and_cleanup_stay_with_owner_and_revision"
+          ]
+        },
+        {
+          "id": "task-retained-progress",
+          "when": "任务刷新、会话失效、交回结果后断线或补存文书",
+          "requirement": "起草文书也遵守用户选择的保留期限。选择保存时按任务更新同一条本机记录，优先展示活动任务。未完成的副本只供本机查看，起草文件仍须单独保存。",
+          "pitfall": "强制清空起草保存选项，或只等最后一轮完成才写入，会使重载后只剩操作记录。把审批或临时文件存入对话会扩大授权。",
+          "anchors": [
+            "backend/task_results.py#snapshot",
+            "backend/task_results.py#checkpoint",
+            "backend/codex_tasks.py#_checkpoint",
+            "frontend/workbuddy-tasks.js#rememberDetail"
+          ],
+          "tests": [
+            "tests/test_codex_tasks.py::CodexTests::test_retained_progress_survives_session_loss_without_replaying_approval",
+            "tests/test_codex_tasks.py::CodexTests::test_delivery_saved_before_turn_end_and_no_duplicates_after_final_text",
+            "tests/test_codex_tasks.py::CodexTests::test_unretained_progress_stays_temporary_even_after_waiting_for_user",
+            "tests/test_pleadings.py::DraftTests::test_retained_temporary_pleading_updates_same_record_on_case_save",
+            "tests/test_pleadings.py::DraftTests::test_retained_plan_and_question_survive_temporary_task_expiry"
           ]
         },
         {
@@ -3263,7 +3447,7 @@
           "id": "pleading-draft-delivery",
           "when": "通过案件中台或任务中心起草文书、整理证据或修改已有稿件",
           "requirement": "每种文书可综合多份异案定稿，指定的版式仅影响排版。范本与选材分开，按当前授权调阅原件。交付前按最终 Word 核对版式和旧案残留，金额和引文仅与已引附件或已调阅的本案原件比对，缺乏原文时提示。仅交付所选成果，核对绑定、证据引用及版本，在副本上应用律师采纳的实质修改。",
-          "pitfall": "推荐不得覆盖手动选择。未发送的案件草稿不得串入普通任务或另一案件。将旧稿作为本案材料、全局替换证据序号、将未收齐的成果写为完整版本都会损坏成果可靠性。",
+          "pitfall": "推荐不得覆盖手动选择。未发送的案件草稿不得串入普通任务或另一案件。将旧稿作为本案材料、全局替换证据序号、将未收齐的成果写为完整版本都会损坏成果可靠性。Python 3.8 缺少 Path.is_relative_to，保存、读取和下载须兼容该环境。自动保存异常时仍须核验授权，保留已校验的临时初稿供下载或重试。",
           "anchors": [
             "backend/pleading_tasks.py#prepare",
             "backend/pleading_samples.py#Collection",
@@ -3285,7 +3469,11 @@
             "tests/test_pleadings.py::DraftTests::test_checks_read_real_attachment_not_summary_or_unrelated_file",
             "tests/test_pleadings.py::DraftTests::test_check_only_opened_cited_pages_local_ocr_and_missing_text",
             "tests/test_pleadings.py::DraftTests::test_other_case_not_a_source_and_check_all_example_bodies",
-            "tests/test_codex_tasks.py::CodexTests::test_native_pleadings_deliver_original_and_keep_header"
+            "tests/test_codex_tasks.py::CodexTests::test_native_pleadings_deliver_original_and_keep_header",
+            "tests/test_codex_tasks.py::CodexTests::test_native_pleading_case_autosave_python38",
+            "tests/test_pleadings.py::DraftTests::test_autosave_exception_keeps_checked_draft",
+            "tests/test_pleadings.py::DraftTests::test_output_rename_during_drafting_keeps_sources_and_saves_to_current_folder",
+            "tests/test_pleadings.py::DraftTests::test_output_rename_while_copying_preserves_existing_versions"
           ]
         },
         {
@@ -3305,16 +3493,19 @@
         {
           "id": "task-case-agent-access",
           "when": "WorkBuddy 或 Codex 任务选定案件目录、子目录或文件",
-          "requirement": "只准备授权清单，由智能体自主调阅任意原件，Codex 追问保留同一范围。",
+          "requirement": "普通提问与研究任务新关联已绑定案件且具备材料权限时，默认预选整案。保留明确选材、移除和受限交接的范围。确认授权后由智能体按清单自主调阅原件，Codex 追问保留同一范围。发送后仅修改工作成果目录名时沿用已确认的清单。仍须核对案件绑定和调阅原件的版本，若新目录名与已选案卷路径冲突则停止调阅。",
           "pitfall": "复用 AI 增强的排序和片段预算会阻止智能体查阅未入选原件。",
           "anchors": [
+            "frontend/workbuddy-tasks.js#selectCaseFolder",
             "backend/task_case_scope.py#prepare",
             "backend/task_case_scope.py#access"
           ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_agent_selects_any_original_without_stella_ranking",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_case_access_requires_selection_and_stops_on_rebind",
-            "tests/test_codex_tasks.py::CodexTests::test_bound_case_agent_reads_pages_and_followup"
+            "tests/test_codex_tasks.py::CodexTests::test_bound_case_agent_reads_pages_and_followup",
+            "tests/test_task_local_folders.py::test_same_names_case_and_local_keep_separate_paths",
+            "tests/test_pleadings.py::DraftTests::test_output_rename_does_not_allow_changed_original_or_rebound_case"
           ]
         },
         {
@@ -3337,8 +3528,11 @@
         "backend/workbuddy_connector.py",
         "backend/codex_client.py",
         "backend/codex_modes.py",
+        "backend/codex_approvals.py",
+        "backend/task_document_preview.py",
         "backend/codex_tasks.py",
         "backend/task_results.py",
+        "backend/task_result_storage.py",
         "backend/task_pdf_split.py",
         "backend/task_documents.py",
         "frontend/case-task-results.js",
@@ -3466,6 +3660,7 @@
         "tests/test_workbuddy_recovery.py",
         "tests/test_workbuddy_return.py",
         "tests/test_codex_tasks.py",
+        "tests/test_task_document_preview.py",
         "tests/test_word_sample.py",
         "tests/task_progress_ui.py",
         "tests/codex_tasks_ui.py",

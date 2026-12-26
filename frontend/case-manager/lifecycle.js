@@ -201,6 +201,16 @@ async function boot() {
 function showNoOfflineSnapshot(detail) {
   state.serverOnline = false;
   state.offlineMode = true;
+  if (phoneLan) {
+    window.apexShowStartupState?.('正在等待电脑连接', '可先查阅手机上的案件、新建案件或补充待办。', true);
+    const repair = document.querySelector('#caseManagerBoot button[onclick="apexRepairOfflineShell()"]');
+    if (repair) {
+      repair.textContent = '打开离线工作台';
+      repair.onclick = () => window.top.StellaOfflineView?.open('cases');
+    }
+    markCaseManagerInteractive('phone-offline');
+    return;
+  }
   window.apexShowStartupState?.(
     '离线缓存尚未准备完成',
     detail || '请先联网打开一次案件管理，Stella 会自动保存可离线使用的数据。',

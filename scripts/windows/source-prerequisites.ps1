@@ -1,5 +1,7 @@
-﻿param([switch]$BrowserMode)
+﻿param([switch]$BrowserMode, [switch]$FindPython)
 $ErrorActionPreference = 'Stop'
+$pythonCheck = Join-Path $PSScriptRoot '..\python_dependency_locks.py'
+if (-not (Test-Path -LiteralPath $pythonCheck -PathType Leaf)) { throw '缺少 Python 版本检查脚本，请核对源码是否完整。' }
 
 function Refresh-ToolPath {
     $parts = @([Environment]::GetEnvironmentVariable('Path', 'Machine'),
@@ -16,18 +18,20 @@ function Invoke-Winget([string]$id, [string[]]$extra = @()) {
     if ($LASTEXITCODE -ne 0) { throw "安装 $id 未完成（代码 $LASTEXITCODE），请根据上方提示处理后重试。" }
     Refresh-ToolPath
 }
-function Has-Python {
+function Find-StellaPython {
+    # Windows PowerShell can turn a launcher's stderr into a terminating
+    # error. A missing launcher version should still allow the PATH probe.
+    $ErrorActionPreference = 'Continue'
     $candidate = Get-Command py.exe -ErrorAction SilentlyContinue
     if ($candidate) {
-        & $candidate.Source -3.12-64 -c 'import sys' 2>$null
-        if ($LASTEXITCODE -eq 0) { return $true }
+        $path = & $candidate.Source -3.12-64 -I -B -X utf8 $pythonCheck --check-python 2>$null
+        if ($LASTEXITCODE -eq 0 -and $path) { return $path }
     }
     $candidate = Get-Command python.exe -ErrorAction SilentlyContinue
     if ($candidate) {
-        & $candidate.Source -c 'import sys; assert sys.version_info[:2] == (3,12) and sys.maxsize > 2**32' 2>$null
-        if ($LASTEXITCODE -eq 0) { return $true }
+        $path = & $candidate.Source -I -B -X utf8 $pythonCheck --check-python 2>$null
+        if ($LASTEXITCODE -eq 0 -and $path) { return $path }
     }
-    return $false
 }
 function Has-CppTools {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -44,11 +48,14 @@ function Has-WebView2 {
     return $false
 }
 
+if ($FindPython) { Find-StellaPython; return }
 Refresh-ToolPath
 if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { Invoke-Winget 'Git.Git' @('--silent') }
 if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { throw '未检测到 Git；请检查安装结果并重启终端。' }
-if (-not (Has-Python)) { Invoke-Winget 'Python.Python.3.12' @('--silent') }
-if (-not (Has-Python)) { throw '未检测到 Python 3.12；可能需要重启终端后重试。' }
+if (-not (Find-StellaPython)) {
+    Invoke-Winget 'Python.Python.3.12' @('--silent')
+    if (-not (Find-StellaPython)) { throw '未检测到 64 位 CPython 3.12，请重启终端后重试。' }
+}
 if ($BrowserMode) {
     Write-Host '浏览器模式所需的 Git 和 Python 已就绪。'
     return

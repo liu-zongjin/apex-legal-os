@@ -261,6 +261,10 @@ class PrivateAccessWhitelistTests(unittest.TestCase):
             self.assertNotIn("x-apex-shell-version", login.headers)
             self.assertIn("/login", login.text)
             self.assertEqual(client.get("/static/app.js").status_code, 200)
+            for asset in ("mobile-layout.js", "mobile-layout.css", "mobile-workspace.css", "mobile-cases.css"):
+                self.assertEqual(client.get(f"/static/{asset}").status_code, 200, asset)
+            for asset in ("mobile-tools.css", "mobile-centers.css"):
+                self.assertEqual(client.get(f"/static/{asset}").status_code, 401, asset)
             self.assertEqual(client.get("/static/mail-cache.js?v=1").status_code, 200)
             self.assertEqual(client.get("/api/qq-mail/mails").status_code, 401)
             shell = client.get("/case-manager", headers={"Accept": "text/html"})
@@ -272,7 +276,8 @@ class PrivateAccessWhitelistTests(unittest.TestCase):
             self.assertEqual(script.status_code, 200)
             self.assertIn("javascript", script.headers.get("content-type", ""))
 
-            for asset in ("series-table-advanced.js", "apex-case-record-editor.js", "apex-case-record-editor.css", "apex-record-typography.css"):
+            for asset in ("series-table-advanced.js", "apex-reorder.js", "apex-reorder.css",
+                          "apex-case-record-editor.js", "apex-case-record-editor.css", "apex-record-typography.css"):
                 self.assertEqual(client.get(f"/static/{asset}?v=2026102104").status_code, 200, asset)
 
             status = client.get("/api/pwa/session-status")

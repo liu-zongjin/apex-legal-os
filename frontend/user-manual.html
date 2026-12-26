@@ -326,6 +326,7 @@
       .doc-header { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
     }
   </style>
+  <script defer src="/static/mobile-layout.js?v=2026122701" data-page="user-manual" data-sheet="centers"></script>
 </head>
 <body>
   <div id="read-progress"></div>
@@ -382,7 +383,7 @@
   <script>
   (function () {
     'use strict';
-    const MD_URL = '/user-manual.md?v=2f7938dd8dc0abbb';
+    const MD_URL = '/user-manual.md?v=0c7ce4e71ccd2fb1';
     const content = document.getElementById('doc-content');
     const tocBody = document.getElementById('toc-body');
     const tocCount = document.getElementById('toc-count');
@@ -402,7 +403,7 @@
       if (!link || !window.frameElement?.classList.contains('user-manual-frame') ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      const links = await import('/static/user-manual-links.js?v=1888ecebd61878a4')
+      const links = await import('/static/user-manual-links.js?v=9fde3cd9cff82572')
         .catch(() => parent.showToast('未能加载说明书链接，请检查本机服务。', 'warning'));
       if (links && window.frameElement?.closest('.tab-page.active')) {
         links.openManualTarget(parent, link.dataset.manual);
@@ -447,6 +448,9 @@
     }
 
     function renderMarkdown(md) {
+      const root = window.frameElement ? parent.document.documentElement : document.documentElement;
+      const phone = root.dataset.phoneSync === 'lan' || root.classList.contains('stella-mobile') || navigator.standalone;
+      md = md.replace(/<!-- desktop-guide -->([\s\S]*?)<!-- \/desktop-guide -->/g, phone ? '' : '$1');
       const lines = md.replace(/\r\n/g, '\n').split('\n');
       let html = '';
       let i = 0;
@@ -704,7 +708,8 @@
       window.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
     });
 
-    load();
+    // Wait for mobile-layout.js to classify a standalone manual before rendering.
+    document.addEventListener('DOMContentLoaded', load, { once: true });
   })();
   </script>
 </body>

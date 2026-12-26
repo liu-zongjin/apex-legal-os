@@ -1293,7 +1293,7 @@ function preserveDirectoryManagerFocus(host, paint) {
   target?.focus({ preventScroll: true });
   if (target?.classList.contains('directory-drag-handle')) target.scrollIntoView({ block: 'nearest' });
 }
-renderDomainChildOrder = function () {
+function renderDomainChildOrder() {
   if (!$('domain-child-order')) return;
   const roots = _domainsEditorCache || [];
   renderDomainRules(roots);
@@ -1302,7 +1302,7 @@ renderDomainChildOrder = function () {
   preserveDirectoryManagerFocus($('domain-child-order'), () => {
     $('domain-child-order').replaceChildren(directoryManagerRows('domain'));
   });
-};
+}
 function renderDirectoryManagerExtra() {
   const host = $('directory-manager-extra');
   const tab = directoryState.managerTab;

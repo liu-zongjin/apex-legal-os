@@ -7,7 +7,9 @@ import os
 import re
 import sqlite3
 import stat
+import sys
 from contextlib import closing
+from functools import cached_property
 from pathlib import Path
 
 from .backup_management import backup_retention_note, backup_revision, backup_root, backup_timestamp, scheduled_backup_files
@@ -33,6 +35,7 @@ def _storage_runtime_log_candidates(kb_dir: Path) -> list[Path]:
 
 
 _STORAGE_HISTORY_BACKUP_DIRS = {"schema_backups", "history_backups"}
+COURT_PROFILE_ACCOUNT = re.compile(r"legacy|acct_[0-9a-f]{16}")
 _STORAGE_BROWSER_CACHE_DIR_NAMES = {
     "Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache",
     "GraphiteDawnCache", "ShaderCache", "GrShaderCache", "component_crx_cache",
@@ -41,47 +44,63 @@ _STORAGE_BROWSER_CACHE_DIR_NAMES = {
 }
 
 
-def _storage_is_browser_runtime_cache(path: Path, kb_dir: Path) -> bool:
-    """Match only regenerable Chromium caches inside court-service profiles.
-
-    Browser cookies, local storage, session data, downloaded documents and
-    profile preferences are intentionally excluded so cleanup preserves login
-    state and court-service records.
-    """
-    try:
-        parts = path.relative_to(_storage_court_root(kb_dir)).parts
-    except ValueError:
-        return False
-    return len(parts) >= 2 and parts[0] in {"browser-profile", "browser-profiles"} and any(
-        part in _STORAGE_BROWSER_CACHE_DIR_NAMES for part in parts[1:]
-    )
-
-
 def _storage_court_root(kb_dir: Path) -> Path:
     configured = os.environ.get("LEGAL_KB_DATA_DIR")
     parent = Path(configured).expanduser().resolve() if configured else kb_dir / "backend"
     return parent / "court_online_service"
 
 
-def _storage_browser_runtime_cache_dirs(kb_dir: Path) -> list[Path]:
-    """Return top-level cache directories only, without following symlinks."""
-    service_root = _storage_court_root(kb_dir)
-    candidates: list[Path] = []
-    for profile_root in (service_root / "browser-profile", service_root / "browser-profiles"):
-        if profile_root.is_symlink() or not profile_root.is_dir():
-            continue
-        for root, dirs, _files in os.walk(profile_root, topdown=True, followlinks=False):
-            root_path = Path(root)
-            selected = [name for name in dirs if name in _STORAGE_BROWSER_CACHE_DIR_NAMES]
-            candidates.extend(root_path / name for name in selected)
-            dirs[:] = [name for name in dirs if name not in _STORAGE_BROWSER_CACHE_DIR_NAMES]
-    return sorted(set(candidates), key=lambda path: (len(path.parts), path.as_posix()), reverse=True)
+def _storage_court_roots(kb_dir: Path) -> tuple[Path, ...]:
+    root = _storage_court_root(kb_dir)
+    if sys.platform == "darwin":
+        library = Path.home() / "Library"
+        support = library / "Application Support"
+        if (kb_dir in {support / "Stella/PersonalRuntime", support / "StellaSource"}
+                and root == kb_dir / "data/court_online_service"):
+            # Chromium also stores its page cache under the matching macOS cache tree.
+            return root, library / "Caches" / root.relative_to(support)
+    return (root,)
 
 
-_STORAGE_CACHE_NAMES = {"__pycache__", ".pycache_tmp", ".pytest_cache", ".cache"}
+def _browser_cache_root(path: Path, root: Path) -> Path | None:
+    """Allow only the Chromium profile's own cache, never e.g. Downloads/Cache."""
+    parts = path.relative_to(root).parts
+    if parts[:1] == ("browser-profile",):
+        index = 1
+    elif (len(parts) >= 2 and parts[0] == "browser-profiles"
+          and COURT_PROFILE_ACCOUNT.fullmatch(parts[1])):
+        index = 2
+    else:
+        return None
+    if parts[index:index + 1] == ("Default",):
+        index += 1
+    if len(parts) <= index + 1 or parts[index] not in _STORAGE_BROWSER_CACHE_DIR_NAMES:
+        return None
+    # Keep unexpected documents, SQLite files, logins and profile records out of cleanup.
+    if path.name in {"Cookies", "Login Data", "History", "Preferences", "Local State", "Bookmarks", "Web Data"}:
+        return None
+    suffix = path.suffix.lower()
+    if suffix not in {"", ".baf", ".baj", ".pb", ".model", ".tflite", ".crx"}:
+        if not (parts[index] == "Safe Browsing" and re.fullmatch(r"\.[0-9_]+", suffix)
+                or parts[index] in {"component_crx_cache", "extensions_crx_cache"} and path.name == "metadata.json"):
+            return None
+    return root.joinpath(*parts[:index + 1])
+
+
+def _storage_browser_runtime_cache_root(path: Path, kb_dir: Path) -> Path | None:
+    for root in _storage_court_roots(kb_dir):
+        if path.is_relative_to(root):
+            return _browser_cache_root(path, root)
+    return None
+
+
+def _storage_is_browser_runtime_cache(path: Path, kb_dir: Path) -> bool:
+    return _storage_browser_runtime_cache_root(path, kb_dir) is not None
+
+
 _STORAGE_NODE_AUX_DIRS = {"test", "tests", "__tests__", "example", "examples", "doc", "docs"}
 _STORAGE_PROJECT_SCRIPT_NAMES = {
-    "app_entry.py", "audit_kb_data.py", "build_mac.sh", "build_windows.bat",
+    "launch_private.py", "app_entry.py", "audit_kb_data.py", "build_mac.sh", "build_windows.bat",
     "install_dependencies.sh", "quick_config.sh", "restart.py",
     "setup_feishu.py", "start.py", "start_all.sh", "重启法律操作系统.command",
 }
@@ -132,7 +151,7 @@ def _storage_normalize_reference(value, kb_dir: Path, uploads_dir: Path) -> set[
     return resolved
 
 
-def _storage_upload_associations(files: list[Path], uploads_dir: Path, kb_dir: Path, conn):
+def _storage_upload_associations(files: list[Path], uploads_dir: Path, kb_dir: Path, conn, *, originals=None):
     """Map upload paths to article IDs without unsafe basename-wide matching."""
     by_path = {f.resolve(): f for f in files}
     by_rel = {}
@@ -144,6 +163,7 @@ def _storage_upload_associations(files: list[Path], uploads_dir: Path, kb_dir: P
         by_basename.setdefault(file_path.name, []).append(resolved)
 
     associations = {path: {"ids": set(), "titles": [], "ambiguous": False} for path in by_path}
+    unselected_names = None
     rows = conn.execute(
         "SELECT id, title, source_localpath, source_filename FROM articles "
         "WHERE source_localpath IS NOT NULL OR source_filename IS NOT NULL"
@@ -151,21 +171,28 @@ def _storage_upload_associations(files: list[Path], uploads_dir: Path, kb_dir: P
     for row in rows:
         localpath = str(row["source_localpath"] or "").strip()
         filename = str(row["source_filename"] or "").strip().replace("\\", "/").lstrip("./")
-        matches = set(_storage_normalize_reference(localpath, kb_dir, uploads_dir)) if localpath else set()
-        matches &= set(by_path)
+        matches = {path for path in _storage_normalize_reference(localpath, kb_dir, uploads_dir) if path in by_path}
         if not localpath and filename:
-            if filename in by_rel:
-                matches.add(by_rel[filename])
-            else:
-                basename_matches = by_basename.get(Path(filename).name, [])
-                if len(basename_matches) == 1:
+            if "/" in filename:
+                relative = filename.removeprefix("uploads/")
+                if relative in by_rel:
+                    matches.add(by_rel[relative])
+            elif basename_matches := by_basename.get(filename):
+                # The selection may contain only one of several namesakes. A
+                # legacy filename alone is insufficient to unlink that record.
+                if unselected_names is None:
+                    unselected_names = {p.name for p in uploads_dir.rglob("*")
+                                        if p.name in by_basename and p not in by_path and _storage_is_upload_file(p)}
+                if len(basename_matches) == 1 and filename not in unselected_names:
                     matches.add(basename_matches[0])
-                elif len(basename_matches) > 1:
+                else:
                     for path in basename_matches:
                         associations[path]["ambiguous"] = True
         for matched in matches:
             item = associations[matched]
             item["ids"].add(int(row["id"]))
+            if originals is not None:
+                originals[int(row["id"])] = (row["source_localpath"], row["source_filename"])
             if row["title"] and len(item["titles"]) < 3:
                 item["titles"].append(str(row["title"]))
     return associations
@@ -183,10 +210,85 @@ _STORAGE_DETAIL_CATEGORIES = {
     "mail_invoice_data": ("邮件与发票业务记录", "邮件摘要、联系人、发票元数据、归集设置和导出历史；保留业务记录与自动化配置", "system"),
     "review_artifacts": ("界面验收截图", "开发验收生成的页面截图，不参与应用运行；无需保留验收记录时可逐项删除", "optional"),
     "database_sidecars": ("数据库事务与共享内存", "SQLite 的 WAL、SHM 和事务日志，可能含尚未写回的数据；禁止手动删除", "system"),
-    "app_runtime_data": ("其它功能数据", "品牌设置、功能状态和尚未确认用途的数据；仅供查看，不提供删除", "system"),
+    "app_runtime_data": ("未归类的运行数据", "数据目录中未确认用途的文件，保留供原功能读取", "system"),
     "deployment_files": ("部署与许可文件", "容器部署、持续集成配置及第三方许可声明；保留", "system"),
-    "project_files": ("待识别项目文件", "尚未确认用途的文件；可查看路径，确认用途前不提供删除", "system"),
+    "project_files": ("未归类的本地文件", "运行目录内其余文件，可按路径检查来源", "system"),
 }
+
+# These groups expose only aggregate sources in the initial report. In particular,
+# device keys, connector account files and archived material should not be listed.
+_STORAGE_PROTECTED = {
+    "mail_attachments": ("邮箱发票与附件原件", "从邮箱下载的发票及附件，归集压缩包另计"),
+    "recording_files": ("录音与音频文件", "录音转写和回放使用的音频原件与转换文件"),
+    "article_workbooks": ("知识库工作簿", "表格编辑时保存的工作簿副本，可能含未导出的修改"),
+    "case_entry_resources": ("案件台账与备忘录附件", "随案件台账或备忘录上传的资料"),
+    "filing_materials": ("自动化立案证件与材料", "律师执业证、起诉材料等立案原件"),
+    "maintenance_backups": ("专项维护备份", "数据修复或同步前留存的数据库快照，独立于常规定时备份"),
+    "judicial_downloads": ("司法短信下载文书", "通过短信送达链接下载的法院文书，可能是本机唯一副本"),
+    "judicial_profile": ("司法短信浏览器资料", "打开短信送达链接使用的浏览器会话、设置及页面数据"),
+    "contract_previews": ("委托合同预览", "生成合同时保存的 Word、PDF 和网页预览，可能仍关联未定稿的合同"),
+    "document_templates": ("合同模板与文书预设", "委托合同模板、诉讼文书填写预设及历史版本"),
+    "agent_data": ("AI 任务中心数据", "Codex 和 WorkBuddy 的会话库、检索索引、操作记录与连接设置，管理会话可单独筛选"),
+    "phone_sync": ("手机同步与配对", "已配对设备记录和本机安全连接凭据"),
+    "public_case_cache": ("公开案例检索库", "公开案例检索结果与来源页面，历史检索可复用"),
+    "maintenance_records": ("维护与验收留档", "资料核对、功能验收和维护记录，可能包含业务材料"),
+    "search_index": ("知识库检索索引", "当前知识库的全文和语义检索索引，供搜索与推荐使用"),
+    "search_models": ("本地检索模型", "语义检索和相关性排序使用的模型、词表与配套组件"),
+    "workspace_archive": ("工作区历史归档", "Stella/WorkspaceArchive 中的旧工作区资料，可能是历史文件的唯一副本"),
+    "private_backups": ("独立维护备份", "Stella/private-backups 中的迁移与专项修复备份，未纳入常规备份计划"),
+}
+_STORAGE_DATA_GROUPS = {
+    "backups": "maintenance_backups",
+    "judicial_downloads": "judicial_downloads",
+    "contract_previews": "contract_previews",
+    "contract_templates": "document_templates",
+    "pleading-presets": "document_templates",
+    "pleading-versions": "document_templates",
+    "codex-connector": "agent_data",
+    "workbuddy-connector": "agent_data",
+    "download-center": "download_records",
+    "invoice_auto_collections": "invoice_collections",
+    "mail-team-labels": "mail_invoice_data",
+}
+
+# Uploads also stores original documents for unrelated features. Both the
+# upload inventory and legacy deletion paths must exclude those subtrees.
+_STORAGE_UPLOAD_GROUPS = {
+    "邮箱发票": "mail_attachments",
+    "企业邮箱发票": "mail_attachments",
+    "网易企业邮箱发票": "mail_attachments",
+    "邮箱附件": "mail_attachments",
+    "recordings": "recording_files",
+    "case-entry-resources": "case_entry_resources",
+    "article-workbooks": "article_workbooks",
+    "article-images": "article_images",
+    "filing_lawyer_certificates": "filing_materials",
+    "automated_filing_complaint_uploads": "filing_materials",
+}
+
+
+def _storage_upload_group(parts: tuple[str, ...]) -> str:
+    if len(parts) > 1:
+        return _STORAGE_UPLOAD_GROUPS.get(parts[0].casefold(), "uploads")
+    return "uploads"
+
+
+def _storage_data_group(parts: tuple[str, ...]) -> str | None:
+    if parts[:2] == ("judicial_downloads", "browser-profile"):
+        return "judicial_profile"
+    if parts and parts[0] in _STORAGE_DATA_GROUPS:
+        return _STORAGE_DATA_GROUPS[parts[0]]
+    if parts and parts[-1].startswith(("mail_", "invoice_")) and not parts[-1].endswith((".py", ".pyc")):
+        return "mail_invoice_data"
+    return None
+
+
+def _storage_walkable_root(path: Path) -> bool:
+    """Do not traverse a symlink or Windows junction, including at a root boundary."""
+    try:
+        return path.resolve(strict=True) == path.absolute() and path.is_dir()
+    except (OSError, RuntimeError):
+        return False
 
 
 def _storage_is_review_artifact(path: Path, kb_dir: Path) -> bool:
@@ -229,7 +331,97 @@ def _storage_describe_history_backup(path: Path) -> tuple[str, str]:
     return "历史数据库备份", "早期版本或维护工具留下的数据库快照。"
 
 
+def _storage_source_label(path: Path, key: str) -> str:
+    """Use bounded, non-identifying labels instead of account IDs or document names."""
+    if key == "browser_runtime_cache":
+        if "optimization_guide_model_store" in path.parts or "screen_ai" in path.parts:
+            return "浏览器组件模型"
+        if "Safe Browsing" in path.parts:
+            return "安全浏览数据"
+        if "Cache" in path.parts or "Code Cache" in path.parts:
+            return "页面与脚本缓存"
+        return "图形与组件缓存"
+    if key == "agent_data":
+        return "Codex" if "codex-connector" in path.parts else "WorkBuddy"
+    if key == "mail_attachments":
+        return "邮箱附件" if "邮箱附件" in path.parts else "发票文件"
+    if key == "filing_materials":
+        return "律师执业证" if "filing_lawyer_certificates" in path.parts else "立案材料"
+    if key == "recording_files":
+        return "WAV 音频" if path.suffix.lower() == ".wav" else "音频原件"
+    if key == "case_entry_resources":
+        return "上传附件"
+    if key == "private_backups":
+        # Classify by the maintenance folder only. Do not copy names from the
+        # archive into the response, even when the original file is a document.
+        folder = path.parts[path.parts.index("private-backups") + 1].casefold()
+        for marker, label in (
+            ("workspace-separation", "工作区迁移"), ("material-recovery", "材料恢复"),
+            ("source-sync", "源码同步"), ("filing", "自动化立案维护"), ("court", "法院服务维护"),
+        ):
+            if marker in folder:
+                return label
+        return "其他维护备份"
+    if key == "maintenance_backups" and path.name.startswith("before-hearing-case-numbers-"):
+        return "开庭案号同步前备份"
+    if key == "history_backups":
+        return _storage_describe_history_backup(path)[0]
+    if key == "phone_sync":
+        return "配对设备记录" if path.name == "devices.json" else "安全连接凭据"
+    if key == "document_templates":
+        if "contract_templates" in path.parts:
+            return "委托合同模板"
+        return "文书预设" if "pleading-presets" in path.parts else "文书版本"
+    if key in {"court_runtime_data", "judicial_profile"}:
+        return "浏览器资料" if any(part in {"browser-profile", "browser-profiles"} for part in path.parts) else "服务记录"
+    if key == "mail_invoice_data":
+        return "发票数据" if path.name.startswith("invoice_") else "邮箱记录"
+    if key == "runtime_logs":
+        return "轮转日志" if ".log." in path.name else "服务运行记录"
+    if key == "project_config":
+        if path.name.startswith("local_ai_"):
+            return "AI 设置"
+        return "旧版配置" if "legacy" in path.parts else "应用设置与凭据"
+    suffix = path.suffix.lower()
+    if suffix in {".db", ".db3", ".sqlite3", ".sqlite", ".bak"}:
+        return "数据库文件"
+    if suffix in {".doc", ".docx"}:
+        return "Word 文档"
+    if suffix in {".xlsx", ".xls", ".csv"}:
+        return "电子表格"
+    if suffix in {".png", ".jpg", ".jpeg", ".heic", ".webp", ".gif", ".svg"}:
+        return "图片"
+    if suffix in {".tar", ".gz", ".zip", ".7z", ".rar"}:
+        return "压缩包"
+    if suffix in {".pdf", ".html", ".json", ".js", ".css", ".py", ".pyc", ".xml", ".md", ".txt", ".log"}:
+        return suffix[1:].upper() + " 文件"
+    if key == "database_sidecars":
+        return "事务日志" if path.name.endswith(("-wal", "-journal")) else "共享内存"
+    return "其他格式"
+
+
+_STORAGE_TABLE_GROUPS = (
+    (("agent_",), "workflow", "案件工作流任务", "案件材料分析的任务、步骤、指令与进度记录。"),
+    (("case_manager_prepaid_",), "prepaid", "案件垫付款", "垫付费用、项目分类和飞书同步状态。"),
+    (("case_manager_local_file_",), "case_index", "案件文件检索索引", "案件目录的文件元数据、分段内容和本地检索索引。"),
+    (("case_manager_court_online_", "court_download_", "court_readings"), "court", "法院在线服务", "法院案件、排期、送达、下载任务和同步记录。"),
+    (("case_manager_judicial_", "case_manager_message_", "judicial_"), "judicial", "司法短信与送达", "短信、文书关联、回执和自动归档设置。"),
+    (("case_manager_series_", "case_archive_", "case_reading_"), "case_files", "系列案、归档与阅卷", "系列案表格、归档项目和阅卷笔记。"),
+    (("automated_filing_", "case_manager_filing_"), "filing", "自动化立案", "立案草稿、材料、提交任务和案由目录。"),
+    (("ai_ask_", "ai_context_", "user_memor", "memory_", "ai_strategy_"), "assistant", "AI 问答与记忆", "问答消息、对话上下文、记忆与策略。"),
+    (("national_law_", "domain_", "relation_backfill_"), "law", "法律法规与专业领域", "法规条文与更新记录、领域目录、分类建议及关联任务。"),
+    (("court_directory_",), "directory", "法院通讯录", "法院、部门、联系人及导入记录。"),
+    (("pc_",), "personal", "个人中心", "个人设置、家庭收支与同步记录。"),
+    (("recordings", "document_bundle_", "calculator_", "contract_", "scanner_inbox_", "mingsi_"), "productivity", "效率工具", "录音、文书模板、合并材料、计算器和扫描收件记录。"),
+    (("phone_", "feishu_", "app_preferences", "recent_handoffs"), "sync", "设置与同步", "本地偏好、手机和飞书同步状态。"),
+    (("health_", "integrity_", "schema_migrations"), "maintenance", "健康检查与恢复", "数据校验、修复记录和数据库版本信息。"),
+)
+
+
 def _storage_db_table_group(name: str):
+    for prefixes, group, title, purpose in _STORAGE_TABLE_GROUPS:
+        if name.startswith(prefixes):
+            return {"id": group, "title": title, "purpose": purpose}
     if name.startswith("knowledge_"):
         return {
             "id": "legal_knowledge",
@@ -240,9 +432,9 @@ def _storage_db_table_group(name: str):
         return {
             "id": "knowledge",
             "title": "知识库文章与全文检索",
-            "purpose": "文章正文、摘要、段落和全文检索索引，是主数据库体积的主要来源。",
+            "purpose": "文章正文、摘要、段落和库内全文检索索引。",
         }
-    if name in {"notes", "article_questions", "article_list_pins", "article_tag_pins"} or name.startswith("tag_"):
+    if name == "notes" or name.startswith(("article_", "tag_")):
         return {
             "id": "article_meta",
             "title": "文章笔记、问答与标签",
@@ -254,7 +446,7 @@ def _storage_db_table_group(name: str):
             "title": "案件管理数据",
             "purpose": "案件、当事人、开庭、保全、上诉期限和日历同步记录。",
         }
-    if name.startswith("research_"):
+    if name.startswith(("research_", "case_search_")):
         return {
             "id": "research",
             "title": "案件研究数据",
@@ -281,7 +473,7 @@ def _storage_db_table_group(name: str):
     return {
         "id": "other",
         "title": "其它业务数据",
-        "purpose": "其它体积较小的业务表或索引。",
+        "purpose": "未单独分组的业务表或索引，可在表明细中核对。",
     }
 
 
@@ -290,7 +482,59 @@ class StorageInventory:
         self.base_dir = base_dir
         self.db_path = db_path
         self.upload_dir = upload_dir
+        self.backup_dir = backup_root()
         self.article_image_dir = article_image_dir
+        self.data_dir = Path(os.environ.get("LEGAL_KB_DATA_DIR", base_dir / "backend")).expanduser().absolute()
+        self.config_dir = Path(os.environ.get("LEGAL_KB_CONFIG_DIR", base_dir)).expanduser().absolute()
+        self.court_roots = _storage_court_roots(base_dir)
+        self._sidecars = self._database_sidecars()
+        self._case_cache = db_path.with_name(f"{db_path.stem}_public_case_cache.db")
+
+    @cached_property
+    def _model_folders(self):
+        """Only packaged weights and configured models belong to this installation."""
+        from . import case_embeddings, knowledge_reranker
+
+        support = Path.home() / "Library/Application Support"
+        installed = self.base_dir in {support / "Stella/PersonalRuntime", support / "StellaSource"}
+        if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+            installed = self.base_dir == Path(os.environ["LOCALAPPDATA"]) / "StellaSource"
+        folders = {}
+        if installed or os.environ.get("STELLA_CASE_EMBEDDING_DIR"):
+            folders["向量检索模型"] = case_embeddings.model_directory().absolute()
+        if installed or os.environ.get("STELLA_KNOWLEDGE_RERANKER_DIR"):
+            folders["相关性排序模型"] = knowledge_reranker.directory().absolute()
+        return folders
+
+    def _external_sources(self):
+        """Read-only adjuncts. Do not enumerate another workspace or an entire shared cache."""
+        from . import knowledge_reranker, knowledge_search
+
+        library = Path.home() / "Library"
+        support = library / "Application Support"
+        personal = support / "Stella/PersonalRuntime"
+        directories = {}
+        if sys.platform == "darwin" and self.base_dir == personal:
+            directories[personal.parent / "private-backups"] = "private_backups"
+            directories[personal.parent / "WorkspaceArchive"] = "workspace_archive"
+
+        # CorpusIndex construction only derives the current database's versioned path.
+        # It never opens SQLite, builds the index, or starts a background worker.
+        index = knowledge_search.CorpusIndex(self.db_path).path.absolute()
+        files = {index: "search_index", self._case_cache: "public_case_cache"}
+        for db in (index, self._case_cache):
+            for suffix in ("-shm", "-wal", "-journal"):
+                files[db.with_name(db.name + suffix)] = "database_sidecars"
+
+        if encoder := self._model_folders.get("向量检索模型"):
+            for name in ("model_quantized.onnx", "vocab.txt"):
+                files[encoder / name] = "search_models"
+        if reranker := self._model_folders.get("相关性排序模型"):
+            for name in knowledge_reranker.FILES:
+                files[reranker / Path(name).name] = "search_models"
+            if (reranker / "model_quantized.onnx").is_file():
+                directories[reranker / "python"] = "search_models"
+        return directories, files
 
     def is_history_backup_file(self, path: Path, kb_dir: Path) -> bool:
         """Recognize application-created rollback snapshots, never the live DB.
@@ -359,13 +603,10 @@ class StorageInventory:
         return tuple(self.db_path.with_name(self.db_path.name + suffix) for suffix in ("-wal", "-shm", "-journal"))
 
 
-    def inventory_files(self, kb_dir: Path, scheduled_paths=()):
+    def inventory_files(self, kb_dir: Path, scheduled_paths=(), *, extra_roots=()):
         """Yield one regular file per canonical path with a single size snapshot."""
-        roots = [kb_dir, self.upload_dir, self.article_image_dir]
-        for setting in ("LEGAL_KB_DATA_DIR", "LEGAL_KB_CONFIG_DIR"):
-            if os.environ.get(setting):
-                roots.append(Path(os.environ[setting]).expanduser())
-        roots = sorted({path.resolve() for path in roots}, key=lambda path: len(path.parts))
+        roots = {kb_dir, self.upload_dir, self.article_image_dir, self.data_dir, self.config_dir,
+                 *self.court_roots[1:], *extra_roots}
         covered = []
         seen = set()
 
@@ -381,13 +622,14 @@ class StorageInventory:
             seen.add(path)
             return path, info.st_size
 
-        for root in roots:
-            if any(_storage_is_within(root, parent) for parent in covered):
+        for root in sorted(roots, key=lambda path: len(path.parts)):
+            if any(root.is_relative_to(parent) for parent in covered) or not _storage_walkable_root(root):
                 continue
             covered.append(root)
             for walk_root, dirs, files in os.walk(root, followlinks=False):
                 directory = Path(walk_root)
                 dirs[:] = [name for name in dirs if name not in _STORAGE_IGNORED_PROJECT_DIRS
+                           and not (directory / name).is_symlink()
                            and not (os.name == "nt" and getattr(directory / name, "is_junction", lambda: False)())
                            and not (directory / name / ".git").exists()]
                 for name in files:
@@ -397,31 +639,71 @@ class StorageInventory:
                             yield entry
 
         for path in (self.db_path, *self._database_sidecars(), *self.history_backup_candidates(kb_dir), *scheduled_paths):
+            if path in seen or not _storage_walkable_root(path.parent):
+                continue
             entry = record(path)
             if entry is not None:
                 yield entry
+
+    def iter_classified_files(self):
+        """One scan contract for totals, source breakdown and paged file details."""
+        root = self.base_dir.resolve()
+        scheduled = {path for _, path, _ in scheduled_backup_files(backup_root())}
+        directories, files = self._external_sources()
+        for path, size in self.inventory_files(root, scheduled | files.keys(), extra_roots=directories):
+            key = files.get(path)
+            if not key:
+                key = next((group for folder, group in directories.items() if path.is_relative_to(folder)), None)
+            if not key or path == self.db_path or path in self._sidecars:
+                key = self.category_for_path(path, root)
+            if path in scheduled and key not in {"legal_kb.db", "database_sidecars"}:
+                key = "scheduled_backups"
+            yield path, size, key
+
+    def display_path(self, path: Path) -> str:
+        for label, folder in self._model_folders.items():
+            if path.is_relative_to(folder):
+                return label + "/" + path.relative_to(folder).as_posix()
+        for folder, label in ((self.base_dir, ""), (self.upload_dir, "上传目录/"),
+                              (self.article_image_dir, "配图目录/"), (self.data_dir, "数据目录/"),
+                              (self.config_dir, "配置目录/")):
+            if path.is_relative_to(folder):
+                return label + path.relative_to(folder).as_posix()
+        return path.name
 
     def category_for_path(self, path: Path, kb_dir: Path) -> str:
         """Classify files using configured runtime locations before generic source rules."""
         if path == self.db_path:
             return "legal_kb.db"
-        if path in self._database_sidecars():
+        if path in self._sidecars:
             return "database_sidecars"
         if self.is_history_backup(path, kb_dir):
             return "history_backups"
-        if self.article_image_dir in path.parents:
+        if path.is_relative_to(self.article_image_dir):
             return "article_images"
-        if self.upload_dir in path.parents:
-            return "uploads"
-        if _storage_is_browser_runtime_cache(path, kb_dir):
-            return "browser_runtime_cache"
-        if _storage_court_root(kb_dir) in path.parents:
-            return "court_runtime_data"
-        if kb_dir not in path.parents:
-            for setting, category in (("LEGAL_KB_DATA_DIR", "app_runtime_data"), ("LEGAL_KB_CONFIG_DIR", "project_config")):
-                configured = os.environ.get(setting)
-                if configured and Path(configured).expanduser().resolve() in path.parents:
-                    return category
+        if path.is_relative_to(self.upload_dir):
+            # A custom backup location can be nested under uploads. The article
+            # cleanup and its preview must never take ownership of this tree.
+            if self.backup_dir.is_relative_to(self.upload_dir) and path.is_relative_to(self.backup_dir):
+                return "project_config" if path.name == "backup-settings.json" else "maintenance_backups"
+            return _storage_upload_group(path.relative_to(self.upload_dir).parts)
+        for root in self.court_roots:
+            if path.is_relative_to(root):
+                return "browser_runtime_cache" if _browser_cache_root(path, root) else "court_runtime_data"
+        if path == self._case_cache:
+            return "public_case_cache"
+        if path.is_relative_to(self.data_dir):
+            parts = path.relative_to(self.data_dir).parts
+            if group := _storage_data_group(parts):
+                return group
+            if parts == ("court-dossier-live-test.json",):
+                return "maintenance_records"
+            if path.name in {"mobile-brand.json", ".native-biometric-key", "quark_drive_usage.json"}:
+                return "project_config"
+            if not path.is_relative_to(kb_dir):
+                return "app_runtime_data"
+        if self.config_dir != kb_dir and path.is_relative_to(self.config_dir):
+            return "project_config"
         return self.classify_path(path, kb_dir)
 
     def classify_path(self, path: Path, kb_dir: Path) -> str:
@@ -438,26 +720,34 @@ class StorageInventory:
         first = parts[0] if parts else path.name
         rel_posix = rel.as_posix()
 
-        if path.name.endswith((".db-wal", ".db-shm", ".db-journal", ".bak-wal", ".bak-shm", ".bak-journal")):
+        if re.search(r"\.(?:db|bak|sqlite3?)-(?:wal|shm|journal)$", path.name):
             return "database_sidecars"
-        if parts[:2] == ("data", "download-center"):
-            return "download_records"
-        if parts[:2] == ("data", "invoice_auto_collections"):
-            return "invoice_collections"
+        if first in {"data", "backend"} and (group := _storage_data_group(parts[1:])):
+            return group
         if _storage_is_review_artifact(path, kb_dir):
             return "review_artifacts"
-        if (first == "data" and path.name.startswith(("mail_", "invoice_"))) or parts[:2] == ("data", "mail-team-labels"):
-            return "mail_invoice_data"
+        if first == ".phone-sync":
+            return "phone_sync"
+        if first == "maintenance":
+            return "maintenance_records"
+        if first in {"legacy", "credentials"} or rel_posix in {"source-ready-revision", "source-ready-channel.json", "source.lock"}:
+            return "project_config"
+        if path == self._case_cache:
+            return "public_case_cache"
         if first == "docs":
             return "project_docs"
         if first in {"deploy", ".github", "third_party"} or rel_posix in {"LICENSE", ".dockerignore"}:
             return "deployment_files"
         if first == ".swift-module-cache":
-            return "swift_cache"
-        if any(part in _STORAGE_CACHE_NAMES for part in parts) or path.name == ".DS_Store" or path.suffix in {".pyc", ".pyo"}:
+            if path.name == "modules.timestamp" or path.suffix in {".pcm", ".swiftmodule", ".swiftdoc", ".swiftsourceinfo"}:
+                return "swift_cache"
+            return "project_files"
+        if ((first == ".pycache_tmp" or path.parent.name == "__pycache__")
+                and path.suffix in {".pyc", ".pyo"}
+                and first in {"backend", "tests", "scripts", ".pycache_tmp", "__pycache__"}):
             return "safe_cache"
         if first == "uploads":
-            return "uploads"
+            return _storage_upload_group(parts[1:])
         if first == "article_images":
             return "article_images"
         if rel_posix == "legal_kb.db":
@@ -466,7 +756,7 @@ class StorageInventory:
             return "legacy_databases"
         if self.is_history_backup_file(path, kb_dir):
             return "history_backups"
-        if _storage_is_browser_runtime_cache(path, kb_dir):
+        if first in {"data", "backend"} and "court_online_service" in parts and _storage_is_browser_runtime_cache(path, kb_dir):
             return "browser_runtime_cache"
         if first == "frontend":
             return "frontend"
@@ -517,12 +807,12 @@ class StorageInventory:
             return "project_docs"
         return "app_runtime_data" if first == "data" else "project_files"
 
-    def get_storage_info(self):
+    def get_storage_info(self, *, compact=False):
         format_size = _storage_format_size
 
         kb_dir = self.base_dir.resolve()
         categories = {
-            "uploads": {"name": "上传文件", "desc": "文章关联的原始文件", "kind": "optional", "size": 0, "count": 0},
+            "uploads": {"name": "文章上传原件", "desc": "导入文章时上传的源文件，删除后将无法再从文章下载原件", "kind": "optional", "size": 0, "count": 0},
             "article_images": {"name": "文章配图", "desc": "文章插图与 PDF 逐页渲染图片（含可选中文字层），阅读页平铺展示直接引用", "kind": "system", "size": 0, "count": 0},
             "temp_files": {"name": "临时文件", "desc": "开发打包副本、更新工具及验收产物；请查看逐项用途与清理建议", "kind": "optional", "size": 0, "count": 0},
             "test_code": {"name": "测试代码", "desc": "后端功能自动化测试脚本", "kind": "system", "size": 0, "count": 0},
@@ -535,15 +825,15 @@ class StorageInventory:
             "backend": {"name": "后端代码", "desc": "服务器端程序代码（不含法院在线浏览器数据和缓存）", "kind": "system", "size": 0, "count": 0},
             "court_runtime_data": {"name": "法院在线运行数据", "desc": "登录资料、设置和下载记录", "kind": "system", "size": 0, "count": 0},
             "scheduled_backups": {"name": "定时备份文件", "desc": "定时保存的数据库和上传原件副本，可在备份管理中核对", "kind": "optional", "size": 0, "count": 0},
-            "browser_runtime_cache": {"name": "浏览器运行缓存", "desc": "法院在线服务下载的 Chromium 页面、组件与模型缓存；清理前会关闭后台浏览器，清理后会自动重新生成，不会退出登录", "kind": "cleanable", "size": 0, "count": 0},
-            "fada-wang": {"name": "法答网数据", "desc": "法答网问答缓存数据", "kind": "system", "size": 0, "count": 0},
+            "browser_runtime_cache": {"name": "法院在线浏览器缓存", "desc": "一张网的页面和组件缓存，保留登录信息与已下载文书", "kind": "cleanable", "size": 0, "count": 0},
+            "fada-wang": {"name": "法答网数据", "desc": "法答网问答及阅读笔记", "kind": "system", "size": 0, "count": 0},
             "logos": {"name": "Logo 图片", "desc": "网站 Logo 图标文件", "kind": "system", "size": 0, "count": 0},
             "mcp-server": {"name": "MCP 服务", "desc": "WorkBuddy 知识库连接服务", "kind": "system", "size": 0, "count": 0},
             "node_modules": {"name": "Node 依赖", "desc": "MCP/本地工具运行依赖", "kind": "system", "size": 0, "count": 0},
             "node_aux": {"name": "Node 文档/示例/测试", "desc": "node_modules 中不参与运行的测试、示例和文档目录", "kind": "optional", "size": 0, "count": 0},
-            "dist": {"name": "打包文件", "desc": "前端构建产物（可重新生成）", "kind": "cleanable", "size": 0, "count": 0},
-            "safe_cache": {"name": "无用缓存", "desc": "Python 缓存、临时缓存、系统索引文件", "kind": "cleanable", "size": 0, "count": 0},
-            "swift_cache": {"name": "Swift 编译缓存", "desc": "calendar_bridge.swift 编译产生的模块缓存，可自动重建", "kind": "cleanable", "size": 0, "count": 0},
+            "dist": {"name": "打包文件", "desc": "本机构建或打包产物，确认无需保留后再删除", "kind": "optional", "size": 0, "count": 0},
+            "safe_cache": {"name": "程序运行缓存", "desc": "本地服务的 Python 编译缓存，下次运行时自动重建", "kind": "cleanable", "size": 0, "count": 0},
+            "swift_cache": {"name": "Swift 编译缓存", "desc": "日历和通讯录桥接程序的编译缓存，可自动重建", "kind": "cleanable", "size": 0, "count": 0},
             "runtime_logs": {"name": "运行日志", "desc": "服务日志和运行记录，可清空日志内容", "kind": "optional", "size": 0, "count": 0},
             "pending_tasks.db": {"name": "任务缓存库", "desc": "飞书待处理任务和标签队列", "kind": "system", "size": 0, "count": 0},
             "history_backups": {"name": "历史备份文件", "desc": "更新、迁移或维护前创建的历史回滚快照；清理不影响当前运行", "kind": "optional", "size": 0, "count": 0},
@@ -559,26 +849,29 @@ class StorageInventory:
 
         for raw, (name, desc, kind) in _STORAGE_DETAIL_CATEGORIES.items():
             categories[raw] = {"name": name, "desc": desc, "kind": kind, "size": 0, "count": 0}
-        details = {raw: [] for raw in _STORAGE_DETAIL_CATEGORIES}
+        for raw, (name, desc) in _STORAGE_PROTECTED.items():
+            categories[raw] = {"name": name, "desc": desc, "kind": "system", "size": 0, "count": 0}
+        details = {raw: [] for raw in _STORAGE_DETAIL_CATEGORIES if not compact or raw == "review_artifacts"}
+        sources = {}
         temporary_files = []
         total = 0
         file_types = {}
         backup_dir = backup_root()
-        scheduled_paths = {path for _, path, _ in scheduled_backup_files(backup_dir)}
-        for path, size in self.inventory_files(kb_dir, scheduled_paths):
+        for path, size, key in self.iter_classified_files():
             total += size
-            key = self.category_for_path(path, kb_dir)
-            if path in scheduled_paths and key not in {"legal_kb.db", "database_sidecars"}:
-                key = "scheduled_backups"
             if key == "uploads":
                 ext = path.suffix.lower()
                 file_types[ext] = file_types.get(ext, 0) + 1
             categories[key]["size"] += size
             categories[key]["count"] += 1
+            name = self.display_path(path).split("/", 1)[0] if key == "search_models" else _storage_source_label(path, key)
+            group = sources.setdefault(key, {}).setdefault(name, {"name": name, "size": 0, "count": 0})
+            group["size"] += size
+            group["count"] += 1
             if key == "temp_files":
                 temporary_files.append({"name": path.relative_to(kb_dir).as_posix(), "size": size})
             if key in details:
-                details[key].append({"name": path.relative_to(kb_dir).as_posix() if _storage_is_within(path, kb_dir) else str(path),
+                details[key].append({"name": self.display_path(path),
                                      "size": size, "size_fmt": format_size(size),
                                      "cleanable": key == "review_artifacts"})
 
@@ -605,13 +898,16 @@ class StorageInventory:
             items.append({
                 "name": item["name"],
                 "raw": raw,
-                "path": str(path),
+                "path": str(path) if raw not in _STORAGE_PROTECTED else "",
                 "size": item["size"],
                 "size_fmt": format_size(item["size"]),
                 "type": item_type,
                 "kind": item["kind"],
                 "desc": item["desc"],
                 "count": item["count"],
+                "breakdown": sorted(sources[raw].values(), key=lambda group: (-group["size"], group["name"]))[
+                    :6 if raw == "private_backups" else 3
+                ],
                 **({"temporary_items": temporary_rows} if raw == "temp_files" else {}),
                 **({"files": sorted(details[raw], key=lambda f: (-f["size"], f["name"]))}
                    if raw in details else {}),
@@ -630,30 +926,30 @@ class StorageInventory:
             "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
 
+    def article_uploads(self):
+        return (f for f in self.upload_dir.rglob('*') if _storage_is_upload_file(f) and f.resolve() == f
+                and self.category_for_path(f, self.base_dir) == 'uploads')
+
     def get_upload_files(self, get_db):
         format_size = _storage_format_size
-
         uploads_dir = self.upload_dir
         files = []
-        upload_paths = sorted(
-            (f for f in uploads_dir.rglob('*') if _storage_is_upload_file(f) and f.resolve() == f
-             and self.category_for_path(f, self.base_dir) == 'uploads')
-            if uploads_dir.exists() else [],
-            key=lambda path: path.as_posix().lower(),
-        )
+        upload_paths = sorted(self.article_uploads(), key=lambda path: path.as_posix().lower())
         conn = get_db()
         try:
             associations = _storage_upload_associations(upload_paths, uploads_dir, self.base_dir, conn)
             for f in upload_paths:
                 try:
                     rel_name = f.relative_to(uploads_dir).as_posix()
-                    size = f.stat().st_size
+                    info = f.lstat()
+                    size = info.st_size
                 except (OSError, ValueError):
                     continue
                 association = associations.get(f.resolve(), {"ids": set(), "titles": [], "ambiguous": False})
                 files.append({
                     "name": rel_name,
-                    "path": str(f.resolve()),
+                    "path": str(f),
+                    "revision": backup_revision(info),
                     "size": size,
                     "size_fmt": format_size(size),
                     "article_count": len(association["ids"]),
@@ -791,7 +1087,7 @@ class StorageInventory:
             }
 
         file_size = db_path.stat().st_size
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(db_path.absolute().as_uri() + "?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         try:
             page_size = conn.execute("PRAGMA page_size").fetchone()[0]

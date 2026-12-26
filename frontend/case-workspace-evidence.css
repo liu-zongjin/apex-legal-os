@@ -38,19 +38,18 @@
 .evidence-index h3, .evidence-reference h3, .evidence-entry h3, .evidence-entry h4 { margin: 0; }
 .evidence-index > nav {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--apex-space-1);
   max-height: min(58vh, 620px);
   overflow: auto;
   scrollbar-width: thin;
   padding: var(--apex-space-1);
 }
+.evidence-order-row { display: flex; align-items: center; }
 .evidence-order-item {
-  width: 100%;
+  min-width: 0;
+  flex: 1;
   min-height: 58px;
-  display: grid;
-  align-items: center;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--apex-space-2);
   border: 1px solid transparent;
   border-radius: var(--apex-radius-md);
   padding: var(--apex-space-2);
@@ -65,12 +64,6 @@
   background: var(--workflow-picked, var(--apex-surface-muted));
 }
 .evidence-order-number {
-  width: 30px;
-  height: 30px;
-  display: inline-grid;
-  place-items: center;
-  border-radius: var(--apex-radius-sm);
-  background: var(--apex-surface-muted);
   color: var(--apex-text-secondary);
   font-size: 12px;
   font-weight: 650;
@@ -266,7 +259,7 @@
 @media (max-width: 560px) {
   .evidence-workbench-grid { grid-template-columns: minmax(0, 1fr); }
   .evidence-index { position: static; }
-  .evidence-index > nav { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 180px; }
+  .evidence-index > nav { max-height: 180px; }
   .evidence-reference { grid-column: 1; }
   .evidence-actions .button { padding-inline: var(--apex-space-2); }
 }

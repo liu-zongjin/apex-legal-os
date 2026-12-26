@@ -1,7 +1,7 @@
 const fs=require('fs'),assert=require('assert/strict');
 const {chromium}=require(process.env.STELLA_PLAYWRIGHT_MODULE || 'playwright');
 (async()=>{
- const browser=await chromium.launch({headless:true,channel:'chrome'});
+ const browser=await chromium.launch({headless:true});
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  await page.setContent('<button id="open">打开</button>');
  await page.addStyleTag({content:fs.readFileSync('frontend/style.css','utf8')});

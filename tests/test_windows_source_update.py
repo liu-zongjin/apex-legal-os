@@ -1,13 +1,46 @@
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+import venv
 
 from scripts.windows.source_worker import check_source_update
 
 
 class WindowsSourceUpdateCheckTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'requires Windows PowerShell')
+    def test_install_and_diagnose_reject_missing_or_wrong_venv_before_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / '源码 目录'
+            tools = root / 'scripts/windows'
+            tools.mkdir(parents=True)
+            (root / '.git').mkdir()
+            installer = tools / 'source-install.ps1'
+            installer.write_bytes((Path(__file__).resolve().parents[1] / 'scripts/windows' / installer.name).read_bytes())
+            # Probing a broken installation must never provision software or reach pip.
+            (tools / 'source-prerequisites.ps1').write_text("throw 'unexpected-provision'", encoding='ascii')
+            (tools.parent / 'python_dependency_locks.py').write_text(
+                "import sys\n"
+                "if sys.argv[1:] == ['--check-venv'] and sys.flags.isolated and sys.flags.dont_write_bytecode:\n"
+                "    sys.exit('wrong-runtime')\n"
+                "sys.exit('unexpected-probe')\n", encoding='ascii')
+            environment = root / '.venv'
+            environment.mkdir()
+            for missing in (True, False):
+                if not missing:
+                    venv.EnvBuilder(with_pip=False).create(environment)
+                for action in ('diagnose', 'quick', 'install'):
+                    with self.subTest(missing=missing, action=action):
+                        result = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                                                 '-File', str(installer), '-Action', action, '-NoLaunch'],
+                                                env=dict(os.environ, PYTHONOPTIMIZE='1'), capture_output=True, timeout=30)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(b'.venv' if missing else b'wrong-runtime', result.stderr)
+                        self.assertNotIn(b'unexpected-provision', result.stderr)
+                        self.assertFalse((environment / '.stella-source-managed').exists())
+
     def test_missing_directory_git_and_checkout_have_distinct_messages(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)

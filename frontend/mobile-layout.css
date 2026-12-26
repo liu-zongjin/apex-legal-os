@@ -1,0 +1,50 @@
+/* Shared phone materials are intentionally independent of desktop tokens. */
+@media screen and (max-width: 760px), screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 540px) {
+  html.stella-mobile, html.stella-mobile body {
+    --mobile-gutter: clamp(var(--apex-space-3), 4vw, var(--apex-space-5));
+    --mobile-gap: var(--apex-space-3);
+    --mobile-hit: 44px;
+    --mobile-radius: var(--apex-radius-xl);
+    --mobile-card: var(--apex-surface-solid);
+    --mobile-line: color-mix(in srgb, var(--apex-text) 9%, transparent);
+    --mobile-glass: color-mix(in srgb, var(--mobile-card) 84%, transparent);
+    --mobile-shadow: 0 1px 2px #16202f06, 0 6px 20px -12px #16202f20;
+    --mobile-bg: #f3f4f7;
+    --mobile-fill: color-mix(in srgb, var(--apex-text) 5%, var(--mobile-card));
+    -webkit-text-size-adjust: 100%;
+  }
+  html.stella-mobile.dark-mode, html.stella-mobile body.dark-mode {
+    --mobile-bg: #0e1219;
+    --mobile-shadow: 0 1px 2px #0002;
+  }
+  html.stella-mobile :where(button, [role="button"], a, input, textarea, summary):focus-visible {
+    outline: 2px solid var(--kb-theme-ink);
+    outline-offset: 2px;
+  }
+  html.stella-mobile :where(button, [role="button"], summary) {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: var(--kb-theme-soft);
+  }
+  html.stella-mobile[data-mobile-page="access"] body {
+    min-height: 100dvh;
+    background: var(--mobile-bg);
+    padding: var(--mobile-gutter);
+    box-sizing: border-box;
+  }
+  html.stella-mobile[data-mobile-page="access"] main {
+    width: min(100%, 380px);
+    box-sizing: border-box;
+    padding: var(--apex-space-6);
+    border-radius: var(--mobile-radius);
+    box-shadow: var(--mobile-shadow);
+  }
+  html.stella-mobile[data-mobile-page="access"] main :is(button, input, .button) {
+    border-radius: var(--apex-radius-lg);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    html.stella-mobile, html.stella-mobile body {
+      --mobile-glass: var(--mobile-card);
+      --apex-blur: 0px;
+    }
+  }
+}

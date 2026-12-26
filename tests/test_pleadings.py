@@ -61,6 +61,76 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(self.submit(key,result=json.dumps(data))["state"],"done")
         return self.post("details",id=key)["draft_result"]
 
+    def test_retained_plan_and_question_survive_temporary_task_expiry(self):
+        self.headers["X-Stella-Retention"] = "always"
+        expected = {}
+        for field, message in (("plan", "先核对交货时间，再核算欠款。"), ("question", "请明确本次代表哪一方？")):
+            job = self.start(["defence"], mode="plan" if field == "plan" else "draft")
+            self.read(job)
+            self.finish(job, **{field: message})
+            key = self.post("details", id=job)["saved_id"]
+            expected[key] = {"plan": message, "question": field == "question"}
+        clock = handoff.workbuddy_tasks.time
+        with patch.object(handoff.workbuddy_tasks, "time", wraps=clock) as fake:
+            fake.monotonic.return_value = clock.monotonic() + 10000
+            rows = self.post("history", case_id=1, kind="custom", task_title="起草文书", omit_active=True)["items"]
+        self.assertEqual({row["id"] for row in rows}, set(expected))
+        for row in rows:
+            self.assertIsNone(row["expires"])
+            saved = self.post("saved", id=row["id"])
+            self.assertTrue(saved["drafting"])
+            self.assertEqual(saved["draft_result"], expected[row["id"]])
+            self.assertNotIn("draft_version", saved)
+        self.assertFalse(self.post("pleading-history", case_id=1)["items"])
+
+    def test_retained_pleading_links_to_case_version_only_when_requested(self):
+        for keep in ("", "always"):
+            self.headers["X-Stella-Retention"] = keep
+            job = self.start(["response"])
+            self.read(job)
+            info = self.finish(job, documents=[dict(kind="response", text="仅在案件初稿中保留的正文。")])
+            self.assertTrue(info["saved"])
+            rows = self.post("history", case_id=1)["items"]
+            if not keep:
+                self.assertFalse(rows)
+                self.assertNotIn("saved_id", self.post("details", id=job))
+                continue
+            row, = rows
+            saved = self.post("saved", id=row["id"])
+            self.assertTrue(saved["drafting"])
+            self.assertEqual(saved["draft_version"], {"case_id": 1, "version_id": info["id"]})
+            self.assertEqual(self.post("pleading-load", **saved["draft_version"])["destination"], info["destination"])
+            self.assertNotIn("draft_result", saved)
+            self.assertNotIn(info["destination"], str(saved))
+            self.assertNotIn("仅在案件初稿中保留的正文", str(saved))
+
+    def test_retained_temporary_pleading_updates_same_record_on_case_save(self):
+        self.headers["X-Stella-Retention"] = "always"
+        job = self.start(["defence"], autosave=False)
+        workspace = self.read(job)["pleadings"]["output_dir"]
+        body = "本段只属于尚未存案的文书。"
+        note = "临时文书内部复核事项"
+        info = self.finish(job, documents=[dict(kind="defence", text=body)], review=[note])
+        self.assertFalse(info["saved"])
+        key = self.post("details", id=job)["saved_id"]
+        before = self.post("saved", id=key)
+        self.assertTrue(before["drafting"])
+        self.assertTrue(before["draft_temporary"])
+        self.assertNotIn("draft_result", before)
+        self.assertNotIn("draft_version", before)
+        database = self.app.pairing.with_name("results.sqlite3").read_bytes()
+        for private in (workspace, body, note, job, info["id"]):
+            self.assertNotIn(private.encode(), database)
+        version = dict(case_id=1, version_id=info["id"])
+        self.assertTrue(self.post("pleading-save", id=job, **version)["saved"])
+        row, = self.post("history")["items"]
+        self.assertEqual(row["id"], key)
+        after = self.post("saved", id=key)
+        self.assertEqual(after["draft_version"], version)
+        self.assertFalse(after.get("draft_temporary"))
+        self.assertNotEqual(after["revision"], before["revision"])
+        self.assertNotIn(note, str(after))
+
     def test_draft_reorder_supplement_and_accept(self):
         key = self.start(["defence","challenge","list","folder"], priority=[self.pdf.name])
         task = self.read(key)
@@ -405,6 +475,27 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(incomplete["missing"],["民事上诉状"])
         self.assertFalse(incomplete["saved"])
 
+    def test_autosave_exception_keeps_checked_draft(self):
+        job = self.start(["defence"])
+        self.read(job)
+        with self.assertLogs("backend.pleading_actions", level="ERROR") as logs, \
+                patch("backend.pleading_delivery.Delivery.publish", side_effect=AttributeError("敏感路径")):
+            info = self.finish(job, documents=[dict(kind="defence", text="已核对的答辩意见。")])
+        self.assertFalse(info["saved"])
+        self.assertIn("重试保存", info["save_error"])
+        self.assertIn("AttributeError", str(logs.output))
+        self.assertNotIn("敏感路径", str(logs.output) + str(info))
+        self.assertFalse(self.post("pleading-history", case_id=1)["items"])
+        args = dict(id=job, case_id=1, version_id=info["id"])
+        name = info["documents"]["defence"]["file"]
+        download = self.client.post(handoff.BASE + "/pleading-download", headers=self.headers,
+                                    json=dict(args, file=name))
+        self.assertEqual(download.status_code, 200)
+        saved = self.post("pleading-save", **args)
+        self.assertTrue(saved["saved"])
+        self.assertNotIn("save_error", saved)
+        self.assertEqual(download.content, (self.root / saved["destination"] / name).read_bytes())
+
     def test_refuse_template_as_result_and_arbitrary_files(self):
         job=self.start([dict(kind="complaint",sample=0)],[("旧案.docx",sample())])
         data=self.read(job)["pleadings"]
@@ -524,6 +615,76 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(data["skill_guides"],{"native":"甲标题体例","stella-test":"乙标题体例"})
         self.assertEqual([Path(row["sample_copy"]).read_bytes() for row in data["items"]],[first,second])
         self.finish(job,plan="分别起草上诉状和答辩状")
+
+    def test_output_rename_during_drafting_keeps_sources_and_saves_to_current_folder(self):
+        from backend.case_automation import save_case_folder_names
+        self.pdf = self.root / "合同.txt"
+        self.pdf.write_text("已收款120元。", encoding="utf-8")
+        job = self.start(["response"])
+        selected = self.read(job)["case_materials"]
+        self.material(job, "workspace", file_id=1)
+        output = "#" + self.ctx["output"]
+        settings = save_case_folder_names(self.app.get_db, {"ai_answer": output})
+        self.assertEqual(settings["pending_count"], 0)
+        (self.root / "新增材料.txt").write_text("未获授权", encoding="utf-8")
+        self.assertEqual(self.read(job)["case_materials"], selected)
+        self.assertEqual(self.material(job, "list"), selected)
+        self.material(job, "workspace", file_id=2, status=403)
+        self.material(job, "workspace", file_id=1)
+        info = self.finish(job, documents=[dict(kind="response", text="已收款120元，尚欠80元。", sources=["C1"])])
+        self.assertIn("80元", str(info["checks"]["金额"]))
+        self.assertNotIn("120元", str(info["checks"]["金额"]))
+        self.assertTrue(info["saved"], info.get("save_error"))
+        self.assertTrue(info["destination"].startswith(output + "/文书起草/"))
+        self.assertFalse((self.root / self.ctx["output"]).exists())
+        self.assertEqual(self.post("pleading-load", case_id=1, version_id=info["id"])["destination"], info["destination"])
+
+    def test_output_rename_while_copying_preserves_existing_versions(self):
+        from backend.case_automation import save_case_folder_names
+        with self.app.get_db() as conn:
+            conn.execute("ALTER TABLE case_manager_local_file_index ADD COLUMN relative_path TEXT")
+        first = self.start(["response"])
+        self.read(first)
+        previous = self.finish(first, documents=[dict(kind="response", text="原有答辩意见。")])
+        filename = "二审答辩状.docx"
+        original = (self.root / previous["destination"] / filename).read_bytes()
+        job = self.start(["response"])
+        self.read(job)
+        copy = shutil.copyfile
+        def rename_during_copy(src, dest):
+            result = copy(src, dest)
+            if Path(dest).name == filename:
+                save_case_folder_names(self.app.get_db, {"ai_answer": "新成果"})
+            return result
+        with patch("backend.pleading_delivery.shutil.copyfile", side_effect=rename_during_copy):
+            info = self.finish(job, documents=[dict(kind="response", text="本次答辩意见。")])
+        self.assertTrue(info["saved"], info.get("save_error"))
+        self.assertTrue(info["destination"].startswith("新成果/文书起草/"))
+        self.assertTrue((self.root / info["destination"] / filename).is_file())
+        prior = self.post("pleading-load", case_id=1, version_id=previous["id"])
+        self.assertTrue(prior["destination"].startswith("新成果/文书起草/"))
+        self.assertEqual((self.root / prior["destination"] / filename).read_bytes(), original)
+        self.assertFalse((self.root / self.ctx["output"]).exists())
+        self.assertFalse(list(self.root.rglob(".起草-*")))
+
+    def test_output_rename_does_not_allow_changed_original_or_rebound_case(self):
+        from backend.case_automation import bind_case_folder, save_case_folder_names
+        job = self.start(["response"])
+        self.read(job)
+        self.material(job, "workspace", file_id=1)
+        save_case_folder_names(self.app.get_db, {"ai_answer": "新工作成果"})
+        self.pdf.write_bytes(b"replaced")
+        self.material(job, "workspace", file_id=1, status=409)
+        self.submit(job, status=409, result=json.dumps(dict(
+            documents=[dict(kind="response", text="已收款120元。", sources=["C1"])])))
+        other = self.root / "另一案卷"
+        other.mkdir()
+        bind_case_folder(self.app.get_db, 1, str(other), other, other.stat())
+        self.material(job, "list", status=409)
+        info = self.finish(job, documents=[dict(kind="response", text="仅交回答辩意见。")])
+        self.assertFalse(info["saved"])
+        self.assertIn("save_error", info)
+        self.assertFalse(list(other.iterdir()))
 
     def test_client_role_named_destination_and_permission_scope(self):
         from backend.case_automation import save_case_folder_names

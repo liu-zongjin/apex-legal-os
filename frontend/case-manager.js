@@ -474,6 +474,9 @@ const OFFLINE_KEY = 'latest';
 const LOCAL_PIN_KEY = 'case-manager-local-pinned-case-ids';
 const PENDING_CASE_OPS_KEY = 'case-manager-pending-case-ops';
 const OFFLINE_SYNCED_AT_KEY = 'case-manager-offline-synced-at';
+// LAN devices use the top-level phone outbox and a compact case index.
+// Never submit the legacy full-record edit queue on that connection.
+const phoneLan = document.documentElement?.dataset?.phoneSync === 'lan';
 const OFFLINE_REFRESH_AGE = 60 * 60 * 1000;
 const OFFLINE_DB_STARTUP_TIMEOUT_MS = 800;
 const PWA_SESSION_STATUS_URL = '/api/pwa/session-status';
@@ -565,6 +568,7 @@ async function readOfflineSnapshot() {
   });
 }
 async function writeOfflineSnapshot(snapshot) {
+  if (phoneLan) return;
   const db = await openOfflineDb(3000);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(OFFLINE_STORE, 'readwrite');
@@ -574,6 +578,7 @@ async function writeOfflineSnapshot(snapshot) {
   });
 }
 function pendingCaseOps() {
+  if (phoneLan) return [];
   try {
     return JSON.parse(localStorage.getItem(PENDING_CASE_OPS_KEY) || '[]');
   } catch (e) {
@@ -697,12 +702,13 @@ async function syncPendingCaseOps() {
   return false;
 }
 function canOfflineEditCase() {
-  return state.offlineMode && state.offlineReady;
+  return !phoneLan && state.offlineMode && state.offlineReady;
 }
 async function initOfflineSupport() {
+  if (phoneLan) return;
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=618', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=629', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -727,6 +733,7 @@ function snapshotTime(snapshot = state.offlineSnapshot) {
   return snapshot?.generated_at ? fmt(snapshot.generated_at) : '';
 }
 function offlineStatusText() {
+  if (phoneLan) return state.offlineMode ? '电脑已断开，可在离线工作台查案和新增记录' : '已连接电脑';
   if (state.offlineMode) {
     return state.offlineReady ? `离线缓存 ${snapshotTime()}` : '离线无缓存';
   }
@@ -797,9 +804,13 @@ async function syncOfflineSnapshotOnce(silent = true) {
     }
     state.offlineReady = true;
     state.offlineMode = false;
-    rememberCaseOfflineSync(Date.now());
+    if (!phoneLan) rememberCaseOfflineSync(Date.now());
     caseHomeReceiveSnapshot(state.offlineSnapshot);
     updateOfflineStatus();
+    if (phoneLan) {
+      if (!silent) toast('已从电脑更新案件');
+      return true;
+    }
     if (!silent) {
       toast('离线缓存已更新');
     } else if (!state.offlineReadyToastShown && activeTab !== 'home') {
@@ -816,7 +827,8 @@ async function syncOfflineSnapshotOnce(silent = true) {
 }
 function requireOnlineAction() {
   if (isOfflineReadonly()) {
-    toast('离线模式下仅支持检索和查看，联网后可新增、编辑或删除');
+    if (phoneLan) window.top.StellaOfflineView?.open('cases');
+    else toast('离线模式下仅支持检索和查看，联网后可新增、编辑或删除');
     return false;
   }
   return true;
@@ -1581,7 +1593,8 @@ function updateTopAdd() {
   menu.style.display = visible ? 'inline-flex' : 'none';
   const narrow = window.matchMedia('(max-width: 900px)').matches;
   const series = (activeTab === 'home' || activeTab === 'cases') && !narrow;
-  btn.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline();
+  btn.disabled = isOfflineReadonly() && !canWriteCurrentTabOffline() &&
+    !(phoneLan && ['cases', 'home', 'todos'].includes(activeTab) && window.top.StellaOfflineView);
   if (btn.disabled || (!series && !calendar) || menu.classList.contains('calendar-add') !== calendar) closeTopAddMenu();
   menu.classList.toggle('calendar-add', calendar);
   caret.style.display = series ? 'inline-flex' : 'none';
@@ -1617,6 +1630,9 @@ function updateTopAdd() {
 }
 
 function runTopAddAction() {
+  if (phoneLan && (state.offlineMode || window.top.StellaOffline?.offline) && window.top.StellaOfflineView) {
+    return window.top.StellaOfflineView.open(activeTab === 'todos' ? 'cases' : 'case');
+  }
   if (activeTab === 'caseCalendar') return toggleTopAddMenu();
   if (activeTab === 'judicialMessages') return openManualJudicialImport();
   if (activeTab === 'prepaidExpenses') return openPrepaidEditor();
@@ -11858,13 +11874,12 @@ function seriesPublicClaimRowHtml(item={}) {
   });
   return `<article class="series-subrecord" data-public-claim-id="${Number(item.id)||''}">
     <div class="series-subrecord-toolbar">
-      <button class="btn" type="button" onclick="moveSeriesPublicClaim(this,-1)">上移</button>
-      <button class="btn" type="button" onclick="moveSeriesPublicClaim(this,1)">下移</button>
+      <button type="button" class="apex-reorder-grip" aria-label="拖动排序 · 共同请求${esc(item.claim_code||'')}"></button>
       <button class="btn danger" type="button" onclick="this.closest('[data-public-claim-id]').remove()">删除</button>
     </div><div class="series-subrecord-grid">${fields.join('')}</div></article>`;
 }
 function seriesPublicClaimEditorHtml(items) {
-  return `<div class="series-subrecord-list" id="seriesPublicClaimRows">${items.map(seriesPublicClaimRowHtml).join('')}</div>
+  return `<div class="series-subrecord-list" id="seriesPublicClaimRows" data-reorder-list>${items.map(seriesPublicClaimRowHtml).join('')}</div>
     <button class="btn" type="button" onclick="addSeriesPublicClaim()">＋ 添加共同请求</button>
     <details><summary>从表格粘贴新请求</summary>
       <textarea class="input" id="seriesPublicClaimPaste" aria-label="粘贴新请求" placeholder="每行：请求编号 [Tab] 请求内容 [Tab] 金额 [Tab] 币种 [Tab] 计算口径 [Tab] 依据 [Tab] 备注"></textarea>
@@ -11880,12 +11895,17 @@ function appendSeriesPublicClaims() {
   items.forEach(addSeriesPublicClaim);
   input.value = '';
 }
-function moveSeriesPublicClaim(button,direction) {
-  const row=button.closest('[data-public-claim-id]');
-  const neighbor=direction<0?row?.previousElementSibling:row?.nextElementSibling;
-  if (neighbor) direction<0?neighbor.before(row):neighbor.after(row);
-  button.focus();
-}
+document.addEventListener('apex:reorder',event=>{
+  if (event.target.id !== 'seriesPublicClaimRows') return;
+  const {row,from,to} = event.detail;
+  // Keep the original controls, including any edits that have not been saved.
+  const target = event.target.children[to];
+  if (from < to) target.after(row);
+  else target.before(row);
+  const grip = row.querySelector('.apex-reorder-grip');
+  grip.focus({preventScroll:true});
+  grip.scrollIntoView({block:'nearest'});
+});
 function collectSeriesPublicClaims() {
   return [...($('seriesPublicClaimRows')?.children||[])].map(row=>({
     id:Number(row.dataset.publicClaimId)||null,
@@ -18367,6 +18387,16 @@ async function boot() {
 function showNoOfflineSnapshot(detail) {
   state.serverOnline = false;
   state.offlineMode = true;
+  if (phoneLan) {
+    window.apexShowStartupState?.('正在等待电脑连接', '可先查阅手机上的案件、新建案件或补充待办。', true);
+    const repair = document.querySelector('#caseManagerBoot button[onclick="apexRepairOfflineShell()"]');
+    if (repair) {
+      repair.textContent = '打开离线工作台';
+      repair.onclick = () => window.top.StellaOfflineView?.open('cases');
+    }
+    markCaseManagerInteractive('phone-offline');
+    return;
+  }
   window.apexShowStartupState?.(
     '离线缓存尚未准备完成',
     detail || '请先联网打开一次案件管理，Stella 会自动保存可离线使用的数据。',

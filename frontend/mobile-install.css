@@ -1,0 +1,120 @@
+/* Only the mobile browser entry creates these controls. */
+#mobile-install-banner, #mobile-install-sheet {
+  box-sizing: border-box;
+  background: var(--apex-surface-solid);
+  color: var(--apex-text);
+  font: 15px/1.5 var(--apex-font-sans);
+  text-align: left;
+  border: 0;
+}
+#mobile-install-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin: var(--apex-space-1) var(--mobile-gutter,16px) var(--apex-space-3);
+  padding: var(--apex-space-2) 0 var(--apex-space-2) var(--apex-space-3);
+  box-shadow: var(--mobile-shadow, var(--apex-shadow-sm));
+  border-radius: var(--apex-radius-xl);
+}
+#mobile-install-banner button {
+  display: flex;
+  align-items: center;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  text-align: inherit;
+  font: inherit;
+  min-height: 44px;
+}
+#mobile-install-banner .mi-action { gap: var(--apex-space-3); flex: 1; min-width: 0; }
+#mobile-install-banner .mi-action > span { flex: 1; }
+#mobile-install-banner .mi-close {
+  flex: 0 0 44px;
+  justify-content: center;
+  color: var(--apex-text-secondary);
+}
+#mobile-install-banner img, #mobile-install-sheet img {
+  flex: none;
+  border-radius: 23%;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--apex-text) 9%, transparent);
+}
+#mobile-install-banner strong { font-size: clamp(13px, 3.85vw, 16px); font-weight: 650; }
+#mobile-install-banner small { display: block; color: var(--apex-text-secondary); font-size: 12px; }
+#mobile-install-banner b {
+  border-radius: 100px;
+  padding: 6px 14px;
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+#mobile-install-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: auto auto max(var(--apex-space-3), env(safe-area-inset-bottom));
+  width: min(420px, calc(100% - 24px));
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+  padding: var(--apex-space-5);
+  border-radius: 26px;
+  box-shadow: var(--apex-shadow-float);
+}
+#mobile-install-sheet::backdrop { background: rgb(10 15 25 / 32%); }
+#mobile-install-sheet .mi-heading { display: flex; align-items: center; gap: var(--apex-space-3); }
+#mobile-install-sheet h2 { font: 680 clamp(16px,4.6vw,20px)/1.4 var(--apex-font-sans); margin: 0; }
+#mobile-install-sheet h2[tabindex="-1"]:focus { outline: none; }
+#mobile-install-sheet p { color: var(--apex-text-secondary); margin: var(--apex-space-1) 0 0; font-size: 13px; }
+#mobile-install-sheet > p { margin-top: var(--apex-space-4); }
+#mobile-install-sheet ol { margin: var(--apex-space-5) 0 0; padding: 0; list-style: none; counter-reset: steps; }
+#mobile-install-sheet li {
+  position: relative;
+  padding-left: 38px;
+  margin: var(--apex-space-4) 0;
+  min-height: 26px;
+  line-height: 1.7;
+}
+#mobile-install-sheet li::before {
+  counter-increment: steps;
+  content: counter(steps);
+  display: grid;
+  place-items: center;
+  position: absolute;
+  left: 0;
+  width: 26px;
+  height: 26px;
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  font-weight: 650;
+  border-radius: 50%;
+}
+#mobile-install-sheet svg {
+  display: inline-block;
+  vertical-align: -4px;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--kb-theme-ink);
+  margin-inline: 3px;
+}
+#mobile-install-sheet button {
+  margin-top: var(--apex-space-4);
+  width: 100%;
+  min-height: 46px;
+  font: 600 16px var(--apex-font-sans);
+  color: white;
+  background: var(--kb-theme-primary);
+  border: 0;
+  border-radius: var(--apex-radius-lg);
+}
+@media (max-width: 360px) {
+  #mobile-install-banner .mi-action { gap: var(--apex-space-2); }
+  #mobile-install-banner img { width: 36px; height: 36px; }
+  #mobile-install-banner b { padding-inline: var(--apex-space-2); }
+  #settings-modal-overlay:has(#mobile-install-settings) .settings-manual-shortcut { padding-inline: var(--apex-space-1); }
+}

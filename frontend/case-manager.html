@@ -94,7 +94,7 @@
             var keys = await caches.keys();
             await Promise.all(keys.filter(function (key) { return /^legal-kb-app-shell-/.test(key); }).map(function (key) { return caches.delete(key); }));
           }
-          if ('serviceWorker' in navigator) await navigator.serviceWorker.register('/case-manager-sw.js?v=618', { updateViaCache: 'none' });
+          if ('serviceWorker' in navigator && document.documentElement.dataset.phoneSync !== 'lan') await navigator.serviceWorker.register('/case-manager-sw.js?v=629', { updateViaCache: 'none' });
           window.location.reload();
         } catch (error) {
           window.apexShowStartupState('暂时无法修复', '请连接 Tailscale 并启动桌面端服务器后重试。', true);
@@ -121,10 +121,12 @@
   <link rel="stylesheet" href="/static/summary-generation-glow.css?v=1">
   <link rel="stylesheet" href="/static/dot-grid-loader.css?v=2">
   <link rel="stylesheet" href="/static/case-intake-applying.css?v=2">
-  <link rel="stylesheet" href="/static/case-manager.css?v=618&amp;rev=8fb47c7f3634be13">
+  <link rel="stylesheet" href="/static/case-manager.css?v=629&amp;rev=6be11be69732c6ea">
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
   <link rel="stylesheet" href="/static/apex-components.css?v=2026121301">
+  <link rel="stylesheet" href="/static/apex-reorder.css?v=d7a2fa910630102f">
+  <script defer src="/static/apex-reorder.js?v=bdfdd42548991657"></script>
   <link rel="stylesheet" href="/static/apex-glass-tabs.css?v=1">
   <script src="/static/apex-glass-tabs.js?v=1"></script>
   <script src="/static/color-theme.js?v=9"></script>
@@ -134,11 +136,11 @@
 
   <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
-  <script src="/static/apex-case-picker.js?v=7f166d0b011ee7b6"></script>
+  <script src="/static/apex-case-picker.js?v=1b140c2cd9e617cd"></script>
   <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
   <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
   <script src="/static/brand-logo.js?v=2026100401"></script>
-  <script defer src="/static/mobile-brand.js?v=2"></script>
+  <script defer src="/static/mobile-brand.js?v=3"></script>
 <script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
   <link rel="stylesheet" href="/static/apex-attachment-preview.css?v=9441b49f41a850a3">
   <script src="/static/apex-attachment-preview.js?v=279fc77ffa759228"></script>
@@ -154,6 +156,7 @@
   <script src="/static/apex-tribunal-picker.js?v=1"></script>
   <script src="/static/apex-case-stage-picker.js?v=2"></script>
   <link rel="stylesheet" href="/static/workbuddy-entry.css?v=31e77b51d075fe59">
+  <script defer src="/static/mobile-layout.js?v=2026122701" data-page="case-manager" data-sheet="cases"></script>
 </head>
 <body>
   <div class="shell">
@@ -380,13 +383,13 @@
   <input type="file" id="seriesImportFile" accept=".xlsx" hidden onchange="previewSeriesImport(this.files?.[0])">
   <div class="toast" id="toast"></div>
 
-  <link rel="stylesheet" href="/static/task-progress.css?v=cb56419c222d0a07">
-  <script defer src="/static/task-progress.js?v=f3f57fbd51948d37"></script>
-  <script defer src="/static/series-table-advanced.js?v=403"></script>
+  <link rel="stylesheet" href="/static/task-progress.css?v=58da5a05b048fc9b">
+  <script defer src="/static/task-progress.js?v=24470de52d69b33a"></script>
+  <script defer src="/static/series-table-advanced.js?v=404"></script>
   <script defer src="/static/judicial-document-glow.js?v=1"></script>
   <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
-  <script defer src="/static/workbuddy-quick.js?v=09f8a81247e96667"></script>
-  <script defer src="/static/case-manager.js?v=618&amp;rev=f7d5c7edc01b9e80"></script>
+  <script defer src="/static/workbuddy-quick.js?v=43ac6ca5c7ba18f3"></script>
+  <script defer src="/static/case-manager.js?v=629&amp;rev=f824fa9ad988acbe"></script>
   <script defer src="/static/workbuddy-entry.js?v=c423c2e03cbe0395"></script>
   <script defer src="/static/summary-generation-glow.js?v=1"></script>
   <script defer src="/static/dot-grid-loader.js?v=3"></script>

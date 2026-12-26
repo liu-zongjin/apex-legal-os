@@ -111,6 +111,7 @@ html.dark-mode #content .jm-seg.glass-ready::after, body.dark-mode #content .jm-
 .series-view-settings-controls {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .series-view-sort-rules {display:grid;gap:6px;padding-inline-start:24px;margin:0}
 .series-view-sort-rules li > div {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.series-view-sort-rules strong {flex:1;min-width:0;overflow-wrap:anywhere}
 .series-view-column-options {display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow:auto;padding-block:8px}
 .series-view-settings summary {width:fit-content;cursor:pointer;color:var(--kb-theme-ink)}
 .series-view-settings label {display:grid;gap:4px}

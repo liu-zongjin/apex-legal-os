@@ -1,0 +1,80 @@
+[data-reorder-list] {
+  overflow-anchor: none;
+}
+[data-reorder-list] > :not(:only-child):has(.apex-reorder-grip:enabled) {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+[data-reorder-list] > :only-child .apex-reorder-grip {
+  display: none;
+}
+[data-reorder-list] :is(input,textarea,[contenteditable]) {
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+[data-reorder-list] button.apex-reorder-grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--apex-close-hit);
+  height: var(--apex-close-hit);
+  padding: 0;
+  border: 0;
+  border-radius: var(--apex-radius-sm);
+  background: transparent;
+  color: var(--text-secondary, var(--apex-text-secondary));
+  cursor: grab;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+[data-reorder-list] .apex-reorder-grip::before {
+  content: "";
+  width: 12px;
+  height: 18px;
+  background: radial-gradient(circle, currentColor 1.4px, transparent 1.7px) 0 0 / 6px 6px;
+}
+[data-reorder-list] .apex-reorder-grip:is(:hover,:focus-visible):enabled {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+}
+[data-reorder-list] .apex-reorder-grip:focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -2px;
+}
+[data-reorder-list].apex-reordering {
+  position: relative;
+  isolation: isolate;
+  cursor: grabbing;
+}
+[data-reorder-list].apex-reordering::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  top: var(--apex-slot-y);
+  left: var(--apex-slot-x);
+  width: var(--apex-slot-width);
+  height: var(--apex-slot-height);
+  background: var(--kb-theme-soft);
+  border: 1px dashed var(--kb-theme-line);
+  border-radius: var(--apex-radius-md);
+  z-index: -1;
+}
+[data-reorder-list].apex-reordering > * {
+  translate: 0 var(--apex-row-y, 0px);
+  transition: translate var(--apex-duration-fast) var(--apex-ease);
+}
+[data-reorder-list].apex-reordering > .apex-reorder-active {
+  position: relative;
+  z-index: 1;
+  transition: none;
+  background: var(--apex-surface-solid);
+  box-shadow: var(--apex-shadow-float), inset 0 0 0 1px var(--kb-theme-ink);
+  border-radius: var(--apex-radius-md);
+}
+[data-reorder-list].apex-reordering > .apex-reorder-active,
+[data-reorder-list].apex-reordering > .apex-reorder-active * {
+  cursor: grabbing;
+}

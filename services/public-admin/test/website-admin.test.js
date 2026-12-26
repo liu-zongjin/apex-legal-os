@@ -52,7 +52,7 @@ function dashboard() {
       observe(target) { this.target = target; resizeHandlers.set(target,this.callback); }
       disconnect() { resizeHandlers.delete(this.target); }
     },
-    setInterval(){},setTimeout(){},clearTimeout(){},
+    setInterval(){},clearInterval(){},setTimeout(){},clearTimeout(){},
     window:{StellaAdmin:{setStatus(...status) { statuses.push(status); },showLogin() { statuses.push(['login']); }}},
     fetch(url,options) {
       return new Promise(resolve => requests.push({
@@ -153,6 +153,25 @@ test('CSV labels and displayed dates keep an uncollected day distinct from a col
   assert.equal(context.quoteCsv('+8 时区'),'"\'+8 时区"');
 });
 
+test('hourly table and CSV only count hours reached within the Shanghai collection window', () => {
+  const {context,elements} = dashboard();
+  const check = (data,expected) => {
+    context.showData(data);
+    const table = cells(elements.get('web-hour-values'));
+    const csv = new Map(context.csvRows(data).filter(([key]) => /^\d\d:00$/.test(key)));
+    for (const [hour,count] of Object.entries(expected)) {
+      assert.equal(table[Number(hour)][1],String(count));
+      assert.equal(csv.get(hour.padStart(2,'0')+':00'),count);
+    }
+  };
+  const today = fixture({days:1,start:seconds('2026-12-02T00:00:00+08:00')});
+  check(today,{0:0,8:4,9:0,10:'未采集',23:'未采集'});
+  check({...today,started_at:seconds('2026-12-02T08:25:00+08:00')},{7:'未采集',8:4,9:0,10:'未采集'});
+  check(fixture({started_at:seconds('2026-12-01T22:52:00+08:00')}),{0:0,8:4,9:0,10:'未采集',21:'未采集',22:0,23:0});
+  check(fixture(),{0:0,8:4,9:0,10:0,23:0});
+  check(fixture({started_at:null,hours:[]}),{0:'未采集',8:'未采集',23:'未采集'});
+});
+
 test('copy success stays unknown without collection or a compatible count', () => {
   const {context,elements} = dashboard();
   for (const data of [
@@ -204,6 +223,54 @@ test('changing filters cancels the previous request and keeps mismatched statist
   await reload;
   assert.equal(elements.get('website-data').hidden,false);
   assert.match(elements.get('website-period').textContent,/成功读取的数据/);
+  const retryAgain = elements.get('refresh').click();
+  assert.doesNotMatch(elements.get('website-period').textContent,/无法读取|重试/);
+  requests[5].respond(fixture({days:7,pageviews:6}));
+  await retryAgain;
+  assert.equal(elements.get('web-pageviews').textContent,'6');
+});
+
+test('leaving the dashboard cancels pending JSON and returning refreshes only the selected filters', async () => {
+  const {document,elements,filters,listeners,requests,statuses} = dashboard();
+  document.hidden = false;
+  listeners.get('visibilitychange')();
+  filters['[data-device]'][1].click();
+  assert.equal(requests[0].signal.aborted,true);
+  let finish;
+  requests[1].respond(new Promise(resolve => { finish = resolve; }));
+  await flush();
+  document.body.dataset.view = 'messages';
+  listeners.get('apex:admin-view')();
+  assert.equal(requests[1].signal.aborted,true);
+  elements.get('refresh').click();
+  assert.equal(requests.length,2);
+  document.body.dataset.view = 'website';
+  listeners.get('apex:admin-view')();
+  listeners.get('visibilitychange')();
+  assert.equal(requests.length,3);
+  assert.equal(requests[2].url,'/api/website?days=30&device=mobile');
+  requests[2].respond(fixture({days:30,device:'mobile',pageviews:9}));
+  await flush();
+  finish(fixture({days:30,device:'mobile',pageviews:99}));
+  requests[0].respond(null,401);
+  await flush();
+  assert.equal(elements.get('web-pageviews').textContent,'9');
+  assert.equal(elements.get('website-export').disabled,false);
+  assert.equal(statuses.at(-1)[2],'ready');
+  assert.ok(!statuses.some(([view]) => view === 'login'));
+  const refreshing = elements.get('refresh').click();
+  document.hidden = true;
+  listeners.get('visibilitychange')();
+  assert.equal(requests[3].signal.aborted,true);
+  requests[3].respond(null,503);
+  await refreshing;
+  document.hidden = false;
+  listeners.get('visibilitychange')();
+  assert.equal(requests[4].url,requests[2].url);
+  requests[4].respond(fixture({days:30,device:'mobile',pageviews:10}));
+  await flush();
+  assert.equal(elements.get('web-pageviews').textContent,'10');
+  assert.equal(statuses.at(-1)[2],'ready');
 });
 
 test('chart slots show precision for pointer, keyboard and touch, including uncollected days and zeroes', () => {
@@ -242,4 +309,26 @@ test('an open chart tooltip repositions when the chart becomes narrow', () => {
   assert.equal(tooltip.children[0].textContent,'2026-12-02');
   context.showData(fixture({pageviews:0,trend:[]}));
   assert.equal(resizeHandlers.has(area),false);
+});
+
+test('a partial refresh cannot mix new cards with an old table or CSV', async () => {
+  const {document,elements,requests,statuses,listeners} = dashboard();
+  document.hidden = false;
+  listeners.get('visibilitychange')();
+  requests[0].respond(fixture({days:30}));
+  await flush();
+  const reload = elements.get('refresh').click();
+  requests[1].respond(fixture({days:30,pageviews:99,sources:[null]}));
+  await reload;
+  assert.equal(statuses.at(-1)[2],'error');
+  assert.equal(elements.get('web-pageviews').textContent,'4');
+  assert.equal(elements.get('website-export').disabled,false);
+});
+
+test('untouched hours are shaded at the correct ends of the time axis', () => {
+  const {context,elements} = dashboard();
+  context.showData(fixture({days:1,start:seconds('2026-12-02T00:00:00+08:00'),started_at:seconds('2026-12-02T08:25:00+08:00')}));
+  const svg = elements.get('web-hours').children[0].children[0].children[1].children[0];
+  const missing = svg.children.filter(el => el.getAttribute('class') === 'web-plot-uncollected');
+  assert.deepEqual(missing.map(rect => [rect.getAttribute('x'),rect.getAttribute('width')]),[['0','240'],['300','420']]);
 });

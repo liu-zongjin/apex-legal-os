@@ -42,6 +42,7 @@ const element = key => 'web-' + key.replace(/_/g, '-');
 let days = 30;
 let device = 'all';
 let request = null;
+let pollTimer;
 let current = null;
 
 function node(tag, text = '', className = '') {
@@ -127,8 +128,16 @@ function dailyRows(data) {
 
 function hourRows(data) {
   const counts = new Map(data.hours.map(row => [Number(row.label),row.count]));
+  // start is Shanghai midnight. Each hour only needs one occurrence in the
+  // collection window, including a partial first or last hour.
+  const collected = new Set();
+  if (data.started_at) {
+    const first = Math.floor((Math.max(data.start,data.started_at)-data.start)/3600);
+    const last = Math.floor((data.as_of-data.start)/3600);
+    for (let slot = first; slot <= Math.min(first+23,last); slot++) collected.add(slot%24);
+  }
   return Array.from({length:24},(_,hour) => ({
-    label:String(hour).padStart(2,'0')+':00', count:counts.get(hour) ?? 0, collected:Boolean(data.started_at)
+    label:String(hour).padStart(2,'0')+':00', count:counts.get(hour) ?? 0, collected:collected.has(hour)
   }));
 }
 
@@ -190,7 +199,11 @@ function renderHours(rows) {
 }
 
 function periodText(data) {
-  const range = `${date(data.start*1000)}至 ${date(data.as_of*1000)} · 北京时间 · ${label(data.device)}`;
+  const start = shanghaiDay(data.start*1000);
+  const end = shanghaiDay(data.as_of*1000);
+  const dates = data.days === 1 ? date(data.start*1000)
+    : start.replaceAll('-','.') + ' – ' + (start.slice(0,4) === end.slice(0,4) ? end.slice(5) : end).replaceAll('-','.');
+  const range = `${dates} · 北京时间 · ${label(data.device)}`;
   if (!data.started_at) return range+'。尚未收到访问记录。';
   if (data.started_at > data.start) return range+`。官网统计始于 ${dateTime(data.started_at*1000)}。`;
   return range;
@@ -201,11 +214,23 @@ function copySuccessCount(data) {
 }
 
 function showData(data) {
+  // Validate before mutating the last good view. Export uses that same snapshot.
+  const totals = ['as_of','start','pageviews','visitors','sessions','recent_visitors','download_visitors','clicks'];
+  if (!totals.every(key => Number.isFinite(data[key])) ||
+      !Array.isArray(data.trend) || !Array.isArray(data.hours) ||
+      Object.keys(dimensions).some(key => data[key] != null && (!Array.isArray(data[key]) ||
+        data[key].some(row => typeof row?.label !== 'string' || !Number.isFinite(row.count))))) {
+    throw new Error('incomplete_website_summary');
+  }
+  const period = periodText(data);
   const daily = dailyRows(data);
   const hourly = hourRows(data);
   for (const key of metricIds) {
     const count = key === 'copy_successes' ? copySuccessCount(data) : data[key];
-    $(element(key)).textContent = count == null ? '—' : number(count);
+    const field = $(element(key));
+    field.textContent = count == null ? '—' : number(count);
+    if (count == null) field.dataset.empty = '';
+    else delete field.dataset.empty;
   }
   $('web-conversion').textContent = `涉及 ${number(data.download_visitors)} 个去重访客`;
   $('web-recent').textContent = `近 5 分钟记录到 ${number(data.recent_visitors)} 个访客`;
@@ -219,7 +244,6 @@ function showData(data) {
   }
   $('website-data').hidden = false;
   $('website-export').disabled = false;
-  const period = periodText(data);
   $('website-period').dataset.state = 'ready';
   if ($('website-period').textContent !== period) $('website-period').textContent = period;
 }
@@ -244,8 +268,10 @@ async function refresh() {
     timedOut = true;
     controller.abort();
   },15000);
-  $('website-period').dataset.state = 'loading';
-  if (!current) $('website-period').textContent = '正在读取所选范围…';
+  const period = $('website-period');
+  if (!current) period.textContent = '正在读取所选范围…';
+  else if (period.dataset.state === 'error') period.textContent = periodText(current);
+  period.dataset.state = 'loading';
   window.StellaAdmin.setStatus('website','读取中…','loading');
   try {
     const response = await fetch(`/api/website?days=${days}&device=${device}`,{cache:'no-store',signal:controller.signal});
@@ -257,7 +283,7 @@ async function refresh() {
     if (data.days !== days || data.device !== device) throw new Error('website_filter_mismatch');
     showData(data);
     current = data;
-    window.StellaAdmin.setStatus('website','已更新 '+clock(data.as_of*1000),'ready');
+    window.StellaAdmin.setStatus('website','已更新 · '+clock(data.as_of*1000),'ready');
   } catch {
     if (request !== controller) return;
     const reason = timedOut ? '读取超时。' : '暂时无法读取官网数据。';
@@ -294,6 +320,7 @@ function csvRows(data) {
     ['统计范围（北京时间）',dateTime(data.start*1000),dateTime(data.as_of*1000)],
     ['访问设备',label(data.device)],
     ['官网开始采集时间',data.started_at ? dateTime(data.started_at*1000) : '未采集'],
+    ['明细范围','访问来源、国家与地区、地区细分各列出浏览量前 20 项'],
     [],
     ['访问汇总','数量'],
     ['页面浏览次数',data.pageviews],['去重访客数',data.visitors],['访问会话数',data.sessions],
@@ -341,12 +368,17 @@ $('website-export').addEventListener('click',() => {
 });
 
 function refreshVisibleView() {
-  if (visible()) refresh();
-  else cancelRequest();
+  if (visible()) {
+    refresh();
+    pollTimer ??= setInterval(refresh,120000);
+  } else {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+    cancelRequest();
+  }
 }
 $('refresh').addEventListener('click',refresh);
 document.addEventListener('apex:admin-view',refreshVisibleView);
 document.addEventListener('visibilitychange',refreshVisibleView);
-setInterval(refresh,120000);
-refresh();
+refreshVisibleView();
 })();

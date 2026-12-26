@@ -365,7 +365,7 @@ def check(browser, engine, agent):
                 shot("retry")
                 live.get_by_text("返回本次任务",exact=True).click()
                 el(".cx-action").get_by_text("重新交回草稿",exact=True).wait_for()
-                assert "会话有效期" in el("#wb-detail").locator("xpath=..").inner_text()
+                assert "材料调阅还剩" in el("#wb-detail").locator("xpath=..").inner_text()
                 el("#wb-detail").get_by_text("在自动化立案中查看").click()
                 mock.hold_reply=True
                 before=mock.turn
@@ -378,7 +378,9 @@ def check(browser, engine, agent):
                 accepted()
                 mock.complete()
                 live.locator(".cx-preview").filter(has_text="匿名请求").wait_for()
-                assert "待你核对" in live.locator("#aiProgressStage").inner_text()
+                assert "保存到本机" in live.locator("#aiProgressStage").inner_text()
+                assert "不会写入一张网" in live.locator(".cx-decision").inner_text()
+                assert "如果拒绝" in live.locator(".cx-decision").inner_text()
                 assert not session.client.get("/api/automated-filing/jobs?filing_kind=civil").json()["jobs"]
                 shot("approval")
                 assert not live.locator(".task-updates").is_visible()

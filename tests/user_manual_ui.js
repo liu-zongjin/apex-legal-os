@@ -13,6 +13,8 @@ const fixtures = {
   '/api/stats': { total: 1, note_count: 0 }, '/api/notes/all': { notes: [] },
   '/api/domains': [], '/api/authors': [], '/api/tag-categories': [],
   '/api/pwa/session-status': { server_reachable: true, authenticated: true },
+  '/api/phone-sync/status': { enabled: false, running: false, addresses: ['192.168.1.8'],
+    ip: '', url: '', fingerprint: '', devices: [], pairing: null, error: '' },
   '/api/case-manager/dashboard': { counts: {} },
   '/api/case-manager/offline-snapshot': { dashboard: {counts:{}}, cases: { active: [], archived: [] }, todos: [], hearings: [], preservations: [], appeals: [], events: [] },
   '/api/case-manager/court-online/status': { accounts: [], record_count: 0 },
@@ -21,7 +23,7 @@ const fixtures = {
     id, name: id, caption: id, tools: [], protocol_label: 'IMAP', url_label: '邮箱地址', color: '#333',
   })) },
 };
-async function serve(route) {
+async function serve(route, pairedPhone = false) {
   const url = new URL(route.request().url());
   // WebKit sends local playback requests through the same interception handler.
   if (url.protocol === 'blob:' && url.origin === origin) return route.continue();
@@ -31,9 +33,88 @@ async function serve(route) {
   const relative = name === '/' ? 'index.html' : name === '/user-manual.md' ? 'user-manual.md'
     : screens.has(name) ? name.slice(1) + '.html' : name.startsWith('/static/') ? name.slice(8) : '';
   const file = path.resolve(root, relative);
+  // Match the local desktop's settings registration in backend.phone_sync.render_page.
+  if (name === '/') {
+    const html = fs.readFileSync(file, 'utf8');
+    const body = pairedPhone ? html.replace('<html lang="zh-CN">', '<html lang="zh-CN" data-phone-sync="lan">')
+      : html.replace('<script defer src="/static/settings-accordion.js',
+      '<link rel="stylesheet" href="/static/phone-sync-settings.css">' +
+      '<script defer src="/static/phone-sync-settings.js"></script>$&');
+    return route.fulfill({ contentType: 'text/html', body });
+  }
   if (relative && file.startsWith(root + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) return route.fulfill({ path: file });
   if (route.request().resourceType() === 'document') return route.fulfill({ contentType: 'text/html', body: '<main></main>' });
   return route.fulfill({ status: 404 });
+}
+
+async function checkFirstVisit(browser, mode) {
+  const paired = mode === 'paired';
+  const page = await browser.newPage({
+    viewport: paired ? {width: 1060, height: 700} : {width: 390, height: 844},
+    ...(mode === 'phone' ? {userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'} : {}),
+    reducedMotion: 'reduce',
+  });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(7500);
+  await page.route('**/*', route => serve(route, paired));
+  await page.addInitScript(standalone => {
+    delete Navigator.prototype.serviceWorker;
+    if (standalone) Object.defineProperty(navigator, 'standalone', {value: true});
+  }, mode === 'standalone');
+  await page.goto(origin + (paired ? '/?manual=guide' : '/'));
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  if (mode === 'narrowDesktop') {
+    assert.equal(await page.locator('#mobile-install-banner, #mobile-install-settings').count(), 0);
+    await page.locator('#stella-welcome').waitFor();
+    assert(await page.evaluate(() => typeof StellaWelcome.openSmsSetup === 'function'));
+  } else {
+    // Cover both the 800 ms first-visit timer and a saved link to the desktop demo.
+    await page.waitForTimeout(1000);
+    const banner = page.locator('#mobile-install-banner');
+    const sheet = page.locator('#mobile-install-sheet');
+    const shortcut = page.locator('#mobile-install-settings');
+    if (mode === 'standalone') {
+      assert.equal(await banner.count() + await shortcut.count(), 0);
+    } else {
+      await banner.locator('.mi-action').click();
+      await sheet.waitFor();
+      assert.match(await sheet.innerText(), mode === 'phone' ? /分享[\s\S]*作为网页 App 打开/ : /安装应用/);
+      await sheet.getByRole('button', { name:'知道了' }).click();
+      await banner.waitFor({state:'detached'});
+      await page.reload();
+      await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+      assert.equal(await banner.count(), 0);
+    }
+    await page.evaluate(() => { StellaWelcome.open(); openSettingsModal(); });
+    assert.equal(await page.locator('#stella-welcome').count(), 0, mode);
+    assert.equal(await page.getByRole('button', {name: '新手引导', exact: true}).count(), 0, mode);
+    assert(await page.evaluate(() => !StellaWelcome.openSmsSetup && !localStorage.getItem('stella.welcome.dismissed.v1')));
+    if (mode === 'phone') {
+      await shortcut.click();
+      await sheet.getByRole('button', { name:'知道了' }).click();
+    } else if (mode === 'paired') {
+      await page.evaluate(() => {
+        const event = new Event('beforeinstallprompt', {cancelable: true});
+        event.prompt = () => { window.prompts = (window.prompts || 0) + 1; };
+        event.userChoice = Promise.resolve({outcome:'accepted'});
+        window.dispatchEvent(event);
+      });
+      assert.equal(await page.evaluate(() => window.prompts), undefined);
+      await shortcut.click();
+      assert.equal(await page.evaluate(() => window.prompts), 1);
+      assert.equal(await shortcut.count(), 1);
+      await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+      await shortcut.waitFor({state:'detached'});
+    }
+    await page.getByRole('button', {name: '使用说明书', exact: true}).click();
+    const manual = page.frameLocator('.user-manual-frame');
+    await manual.locator('[data-manual="home"]').first().waitFor();
+    assert.doesNotMatch(await manual.locator('#doc-content').innerText(), /新手引导|desktop-guide/);
+    assert.equal(await manual.locator('[data-manual="guide"]').count(), 0, mode);
+  }
+  assert.deepEqual(errors, [], mode);
+  await page.close();
 }
 
 async function checkWelcome(page) {
@@ -169,6 +250,8 @@ async function check(page) {
   await link('guide').waitFor();
   const doc = manual.locator('#doc-content');
   const text = await doc.innerText();
+  assert.match(text, /新手引导/);
+  assert.doesNotMatch(text, /desktop-guide/);
   assert.match(text, /材料分析/);
   assert.doesNotMatch(text, /⇧⌘M|APEX|六小时最多发送一次|\]\(/);
   assert.match(text, /Alt \+ 5\s+案件首页速查/);
@@ -218,6 +301,7 @@ async function check(page) {
     if (group === 'mail') nested = '#drawerBackdrop.open #mailConfigPanel[aria-labelledby="mail-tab-' + name + '"]';
     const destination = nested ? child.locator(nested) : page.locator(selector || '.tab-page.active[data-tab-type="' + (tabTypes[key] || key) + '"]');
     await destination.first().waitFor({ state: 'visible', timeout: 4000 });
+    if (key === 'group.phone-sync') await page.locator('#phone-sync-switch:enabled').waitFor();
     if (group === 'setting') {
       assert(await destination.evaluate(head => {
         const r = head.getBoundingClientRect(), bounds = head.closest('.settings-modal-body').getBoundingClientRect();
@@ -280,8 +364,9 @@ async function check(page) {
   if (!web && executablePath) assert.match(path.basename(fs.realpathSync(executablePath)), /^chrome-headless-shell(?:\.exe)?$/);
   const browser = await (web ? webkit : chromium).launch({ headless: true, executablePath });
   try {
+    for (const mode of ['paired', 'phone', 'standalone', 'narrowDesktop']) await checkFirstVisit(browser, mode);
     const context = await browser.newContext({ viewport: {width:1440, height:900}, reducedMotion: 'reduce' });
-    await context.route('**/*', serve);
+    await context.route('**/*', route => serve(route));
     await context.addInitScript(() => {
       // Playwright's serviceWorkers: 'block' reads navigator.serviceWorker in sandboxed previews.
       // Only remove the API for this isolated fixture, without accessing the sandboxed getter.

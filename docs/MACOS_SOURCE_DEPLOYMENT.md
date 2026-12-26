@@ -8,6 +8,7 @@
 
 ## 环境与首次安装
 
+- 安装和更新使用 64 位 CPython 3.12。客户端每次启动都会核对源码目录中 `.venv` 的实际解释器。保留 `.venv/bin/python` 路径，直接运行它指向的系统解释器会丢失虚拟环境。候选版本校验失败时保留原应用。
 - Apple 芯片或 Intel Mac，macOS 12 或更新版本；需要 Git、适合本机架构的 Python 3.12、Apple 命令行开发工具、网络及充足的磁盘空间。首次安装 Python、开发工具或浏览器组件可能需要用户按系统提示授权。缺少组件时由 Agent 使用官方来源检查和安装，不更改系统安全设置。
 - 克隆官方仓库的 `stella-stable` 到用户有写入权限的**新目录**，例如 `~/StellaSourceCode`。如果目录或目标应用已经存在，先检查并保留，不要强行覆盖。不要对现有仓库执行 `reset --hard`、`clean` 或覆盖未提交修改。
 - Git 如出现 `HTTP2 framing` 等 HTTP/2 连接错误，可在保持现有代理设置的情况下，仅对该次命令加 `-c http.version=HTTP/1.1`，例如 `git -c http.version=HTTP/1.1 ls-remote https://github.com/liu-zongjin/apex-legal-os.git refs/heads/stella-stable`，克隆时同样在 `clone` 前加该参数。不要为尝试直连而清空 `HTTPS_PROXY` 或其他代理；代理、TLS 证书或网络问题仍需单独排查。

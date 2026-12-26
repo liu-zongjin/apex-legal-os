@@ -936,6 +936,29 @@
       </div>`;
     }
 
+    function orderLabel(document, kind, item) {
+      const values = kind === 'row' ? item.cells.filter((_, i) =>
+        !window.StellaCaseVisualizationRenderer.isSourceColumn(document.columns[i].label)) : [item.date, item.label];
+      return values.filter(Boolean).join(' · ') || '未命名' + kinds[kind];
+    }
+
+    function orderEditor(document, choice) {
+      const items = document[fields[choice.kind]];
+      const label = {row:'行', column:'列', node:document.layout === 'periods' ? '期间' : '事件'}[choice.kind];
+      return `<details class="cv-dropdown">
+        <summary class="button">拖动调整${label}顺序${icon('chevron')}</summary>
+        <div class="cv-dropdown-options cv-order" data-v-part="order" data-reorder-list>
+          ${items.map((item, index) => {
+            const title = esc(orderLabel(document, choice.kind, item));
+            return `<div aria-current="${item.id === choice.id}">
+              <button type="button" class="apex-reorder-grip" data-v-lock aria-label="拖动排序" aria-describedby="cv-order-${index}"></button>
+              <span id="cv-order-${index}" title="${title}">${title}</span>
+            </div>`;
+          }).join('')}
+        </div>
+      </details>`;
+    }
+
     function renderInspector() {
       const host = get('inspector');
       if (!host) return;
@@ -987,7 +1010,6 @@
       const isDates = ['timeline','periods'].includes(document.layout);
       const isGraph = !isTable && !isDates;
       const itemCount = document[fields[choice.kind]]?.length || 0;
-      const itemIndex = document[fields[choice.kind]]?.findIndex(element => element.id === choice.id) ?? -1;
       const nodes = Object.fromEntries((document.nodes || []).map(node => [node.id,node.label || '未命名节点']));
       let selectionFields;
       if (documentSelected) {
@@ -1044,11 +1066,7 @@
           dropdown('文字对齐','text_align',item.text_align || '',textAlignments);
       }
       const picker = documentSelected ? '' : button('select-document','整张图','data-v-lock','small cv-text-action');
-      const rows = choice.kind === 'row' || choice.kind === 'column' || choice.kind === 'node' && isDates;
-      const orderedActions = !documentSelected && rows ? [
-        button('move-up','上移',`data-v-lock ${itemIndex === 0 ? 'data-v-disabled' : ''}`),
-        button('move-down','下移',`data-v-lock ${itemIndex + 1 === itemCount ? 'data-v-disabled' : ''}`),
-      ].join('') : '';
+      const canOrder = choice.kind === 'row' || choice.kind === 'column' || choice.kind === 'node' && isDates;
       const editableByCount = choice.kind === 'column' ? itemCount > 2 :
         ['row','node'].includes(choice.kind) ? itemCount > 1 : true;
       const addActions = isTable ? [['row','添加行'],['column','添加列']] :
@@ -1059,6 +1077,7 @@
       const canArrange = document.layout === 'network' && document.nodes.some(node => 'x' in node || 'y' in node);
       host.innerHTML = `
         <div class="cv-inspector-heading"><h3>编辑${documentSelected ? '图稿' : kinds[choice.kind]}</h3>${picker}</div>
+        ${!documentSelected && canOrder && itemCount > 1 ? orderEditor(document,choice) : ''}
         ${selectionFields}
         <div class="cv-actions cv-structure">
           ${addActions.map(([key,label]) => {
@@ -1066,7 +1085,6 @@
               key === 'edge' && (document.nodes?.length || 0) < 2;
             return button('add',label,`data-v-lock data-v-value="${key}" ${disabled ? 'data-v-disabled' : ''}`);
           }).join('')}
-          ${orderedActions}
           ${canArrange ? button('arrange','重新排布','data-v-lock title="按现有关系重新排布全部节点"') : ''}
           ${canUndo && previous.action === 'arrange' ? button('undo','撤回重新排布','data-v-lock','small cv-text-action') : ''}
           ${!documentSelected && isGraph && choice.kind === 'node' && ('x' in item || 'y' in item) ?
@@ -1095,6 +1113,7 @@
           ${button('remove-draft','删除图稿','data-v-lock','small cv-text-action')}
           ${button('save','保存修改','data-v-lock','small primary')}
         </div>`;
+      get('order')?.addEventListener('apex:reorder', moveElement);
       refreshControls();
     }
 
@@ -1286,6 +1305,8 @@
         if (status) status.firstChild.textContent = statuses.manual;
       }
       if (key === 'status') delete item.reported_status;
+      const orderName = get('order')?.querySelector('[aria-current="true"] span');
+      if (orderName) orderName.title = orderName.textContent = orderLabel(active(current).document, choice.kind, item);
       updateNotice(current,'');
       edited(key === 'title');
     }
@@ -1354,20 +1375,21 @@
       edited(true);
     }
 
-    function moveElement(offset) {
+    function moveElement({currentTarget, detail: {from, to, row}}) {
+      if (current.busy) return;
       const document = active(current).document;
       const choice = target(current);
       const list = document[fields[choice.kind]];
-      const index = list.findIndex(item => item.id === choice.id);
-      const next = index + offset;
-      if (next < 0 || next >= list.length) return;
+      const move = values => values.splice(to, 0, values.splice(from, 1)[0]);
       recordUndo('edit');
-      [list[index],list[next]] = [list[next],list[index]];
-      if (choice.kind === 'column') (document.rows || []).forEach(row => {
-        [row.cells[index],row.cells[next]] = [row.cells[next],row.cells[index]];
-      });
+      move(list);
+      if (choice.kind === 'column') document.rows.forEach(entry => move(entry.cells));
+      const destination = currentTarget.children[to];
+      if (from < to) destination.after(row);
+      else destination.before(row);
+      row.querySelector('.apex-reorder-grip').focus({preventScroll:true});
+      row.scrollIntoView({block:'nearest'});
       edited(true);
-      renderInspector();
     }
 
     function removeElement() {
@@ -2383,8 +2405,6 @@
         case 'open-source': void openSource(id,control); break;
         case 'select-document': chooseTarget(diagramTarget,true); break;
         case 'add': addElement(id); break;
-        case 'move-up': moveElement(-1); break;
-        case 'move-down': moveElement(1); break;
         case 'remove-element': removeElement(); break;
         case 'field-choice': {
           const label = control.closest('.cv-dropdown').querySelector('summary').getAttribute('aria-label');

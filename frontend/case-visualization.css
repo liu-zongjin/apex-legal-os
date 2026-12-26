@@ -462,6 +462,16 @@
   border: 1px solid var(--cv-line);
   border-radius: var(--apex-radius-md);
 }
+#caseVisualization .cv-order { grid-template-columns: minmax(0, 1fr); }
+#caseVisualization .cv-order > div {
+  display: flex;
+  align-items: center;
+  border-radius: var(--apex-radius-md);
+  padding-right: var(--apex-space-2);
+  font-size: 13px;
+}
+#caseVisualization .cv-order > [aria-current=true] { background: var(--cv-muted); font-weight: 600; }
+#caseVisualization .cv-order span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #caseVisualization .cv-stage-toolbar .cv-dropdown-options {
   position: absolute;
   z-index: 3;

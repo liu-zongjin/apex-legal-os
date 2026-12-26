@@ -68,7 +68,11 @@ def logo_stream(profile):
 
 def register_appearance_routes(app,get_db):
     @app.get('/api/appearance')
-    def read_appearance():return get_appearance(get_db)
+    def read_appearance(request: Request):
+        profile = get_appearance(get_db)
+        if request.scope.get('stella.phone'):
+            return {'user_name': profile['user_name']}
+        return profile
 
     @app.put('/api/appearance')
     async def write_appearance(request: Request):

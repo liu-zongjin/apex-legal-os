@@ -24,7 +24,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=8048def1692ad22d" />
+  <link rel="stylesheet" href="/static/style.min.css?v=78a4bcae5c1fa444" />
   <link rel="stylesheet" href="/static/work-sidebar.css?v=20261217nav1" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=d9eadd78575223b4" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
@@ -227,11 +227,13 @@
   </style>
   <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
   <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
+  <link rel="stylesheet" href="/static/apex-reorder.css?v=d7a2fa910630102f">
+  <script defer src="/static/apex-reorder.js?v=bdfdd42548991657"></script>
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
-  <script src="/static/apex-case-picker.js?v=7f166d0b011ee7b6"></script>
+  <script src="/static/apex-case-picker.js?v=1b140c2cd9e617cd"></script>
   <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
   <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
-  <script defer src="/static/mobile-brand.js?v=2"></script>
+  <script defer src="/static/mobile-brand.js?v=3"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
 <script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
 <meta name="stella-system-messages" content="https://stella-admin.pages.dev/v1/messages">
@@ -247,6 +249,9 @@
 <link rel="stylesheet" href="/static/summary-generation-glow.css?v=1">
   <link rel="stylesheet" href="/static/workbuddy-entry.css?v=31e77b51d075fe59">
   <script defer src="/static/workbuddy-entry.js?v=c423c2e03cbe0395"></script>
+  <script defer src="/static/mobile-layout.js?v=2026122701" data-page="index" data-sheet="workspace"></script>
+  <link rel="stylesheet" href="/static/mobile-install.css?v=b413c31402083ec7">
+  <script defer src="/static/mobile-install.js?v=5b87a87cc5da36c4"></script>
 </head>
 <body class="main-tab-active">
   <!-- 阅读页和详情浮窗共用同一套图标，选中态继承按钮颜色。 -->
@@ -2840,7 +2845,7 @@
           <div class="settings-quick-actions">
             <label class="settings-search-label"><span class="sr-only">搜索设置</span><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg><input id="settings-search" type="search" placeholder="搜索设置，例如邮箱、备份" autocomplete="off" oninput="searchSettings(this.value)"></label>
             <button type="button" class="settings-manual-shortcut" onclick="openUserManualFromSettings()"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6C9.5 4.2 6 4 2.5 5v13c3.5-1 7-.8 9.5 1 2.5-1.8 6-2 9.5-1V5c-3.5-1-7-.8-9.5 1Zm0 0v13"/></svg>使用说明书</button>
-            <button type="button" class="settings-manual-shortcut" onclick="window.StellaWelcome.open()"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5Z"/></svg>新手引导</button>
+            <button type="button" id="settings-welcome-shortcut" class="settings-manual-shortcut" onclick="window.StellaWelcome.open()"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5Z"/></svg>新手引导</button>
           </div>
         </div>
         <button class="btn-icon" onclick="closeSettingsModal()" aria-label="关闭设置"><i class="apex-close-icon" aria-hidden="true"></i></button>
@@ -2870,6 +2875,12 @@
             <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="3"/><path d="M8 20h8m-4-3v3M6 11h2l2-4 3 7 2-4h3"/></svg></span>
             <span class="settings-nav-copy"><strong>系统与支持</strong></span>
           </button>
+          <template id="phone-sync-navigation">
+            <button class="settings-nav-item" type="button" data-settings-section="phone-sync" onclick="selectSettingsSection('phone-sync')">
+              <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 18.5h4M10 5h4"/></svg></span>
+              <span class="settings-nav-copy"><strong>手机同步</strong></span>
+            </button>
+          </template>
           <button class="settings-nav-item" type="button" data-settings-section="backup" onclick="selectSettingsSection('backup')">
             <span class="settings-nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2.2 8M3 4.5V10h5.5M12 7v5l3.5 2.5"/></svg></span>
             <span class="settings-nav-copy"><strong>备份管理</strong></span>
@@ -2877,6 +2888,59 @@
         </nav>
         <div class="modal-body settings-modal-body">
         <div id="settings-search-results" class="settings-search-results" hidden aria-live="polite"></div>
+        <template id="phone-sync-panel">
+          <div class="settings-group-intro" id="settings-group-intro-phone-sync" data-settings-group-intro="phone-sync" hidden>
+            <h2 tabindex="-1" id="phone-sync-title">手机同步</h2>
+            <p>手机扫码连接这台电脑。请让两台设备接入同一可信 Wi-Fi 或个人热点。</p>
+          </div>
+          <section class="settings-section" data-settings-static data-settings-group="phone-sync" id="settings-section-phone-sync" aria-labelledby="phone-sync-title" hidden>
+            <div class="settings-brand-preference" data-settings-search="手机同步 · 扫码连接和设备授权">
+              <div class="settings-brand-preference-copy">
+                <strong id="phone-sync-state" role="status">正在检查连接…</strong>
+                <small id="phone-sync-note">请保持电脑唤醒并运行 Stella。</small>
+              </div>
+              <button type="button" class="settings-switch" id="phone-sync-switch" role="switch" aria-label="手机同步" aria-checked="false" disabled>
+                <span class="settings-switch-thumb" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div class="phone-sync-body">
+              <p id="phone-sync-error" role="alert"></p>
+              <button class="btn-secondary" type="button" data-action="status" hidden>重新检查</button>
+              <button class="btn-primary" type="button" data-action="resume" hidden>重新连接并生成二维码</button>
+              <div id="phone-sync-pair" class="phone-sync-panel" hidden>
+                <div class="phone-sync-qr">
+                  <img id="phone-sync-image" alt="手机扫码绑定此电脑" draggable="false">
+                  <span id="phone-sync-countdown"></span>
+                </div>
+                <div class="phone-sync-info">
+                  <strong>用手机相机扫码，轻点「确认连接」</strong>
+                  <p>二维码仅供本人使用，请勿分享或转发。</p>
+                  <p>证书由本机签发。若手机提示证书不受信任，请查看证书详情，核对下方地址和 SHA-256 指纹。无法核对或不一致时，请停止连接。</p>
+                </div>
+              </div>
+              <div id="phone-sync-connection" hidden>
+                <div class="phone-sync-row">
+                  <div class="phone-sync-info"><span>手机访问地址</span><strong id="phone-sync-url"></strong></div>
+                  <button class="btn-secondary" type="button" data-action="pair">添加设备</button>
+                </div>
+                <details id="phone-sync-cert"><summary>查看本机证书指纹</summary><code id="phone-sync-fingerprint"></code></details>
+              </div>
+              <div id="phone-sync-authorized" hidden>
+                <strong>已绑定设备</strong>
+                <div id="phone-sync-list"></div>
+                <p id="phone-sync-revoke-note"></p>
+              </div>
+              <details id="phone-sync-help">
+                <summary>手机连不上？</summary>
+                <p>确认两台设备在同一可信网络内。访客网络可能阻止设备互访，可改用个人热点。检查电脑防火墙是否允许 Stella 在受信任的专用网络上接收连接。</p>
+                <div id="phone-sync-networks" hidden>
+                  <p>如果电脑同时连接多个网络，可切换到手机所在的网络。地址变化后，请重新扫码。</p>
+                  <div class="phone-sync-actions" id="phone-sync-ips"></div>
+                </div>
+              </details>
+            </div>
+          </section>
+        </template>
         <div class="settings-group-intro" id="settings-group-intro-backup" data-settings-group-intro="backup">
           <h2 tabindex="-1">备份管理</h2>
           <p>安排自动备份，并查看和管理本机保留的备份文件。</p>
@@ -3324,8 +3388,9 @@
         <section class="settings-section" data-settings-group="workspace" id="settings-section-offline-cache"><div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 17H6a4 4 0 0 1-.9-7.9A7 7 0 0 1 19 9a4 4 0 0 1-1 8h-1M12 10v11m-4-4 4 4 4-4"/></svg><h3>离线缓存管理</h3><p>查看和管理本机离线文章。</p></div>
           <div id="offline-cache-settings-host"></div>
         </section>
-        <section class="settings-section" data-settings-group="workspace" id="settings-section-storage"><div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 15h18M4.5 5h15L22 15v3q0 2-2 2H4q-2 0-2-2v-3ZM6 17.5h.5m3 0h.5"/></svg><h3>储存管理</h3><p>查看空间占用、备份和可清理项目。</p></div>
+        <section class="settings-section" data-settings-group="workspace" id="settings-section-storage"><div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 15h18M4.5 5h15L22 15v3q0 2-2 2H4q-2 0-2-2v-3ZM6 17.5h.5m3 0h.5"/></svg><h3>储存管理</h3><p>查看空间占用，一键清理缓存，管理备份和 AI 会话记录。</p></div>
           <div id="storage-settings-host"></div>
+          <div id="task-result-storage" aria-label="AI 会话记录" role="region"></div>
         </section>
         <section class="settings-section" data-settings-group="workspace" id="settings-section-case-folder-names" aria-labelledby="settings-case-folder-names-title">
           <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 20H5q-2 0-2-2V6q0-2 2-2h5l2 2h7q2 0 2 2v1M3 10h12m-1.5 7.5 6-6 2.5 2.5-6 6-3.5 1Z"/></svg>
@@ -3607,26 +3672,28 @@
   </div>
 
   <link rel="stylesheet" href="/static/settings-accordion.css?v=20261215settings">
+  <link rel="stylesheet" href="/static/task-result-storage.css?v=93990a13de926ee1">
   <link rel="stylesheet" href="/static/stella-welcome.css?v=92af364dbab4777d">
   <script defer src="/static/workbuddy-guide.js?v=186983e4728af0b2"></script>
-  <script defer src="/static/stella-welcome.js?v=a7423da497f4e09e"></script>
+  <script defer src="/static/stella-welcome.js?v=f53e042579c0490c"></script>
   <script defer src="/static/settings-accordion.js?v=20261215settings"></script>
   <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
+  <script defer src="/static/task-result-storage.js?v=0547644bda66a53c"></script>
   <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
-  <script defer src="/static/home-workbench.js?v=bb244c7262fe6120"></script>
+  <script defer src="/static/home-workbench.js?v=572eb40404c2aec3"></script>
   <script defer src="/static/mail-cache.js?v=1"></script>
   <script src="/static/apex-feature-loader.js?v=e42292f3c50df659"></script>
   <script src="/static/ask-reasoning-slider.js?v=20261217depth1"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=231e363f6a1e53fe">
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=01837e4edce9026e">
   <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
-  <script defer src="/static/workbuddy-settings.js?v=124442e9f8f994eb"></script>
+  <script defer src="/static/workbuddy-settings.js?v=c6cefafa63be3eb8"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=08c19ec53d4dac63"></script>
+  <script src="/static/app-bootstrap.js?v=b6fbc86ee2a70012"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=770bee2d6eac7d66"></script>
-  <script src="/static/sidebar-directory.js?v=55b1851efd873fbd"></script>
+  <script src="/static/sidebar-directory.js?v=71207cd5fb2a5a5d"></script>
   <script defer src="/static/vendor/gsap-3.12.7.min.js"></script>
   <script defer src="/static/work-sidebar.js?v=2026121901"></script>
   <script src="/static/apex-performance.js?v=20261212articlereader"></script>
@@ -3638,14 +3705,14 @@
         const target = url.searchParams.get('manual');
         url.searchParams.delete('manual');
         history.replaceState(history.state, '', url);
-        const links = await import('/static/user-manual-links.js?v=1888ecebd61878a4')
+        const links = await import('/static/user-manual-links.js?v=9fde3cd9cff82572')
           .catch(() => showToast('未能加载说明书链接，请检查本机服务。', 'warning'));
         if (links) links.openManualTarget(window, target);
       }, { once: true });
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
-    if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell) {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=618', { updateViaCache: 'none' })
+    if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell && document.documentElement.dataset.phoneSync !== 'lan') {
+      navigator.serviceWorker.register('/case-manager-sw.js?v=629', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

@@ -16,8 +16,8 @@ import traceback
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.python_dependency_locks import check_python
 from scripts.distribution.preview_entry import configure
-from scripts.windows.bootstrap_engine import InstallError, exclusive_lock
 from scripts.windows.proactor_shutdown import install as install_shutdown_recovery
 from scripts.windows.source_storage import CheckoutError, checked_revision
 
@@ -128,6 +128,8 @@ def serve(runtime, port, open_browser, listener):
         install_shutdown_recovery()
     import uvicorn
     from backend.main import app
+    from backend.phone_sync import install_phone_sync
+    install_phone_sync(app, runtime, port)
     if os.name == 'nt' and (ROOT / '.venv/.stella-source-managed').is_file():
         from scripts.windows.browser_source_updates import install_routes
         install_routes(app, ROOT, runtime, port)
@@ -175,6 +177,12 @@ def main():
         if is_running_workspace(runtime, args.port):
             (runtime / 'stop-request').touch()
         return 0
+    try:
+        check_python(venv=True)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    from scripts.windows.bootstrap_engine import InstallError, exclusive_lock
     try:
         with exclusive_lock(runtime / 'source.lock'), socket.socket() as listener:
             (runtime / 'stop-request').unlink(missing_ok=True)

@@ -9,7 +9,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from backend import court_online_service as court
 from backend.case_automation import COURT_DOCUMENT_SUBDIR, bind_case_folder, ensure_case_automation_schema
@@ -686,6 +686,117 @@ class CourtOnlineServiceTests(unittest.TestCase):
             context.close.assert_not_awaited()
 
         asyncio.run(exercise())
+
+    def test_cache_cleanup_aborts_on_close_error_and_preserves_browser_for_retry(self):
+        app = CourtAppStub()
+        court.register_court_online_service_routes(app, self.get_db)
+        scheduler = app.scheduler
+        session = types.SimpleNamespace(send=AsyncMock(side_effect=OSError("fixture")))
+        browser = types.SimpleNamespace(is_connected=lambda: True,
+                                        new_browser_cdp_session=AsyncMock(return_value=session))
+        context = types.SimpleNamespace(browser=browser, pages=[object()])
+        driver = types.SimpleNamespace(stop=AsyncMock())
+        scheduler.update(browser_context=context, browser_page=context.pages[0], playwright=driver)
+
+        async def exercise():
+            for _ in range(2):
+                with self.assertRaisesRegex(RuntimeError, "手动关闭"):
+                    async with app.state.court_browser_cache_cleanup_context():
+                        self.fail("must not touch caches after a failed close")
+                self.assertIs(scheduler["browser_context"], context)
+                self.assertIs(scheduler["browser_page"], context.pages[0])
+                self.assertIs(scheduler["playwright"], driver)
+                self.assertFalse(scheduler["sync_lock"].locked())
+                self.assertFalse(scheduler["browser_lock"].locked())
+            self.assertEqual(session.send.await_count, 2)
+            session.send.assert_awaited_with("Browser.close")
+            # Acknowledging the command without disconnecting is not enough.
+            session.send.side_effect = None
+            with patch.object(court.asyncio, "timeout", return_value=asyncio.timeout(0.01)):
+                with self.assertRaisesRegex(RuntimeError, "退出超时"):
+                    async with app.state.court_browser_cache_cleanup_context():
+                        self.fail("must wait for the browser to exit")
+            self.assertIs(scheduler["browser_context"], context)
+            driver.stop.assert_not_awaited()
+
+        asyncio.run(exercise())
+
+    def test_cache_cleanup_checks_unattached_and_other_account_browsers(self):
+        import psutil
+
+        app = CourtAppStub()
+        court.register_court_online_service_routes(app, self.get_db)
+        other = court.PROFILE_ACCOUNTS_DIR / "acct_0123456789abcdef"
+        other.mkdir()
+        # A normal exit can leave the endpoint file behind.
+        (other / "DevToolsActivePort").write_text(
+            "9222\n/devtools/browser/00000000-0000-0000-0000-000000000001", encoding="ascii")
+        browser = Mock(info={})
+
+        async def exercise():
+            guard = app.state.court_browser_cache_cleanup_context
+            self.assertIsNone(app.scheduler["browser_context"])
+            for name, flags in (
+                    ("Google Chrome", [f"--user-data-dir={court.PROFILE_DIR}"]),
+                    ("Chromium", ["--user-data-dir", str(other)]),
+                    ("chrome.exe", [f'--user-data-dir="{other}"']),
+                    ("msedge.exe", ["--user-data-dir", str(court.PROFILE_ACCOUNTS_DIR / "legacy")])):
+                browser.info["name"] = name
+                browser.cmdline.return_value = [name, *flags]
+                with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "手动关闭"):
+                    async with guard():
+                        self.fail("must not touch the cache of an unattached court browser")
+            for unrelated in (str(court.PROFILE_DIR) + "-other", other / "Default", other.parent / "invalid"):
+                browser.cmdline.return_value = ["msedge.exe", f"--user-data-dir={unrelated}"]
+                async with guard():
+                    pass
+            browser.cmdline.side_effect = psutil.AccessDenied(42)
+            with self.assertRaisesRegex(RuntimeError, "无法确认"):
+                async with guard():
+                    self.fail("must not assume an unreadable process is stopped")
+
+        with patch.object(psutil, "process_iter", return_value=[browser]):
+            asyncio.run(exercise())
+
+    def test_cache_cleanup_holds_browser_until_files_are_removed(self):
+        app = CourtAppStub()
+        court.register_court_online_service_routes(app, self.get_db)
+        scheduler = app.scheduler
+        driver = types.SimpleNamespace(stop=AsyncMock())
+        session = types.SimpleNamespace(send=AsyncMock())
+        browser = types.SimpleNamespace(is_connected=lambda: not session.send.await_count,
+                                        new_browser_cdp_session=AsyncMock(return_value=session))
+        context = types.SimpleNamespace(browser=browser, pages=[object()])
+        scheduler.update(browser_context=context, browser_page=context.pages[0], playwright=driver)
+
+        async def exercise():
+            guard = app.state.court_browser_cache_cleanup_context
+            for lock in ("sync_lock", "browser_lock"):
+                async with scheduler[lock]:
+                    with self.assertRaisesRegex(RuntimeError, "使用中"):
+                        async with guard():
+                            self.fail("a busy browser must be skipped")
+            session.send.assert_not_awaited()
+            async with guard():
+                session.send.assert_awaited_once_with("Browser.close")
+                driver.stop.assert_awaited_once()
+                self.assertIsNone(scheduler["browser_context"])
+                self.assertTrue(scheduler["browser_lock"].locked())
+                for route in ("login", "browser/reveal"):
+                    with self.assertRaises(court.HTTPException) as error:
+                        await app.routes["/api/case-manager/court-online/" + route]()
+                    self.assertEqual(error.exception.status_code, 409)
+                self.assertIsNone(scheduler["login_task"])
+                self.assertFalse(scheduler["browser_visibility_requested"])
+            self.assertFalse(scheduler["sync_lock"].locked())
+            self.assertFalse(scheduler["browser_lock"].locked())
+
+        # The browser may still be flushing its files after CDP disconnects.
+        exiting = Mock(info={"name": "Google Chrome"})
+        exiting.cmdline.return_value = ["chrome", f"--user-data-dir={court.PROFILE_DIR}"]
+        with patch("psutil.process_iter", side_effect=([exiting], [])) as processes:
+            asyncio.run(asyncio.wait_for(exercise(), 1))
+            self.assertEqual(processes.call_count, 2)
 
     @unittest.skipUnless(os.environ.get("STELLA_RUN_BROWSER_TESTS") == "1", "isolated Chromium opt-in")
     def test_browser_tabs_and_unsaved_content_survive_service_restart(self):

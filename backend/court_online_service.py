@@ -753,6 +753,41 @@ def _court_browser_endpoint(profile_dir: Path) -> str:
     return f"ws://127.0.0.1:{port}{path}"
 
 
+def _court_browser_profile_in_use() -> bool:
+    """Check every dedicated profile, including windows not attached over CDP."""
+    import psutil
+    from .storage_inventory import COURT_PROFILE_ACCOUNT
+
+    # DevToolsActivePort survives a normal exit. Match the running browser's
+    # complete data directory instead, as in the source profile backup check.
+    names = {"google chrome", "google chrome for testing", "chromium", "microsoft edge",
+             "chrome", "chrome.exe", "chromium.exe", "msedge.exe"}
+    if configured := os.environ.get("LEGAL_KB_BROWSER_EXECUTABLE"):
+        names.add(Path(configured).name.casefold())
+    legacy, accounts = PROFILE_DIR.resolve(), PROFILE_ACCOUNTS_DIR.resolve()
+    try:
+        for process in psutil.process_iter(["name"]):
+            if (process.info.get("name") or "").casefold() not in names:
+                continue
+            try:
+                args = process.cmdline()
+            except psutil.NoSuchProcess:
+                continue
+            for index, arg in enumerate(args):
+                if arg.casefold().startswith("--user-data-dir="):
+                    path = arg.split("=", 1)[1]
+                elif arg.casefold() == "--user-data-dir" and index + 1 < len(args):
+                    path = args[index + 1]
+                else:
+                    continue
+                target = Path(path.strip('"')).resolve()
+                if target == legacy or (target.parent == accounts and COURT_PROFILE_ACCOUNT.fullmatch(target.name.lower())):
+                    return True
+    except (psutil.Error, OSError, RuntimeError) as exc:
+        raise RuntimeError("无法确认法院浏览器是否仍在使用缓存，请稍后重试") from exc
+    return False
+
+
 def _court_login_page(page: Any) -> bool:
     return "/login/" in str(page.url or "").lower()
 
@@ -2281,28 +2316,60 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             except Exception as exc:
                 log("warning", f"断开法院浏览器连接失败：{type(exc).__name__}")
 
-    async def close_active_browser_session() -> None:
+    async def close_active_browser_session(*, for_cleanup: bool = False) -> None:
         """Only explicit logout/switch or cleanup of an unused browser may close it."""
         context = scheduler.get("browser_context")
+        # Closing a browser is best-effort on logout. Storage must retain the
+        # connection on failure or a retry could mistake it for a closed browser.
+        disconnect = not for_cleanup
         try:
             if context and context.browser.is_connected():
                 session = await context.browser.new_browser_cdp_session()
                 await session.send("Browser.close")
+                if for_cleanup:
+                    while context.browser.is_connected():
+                        await asyncio.sleep(0.05)
+            disconnect = True
         except Exception as exc:
             log("warning", f"关闭法院专用浏览器失败：{type(exc).__name__}，请手动关闭")
+            if for_cleanup:
+                raise RuntimeError("未能确认法院浏览器已退出，请手动关闭后再清理") from exc
         finally:
-            scheduler["browser_visibility_requested"] = False
-            await disconnect_browser()
+            if disconnect:
+                scheduler["browser_visibility_requested"] = False
+                await disconnect_browser()
 
     async def prepare_browser_runtime_cache_cleanup() -> None:
-        async with scheduler["sync_lock"]:
-            login_task = scheduler.get("login_task")
-            context = scheduler.get("browser_context")
-            if ((login_task and not login_task.done()) or
-                    (context and context.pages and
-                     (scheduler["browser_visibility_requested"] or scheduler["browser_on_screen"]))):
-                raise RuntimeError("法院浏览器正在使用中，请手动关闭窗口后再清理")
-            await close_active_browser_session()
+        login_task = scheduler.get("login_task")
+        context = scheduler.get("browser_context")
+        if ((login_task and not login_task.done()) or
+                (context and context.pages and
+                 (scheduler["browser_visibility_requested"] or scheduler["browser_on_screen"]))):
+            raise RuntimeError("法院浏览器正在使用中，请手动关闭窗口后再清理")
+        try:
+            async with asyncio.timeout(5):
+                await close_active_browser_session(for_cleanup=True)
+                # A restarted server may have no CDP connection to a surviving
+                # window. Even after Browser.close the process can still be exiting.
+                while await asyncio.to_thread(_court_browser_profile_in_use):
+                    if not context:
+                        raise RuntimeError("法院浏览器仍在使用缓存，请手动关闭窗口后再清理")
+                    await asyncio.sleep(0.2)
+        except TimeoutError as exc:
+            raise RuntimeError("等待法院浏览器退出超时，请手动关闭后再清理") from exc
+
+    @asynccontextmanager
+    async def court_browser_cache_cleanup_context():
+        """Exclude browser launches and sync until the cache worker finishes."""
+        if scheduler["account_switching"] or scheduler["sync_lock"].locked() or scheduler["browser_lock"].locked():
+            raise RuntimeError("法院浏览器正在使用中，请稍后再清理")
+        async with scheduler["sync_lock"], scheduler["browser_lock"]:
+            scheduler["cleaning_browser_cache"] = True
+            try:
+                await app_state.prepare_court_browser_runtime_cache_cleanup()
+                yield
+            finally:
+                scheduler["cleaning_browser_cache"] = False
 
     # Storage management uses this hook before deleting cache directories.
     # Keeping it on app.state avoids a reverse import from the browser service
@@ -2310,6 +2377,7 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     app_state = getattr(app, "state", None)
     if app_state is not None:
         app_state.prepare_court_browser_runtime_cache_cleanup = prepare_browser_runtime_cache_cleanup
+        app_state.court_browser_cache_cleanup_context = court_browser_cache_cleanup_context
 
     @asynccontextmanager
     async def changing_account(changing: bool = True):
@@ -2427,6 +2495,8 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
     async def login():
         # A repeated click while manual verification is in progress must not
         # minimize the Chrome window the user is currently controlling.
+        if scheduler.get("cleaning_browser_cache"):
+            raise HTTPException(status_code=409, detail="正在清理法院浏览器缓存，请稍后重试")
         scheduler["browser_visibility_requested"] = True
         await show_requested_browser()
         started = launch_requested_login()
@@ -2463,6 +2533,8 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
         该接口只移动本应用自己启动的受控浏览器窗口，不操作任何
         其他进程的窗口，也不触碰任何法院页面内容。
         """
+        if scheduler.get("cleaning_browser_cache"):
+            raise HTTPException(status_code=409, detail="正在清理法院浏览器缓存，请稍后重试")
         scheduler["browser_visibility_requested"] = True
         page = scheduler.get("browser_page")
         if (not page or page.is_closed()) and scheduler.get("browser_context"):

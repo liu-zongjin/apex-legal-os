@@ -85,7 +85,7 @@ async function openSeriesAdvancedPanel(section='sort'){
     <nav class="series-view-settings-nav" aria-label="设置分类">${tabs.map(([key,label])=>`
       <button class="btn" type="button" data-series-settings-tab="${key}" aria-pressed="false" onclick="selectSeriesSettingsSection('${key}')">${label}</button>`).join('')}</nav>
     <div data-series-settings-panel="sort" hidden>
-      <section class="series-detail-block"><h3>排序优先级</h3><p>从第一项开始比较，值相同时使用下一项。</p>
+      <section class="series-detail-block"><h3>排序优先级</h3><p>拖动字段调整优先级。前一项相同时，再比较下一项。</p>
         <div id="seriesSortEditor">${seriesSortEditorHtml()}</div>
       </section>
     </div>
@@ -109,6 +109,15 @@ async function openSeriesAdvancedPanel(section='sort'){
       <section class="series-detail-block"><h3>选区打印</h3><p>仅打印打开设置时选中的行列内容。</p><button class="btn" onclick="printSeriesSelection()">打印所选区域</button></section>
     </div>
   </div>`);
+  $('seriesSortEditor').addEventListener('apex:reorder',event=>{
+    const {from,to}=event.detail;
+    const rules=currentSeriesSortRules().slice();
+    rules.splice(to,0,rules.splice(from,1)[0]);
+    updateSeriesSortRules(rules);
+    const grip=$('seriesSortEditor').querySelectorAll('.apex-reorder-grip')[to];
+    grip.focus({preventScroll:true});
+    grip.scrollIntoView({block:'nearest'});
+  });
   selectSeriesSettingsSection(section);
 }
 function selectSeriesSettingsSection(section){
@@ -135,12 +144,11 @@ function currentSeriesSortRules(){
 function seriesSortEditorHtml(){
   const columns=currentSeriesVisibleColumns(),rules=currentSeriesSortRules();
   const available=columns.filter(column=>!rules.some(rule=>rule.key===column.key));
-  return `${rules.length?`<ol class="series-view-sort-rules">${rules.map((rule,index)=>{
+  return `${rules.length?`<ol class="series-view-sort-rules" data-reorder-list>${rules.map((rule,index)=>{
     const label=columns.find(column=>column.key===rule.key)?.label||rule.key;
-    return `<li><div><strong>${esc(label)}</strong><div class="series-view-settings-controls">
+    return `<li><div><button type="button" class="apex-reorder-grip" aria-label="拖动排序 · ${esc(label)}"></button>
+      <strong>${esc(label)}</strong><div class="series-view-settings-controls">
       <button class="btn" onclick="editSeriesSortRule(${index},'direction')" aria-label="${esc(label)}：${rule.direction==='desc'?'降序':'升序'}，点击反转">${rule.direction==='desc'?'降序':'升序'}</button>
-      <button class="btn" onclick="editSeriesSortRule(${index},'up')" aria-label="上移 ${esc(label)}" ${index===0?'disabled':''}>↑</button>
-      <button class="btn" onclick="editSeriesSortRule(${index},'down')" aria-label="下移 ${esc(label)}" ${index===rules.length-1?'disabled':''}>↓</button>
       <button class="btn" onclick="editSeriesSortRule(${index},'remove')" aria-label="移除 ${esc(label)}">移除</button>
     </div></div></li>`;
   }).join('')}</ol>`:'<p>当前按原始行顺序显示。</p>'}
@@ -165,11 +173,7 @@ function editSeriesSortRule(index,action){
   if(!rule)return;
   if(action==='direction')rules[index]={...rule,direction:rule.direction==='desc'?'asc':'desc'};
   else if(action==='remove')rules.splice(index,1);
-  else {
-    const adjacent=index+(action==='up'?-1:1);
-    if(!rules[adjacent])return;
-    [rules[index],rules[adjacent]]=[rules[adjacent],rule];
-  }
+  else return;
   updateSeriesSortRules(rules);
 }
 function applySeriesAdvancedFilter(kind){

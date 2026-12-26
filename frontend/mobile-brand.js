@@ -56,6 +56,9 @@
       });
     }
     remember(logo);
+    // The phone listener serves a fixed, public install icon. Keep its revision
+    // independent from the signed-in user's in-app logo.
+    if (document.documentElement.dataset.phoneSync === 'lan') return apply(logo);
     document
       .querySelectorAll('link[rel="apple-touch-icon"],link[rel="apple-touch-icon-precomposed"]')
       .forEach((link) => {

@@ -1,6 +1,6 @@
 [project]
 name = "stella-legal-kb"
-requires-python = ">=3.12"
+requires-python = "==3.12.*"
 dynamic = ["version", "dependencies"]
 
 [tool.pytest.ini_options]

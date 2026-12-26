@@ -812,8 +812,8 @@
     get('ai-all-note').textContent = cx
       ? '允许检索联系人、费用、记忆等资料。查询结果可能发送至云端。建案、入库、待办和归档均需核对确认。'
       : '允许读取联系人、费用、记忆等资料，查询结果可能交由 WorkBuddy 的模型处理。允许直接建案、收录文章、新增待办和归档材料。通过任务中心交接的建案草稿仍需你确认。';
-    get('ai-revoke-note').textContent = cx ? '撤销将停止 Codex 并清除临时会话。已保存资料、操作记录和 Codex 登录不受影响。' :
-      '撤销后，本机连接器将无法读写 Stella。已有资料、操作记录和独立技能的登录不受影响。';
+    get('ai-revoke-note').textContent = (cx ? '撤销将停止 Codex 并清除临时会话。未下载的临时文件会丢失。已保存资料、操作记录和 Codex 登录不受影响。' :
+      '撤销后，本机连接器将无法读写 Stella，未完成的交接可能中断。已有资料、操作记录和独立技能的登录不受影响。') + '取消则保留现有权限。';
     get(cx ? 'cx-revoke-slot' : 'wb-revoke-slot').append(panel.querySelector('.wb-revoke'));
     const blocked = state === 'conflict', firstRun = state === 'unavailable';
     const restore = registered && !enabled;

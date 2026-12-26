@@ -1,0 +1,37 @@
+#task-result-storage {
+  color:var(--text); font-size:13px; line-height:1.6; overflow-wrap:anywhere;
+  padding:16px 0; border-bottom:1px solid var(--settings-border);
+}
+#task-result-storage:empty, #task-result-storage .trs-result:empty {display:none}
+#task-result-storage .trs-line, #task-result-storage label {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0;
+}
+#task-result-storage strong {font-size:15px}
+#task-result-storage small, #task-result-storage p {
+  display:block; font-size:12px; color:var(--text-secondary); margin:5px 0 8px;
+}
+#task-result-storage .trs-summary {min-height:40px; padding:4px 0}
+#task-result-storage .trs-summary b {min-width:82px}
+#task-result-storage .trs-summary span {font-variant-numeric:tabular-nums; color:var(--text-secondary)}
+#task-result-storage button, #task-result-storage input {
+  font:inherit; color:inherit; padding:5px 11px; min-height:36px; border-radius:var(--apex-radius-md); box-sizing:border-box;
+  background:var(--bg-card); border:1px solid var(--settings-border); max-width:100%; overflow-wrap:anywhere;
+}
+#task-result-storage button {cursor:pointer}
+#task-result-storage button:disabled {opacity:.6; cursor:wait}
+#task-result-storage button:hover, #task-result-storage button[aria-pressed=true], #task-result-storage button[aria-expanded=true] {
+  color:var(--kb-theme-ink); background:var(--kb-theme-soft); border-color:transparent;
+}
+#task-result-storage > .trs-line button {margin-left:auto; color:var(--kb-theme-ink); border-color:transparent}
+#task-result-storage fieldset {
+  border:0; border-radius:12px; padding:14px; margin:4px 0 12px; background:rgba(128,128,128,.06);
+  min-width:0; display:grid; gap:12px; grid-template-columns:minmax(0,1fr);
+}
+#task-result-storage .trs-cases span {margin-right:8px}
+#task-result-storage .trs-cases button {text-align:left}
+#task-result-storage .trs-cases input {width:100%; margin:8px 0}
+#task-result-storage .trs-options {max-height:200px; overflow:auto; display:grid; grid-template-columns:minmax(0,1fr)}
+#task-result-storage .trs-options button {border-color:transparent}
+#task-result-storage .trs-result {border-top:1px solid var(--settings-border); padding-top:12px}
+#task-result-storage button.trs-primary {background:var(--kb-theme-primary); color:white; border-color:transparent}
+#task-result-storage button.trs-danger {margin-left:8px; background:var(--danger-color,#b4332a); color:white; border-color:transparent}

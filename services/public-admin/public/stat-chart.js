@@ -17,21 +17,65 @@
     return el;
   }
 
-  function renderPlot(target, rows, axisLabels, { peakLabel, unit, emptyText }) {
-    const signature = JSON.stringify([rows, axisLabels, peakLabel, unit, emptyText]);
+  // Daily charts share the same slots, hit testing and table in both modes.
+  // Draw separate paths across gaps so a missing value never implies zero.
+  function drawLine(plot, points, height, id) {
+    const gradient = svgNode('linearGradient', { id, x1: 0, x2: 0, y1: 0, y2: height, gradientUnits: 'userSpaceOnUse' });
+    gradient.append(svgNode('stop', { offset: 0, 'stop-color': 'currentColor', 'stop-opacity': .24 }),
+      svgNode('stop', { offset: 1, 'stop-color': 'currentColor', 'stop-opacity': .015 }));
+    plot.append(gradient);
+    for (let i = 0; i < points.length; i++) {
+      if (!points[i]) continue;
+      const first = points[i];
+      let d = `M${first.x} ${first.y}`;
+      while (points[i + 1]) {
+        const a = points[i], b = points[++i];
+        const middle = (a.x + b.x) / 2;
+        d += ` C${middle} ${a.y} ${middle} ${b.y} ${b.x} ${b.y}`;
+      }
+      const last = points[i];
+      if (first === last) {
+        plot.append(svgNode('circle', { cx: first.x, cy: first.y, r: 3, fill: 'currentColor' }));
+      } else {
+        plot.append(svgNode('path', { d: d + ` V${height} H${first.x} Z`, fill: `url(#${id})` }),
+          svgNode('path', { d, class: 'web-plot-line' }));
+      }
+    }
+  }
+
+  function renderPlot(target, rows, axisLabels, options) {
+    const { peakLabel, unit, emptyText } = options;
+    const controls = target.closest?.('section.panel')?.querySelector('.chart-switch');
+    const collected = rows.filter(row => row.collected);
+    const canPlotLine = collected.length > 1;
+    const line = Boolean(controls && canPlotLine && controls.dataset.type !== 'bar');
+    if (controls) {
+      controls.hidden = !canPlotLine;
+      for (const button of controls.children) {
+        button.setAttribute('aria-pressed', String(button.dataset.chart === (line ? 'line' : 'bar')));
+        button.onclick = () => {
+          controls.dataset.type = button.dataset.chart;
+          renderPlot(target, rows, axisLabels, options);
+        };
+      }
+    }
+    const signature = JSON.stringify([rows, axisLabels, peakLabel, unit, emptyText, line]);
     const previous = rendered.get(target);
     if (previous?.signature === signature) return;
     const restoreFocus = Boolean(previous && document.activeElement === previous.area);
-    const collected = rows.filter(row => row.collected);
     const peak = Math.max(0, ...collected.map(row => row.count));
     const peaks = collected.filter(row => row.count === peak);
     const summary = !collected.length ? '这段时间尚未开始采集。'
       : !peak ? emptyText
       : `${peakLabel} ${number(peak)} ${unit}（${peaks[0].label}${peaks.length > 1 ? '，有并列' : ''}）。`;
     const uncollected = rows.length - collected.length;
-    const note = node('p', summary + (uncollected ? ' 图中浅灰色表示尚未采集。' : '') + ' 悬停或点按查看精确数字。', 'web-chart-note');
+    const note = node('p', summary + (uncollected ? ' 图中浅灰色表示尚未采集。' : '') + ' 悬停或触摸查看数值。', 'web-chart-note');
 
-    const width = 720, height = 140, half = Math.max(1, Math.ceil(peak / 2));
+    const width = 720, height = 160;
+    const unitStep = 10 ** Math.max(0, Math.floor(Math.log10(peak / 4 || 1)));
+    const step = Math.max(1, Math.ceil(peak / (4 * unitStep)) * unitStep);
+    const ticks = peak <= 2 ? 2 : 4;
+    const limit = step * ticks;
     const slot = width / rows.length;
     const barWidth = Math.min(52, slot * .73);
     const frame = node('div', '', 'web-plot-frame');
@@ -47,7 +91,7 @@
     announcement.setAttribute('aria-atomic', 'true');
     for (const item of [scale, axis, tooltip]) item.setAttribute('aria-hidden', 'true');
     tooltip.hidden = true;
-    scale.append(...[half * 2, half, 0].map(value => node('span', number(value))));
+    scale.append(...Array.from({ length: ticks + 1 }, (_, i) => node('span', number((ticks - i) * step))));
     axis.append(...axisLabels.map(value => node('span', value)));
 
     const plot = svgNode('svg', {
@@ -55,17 +99,31 @@
       class: 'web-plot', focusable: 'false', 'aria-hidden': 'true',
     });
     const cursor = svgNode('rect', { class: 'web-plot-cursor', y: '0', width: slot, height, visibility: 'hidden' });
-    if (uncollected) plot.append(svgNode('rect', { x: 0, y: 0, width: uncollected * slot, height, class: 'web-plot-uncollected' }));
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].collected) continue;
+      const first = i;
+      while (i + 1 < rows.length && !rows[i + 1].collected) i++;
+      plot.append(svgNode('rect', { x: first * slot, y: 0, width: (i - first + 1) * slot, height, class: 'web-plot-uncollected' }));
+    }
     plot.append(cursor);
-    for (const y of [0, height / 2, height]) plot.append(svgNode('line', { x1: 0, y1: y, x2: width, y2: y, class: 'web-plot-grid' }));
-    rows.forEach((row, index) => {
-      if (!row.collected || !row.count) return;
-      const barHeight = Math.max(1, row.count / (half * 2) * height);
+    for (let i = 0; i <= ticks; i++) {
+      const y = i * height / ticks;
+      plot.append(svgNode('line', { x1: 0, y1: y, x2: width, y2: y, class: 'web-plot-grid' }));
+    }
+    const points = rows.map((row, i) => row.collected ? { x: (i + .5) * slot, y: height * (1 - row.count / limit) } : null);
+    if (line) drawLine(plot, points, height, target.id + '-tint');
+    else points.forEach((point, i) => {
+      if (!point || !rows[i].count) return;
+      const barHeight = Math.max(1, height - point.y);
       plot.append(svgNode('rect', {
-        x: (index + .5) * slot - barWidth / 2, y: height - barHeight, width: barWidth, height: barHeight, class: 'web-plot-bar',
+        x: point.x - barWidth / 2, y: height - barHeight, width: barWidth, height: barHeight,
+        rx: Math.min(4, barWidth / 3, barHeight / 2), class: 'web-plot-bar',
       }));
     });
     area.append(plot, tooltip, announcement);
+    const dot = node('span', '', 'web-plot-dot');
+    dot.hidden = true;
+    if (line) area.append(dot);
     frame.append(scale, area, axis);
 
     const state = { signature, area, index: rows.length - 1 };
@@ -95,6 +153,13 @@
       tooltip.replaceChildren(node('strong', title), ...values.map(value => node('span', value)));
       cursor.setAttribute('x', index * slot);
       cursor.setAttribute('visibility', 'visible');
+      if (line) {
+        dot.hidden = !points[index];
+        if (points[index]) {
+          dot.style.left = points[index].x / width * 100 + '%';
+          dot.style.top = points[index].y / height * 100 + '%';
+        }
+      }
       tooltip.hidden = false;
       positionTooltip(index);
       if (mode === 'keyboard') announcement.textContent = [title, ...values].join('，');
@@ -102,7 +167,7 @@
 
     function hide() {
       mode = '';
-      tooltip.hidden = true;
+      dot.hidden = tooltip.hidden = true;
       cursor.setAttribute('visibility', 'hidden');
       announcement.textContent = '';
     }
@@ -113,9 +178,17 @@
       return Math.max(0, Math.min(rows.length - 1, Math.floor(ratio * rows.length)));
     }
 
+    area.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch' && event.isPrimary) {
+        area.focus({ preventScroll: true });
+        show(indexAt(event), 'touch');
+      }
+    });
     area.addEventListener('pointermove', event => {
       if (event.pointerType !== 'touch') show(indexAt(event), 'pointer');
+      else if (event.isPrimary) show(indexAt(event), 'touch');
     });
+    area.addEventListener('pointercancel', hide);
     area.addEventListener('pointerleave', () => { if (mode === 'pointer') hide(); });
     area.addEventListener('click', event => {
       if (event.detail) show(indexAt(event), event.pointerType === 'mouse' ? 'pointer' : 'touch');
@@ -146,7 +219,10 @@
     rendered.set(target, state);
     target.replaceChildren(frame, note);
     state.observer.observe(area);
-    if (restoreFocus) area.focus({ preventScroll: true });
+    if (restoreFocus) {
+      area.focus({ preventScroll: true });
+      if (previous.rowLabel && restoredIndex >= 0) show(restoredIndex, 'keyboard');
+    }
   }
 
   window.renderStellaStatChart = renderPlot;

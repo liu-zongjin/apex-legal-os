@@ -27,6 +27,12 @@ materials. Clarity and information hierarchy take priority over decoration.
 
 ## Component behavior
 
+- For manual ordering, let users drag an item directly to its destination. Show
+  a visible grip, move adjacent items aside during the drag, and keep the
+  previewed order on drop. Use `apex-reorder` for vertical lists. Support
+  Escape to cancel, keyboard movement from the grip and touch scrolling away
+  from the grip. Do not use separate up/down buttons for manual ordering.
+  Ascending and descending controls still apply to sorting by a field.
 - Inputs, buttons, selectors, drawers, dialogs, toasts, loading states, and empty
   states use shared primitives before feature-specific CSS is added.
 - Focus rings are always visible for keyboard use. Hover alone must not expose a

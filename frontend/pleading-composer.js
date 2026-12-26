@@ -594,6 +594,7 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     if(s.error) area.append(make('row',note(s.error),act('重新核对',()=>{s.token=null;compose();}),
       act('仅用附件和说明',()=>{s.target.scope=null;compose();},'wb-link')));
     if(isolated()) area.append(note('隔离模式仅支持文字和本机排版。如需使用原文范本或客户端技能，请切至原生模式。'));
+    area.append(note('对话保存仅保留起草要求、对话和材料名。'+(s.ctx.binding?'文书文件由「保存到本案」单独控制。':'文书文件请另行下载。')));
     if(s.ctx.binding) {
       const save=toggle('保存到本案',s.autosave,v=>{s.autosave=v;compose();});
       const location=s.ctx.output+' / 文书起草';
@@ -604,6 +605,17 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     s.hint.setAttribute('role','status');
     feedback.append(s.hint);
     ready();
+  }
+  async function loadVersion(panel,case_id,version_id,current) {
+    panel.textContent='正在核对本案文稿…';
+    try {
+      const info=await api('pleading-load',{case_id,version_id});
+      if(!panel.isConnected||!current()) return;
+      panel.replaceChildren();
+      result(panel,info);
+      panel.scrollIntoView({block:'nearest'});
+      return true;
+    } catch(e) {panel.textContent=e.message;}
   }
   function history(s,area) {
     draftActions.querySelector('.pl-history')?.remove();
@@ -626,14 +638,7 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
       const label=[item.date.replace('T',' '),item.identity,item.stage,'初稿 '+item.version].filter(Boolean).join(' · ');
       const row=act(label,async()=>{
         list.inert=true;
-        panel.textContent='正在核对本案文稿…';
-        try {
-          const info=await api('pleading-load',{case_id:s.target.case_id,version_id:item.id});
-          if(!match(s)||!panel.isConnected) return;
-          panel.replaceChildren();
-          result(panel,info);
-          panel.scrollIntoView({block:'nearest'});
-        } catch(e) {panel.textContent=e.message;}
+        try { await loadVersion(panel,s.target.case_id,item.id,()=>match(s)); }
         finally {list.inert=false;}
       },'wb-link');
       list.append(row);
@@ -743,6 +748,23 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     setTimeout(()=>cases.delete(task.id),1000*(task.remaining||1800));
     if(cases.size>16) cases.delete(cases.keys().next().value);
   }
+  function delivery(host,task) {
+    if(task.draft_result) {
+      result(host,task.draft_result,task.archived?{}:task);
+    } else if(task.draft_version) {
+      const {case_id,version_id}=task.draft_version;
+      const panel=make('version'), agent=getCurrent().agent;
+      const open=act('查看本案文稿',async()=>{
+        if(open.disabled||!open.isConnected||getCurrent().agent!==agent) return;
+        open.disabled=true;
+        if(await loadVersion(panel,case_id,version_id,()=>getCurrent().agent===agent)) open.remove();
+        else open.disabled=false;
+      });
+      host.append(open,panel);
+    } else if(task.draft_temporary) {
+      host.append(note('这条对话未保存文书文件。临时文件只能在原任务有效期内下载或存入案件。'));
+    }
+  }
   function result(host,info,task={}) {
     const panel=make('result'), error=node('p','','pl-warning');
     host.append(panel);
@@ -837,25 +859,38 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     }
     const rows=info.evidence.slice();
     if(rows.length) {
-      const box=fold('我方证据 · '+rows.length+' 项，核对来源与顺序',rows.length<6), list=make('evidence');
+      const box=fold('',rows.length<6), list=make('evidence');
+      const changes=make('row',
+        action('联动清单、合集和引用，另存新版',()=>update('revise',{order:rows.map(r=>r.id)}),'btn-primary'),
+        act('恢复原顺序',()=>{rows.splice(0,rows.length,...info.evidence);reorder();},'wb-link'));
+      box.append(list);
+      list.addEventListener('apex:reorder', event=>{
+        const {from,to}=event.detail;
+        rows.splice(to,0,rows.splice(from,1)[0]);
+        reorder();
+        list.children[to].querySelector('.apex-reorder-grip').focus();
+      });
       function reorder() {
+        const sortable=info.saved && rows.length>1;
+        box.firstElementChild.textContent='我方证据 · '+rows.length+' 项，核对来源与顺序';
+        list.toggleAttribute('data-reorder-list',sortable);
         list.replaceChildren();
         rows.forEach((item,i)=>{
           const row=make('row',node('strong',(i+1)+'　'+item.name));
+          const block=make('evidence-item',row,note(item.source+(item.pages?' · 第 '+item.pages+' 页':' · 整件')),node('p',item.purpose));
           if(item.file) row.append(action('下载证据',()=>download(item.file),'wb-link'));
-          if(info.saved) {
-            function move(to) {rows.splice(i,1);rows.splice(to,0,item);reorder();}
-            if(i) row.append(act('上移',()=>move(i-1),'wb-link'));
-            if(i+1<rows.length) row.append(act('下移',()=>move(i+1),'wb-link'));
-            if(rows.length>1) row.append(act('移除',()=>{rows.splice(i,1);reorder();},'wb-link'));
+          if(sortable) {
+            const grip=node('button','','apex-reorder-grip');
+            grip.setAttribute('aria-label','拖动排序 · '+item.name);
+            block.prepend(grip);
+            row.append(act('移除',()=>{rows.splice(i,1);reorder();},'wb-link'));
           }
-          list.append(row,note(item.source+(item.pages?' · 第 '+item.pages+' 页':' · 整件')),node('p',item.purpose));
+          list.append(block);
         });
-        if(JSON.stringify(rows)!==JSON.stringify(info.evidence)) list.append(make('row',
-          action('联动清单、合集和引用，另存新版',()=>update('revise',{order:rows.map(r=>r.id)}),'btn-primary'),
-          act('恢复原顺序',()=>{rows.splice(0,rows.length,...info.evidence);reorder();},'wb-link')));
+        if(rows.length!==info.evidence.length || rows.some((item,i)=>item!==info.evidence[i])) box.append(changes);
+        else changes.remove();
       }
-      reorder();box.append(list);panel.append(box);
+      reorder();panel.append(box);
     }
     if(info.changes.length) {
       const accepted=new Set(),declined=new Set();
@@ -877,6 +912,6 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     }
     if(info.missing.length&&retry?.agent===agent) panel.append(action('带回选材继续调整',()=>prefill(retry.snapshot)));
   }
-  return {sync,ready,pending,changed,render,payload,approve,remember,result,placeholder,empty,hasEdits,pause,paused,discardPaused,switchPausedAgent,
+  return {sync,ready,pending,changed,render,payload,approve,remember,delivery,placeholder,empty,hasEdits,pause,paused,discardPaused,switchPausedAgent,
     label:()=>state?.mode==='plan'?'生成方案':state?.mode==='amend'?'分析补证':'生成初稿'};
 };

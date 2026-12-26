@@ -198,9 +198,73 @@ class InstallFallbackTests(unittest.TestCase):
         script = root / 'scripts/macos/source-install.sh'
         script.parent.mkdir(parents=True)
         for path in ('scripts/macos/source-install.sh', 'scripts/source_pip_install.py',
-                     'scripts/source-pip-bootstrap.txt'):
+                     'scripts/source-pip-bootstrap.txt', 'scripts/python_dependency_locks.py'):
             shutil.copyfile(ROOT / path, root / path)
         return script
+
+    def make_venv(self, root):
+        subprocess.run([shutil.which('python3.12'), '-I', '-B', '-m', 'venv', '--without-pip',
+                        str(root / '.venv')], check=True)
+
+    def stub_venv(self, root, commands, marker=''):
+        python = root / '.venv/bin/python'
+        python.parent.mkdir(parents=True)
+        (root / '.venv/.stella-source-managed').write_text(marker)
+        python.write_text('''#!/bin/bash
+if [[ "$1" == "-I" && "$2" == "-B" && "$3" == */python_dependency_locks.py && "$4" == "--check-venv" ]]; then
+  printf '%s\\n' "$0"
+  exit 0
+fi
+''' + commands)
+        python.chmod(0o755)
+
+    def test_check_accepts_a_real_venv_and_ignores_an_unrelated_python_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / '源码 copy'
+            script = self.install_script_fixture(root)
+            self.make_venv(root)
+            env = dict(os.environ, HOME=directory, STELLA_PYTHON=shutil.which('python3.12'),
+                       PYTHONHOME='/missing', PYTHONPATH='/missing', VIRTUAL_ENV='/unrelated',
+                       __PYVENV_LAUNCHER__='/unrelated/bin/python', PYTHONOPTIMIZE='1')
+            result = subprocess.run(['/bin/bash', str(script), 'check'], env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((root / '.venv/.stella-source-managed').exists())
+
+    def test_invalid_explicit_python_never_falls_back_or_creates_a_venv(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = self.install_script_fixture(root)
+            invalid = root / 'wrong python'
+            invalid.write_text('#!/bin/sh\nexit 0\n')
+            invalid.chmod(0o755)
+            for action in ('check', 'install'):
+                with self.subTest(action=action):
+                    env = dict(os.environ, HOME=directory, STELLA_PYTHON=str(invalid), PYTHONOPTIMIZE='1')
+                    result = subprocess.run(['/bin/bash', str(script), action], env=env, text=True, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('64 位 CPython 3.12', result.stderr)
+                    self.assertFalse((root / '.venv').exists())
+
+    def test_managed_marker_and_a_base_python_symlink_do_not_make_a_venv(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / '源码 copy'
+            script = self.install_script_fixture(root)
+            python = root / '.venv/bin/python'
+            python.parent.mkdir(parents=True)
+            python.symlink_to(Path(shutil.which('python3.12')).resolve())
+            marker = root / '.venv/.stella-source-managed'
+            marker.write_text('fixture')
+            (root / 'scripts/source_pip_install.py').write_text('raise SystemExit("unexpected install")\n')
+            app = root / 'Test.app'
+            env = dict(os.environ, HOME=directory, STELLA_PYTHON=shutil.which('python3.12'),
+                       STELLA_SOURCE_APP_DIR=str(app), PYTHONOPTIMIZE='1')
+            for action in ('check', 'install', 'diagnose', 'client', 'verify'):
+                with self.subTest(action=action):
+                    result = subprocess.run(['/bin/bash', str(script), action], env=env, text=True, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('虚拟环境检查', result.stderr)
+                    self.assertEqual(marker.read_text(), 'fixture')
+                    self.assertFalse(app.exists())
 
     def test_client_cannot_mark_an_unpacked_tree_as_managed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -209,9 +273,7 @@ class InstallFallbackTests(unittest.TestCase):
             shutil.copy(ROOT / 'scripts/macos/source_check.py', script.parent)
             (root / 'native-shell').mkdir()
             shutil.copy(ROOT / 'native-shell/Info.plist', root / 'native-shell')
-            python = root / '.venv/bin/python'
-            python.parent.mkdir(parents=True)
-            python.symlink_to(sys.executable)
+            self.make_venv(root)
             app = root / 'Test.app'
             result = subprocess.run(['/bin/bash', str(script), 'client'], text=True, capture_output=True,
                                     env=dict(os.environ, STELLA_SOURCE_APP_DIR=str(app)))
@@ -242,7 +304,7 @@ class InstallFallbackTests(unittest.TestCase):
             bad_python.chmod(0o755)
             env = dict(os.environ, HOME=str(home), PATH=str(bad_bin) + ':/usr/bin:/bin:/usr/sbin:/sbin')
             env.pop('STELLA_PYTHON', None)
-            result = subprocess.run(['/bin/bash', str(ROOT / 'scripts/macos/source-install.sh'), 'check'],
+            result = subprocess.run(['/bin/bash', str(self.install_script_fixture(home)), 'check'],
                                     env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('Python 3.12：' + str(user_python), result.stdout)
@@ -256,7 +318,7 @@ class InstallFallbackTests(unittest.TestCase):
             user_python.symlink_to(shutil.which('python3.12'))
             env = dict(os.environ, HOME=str(home), PATH='/usr/bin:/bin:/usr/sbin:/sbin')
             env.pop('STELLA_PYTHON', None)
-            result = subprocess.run(['/bin/bash', str(ROOT / 'scripts/macos/source-install.sh'), 'check'],
+            result = subprocess.run(['/bin/bash', str(self.install_script_fixture(home)), 'check'],
                                     env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('Python 3.12：' + str(user_python), result.stdout)
@@ -268,7 +330,7 @@ class InstallFallbackTests(unittest.TestCase):
             explicit_python.symlink_to(shutil.which('python3.12'))
             env = dict(os.environ, HOME=str(home), PATH='/usr/bin:/bin:/usr/sbin:/sbin',
                        STELLA_PYTHON=str(explicit_python))
-            result = subprocess.run(['/bin/bash', str(ROOT / 'scripts/macos/source-install.sh'), 'check'],
+            result = subprocess.run(['/bin/bash', str(self.install_script_fixture(home)), 'check'],
                                     env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('Python 3.12：' + str(explicit_python), result.stdout)
@@ -277,10 +339,7 @@ class InstallFallbackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = self.install_script_fixture(root)
-            python = root / '.venv/bin/python'
-            python.parent.mkdir(parents=True)
-            (root / '.venv/.stella-source-managed').touch()
-            python.write_text('''#!/bin/bash
+            self.stub_venv(root, '''
 if [[ "$1" == "-m" && "$2" == "pip" && "$3" == "install" ]]; then
   n=0
   [[ ! -f "$TEST_ATTEMPTS" ]] || n=$(cat "$TEST_ATTEMPTS")
@@ -290,7 +349,6 @@ if [[ "$1" == "-m" && "$2" == "pip" && "$3" == "install" ]]; then
 fi
 exit 0
 ''')
-            python.chmod(0o755)
             counter = root / 'attempts'
             env = dict(os.environ, STELLA_PYTHON=shutil.which('python3.12'), TEST_ATTEMPTS=str(counter))
             for failure, expected, attempts in [('ReadTimeoutError: Read timed out', 0, '2'),
@@ -305,17 +363,13 @@ exit 0
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = self.install_script_fixture(root)
-            python = root / '.venv/bin/python'
-            python.parent.mkdir(parents=True)
-            (root / '.venv/.stella-source-managed').write_text('fresh-lock-v1\n')
-            python.write_text('''#!/bin/bash
+            self.stub_venv(root, '''
 if [[ "$1" == *python_dependency_locks.py ]]; then printf '%s\\n' "$TEST_FRESH_LOCK"; fi
 if [[ "$1" == "-m" && "$2" == "pip" && "$3" == "install" ]]; then
   if [[ "$4" == "--help" ]]; then printf '%s\\n' '--resume-retries' > "$TEST_RESUME_PROBE"; cat "$TEST_RESUME_PROBE"; exit 0; fi
   printf '%s\\n' "$@" > "$TEST_INSTALL_ARGS"
 fi
-''')
-            python.chmod(0o755)
+''', marker='fresh-lock-v1\n')
             fresh_lock = root / 'platform lock.txt'
             update_lock = root / 'update lock.txt'
             update_lock.touch()
@@ -337,15 +391,11 @@ fi
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = self.install_script_fixture(root)
-            python = root / '.venv/bin/python'
-            python.parent.mkdir(parents=True)
-            (root / '.venv/.stella-source-managed').touch()
-            python.write_text('''#!/bin/bash
+            self.stub_venv(root, '''
 if [[ "$1" == "-m" && "$2" == "playwright" ]]; then exit 1; fi
 if [[ "$1" == *check_source_chromium.py ]]; then exit "$PROBE_STATUS"; fi
 exit 0
 ''')
-            python.chmod(0o755)
             env = dict(os.environ, STELLA_PYTHON=shutil.which('python3.12'))
             for probe, expected in [('0', 0), ('1', 1)]:
                 result = subprocess.run(['bash', str(script), 'install'], env=dict(env, PROBE_STATUS=probe),

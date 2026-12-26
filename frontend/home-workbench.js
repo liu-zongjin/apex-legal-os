@@ -36,6 +36,10 @@
     if (!pendingCases) pendingCases = fetchCaseStats().finally(() => { pendingCases = null; });
     return pendingCases;
   }
+  window.addEventListener('apex:phone-case-change', () => {
+    loadedAt = 0;
+    if (current === 'case') void loadCases();
+  });
   async function fetchCaseStats() {
     try {
       const response = await fetch('/api/case-stats?status=all', {cache:'no-store'});

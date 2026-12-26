@@ -143,10 +143,12 @@ class Desktop:
         key = body.get("id")
         if body.get("archived"):
             data = self.cx.tasks.results.get(settings["account"], key)
+            _check(not data.get("interrupted"), "未完成的任务仅供本机查看。", 409)
             _check(body.get("revision") == data["revision"], "成果已更新，请重新核对交接内容。", 409)
             ttl = min(600, data["expires"]-time.time()) if data["expires"] else 600
         else:
             task = self.cx.tasks.get(key,settings["token"])
+            _check(not (task.get("snapshot_id") and task["state"] == "failed"), "未完成的任务仅供本机查看。", 409)
             _check(not task["running"] and task["state"] != "cancelled" and task["revision"] == body.get("revision"),
                    "请等待本轮结束，重新核对要交接的内容。",409)
             data = snapshot(task)

@@ -3,26 +3,43 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 ACTION="${1:-check}"
 VENV="$ROOT/.venv"
+PYTHON_CHECK="$ROOT/scripts/python_dependency_locks.py"
 APP="${STELLA_SOURCE_APP_DIR:-$HOME/Applications/Stella Source.app}"
+# Use the same interpreter environment as the updater, including when run
+# from a shell with another project's virtual environment activated.
+unset PYTHONHOME PYTHONPATH __PYVENV_LAUNCHER__ VIRTUAL_ENV
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
-valid_python() { [[ -n "$1" ]] && "$1" -c 'import sys; assert sys.version_info[:2] == (3, 12)' 2>/dev/null; }
+checked_python() {
+  local executable
+  [[ -n "$1" ]] && executable="$("$1" -I -B "$PYTHON_CHECK" --check-python)" \
+    && [[ -f "$executable" && -x "$executable" ]] && printf '%s\n' "$executable"
+}
 find_python() {
   local candidate
+  if [[ -n "${STELLA_PYTHON:-}" ]]; then
+    checked_python "$STELLA_PYTHON"
+    return
+  fi
   # Finder-launched applications do not inherit a user's shell PATH. Include
   # the standard user, Homebrew and python.org locations, validating each one.
   for candidate in "$(command -v python3.12 || true)" "$HOME/.local/bin/python3.12" \
       "$HOME/.local/stella-python312/bin/python3.12" \
       /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12 \
       /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12; do
-    if valid_python "$candidate"; then
-      printf '%s\n' "$candidate"
-      return 0
-    fi
+    if checked_python "$candidate" 2>/dev/null; then return 0; fi
   done
-  return 0
+  return 1
 }
-PYTHON="${STELLA_PYTHON:-$(find_python)}"
+check_venv() {
+  local executable
+  # Python 3.12 needs site initialization to detect the virtual environment.
+  # Keep the venv executable path even if it is a symlink to the base Python.
+  [[ ! -L "$VENV" && -x "$VENV/bin/python" ]] \
+    && executable="$("$VENV/bin/python" -I -B "$PYTHON_CHECK" --check-venv)" \
+    && [[ "$executable" == "$VENV/bin/python" ]] \
+    || fail '当前源码的 .venv 未通过 64 位 CPython 3.12 虚拟环境检查。请保留原目录，在新的源码目录中重新安装。'
+}
 case "$ACTION" in
   check|install|diagnose|client|verify) ;;
   *) fail '使用方式：bash scripts/macos/source-install.sh check|install|diagnose|client|verify' ;;
@@ -33,29 +50,32 @@ MACOS_VERSION="$(sw_vers -productVersion)"
 MACOS_MAJOR="${MACOS_VERSION%%.*}"
 [[ "$MACOS_MAJOR" =~ ^[0-9]+$ && "$MACOS_MAJOR" -ge 12 ]] || fail '需要 macOS 12 或更新版本。'
 printf '源码目录：%s\n应用入口：%s\n' "$ROOT" "$APP"
-if valid_python "$PYTHON"; then
+if [[ "$ACTION" == check || "$ACTION" == install ]]; then
+  PYTHON="$(find_python)" || fail '尚未找到 Python 3.12。请安装适合本机架构的 64 位 CPython 3.12，或用 STELLA_PYTHON 指定其路径。'
   printf 'Python 3.12：%s\n' "$PYTHON"
-else
-  PYTHON=''
-  printf '尚未找到 Python 3.12。\n'
+fi
+if [[ -e "$VENV" || -L "$VENV" ]]; then
+  if [[ "$ACTION" == install ]]; then
+    [[ ! -L "$VENV" && -f "$VENV/.stella-source-managed" && ! -L "$VENV/.stella-source-managed" ]] \
+      || fail '现有虚拟环境来源不明或不完整，已保留；请先检查。'
+  fi
+  check_venv
+elif [[ "$ACTION" == install ]]; then
+  "$PYTHON" -I -B -m venv "$VENV"
+  check_venv
+  if [[ -n "${STELLA_SOURCE_PIP_LOCK:-}" ]]; then
+    : > "$VENV/.stella-source-managed"
+  else
+    printf '%s\n' fresh-lock-v1 > "$VENV/.stella-source-managed"
+  fi
+elif [[ "$ACTION" != check ]]; then
+  fail '请先执行 install。'
 fi
 if [[ "$ACTION" == check ]]; then
   xcrun --find swiftc >/dev/null 2>&1 && printf 'Swift 编译工具可用。\n' || printf '尚未找到 Apple 命令行开发工具。\n'
   exit 0
 fi
 if [[ "$ACTION" == install ]]; then
-  [[ -n "$PYTHON" ]] || fail '请先安装适合本机架构的 Python 3.12。'
-  if [[ -e "$VENV" || -L "$VENV" ]]; then
-    [[ ! -L "$VENV" && -f "$VENV/.stella-source-managed" && -x "$VENV/bin/python" ]] || fail '现有虚拟环境来源不明或不完整，已保留；请先检查。'
-  else
-    "$PYTHON" -m venv "$VENV"
-    if [[ -n "${STELLA_SOURCE_PIP_LOCK:-}" ]]; then
-      : > "$VENV/.stella-source-managed"
-    else
-      printf '%s\n' fresh-lock-v1 > "$VENV/.stella-source-managed"
-    fi
-  fi
-  "$VENV/bin/python" -c 'import sys; assert sys.version_info[:2] == (3, 12)' || fail '现有虚拟环境不是 Python 3.12。'
   PIP_HELPER_ARGS=(--python "$VENV/bin/python")
   # Prefer compatible wheels to avoid expensive source builds on Intel Macs.
   # An update lock still requires the exact already-installed package versions.
@@ -83,7 +103,6 @@ if [[ "$ACTION" == install ]]; then
   fi
   exit 0
 fi
-[[ -x "$VENV/bin/python" ]] || fail '请先执行 install。'
 if [[ "$ACTION" == diagnose ]]; then
   "$VENV/bin/python" -m pip check
   "$VENV/bin/python" -c 'import fastapi,uvicorn,fitz,docx,openpyxl,playwright'

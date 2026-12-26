@@ -89,6 +89,7 @@ windows-installer/bootstrap-config.json
 
 # Internal research and verification notes stay local.
 .private/
+.phone-sync/
 docs/verification/
 docs/reviews/*
 !docs/reviews/MODEL_SERVICE_20261017.md

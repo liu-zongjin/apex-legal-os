@@ -66,7 +66,7 @@
     return `<span class="apex-case-symbol${series || child ? ' related' : ''}" role="img" aria-label="${kind}">
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg></span>`;
   }
-  function caseContent(item, query, detailed, group) {
+  function caseContent(item, query, detailed, group, layout) {
     const title = caseName(item);
     const series = item.case_kind === 'series', child = item.case_kind === 'series_child';
     const numbers = [...new Set((item.case_numbers || []).map(row => row.case_no).filter(Boolean))];
@@ -78,9 +78,16 @@
     const names = clients(item);
     const kind = series ? '系列案件' : child ? '系列子案' : '';
     const stage = series ? `${(item.children || item.series_children || []).length} 个子案` : item.current_stage;
-    const fields = [kind, number, numbers.length > 1 && `另 ${numbers.length - 1} 个案号`,
-      parent, !title.includes(item.case_type) && item.case_type,
-      names.filter(name => !title.includes(name) && group !== name).join('、')];
+    const otherNames = names.filter(name => !title.includes(name) && group !== name);
+    const caseType = !title.includes(item.case_type) && item.case_type;
+    const extraNumbers = numbers.length > 1 && `另 ${numbers.length - 1} 个案号`;
+    let fields = [kind, number, extraNumbers, parent, caseType, otherNames.join('、')];
+    if (layout === 'association') {
+      // Keep the identifying fields together; the details toggle reveals the full record.
+      const client = otherNames.find(name => needle && name.includes(needle)) || otherNames[0];
+      const clientLabel = otherNames.length > 1 ? `${client}等 ${otherNames.length} 位客户` : client;
+      fields = [kind, number, extraNumbers, !number && (parent || clientLabel || caseType)];
+    }
     const summary = fields.filter(Boolean).join(' · ') || (item.updated_at ? '更新于 ' + item.updated_at.slice(0, 10) : '');
     const full = [kind, parent, item.case_type, series && item.current_stage, numbers.join('、'), names.join('、')].filter(Boolean).join(' · ');
     const label = [title, stage, full].filter(Boolean).join(' · ');
@@ -201,7 +208,7 @@
         const heading = group && group !== previousGroup && (this.sort === 'client' || index || group === '最近使用')
           ? `<div class="apex-case-picker-group">${esc(group)}</div>` : '';
         previousGroup = group;
-        const { content, label } = caseContent(item, this.query, this.options.detailed, group);
+        const { content, label } = caseContent(item, this.query, this.options.detailed, group, this.options.layout);
         const checked = selected.has(Number(item.id));
         return `${heading}<button type="button" tabindex="-1" id="apex-case-option-${this.uid}-${index}" role="option" aria-selected="${checked}"
           class="apex-case-picker-option${checked ? ' is-selected' : ''}" data-case-index="${index}" title="${esc(label)}" aria-label="${esc(label)}">${content}</button>`;

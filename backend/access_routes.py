@@ -148,6 +148,7 @@ def _login_page(message: str = "", next_path: str = "/") -> HTMLResponse:
       font-size: 14px;
     }}
   </style>
+  <script defer src="/static/mobile-layout.js?v=2026122701" data-page="access"></script>
 </head>
 <body>
   <main>
@@ -377,6 +378,7 @@ def access_link():
     p { color:var(--apex-text-secondary); line-height:1.6; }
     a.button { display:block; text-align:center; text-decoration:none; padding:12px 14px; border-radius:6px; background:var(--kb-theme-primary); color:#fff; font-weight:700; }
   </style>
+  <script defer src="/static/mobile-layout.js?v=2026122701" data-page="access"></script>
 </head>
 <body>
   <main>
@@ -398,7 +400,8 @@ def create_session_router() -> APIRouter:
         """Return only the authentication state needed to choose a PWA startup path."""
         client_host = request.client.host if request.client else ""
         authenticated = (
-            is_local_access_trusted(client_host)
+            request.scope.get("stella.phone")
+            or is_local_access_trusted(client_host)
             or check_basic_auth_header(request.headers.get("authorization"))
             or check_session_cookie(request.cookies.get(get_session_cookie_name()))
         )

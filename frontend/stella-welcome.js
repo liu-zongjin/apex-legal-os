@@ -1,6 +1,14 @@
 /* Local Stella screen recordings. Cue times use the source media clock, in seconds. */
 (() => {
   'use strict';
+  // The desktop lessons and SMS demo assume desktop controls and permissions.
+  // Keep old manual links harmless without changing the desktop dismissal flag.
+  const root = document.documentElement;
+  if (root.dataset.phoneSync === 'lan' || root.classList.contains('stella-mobile') || navigator.standalone) {
+    document.getElementById('settings-welcome-shortcut')?.remove();
+    window.StellaWelcome = {open() {}};
+    return;
+  }
   const key = 'stella.welcome.dismissed.v1';
   const videoURL = name => '/static/welcome-videos/' + name + '.mp4?v=' + (name === 'model' ? '3' : '2');
   const drawer = {frame: '#drawer.show'};

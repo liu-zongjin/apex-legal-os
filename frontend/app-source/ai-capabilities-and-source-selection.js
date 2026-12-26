@@ -382,7 +382,16 @@ function renderAskStrategyEditor() {
   document.getElementById('ask-strategy-detail-body').innerHTML = `<div class="strategy-editor">
     <section class="wide"><h4>问题分类</h4><div class="strategy-toggle-grid">
       ${[['case_enabled','识别案例任务'],['law_enabled','识别法规任务'],['integrate_enabled','识别整理汇总任务'],['exact_provision_enabled','精确条文优先直达']].map(([field,label]) => `<label class="strategy-switch"><input type="checkbox" ${config.classification[field]?'checked':''} onchange="updateAskStrategyField('${field}',this.checked)"><span>${label}</span></label>`).join('')}
-    </div>${strategyKeywordEditor('case_keywords',config.classification.case_keywords)}${strategyKeywordEditor('law_keywords',config.classification.law_keywords)}${strategyKeywordEditor('integrate_keywords',config.classification.integrate_keywords)}<h4 class="strategy-subtitle">处理优先级</h4><div class="strategy-priority-list">${config.classification.priority.map((step,index)=>`<div><span>${index+1}</span><b>${escapeHtml({scope:'范围与来源约束',meta_casual:'元信息与闲聊',forced_case:'案例检索开关',exact_provision:'精确条文',case:'案例任务',law:'法规任务',integrate:'整理汇总任务',ordinary:'普通法律问答'}[step]||step)}</b><button type="button" ${index===0?'disabled':''} onclick="moveAskStrategyPriority(${index},-1)">↑</button><button type="button" ${index===config.classification.priority.length-1?'disabled':''} onclick="moveAskStrategyPriority(${index},1)">↓</button></div>`).join('')}</div></section>
+    </div>${strategyKeywordEditor('case_keywords',config.classification.case_keywords)}${strategyKeywordEditor('law_keywords',config.classification.law_keywords)}${strategyKeywordEditor('integrate_keywords',config.classification.integrate_keywords)}
+    <h4 class="strategy-subtitle">处理优先级</h4>
+    <div class="strategy-priority-list" data-reorder-list role="list" aria-label="处理优先级">
+      ${config.classification.priority.map((step,index)=>{
+        const name = escapeHtml({scope:'范围与来源约束',meta_casual:'元信息与闲聊',forced_case:'案例检索开关',
+          exact_provision:'精确条文',case:'案例任务',law:'法规任务',integrate:'整理汇总任务',ordinary:'普通法律问答'}[step] || step);
+        return `<div role="listitem"><button class="apex-reorder-grip" type="button" aria-label="拖动排序 · ${name}"></button>
+          <span>${index+1}</span><b>${name}</b></div>`;
+      }).join('')}
+    </div></section>
     <section class="wide"><h4>检索范围与证据预算</h4><div class="strategy-number-grid">
       ${strategyNumber('case_top_k',config.retrieval.case_top_k,1,30)}${strategyNumber('ordinary_top_k',config.retrieval.ordinary_top_k,1,50)}${strategyNumber('collection_top_k',config.retrieval.collection_top_k,1,30)}
       ${strategyNumber('case_total_budget',config.retrieval.case_total_budget,4000,80000,1000)}${strategyNumber('ordinary_total_budget',config.retrieval.ordinary_total_budget,4000,100000,1000)}${strategyNumber('collection_total_budget',config.retrieval.collection_total_budget,8000,150000,1000)}
@@ -393,6 +402,7 @@ function renderAskStrategyEditor() {
     <section class="wide strategy-security"><h4>系统锁定的安全规则</h4><p>指定 MCP 时不回退本地资料；不暴露密钥和内部推理；不伪造法条、案例原文或来源；策略不能运行代码。这些规则不能关闭。</p></section>
     <section class="wide"><h4>保存说明</h4><label class="strategy-textarea"><span>本次修改摘要</span><input id="ask-strategy-change-summary" type="text" maxlength="200" placeholder="例如：补充预约合同案例关键词"></label><div id="ask-strategy-validation" class="strategy-validation"></div></section>
   </div>`;
+  document.querySelector('.strategy-priority-list').addEventListener('apex:reorder', moveAskStrategyPriority);
   document.getElementById('ask-strategy-detail').hidden = false;
 }
 
@@ -434,10 +444,16 @@ function toggleAskStrategySource(source, checked) {
   markAskStrategyDirty();
 }
 
-function moveAskStrategyPriority(index, direction) {
-  const list=askStrategyState.draft.classification.priority, next=index+direction;
-  if(next<0||next>=list.length)return; [list[index],list[next]]=[list[next],list[index]];
-  markAskStrategyDirty(); renderAskStrategyEditor();
+function moveAskStrategyPriority({currentTarget,detail:{row,from,to}}) {
+  const list = askStrategyState.draft.classification.priority;
+  list.splice(to,0,list.splice(from,1)[0]);
+  const target = currentTarget.children[to];
+  if (from < to) target.after(row);
+  else target.before(row);
+  Array.from(currentTarget.children).forEach((item,i) => { item.querySelector('span').textContent = i+1; });
+  row.querySelector('.apex-reorder-grip').focus({preventScroll:true});
+  row.scrollIntoView({block:'nearest'});
+  markAskStrategyDirty();
 }
 
 async function saveAskStrategy() {

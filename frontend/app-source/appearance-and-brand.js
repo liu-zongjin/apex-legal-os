@@ -454,7 +454,7 @@ function renderBrandLogo(logo = getSavedBrandLogo()) {
   brandLogoInitialized = true;
   syncBrandLogoAppearance(logo);
   const browserIcon = document.querySelector('link[rel="icon"]');
-  if (browserIcon) {
+  if (browserIcon && document.documentElement.dataset.phoneSync !== 'lan') {
     browserIcon.href = hasCustomLogo ? logo : '/app-icon-192.png?v=stella-20261007';
     browserIcon.type = hasCustomLogo && logo.startsWith('data:image/webp') ? 'image/webp' : 'image/png';
   }

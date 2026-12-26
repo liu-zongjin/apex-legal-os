@@ -1,0 +1,65 @@
+#settings-section-phone-sync.active {
+  padding: var(--settings-inset);
+  background: var(--bg-card);
+  border-radius: var(--apex-radius-xl);
+  box-shadow: var(--settings-raised), 0 0 0 1px var(--settings-border);
+}
+#settings-section-phone-sync [hidden] { display: none !important; }
+#settings-section-phone-sync[aria-busy] button { opacity: .58; cursor: progress; }
+
+.phone-sync-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--apex-space-4);
+  margin-top: var(--apex-space-4);
+  color: var(--settings-muted);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.phone-sync-body > button { align-self: start; }
+.phone-sync-body strong { color: var(--text); font-size: 14px; font-weight: 600; }
+.phone-sync-body summary { cursor: pointer; color: var(--kb-theme-ink); font-weight: 550; }
+.phone-sync-body details :is(p, code, .phone-sync-actions) { margin-top: var(--apex-space-2); }
+.phone-sync-body code {
+  display: block;
+  font: 13px/1.55 ui-monospace, monospace;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.phone-sync-row, .phone-sync-panel, .phone-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--apex-space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+.phone-sync-panel {
+  gap: var(--apex-space-5);
+  padding: var(--apex-space-4);
+  border-radius: var(--apex-radius-lg);
+  background: var(--settings-panel);
+}
+.phone-sync-info, .phone-sync-qr { display: grid; min-width: 0; gap: var(--apex-space-1); }
+.phone-sync-info { flex: 1 1 208px; }
+.phone-sync-qr { width: min(180px, 100%); justify-items: center; font-variant-numeric: tabular-nums; margin-inline: auto; }
+.phone-sync-qr img {
+  width: 100%;
+  aspect-ratio: 1;
+  /* A uniformly bright quiet zone is needed in dark appearance as well. */
+  background: white;
+  border-radius: var(--apex-radius-md);
+  image-rendering: pixelated;
+}
+.phone-sync-actions { justify-content: flex-start; gap: var(--apex-space-2); }
+#phone-sync-error, #phone-sync-list .phone-sync-danger { color: var(--settings-danger); }
+#phone-sync-error:empty { display: none; }
+#phone-sync-cert { margin-top: var(--apex-space-2); }
+#phone-sync-url { user-select: text; font-variant-numeric: tabular-nums; }
+#phone-sync-list .phone-sync-row {
+  border-bottom: 1px solid var(--settings-border);
+  padding-block: var(--apex-space-3);
+}
+#phone-sync-list span { font-variant-numeric: tabular-nums; }
+#phone-sync-authorized p { margin-top: var(--apex-space-2); }

@@ -19,7 +19,7 @@ from fastapi import HTTPException
 
 from . import case_files as cf
 from .case_automation import get_case_folder_names
-from .case_folder_materials import _check_office, _copy, _manifest, selection
+from .case_folder_materials import _check_office, _copy, _key, _manifest, selection
 from .case_visualization import _stat_version
 from .file_vision import render_page
 from .workbuddy_tasks import MiB, _PDF_LOCK, _check, _jpeg
@@ -79,8 +79,17 @@ class Scope:
                         "SELECT b.real_path FROM case_manager_folder_bindings b JOIN case_manager_cases c ON c.id=b.case_id "
                         "WHERE b.case_id=? AND COALESCE(c.source_status,'active') IN ('active','archived')", (self.case_id,)
                     ).fetchone()
-                _check(row and row[0] == str(self.root)
-                       and get_case_folder_names(db, self.root)["ai_answer"] == self.output, CHANGED, 409)
+                _check(row and row[0] == str(self.root), "案件目录绑定已变化，请在 Stella 重新选材。", 409)
+                # Renaming the output folder does not change the frozen inputs. Never
+                # expose an entry that now overlaps the reserved output name, though.
+                output = get_case_folder_names(db, self.root)["ai_answer"]
+                if output != self.output:
+                    reserved = _key(output)
+                    overlap = any(_key(part) == reserved
+                                  for entry in self.entries.values()
+                                  if entry.relative.partition("/")[0] not in self.folders
+                                  for part in entry.relative.split("/"))
+                    _check(not overlap, "工作成果目录与已选材料重名，请在 Stella 重新选材。", 409)
             if item:
                 root, source = self.source(item)
                 path = root / source.relative

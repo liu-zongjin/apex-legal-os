@@ -64,14 +64,72 @@ window.StellaTaskProgress = (() => {
     if (draft.claims?.length) detail.append(node('strong','请求事项'));
     for (const c of draft.claims || []) detail.append(node('p',[c.claim_code,c.claim_text,values(c)].filter(Boolean).join(' ')));
     if (draft.memo) detail.append(node('p',draft.memo));
-    detail.append(node('p','请对照原文核对以上内容。确认后才会新建案件，材料原件需另行归档。'));
+    detail.append(node('p','确认后会按以上信息新建案件。请核对我方委托人，选错会影响案件关联。不确认就不会建案，材料原件需另行归档。'));
     actions.append(confirm);
   }
-  function approvalPreview(item) {
+  function approvalInfo(item) {
+    const {native,fields,title} = item.approval;
+    if (native) return fields['说明'] || {
+      title:'是否允许这次操作？', action:title, risk:'无法核实完整影响。如不清楚用途，请拒绝。',
+      refusal:'不会授予这项权限，依赖它的步骤可能无法完成。', button:'确认授权'
+    };
+    if (fields.filing_draft) return {
+      title:'将立案草稿保存到本机？', action:'保存后可在立案页面继续修改，不会写入一张网。',
+      risk:'识别结果可能有误，请核对当事人、金额和附件。', refusal:'这份草稿不会保存，需要重新交回才能使用。', button:'确认保存本地草稿'
+    };
+    const linked = fields.case_id && fields.case_id === item.case_id && item.subject ? '“'+item.subject+'”' : '下方案件';
+    if (item.kind === 'add_todo') return {
+      title:'添加这条待办？', action:'将在 Stella 新增一条待办'+(fields.case_id ? '，关联'+linked : '')+'。',
+      risk:'请核对事项和提醒时间，以免遗漏期限或收到错误提醒。', refusal:'不会添加待办，也不会安排这次提醒。', button:'添加待办'
+    };
+    if (item.kind === 'archive') return {
+      title:'将这份材料归档到案件？', action:'把下方文件保存到'+linked+'。',
+      risk:'选错案件会把材料放入其他案件的档案。请核对案名和文件名。', refusal:'这份文件不会归档，已经归档的材料保留。', button:'确认归档'
+    };
+    if (item.kind === 'save_article' || item.kind === 'notes') {
+      const visit = fields.url && !fields.source_id;
+      const save = !visit || fields.content;
+      if (visit) return {
+        title:save?'访问网页并收录文章？':'允许读取这篇网页？',
+        action:'Stella 会访问下方网址获取原文。'+(save?'若网页内容不完整，可能按提供的正文直接入库。':'保存到知识库前会另请你确认。'),
+        risk:'网站会收到访问请求。请检查网址是否包含私人信息或登录凭证。',
+        refusal:'不会访问这个网址，无法通过该链接收录文章。', button:save?'访问并收录':'读取网页'
+      };
+      return {title:'收录到知识库？', action:'将'+(fields.source_id?'刚读取的原文和下方分析':'下方内容')+'存入本机知识库。',
+        risk:'收录后可被检索和引用。请核对来源，并确认内容适合留存。', refusal:'本次内容不会写入知识库。', button:'确认收录'};
+    }
+    return {title, action:'Stella 将保存下方内容。', risk:'请核对内容和保存位置。', refusal:'本次内容不会保存。', button:'确认保存'};
+  }
+  function approvalPreview(item, info=approvalInfo(item)) {
+    const panel = node('div','','cx-decision');
+    const row = (label,text) => {
+      const part = node('div','','cx-decision-row');
+      part.append(node('strong',label),node('span',text));
+      panel.append(part);
+    };
+    if (info.scope) panel.append(node('small',info.scope));
+    row('要做什么',info.action);
+    if (info.targets?.length) {
+      const list = node('ul');
+      for (const target of info.targets) list.append(node('li',target));
+      panel.append(list);
+    }
+    if (info.plugin) row('插件原话',info.plugin);
+    if (info.reason) row('Codex 的说明',info.reason);
+    row('可能的风险',info.risk);
+    row('如果拒绝',info.refusal);
     if (item.approval.native) {
-      const preview = node('div','','cx-preview');
-      preview.append(node('pre',item.approval.fields['操作详情']));
-      return preview;
+      if (info.command) {
+        const command = node('code',info.command,'cx-command');
+        command.tabIndex = 0;
+        command.setAttribute('aria-label','实际请求内容');
+        panel.append(command);
+      }
+      const more = node('details','','cx-request-details');
+      more.append(node('summary','查看技术详情'),node('pre',item.approval.fields['操作详情']));
+      panel.classList.add('cx-preview');
+      panel.append(more);
+      return panel;
     }
     const filing = window.StellaFilingReview;
     const labels = {...fieldLabels, ...filing.labels, title:'标题', remind_at:'提醒时间', case_id:'关联案件编号',
@@ -124,7 +182,7 @@ window.StellaTaskProgress = (() => {
     }
     for (const [key,value] of Object.entries(item.approval.fields)) {
       if (key !== 'filing_draft') {
-        field(preview,key,value);
+        if (key !== 'source_id' && key !== 'offset') field(preview,key,value);
         continue;
       }
       const {review_notes=[], ...details} = value;
@@ -132,7 +190,8 @@ window.StellaTaskProgress = (() => {
       if (decisions.length) field(preview,'review_notes',decisions);
       field(preview,key,details);
     }
-    return preview;
+    panel.append(preview);
+    return panel;
   }
 
   const retryText = '请沿用本次材料，按上次校验结果修正并重新交回立案草稿，供我核对。';
@@ -157,9 +216,8 @@ window.StellaTaskProgress = (() => {
     if (task.state === 'failed') return stage('任务未完成',task.result || '请在任务中心查看详情。');
     if (task.state === 'cancelled') return stage('任务已取消','已停止本次任务，已保存的记录保留。');
     if (task.state === 'done') return stage(filing ? '正在打开本地立案草稿' : '案件已创建', '正在读取已保存的记录。');
-    if (task.state === 'review') return stage('请核对建案草稿','选择我方委托人，确认后才会创建案件。');
-    if (task.approval?.native) return stage(task.approval.title,'请核对完整请求。拒绝后 Codex 可以继续处理。');
-    if (task.approval) return stage('已收到立案草稿，待你核对','请核对下方信息和材料清单，再点「确认保存本地草稿」。保存后仍可修改，不会写入一张网。');
+    if (task.approval) return stage(approvalInfo(task).title,'请核对下方内容后再决定。');
+    if (task.state === 'review') return stage('请核对建案草稿','请核对我方委托人，选错会影响案件关联。不确认就不会创建案件。');
     if (filing && task.phase === '未收到草稿') return stage('未收到可核对的立案草稿',
       '本轮已结束。点「重新交回草稿」沿用本次材料。如需补充信息，可返回本次任务回复。');
     if (filing && task.phase === '已拒绝保存') return stage('未保存立案草稿','你已拒绝保存。本次没有写入一张网。');
@@ -205,7 +263,7 @@ window.StellaTaskProgress = (() => {
     host.classList.add('task-native');
     host.append(heading,list,updates,review,actions,message);
     let timer, stopped=false, saving=false, loading=false, known='', previous='', fileKey='', delay=1000;
-    let version=0, whole=false, files=[], filesVersion='';
+    let version=0, whole=false, files=[], filesVersion='', pending=null;
     const current = () => !stopped && frame.stellaTask === ref && host.isConnected;
     function stop() {
       if (stopped) return;
@@ -257,7 +315,7 @@ window.StellaTaskProgress = (() => {
         actions.replaceChildren(...original);
         message.textContent='';
       }));
-      message.textContent='取消后停止本次交接，已读取的内容和已保存的记录无法撤回。';
+      message.textContent='取消后停止本次交接，未保存的结果可能丢失。已读取的内容和已保存的记录无法撤回。选择继续保留，任务会维持原状。';
     }
     function showControls(task,key) {
       if (known === key) return;
@@ -265,12 +323,13 @@ window.StellaTaskProgress = (() => {
       actions.replaceChildren();
       review.replaceChildren();
       message.textContent='';
-      if (task.state === 'review' && task.draft) {
-        reviewCase(task.draft,review,fields=>act('confirm',fields));
-      } else if (task.approval) {
-        review.append(approvalPreview(task));
+      if (task.approval) {
+        const info = approvalInfo(task);
+        review.append(approvalPreview(task,info));
         const decide = allow => act('approve',{key:task.approval.key, allow});
-        actions.append(button('拒绝',()=>decide(false)), button(task.approval.native ? '确认本次操作' : '确认保存本地草稿',()=>decide(true),'primary'));
+        actions.append(button('拒绝',()=>decide(false)), button(info.button,()=>decide(true),'primary'));
+      } else if (task.state === 'review' && task.draft) {
+        reviewCase(task.draft,review,fields=>act('confirm',fields));
       } else if (task.kind === 'filing' && task.phase === '未收到草稿') {
         actions.append(button('重新交回草稿',()=>act('reply',retryFiling(task)),'primary'));
       }
@@ -359,7 +418,8 @@ window.StellaTaskProgress = (() => {
           files=task.files || [];
           filesVersion=task.file_version || '';
         }
-        if (task.approval_key && !task.approval && known === task.approval_key) task.approval={key:known};
+        if (task.approval_key && !task.approval && pending?.key === task.approval_key) task.approval=pending;
+        pending=task.approval || null;
         const signature = JSON.stringify([ref.launchError,task.state,task.phase,task.file_version,task.last_file,task.search_count,task.directory_read,task.model,task.revision,task.approval?.key]);
         if (message.dataset.retry) { message.textContent=''; delete message.dataset.retry; }
         if (signature !== previous) {
@@ -407,5 +467,5 @@ window.StellaTaskProgress = (() => {
     if (info.files.length) rows.push('已选择 '+info.files.length+' 份材料');
     return rows.filter((text,i) => text!==rows[i-1]);
   }
-  return {watch,renderReview,approvalPreview,entries,retryFiling};
+  return {watch,renderReview,approvalInfo,approvalPreview,entries,retryFiling};
 })();

@@ -1,4 +1,5 @@
 """Anonymous App Server exchanges over the real task/permissions routes."""
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import queue
@@ -102,11 +103,14 @@ class CodexTests(unittest.TestCase):
         self.fixture = connector.WorkBuddyConnectorTests()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
-        self.client = self.enterContext(self.fixture.client)
+        # The Python 3.8 autosave regression also runs on the desktop interpreter.
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.client = stack.enter_context(self.fixture.client)
         self.headers = {"Origin": self.fixture.origin, "X-Stella-Tasks": "1"}
         self.server = Server()
-        self.enterContext(patch("backend.codex_tasks.AppServer", return_value=self.server))
-        self.enterContext(patch("backend.codex_tasks.executable", return_value="fixture"))
+        stack.enter_context(patch("backend.codex_tasks.AppServer", return_value=self.server))
+        stack.enter_context(patch("backend.codex_tasks.executable", return_value="fixture"))
 
     def grant(self, **permissions):
         r = self.client.put("/api/codex/settings", json={"knowledge":False,**permissions}, headers=self.headers)
@@ -169,6 +173,10 @@ class CodexTests(unittest.TestCase):
         doc.sections[0].header.paragraphs[0].text="示例律所"
         doc.add_paragraph("已支付，见[[E1]]。")
         doc.save(work/"答辩.docx")
+        self.assertIn("stella_preview_document", self.server.tool_names)
+        with patch("backend.task_document_preview._render", return_value={}):
+            self.server.tool("stella_preview_document",task_id=self.key,filename="答辩.docx")
+            self.assertEqual(self.tool_result()["preview"], "structure")
         result=dict(documents=[dict(kind="response",file="答辩.docx",skill_used="匿名写作")],
             evidence=[dict(id="E1",name="付款回单",source="A1",purpose="已付款")])
         self.server.tool("stella_submit_task",task_id=self.key,result=json.dumps(result))
@@ -183,6 +191,57 @@ class CodexTests(unittest.TestCase):
         self.assertIn("我方证据1",final.paragraphs[0].text)
         cross=self.client.post("/api/workbuddy/tasks/pleading-download",headers=self.headers,json=args)
         self.assertNotEqual(cross.status_code,200)
+
+    def test_native_pleading_case_autosave_python38(self):
+        from pathlib import PurePath
+        from backend import case_automation
+        from tests.test_pleadings import sample
+        self.grant(cases=True)
+        self.headers.update({"X-Stella-Codex-Mode":"native", "X-Stella-Materials":"originals-v1",
+                             "X-Stella-Retention":"always"})
+        db, root = self.fixture.get_db, self.fixture.runtime.resolve()
+        with db() as conn:
+            conn.execute("CREATE TABLE app_preferences(preference_key TEXT PRIMARY KEY,value_json TEXT,updated_at TEXT)")
+        case_automation.ensure_case_automation_schema(db)
+        case_automation.bind_case_folder(db, 1, str(root), root, root.stat())
+        self.key = ""
+        ctx = self.post("pleading-context", case_id=1)
+        opts = dict(items=[dict(kind="defence")], identity="示例被告", stage="一审",
+                    binding=ctx["binding"], output=ctx["output"], autosave=True)
+        self.start(case_id=1, options=json.dumps(dict(pleadings=opts)))
+        work = Path(self.server.start_params["cwd"])
+        (work / "答辩.docx").write_bytes(sample("示例答辩意见。"))
+        result = dict(documents=[dict(kind="defence", file="答辩.docx")])
+        # Python 3.8 has relative_to only. On 3.12 its implementation calls is_relative_to
+        # internally, so delegate to an unpatched PurePath for that operation.
+        def relative_to(path, *args, **kwargs):
+            return Path(PurePath(path).relative_to(*args, **kwargs))
+
+        with patch.object(Path, "relative_to", relative_to), \
+                patch.object(Path, "is_relative_to", create=True, side_effect=AttributeError):
+            self.server.tool("stella_submit_task", task_id=self.key, result=json.dumps(result))
+            task = self.wait(lambda t: t["state"] in ("failed", "done"))
+            self.assertEqual(task["state"], "done", task.get("result"))
+            self.assertEqual(self.tool_result()["state"], "done")
+            self.server.complete()
+            info = self.wait(lambda t: not t["running"])["draft_result"]
+            self.assertTrue(info["saved"], info.get("save_error"))
+            name = info["documents"]["defence"]["file"]
+            args = dict(case_id=1, version_id=info["id"])
+            self.assertEqual(self.post("pleading-load", **args)["destination"], info["destination"])
+            download = self.client.post("/api/codex/tasks/pleading-download", headers=self.headers,
+                                        json=dict(args, file=name))
+            self.assertEqual(download.status_code, 200)
+            self.assertEqual(download.content, (root / info["destination"] / name).read_bytes())
+        self.grant(cases=True, knowledge=True)
+        row, = self.post("history", case_id=1, omit_active=True)["items"]
+        self.key = row["id"]
+        copy = self.post("saved")
+        self.assertEqual(copy["draft_version"], args)
+        self.assertNotIn(str(work), str(copy))
+        self.assertIsNone(copy["expires"])
+        self.key = ""
+        self.assertEqual(self.post("pleading-load", **copy["draft_version"])["id"], info["id"])
 
     def test_native_pdf_split_whole_bundle(self):
         from tests.test_workbuddy_tasks import scanned_bundle
@@ -340,6 +399,91 @@ class CodexTests(unittest.TestCase):
         self.assertEqual(saved["chat"], [dict(who="user", text="请核对"),
                                          dict(who="codex", text="正在复核", phase="commentary")])
 
+    def test_preview_substitutes_for_local_command_without_shell_grant(self):
+        from docx import Document
+        self.grant()
+        self.headers["X-Stella-Codex-Mode"] = "native"
+        self.start()
+        work = Path(self.server.start_params["cwd"])
+        self.assertIn("stella_preview_document", self.server.start_params["developerInstructions"])
+        doc = Document()
+        doc.add_paragraph("匿名文书")
+        doc.save(work/"二审答辩状.docx")
+        raw = 'qlmanage -p -o "$PWD" 二审答辩状.docx'
+        request = dict(command=f"/bin/zsh -lc '{raw}'", cwd=str(work), itemId="local",
+                       environmentId="local", reason="生成本地预览，核对分页",
+                       commandActions=[dict(type="unknown",command=raw)],
+                       proposedExecpolicyAmendment=["/bin/zsh", "-lc", raw], availableDecisions=["accept","decline"])
+        self.server.emit("item/started", item=dict(id="local", type="commandExecution"))
+        with patch("backend.task_document_preview._render", return_value=dict(
+                preview="thumbnail", note="仅首页", image_jpeg="YWJj")) as render:
+            self.server.emit("item/commandExecution/requestApproval","local-check",**request)
+            self.assertEqual(self.server.responses.get(timeout=3), {"decision":"decline"})
+            self.server.emit("item/completed", item=dict(id="local", type="commandExecution", status="declined"))
+            self.assertEqual(render.call_count, 1)
+            self.server.tool("stella_preview_document", task_id=self.key, filename="二审答辩状.docx")
+            result = self.server.responses.get(timeout=3)
+            self.assertTrue(result["success"])
+            self.assertEqual(result["contentItems"][1]["imageUrl"], "data:image/jpeg;base64,YWJj")
+            self.assertEqual(render.call_count, 1)
+        task = self.post("details")
+        self.assertFalse(task.get("approval") or task.get("files_ready"))
+        self.assertTrue(any("仅首页" in line["text"] for line in task["chat"]))
+        self.assertNotIn("declined", str(task["chat"]))
+        self.assertEqual([p.name for p in work.iterdir()], ["二审答辩状.docx"])
+        self.server.tool("stella_preview_document", task_id="other", filename="二审答辩状.docx")
+        self.tool_result(False)
+        for change in [dict(cwd=str(work.parent)),dict(command=raw+" && echo extra"),
+                       dict(kind="humanCommand"),dict(kind="writeStdin"),
+                       dict(command=raw.replace("二审", "../二审")), dict(environmentId="remote"),
+                       dict(command=raw.replace("二审", "$(echo extra)")),
+                       dict(additionalPermissions={"fileSystem":{"write":["/other"]}}),
+                       dict(networkApprovalContext={"host":"example.invalid","protocol":"https"})]:
+            with self.subTest(change=change):
+                self.server.emit("item/commandExecution/requestApproval","check", **{**request,**change})
+                approval = self.wait(lambda t:t.get("approval"))["approval"]
+                info = approval["fields"]["说明"]
+                self.assertTrue(info["action"] and info["risk"] and info["refusal"])
+                if "networkApprovalContext" in change:
+                    self.assertIn("example.invalid",info["action"])
+                if change.get("kind") == "humanCommand":
+                    self.assertIn("本人",info["title"])
+                if change.get("kind") == "writeStdin":
+                    self.assertIn("输入",info["title"])
+                if "additionalPermissions" in change:
+                    self.assertIn("读写 /other",info["targets"])
+                self.post("approve", key=approval["key"], allow=False)
+                self.assertEqual(self.server.responses.get(timeout=2), {"decision":"decline"})
+
+    def test_only_explained_permission_scopes_can_be_granted(self):
+        from backend import codex_modes as modes
+        from unittest.mock import Mock
+        confirm, unsupported = Mock(), Mock()
+        root = dict(access="write",path=dict(type="special",value=dict(kind="root")))
+        method = "item/permissions/requestApproval"
+        for permissions in [dict(network={"enabled":False}),dict(fileSystem={"entries":[dict(root,access=["read"])]}),
+                            dict(fileSystem={"entries":[dict(root,path={"type":"unknown"})]}),
+                            dict(fileSystem={"read":["/work"],"newAccess":["/other"]})]:
+            result = modes.approval(method,dict(permissions=permissions),{},confirm,unsupported)
+            self.assertEqual(result,dict(permissions={},scope="turn"))
+        self.assertFalse(confirm.called)
+        self.assertEqual(unsupported.call_count,4)
+        perms = dict(fileSystem=dict(entries=[root],read=["/work"]),network={"enabled":False})
+        self.assertEqual(modes.approval(method,dict(permissions=perms),{},confirm,unsupported),
+                         dict(permissions=perms,scope="turn"))
+        info = confirm.call_args.args[1]["说明"]
+        self.assertEqual(info["targets"],["读取 /work","读写 整个文件系统"])
+        self.assertIn("删除",info["risk"])
+        self.assertNotIn("联网",info["title"])
+        modes.approval("item/commandExecution/requestApproval",dict(command="python\n-V"),{},confirm,unsupported)
+        info = confirm.call_args.args[1]["说明"]
+        self.assertNotIn("版本",info["action"])
+        self.assertEqual(info["command"],"python\n-V")
+        changes = [{"path":"旧稿.docx","kind":{"type":"delete"}},
+                   {"path":"初稿.docx","kind":{"type":"update","movePath":"修订稿.docx"}}]
+        modes.approval("item/fileChange/requestApproval",dict(itemId="files"),{"files":changes},confirm,unsupported)
+        self.assertEqual(confirm.call_args.args[1]["说明"]["targets"], ["删除 旧稿.docx","移动 初稿.docx 到 修订稿.docx"])
+
     def test_native_tools_approvals_and_files(self):
         self.grant()
         self.headers["X-Stella-Codex-Mode"] = "native"
@@ -366,11 +510,15 @@ class CodexTests(unittest.TestCase):
             self.post("approve", 409, key=approval["key"], allow=True)
         self.server.emit("item/permissions/requestApproval","rp", permissions={"network":{"enabled":True}})
         approval = self.wait(lambda t:t.get("approval"))["approval"]
+        self.assertIn("本轮", approval["fields"]["说明"]["scope"])
+        self.assertIn("联网", approval["fields"]["说明"]["risk"])
         self.post("approve", key=approval["key"], allow=False)
         self.assertEqual(self.server.responses.get(timeout=2), {"permissions":{}, "scope":"turn"})
         self.server.emit("mcpServer/elicitation/request","rm", mode="form",serverName="test",message="继续？",
                          requestedSchema={"type":"object","properties":{}})
         approval = self.wait(lambda t:t.get("approval"))["approval"]
+        self.assertIn("test", approval["fields"]["说明"]["action"])
+        self.assertEqual("继续？", approval["fields"]["说明"]["plugin"])
         self.post("approve", key=approval["key"], allow=True)
         self.assertEqual(self.server.responses.get(timeout=2), {"action":"accept","content":{}})
         self.server.emit("mcpServer/elicitation/request","reject", mode="url", serverName="test", url="https://example.invalid")
@@ -379,6 +527,7 @@ class CodexTests(unittest.TestCase):
         self.server.emit("item/started",item={"type":"fileChange","id":"change","changes":[{"path":"draft","diff":"test"}]})
         self.server.emit("item/fileChange/requestApproval","file",itemId="change")
         approval = self.wait(lambda t:t.get("approval"))["approval"]
+        self.assertEqual(["更改 draft"], approval["fields"]["说明"]["targets"])
         self.assertIn("draft", str(approval))
         self.assertNotIn("draft", str(self.post("details")["chat"]))
         self.post("approve",key=approval["key"],allow=False)
@@ -504,6 +653,7 @@ class CodexTests(unittest.TestCase):
         self.start()
         self.assertEqual(self.post("details")["mode"],"isolated")
         self.assertNotIn("stella_return_files", self.server.tool_names)
+        self.assertNotIn("stella_preview_document", self.server.tool_names)
         self.post("interrupt")
         self.headers["X-Stella-Codex-Mode"]="native"
         response=self.start(**data)
@@ -742,6 +892,113 @@ class CodexTests(unittest.TestCase):
         self.assertNotIn("live_id", self.post("saved"))
         self.assertFalse(self.post("search", query=query)["items"])
 
+    def test_retained_progress_survives_session_loss_without_replaying_approval(self):
+        self.grant()
+        self.headers.update({"X-Stella-Retention": "always", "X-Stella-Codex-Mode": "native"})
+        self.start()
+        self.server.emit("item/completed", item=dict(type="agentMessage", id="progress",
+                                                       phase="commentary", text="已完成初步核对"))
+        work = self.server.start_params["cwd"]
+        self.server.emit("item/commandExecution/requestApproval", "req", command="python -V", cwd=work)
+        task = self.wait(lambda t: t.get("approval"))
+        key = task["snapshot_id"]
+        self.assertNotIn("saved_id", task)
+        self.assertFalse(self.post("history")["items"])
+        headers = dict(self.headers, **{"X-Stella-Recent": "1"})
+        for _ in range(2):
+            recent = self.client.get("/api/codex/tasks", headers=headers).json()
+            self.assertFalse(recent["past"])
+            self.assertEqual(recent["items"][0]["record_id"], key[:32])
+        self.grant(knowledge=True)
+        recent = self.client.get("/api/codex/tasks", headers=headers).json()
+        self.assertFalse(recent["items"])
+        row, = recent["past"]
+        self.assertEqual((row["record_id"], row["state"]), (task["record_id"], "failed"))
+        self.assertFalse(self.post("history", state="done")["items"])
+        found, = self.post("history", state="failed", query="初步核对")["items"]
+        self.assertTrue(found["interrupted"])
+        self.assertEqual(found["id"], key)
+        old_id, self.key = self.key, key
+        saved = self.post("saved")
+        self.assertTrue(saved["interrupted"])
+        self.assertEqual(saved["request"], "虚构任务内容")
+        self.assertEqual(saved["chat"], [{"who":"codex","phase":"commentary","text":"已完成初步核对"}])
+        for private in (old_id, task["approval"]["key"], "python -V", work, "live_id", "thread", "approval"):
+            self.assertNotIn(private, str(saved))
+        self.post("modify", status=409, op="share", value=True, revision=saved["revision"])
+        self.post("modify", op="delete")
+        self.assertFalse(self.post("history")["items"])
+        self.assertEqual(self.server.turn, 1)
+
+    def test_delivery_saved_before_turn_end_and_no_duplicates_after_final_text(self):
+        self.grant()
+        self.headers["X-Stella-Retention"] = "7"
+        self.start()
+        key = self.post("details")["snapshot_id"]
+        self.server.tool("stella_submit_task", task_id=self.key, result="刚刚交回的正文")
+        self.tool_result()
+        active = self.post("details")
+        self.assertTrue(active["running"])
+        self.assertEqual(active["saved_id"], key)
+        self.key = key
+        copy = self.post("saved")
+        self.key = active["id"]
+        self.assertEqual(copy["result"], "刚刚交回的正文")
+        self.assertFalse(copy["interrupted"])
+        self.assertIsNotNone(copy["expires"])
+        self.server.emit("item/completed", item=dict(type="agentMessage", id="end",
+                                                     phase="final_answer", text="已交回"))
+        self.server.complete()
+        self.wait(lambda t: not t["running"])
+        self.assertFalse(self.post("history", omit_active=True)["items"])
+        self.grant(knowledge=True)
+        item, = self.post("history", state="done")["items"]
+        self.assertEqual(item["id"], key)
+        self.key = key
+        self.assertEqual(self.post("saved")["chat"][-1]["text"], "已交回")
+
+    def test_unretained_progress_stays_temporary_even_after_waiting_for_user(self):
+        self.headers["X-Stella-Retention"] = "temporary"
+        self.grant()
+        self.start()
+        self.server.emit("item/agentMessage/delta", itemId="q", delta="临时澄清问题")
+        self.server.complete()
+        self.assertNotIn("snapshot_id", self.wait(lambda t: not t["running"]))
+        self.grant(knowledge=True)
+        self.assertFalse(self.post("history")["items"])
+
+    def test_previous_result_schema_keeps_history_and_supports_new_progress(self):
+        import sqlite3
+        from backend.task_results import Results
+        from backend.workbuddy_activity import Activity
+        store = Results(Activity(self.fixture.runtime, "Codex"))
+        self.addCleanup(store.close)
+        store.path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(str(store.path))
+        self.addCleanup(db.close)
+        old = dict(created_at="2026-01-01", kind="custom", title="旧任务", request="要求", names=[],
+                   result="原有成果", case=None, chat=[])
+        key = "a" * 64
+        with db:
+            db.execute("""CREATE TABLE results (id TEXT PRIMARY KEY, owner TEXT, created TEXT, kind TEXT,
+                       title TEXT, subject TEXT, document TEXT, expires INTEGER, star INTEGER DEFAULT 0,
+                       shared TEXT DEFAULT '')""")
+            db.execute("INSERT INTO results VALUES (?,?,?,?,?,?,?,NULL,1,'')",
+                       (key, "owner", old["created_at"], "custom", old["title"], "", json.dumps(old)))
+        existing, = store.search("owner", {"state":"done"}, history=True)["items"]
+        self.assertEqual(store.search("owner", {"query":"原有 成果"}, history=True)["items"], [existing])
+        self.assertTrue(existing["star"])
+        self.assertEqual(store.get("owner", key)["result"], old["result"])
+        fresh = dict(old, account="owner", id="test", state="reading", keep="30", result="")
+        store.checkpoint(fresh)
+        self.assertEqual(len(store.search("owner", {}, history=True)["items"]), 2)
+        self.assertEqual(len(store.search("owner", {})["items"]), 1)
+        self.assertFalse(store.search("another", {}, history=True)["items"])
+        self.assertTrue(store.get("owner", fresh["snapshot_id"])["interrupted"])
+        with db:
+            db.execute("UPDATE results SET expires=1 WHERE id=?", (fresh["snapshot_id"],))
+        self.assertEqual([i["id"] for i in store.recent("owner", 9)], [key])
+
     def test_recent_tasks_survive_session_and_follow_account(self):
         headers = {**self.headers, "X-Stella-Recent":"1"}
         def recent():
@@ -877,6 +1134,40 @@ class CodexTests(unittest.TestCase):
         self.assertEqual(self.wait(lambda t:not t["running"])["case_opened"], 1)
         self.grant(knowledge=True, cases=True)
         self.post("details", 404)
+
+    def test_default_history_outlasts_material_access_and_excludes_files(self):
+        from backend.task_local_folders import scan
+        self.grant()
+        self.key = ""
+        self.headers["X-Stella-Materials"] = "originals-v1"
+        root = self.fixture.runtime / "示例目录"
+        root.mkdir()
+        (root / "原件.txt").write_text("原件专有内容", encoding="utf-8")
+        with patch("backend.task_local_folders.choose", return_value=scan(root)):
+            selected = self.post("folder-select")
+        self.start(options=json.dumps(dict(local_folders=[dict(selection=selected["selection"])])))
+        details = self.post("details")
+        self.assertTrue(7100 < details["remaining"] <= 7200)
+        self.assertEqual(details["keep"], "always")
+        preview = self.post("storage", op="preview", filters={})
+        self.assertEqual((preview["count"], preview["busy"]), (0, 1))
+        self.server.tool("stella_read_case_material", task_id=self.key, action="document", file_id=1)
+        self.assertEqual(self.tool_result()["text"], "原件专有内容")
+        self.server.tool("stella_submit_task", task_id=self.key, result="核验完成")
+        self.tool_result()
+        self.server.complete()
+        self.wait(lambda t: not t["running"])
+        with patch("backend.workbuddy_tasks.time.monotonic", return_value=time.monotonic() + 7201):
+            self.post("details", 404)
+            self.post("reply", 404, text="再次调用原件")
+            row, = self.post("history", query="核验")["items"]
+            self.assertIsNone(row["expires"])
+            self.assertNotIn("live_id", row)
+            self.key = row["id"]
+            saved = self.post("saved")
+        self.assertEqual(saved["result"], "核验完成")
+        for value in ("原件专有内容", selected["selection"], str(root)):
+            self.assertNotIn(value, str(saved))
 
     def test_isolated_local_folder_only_and_separate_agent_tickets(self):
         from backend.task_local_folders import scan
@@ -1557,6 +1848,34 @@ class CodexTests(unittest.TestCase):
         self.assertIn("turn/interrupt",self.server.calls)
         self.assertEqual(self.post("details")["state"],"cancelled")
         self.post("reply",409,text="不能继续")
+
+    def test_archive_approves_only_new_valid_writes(self):
+        self.grant(add_material=True, cases=True)
+        reply = self.client.post("/api/codex/tasks",headers=self.headers,
+            data=dict(kind="archive",text="归档",case_id="1"),
+            files=[("file",("一.txt",b"one")),("file",("二.txt",b"two"))])
+        self.assertEqual(reply.status_code,200,reply.text)
+        self.key = reply.json()["id"]
+        first, second = self.tool_result()["files"]
+        def send(item, case_id=1):
+            self.server.tool("stella_add_material", case_id=case_id, **item)
+        send(first,2)
+        self.tool_result(False)
+        send(first)
+        approval = self.wait(lambda t:t["approval"])["approval"]
+        self.assertEqual(approval["fields"],dict(case_id=1,filename="一.txt"))
+        self.post("approve",key=approval["key"],allow=True)
+        self.tool_result()
+        send(first)
+        self.assertTrue(self.tool_result()["replayed"])
+        send(dict(first,filename=second["filename"]))
+        self.tool_result(False)
+        send(second)
+        next_approval = self.wait(lambda t:t["approval"])["approval"]
+        self.assertNotEqual(approval["key"], next_approval["key"])
+        self.post("approve",key=next_approval["key"],allow=False)
+        self.tool_result(False)
+        self.assertEqual(self.fixture.action.call_count,1)
 
     def test_approval_is_bound_to_one_operation(self):
         self.grant(create_todo=True)

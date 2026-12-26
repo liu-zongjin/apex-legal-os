@@ -30,3 +30,8 @@ jobs:
         run: npm run build:frontend -- --check
       - name: Run source and governance checks
         run: python scripts/apex_guard.py fast
+      - name: Verify drafting, saving and reopening with the release Python
+        run: >-
+          python -m unittest
+          tests.test_pleadings.DraftTests.test_client_role_named_destination_and_permission_scope
+          tests.test_pleadings.DraftTests.test_draft_reorder_supplement_and_accept

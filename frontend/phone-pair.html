@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-title" content="Stella">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <script src="/static/color-theme.js?v=9"></script>
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
+  <title>连接电脑 · Stella</title>
+  <style>
+    :root { color-scheme: light dark; --bg:#f3f4f7; --paper:white; --text:#182337; --detail:#536075; --accent:#921e24; --tint:#f8eeef; }
+    * { box-sizing:border-box }
+    body { margin:0; padding: max(24px,env(safe-area-inset-top)) 18px max(24px,env(safe-area-inset-bottom));
+      background:var(--bg); color:var(--text); min-height:100vh; min-height:100dvh; font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+      display:grid; place-items:center }
+    main { border-radius:28px; width:min(100%,374px); padding:32px 24px; background:var(--paper); box-shadow:0 8px 28px #1823370a; text-align:center }
+    svg { width:46px; height:46px; color:var(--accent); margin-bottom:12px }
+    h1 { margin:0; font-size:23px; letter-spacing:-.02em }
+    p { margin:12px 0 0; color:var(--detail); font-size:15px }
+    button { width:100%; margin-top:22px; padding:13px; border:0; border-radius:16px; color:var(--paper); background:var(--accent); line-height:1.4; font-family:inherit; font-size:17px; font-weight:600 }
+    button:disabled { opacity:.65 }
+    #reconnect { text-align:left; margin-top:18px; color:var(--detail); font-size:15px }
+    #reconnect ol { padding-left:1.4em; margin:0 0 14px }
+    #reconnect li + li { margin-top:6px }
+    #pair-link { width:100%; padding:12px 14px; border-radius:14px; font:inherit; font-size:16px;
+      border:1px solid color-mix(in srgb,var(--detail) 26%,transparent); background:var(--bg); color:transparent; caret-color:var(--accent) }
+    #pair-link::placeholder { color:var(--detail); opacity:1 }
+    #pair-link:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+    #paste-status { margin-top:6px; color:var(--accent); font-size:14px }
+    #paste-status:empty { display:none }
+    #host { font-size:14px; font-variant-numeric:tabular-nums; margin-top:18px; color:var(--detail) }
+    small { display:block; color:var(--detail); margin:24px 0 0; border-top:1px solid color-mix(in srgb,var(--detail) 14%,transparent); padding-top:18px }
+    @media (prefers-color-scheme:dark) { :root { --bg:#11151c;--paper:#1e2530;--text:#f1f4f8;--detail:#b2bed0;--accent:#f8a2a6;--tint:#36262f } }
+  </style>
+</head>
+<body>
+  <main aria-live="polite">
+    <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+      <path d="M25 34H7a4 4 0 0 1-4-4V11a4 4 0 0 1 4-4h29a4 4 0 0 1 4 4v3M20 34v6M12 40h12"/>
+      <rect x="29" y="18" width="16" height="25" rx="4"/><path d="M36 39h2"/>
+    </svg>
+    <h1 id="heading">连接电脑上的 Stella</h1>
+    <p id="message">确认后可查看和编辑案件、日程和知识笔记。手机会保存案件摘要和待同步内容，供离线使用。</p>
+    <div id="host"></div>
+    <div id="reconnect" hidden>
+      <ol>
+        <li>在电脑的「设置 → 手机同步」中点「添加设备」或「重新生成二维码」。</li>
+        <li>用手机相机扫描新二维码，选择「复制链接」。</li>
+        <li>回到这里，长按下方输入框粘贴，再点「确认连接」。</li>
+      </ol>
+      <input id="pair-link" type="text" inputmode="url" placeholder="长按粘贴配对链接" aria-label="粘贴配对链接"
+             aria-describedby="paste-status" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <div id="paste-status" role="status"></div>
+    </div>
+    <button id="confirm" type="button" hidden>确认连接</button>
+    <small>首次连接和同步时，两台设备需连接同一可信网络，电脑需运行 Stella。</small>
+  </main>
+  <script>
+    const heading = document.getElementById('heading');
+    const message = document.getElementById('message');
+    let ticket = location.hash.slice(1);
+    history.replaceState(null, '', '/phone-pair');
+    const button = document.getElementById('confirm');
+    const reconnect = document.getElementById('reconnect');
+    const link = document.getElementById('pair-link');
+    const status = document.getElementById('paste-status');
+    const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+
+    function offerPaste() {
+      heading.textContent = '连接主屏幕上的 Stella';
+      message.textContent = '这个应用需要单独连接电脑。配对链接仅供本人使用，2 分钟内有效。';
+      reconnect.hidden = false;
+      button.hidden = false;
+      button.disabled = true;
+      const prefix = location.origin + '/phone-pair#';
+      link.oninput = () => {
+        const value = link.value;
+        link.value = '';
+        const token = value.slice(prefix.length);
+        ticket = value.startsWith(prefix) && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : '';
+        button.disabled = !ticket;
+        status.textContent = ticket ? '已粘贴，请确认连接 ' + location.hostname : '请粘贴这台电脑生成的完整配对链接。';
+        if (ticket) link.blur();
+      };
+    }
+
+    if (!ticket) {
+      heading.textContent = standalone ? '正在检查连接…' : '请重新扫码配对';
+      message.textContent = standalone ? '请保持电脑运行 Stella。' : '打开电脑端的「设置 → 手机同步」，用手机相机扫描新二维码。';
+      // Direct navigation after a revoked/expired cookie bypasses the open
+      // page's change poll. Retire the snapshot, preserving unsent drafts.
+      fetch('/api/phone-sync/changes', {cache:'no-store', signal: AbortSignal.timeout(12000)}).then(response => {
+        if (response.ok) return location.replace('/');
+        if (response.status !== 401) throw new Error();
+        // Offer pairing only if this browser has no current grant.
+        if (standalone) offerPaste();
+        if (!('indexedDB' in window)) return;
+        const db = indexedDB.open('stella-phone-offline');
+        db.onupgradeneeded = () => db.transaction.abort();
+        db.onsuccess = () => {
+          db.result.transaction('records','readwrite').objectStore('records').delete('active');
+          db.result.close();
+        };
+      }).catch(() => {
+        if (!standalone || !reconnect.hidden) return;
+        heading.textContent = '未能检查连接';
+        message.textContent = '请检查两台设备的网络连接，再重新打开 Stella。';
+      });
+    } else {
+      document.getElementById('host').textContent = location.hostname;
+      button.hidden = false;
+    }
+    button.onclick = async () => {
+      if (!ticket || button.disabled) return;
+      const token = ticket;
+      ticket = '';
+      button.disabled = link.disabled = true;
+      button.textContent = '连接中…';
+      try {
+        const response = await fetch('/phone-pair/confirm', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ token }),
+          cache:'no-store', credentials:'same-origin', signal: AbortSignal.timeout(12000)
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ready) throw new Error(data.detail || '请重新扫码。');
+        location.replace('/');
+      } catch (error) {
+        const detail = error.name === 'Error' ? error.message : '请检查两台设备的网络连接，重新扫码后再试。';
+        if (!reconnect.hidden) {
+          link.disabled = false;
+          status.textContent = detail;
+          button.textContent = '确认连接';
+        } else {
+          button.hidden = true;
+          heading.textContent = '未能连接';
+          message.textContent = detail;
+        }
+      }
+    };
+  </script>
+</body>
+</html>

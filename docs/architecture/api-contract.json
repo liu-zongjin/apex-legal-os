@@ -4608,6 +4608,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/storage/files",
+      "source": "backend/storage_routes.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/storage/history-backups",
       "source": "backend/storage_routes.py"
     },

@@ -3,6 +3,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import os
 import threading
 from pathlib import Path
@@ -83,14 +84,24 @@ def logo_bytes(root):
     return output.getvalue()
 
 
-def icon_bytes(root, size):
-    brand = read_brand(root)
-    if brand['logo']:
-        source = decode_logo(brand['logo'])
+def icon_bytes(root, size, *, bundled=False):
+    if bundled:
+        # Installation requests may have no device cookie. Never read an
+        # installation's private branding for these public LAN resources.
+        with Image.open(Path(root) / 'frontend/distribution-brand.png') as artwork:
+            source = artwork.convert('RGBA')
+    else:
+        brand = read_brand(root)
+        source = decode_logo(brand['logo']) if brand['logo'] else None
+    if source is not None:
         bounds = source.getbbox()
         if bounds:
             source = source.crop(bounds)
-        source.thumbnail((int(size * .8), int(size * .8)), Image.Resampling.LANCZOS)
+        extent = size * .8
+        if bundled:
+            # Fit the full wordmark inside the maskable icon's central circle.
+            extent *= max(source.size) / math.hypot(*source.size)
+        source.thumbnail((int(extent), int(extent)), Image.Resampling.LANCZOS)
         canvas = Image.new('RGB', (size, size), 'white')
         canvas.paste(source, ((size-source.width)//2, (size-source.height)//2), source)
     else:

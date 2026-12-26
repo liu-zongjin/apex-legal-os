@@ -502,7 +502,9 @@ class Tasks:
 
     @staticmethod
     def view(task, detail=False):
+        from .task_case_output import record_id
         info = {k: task[k] for k in ("id", "kind", "title", "state", "created_at")}
+        info["record_id"] = record_id(task["id"])
         if task.get("drafting"):
             info["drafting"] = True
             result = task.get("draft_result") or {}
@@ -546,6 +548,10 @@ class Tasks:
             info.update(keep=task["keep"], save_error=task.get("save_error",False))
             if task.get("saved_id") and (not task.get("saved_until") or task["saved_until"] > time.time()):
                 info["saved_id"] = task["saved_id"]
+            elif task.get("snapshot_id"):
+                info["snapshot_id"] = task["snapshot_id"]
+                if task["state"] == "failed":
+                    info["interrupted"] = True
         if task["receipts"]:
             info["receipt"] = list(task["receipts"].values())[-1]
             info["saved"] = len(task["receipts"])
@@ -678,8 +684,9 @@ class Tasks:
             source_bindings(task)
         if not keep_pages:
             task.pop("materials", None)
-        if state == "done" and self.results and not task.get("running"):
-            self.results.completed(task)
+        if self.results and state in ("done", "failed"):
+            # The connector can disconnect between accepting delivery and turn/completed.
+            self.results.checkpoint(task)
         if state == "cancelled":
             task.update(request="", case=None, names=[], subject="", case_scope="", opened={})
 
@@ -831,7 +838,7 @@ class Tasks:
         self.finish(task, "done", result)
         return {"state": "done", "message": "结果已交回 Stella。"}
 
-    def bind_write(self, token, name, args):
+    def bind_write(self, token, name, args, *, attach=True):
         """Only a browser action can convert an intake draft into a case."""
         self.prune()
         rid = args.get("request_id")
@@ -854,7 +861,7 @@ class Tasks:
             _check(isinstance(filename, str) and filename in task["names"] and args.get("case_id") == task["case"]["case_id"]
                    and rid == f"{task['id']}.{task['names'].index(filename) + 1}"
                    and set(args) == {"case_id", "filename", "request_id"}, "原件、案件或编号与所选范围不一致。")
-            if rid not in task["receipts"]:
+            if attach and rid not in task["receipts"]:
                 args["content_base64"] = base64.b64encode(task["originals"][filename]).decode("ascii")
         else:
             _check(rid == task["id"], "请使用原任务编号。")

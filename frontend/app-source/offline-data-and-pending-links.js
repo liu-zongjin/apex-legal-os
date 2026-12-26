@@ -36,6 +36,7 @@ let articleOfflineMode = false;
 let articleOfflineToastShown = false;
 let articleLastOnlineProbeAt = 0;
 let articleOfflineCacheGeneration = 0;
+let articleOfflineClearing = false;
 let articleOfflineImageCachePromise = null;
 const PENDING_KNOWLEDGE_LINKS_KEY = 'legal_kb_pending_knowledge_links';
 const CASE_RESEARCH_OFFLINE_DB_NAME = 'legal-kb-case-research-offline';
@@ -77,6 +78,7 @@ function offlineSnapshotNeedsRefresh(key, snapshot, maxAge) {
 }
 
 function scheduleOfflineSnapshotRefresh({ forceArticle = false, forceResearch = false, delay = 30000 } = {}) {
+  if (document.documentElement.dataset.phoneSync === 'lan') return false;
   forceArticleSnapshotRefresh ||= forceArticle;
   forceResearchSnapshotRefresh ||= forceResearch;
   if ((forceArticle || forceResearch) && offlineSnapshotRefreshTimer) {
@@ -92,6 +94,7 @@ function scheduleOfflineSnapshotRefresh({ forceArticle = false, forceResearch = 
       return;
     }
     offlineSnapshotRefreshRunning = true;
+    const articleGeneration = articleOfflineCacheGeneration;
     const refreshArticle = forceArticleSnapshotRefresh || offlineSnapshotNeedsRefresh(
       ARTICLE_OFFLINE_SYNCED_AT_KEY, articleOfflineSnapshot, ARTICLE_OFFLINE_REFRESH_AGE
     );
@@ -102,7 +105,7 @@ function scheduleOfflineSnapshotRefresh({ forceArticle = false, forceResearch = 
     forceResearchSnapshotRefresh = false;
     try {
       if (refreshResearch) await syncCaseResearchOfflineSnapshot(true);
-      if (refreshArticle) await syncArticleOfflineSnapshot(true);
+      if (refreshArticle && articleGeneration === articleOfflineCacheGeneration) await syncArticleOfflineSnapshot(true);
     } finally {
       offlineSnapshotRefreshRunning = false;
       if (forceArticleSnapshotRefresh || forceResearchSnapshotRefresh) {
@@ -171,7 +174,7 @@ function cacheMergedDomainNode(plan, result) {
   writeNavDirectoryCache(DOMAINS_OFFLINE_CACHE_KEY, roots);
 
   ++articleOfflineCacheGeneration;
-  if (!articleOfflineSnapshot) return;
+  if (!articleOfflineSnapshot || articleOfflineClearing) return;
   const articles = articleOfflineSnapshot.articles.map(article => {
     if (!article.subcategory_ids?.some(id => aliases.has(id))) return article;
     return {
@@ -207,9 +210,11 @@ function enforceArticleOfflineSizeLimit(snapshot) {
 }
 
 async function initArticleOfflineSupport() {
+  if (articleOfflineClearing || document.documentElement.dataset.phoneSync === 'lan') return false;
+  const generation = articleOfflineCacheGeneration;
   try {
     const snapshot = await readArticleOfflineSnapshot();
-    if (snapshot) {
+    if (snapshot && generation === articleOfflineCacheGeneration) {
       articleOfflineSnapshot = enforceArticleOfflineSizeLimit(snapshot);
       articleOfflineReady = true;
     }
@@ -219,6 +224,7 @@ async function initArticleOfflineSupport() {
 }
 
 async function syncArticleOfflineSnapshot(silent = true) {
+  if (articleOfflineClearing || document.documentElement.dataset.phoneSync === 'lan') return false;
   const cacheGeneration = articleOfflineCacheGeneration;
   try {
     const timeout = articleOfflineReady ? 120000 : 180000;
@@ -430,6 +436,7 @@ async function writeCaseResearchOfflineSnapshot(snapshot) {
 }
 
 async function initCaseResearchOfflineSupport() {
+  if (document.documentElement.dataset.phoneSync === 'lan') return false;
   try {
     const snapshot = await readCaseResearchOfflineSnapshot();
     if (snapshot) {
@@ -442,6 +449,7 @@ async function initCaseResearchOfflineSupport() {
 }
 
 async function syncCaseResearchOfflineSnapshot(silent = true) {
+  if (document.documentElement.dataset.phoneSync === 'lan') return false;
   try {
     const timeout = caseResearchOfflineReady ? 60000 : 120000;
     const res = await fetchWithTimeout('/api/case-research/offline-snapshot?limit=500', { cache: 'no-store' }, timeout);

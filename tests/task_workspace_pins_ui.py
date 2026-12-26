@@ -3,8 +3,9 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from tests import workbuddy_tasks_ui as ui
+from tests.test_codex_tasks import Server
 
 
 def exercise(engine, fixture, origin, launcher):
@@ -38,6 +39,16 @@ def exercise(engine, fixture, origin, launcher):
         def pin(key):
             el(f'[data-pin-action="{key}"]').click()
 
+        rows = el('#wb-pin-order > div')
+        grips = el('#wb-pin-order .apex-reorder-grip')
+
+        def drag(start, end, by_label=False):
+            handle = rows.nth(start).locator('span') if by_label else grips.nth(start)
+            handle.hover()
+            target = rows.nth(end).bounding_box()
+            page.mouse.down()
+            page.mouse.move(handle.bounding_box()['x']+8, target['y']+target['height']/2, steps=6)
+
         def fits():
             assert el('body').evaluate('()=>document.documentElement.scrollWidth<=innerWidth+1')
             assert el('.wb-nav-main').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
@@ -62,15 +73,41 @@ def exercise(engine, fixture, origin, launcher):
             el('#wb-manage-pins').click()
             el('#wb-pin-search').fill('时间轴')
             el('#wb-pin-options button').click()
-            el('#wb-pin-order .wb-pin-up').last.click()
             el('#wb-pin-search').fill('')
+            assert not el('#wb-pin-order .wb-pin-up, #wb-pin-order .wb-pin-down').count()
+            labels = rows.all_text_contents()
+            assert len(labels)==4 and grips.count()==4
             shot('editor')
+            target = rows.first.bounding_box()
+            drag(3,0,by_label=True)
+            # The other rows have made room before release. Escape rolls back only this drag.
+            el('#wb-pin-order .apex-reorder-active').wait_for()
+            rows.first.evaluate('e => new Promise(resolve=>requestAnimationFrame(()=>resolve()))')
+            assert rows.first.bounding_box()['y'] > target['y'] + target['height']/2
+            assert abs(rows.last.bounding_box()['y']-target['y']) < 2
+            shot('drag')
+            page.keyboard.press('Escape')
+            page.mouse.up()
+            assert el('#wb-pin-editor').is_visible() and rows.all_text_contents()==labels
+            assert abs(rows.first.bounding_box()['y']-target['y']) < 2
+            drag(3,0)
+            page.mouse.up()
+            assert rows.all_text_contents()==[labels[-1],*labels[:-1]]
+            grips.first.press('End')
+            expect(grips.last).to_be_focused()
+            page.keyboard.press('ArrowUp')
+            assert rows.all_text_contents()==[labels[0],labels[1],labels[3],labels[2]]
+            rows.nth(2).locator('.wb-pin-minus').click()
+            assert rows.all_text_contents()==labels[:3]
             page.keyboard.press('Escape')
             assert pinned()==['pleadings','create_case','add_todo']
             el('#wb-manage-pins').click()
             el('#wb-pin-search').fill('时间轴')
             el('#wb-pin-options button').click()
-            el('#wb-pin-order .wb-pin-up').last.click()
+            drag(3,2)
+            page.mouse.up()
+            assert pinned()==['pleadings','create_case','add_todo']
+            assert el('#wb-pin-search').input_value()=='时间轴'
             el('#wb-pins-save').click()
             page.reload()
             el('#wb-pleadings').wait_for()
@@ -126,6 +163,25 @@ def exercise(engine, fixture, origin, launcher):
             page.emulate_media(color_scheme='dark')
             el('body').evaluate("e=>[e,e.parentElement].forEach(n=>n.classList.add('dark-mode'))")
             shot('dark')
+            el('#wb-manage-pins').click()
+            shot('edit-dark')
+            first = rows.first.text_content()
+            box = el('#wb-pin-order').bounding_box()
+            grips.first.hover()
+            page.mouse.down()
+            page.mouse.move(box['x']+18, box['y']+box['height']-4, steps=6)
+            el('#wb-pin-order').evaluate("""e => new Promise((resolve,reject)=>{
+                let frames=180;
+                function check(){
+                    if (e.scrollTop + e.clientHeight >= e.scrollHeight-1) return resolve();
+                    if (!--frames) return reject(new Error('Drag did not scroll to the end'));
+                    requestAnimationFrame(check);
+                }
+                check();
+            })""")
+            page.mouse.up()
+            assert rows.last.text_content()==first
+            el('#wb-pins-cancel').click()
             el('body').evaluate("e=>[e,e.parentElement].forEach(n=>n.classList.remove('dark-mode'))")
             page.emulate_media(color_scheme='light')
             for width in (1440,1024,900,850,768,610,390,320):
@@ -135,8 +191,23 @@ def exercise(engine, fixture, origin, launcher):
                     shot(str(width))
                 el('#wb-manage-pins').click()
                 assert el('#wb-pin-editor').evaluate("d=>d.scrollWidth<=d.clientWidth+1")
+                assert el('#wb-pin-order').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
                 if width==390:
                     shot('edit-small')
+                    if engine=='chromium':
+                        touch = page.context.new_cdp_session(page)
+                        touch.send('Emulation.setTouchEmulationEnabled', {'enabled':True})
+                        first = rows.first.text_content()
+                        box = grips.first.bounding_box()
+                        x, y = box['x']+box['width']/2, box['y']+box['height']/2
+                        for dy in (0,10,25,48,70,84):
+                            touch.send('Input.dispatchTouchEvent', {
+                                'type':'touchStart' if dy==0 else 'touchMove',
+                                'touchPoints':[{'x':x,'y':y+dy}]})
+                        touch.send('Input.dispatchTouchEvent', {'type':'touchEnd','touchPoints':[]})
+                        expect(rows.nth(2)).to_have_text(first)
+                        touch.send('Emulation.setTouchEmulationEnabled', {'enabled':False})
+                        touch.detach()
                 el('#wb-pins-reset').click()
                 el('#wb-pins-cancel').click()
             el('#wb-manage-pins').click()
@@ -162,6 +233,27 @@ def exercise(engine, fixture, origin, launcher):
             home.click()
             el('#wb-grid').wait_for()
             assert el('#wb-request').input_value()==''
+            # The same editor must keep a separate order for Codex.
+            with patch('backend.codex_tasks.executable', return_value='fixture'), \
+                 patch('backend.codex_tasks.AppServer', return_value=Server()), \
+                 patch('backend.codex_history.launch'), patch('backend.codex_history.register'):
+                grant = fixture.client.put('/api/codex/settings',json={},headers=fixture.headers)
+                assert grant.status_code==200, grant.text
+                page.set_viewport_size({'width':1440,'height':900})
+                page.evaluate("""localStorage.setItem('stella.workspacePins.codex',
+                    JSON.stringify(['pleadings','filing','create_case','pdf_split','case_research']))""")
+                el('.ai-switch[data-agent=codex]').click()
+                el('[data-workspace-action="case_research"]').wait_for()
+                el('#wb-manage-pins').click()
+                shot('codex')
+                drag(4,0)
+                page.mouse.up()
+                el('#wb-pins-save').click()
+                assert pinned()==['case_research','pleadings','filing','create_case','pdf_split']
+                assert page.evaluate("localStorage.getItem('stella.workspacePins.workbuddy')")=='[]'
+                el('.ai-switch[data-agent=workbuddy]').click()
+                el('body[data-agent=workbuddy]').wait_for()
+                assert not pinned()
             assert not launcher.called
             assert not errors,errors
             print(engine,'workspace pins passed')

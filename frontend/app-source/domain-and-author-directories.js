@@ -120,7 +120,6 @@ let domainSuggestionOffset = 0;
 let domainSuggestionSearchTimer = null;
 let domainSuggestionRequestId = 0;
 let domainArticlePreview = null;
-let domainOrderOpenRootId = null;
 let domainScan = null;
 
 async function openDomainClassificationModal() {
@@ -364,40 +363,6 @@ async function applyDomainMerge(button, plan, path) {
   await loadDomains();
   renderDomainChildOrder();
   await Promise.allSettled([loadArticles(), domainManagerVisible() && loadDomainDiscoveryStatus()]);
-}
-
-function renderDomainChildOrder() {
-  const host = $('domain-child-order');
-  if (!host) return;
-  const roots = _domainsEditorCache || [];
-  renderDomainRules(roots);
-  const childCount = roots.reduce((count, root) => count + (root.children || []).length, 0);
-  $('domain-approved-count').textContent = `${roots.length} 个专业领域 · ${childCount} 个已确认子分类`;
-  if (domainOrderOpenRootId === null && roots.length) domainOrderOpenRootId = roots[0].id;
-  host.innerHTML = roots.map(root => {
-    const children = root.children || [];
-    const expanded = root.id === domainOrderOpenRootId;
-    return `<div class="domain-order-group"><button type="button" class="domain-order-heading" aria-expanded="${expanded}" onclick="setDomainOrderOpenRoot(${Number(root.id)})"><span>${escapeHtml(root.domain)}</span><small>${children.length} 个子分类</small><span class="domain-order-chevron" aria-hidden="true">⌄</span></button>${expanded ? `<div class="domain-order-items">${children.length ? children.map((child, index) => `<div class="domain-order-row"><span>${escapeHtml(child.name)} <small>${Number(child.count) || 0} 篇文章</small></span><div class="domain-order-actions"><button type="button" aria-label="${escapeAttr(child.name)}上移" onclick="moveDomainChild(${Number(root.id)},${index},-1)" ${index===0?'disabled':''}>↑</button><button type="button" aria-label="${escapeAttr(child.name)}下移" onclick="moveDomainChild(${Number(root.id)},${index},1)" ${index===children.length-1?'disabled':''}>↓</button><button type="button" class="domain-order-delete" aria-label="删除${escapeAttr(child.name)}" onclick="openDeleteDomainChildModal(${Number(child.id)})">删除</button></div></div>`).join('') : '<p class="domain-classification-help">暂无已确认子分类</p>'}</div>` : ''}</div>`;
-  }).join('');
-}
-
-function setDomainOrderOpenRoot(id) {
-  domainOrderOpenRootId = domainOrderOpenRootId === id ? -1 : id;
-  renderDomainChildOrder();
-}
-
-async function moveDomainChild(parentId, index, direction) {
-  const root = (_domainsEditorCache || []).find(item => item.id === parentId);
-  if (!root?.children?.length) return;
-  const ids = root.children.map(child => child.id);
-  const target = index + direction;
-  if (target < 0 || target >= ids.length) return;
-  [ids[index], ids[target]] = [ids[target], ids[index]];
-  try {
-    await apiFetch('/api/domains/categories/reorder', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({parent_id:parentId,ids})});
-    await loadDomains();
-    renderDomainChildOrder();
-  } catch (error) { showToast(error.message || '排序失败', 'error'); }
 }
 
 function openDeleteDomainChildModal(id) {

@@ -57,6 +57,7 @@ with ZipFile(refs[1]) as old, ZipFile("答辩稿.docx","w") as new:
             content=content.replace("范本测试正文".encode(),"匿名技能标题，参见[[E1]]。".encode())
         new.writestr(name,content)
 '""","login":False}),
+                ("stella_preview_document", {"filename":"答辩稿.docx","page":1}),
                 ("stella_submit_task", {"result":json.dumps({
                     "documents":[dict(kind="response",file="答辩稿.docx",skill_used="demo-pleading",
                                       sources=["C145"],style_samples=["S1","S2"])],
@@ -303,6 +304,10 @@ args=[{json.dumps(str(fixture))}]
             assert final.sections[0].header.paragraphs[0].text=="匿名律所页眉"
             assert "匿名技能标题，参见我方证据1。" in final.paragraphs[0].text
             transmitted=json.dumps(Responses.calls,ensure_ascii=False)
+            assert "docx_sha256" in transmitted and "section_twips" in transmitted
+            assert any(row.get("outcome")=="completed" and "检查文书排版" in row["text"] for row in view["chat"])
+            assert not view.get("approval")
+            print("Task-bound Word preview with real CLI transport passed")
             if "匿名技能特征词" not in transmitted:
                 print("Skill references",re.findall(".{0,50}demo-pleading.{0,65}",json.dumps(Responses.calls[0]["input"],ensure_ascii=False))[:3])
             assert "匿名技能特征词" in transmitted

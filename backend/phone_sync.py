@@ -1,0 +1,582 @@
+"""Opt-in source edition companion. One TLS listener on a selected LAN interface.
+
+The desktop server stays on loopback. The phone endpoint is a separate ASGI
+application and never proxies arbitrary desktop URLs, ports or credentials.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+from collections import deque
+from contextlib import nullcontext
+from functools import lru_cache
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import time
+
+import psutil
+import uvicorn
+from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+from . import brand_routes, mobile_brand
+from .biometric_bridge import is_direct_local_request
+from .phone_sync_material import ensure_tls, qr_data_uri
+from .phone_sync_routes import allowed_request, change_areas
+
+PORT = 18867
+PREFIX = '/api/phone-sync/'
+DEVICE = '__Host-stella-phone'
+LIFETIME = 90 * 86400
+HOME_ICON_VERSION = 'stella-phone-2'
+PRIVATE = tuple(ipaddress.ip_network(r) for r in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+HOME_ICONS = {
+    '/favicon.ico': 192, '/app-icon-192.png': 192, '/app-icon-512.png': 512,
+    '/apple-touch-icon.png': 180, '/apple-touch-icon-precomposed.png': 180,
+    **{f'/apple-touch-icon-{label}{suffix}.png': size
+       for label, size in brand_routes.APPLE_TOUCH_SIZES.items() for suffix in ('', '-precomposed')},
+}
+
+
+@lru_cache(maxsize=len(set(HOME_ICONS.values())))
+def _home_icon(size):
+    return mobile_brand.icon_bytes(Path(__file__).parent.parent, size, bundled=True)
+
+
+@lru_cache(maxsize=1)
+def _phone_icon_links():
+    # WebKit prefers the last of two equal-size touch icons. Supply the pixels
+    # in the document so the preview needs no second TLS connection. Older
+    # clients can still use a conventional, unversioned PNG path.
+    png = base64.b64encode(_home_icon(180)).decode('ascii')
+    return (
+        '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon-180x180.png">\n'
+        f'  <link rel="apple-touch-icon" sizes="180x180" type="image/png" href="data:image/png;base64,{png}">\n'
+        f'  <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v={HOME_ICON_VERSION}">\n'
+        f'  <link rel="manifest" href="/manifest.webmanifest?v={HOME_ICON_VERSION}">'
+    )
+
+
+def _with_phone_icons(html):
+    # The signed-out landing page and the offline entry use the same metadata.
+    head, separator, body = html.partition('</head>')
+    head = re.sub(r'<link\s+rel="(?:apple-touch-icon(?:-precomposed)?|icon|manifest)"[^>]*>\s*', '', head)
+    # Put installation metadata before the large workspace stylesheets.
+    head = re.sub(r'<meta name="apple-mobile-web-app-title"[^>]*>',
+                  lambda match: match[0] + '\n  ' + _phone_icon_links(), head, count=1)
+    return head + separator + body
+
+
+def lan_addresses():
+    """Never bind the wildcard, public addresses, loopback or a tunnel."""
+    interfaces = psutil.net_if_stats()
+    addresses = []
+    for name, items in psutil.net_if_addrs().items():
+        if name not in interfaces or not interfaces[name].isup:
+            continue
+        if re.search(r'^(utun|tun|tap|ppp|wg\d|docker|veth|tailscale|awdl|llw|vmnet)|vpn|virtualbox|vmware|zerotier', name, re.I):
+            continue
+        for item in items:
+            if item.family != socket.AF_INET or not item.netmask:
+                continue
+            try:
+                iface = ipaddress.IPv4Interface(f'{item.address}/{item.netmask}')
+            except ValueError:
+                continue
+            if iface.network.prefixlen > 30 or not any(iface.network.subnet_of(net) for net in PRIVATE):
+                continue
+            priority = 0 if re.match(r'^(en0$|wi-?fi|无线|wlan)', name, re.I) else 1
+            addresses.append((priority, item.address, iface.network))
+    return {ip: net for _, ip, net in sorted(addresses)}
+
+
+def _digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _json(data, status=200):
+    return JSONResponse(data, status, headers={'Cache-Control': 'no-store'})
+
+
+def _error(text, status=400):
+    return _json({'detail': text}, status)
+
+
+async def _body(request, limit=2048):
+    if request.headers.get('content-type', '').split(';')[0].strip() != 'application/json':
+        return None
+    data = bytearray()
+    async for part in request.stream():
+        if len(data) + len(part) > limit:
+            return None
+        data.extend(part)
+    try:
+        result = json.loads(data)
+    except (ValueError, RecursionError):
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def _same_site(request, hosts, scheme, *, public_icon=False):
+    host = request.headers.get('host', '').lower()
+    if host not in hosts:
+        return False
+    origin = request.headers.get('origin')
+    if public_icon:
+        return origin in (None, 'null', f'{scheme}://{host}')
+    if request.headers.get('sec-fetch-site') == 'cross-site' and request.method != 'GET':
+        return False
+    if request.method != 'GET' or origin:
+        return origin == f'{scheme}://{host}'
+    return True
+
+
+class _Listener(uvicorn.Server):
+    # The main desktop server owns all process signals and the ASGI lifespan.
+    def capture_signals(self):
+        return nullcontext()
+
+
+class PhoneSync:
+    def __init__(self, app, runtime, desktop_port):
+        self.app = app
+        self.folder = Path(runtime) / '.phone-sync'
+        self.path = self.folder / 'devices.json'
+        self.desktop_hosts = {f'{name}:{desktop_port}' for name in ('127.0.0.1', 'localhost')}
+        self.enabled = False
+        self.ip = self.fingerprint = self.error = ''
+        self.devices = {}
+        self.pairing = None
+        self.server = self.task = None
+        self.lock = asyncio.Lock()
+        self.workspace = secrets.token_hex(16)
+        self.epoch = secrets.token_hex(8)
+        self.sequence = 0
+        self.history = deque(maxlen=128)
+        self.wakeup = asyncio.Event()
+
+    @property
+    def running(self):
+        return bool(self.server and self.server.started and self.task and not self.task.done() and not self.server.should_exit)
+
+    @property
+    def url(self):
+        return f'https://{self.ip}:{PORT}' if self.running else ''
+
+    def save(self):
+        # Only digests go to disk. The pairing ticket never survives a restart.
+        state = dict(ip=self.ip, enabled=self.enabled, devices=self.devices, workspace=self.workspace)
+        tmp = self.path.with_suffix('.tmp')
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
+            json.dump(state, f, ensure_ascii=False)
+        tmp.replace(self.path)
+
+    async def restore(self):
+        if not self.path.is_file():
+            return
+        try:
+            state = json.loads(self.path.read_text('utf-8'))
+            self.ip = state['ip']
+            if re.fullmatch('[a-f0-9]{32}', str(state.get('workspace', ''))):
+                self.workspace = state['workspace']
+            self.devices = {k: d for k, d in state['devices'].items() if d['created_at'] + LIFETIME > time.time()}
+            if state['enabled'] is True:
+                self.enabled = True
+                await self.listen(self.ip)
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            # A missing Wi-Fi network must never prevent local desktop startup.
+            self.error = str(exc) if isinstance(exc, RuntimeError) else '无法恢复手机连接，请在设置中重新开启。'
+
+    async def listen(self, ip):
+        networks = lan_addresses()
+        if not ip or ip not in networks:
+            raise RuntimeError('电脑当前没有所选的局域网地址。请连接 Wi-Fi 或个人热点，再选择当前地址。')
+        if self.running and self.ip == ip and self.network == networks[ip]:
+            return
+        await self.stop()
+        cert, key, fingerprint = await asyncio.to_thread(ensure_tls, self.folder, ip)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if os.name == 'nt':
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((ip, PORT))
+            config = uvicorn.Config(self.gateway, host=ip, port=PORT, interface='asgi3', lifespan='off', ws='none',
+                                    log_config=None, access_log=False, proxy_headers=False,
+                                    ssl_certfile=str(cert), ssl_keyfile=str(key), server_header=False,
+                                    timeout_keep_alive=8, timeout_graceful_shutdown=2, limit_concurrency=96)
+            config.load()
+            self.ip, self.network, self.fingerprint = ip, networks[ip], fingerprint
+            self.server = _Listener(config)
+            self.task = asyncio.create_task(self.server.serve(sockets=[sock]))
+            async with asyncio.timeout(5):
+                while not self.server.started:
+                    if self.task.done():
+                        await self.task
+                        raise RuntimeError('手机连接未能启动，请重试。')
+                    await asyncio.sleep(.02)
+        except (OSError, RuntimeError, ValueError) as exc:
+            sock.close()
+            await self.stop()
+            raise RuntimeError(f'无法启动本机加密连接，请确认当前网络可用且端口 {PORT} 未被占用。') from exc
+        self.error = ''
+
+    def signal(self):
+        self.wakeup.set()
+        self.wakeup = asyncio.Event()
+
+    async def shutdown(self):
+        await self.stop()
+        if self.path.is_file() and not self.error:
+            try:
+                self.save()  # Persist last use once, never on every poll.
+            except OSError:
+                pass  # A last-use timestamp is nonessential at shutdown.
+
+    async def stop(self):
+        self.pairing = None
+        server, task = self.server, self.task
+        self.server = self.task = None
+        self.signal()
+        if server:
+            server.should_exit = True
+            for listener in getattr(server, 'servers', ()):
+                listener.close()
+        if task:
+            await asyncio.gather(task, return_exceptions=True)
+
+    def publish(self, areas, sender):
+        if self.running and areas:
+            self.sequence += 1
+            self.history.append((self.sequence, areas, sender))
+            self.signal()
+
+    def device(self, request):
+        digest = _digest(request.cookies.get(DEVICE, ''))
+        now = int(time.time())
+        for device in self.devices.values():
+            if secrets.compare_digest(device['digest'], digest) and device['created_at'] + LIFETIME > now:
+                device['last_seen'] = now
+                return device['id']
+        return None
+
+    async def changes(self, request, device=None):
+        since = request.query_params.get('since', '')
+        if self.running and since == f'{self.epoch}:{self.sequence}':
+            try:
+                await asyncio.wait_for(self.wakeup.wait(), 19)
+            except TimeoutError:
+                pass
+        if device and self.device(request) != device:
+            return self.expired()
+        areas = set()
+        update_index = False
+        if since:
+            epoch, _, seq = since.partition(':')
+            revision = int(seq) if re.fullmatch(r'[0-9]{1,18}', seq) else -1
+            if epoch != self.epoch or not self.sequence - len(self.history) <= revision <= self.sequence:
+                areas.update(('cases', 'articles', 'notes', 'reminders', 'files'))
+            else:
+                for nr, names, source in self.history:
+                    if nr <= revision:
+                        continue
+                    if source != device:
+                        areas.update(names)
+                    elif device and 'cases' in names:
+                        update_index = True
+        output = dict(enabled=self.running, revision=f'{self.epoch}:{self.sequence}', areas=sorted(areas))
+        if device:
+            output['workspace'] = self.workspace
+            output['update_index'] = update_index
+        return _json(output)
+
+    def expire(self):
+        now = time.time()
+        if self.pairing and self.pairing['expires_at'] <= now:
+            self.pairing = None
+
+    def status(self):
+        self.expire()
+        def public(entry):
+            return {k: v for k, v in entry.items() if k != 'digest'}
+        return _json(dict(enabled=self.enabled, running=self.running, url=self.url, addresses=list(lan_addresses()),
+                          ip=self.ip, fingerprint=self.fingerprint, error=self.error,
+                          pairing=public(self.pairing) if self.pairing else None,
+                          devices=[public(d) for d in self.devices.values()]))
+
+    async def desktop(self, request: Request):
+        if (not is_direct_local_request(request)
+                or request.headers.get('x-stella-desktop') != '1' or request.scope.get('stella.phone')
+                or not _same_site(request, self.desktop_hosts, 'http')):
+            return _error('仅限本机 Stella 操作。', 403)
+        action = request.path_params['action']
+        if request.method == 'GET':
+            if action == 'status':
+                return self.status()
+            if action == 'changes':
+                return await self.changes(request)
+            return _error('未知操作', 404)
+        data = await _body(request)
+        if data is None:
+            return _error('参数格式不正确')
+        async with self.lock:
+            self.expire()
+            identity = data.get('id')
+            try:
+                if action in ('enable', 'pair'):
+                    ip = data.get('ip') or next(iter(lan_addresses()), '')
+                    if not isinstance(ip, str):
+                        return _error('请选择当前网络地址')
+                    await self.listen(ip)
+                    self.pairing = None
+                    token = secrets.token_urlsafe(32)
+                    was_enabled = self.enabled
+                    try:
+                        qr = await asyncio.to_thread(qr_data_uri, f'{self.url}/phone-pair#{token}')
+                        self.enabled = True
+                        self.save()
+                    except (OSError, RuntimeError, ValueError):
+                        if not was_enabled:
+                            self.enabled = False
+                            await self.stop()
+                        raise
+                    self.pairing = dict(qr=qr, digest=_digest(token), expires_at=int(time.time()) + 120)
+                    self.signal()
+                elif action == 'disable':
+                    self.enabled = False
+                    await self.stop()
+                    self.error = ''
+                    if self.path.exists():
+                        try:
+                            self.save()
+                        except OSError:
+                            self.enabled = True
+                            raise RuntimeError('连接已暂停，但未能保存关闭状态。请检查资料目录权限后重试，否则重启时可能恢复。')
+                elif action == 'revoke':
+                    if not isinstance(identity, str) or identity not in self.devices:
+                        return _error('该设备已移除。', 404)
+                    device = self.devices.pop(identity)
+                    try:
+                        self.save()
+                    except OSError:
+                        self.devices[identity] = device
+                        raise
+                    self.signal()
+                else:
+                    return _error('未知操作', 404)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.error = str(exc) if isinstance(exc, RuntimeError) else '无法保存本机配对信息，请检查资料目录权限。'
+                return _error(self.error, 503)
+            self.error = ''
+            return self.status()
+
+    async def pair(self, request):
+        self.expire()
+        if request.method == 'GET' and request.url.path == '/phone-pair':
+            page = (Path(__file__).parent.parent / 'frontend' / 'phone-pair.html').read_text('utf-8')
+            return HTMLResponse(_with_phone_icons(page),
+                                headers={'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer',
+                                         'Content-Security-Policy':"default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'"})
+        if request.method != 'POST':
+            return _error('此连接已失效，请重新扫码。', 401)
+        data = await _body(request)
+        if data is None:
+            return _error('配对请求格式错误')
+        # Claim only after an explicit tap. A camera preview (GET) cannot bind
+        # a device. No await between validation and consumption of the ticket.
+        token = data.get('token')
+        self.expire()
+        if (request.url.path != '/phone-pair/confirm' or not self.running or not self.pairing
+                or not isinstance(token, str)
+                or not secrets.compare_digest(self.pairing['digest'], _digest(token))):
+            return _error('二维码已失效。请在电脑上重新生成二维码。', 401)
+        self.pairing = None
+        ua = request.headers.get('user-agent', '')
+        name = next((s for s in ('iPhone', 'iPad', 'Android', 'Macintosh', 'Windows') if s in ua), '手机浏览器')
+        browser = next((label for marker, label in (('EdgiOS/', 'Edge'), ('EdgA/', 'Edge'), ('CriOS/', 'Chrome'),
+                                                    ('FxiOS/', 'Firefox'), ('Firefox/', 'Firefox'), ('Chrome/', 'Chrome'),
+                                                    ('Safari/', 'Safari')) if marker in ua), '')
+        if browser:
+            name += ' · ' + browser
+        secret = secrets.token_urlsafe(32)
+        now = int(time.time())
+        device = dict(id=secrets.token_hex(12), name=name, digest=_digest(secret), created_at=now, last_seen=now)
+        old = self.device(request)
+        previous = self.devices.pop(old, None)
+        self.devices[device['id']] = device
+        try:
+            self.save()
+        except OSError:
+            self.devices.pop(device['id'])
+            if previous:
+                self.devices[old] = previous
+            return _error('电脑无法保存本次配对，请检查资料目录权限。', 503)
+        self.signal()
+        response = _json({'ready': True})
+        response.set_cookie(DEVICE, secret, max_age=LIFETIME, secure=True, httponly=True, samesite='strict')
+        return response
+
+    @staticmethod
+    def expired():
+        # A long poll for the previous grant may finish after a replacement
+        # cookie has already arrived. Only pairing may write this cookie.
+        return _error('尚未获得访问授权，请在电脑端重新配对。', 401)
+
+    async def offline(self, request, device):
+        from . import phone_offline
+        path = request.url.path
+        if request.method == 'GET' and path in ('/phone-offline-sw.js', '/phone-offline'):
+            name = 'phone-offline.html' if path == '/phone-offline' else 'phone-offline-sw.js'
+            content = (Path(__file__).parent.parent / 'frontend' / name).read_text('utf-8')
+            if name.endswith('.html'):
+                content = _with_phone_icons(content)
+            return Response(content,
+                            media_type='text/html' if name.endswith('.html') else 'application/javascript',
+                            headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+                                     'X-Content-Type-Options': 'nosniff'})
+        # Scope the outbox to the original computer, even if a router later
+        # assigns its address to another installation with a valid cookie.
+        if request.headers.get('x-stella-workspace') != self.workspace:
+            return _error('连接的电脑已更换，请返回原电脑的手机同步地址。', 409)
+        if path == PREFIX + 'index' and request.method == 'GET':
+            cases = await asyncio.to_thread(phone_offline.case_index)
+            if self.device(request) != device:
+                return self.expired()
+            return _json({'cases': cases})
+        if path != PREFIX + 'inbox' or request.method != 'POST':
+            return _error('不支持此操作。', 405)
+        item = await _body(request, 1024 * 1024)
+        if item is None:
+            return _error('无法读取手机记录，请检查格式或缩短内容。', 422)
+        if self.device(request) != device or not self.running:
+            return self.expired()
+        try:
+            result, areas = await phone_offline.accept(self.workspace, item)
+        except HTTPException as exc:
+            return _error(exc.detail, exc.status_code)
+        self.publish(areas, device)
+        return _json(result)
+
+    async def gateway(self, scope, receive, send):
+        if scope['type'] != 'http':
+            return
+        request = Request(scope, receive)
+        path = scope['path']
+        client = request.client.host if request.client else ''
+        public_icon = request.method in ('GET', 'HEAD') and (path == '/manifest.webmanifest' or path in HOME_ICONS)
+        if (not self.running or scope['scheme'] != 'https' or not client
+                or ipaddress.ip_address(client) not in self.network
+                or not _same_site(request, {f'{self.ip}:{PORT}'}, 'https', public_icon=public_icon)):
+            response = _error('仅允许当前局域网内的同源连接。', 403)
+        elif path in ('/phone-pair', '/phone-pair/confirm'):
+            response = await self.pair(request)
+        # System installers fetch these without browser cookies. Serve only
+        # fixed, bundled artwork here, never the desktop's custom logo or API.
+        elif public_icon and path == '/manifest.webmanifest':
+            response = JSONResponse(brand_routes.web_manifest(Path(__file__).parent.parent, HOME_ICON_VERSION),
+                                    media_type='application/manifest+json', headers={'Cache-Control': 'no-cache'})
+        elif public_icon:
+            response = Response(await asyncio.to_thread(_home_icon, HOME_ICONS[path]), media_type='image/png',
+                                headers={'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'})
+        elif request.method == 'GET' and path in ('/static/color-theme.js', '/static/apex-design-tokens.css'):
+            # Only the shared palette and design tokens are needed before pairing.
+            response = Response((Path(__file__).parent.parent / 'frontend' / Path(path).name).read_bytes(),
+                media_type='text/css' if path.endswith('.css') else 'application/javascript',
+                headers={'Cache-Control':'no-cache', 'X-Content-Type-Options':'nosniff'})
+        elif not (device := self.device(request)):
+            response = RedirectResponse('/phone-pair', 303) if path in ('/', '/case-manager', '/login') else self.expired()
+        elif path in (PREFIX + 'inbox', PREFIX + 'index', '/phone-offline-sw.js', '/phone-offline'):
+            response = await self.offline(request, device)
+        elif path == PREFIX + 'changes' and request.method == 'GET':
+            response = await self.changes(request, device)
+        elif path == '/api/server-status' and request.method == 'GET':
+            response = _json({'status': 'running', 'private_mode': True, 'source_status': 'current'})
+        elif path == '/api/source-statistics' and request.method == 'GET':
+            response = _json({'enabled': False, 'allowed': None})
+        elif path == '/api/diagnostics/frontend' and request.method == 'POST':
+            # Do not send mobile diagnostics into the desktop's own performance history.
+            response = Response(status_code=204)
+        elif not allowed_request(request.method, path):
+            if request.method == 'GET' and not path.startswith(('/api/', '/static/')) and 'text/html' in request.headers.get('accept', ''):
+                response = HTMLResponse(
+                    '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" '
+                    'content="width=device-width, initial-scale=1"><title>请在电脑端打开</title>'
+                    '<main style="font:16px/1.7 system-ui;padding:28px"><h2>请在电脑端打开</h2>'
+                    '此功能需要电脑端权限。手机仍可查看案件、处理待办和阅读知识。</main></html>',
+                    403, headers={'Cache-Control': 'no-store'})
+            else:
+                response = _error('手机同步暂不支持此操作，请在电脑端处理。', 403)
+        else:
+            scope['stella.phone'] = device
+            scope['stella.workspace'] = self.workspace
+            scope['stella.until'] = self.devices[device]['created_at'] + LIFETIME
+            async def private_send(message):
+                if message['type'] == 'http.response.start':
+                    headers = MutableHeaders(scope=message)
+                    headers['Cache-Control'] = 'private, no-store'
+                    headers['Referrer-Policy'] = 'no-referrer'
+                    headers['X-Frame-Options'] = 'SAMEORIGIN'
+                    headers['X-Content-Type-Options'] = 'nosniff'
+                await send(message)
+            return await self.app(scope, receive, private_send)
+        if public_icon and request.method == 'HEAD':
+            response.body = b''  # Retain the corresponding GET's Content-Length.
+        await response(scope, receive, send)
+
+
+class _ObserveWrites:
+    def __init__(self, app, manager):
+        self.app, self.manager = app, manager
+
+    async def __call__(self, scope, receive, send):
+        if (scope['type'] != 'http' or scope['method'] not in ('POST','PUT','PATCH','DELETE')
+                or not self.manager.running or not (areas := change_areas(scope['path']))):
+            return await self.app(scope, receive, send)
+        async def observe(message):
+            if message['type'] == 'http.response.start' and 200 <= message['status'] < 300:
+                self.manager.publish(areas, scope.get('stella.phone'))
+            await send(message)
+        await self.app(scope, receive, observe)
+
+
+def install_phone_sync(app, runtime, port):
+    manager = PhoneSync(app, runtime, port)
+    app.state.phone_sync = manager
+    app.add_api_route(PREFIX + '{action}', manager.desktop, methods=['GET','POST'], include_in_schema=False)
+    app.add_middleware(_ObserveWrites, manager=manager)
+    app.add_event_handler('startup', manager.restore)
+    app.add_event_handler('shutdown', manager.shutdown)
+    return manager
+
+
+def render_page(content, request, *, workspace=False):
+    """Only direct desktop windows manage pairing. Keep proxied pages unchanged."""
+    if request.scope.get('stella.phone'):
+        content = _with_phone_icons(content)
+        content = content.replace('<title>法律操作系统</title>', '<title>Stella</title>', 1)
+        content = content.replace('查看和管理本机离线文章。', '查看本机离线案件和待同步内容。')
+        workspace_id = request.scope['stella.workspace']
+        until = request.scope['stella.until']
+        content = content.replace('<html lang="zh-CN">',
+            f'<html lang="zh-CN" data-phone-sync="lan" data-workspace="{workspace_id}" data-until="{until}">', 1)
+        content = content.replace('</head>', (
+            '<link rel="stylesheet" href="/static/phone-offline.css?v=1">\n'
+            '  <script defer src="/static/phone-offline-ui.js?v=2"></script>\n'
+            '  <script defer src="/static/phone-offline.js?v=2"></script>\n</head>'), 1)
+        content = content.replace('</head>', '<style>#caseIntakePanel,#workbuddy-task-btn{display:none!important}</style></head>', 1)
+    elif not is_direct_local_request(request):
+        return content
+    elif workspace:
+        settings = ('<link rel="stylesheet" href="/static/phone-sync-settings.css?v=2">\n'
+                    '  <script defer src="/static/phone-sync-settings.js?v=2"></script>\n  ')
+        content = content.replace('<script defer src="/static/settings-accordion.js', settings + '<script defer src="/static/settings-accordion.js', 1)
+    return content.replace('</head>', '  <script defer src="/static/phone-sync-refresh.js?v=1"></script>\n</head>', 1)

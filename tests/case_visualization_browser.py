@@ -20,6 +20,32 @@ from docx import Document
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_table_reorder(view):
+    canvas = view.locator('[data-v-part="canvas"]')
+    columns = canvas.locator('[data-diagram-kind="column"]')
+    rows = canvas.locator('[data-diagram-kind="row"]')
+    summary = view.locator('summary').filter(has_text='拖动调整')
+    grips = view.locator('[data-v-part="order"] .apex-reorder-grip')
+    undo = view.get_by_role('button', name='撤销', exact=True)
+    columns.first.click()
+    summary.click()
+    grips.nth(2).drag_to(grips.first)
+    expect(columns.first).to_have_attribute('data-diagram-id', 'amount')
+    expect(grips.first).to_be_focused()
+    # Column cells move together, even when dragging a column other than the selected one.
+    rows.last.click()
+    expect(view.locator('[data-v-field="cell-0"]')).to_have_value('300元')
+    summary.click()
+    grips.last.press('Home')
+    expect(rows.first).to_have_attribute('data-diagram-id', 'unverified')
+    expect(view.locator('[data-v-field="cell-0"]')).to_have_value('300元')
+    undo.click()
+    expect(rows.first).to_have_attribute('data-diagram-id', 'receipt')
+    undo.click()
+    expect(columns.first).to_have_attribute('data-diagram-id', 'source')
+    expect(view.locator('[data-v-action="save"]')).to_be_disabled()
+
+
 def check_canvas_zoom(view):
     canvas = view.locator('[data-v-part="canvas"]')
     result = canvas.evaluate('''canvas => {
@@ -986,9 +1012,15 @@ def check(output=None, executable=None):
                     pilot_svg = exported_diagram(cited.get_by_role('button', name='导出带出处 SVG')).read_text(encoding='utf-8')
                     assert '〔1〕匿名付款证据' in pilot_svg and '03_草稿.txt' not in pilot_svg
                     page.evaluate('''() => {
-                      const renderer = window.StellaCaseVisualizationRenderer;
-                      const serialize = renderer.serialize;
-                      renderer.serialize = (...args) => window.citedRasterSource = serialize(...args);
+                      window.citedRasterSource = null;
+                      const createURL = URL.createObjectURL;
+                      URL.createObjectURL = function(blob) {
+                        if (blob.type?.startsWith('image/svg+xml')) {
+                          URL.createObjectURL = createURL;
+                          window.citedRasterSource = blob.text();
+                        }
+                        return createURL.call(this, blob);
+                      };
                     }''')
                     with Image.open(exported_diagram(cited.get_by_role('button', name='导出带出处 PNG'))) as raster:
                         assert raster.format == 'PNG' and raster.height > 1
@@ -1015,6 +1047,7 @@ def check(output=None, executable=None):
                 page.set_viewport_size({'width': 1024, 'height': 768})
                 page.reload()
                 action('draft').filter(has_text=table_document['title']).click()
+                check_table_reorder(view)
                 action('review').click()
                 receipt_group = review.locator('[data-v-review-group="receipt"]')
                 expect(receipt_group).to_contain_text('货款')
@@ -1074,9 +1107,12 @@ def check(output=None, executable=None):
                 info = rebound.stat()
                 rebound_path = str(rebound.resolve())
                 with closing(sqlite3.connect(runtime / 'fixture.db')) as connection, connection:
+                    # A new binding must not inherit the previous folder's native identity.
                     connection.execute('''UPDATE case_manager_folder_bindings
-                        SET folder_path=?, real_path=?, inode=?, device_id=? WHERE case_id=2''',
+                        SET folder_path=?, real_path=?, inode=?, device_id=?, native_locator=NULL WHERE case_id=2''',
                         (rebound_path, rebound_path, info.st_ino, info.st_dev))
+                binding = page.request.get(base + '/api/case-manager/cases/2/folder-binding')
+                assert binding.ok and binding.json()['real_path'] == rebound_path, binding.text()
                 review.get_by_role('button', name='查看原文').click()
                 expect(review.get_by_text('案件绑定文件夹已变化', exact=False)).to_be_visible()
                 expect(view.get_by_role('dialog', name='案卷原文')).not_to_be_visible()
