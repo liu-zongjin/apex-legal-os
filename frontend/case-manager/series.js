@@ -494,6 +494,7 @@ function offlineSeriesData(id) {
 }
 async function openSeriesWorkspace(id, tab) {
   id = Number(id);
+  if (globalThis.StellaOfflineView?.openOfflineCase(id)) return;
   tab = isSeriesWorkspaceTab(tab) ? tab : seriesPreferredTab(id);
   if (Number(state.seriesWorkspace?.id) === id) return switchSeriesWorkspaceTab(tab);
   caseDetailLoadSequence += 1;

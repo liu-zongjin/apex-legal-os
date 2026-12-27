@@ -554,13 +554,41 @@
   }
   html.stella-mobile #drawer .drawer-head:has(.case-drawer-symbol) {
     gap: var(--apex-space-2);
-    padding-block: var(--apex-space-2);
+    padding-block: var(--apex-space-1);
   }
+  html.stella-mobile #drawer .case-drawer-symbol { display: none; }
   html.stella-mobile #drawer .case-drawer-title { overflow-wrap: anywhere; line-height: 1.35; }
-  html.stella-mobile #drawer #drawerCloseButton { min-height: 40px; min-width: 40px; }
-  html.stella-mobile #drawer .case-detail-nav button { min-height: 38px; }
+  html.stella-mobile #drawer #drawerCloseButton { min-height: var(--mobile-hit); min-width: var(--mobile-hit); }
+  html.stella-mobile #drawer #caseDetailNav {
+    padding: 2px;
+    border-radius: var(--apex-space-6);
+    scroll-padding-inline: var(--apex-space-2);
+  }
+  html.stella-mobile #drawer .case-detail-nav button { min-height: var(--mobile-hit); }
+  html.stella-mobile #drawer .case-detail-nav button:not([aria-current]):hover {
+    background: transparent;
+    color: var(--drawer-secondary);
+  }
   html.stella-mobile #drawer .drawer-foot .btn { min-height: 40px; }
-  html.stella-mobile #drawer .drawer-foot .case-detail-shortcut { min-height: 36px; }
+  /* Existing cases already have a fixed close button in the heading.
+     Only their research shortcuts share this row. Keep form actions intact. */
+  html.stella-mobile #drawer .drawer-foot:has(> .case-detail-shortcuts) {
+    flex-wrap: nowrap;
+    padding: var(--apex-space-1) var(--mobile-gap) var(--apex-space-2) !important;
+  }
+  html.stella-mobile #drawer .drawer-foot:has(> .case-detail-shortcuts) > .btn { display: none; }
+  html.stella-mobile #drawer .drawer-foot .case-detail-shortcuts {
+    width: 100%;
+    padding: 0 var(--apex-space-1);
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+  html.stella-mobile #drawer .drawer-foot .case-detail-shortcut {
+    flex: 1 0 auto;
+    min-height: var(--mobile-hit);
+    padding-inline: var(--apex-space-1);
+    font-size: clamp(12px, 3.5vw, 14px);
+  }
   html.stella-mobile #drawer :is(.case-intake-entry,.case-manual-start) > .btn {
     min-height: var(--mobile-hit);
     border-radius: var(--apex-radius-lg);
@@ -577,9 +605,71 @@
     overflow-wrap: anywhere;
   }
   html.stella-mobile #drawer .case-detail-view .case-section-edit {
-    width: 36px;
-    height: 36px;
+    width: var(--mobile-hit);
+    height: var(--mobile-hit);
   }
+  /* Retain the real columns and copyable cells, but flow each read-only
+     record vertically on the phone. Inline editors use separate tables. */
+  html.stella-mobile #drawer .case-detail-view .case-number-step { display: none; }
+  html.stella-mobile #drawer .case-detail-view #caseNumberScroll {
+    scroll-snap-type: none;
+    margin-inline: 0;
+  }
+  html.stella-mobile #drawer .case-detail-view :is(#case-detail-clients, #case-detail-parties, #case-detail-numbers) > .detail-table-wrap {
+    padding-inline: var(--mobile-gutter);
+  }
+  html.stella-mobile #drawer .case-detail-view .detail-table-wrap:has(td[data-label]) :is(.mini-table, tbody) {
+    display: block;
+  }
+  html.stella-mobile #drawer .case-detail-view .detail-table-wrap:has(td[data-label]) thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  html.stella-mobile #drawer .case-detail-view tbody tr:has(> td[data-label]) {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: var(--apex-space-2) var(--mobile-gap);
+    padding: var(--apex-space-1) 0 var(--apex-space-3);
+  }
+  html.stella-mobile #drawer .case-detail-view tbody tr + tr:has(> td[data-label]) {
+    border-top: 1px solid var(--mobile-line);
+    padding-top: var(--apex-space-3);
+  }
+  html.stella-mobile #drawer .case-detail-view .detail-table-wrap td[data-label] {
+    position: static;
+    width: auto;
+    padding: 0;
+    min-width: 0;
+    border: 0;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  html.stella-mobile #drawer .case-detail-view td[data-label]::before {
+    display: block;
+    content: attr(data-label);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--drawer-secondary);
+    margin-bottom: 2px;
+  }
+  html.stella-mobile #drawer #case-detail-clients td[data-label],
+  html.stella-mobile #drawer #case-detail-parties td[data-label]:nth-child(n+3),
+  html.stella-mobile #drawer #caseNumberScroll td[data-label]:nth-child(-n+3) {
+    grid-column: 1 / -1;
+  }
+  html.stella-mobile #drawer #case-detail-clients td[data-label],
+  html.stella-mobile #drawer #caseNumberScroll td[data-label]:nth-child(-n+3) {
+    display: grid;
+    grid-template-columns: 64px minmax(0,1fr);
+    align-items: baseline;
+  }
+  html.stella-mobile #drawer #case-detail-clients td[data-label] {
+    grid-template-columns: 108px minmax(0,1fr);
+  }
+  html.stella-mobile #drawer #caseNumberScroll td[data-label]:nth-child(n+4):empty { display: none; }
   html.stella-mobile #drawer .form-grid .field { grid-template-columns: minmax(0,1fr); }
   html.stella-mobile #drawer .reminder-repeat span { min-height: 38px; }
   html.stella-mobile #drawer.edit-wide .field input.input { min-height: var(--mobile-hit); }
@@ -652,10 +742,7 @@
 }
 
 @media screen and (max-width: 380px) {
-  html.stella-mobile .case-detail-view [data-case-inline-section="parties"] tbody tr {
-    grid-template-columns: repeat(2,minmax(0,1fr));
-  }
-  html.stella-mobile .case-detail-view [data-case-inline-section="parties"] td:nth-child(3) { grid-column: 1 / -1; }
+  html.stella-mobile #drawer #case-detail-clients td[data-label] { display: block; }
   html.stella-mobile #caseHome #leftTitle h2 { font-size: 16px; }
   html.stella-mobile #caseHome .finder .quick #searchQ::placeholder { font-size: 14px; }
   html.stella-mobile .case-calendar .calendar-type-filters { gap: 2px; }
@@ -671,6 +758,15 @@
   html.stella-mobile .jm-page .jm-list { overflow: visible; }
   html.stella-mobile .jm-page .jm-bulk-float { position: fixed; bottom: var(--mobile-gap); }
   html.stella-mobile .series-grid-tools-head { position: relative; }
+}
+@media screen and (max-height: 540px) and (orientation: landscape) {
+  html.stella-mobile #drawer .case-drawer-title { -webkit-line-clamp: 1; }
+  html.stella-mobile #drawer .drawer-head:has(.case-drawer-symbol) { padding-block: var(--apex-space-1); }
+  html.stella-mobile #drawer .drawer-foot:has(> .case-detail-shortcuts) {
+    min-height: 0;
+    padding-block: var(--apex-space-1) !important;
+  }
+  html.stella-mobile #drawer .drawer-foot:has(> .case-detail-shortcuts) > .btn { display: none; }
 }
 @media screen and (min-width: 761px) and (max-width: 1024px) and (max-height: 540px) and (orientation: landscape) {
   html.stella-mobile #caseHome .finder .quick kbd { display: none; }

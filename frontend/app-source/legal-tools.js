@@ -176,6 +176,7 @@ async function openCaseResearchForCase(caseId, section = 'ledger') {
   const targetSection = ['memo', 'qa'].includes(section) ? section : 'ledger';
   // 台账和备忘录已迁入案件详情；从任意旧入口都直接打开对应案件的详情工作区。
   if (targetSection !== 'qa') {
+    if (globalThis.StellaOfflineView?.openOfflineCase(id, targetSection)) return;
     let caseTab = tabState.tabs.find(tab => tab.id === tabState.activeTabId && tab.type === TAB_TYPES.CASE_MANAGER)
       || tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_MANAGER);
     if (!caseTab) {
@@ -220,6 +221,12 @@ function openSelectionReminderRecognition(kind, selectedText) {
 }
 
 function openCaseManagerTab(viewState = {}) {
+  if (globalThis.StellaOffline?.offline) {
+    if (!window.StellaOfflineView.openOfflineCase(viewState.caseId || viewState.seriesId)) {
+      window.StellaOfflineView.open('cases');
+    }
+    return;
+  }
   openTab(TAB_TYPES.CASE_MANAGER, '案件管理', { viewState });
 }
 

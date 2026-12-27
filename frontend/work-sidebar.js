@@ -444,7 +444,7 @@
   applyPreference(readPreference());
 
   function drawerOpener() {
-    return isWorkTab() ? mobileToggle : homeToggle;
+    return isWorkTab() ? document.getElementById("mobile-bar-more") || mobileToggle : homeToggle;
   }
 
   function updateDrawer() {

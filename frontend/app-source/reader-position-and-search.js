@@ -117,6 +117,10 @@ function updateArticleBackToTopVisibility(tabId, scroller) {
   const max = scroller.scrollHeight - scroller.clientHeight;
   const label = max > 0 ? Math.min(100, Math.max(0, Math.round(100 * scroller.scrollTop / max))) + '%' : '';
   if (progress.textContent !== label) progress.textContent = label;
+  const toolbar = button.closest('.tab-article-toolbar');
+  if (toolbar && toolbar.style.getPropertyValue('--reading-progress') !== label) {
+    toolbar.style.setProperty('--reading-progress', label);
+  }
 }
 
 function handleArticleScroll(tabId, scroller) {
@@ -319,7 +323,8 @@ document.addEventListener('click', event => {
 });
 
 function shouldUseTabbedArticleReader() {
-  return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
+  return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches)
+    || document.documentElement.classList.contains('stella-mobile');
 }
 
 async function refreshCurrentArticleView(articleId) {

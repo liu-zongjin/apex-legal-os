@@ -9,6 +9,7 @@ function fixture({ host = '127.0.0.1', phone = false, embedded = false } = {}) {
   const requests = [], events = [], timers = new Map();
   const window = new EventTarget();
   window.parent = embedded ? {} : window;
+  window.navigator = { connection: new EventTarget() };
   window.ApexLifecycle = { active: true };
   window.__apexCaseManagerInteractive = true;
   const location = { hostname: host, origin: 'https://' + host, replace: url => events.push(url) };
@@ -102,6 +103,59 @@ async function run() {
     assert.deepEqual(mobile.events, ['cleared', '/phone-pair']);
     assert.equal(mobile.timers.size, 0);
   }
-  console.log('Phone sync visibility, retry, frame edits and revocation passed.');
+
+  const mobile = fixture({ host: 'computer.local', phone: true });
+  const sync = [];
+  mobile.window.StellaOffline = {
+    changed: areas => sync.push(areas.join(',')),
+    disconnected: () => sync.push('offline'),
+    revoke: () => sync.push('revoked'),
+  };
+  mobile.requests[0].answer({ enabled: true, revision: 'test:8', areas: [] });
+  await settle();
+  await mobile.tick();
+  const current = () => mobile.requests.at(-1);
+  const cursor = '/api/phone-sync/changes?since=test%3A8';
+  assert.equal(current().url, cursor);
+  for (const [target, type] of [[mobile.window, 'online'], [mobile.window.navigator.connection, 'change'],
+                                 [mobile.document, 'visibilitychange']]) {
+    const held = current();
+    target.dispatchEvent(new Event(type));
+    await settle();
+    assert.ok(held.signal.aborted, 'replace the stale request on a network change or foreground return');
+    assert.equal(current().url, cursor + '&immediate=1');
+    assert.deepEqual([...mobile.timers.values()], [5000], 'only the new connection check is active');
+    assert.deepEqual(sync, [''], 'aborted polls do not mark the phone offline');
+  }
+  mobile.document.hidden = true;
+  mobile.document.dispatchEvent(new Event('visibilitychange'));
+  mobile.window.dispatchEvent(new Event('online'));
+  await settle();
+  assert.ok(current().signal.aborted);
+  assert.equal(mobile.timers.size, 0, 'do not resume in the background');
+  mobile.document.hidden = false;
+  mobile.document.dispatchEvent(new Event('visibilitychange'));
+  for (const status of [403, 503, 200, 403, 503]) {
+    assert.equal(current().url, cursor + '&immediate=1');
+    current().answer({ enabled: false }, status);
+    await settle();
+    assert.equal(sync.at(-1), 'offline', 'temporary failures must not revoke offline access');
+    assert.equal(mobile.timers.size, 1);
+    assert.ok([...mobile.timers.values()][0] <= 4000, 'phone reconnection stays responsive');
+    await mobile.tick();
+  }
+  current().answer({ enabled: true, revision: 'test:9', areas: ['cases'] });
+  await settle();
+  assert.equal(sync.at(-1), 'cases');
+  await mobile.tick();
+  assert.equal(current().url, '/api/phone-sync/changes?since=test%3A9', 'back to long polling');
+  await mobile.tick();
+  assert.deepEqual(mobile.events, ['counts', 'todos']);
+  current().answer({}, 401);
+  await settle();
+  assert.equal(sync.at(-1), 'revoked');
+  mobile.window.dispatchEvent(new Event('online'));
+  assert.equal(mobile.timers.size, 0, 'a revoked grant cannot be reactivated by a network event');
+  console.log('Phone sync visibility, reconnect, frame edits and revocation passed.');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

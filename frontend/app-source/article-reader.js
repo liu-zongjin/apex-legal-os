@@ -292,7 +292,7 @@ function syncReaderPanelButtons(tabId) {
     const panel = $(button.getAttribute('aria-controls'));
     if (!panel) continue;
     const toc = button.classList.contains('reader-sidebar-toggle');
-    const overlay = matchMedia(toc ? '(max-width: 1100px)' : '(max-width: 760px)').matches;
+    const overlay = toc ? matchMedia('(max-width: 1100px)').matches : shouldUseTabbedArticleReader();
     if (!overlay) panel.classList.remove('reader-overlay-open');
     const visible = overlay ? panel.classList.contains('reader-overlay-open')
       : !panel.classList.contains('reader-panel-closed');
@@ -536,6 +536,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
 
   // 在异步请求前绑定导航和滚动同步，笔记请求失败也可正常阅读。
   setupReaderSidebars(tabId);
+  window.setupMobileArticleReader?.(pageEl.querySelector('.tab-article-detail'));
   setupTabArticleNoteSync(tabId);
   
   // 设置文本选中功能

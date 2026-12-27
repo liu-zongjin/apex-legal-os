@@ -191,7 +191,26 @@ html[data-offline-shell] #phone-offline-view .apex-close-icon::after { transform
 }
 #phone-offline-view .po-more { margin-top: var(--po-gap); width: 100%; color: var(--po-link); }
 #phone-offline-view .po-card { font-size: 15px; color: var(--po-ink); }
-#phone-offline-view .po-card h2 + .po-collect { margin: 16px 0; }
+#phone-offline-view [data-page=detail] .po-collect { margin: 16px 0 0; }
+#phone-offline-view .po-meta { margin-top: 6px; color: var(--po-muted); font-size: 13px; }
+#phone-offline-view .po-jumps {
+  display: flex; gap: 6px; position: sticky; top: -16px; z-index: 1;
+  padding: 10px 0; overflow-x: auto; scrollbar-width: none; background: var(--po-bg);
+}
+#phone-offline-view .po-jumps button {
+  flex: none; min-height: 38px; border-radius: var(--po-r); color: var(--po-link); background: var(--po-card);
+}
+#phone-offline-view .po-section { scroll-margin-top: 44px; }
+#phone-offline-view .po-section h3 {
+  display: flex; gap: 8px; align-items: baseline; margin: 0; font-size: 17px; color: var(--po-ink);
+}
+#phone-offline-view .po-section small { display: block; font-weight: 400; }
+#phone-offline-view .po-detail-row { padding-top: var(--po-gap); white-space: pre-wrap; }
+#phone-offline-view .po-detail-row + .po-detail-row { border-top: 1px solid var(--po-line); margin-top: var(--po-gap); }
+#phone-offline-view .po-detail-row :is(dt, p:not(:first-child)) { margin-top: 6px; }
+#phone-offline-view .po-detail-row .po-case-link {
+  justify-content: flex-start; width: 100%; text-align: left; color: var(--po-link); background: var(--po-soft);
+}
 #phone-offline-view dd { margin-top: 3px; white-space: pre-wrap; }
 #phone-offline-view .po-collect button[aria-pressed=true] { color: var(--po-link); background: var(--po-soft); }
 #phone-offline-view form label { display: grid; gap: 6px; color: var(--po-muted); font-size: 13px; }

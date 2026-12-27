@@ -206,14 +206,15 @@ function toggleTabNotesPanel(tabId, force, pane = 'notes') {
   if (!panel) return;
   if (force === true) panel.showReaderPane?.(pane);
   const show = force ?? $(tabId).querySelector('.reader-notes-toggle').getAttribute('aria-expanded') !== 'true';
-  if (matchMedia('(max-width: 760px)').matches) {
+  if (shouldUseTabbedArticleReader()) {
     dismissReaderOverlays(tabId);
     if (show) {
       toggleTabRelationsPanel(tabId, false);
       panel.classList.add('reader-overlay-open');
       panel.querySelector('.reader-close-notes')?.focus({preventScroll: true});
     } else {
-      $(tabId).querySelector('.reader-notes-toggle')?.focus({preventScroll: true});
+      const reader = $(tabId);
+      (reader.querySelector('.mobile-reader-more') || reader.querySelector('.reader-notes-toggle'))?.focus({preventScroll: true});
     }
   } else {
     panel.classList.toggle('reader-panel-closed', !show);

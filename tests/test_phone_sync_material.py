@@ -56,6 +56,28 @@ class PhoneSyncMaterialTests(unittest.TestCase):
         self.assertNotEqual(fingerprint, replacement)
         _handshake(cert, key, '192.168.1.12')
 
+    def test_ip_leaf_matches_only_the_current_set_and_ignores_interface_order(self):
+        wifi, hotspot, ethernet = '192.168.1.8', '172.20.10.2', '10.0.0.3'
+        named = material.ensure_named_tls(self.directory, 'test-mac.local')
+        single = material.ensure_tls(self.directory, wifi)
+        both = material.ensure_tls(self.directory, wifi, extra_ips=[hotspot])
+        self.assertNotEqual(both[2], single[2])
+        self.assertEqual(both, material.ensure_tls(self.directory, hotspot, [wifi, hotspot]))
+        for address in (wifi, hotspot):
+            _handshake(*both[:2], address)
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            _handshake(*both[:2], ethernet)
+        changed = material.ensure_tls(self.directory, ethernet, [wifi])
+        self.assertNotEqual(changed[2], both[2])
+        _handshake(*changed[:2], ethernet)
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            _handshake(*changed[:2], hotspot)
+        remaining = material.ensure_tls(self.directory, wifi)
+        self.assertNotEqual(remaining[2], changed[2])
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            _handshake(*remaining[:2], ethernet)
+        self.assertEqual(named, material.ensure_named_tls(self.directory, 'test-mac.local'))
+
     def test_unreadable_key_is_replaced_and_renewal_window_is_checked(self):
         ip = '127.0.0.1'
         cert, key, fingerprint = material.ensure_tls(self.directory, ip)
@@ -64,7 +86,7 @@ class PhoneSyncMaterialTests(unittest.TestCase):
         self.assertNotEqual(fingerprint, replacement)
         _handshake(cert, key, ip)
         with patch.object(material, '_RENEW_BEFORE', 365 * 86400):
-            self.assertFalse(material._valid(self.directory, ip, material._openssl()))
+            self.assertFalse(material._valid(self.directory, f'IP:{ip}', material._openssl()))
 
     def test_generation_failure_preserves_existing_identity(self):
         previous = material.ensure_tls(self.directory, '10.0.0.2')
@@ -76,7 +98,40 @@ class PhoneSyncMaterialTests(unittest.TestCase):
     def test_invalid_ip_is_rejected_before_issuing(self):
         with self.assertRaises(ValueError):
             material.ensure_tls(self.directory, '192.168.0.1\nDNS=example.invalid')
+        for invalid in ('::1', 'bad.local', '10.0.0.2,DNS:other.local'):
+            with self.subTest(address=invalid), self.assertRaises(ValueError):
+                material.ensure_tls(self.directory, '192.168.0.1', [invalid])
         self.assertFalse(self.directory.exists())
+
+    def test_named_leaf_survives_ip_change_without_replacing_ip_identity(self):
+        ip, hostname = '192.168.1.8', 'test-mac.local'
+        original = material.ensure_tls(self.directory, ip)
+        cert, key, fingerprint = material.ensure_named_tls(self.directory, hostname.upper())
+        self.assertEqual(original, material.ensure_tls(self.directory, ip))
+        self.assertNotEqual(key, original[1])
+        der = _handshake(cert, key, hostname)
+        self.assertEqual(fingerprint, hashlib.sha256(der).digest().hex(':').upper())
+        for other in (ip, 'other.local'):
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                _handshake(cert, key, other)
+
+        changed = material.ensure_tls(self.directory, '10.0.0.7')
+        self.assertEqual((cert, key, fingerprint), material.ensure_named_tls(self.directory, hostname))
+        self.assertEqual(der, _handshake(cert, key, hostname))
+        cert, key, replacement = material.ensure_named_tls(self.directory, 'other.local')
+        self.assertNotEqual(replacement, fingerprint)
+        _handshake(cert, key, 'other.local')
+        self.assertEqual(changed, material.ensure_tls(self.directory, '10.0.0.7'))
+
+    def test_named_leaf_only_accepts_one_local_dns_label_before_issuing(self):
+        for name in ('', 'localhost', '127.0.0.1', 'test.example', 'a.b.local', '*.local',
+                     '.local', '-a.local', 'a-.local', 'a_b.local', 'K.local', 'a' * 64 + '.local',
+                     'a.local,DNS:other.local', 'a.local\nDNS=example.invalid'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                material.ensure_named_tls(self.directory, name)
+        self.assertFalse(self.directory.exists())
+        self.assertTrue(material.is_local_hostname('a.local'))
+        self.assertTrue(material.is_local_hostname('a' * 63 + '.local'))
 
     def test_qr_preserves_the_full_local_url_including_its_fragment(self):
         import cv2

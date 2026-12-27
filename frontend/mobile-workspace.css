@@ -30,8 +30,9 @@
     justify-content: flex-start !important;
   }
   html.stella-mobile #tab-page-main > .topbar .sidebar-toggle {
-    width: 38px !important;
-    flex-basis: 38px !important;
+    width: var(--mobile-hit) !important;
+    height: var(--mobile-hit) !important;
+    flex-basis: var(--mobile-hit) !important;
   }
   html.stella-mobile #tab-page-main > .topbar #page-title {
     display: block !important;
@@ -567,6 +568,207 @@
   @media (prefers-reduced-transparency: reduce) {
     html.stella-mobile #tab-page-main > .topbar { background: var(--mobile-bg) !important; }
   }
+
+  /* A stable header keeps search, contents and the close control reachable
+     without reserving two extra rows above and below the reading surface. */
+  html.stella-mobile .tab-article-detail .mobile-reader-bar {
+    display: flex;
+    flex: none;
+    flex-flow: row nowrap !important;
+    box-sizing: border-box;
+    gap: 0 !important;
+    padding: calc(3px + env(safe-area-inset-top)) 6px 3px !important;
+    min-height: 0 !important;
+    background: var(--reader-paper) !important;
+    border-bottom: 1px solid var(--reader-line);
+  }
+  html.stella-mobile .mobile-reader-bar::after {
+    content: "";
+    position: absolute;
+    inset: auto auto -1px 0;
+    height: 2px;
+    width: var(--reading-progress, 0%);
+    pointer-events: none;
+    background: var(--kb-theme-ink);
+  }
+  html.stella-mobile .mobile-reader-bar .tab-article-toolbar-left {
+    display: flex;
+    flex: 1 1 0 !important;
+    min-width: 0;
+    gap: 3px;
+  }
+  html.stella-mobile .mobile-reader-bar .tab-article-title {
+    font: 620 15px/20px var(--apex-font-sans);
+    text-wrap: wrap;
+    overflow-wrap: anywhere;
+    padding-right: 4px;
+    cursor: pointer;
+  }
+  html.stella-mobile .tab-article-detail .mobile-reader-bar :is(.btn-icon,.reader-sidebar-toggle,.mobile-reader-find,.mobile-reader-more) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: var(--mobile-hit);
+    height: var(--mobile-hit);
+    box-sizing: border-box;
+    padding: 0;
+    font: 550 14px var(--apex-font-sans);
+    color: var(--reader-quiet);
+    background: none;
+    border: 0;
+    border-radius: var(--apex-radius-lg);
+    cursor: pointer;
+  }
+  html.stella-mobile .tab-article-detail .mobile-reader-bar button:is([aria-expanded="true"],:active) {
+    color: var(--kb-theme-ink);
+    background: var(--kb-theme-soft);
+  }
+  html.stella-mobile .mobile-reader-bar .reader-sidebar-toggle svg { width: 20px; height: 20px; }
+  html.stella-mobile .mobile-reader-bar .reader-sidebar-toggle span,
+  html.stella-mobile .mobile-reader-bar:not(.finding) :is(.reader-search,.mobile-reader-find span),
+  html.stella-mobile .mobile-reader-bar.finding :is(.tab-article-toolbar-left,.reader-sidebar-toggle,.mobile-reader-find svg,.mobile-reader-more) {
+    display: none !important;
+  }
+  html.stella-mobile .mobile-reader-bar.finding .reader-search { flex: 1; margin: 0 8px; }
+  html.stella-mobile .mobile-reader-bar .detail-search-input { font-size: 16px; min-width: 0; outline: 0; }
+  html.stella-mobile .mobile-reader-bar .detail-search-bar { height: 40px; }
+  html.stella-mobile .mobile-reader-bar .detail-search-dropdown {
+    width: min(520px, calc(100vw - 28px));
+    min-width: 0;
+    max-height: min(36dvh, 320px);
+    overflow-y: auto;
+  }
+  html.stella-mobile .mobile-reader-bar .detail-search-dropdown-item { min-height: var(--mobile-hit); }
+  html.stella-mobile .mobile-reader-panel:not([hidden]) {
+    display: flex;
+    position: absolute;
+    inset: 100% 8px auto;
+    margin-inline: auto;
+    flex-direction: column;
+    max-width: 520px;
+    max-height: calc(100dvh - 170px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    box-sizing: border-box;
+    padding: var(--apex-space-3);
+    border-radius: var(--mobile-radius);
+    border: 1px solid var(--reader-line);
+    background: var(--reader-paper);
+    color: var(--reader-text);
+    box-shadow: var(--apex-shadow-float);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  html.stella-mobile .mobile-reader-panel > * { flex: none; min-width: 0; }
+  html.stella-mobile .mobile-reader-panel header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--apex-space-2);
+    padding-left: 4px;
+    font: 600 16px/1.5 var(--apex-font-sans);
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html.stella-mobile .mobile-reader-panel .article-law-info { max-width: 100%; flex-wrap: wrap; }
+  html.stella-mobile .mobile-reader-panel .tab-article-meta {
+    display: flex !important;
+    padding: 6px 4px !important;
+    background: none !important;
+  }
+  html.stella-mobile .mobile-reader-panel .article-metadata-bar { grid-template-columns: minmax(0,1fr); }
+  html.stella-mobile .mobile-reader-panel .article-metadata-bar > .article-reader-provenance { grid-column: 1; }
+  html.stella-mobile .mobile-reader-panel .article-reader-provenance { flex-wrap: wrap; }
+  html.stella-mobile .mobile-reader-panel .tab-article-toolbar-right {
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    width: 100%;
+    margin-block: var(--apex-space-2);
+    padding: 0;
+    gap: 0;
+  }
+  html.stella-mobile .mobile-reader-panel .reader-tools { display: contents; }
+  html.stella-mobile .mobile-reader-panel .reader-tools button.btn-icon {
+    width: 100%;
+    height: 58px;
+    flex-direction: column;
+    gap: 5px;
+  }
+  html.stella-mobile .mobile-reader-panel .reader-tools button::after { content: attr(aria-label); font-size: 12px; }
+  html.stella-mobile .mobile-reader-panel .reader-tools .btn-article-ask::after { content: "问 AI"; }
+  html.stella-mobile .mobile-reader-panel .reader-tools .reader-notes-toggle::after { content: "笔记"; }
+  html.stella-mobile .mobile-reader-panel .reader-tools .reader-relations-toggle::after { content: "知识关联"; }
+  html.stella-mobile .mobile-reader-panel .reader-tools .btn-delete { order: 1; color: var(--apex-danger); }
+  html.stella-mobile body.dark-mode .mobile-reader-panel .reader-tools .btn-delete {
+    color: color-mix(in srgb, var(--apex-text) 42%, var(--apex-danger));
+  }
+  html.stella-mobile .mobile-reader-panel .reader-tools .btn-delete::after { content: "删除"; }
+  html.stella-mobile .mobile-reader-panel .article-reading-actions {
+    justify-content: space-evenly;
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: var(--reader-fill);
+    box-shadow: none;
+  }
+  html.stella-mobile .mobile-reader-panel .article-reading-action { min-height: var(--mobile-hit); padding-inline: 4px; }
+  html.stella-mobile .mobile-reader-panel .reader-progress { margin: 0; padding: 0; }
+  html.stella-mobile .tab-article-detail .tab-article-body:not(:has(.article-workbook-host)) {
+    padding: 0;
+    background: var(--reader-paper);
+  }
+  html.stella-mobile .tab-article-detail .tab-article-body-text {
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    font-size: 16px;
+    line-height: 1.8;
+    padding: var(--apex-space-4) var(--mobile-gutter) var(--apex-space-6);
+    overflow-wrap: anywhere;
+  }
+  html.stella-mobile .tab-article-body > .article-knowledge-panel {
+    margin: 0 auto;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    box-shadow: none;
+    padding-inline: var(--mobile-gutter);
+  }
+  html.stella-mobile .tab-article-body > .article-knowledge-panel:has(.article-knowledge-empty:only-child) {
+    display: flex;
+    align-items: center;
+    padding-block: 0;
+    gap: var(--apex-space-2);
+  }
+  html.stella-mobile .article-knowledge-panel:has(.article-knowledge-empty:only-child) .article-knowledge-header {
+    display: contents;
+  }
+  html.stella-mobile .article-knowledge-panel:has(.article-knowledge-empty:only-child) .article-knowledge-refresh {
+    order: 1;
+    width: var(--mobile-hit);
+    height: var(--mobile-hit);
+  }
+  @media (max-width:760px) {
+    html.stella-mobile body:has(.tab-page.active > .tab-article-detail.reading-quiet):not(:has(.body-editor-overlay.open)) #tab-bar.tab-bar:has(> #mobile-navigation) {
+      display: none !important;
+    }
+    html.stella-mobile .tab-page.active > .tab-article-detail.reading-quiet {
+      padding-bottom: max(6px, var(--mobile-tabbar-safe-height));
+    }
+  }
+  @media (min-width:761px) {
+    html.stella-mobile .tab-article-detail .tab-article-notes { display: none; }
+    html.stella-mobile .tab-article-detail .tab-article-notes.reader-overlay-open {
+      display: flex;
+      position: absolute;
+      inset: 0 0 0 auto;
+      width: min(340px, 88%);
+      height: auto;
+      z-index: 48;
+      box-shadow: var(--apex-shadow-float);
+    }
+    html.stella-mobile .tab-article-detail .reader-close-notes { display: inline-flex; }
+  }
 }
 
 @media screen and (max-width: 344px) {
@@ -588,36 +790,202 @@
     -webkit-backdrop-filter: blur(var(--apex-blur)) saturate(145%) !important;
     backdrop-filter: blur(var(--apex-blur)) saturate(145%) !important;
   }
-  html.stella-mobile #tab-bar .tab-bar-actions {
-    border-color: var(--mobile-line) !important;
-    padding-inline-start: var(--apex-space-1) !important;
-    gap: 2px !important;
+  /* The live tab groups still own switching. Five stable touch targets share
+     the available width, regardless of open pages or optional sync actions. */
+  html.stella-mobile body #tab-bar.tab-bar:has(> #mobile-navigation) {
+    display: flex !important;
+    padding: 4px !important;
+    gap: 0 !important;
+    box-sizing: border-box;
   }
-  html.stella-mobile #tab-bar .tab-bar-actions > button:not([hidden]) {
-    height: 40px !important;
-    border-radius: 50% !important;
+  html.stella-mobile #tab-bar:has(> #mobile-navigation) :is(#tab-bar-brand-home, #tab-bar-tabs) {
+    display: none !important;
+  }
+  html.stella-mobile #mobile-navigation {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    width: 100%;
+    height: 100%;
+    align-items: center;
+    color: var(--apex-text-secondary);
+  }
+  html.stella-mobile body.dark-mode :is(#mobile-navigation, #mobile-more-sheet) {
+    --kb-theme-ink: rgb(var(--kb-night-rgb));
+    --kb-theme-soft: rgba(var(--kb-night-rgb), .13);
+    --mobile-danger: color-mix(in srgb, var(--apex-text) 42%, var(--apex-danger));
+  }
+  html.stella-mobile #tab-bar #mobile-navigation > button,
+  html.stella-mobile #tab-bar #mobile-navigation :is(#tools-anchor, #tools-header, #tools-anchor .assist-island-trigger) {
+    box-sizing: border-box;
+    position: relative !important;
+    inset: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: 100% !important;
+    min-height: var(--mobile-hit) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    transform: none !important;
+  }
+  html.stella-mobile #tab-bar #mobile-navigation > button,
+  html.stella-mobile #tab-bar #mobile-navigation #tools-anchor .assist-island-trigger {
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px !important;
+    color: var(--apex-text-secondary) !important;
+    border-radius: 24px !important;
+    font: 500 11px/14px var(--apex-font-sans);
+    cursor: pointer;
+    -webkit-appearance: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  html.stella-mobile #tab-bar #mobile-navigation > button:is([aria-current], [aria-expanded=true]) {
+    background: var(--kb-theme-soft) !important;
+    color: var(--kb-theme-ink) !important;
+    font-weight: 650;
+  }
+  html.stella-mobile #tab-bar #mobile-navigation > button:active { background: var(--mobile-fill) !important; }
+  html.stella-mobile #mobile-navigation > button svg,
+  html.stella-mobile #mobile-navigation #tools-anchor .assist-island-icon,
+  html.stella-mobile #mobile-navigation #tools-anchor .assist-island-icon svg {
+    width: 21px !important;
+    height: 21px !important;
+    margin: 0 !important;
+    display: block;
+    color: inherit !important;
+  }
+  html.stella-mobile #mobile-navigation .assist-island-icon { background: none !important; box-shadow: none !important; }
+  html.stella-mobile #mobile-navigation .assist-island-icon svg :is(path, rect) { stroke: currentColor !important; }
+  html.stella-mobile #mobile-navigation > button:not(#tab-bar-home-btn) svg {
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  html.stella-mobile #mobile-navigation #tools-anchor .assist-island-trigger > :not(.assist-island-icon) { display: none !important; }
+  html.stella-mobile #mobile-navigation #tools-anchor .assist-island-trigger::after {
+    content: "效率";
+    font: 500 11px/14px var(--apex-font-sans);
+  }
+  html.stella-mobile #tab-bar:has(#system-messages-btn span:not([hidden]), #phone-offline-entry span:not([hidden])) #mobile-bar-more::before {
+    content: "";
+    position: absolute;
+    top: 5px;
+    left: calc(50% + 10px);
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--mobile-danger, var(--apex-danger));
+    box-shadow: 0 0 0 2px var(--mobile-card);
+  }
+
+  html.stella-mobile #mobile-more-sheet:not([open]) { display: none !important; }
+  html.stella-mobile #mobile-more-sheet {
+    position: fixed;
+    inset: auto 0 max(10px, var(--mobile-tabbar-safe-height));
+    width: min(440px, calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    max-width: none;
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    margin: 0 auto;
+    box-sizing: border-box;
+    padding: var(--apex-space-3);
+    border-radius: 28px;
+    border: 1px solid var(--apex-glass-border);
+    background: var(--mobile-bg);
+    color: var(--apex-text);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    text-align: left;
+  }
+  html.stella-mobile #mobile-more-sheet::backdrop { background: rgba(12, 17, 27, .3); }
+  html.stella-mobile #mobile-more-sheet header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 0 8px 8px;
+    font-size: 20px;
+  }
+  html.stella-mobile #mobile-more-sheet header button {
+    display: grid;
+    place-items: center;
+    height: var(--mobile-hit);
+    width: var(--mobile-hit);
+    border-radius: 50%;
+    background: var(--mobile-fill);
+    color: var(--apex-text-secondary);
+    border: 0;
+  }
+  html.stella-mobile body #tab-bar #mobile-more-sheet .tab-bar-actions {
+    display: flex !important;
+    flex-direction: column;
+    align-items: stretch;
+    height: auto !important;
+    width: 100% !important;
+    gap: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: var(--mobile-card) !important;
+    border-radius: var(--mobile-radius);
+    overflow: hidden;
+  }
+  html.stella-mobile #mobile-more-sheet #tab-bar-close-all-btn:disabled,
+  html.stella-mobile #mobile-more-sheet .tab-bar-actions > button[hidden] { display: none !important; }
+  html.stella-mobile body #tab-bar #mobile-more-sheet .tab-bar-actions > button:not([hidden], :disabled) {
+    display: flex !important;
+    justify-content: flex-start !important;
+    align-items: center;
+    position: relative;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 52px !important;
+    height: auto !important;
+    box-sizing: border-box;
+    padding: 0 16px !important;
+    margin: 0 !important;
+    gap: 14px !important;
     background: transparent !important;
     box-shadow: none !important;
     border: 0 !important;
+    border-radius: 0 !important;
+    color: var(--apex-text) !important;
+    font: 500 15px/1.4 var(--apex-font-sans);
+    cursor: pointer;
   }
-  html.stella-mobile #tab-bar .tab-bar-actions #tools-anchor .assist-island-trigger {
-    border-radius: 50% !important;
-    border: none !important;
-    background: var(--mobile-fill) !important;
-    box-shadow: none !important;
+  html.stella-mobile #mobile-more-sheet .tab-bar-actions > button:active { filter: brightness(.85); }
+  html.stella-mobile #mobile-more-sheet .tab-bar-actions > button::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 52px;
+    height: 1px;
+    background: var(--mobile-line);
   }
-  html.stella-mobile #tab-bar .tab-bar-actions #tab-bar-close-all-btn:disabled { display: none !important; }
-  html.stella-mobile #tab-bar #tab-bar-tabs .tab-case-home-entry,
-  html.stella-mobile body.main-tab-active #tab-bar .tab-bar-actions #tab-bar-home-btn {
-    background: var(--kb-theme-soft) !important;
-    color: var(--kb-theme-ink) !important;
-    box-shadow: none !important;
-    border: 0 !important;
-    border-radius: 24px !important;
+  html.stella-mobile #mobile-more-sheet #phone-offline-entry { order: -1; }
+  html.stella-mobile #mobile-more-sheet #phone-offline-entry::before,
+  html.stella-mobile #mobile-more-sheet:not(:has(#phone-offline-entry)) #work-sidebar-mobile-toggle::before { display: none; }
+  html.stella-mobile #mobile-more-sheet .tab-bar-actions > button > svg {
+    width: 21px;
+    height: 21px;
+    color: var(--kb-theme-ink);
   }
-  html.stella-mobile #tab-bar #tab-bar-tabs .tab-case-home-entry { width: 100%; max-width: 188px; }
-  html.stella-mobile #tab-bar #tab-bar-tabs { min-width: 0; }
-  html.stella-mobile #tab-bar .tab-bar-actions #tab-bar-home-btn svg { width: 18px; height: 18px; }
+  html.stella-mobile #mobile-more-sheet #phone-offline-entry::after { content: "离线工作台"; }
+  html.stella-mobile #mobile-more-sheet #phone-offline-entry span:not([hidden]) {
+    top: 50%; right: 16px; transform: translateY(-50%); padding: 3px 7px; font-size: 12px;
+  }
+  html.stella-mobile #mobile-more-sheet #work-sidebar-mobile-toggle::after { content: "工作区导航"; }
+  html.stella-mobile #mobile-more-sheet #system-messages-btn::after { content: "系统消息"; }
+  html.stella-mobile #mobile-more-sheet #system-messages-btn span:not([hidden]) { top: 50%; left: auto; right: 18px; }
+  html.stella-mobile #mobile-more-sheet #download-center-btn::after { content: "下载中心"; }
+  html.stella-mobile #mobile-more-sheet #workbuddy-task-btn [data-ai-title] { display: block !important; }
+  html.stella-mobile #mobile-more-sheet #tab-bar-close-all-btn::after { content: "关闭全部页面"; }
+  html.stella-mobile #mobile-more-sheet #tab-bar-close-all-btn::after,
+  html.stella-mobile #mobile-more-sheet #tab-bar-close-all-btn > svg { color: var(--mobile-danger, var(--apex-danger)); }
   html.stella-mobile #open-pages-overview .open-pages-group-close {
     display: grid;
     place-items: center;
@@ -627,21 +995,169 @@
   html.stella-mobile #open-pages-overview .open-pages-overview-brand { display: none; }
   html.stella-mobile #open-pages-overview .open-pages-overview-categories:empty { display: none; }
   html.stella-mobile #open-pages-overview .open-pages-category-empty { min-height: 144px; color: white; }
+  /* Only the directory scrolls. The close button has its own cell instead
+     of overlapping disclosures and counts near the bottom of the list. */
   html.stella-mobile #sidebar.sidebar {
+    --drawer-left: max(var(--mobile-gutter), env(safe-area-inset-left));
+    --drawer-right: max(var(--mobile-gutter), env(safe-area-inset-right));
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto;
+    overflow: hidden !important;
+    padding-top: env(safe-area-inset-top);
+    border: 0;
     background: var(--mobile-bg) !important;
     color: var(--apex-text) !important;
   }
-  html.stella-mobile #sidebar .sidebar-footer {
-    padding-inline: var(--mobile-gutter) !important;
-    background: var(--mobile-glass) !important;
+  html.stella-mobile #sidebar-nav {
+    --directory-disclosure: var(--mobile-hit);
+    --directory-ink: var(--apex-text);
+    --directory-muted: var(--apex-text-secondary);
+    --directory-accent: var(--kb-theme-ink);
+    grid-area: 1 / 1 / 2 / -1;
+    min-height: 0;
+    padding: 0 var(--drawer-right) var(--apex-space-4) var(--drawer-left) !important;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 68px var(--apex-space-3);
+  }
+  html.stella-mobile #sidebar-nav .nav-section { margin: 0 !important; }
+  html.stella-mobile #nav-sec-view { padding-top: var(--apex-space-2); }
+  html.stella-mobile #nav-sec-view .nav-section-header {
+    padding: var(--apex-space-2) var(--apex-space-1) !important;
+    margin: 0 0 var(--apex-space-1) !important;
+  }
+  html.stella-mobile #nav-sec-view .nav-section-title {
+    font-size: 22px !important;
+    letter-spacing: 0;
+    color: var(--apex-text) !important;
+  }
+  html.stella-mobile #section-view {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--apex-space-2);
+  }
+  html.stella-mobile #section-view .nav-item {
+    position: relative;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--apex-space-2) !important;
+    margin: 0 !important;
+    padding: var(--apex-space-3) var(--apex-space-4) !important;
+    border-radius: var(--mobile-radius) !important;
+    background: var(--mobile-card);
+    color: var(--apex-text);
+    transform: none;
+  }
+  html.stella-mobile #section-view.nav-glass-ready::after { border-radius: var(--mobile-radius); }
+  html.stella-mobile #section-view .nav-item.active {
+    background: var(--kb-theme-soft) !important;
+    color: var(--kb-theme-ink);
+  }
+  html.stella-mobile #section-view .nav-count {
+    position: absolute;
+    top: var(--apex-space-3);
+    right: var(--apex-space-3);
+  }
+  html.stella-mobile #sidebar-nav .directory-tools {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    margin: var(--apex-space-1) 0 0;
+    padding: var(--apex-space-3) 0;
+    border: 0;
+    background: var(--mobile-bg);
+  }
+  html.stella-mobile #sidebar-nav .directory-search-field {
+    border-radius: var(--apex-radius-lg);
+    background: var(--mobile-card);
+    box-shadow: var(--apex-shadow-sm);
+  }
+  /* The surrounding search field already supplies the focus ring. */
+  html.stella-mobile #sidebar-nav #directory-search { font-size: 16px; outline: none; }
+  html.stella-mobile #sidebar-nav .directory-tools button {
+    min-width: var(--mobile-hit);
+    padding-inline: var(--apex-space-2);
+    font-size: 15px;
+    font-weight: 600;
+  }
+  html.stella-mobile #sidebar-nav .directory-section {
+    background: var(--mobile-card);
+    border-radius: var(--mobile-radius);
+    margin-top: var(--apex-space-2) !important;
+  }
+  html.stella-mobile #sidebar-nav .directory-tools + .directory-section { margin-top: 0 !important; }
+  html.stella-mobile #sidebar-nav .directory-section-heading {
+    min-block-size: 48px;
+    font-size: 16px;
+    padding-inline-start: var(--apex-space-4);
+  }
+  html.stella-mobile #sidebar-nav .directory-section-icon { width: 18px; height: 18px; }
+  html.stella-mobile #sidebar-nav :is(.directory-label > small, .directory-count) { font-size: 12px; }
+  html.stella-mobile #sidebar-nav .directory-label {
+    min-block-size: var(--mobile-hit);
+    font-size: 15px;
+    padding-block: var(--apex-space-2);
+  }
+  html.stella-mobile #sidebar-nav #law-list .directory-label > span {
+    display: block;
+    overflow: visible;
+  }
+  html.stella-mobile #sidebar :is(.sidebar-footer, .sidebar-header) {
+    display: flex;
+    height: auto;
+    align-items: center;
+    gap: var(--apex-space-2);
+    padding: var(--apex-space-2) var(--apex-space-2) max(var(--apex-space-2), var(--mobile-tabbar-safe-height)) var(--drawer-left) !important;
+    background: var(--mobile-card) !important;
+    border-top: 1px solid var(--mobile-line);
+  }
+  html.stella-mobile #sidebar .sidebar-footer { grid-area: 2 / 1; }
+  html.stella-mobile #sidebar .sidebar-header {
+    grid-area: 2 / 2;
+    padding-inline: 0 var(--drawer-right) !important;
   }
   html.stella-mobile #sidebar .sidebar-mobile-close {
-    background: var(--mobile-card) !important;
+    position: static !important;
+    width: var(--mobile-hit) !important;
+    height: var(--mobile-hit) !important;
+    flex: none !important;
+    background: var(--mobile-fill) !important;
     color: var(--apex-text) !important;
-    border: 1px solid var(--mobile-line);
-    box-shadow: var(--mobile-shadow) !important;
+    border: 1px solid var(--mobile-line) !important;
+    box-shadow: none !important;
   }
-  html.stella-mobile #sidebar :is(.directory-search-field input, .directory-search-input) { font-size: 16px; }
+  html.stella-mobile #sidebar .btn-add {
+    flex: 1;
+    width: auto;
+    min-height: var(--mobile-hit) !important;
+    background: var(--kb-theme-primary) !important;
+    box-shadow: none !important;
+  }
+  html.stella-mobile #sidebar .btn-add::after { content: none; }
+  html.stella-mobile #sidebar .btn-add :is(.tactile-add-outer, .tactile-add-inner) { display: contents; }
+  html.stella-mobile #sidebar .btn-add .tactile-add-label {
+    font: 600 14px/1.4 var(--apex-font-sans);
+    -webkit-text-fill-color: white;
+  }
+  html.stella-mobile #sidebar .btn-add .tactile-add-label svg { color: white; }
+  html.stella-mobile #sidebar .btn-stats-group { flex: 1; margin: 0; }
+  html.stella-mobile #sidebar .btn-stats {
+    flex-direction: column;
+    gap: 3px;
+    padding: 0;
+    min-width: var(--mobile-hit);
+    min-height: var(--mobile-hit);
+    color: var(--apex-text);
+    font: 500 12px/1.3 var(--apex-font-sans);
+  }
+  html.stella-mobile #sidebar .btn-stats svg { width: 19px; height: 19px; color: var(--apex-text-secondary); }
+  @media (max-height: 600px) {
+    html.stella-mobile #section-view .nav-item { padding-block: var(--apex-space-2) !important; }
+    html.stella-mobile #section-view .nav-count { top: var(--apex-space-2); }
+  }
+  @media (min-width: 560px) {
+    html.stella-mobile #section-view { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
 
   /* Fullscreen efficiency center: fixed navigation over an inset list. */
   html.stella-mobile .tools-mobile-fullscreen #tools-popup-categories {
@@ -719,22 +1235,6 @@
   html.stella-mobile .modal .modal-footer { flex-wrap: wrap; }
   html.stella-mobile #submit-modal-card .submit-source-tabs { background: var(--mobile-bg); }
 
-  /* Reading surfaces and the AI composer use their own scrolling controls. */
-  html.stella-mobile .tab-article-detail .tab-article-toolbar {
-    padding-inline: var(--mobile-gutter);
-    padding-top: max(var(--apex-space-2), env(safe-area-inset-top));
-    background: var(--mobile-glass) !important;
-  }
-  html.stella-mobile .tab-article-toolbar .tab-article-toolbar-left { min-width: 0; }
-  html.stella-mobile .tab-article-toolbar .tab-article-title { overflow-wrap: anywhere; }
-  html.stella-mobile .tab-article-toolbar .detail-search-input { font-size: 16px; }
-  html.stella-mobile .tab-article-detail .article-reading-actions {
-    box-shadow: var(--mobile-shadow);
-    background: var(--mobile-glass);
-    border: 1px solid var(--mobile-line);
-    border-radius: var(--mobile-radius);
-  }
-  html.stella-mobile .tab-article-detail .article-reading-action { min-height: 36px; }
   html.stella-mobile .mn-workspace {
     --mn-canvas: var(--mobile-bg);
     --mn-depth: var(--mobile-shadow);

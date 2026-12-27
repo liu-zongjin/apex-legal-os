@@ -3,6 +3,7 @@
 (() => {
   'use strict';
   const phone = document.documentElement.dataset.phoneSync === 'lan';
+  const offlineShell = phone && 'offlineShell' in document.documentElement.dataset;
   if (!phone && !['localhost', '127.0.0.1'].includes(location.hostname)) return;
 
   const home = document.getElementById('tab-page-main');
@@ -85,6 +86,8 @@
   }
 
   function changed(areas) {
+    // The offline entry has its own view and no desktop tabs or case frame.
+    if (offlineShell) return;
     if (areas.includes('cases') || areas.includes('reminders')) {
       if (!home) dirty.add('cases');
       else {
@@ -143,14 +146,17 @@
       location.replace('/phone-pair');
     }
   }
-  async function poll() {
+  async function poll(resuming = false) {
     pollTimer = null;
     if (stopped || controller || !visible()) return;
     const request = controller = new AbortController();
-    const timeout = setTimeout(() => request.abort(), 32000);
+    // Revalidate the phone's connection without waiting for a long-poll
+    // heartbeat, but still ask for every change since the last good reply.
+    const immediate = phone && (resuming || retry > 1000 || !revision);
+    const timeout = setTimeout(() => request.abort(), immediate ? 5000 : 32000);
     let delay = 100;
     try {
-      const query = revision ? '?since=' + encodeURIComponent(revision) : '';
+      const query = revision ? '?since=' + encodeURIComponent(revision) + (immediate ? '&immediate=1' : '') : '';
       const response = await fetch('/api/phone-sync/changes' + query, {
         signal: request.signal, cache: 'no-store', credentials: 'same-origin',
         headers: phone ? {} : { 'X-Stella-Desktop': '1' },
@@ -175,7 +181,7 @@
       if (phone) window.StellaOffline?.disconnected();
       // Keep the cursor: the server can fill the gap after the network returns.
       delay = retry;
-      retry = Math.min(retry * 2, 30000);
+      retry = Math.min(retry * 2, phone ? 4000 : 30000);
     } finally {
       clearTimeout(timeout);
       if (controller === request) {
@@ -185,15 +191,23 @@
     }
   }
   function resume() {
-    if (!visible()) return;
+    if (!visible() || (phone && stopped)) return;
+    if (phone) {
+      // A switch between Wi-Fi and a hotspot can leave the old fetch pending.
+      if (controller) pause();
+      retry = 1000;
+    }
     if (dirty.size || noteReaders.has(activePage())) scheduleRefresh();
     if (!controller) {
       stopped = false;
       clearTimeout(pollTimer);
-      void poll();
+      void poll(phone);
     }
   }
-  if (phone) window.addEventListener('stella:phone-inbox-saved', () => changed(['cases', 'articles', 'reminders']));
+  if (phone) {
+    window.addEventListener('stella:phone-inbox-saved', () => changed(['cases', 'articles', 'reminders']));
+    window.navigator?.connection?.addEventListener('change', resume);
+  }
   window.addEventListener('pagehide', pause);
   window.addEventListener('pageshow', event => { if (event.persisted) resume(); });
   window.addEventListener('online', resume);

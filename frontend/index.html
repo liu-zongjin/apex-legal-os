@@ -249,7 +249,7 @@
 <link rel="stylesheet" href="/static/summary-generation-glow.css?v=1">
   <link rel="stylesheet" href="/static/workbuddy-entry.css?v=31e77b51d075fe59">
   <script defer src="/static/workbuddy-entry.js?v=c423c2e03cbe0395"></script>
-  <script defer src="/static/mobile-layout.js?v=2026122701" data-page="index" data-sheet="workspace"></script>
+  <script defer src="/static/mobile-layout.js?v=2026122703" data-page="index" data-sheet="workspace"></script>
   <link rel="stylesheet" href="/static/mobile-install.css?v=b413c31402083ec7">
   <script defer src="/static/mobile-install.js?v=5b87a87cc5da36c4"></script>
 </head>
@@ -2891,51 +2891,112 @@
         <template id="phone-sync-panel">
           <div class="settings-group-intro" id="settings-group-intro-phone-sync" data-settings-group-intro="phone-sync" hidden>
             <h2 tabindex="-1" id="phone-sync-title">手机同步</h2>
-            <p>手机扫码连接这台电脑。请让两台设备接入同一可信 Wi-Fi 或个人热点。</p>
+            <p>手机和电脑接入同一局域网，或让电脑连接手机热点。首次扫码授权后，打开手机端 Stella 即可自动同步。</p>
           </div>
           <section class="settings-section" data-settings-static data-settings-group="phone-sync" id="settings-section-phone-sync" aria-labelledby="phone-sync-title" hidden>
-            <div class="settings-brand-preference" data-settings-search="手机同步 · 扫码连接和设备授权">
-              <div class="settings-brand-preference-copy">
+            <div class="phone-sync-card phone-sync-overview" data-settings-search="手机同步 · 扫码连接和设备授权">
+              <div id="phone-sync-visual">
+                <svg viewBox="0 0 212 136" aria-hidden="true" focusable="false">
+                  <defs>
+                    <linearGradient id="sync-screen" x1="0" y1="0" x2=".85" y2="1">
+                      <stop stop-color="white"/><stop offset="1" stop-color="currentColor" stop-opacity=".26"/>
+                    </linearGradient>
+                    <linearGradient id="sync-case" x1="0" y1="0" x2="0" y2="1">
+                      <stop stop-color="#62646c"/><stop offset="1" stop-color="#1c1e25"/>
+                    </linearGradient>
+                    <linearGradient id="sync-base">
+                      <stop stop-color="#9fa2aa"/><stop offset=".07" stop-color="#e9ebf0"/><stop offset=".5" stop-color="#bfc3cc"/>
+                      <stop offset=".93" stop-color="#edeef3"/><stop offset="1" stop-color="#9397a0"/>
+                    </linearGradient>
+                    <clipPath id="sync-display"><rect x="25" y="19" width="144" height="91" rx="5"/></clipPath>
+                  </defs>
+                  <rect x="20" y="14" width="154" height="100" rx="9" fill="url(#sync-case)"/>
+                  <rect x="21.5" y="15.5" width="151" height="98" rx="8" fill="#16171c"/>
+                  <g clip-path="url(#sync-display)">
+                    <rect x="25" y="19" width="144" height="91" fill="white"/>
+                    <rect x="25" y="19" width="144" height="91" fill="url(#sync-screen)"/>
+                    <path d="M25 64Q86 130 169 56V112H25Z" fill="currentColor" opacity=".15"/>
+                    <path d="M25 102C78 100 90 33 169 32V19H25Z" fill="white" opacity=".42"/>
+                    <path d="M25 105Q60 121 169 70V112H25Z" fill="currentColor" opacity=".16"/>
+                    <image href="/static/stella-brand.png?v=2026100701" x="59" y="48" width="75" height="26"/>
+                  </g>
+                  <path d="M84 18h26v2q0 3-3 3H87q-3 0-3-3Z" fill="#16171c"/>
+                  <path d="M6 110h182v3q-3 6-13 6H19q-10 0-13-6Z" fill="url(#sync-base)" stroke="#989ba4" stroke-width=".6"/>
+                  <path d="M78 110h38l-2 3H80Z" fill="#828690"/>
+                  <rect x="149" y="38" width="46" height="87" rx="10" fill="url(#sync-case)" stroke="#9699a1"/>
+                  <rect x="151" y="40" width="42" height="83" rx="8" fill="currentColor"/>
+                  <rect x="151" y="40" width="42" height="83" rx="8" fill="url(#sync-screen)" opacity=".85"/>
+                  <rect x="165" y="43" width="14" height="4" rx="2" fill="#16171c"/>
+                  <circle cx="172" cy="81" r="15" fill="white" opacity=".94"/>
+                  <path d="M164 80a8 8 0 0 1 14-4l1 2m0-5v5h-5m6 4a8 8 0 0 1-14 4l-1-2m0 5v-5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <rect x="165" y="119" width="14" height="1.6" rx=".8" fill="white"/>
+                </svg>
+              </div>
+              <div id="phone-sync-pair" hidden>
+                <img id="phone-sync-image" alt="手机扫码绑定此电脑" draggable="false">
+                <span id="phone-sync-countdown"></span>
+              </div>
+              <div class="phone-sync-content">
                 <strong id="phone-sync-state" role="status">正在检查连接…</strong>
-                <small id="phone-sync-note">请保持电脑唤醒并运行 Stella。</small>
+                <p id="phone-sync-note">请保持电脑唤醒并运行 Stella。</p>
+                <div id="phone-sync-instructions" hidden>
+                  <p>用手机相机扫码，轻点「确认连接」。请勿分享二维码。</p>
+                  <p>如遇证书提示，请核对下方地址和 SHA-256 指纹。无法核对或不一致时，请停止连接。</p>
+                </div>
+                <p id="phone-sync-error" role="alert"></p>
+                <div class="phone-sync-actions">
+                  <button id="phone-sync-connection" class="btn-primary" type="button" data-action="pair" hidden>
+                    <svg class="phone-sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4q0-1 1-1h5M15 3h5q1 0 1 1v5m0 6v5q0 1-1 1h-5m-6 0H4q-1 0-1-1v-5M3 12h18"/></svg>
+                    <span>扫码连接手机</span>
+                  </button>
+                  <button class="btn-secondary" type="button" data-action="status" hidden>重新检查</button>
+                </div>
               </div>
               <button type="button" class="settings-switch" id="phone-sync-switch" role="switch" aria-label="手机同步" aria-checked="false" disabled>
                 <span class="settings-switch-thumb" aria-hidden="true"></span>
               </button>
             </div>
-            <div class="phone-sync-body">
-              <p id="phone-sync-error" role="alert"></p>
-              <button class="btn-secondary" type="button" data-action="status" hidden>重新检查</button>
-              <button class="btn-primary" type="button" data-action="resume" hidden>重新连接并生成二维码</button>
-              <div id="phone-sync-pair" class="phone-sync-panel" hidden>
-                <div class="phone-sync-qr">
-                  <img id="phone-sync-image" alt="手机扫码绑定此电脑" draggable="false">
-                  <span id="phone-sync-countdown"></span>
-                </div>
-                <div class="phone-sync-info">
-                  <strong>用手机相机扫码，轻点「确认连接」</strong>
-                  <p>二维码仅供本人使用，请勿分享或转发。</p>
-                  <p>证书由本机签发。若手机提示证书不受信任，请查看证书详情，核对下方地址和 SHA-256 指纹。无法核对或不一致时，请停止连接。</p>
-                </div>
-              </div>
-              <div id="phone-sync-connection" hidden>
-                <div class="phone-sync-row">
-                  <div class="phone-sync-info"><span>手机访问地址</span><strong id="phone-sync-url"></strong></div>
-                  <button class="btn-secondary" type="button" data-action="pair">添加设备</button>
-                </div>
-                <details id="phone-sync-cert"><summary>查看本机证书指纹</summary><code id="phone-sync-fingerprint"></code></details>
-              </div>
-              <div id="phone-sync-authorized" hidden>
-                <strong>已绑定设备</strong>
+            <div id="phone-sync-authorized" hidden>
+              <h3>已绑定设备 <span id="phone-sync-count"></span></h3>
+              <div class="phone-sync-card">
                 <div id="phone-sync-list"></div>
-                <p id="phone-sync-revoke-note"></p>
+                <div class="phone-sync-footnote">
+                  <svg class="phone-sync-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+                  <p id="phone-sync-revoke-note"></p>
+                </div>
               </div>
+            </div>
+            <div class="phone-sync-card phone-sync-details">
+              <details id="phone-sync-cert" hidden>
+                <summary>
+                  <svg class="phone-sync-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5Z"/><path d="m8.5 11.5 2.5 2.6 4.8-5.2"/></svg>
+                  查看连接地址和证书指纹
+                </summary>
+                <div class="phone-sync-detail-body">
+                  <strong>手机访问地址</strong>
+                  <code id="phone-sync-url"></code>
+                  <p id="phone-sync-address-note"></p>
+                  <strong>本机证书 SHA-256 指纹</strong>
+                  <code id="phone-sync-fingerprint"></code>
+                </div>
+              </details>
               <details id="phone-sync-help">
-                <summary>手机连不上？</summary>
-                <p>确认两台设备在同一可信网络内。访客网络可能阻止设备互访，可改用个人热点。检查电脑防火墙是否允许 Stella 在受信任的专用网络上接收连接。</p>
-                <div id="phone-sync-networks" hidden>
-                  <p>如果电脑同时连接多个网络，可切换到手机所在的网络。地址变化后，请重新扫码。</p>
-                  <div class="phone-sync-actions" id="phone-sync-ips"></div>
+                <summary>
+                  <svg class="phone-sync-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5.1 2.1Q12 12.4 12 14m0 3h.01"/></svg>
+                  手机连不上？
+                </summary>
+                <div class="phone-sync-detail-body">
+                  <p>请保持电脑唤醒并运行 Stella。如果 Wi-Fi 限制设备互访，可让电脑直接连接这部手机的热点。</p>
+                  <div id="phone-sync-fallback" hidden>
+                    <p>如果扫码后打不开页面，请试试备用二维码。</p>
+                    <div class="phone-sync-actions">
+                      <button class="btn-secondary" type="button" data-action="ip-pair">生成备用二维码</button>
+                    </div>
+                  </div>
+                  <div id="phone-sync-networks" hidden>
+                    <p>也可以按手机所在的网络生成备用二维码。</p>
+                    <div class="phone-sync-actions" id="phone-sync-ips"></div>
+                  </div>
                 </div>
               </details>
             </div>
@@ -3690,12 +3751,12 @@
   <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
   <script defer src="/static/workbuddy-settings.js?v=c6cefafa63be3eb8"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=b6fbc86ee2a70012"></script>
+  <script src="/static/app-bootstrap.js?v=bc2778260ba0cdaf"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=770bee2d6eac7d66"></script>
   <script src="/static/sidebar-directory.js?v=71207cd5fb2a5a5d"></script>
   <script defer src="/static/vendor/gsap-3.12.7.min.js"></script>
-  <script defer src="/static/work-sidebar.js?v=2026121901"></script>
+  <script defer src="/static/work-sidebar.js?v=2026122702"></script>
   <script src="/static/apex-performance.js?v=20261212articlereader"></script>
   <script>
     // A link opened outside the embedded manual needs a ready workspace.
@@ -3712,7 +3773,7 @@
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell && document.documentElement.dataset.phoneSync !== 'lan') {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=629', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=652', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

@@ -827,35 +827,191 @@ async function checkCaseHomeNavigation(page) {
   assert.deepEqual(await page.evaluate(() => loadShortcutBindings()['1']), {actionId: 'return_home', modifiers: ['meta']});
 }
 
+async function checkPhoneBar(page, current) {
+  const nav = page.locator('#tab-bar > nav#mobile-navigation');
+  await nav.locator(`#${current}[aria-current="page"]`).waitFor();
+  assert.equal(await nav.locator('[aria-current="page"]').count(), 1);
+  assert.equal(await page.locator('#tab-bar-tabs').isVisible(), false);
+  const layout = await nav.evaluate(el => {
+    const bar = el.parentElement.getBoundingClientRect();
+    const slots = Array.from(el.children).map(slot => {
+      const button = slot.matches('button') ? slot : slot.querySelector('.assist-island-trigger');
+      const r = button.getBoundingClientRect();
+      return {
+        id: slot.id, width: slot.getBoundingClientRect().width, left: r.left, right: r.right,
+        fits: r.width >= 44 && r.height >= 44 && r.top >= bar.top - 1 && r.bottom <= bar.bottom + 1 &&
+          r.left >= bar.left - 1 && r.right <= bar.right + 1 && button.scrollWidth <= button.clientWidth + 1,
+        hit: button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+      };
+    });
+    return {slots, fits: bar.left >= 0 && bar.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1};
+  });
+  assert.deepEqual(layout.slots.map(slot => slot.id),
+    ['tab-bar-home-btn', 'mobile-bar-cases', 'tools-anchor', 'mobile-bar-pages', 'mobile-bar-more']);
+  assert(layout.fits && layout.slots.every((slot, i, slots) =>
+    slot.fits && slot.hit && Math.abs(slot.width - slots[0].width) <= 1 &&
+    (!i || slot.left >= slots[i - 1].right - 1)), JSON.stringify(layout));
+}
+
 async function checkCaseHomeTouch(page) {
   await page.goto(origin + '/');
   await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
-  const group = page.locator('#tab-bar-tabs .case-manager-tab-group');
+  await checkPhoneBar(page, 'tab-bar-home-btn');
+  const cases = page.locator('#mobile-bar-cases');
   const listId = await page.evaluate(() => {
     openCaseManagerTab({ initialTab: 'cases' });
     return tabState.activeTabId;
   });
   await page.frameLocator('.tab-page.active iframe').locator('#tabs [data-tab="cases"].active').waitFor({state:'attached'});
-  await page.evaluate(() => goToMainView());
-  await group.locator('.tab-icon').tap();
+  await page.locator('#tab-bar-home-btn').tap();
+  await cases.tap();
   await expectDirectTab(page, listId);
+  await checkPhoneBar(page, 'mobile-bar-cases');
   await page.evaluate(() => activateCaseHome());
   await page.frameLocator('.tab-page.active iframe').locator('#caseHome').waitFor();
   const homeId = await page.evaluate(() => tabState.activeTabId);
   assert.notEqual(homeId, listId);
-  await group.locator('.tab-icon').tap();
+  await cases.tap();
   await expectGroupOverview(page, '案件系统', [listId, homeId]);
   await page.locator(`[data-overview-tab-id="${listId}"]`).tap();
   await page.waitForFunction(id => tabState.activeTabId === id, listId);
-  await group.locator('.workspace-tab-count').tap();
-  await page.locator(`#case-manager-tab-floating-menu.open [data-workspace-tab-id="${homeId}"]`).tap();
+  await page.locator('#mobile-bar-pages').tap();
+  const overview = page.locator('#open-pages-overview.open');
+  await overview.locator('[data-overview-category="case-manager"]').waitFor();
+  await overview.locator(`[data-overview-tab-id="${homeId}"]`).tap();
+  await page.waitForFunction(id => tabState.activeTabId === id, homeId);
+  const more = page.locator('#mobile-bar-more');
+  const sheet = page.locator('dialog#mobile-more-sheet[open]');
+  await more.tap();
+  await sheet.locator('#work-sidebar-mobile-toggle').waitFor();
+  await sheet.locator('#download-center-btn').waitFor();
+  await sheet.getByRole('button', {name: '关闭更多'}).tap();
+  await sheet.waitFor({state: 'hidden'});
+  await more.tap();
+  await sheet.locator('#mobile-manage-group').tap();
+  const group = page.locator('#case-manager-tab-floating-menu.open');
+  await group.waitFor();
+  assert.equal(await group.locator('[data-workspace-tab-id]').count(), 2);
+  await group.locator(`[data-workspace-tab-id="${homeId}"]`).tap();
+  await group.waitFor({state: 'hidden'});
+  await more.tap();
+  await sheet.locator('#tab-bar-close-all-btn').tap();
+  await sheet.waitFor({state: 'hidden'});
+  await page.locator('#tab-close-all-confirm-popover.show [data-close-all-cancel]').tap();
+  assert.equal(await page.evaluate(() => tabState.tabs.length), 2);
   assert.equal(await page.evaluate(() => tabState.activeTabId), homeId);
-  await group.locator('.workspace-tab-count').tap();
-  await page.locator('#case-manager-tab-floating-menu.open').waitFor();
-  assert.equal(await page.evaluate(() => tabState.activeTabId), homeId);
+  await more.tap();
+  await page.setViewportSize({width:844, height:390});
+  await page.locator('#mobile-navigation').waitFor({state:'detached'});
+  assert.equal(await page.locator('#tab-bar > .tab-bar-actions > #tools-anchor').count(), 1);
+  assert.equal(await page.locator('#tab-bar > .tab-bar-actions > #tab-bar-home-btn').count(), 1);
+  await page.setViewportSize({width:375, height:812});
+  await checkPhoneBar(page, 'mobile-bar-cases');
+  await more.tap();
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({state:'hidden'});
+}
+
+async function checkPhoneDirectory(page) {
+  await page.setViewportSize({width:320, height:568});
+  await page.locator('#tab-page-main .sidebar-toggle').tap();
+  const drawer = page.locator('#sidebar.mobile-open');
+  await drawer.waitFor();
+  await drawer.locator('#nav-sec-domain .directory-section-heading').tap();
+  await drawer.locator('#domain-list .directory-arrow:not([disabled])').first().tap();
+  const child = drawer.locator('#domain-list .directory-children .directory-label').first();
+  await child.waitFor();
+  assert(await child.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  for (const selector of ['.sidebar-mobile-close', '#sidebar-settings-btn', '.directory-tools button',
+                          '#nav-sec-domain .directory-section-heading']) {
+    const button = drawer.locator(selector).first();
+    const rect = await button.boundingBox();
+    assert(rect.width >= 44 && rect.height >= 44 && rect.x >= 0 && rect.x + rect.width <= 321, selector);
+    await button.tap({trial: true});
+  }
+  await drawer.locator('#directory-search').fill('买卖');
+  await child.tap();
+  await drawer.waitFor({state:'hidden'});
+  await page.setViewportSize({width:390, height:844});
+}
+
+async function checkPhoneReader(page, aboveNavigation) {
+  const reader = page.locator('.tab-page.active .tab-article-detail');
+  const body = reader.locator('.tab-article-body');
+  const more = reader.locator('.mobile-reader-more');
+  await body.waitFor();
+  const height = (await body.boundingBox()).height;
+  assert(height >= 680, 'reader must leave room for text above the dock');
+  await aboveNavigation(body);
+  await body.evaluate(el => { el.scrollTop = 360; });
+  await more.tap();
+  const panel = reader.locator('.mobile-reader-panel');
+  await panel.waitFor();
+  const source = await panel.locator('.article-reader-provenance').boundingBox();
+  const tags = await panel.locator('.article-tag-row').boundingBox();
+  assert(source.y >= tags.y + tags.height - 1, 'source and labels need separate rows');
+  await aboveNavigation(panel.locator('.article-reading-actions'));
+  await more.tap();
+  assert.equal(await body.evaluate(el => el.scrollTop), 360);
+  const swipe = (y1, y2) => body.evaluate((el, points) => {
+    for (const [index, clientY] of points.entries()) {
+      const event = new Event(index ? 'touchmove' : 'touchstart', {bubbles:true});
+      Object.defineProperty(event, 'touches', {value:[{clientY, clientX:110}]});
+      el.dispatchEvent(event);
+    }
+  }, [y1, y2]);
+  await swipe(400, 305);
+  assert(!await page.locator('#mobile-navigation').isVisible());
+  assert((await body.boundingBox()).height > height + 50);
+  await swipe(305, 400);
+  await checkPhoneBar(page, 'mobile-bar-pages');
+  await reader.locator('.mobile-reader-find').tap();
+  await reader.locator('.detail-search-input').fill('合同');
+  await reader.locator('.detail-search-dropdown-item').first().tap();
+  await reader.locator('.mobile-reader-find').tap();
+  await reader.locator('.reader-sidebar-toggle').tap();
+  await reader.locator('.reader-close-sidebar').tap();
+  await page.setViewportSize({width:844, height:390});
+  assert((await body.boundingBox()).width > 680);
+  await more.tap();
+  await panel.locator('.reader-notes-toggle').tap();
+  await reader.locator('.reader-close-notes').tap();
+  await page.setViewportSize({width:390, height:844});
+}
+
+async function checkPhoneCaseDrawer(page) {
+  const frame = await (await page.locator('.tab-page.active .tab-iframe').elementHandle()).contentFrame();
+  await frame.waitForFunction(() => window.__apexCaseManagerInteractive);
+  await frame.evaluate(item => openCaseDetailDrawer(item, 42), {
+    ...sampleCase, title:'示例系列案与长名称测试'.repeat(3),
+    parties:[{party_group:'client', name:'示例委托人', credit_code:'TEST01234567890123'}],
+    case_numbers:[{number_type:'一审', case_no:'示例案号001', court:'示例法院'}],
+  });
+  await frame.locator('#drawer.show').waitFor();
+  assert.equal(await frame.locator('#caseAutomationPanel').count(), 0);
+  assert.equal(await frame.locator('#caseDetailNav button').first().innerText(), '基础信息');
+  for (const width of [393, 320]) {
+    await page.setViewportSize({width,height:width === 320 ? 568 : 814});
+    assert((await frame.locator('#drawerFoot').boundingBox()).height <= 64);
+    assert(await frame.locator('#caseNumberScroll').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  }
+  await frame.locator('#drawerCloseButton').tap();
+  await page.setViewportSize({width:390,height:844});
 }
 
 async function checkMobileWorkspaceLayout(page) {
+  await page.route('**/api/domains', route => route.fulfill({json:[{
+    id:1, domain:'合同履行与司法裁判参考案例长标题测试', count:13259,
+    children:[{name:'买卖合同违约责任及损失赔偿相关实务认定参考长标题', count:12345, id:303}],
+  }]}));
+  await page.route('**/api/articles/42', route => route.fulfill({json:{
+    ...article, title:'合同履行期限的约定与付款节点审查'.repeat(3), content:article.content.repeat(28),
+  }}));
+  await page.route(url => url.pathname === '/case-manager', route => route.fulfill({
+    contentType:'text/html;charset=utf-8',
+    body: fs.readFileSync(path.join(root,'case-manager.html'),'utf8')
+      .replace('<html lang="zh-CN">','<html lang="zh-CN" data-phone-sync="lan">'),
+  }));
   await page.goto(origin + '/');
   await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
   await page.evaluate(() => {
@@ -876,23 +1032,21 @@ async function checkMobileWorkspaceLayout(page) {
   assert.equal(controls.length, 5);
   assert(controls.every((r, i) => r.y === controls[0].y && (!i || r.left >= controls[i-1].right - 1)));
 
+  await checkPhoneDirectory(page);
   const frame = page.locator('.tab-page.active iframe');
   await page.evaluate(() => openCaseManagerTab({ initialTab: 'cases' }));
   await aboveNavigation(frame);
+  await checkPhoneCaseDrawer(page);
   await page.evaluate(() => openArticleInTab(42, '合同审查要点'));
-  const articleMeta = page.locator('.tab-page.active .tab-article-meta');
-  const source = await articleMeta.locator('.article-reader-provenance').boundingBox();
-  const tags = await articleMeta.locator('.article-tag-row').boundingBox();
-  assert(source.y >= tags.y + tags.height - 1, 'source and labels need separate rows');
-  await aboveNavigation(page.locator('.tab-page.active .article-reading-actions'));
-  await page.evaluate(() => {
-    syncArticleTabFloatingMenu(Array.from({ length: 18 }, (_, i) => ({ id: 'test-' + i, title: '示例文章 ' + i })));
-    showArticleTabMenu();
-  });
-  const menu = page.locator('#article-tab-floating-menu.open');
-  await aboveNavigation(menu);
-  assert((await menu.boundingBox()).y >= 0, 'long tab list clips its header above the screen');
-  await page.evaluate(() => hideArticleTabMenu());
+  await checkPhoneReader(page, aboveNavigation);
+  await checkPhoneBar(page, 'mobile-bar-pages');
+  await page.locator('#mobile-bar-pages').tap();
+  const overview = page.locator('#open-pages-overview.open');
+  await overview.locator('[data-overview-category="article"][aria-selected="true"]').waitFor();
+  await overview.locator('[data-overview-category="case-manager"]').tap();
+  await overview.locator('[data-overview-tab-id]').tap();
+  await aboveNavigation(frame);
+  await checkPhoneBar(page, 'mobile-bar-cases');
 
   await page.setViewportSize({ width: 320, height: 568 });
   const embedded = page.frameLocator('.tab-page.active iframe');
@@ -909,11 +1063,7 @@ async function checkMobileWorkspaceLayout(page) {
   await mail.locator('#compose-btn').tap();
   for (const width of [320, 393]) {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 793 });
-    await page.waitForFunction(() => {
-      const strip = document.getElementById('tab-bar-tabs').getBoundingClientRect();
-      const active = document.querySelector('#tab-bar-tabs .tab-item.active')?.getBoundingClientRect();
-      return active?.width > 0 && active.left >= strip.left - 1 && active.right <= strip.right + 1;
-    });
+    await checkPhoneBar(page, 'mobile-bar-pages');
     await aboveNavigation(frame);
     for (const selector of ['#compose-draft', '#compose-send']) {
       const button = mail.locator(selector);
@@ -1057,7 +1207,9 @@ async function checkLaunchStorage(browser) {
       for (const check of process.env.STELLA_COURT_ACCOUNTS_ONLY ? [checkCourtAccounts] : [checkCourtAccounts, checkHomeStartup, checkCaseStartup, checkSharedTabBar, checkTabGroupOverviews, checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkMobileWorkspaceLayout, checkLaunchWorkspace]) {
         const hasTouch = check === checkCaseHomeTouch || check === checkMobileWorkspaceLayout;
         const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1280, height: 800 };
-        const startup = await browser.newContext({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce' });
+        const startup = await browser.newContext({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce',
+          ...(hasTouch ? {isMobile: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'} : {}),
+        });
         await startup.addInitScript(() => {
           if (window === window.top) localStorage.setItem('stella.welcome.dismissed.v1', '1');
         });

@@ -1,4 +1,4 @@
-"""Opt-in source edition companion. One TLS listener on a selected LAN interface.
+"""Opt-in source edition companion. One TLS service on eligible LAN addresses.
 
 The desktop server stays on loopback. The phone endpoint is a separate ASGI
 application and never proxies arbitrary desktop URLs, ports or credentials.
@@ -18,6 +18,9 @@ from pathlib import Path
 import re
 import secrets
 import socket
+import ssl
+import subprocess
+import sys
 import time
 
 import psutil
@@ -29,13 +32,14 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 
 from . import brand_routes, mobile_brand
 from .biometric_bridge import is_direct_local_request
-from .phone_sync_material import ensure_tls, qr_data_uri
+from .phone_sync_material import ensure_named_tls, ensure_tls, is_local_hostname, qr_data_uri
 from .phone_sync_routes import allowed_request, change_areas
 
 PORT = 18867
 PREFIX = '/api/phone-sync/'
 DEVICE = '__Host-stella-phone'
 LIFETIME = 90 * 86400
+NETWORK_INTERVAL = 3
 HOME_ICON_VERSION = 'stella-phone-2'
 PRIVATE = tuple(ipaddress.ip_network(r) for r in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 HOME_ICONS = {
@@ -82,7 +86,7 @@ def lan_addresses():
     for name, items in psutil.net_if_addrs().items():
         if name not in interfaces or not interfaces[name].isup:
             continue
-        if re.search(r'^(utun|tun|tap|ppp|wg\d|docker|veth|tailscale|awdl|llw|vmnet)|vpn|virtualbox|vmware|zerotier', name, re.I):
+        if re.search(r'^(utun|tun|tap|ppp|wg\d|docker|veth|tailscale|virbr|br-|podman|awdl|llw|vmnet)|vpn|virtualbox|vmware|zerotier', name, re.I):
             continue
         for item in items:
             if item.family != socket.AF_INET or not item.netmask:
@@ -96,6 +100,36 @@ def lan_addresses():
             priority = 0 if re.match(r'^(en0$|wi-?fi|无线|wlan)', name, re.I) else 1
             addresses.append((priority, item.address, iface.network))
     return {ip: net for _, ip, net in sorted(addresses)}
+
+
+def _local_name(ip):
+    """Use the system's local name, never a caller-supplied Host or DNS suffix."""
+    try:
+        if sys.platform == 'darwin':
+            # Bonjour's name is independent of a DHCP-provided hostname.
+            label = subprocess.check_output(['/usr/sbin/scutil', '--get', 'LocalHostName'],
+                                            stderr=subprocess.DEVNULL, timeout=2).decode('ascii').strip()
+        elif os.name == 'nt':
+            label = socket.gethostname().split('.')[0]
+        else:
+            return ''
+        name = label.lower() + '.local'
+        if not is_local_hostname(name):
+            return ''
+        if os.name == 'nt':
+            records = socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_STREAM)
+            if not any(address[0] == ip for *_, address in records):
+                return ''
+        return name
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return ''
+
+
+def _named_context(folder, name):
+    cert, key, fingerprint = ensure_named_tls(folder, name)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key, password='')
+    return context, fingerprint
 
 
 def _digest(token):
@@ -153,9 +187,13 @@ class PhoneSync:
         self.desktop_hosts = {f'{name}:{desktop_port}' for name in ('127.0.0.1', 'localhost')}
         self.enabled = False
         self.ip = self.fingerprint = self.error = ''
+        self.hostname = self.ip_fingerprint = ''
+        self.networks = {}
+        self.interfaces = {}
         self.devices = {}
         self.pairing = None
         self.server = self.task = None
+        self.watcher = None
         self.lock = asyncio.Lock()
         self.workspace = secrets.token_hex(16)
         self.epoch = secrets.token_hex(8)
@@ -169,7 +207,7 @@ class PhoneSync:
 
     @property
     def url(self):
-        return f'https://{self.ip}:{PORT}' if self.running else ''
+        return f'https://{self.hostname or self.ip}:{PORT}' if self.running else ''
 
     def save(self):
         # Only digests go to disk. The pairing ticket never survives a restart.
@@ -190,34 +228,104 @@ class PhoneSync:
             self.devices = {k: d for k, d in state['devices'].items() if d['created_at'] + LIFETIME > time.time()}
             if state['enabled'] is True:
                 self.enabled = True
-                await self.listen(self.ip)
+                await self.follow_network()
+                self.start_watching()
         except (OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError) as exc:
             # A missing Wi-Fi network must never prevent local desktop startup.
             self.error = str(exc) if isinstance(exc, RuntimeError) else '无法恢复手机连接，请在设置中重新开启。'
 
+    def start_watching(self):
+        if self.watcher is None or self.watcher.done():
+            self.watcher = asyncio.create_task(self.watch_network())
+
+    async def watch_network(self):
+        while self.enabled:
+            await asyncio.sleep(NETWORK_INTERVAL)
+            async with self.lock:
+                await self.follow_network()
+
+    async def follow_network(self):
+        # Called at startup or under the desktop lock. Never create a ticket
+        # or change device grants in response to a network event.
+        if not self.enabled:
+            return
+        try:
+            networks = lan_addresses()
+            if not networks:
+                if self.server:
+                    await self.stop()
+                self.error = ''
+                return
+            previous = self.ip
+            ip = previous if previous in networks else next(iter(networks))
+            if self.running and networks == self.interfaces:
+                return
+            await self.resume_listener(ip)
+            if previous != ip:
+                self.save()
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.error = str(exc) if isinstance(exc, RuntimeError) else '无法更新手机连接，请检查网络和资料目录权限。'
+
+    async def resume_listener(self, ip):
+        previous = self.server
+        await self.listen(ip)
+        if self.server is not previous:
+            # Desktop writes are not published while paused or disconnected.
+            # Reset cursors on a real restart, not on every new invitation.
+            self.epoch = secrets.token_hex(8)
+            self.signal()
+
     async def listen(self, ip):
         networks = lan_addresses()
         if not ip or ip not in networks:
-            raise RuntimeError('电脑当前没有所选的局域网地址。请连接 Wi-Fi 或个人热点，再选择当前地址。')
-        if self.running and self.ip == ip and self.network == networks[ip]:
+            raise RuntimeError('当前地址不可用，请检查 Wi-Fi 或个人热点连接。')
+        if self.running and networks == self.interfaces and ip in self.networks:
             return
         await self.stop()
-        cert, key, fingerprint = await asyncio.to_thread(ensure_tls, self.folder, ip)
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # Bind each address explicitly. A busy secondary interface must not
+        # prevent phones on the remaining LANs from reaching the desktop.
+        sockets = {}
         try:
-            if os.name == 'nt':
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            else:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind((ip, PORT))
+            for address in networks:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                try:
+                    if os.name == 'nt':
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                    else:
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind((address, PORT))
+                except OSError:
+                    sock.close()
+                    continue
+                sockets[address] = sock
+            if not sockets:
+                raise RuntimeError('没有可用的手机同步地址。')
+            if ip not in sockets:
+                ip = next(iter(sockets))
+            cert, key, fingerprint = await asyncio.to_thread(ensure_tls, self.folder, ip, sockets.keys())
+            name = await asyncio.to_thread(_local_name, ip)
+            if name:
+                named_context, named_fingerprint = await asyncio.to_thread(_named_context, self.folder, name)
             config = uvicorn.Config(self.gateway, host=ip, port=PORT, interface='asgi3', lifespan='off', ws='none',
                                     log_config=None, access_log=False, proxy_headers=False,
                                     ssl_certfile=str(cert), ssl_keyfile=str(key), server_header=False,
                                     timeout_keep_alive=8, timeout_graceful_shutdown=2, limit_concurrency=96)
             config.load()
-            self.ip, self.network, self.fingerprint = ip, networks[ip], fingerprint
+            if name:
+                # Keep the IP certificate for existing bookmarks. Only the
+                # exact local name selects the address-independent identity.
+                def select_certificate(connection, server_name, context):
+                    if server_name and server_name.lower() == name:
+                        connection.context = named_context
+                config.ssl.sni_callback = select_certificate
+            self.hostname, self.ip_fingerprint = name, fingerprint
+            if name:
+                fingerprint = named_fingerprint
+            self.ip, self.fingerprint = ip, fingerprint
+            self.interfaces = networks.copy()
+            self.networks = {addr: networks[addr] for addr in sockets}
             self.server = _Listener(config)
-            self.task = asyncio.create_task(self.server.serve(sockets=[sock]))
+            self.task = asyncio.create_task(self.server.serve(sockets=list(sockets.values())))
             async with asyncio.timeout(5):
                 while not self.server.started:
                     if self.task.done():
@@ -225,7 +333,8 @@ class PhoneSync:
                         raise RuntimeError('手机连接未能启动，请重试。')
                     await asyncio.sleep(.02)
         except (OSError, RuntimeError, ValueError) as exc:
-            sock.close()
+            for sock in sockets.values():
+                sock.close()
             await self.stop()
             raise RuntimeError(f'无法启动本机加密连接，请确认当前网络可用且端口 {PORT} 未被占用。') from exc
         self.error = ''
@@ -235,12 +344,20 @@ class PhoneSync:
         self.wakeup = asyncio.Event()
 
     async def shutdown(self):
-        await self.stop()
+        async with self.lock:
+            await self.stop_watching()
+            await self.stop()
         if self.path.is_file() and not self.error:
             try:
                 self.save()  # Persist last use once, never on every poll.
             except OSError:
                 pass  # A last-use timestamp is nonessential at shutdown.
+
+    async def stop_watching(self):
+        if self.watcher:
+            self.watcher.cancel()
+            await asyncio.gather(self.watcher, return_exceptions=True)
+            self.watcher = None
 
     async def stop(self):
         self.pairing = None
@@ -271,7 +388,9 @@ class PhoneSync:
 
     async def changes(self, request, device=None):
         since = request.query_params.get('since', '')
-        if self.running and since == f'{self.epoch}:{self.sequence}':
+        # A desktop long poll must survive a temporary loss of Wi-Fi.
+        if ((self.running or (self.enabled and not device)) and since == f'{self.epoch}:{self.sequence}'
+                and request.query_params.get('immediate') != '1'):
             try:
                 await asyncio.wait_for(self.wakeup.wait(), 19)
             except TimeoutError:
@@ -293,7 +412,7 @@ class PhoneSync:
                         areas.update(names)
                     elif device and 'cases' in names:
                         update_index = True
-        output = dict(enabled=self.running, revision=f'{self.epoch}:{self.sequence}', areas=sorted(areas))
+        output = dict(enabled=self.running if device else self.enabled, revision=f'{self.epoch}:{self.sequence}', areas=sorted(areas))
         if device:
             output['workspace'] = self.workspace
             output['update_index'] = update_index
@@ -308,8 +427,11 @@ class PhoneSync:
         self.expire()
         def public(entry):
             return {k: v for k, v in entry.items() if k != 'digest'}
-        return _json(dict(enabled=self.enabled, running=self.running, url=self.url, addresses=list(lan_addresses()),
-                          ip=self.ip, fingerprint=self.fingerprint, error=self.error,
+        url = self.pairing['url'] if self.pairing else self.url
+        return _json(dict(enabled=self.enabled, running=self.running, url=url,
+                          addresses=list(self.networks if self.running else lan_addresses()),
+                          ip=self.ip, hostname=self.hostname, error=self.error,
+                          fingerprint=self.fingerprint if url == self.url else self.ip_fingerprint,
                           pairing=public(self.pairing) if self.pairing else None,
                           devices=[public(d) for d in self.devices.values()]))
 
@@ -321,7 +443,9 @@ class PhoneSync:
         action = request.path_params['action']
         if request.method == 'GET':
             if action == 'status':
-                return self.status()
+                async with self.lock:
+                    await self.follow_network()
+                    return self.status()
             if action == 'changes':
                 return await self.changes(request)
             return _error('未知操作', 404)
@@ -336,12 +460,20 @@ class PhoneSync:
                     ip = data.get('ip') or next(iter(lan_addresses()), '')
                     if not isinstance(ip, str):
                         return _error('请选择当前网络地址')
-                    await self.listen(ip)
+                    await self.resume_listener(ip)
                     self.pairing = None
-                    token = secrets.token_urlsafe(32)
+                    invite = action == 'pair' or not self.devices
                     was_enabled = self.enabled
                     try:
-                        qr = await asyncio.to_thread(qr_data_uri, f'{self.url}/phone-pair#{token}')
+                        if invite:
+                            token = secrets.token_urlsafe(32)
+                            if data.get('use_ip') is True or not self.hostname:
+                                if ip not in self.networks:
+                                    ip = self.ip
+                                url = f'https://{ip}:{PORT}'
+                            else:
+                                url = self.url
+                            qr = await asyncio.to_thread(qr_data_uri, f'{url}/phone-pair#{token}')
                         self.enabled = True
                         self.save()
                     except (OSError, RuntimeError, ValueError):
@@ -349,17 +481,19 @@ class PhoneSync:
                             self.enabled = False
                             await self.stop()
                         raise
-                    self.pairing = dict(qr=qr, digest=_digest(token), expires_at=int(time.time()) + 120)
+                    if invite:
+                        self.pairing = dict(qr=qr, url=url, digest=_digest(token), expires_at=int(time.time()) + 120)
+                    self.start_watching()
                     self.signal()
                 elif action == 'disable':
                     self.enabled = False
+                    await self.stop_watching()
                     await self.stop()
                     self.error = ''
                     if self.path.exists():
                         try:
                             self.save()
                         except OSError:
-                            self.enabled = True
                             raise RuntimeError('连接已暂停，但未能保存关闭状态。请检查资料目录权限后重试，否则重启时可能恢复。')
                 elif action == 'revoke':
                     if not isinstance(identity, str) or identity not in self.devices:
@@ -396,6 +530,7 @@ class PhoneSync:
         token = data.get('token')
         self.expire()
         if (request.url.path != '/phone-pair/confirm' or not self.running or not self.pairing
+                or request.headers.get('origin') != self.pairing.get('url', self.url)
                 or not isinstance(token, str)
                 or not secrets.compare_digest(self.pairing['digest'], _digest(token))):
             return _error('二维码已失效。请在电脑上重新生成二维码。', 401)
@@ -473,9 +608,16 @@ class PhoneSync:
         path = scope['path']
         client = request.client.host if request.client else ''
         public_icon = request.method in ('GET', 'HEAD') and (path == '/manifest.webmanifest' or path in HOME_ICONS)
+        # Check against the receiving socket's own subnet, including the
+        # tethering phone at its gateway address. Never union the peer ranges.
+        local_ip = scope['server'][0] if scope.get('server') else ''
+        network = self.networks.get(local_ip)
+        hosts = {f'{local_ip}:{PORT}'}
+        if self.hostname:
+            hosts.add(f'{self.hostname}:{PORT}')
         if (not self.running or scope['scheme'] != 'https' or not client
-                or ipaddress.ip_address(client) not in self.network
-                or not _same_site(request, {f'{self.ip}:{PORT}'}, 'https', public_icon=public_icon)):
+                or network is None or ipaddress.ip_address(client) not in network
+                or not _same_site(request, hosts, 'https', public_icon=public_icon)):
             response = _error('仅允许当前局域网内的同源连接。', 403)
         elif path in ('/phone-pair', '/phone-pair/confirm'):
             response = await self.pair(request)
@@ -569,14 +711,14 @@ def render_page(content, request, *, workspace=False):
         content = content.replace('<html lang="zh-CN">',
             f'<html lang="zh-CN" data-phone-sync="lan" data-workspace="{workspace_id}" data-until="{until}">', 1)
         content = content.replace('</head>', (
-            '<link rel="stylesheet" href="/static/phone-offline.css?v=1">\n'
-            '  <script defer src="/static/phone-offline-ui.js?v=2"></script>\n'
-            '  <script defer src="/static/phone-offline.js?v=2"></script>\n</head>'), 1)
+            '<link rel="stylesheet" href="/static/phone-offline.css?v=2">\n'
+            '  <script defer src="/static/phone-offline-ui.js?v=4"></script>\n'
+            '  <script defer src="/static/phone-offline.js?v=4"></script>\n</head>'), 1)
         content = content.replace('</head>', '<style>#caseIntakePanel,#workbuddy-task-btn{display:none!important}</style></head>', 1)
     elif not is_direct_local_request(request):
         return content
     elif workspace:
-        settings = ('<link rel="stylesheet" href="/static/phone-sync-settings.css?v=2">\n'
-                    '  <script defer src="/static/phone-sync-settings.js?v=2"></script>\n  ')
+        settings = ('<link rel="stylesheet" href="/static/phone-sync-settings.css?v=3">\n'
+                    '  <script defer src="/static/phone-sync-settings.js?v=4"></script>\n  ')
         content = content.replace('<script defer src="/static/settings-accordion.js', settings + '<script defer src="/static/settings-accordion.js', 1)
-    return content.replace('</head>', '  <script defer src="/static/phone-sync-refresh.js?v=1"></script>\n</head>', 1)
+    return content.replace('</head>', '  <script defer src="/static/phone-sync-refresh.js?v=3"></script>\n</head>', 1)

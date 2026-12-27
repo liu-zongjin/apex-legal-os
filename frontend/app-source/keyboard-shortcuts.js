@@ -242,6 +242,11 @@ function focusCurrentKnowledgeSearch() {
 
   const ask = page.querySelector('#ask-panel.open');
   if (ask && !ask.classList.contains('history-open')) toggleAskHistorySidebar(true);
+  const readerFind = page.querySelector('.mobile-reader-bar .mobile-reader-find');
+  if (readerFind && !ask) {
+    readerFind.click();
+    return true;
+  }
   return search.toggle(page);
 }
 

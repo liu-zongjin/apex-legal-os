@@ -1,6 +1,7 @@
 """Local-only TLS identity and pairing QR for the phone listener."""
 
 import base64
+from collections.abc import Iterable
 import hashlib
 import ipaddress
 import os
@@ -57,7 +58,7 @@ def _private_directory(directory: Path) -> None:
          '/grant:r', '*' + sid[1].decode('ascii') + ':(OI)(CI)F', cwd=directory.parent)
 
 
-def _valid(directory: Path, ip: str, executable: Path) -> bool:
+def _valid(directory: Path, san: str, executable: Path) -> bool:
     cert, key = directory / _CERT, directory / _KEY
     if not all(p.is_file() and not p.is_symlink() for p in (cert, key)):
         return False
@@ -72,10 +73,11 @@ def _valid(directory: Path, ip: str, executable: Path) -> bool:
     except (ssl.SSLError, subprocess.CalledProcessError):
         return False
     lines = {line.strip() for line in output.splitlines()}
-    return {b'CA:FALSE', b'TLS Web Server Authentication', f'IP Address:{ip}'.encode()} <= lines
+    expected = san.replace('IP:', 'IP Address:').encode()
+    return {b'CA:FALSE', b'TLS Web Server Authentication', expected} <= lines
 
 
-def _issue(directory: Path, ip: str, executable: Path) -> None:
+def _issue(directory: Path, san: str, executable: Path) -> None:
     # Relative file arguments work even if the Windows profile contains
     # characters outside the code page supported by the Git tools.
     with TemporaryDirectory(dir=directory) as work:
@@ -90,7 +92,7 @@ CN=Stella
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
-subjectAltName=IP:{ip}
+subjectAltName={san}
 ''', encoding='ascii')
         _run(executable, 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256',
              '-days', '180', '-batch', '-config', 'request.cnf', '-out', _CERT,
@@ -98,21 +100,39 @@ subjectAltName=IP:{ip}
         if os.name != 'nt':
             (stage / _KEY).chmod(0o600)
             (stage / _CERT).chmod(0o600)
-        if not _valid(stage, ip, executable):
+        if not _valid(stage, san, executable):
             raise RuntimeError('本机 HTTPS 证书未通过校验，手机连接未开启。')
         for name in (_KEY, _CERT):
             (stage / name).replace(directory / name)
 
 
-def ensure_tls(directory: Path, ip: str) -> tuple[Path, Path, str]:
-    """Return a matching leaf, key and SHA-256 fingerprint for one IPv4 address."""
-    address = str(ipaddress.IPv4Address(ip))
+def ensure_tls(directory: Path, ip: str, extra_ips: Iterable[str] = ()) -> tuple[Path, Path, str]:
+    """Reuse one leaf for exactly the listening IPv4 addresses, in any order."""
+    addresses = sorted({ipaddress.IPv4Address(address) for address in (ip, *extra_ips)})
+    return _ensure_tls(directory, ', '.join(f'IP:{address}' for address in addresses))
+
+
+def is_local_hostname(hostname: str) -> bool:
+    return bool(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local', hostname, re.ASCII | re.I))
+
+
+def ensure_named_tls(directory: Path, hostname: str) -> tuple[Path, Path, str]:
+    """Keep the .local leaf and key independent of address changes."""
+    if not is_local_hostname(hostname):
+        raise ValueError('手机同步只支持本机的 .local 名称。')
+    return _ensure_tls(directory, 'DNS:' + hostname.lower())
+
+
+def _ensure_tls(directory: Path, san: str) -> tuple[Path, Path, str]:
     with _TLS_LOCK:
         try:
             _private_directory(directory)
+            if san.startswith('DNS:'):
+                directory = directory / 'local'
+                _private_directory(directory)
             executable = _openssl()
-            if not _valid(directory, address, executable):
-                _issue(directory, address, executable)
+            if not _valid(directory, san, executable):
+                _issue(directory, san, executable)
             cert = directory / _CERT
             der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding='ascii'))
             return cert, directory / _KEY, hashlib.sha256(der).digest().hex(':').upper()

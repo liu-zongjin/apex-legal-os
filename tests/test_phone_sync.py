@@ -28,6 +28,28 @@ CONFIRM = '/phone-pair/confirm'
 
 
 class PhoneNetworkTests(unittest.TestCase):
+    def test_only_use_os_local_name_or_resolved_windows_name(self):
+        with patch.object(sync.sys, 'platform', 'darwin'), patch.object(sync.subprocess, 'check_output') as name:
+            name.return_value = b'Work-Mac\n'
+            self.assertEqual(sync._local_name(IP), 'work-mac.local')
+            name.return_value = b'other.example'
+            self.assertEqual(sync._local_name(IP), '')
+            name.side_effect = OSError()
+            self.assertEqual(sync._local_name(IP), '')
+        with patch.object(sync.sys, 'platform', 'win32'), patch.object(sync.os, 'name', 'nt'), \
+                patch.object(socket, 'gethostname', return_value='Work-PC'), patch.object(socket, 'getaddrinfo') as resolve:
+            resolve.return_value = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('10.2.3.1', 0))]
+            self.assertEqual(sync._local_name(IP), '')
+            resolve.return_value = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (IP, 0))]
+            self.assertEqual(sync._local_name(IP), 'work-pc.local')
+
+    def test_case_entries_refresh_cached_details_without_granting_project_access(self):
+        for kind in ('memo-entries', 'ledgers'):
+            for path in (f'/api/case-research/projects/1/{kind}', f'/api/case-research/{kind}/1'):
+                self.assertEqual(sync.change_areas(path), ('cases',))
+                for method in ('GET', 'POST', 'PUT', 'DELETE'):
+                    self.assertFalse(allowed_request(method, path))
+
     def test_only_up_private_lan_interfaces_with_a_local_subnet(self):
         def address(value, mask='255.255.255.0'):
             return [SimpleNamespace(family=socket.AF_INET, address=value, netmask=mask)]
@@ -82,16 +104,22 @@ class PhoneSyncTests(unittest.IsolatedAsyncioTestCase):
         self.real_listen = self.manager.listen
         self.now = int(time.time())
         self.enterContext(patch.object(sync, 'time', SimpleNamespace(time=lambda: self.now)))
-        self.enterContext(patch.object(sync, 'lan_addresses', return_value={
-            IP: ipaddress.ip_network('192.168.23.0/24'),
-        }))
+        self.networks = {IP: ipaddress.ip_network('192.168.23.0/24')}
+        self.enterContext(patch.object(sync, 'lan_addresses', return_value=self.networks))
+        self.name = ''
         # Replace only network I/O and encoding. The invitation, cookie exchange,
         # authorization checks and change notifications run in their real order.
         async def listen(instance, address):
-            self.assertEqual(address, IP)
+            self.assertIn(address, self.networks)
+            if instance.running and instance.interfaces == self.networks:
+                return
+            await instance.stop()
             instance.folder.mkdir(exist_ok=True)
-            instance.ip = IP
-            instance.network = sync.lan_addresses()[IP]
+            instance.ip = address
+            instance.networks = instance.interfaces = self.networks.copy()
+            instance.hostname = self.name
+            instance.ip_fingerprint = 'ip-cert'
+            instance.fingerprint = 'name-cert' if self.name else 'ip-cert'
             instance.server = SimpleNamespace(should_exit=False)
         self.enterContext(patch.object(sync.PhoneSync, 'listen', listen))
         self.enterContext(patch.object(sync.PhoneSync, 'running', property(lambda instance: bool(instance.server))))
@@ -99,8 +127,12 @@ class PhoneSyncTests(unittest.IsolatedAsyncioTestCase):
         self.desktop = self.client(self.app, DESKTOP, '127.0.0.1', **{'X-Stella-Desktop': '1'})
         self.phone = self.client(self.manager.gateway, PHONE, '192.168.23.22', **{'User-Agent': 'iPhone'})
 
-    def client(self, app, origin, peer, **headers):
-        transport = httpx.ASGITransport(app=app, client=(peer, 12345))
+    def client(self, app, origin, peer, *, local_ip=None, **headers):
+        async def with_socket_address(scope, receive, send):
+            if scope['server'][0].endswith('.local'):
+                scope['server'] = (local_ip or self.manager.ip, sync.PORT)
+            await app(scope, receive, send)
+        transport = httpx.ASGITransport(app=with_socket_address, client=(peer, 12345))
         client = httpx.AsyncClient(transport=transport, base_url=origin, headers={'Origin': origin, **headers})
         self.addAsyncCleanup(client.aclose)
         return client
@@ -141,6 +173,143 @@ class PhoneSyncTests(unittest.IsolatedAsyncioTestCase):
             for address in ('0.0.0.0', '192.168.23.99', '10.0.0.5'):
                 with self.assertRaises(RuntimeError):
                     await self.real_listen(address)
+
+    async def test_restore_with_stale_ip_keeps_devices_and_does_not_invite_anyone(self):
+        device = await self.pair(self.phone)
+        await self.manager.shutdown()
+        self.networks.clear()
+        self.networks['10.0.1.3'] = ipaddress.ip_network('10.0.1.0/24')
+        restored = sync.PhoneSync(self.app, self.runtime, 19865)
+        self.addAsyncCleanup(restored.shutdown)
+        await restored.restore()
+        self.assertTrue(restored.running)
+        self.assertEqual(restored.ip, '10.0.1.3')
+        self.assertEqual(restored.error, '')
+        self.assertIsNone(restored.pairing)
+        self.assertEqual(restored.workspace, self.manager.workspace)
+        self.assertEqual(list(restored.devices), [device])
+        self.assertEqual((await self.client(restored.gateway, restored.url, '10.0.1.6').get(CASES)).status_code, 401)
+
+    async def test_named_phone_reconnects_after_offline_without_settings_or_new_grant(self):
+        self.name = 'work-mac.local'
+        self.enterContext(patch.object(sync, 'NETWORK_INTERVAL', .01))
+        invitation = await self.action('enable')
+        origin = f'https://{self.name}:{sync.PORT}'
+        self.assertEqual(invitation['url'], origin)
+        self.assertEqual(invitation['fingerprint'], 'name-cert')
+        phone = self.client(self.manager.gateway, origin, '192.168.23.22')
+        ticket = {'token': urlsplit(invitation['pairing']['qr']).fragment}
+        self.assertEqual((await self.phone.post(CONFIRM, json=ticket)).status_code, 401)
+        self.assertEqual((await phone.post(CONFIRM, json=ticket)).status_code, 200)
+        device, = self.manager.devices
+        initial = (await phone.get(CHANGES)).json()
+        await self.action('pair')
+        async with asyncio.timeout(2):
+            self.networks.clear()
+            while self.manager.running:
+                await asyncio.sleep(.01)
+            self.assertIsNone(self.manager.pairing)
+            self.assertTrue((await self.desktop.get(CHANGES)).json()['enabled'])
+            pending = asyncio.create_task(self.desktop.get(CHANGES, params={'since': initial['revision']}))
+            await asyncio.sleep(.03)
+            self.assertFalse(pending.done())
+            self.networks['10.0.1.5'] = ipaddress.ip_network('10.0.1.0/24')
+            change = (await pending).json()
+        self.assertTrue(change['enabled'])
+        self.assertIn('cases', change['areas'])
+        self.assertTrue(self.manager.running)
+        self.assertEqual(self.manager.url, origin)
+        self.assertIsNone(self.manager.pairing)
+        self.assertEqual((await phone.get(CASES)).status_code, 403)
+        current = self.client(self.manager.gateway, origin, '10.0.1.6')
+        self.assertEqual((await current.get(CASES)).status_code, 401)
+        current.cookies.update(phone.cookies)
+        self.assertEqual((await current.get(CHANGES)).json()['workspace'], initial['workspace'])
+        self.assertEqual((await current.get(CASES)).status_code, 200)
+        self.assertEqual(self.calls, [device])
+        for headers in ({'Host': 'other.local:18867'}, {'Origin': 'https://10.0.1.5:18867'}):
+            self.assertEqual((await current.get(CASES, headers=headers)).status_code, 403)
+        await self.action('disable')
+        self.assertIsNone(self.manager.watcher)
+        self.assertFalse((await self.desktop.get(sync.PREFIX + 'status')).json()['running'])
+
+    async def test_ip_bookmark_stays_authorized_and_fallback_invite_matches_certificate(self):
+        device = await self.pair(self.phone)
+        self.name = 'work-mac.local'
+        await self.manager.stop()
+        status = (await self.desktop.get(sync.PREFIX + 'status')).json()
+        self.assertEqual(status['hostname'], self.name)
+        self.assertEqual((await self.phone.get(CASES)).status_code, 200)
+        self.assertEqual(self.calls, [device])
+        alternate = await self.action('pair', use_ip=True)
+        self.assertEqual(alternate['url'], PHONE)
+        self.assertEqual(alternate['fingerprint'], 'ip-cert')
+        ticket = {'token': urlsplit(alternate['pairing']['qr']).fragment}
+        named = self.client(self.manager.gateway, self.manager.url, '192.168.23.22')
+        self.assertEqual((await named.post(CONFIRM, json=ticket)).status_code, 401)
+        self.assertEqual((await self.phone.post(CONFIRM, json=ticket)).status_code, 200)
+
+    async def test_hotspot_owner_syncs_while_wired_lan_stays_connected(self):
+        self.name = 'work-mac.local'
+        status = await self.action('enable')
+        phone = self.client(self.manager.gateway, status['url'], '192.168.23.22')
+        ticket = {'token': urlsplit(status['pairing']['qr']).fragment}
+        self.assertEqual((await phone.post(CONFIRM, json=ticket)).status_code, 200)
+        device, = self.manager.devices
+        self.networks['172.20.10.2'] = ipaddress.ip_network('172.20.10.0/28')
+        await self.manager.follow_network()
+        self.assertIsNone(self.manager.pairing)
+        self.assertEqual((await phone.get(CASES)).status_code, 200)
+        hotspot = self.client(self.manager.gateway, status['url'], '172.20.10.1', local_ip='172.20.10.2')
+        self.assertEqual((await hotspot.get(CASES)).status_code, 401)
+        hotspot.cookies.update(phone.cookies)
+        self.assertEqual((await hotspot.get(CASES)).status_code, 200)
+        self.assertEqual(self.calls, [device, device])
+        wrong_link = self.client(self.manager.gateway, status['url'], '172.20.10.1', local_ip=IP)
+        wrong_link.cookies.update(phone.cookies)
+        self.assertEqual((await wrong_link.get(CASES)).status_code, 403)
+        async with asyncio.timeout(2):
+            cursor = (await hotspot.get(CHANGES)).json()['revision']
+            probe = await hotspot.get(CHANGES, params={'since': cursor, 'immediate': 1})
+            self.assertEqual(probe.json()['revision'], cursor)
+            wait_phone = asyncio.create_task(hotspot.get(CHANGES, params={'since': cursor}))
+            await asyncio.sleep(0)
+            self.assertFalse(wait_phone.done())
+            await self.desktop.post(CASES)
+            change = (await wait_phone).json()
+            self.assertIn('cases', change['areas'])
+            wait_desktop = asyncio.create_task(self.desktop.get(CHANGES, params={'since': change['revision']}))
+            await asyncio.sleep(0)
+            self.assertFalse(wait_desktop.done())
+            await hotspot.post('/api/notes')
+            self.assertIn('notes', (await wait_desktop).json()['areas'])
+        await self.action('disable')
+        resumed = await self.action('enable')
+        self.assertIsNone(resumed['pairing'])
+        self.assertEqual((await hotspot.get(CASES)).status_code, 200)
+        await self.action('revoke', id=device)
+        self.assertEqual((await hotspot.get(CASES)).status_code, 401)
+
+    async def test_resuming_an_existing_phone_invalidates_changes_missed_while_paused(self):
+        await self.pair(self.phone)
+        cursor = (await self.phone.get(CHANGES)).json()['revision']
+        await self.action('disable')
+        await self.desktop.post(CASES)
+        await self.action('enable')
+        resume = (await self.phone.get(CHANGES, params={'since': cursor, 'immediate': 1})).json()
+        self.assertIn('cases', resume['areas'])
+        self.assertNotEqual(cursor, resume['revision'])
+        # Creating another QR on a live listener is not a disconnect.
+        await self.action('pair')
+        self.assertEqual((await self.phone.get(CHANGES)).json()['revision'], resume['revision'])
+
+    async def test_failed_save_on_disable_cannot_reopen_service_during_status_check(self):
+        await self.pair(self.phone)
+        with patch.object(self.manager, 'save', side_effect=OSError):
+            result = await self.desktop.post(sync.PREFIX + 'disable', json={})
+        self.assertEqual(result.status_code, 503)
+        self.assertFalse((await self.desktop.get(sync.PREFIX + 'status')).json()['running'])
+        self.assertIsNone(self.manager.watcher)
 
     async def test_desktop_management_requires_local_peer_host_origin_and_explicit_header(self):
         for client, headers in [
@@ -364,15 +533,26 @@ class PhoneTLSListenerTests(unittest.IsolatedAsyncioTestCase):
         address = '127.0.0.1'
         networks = {address: ipaddress.ip_network('127.0.0.0/8')}
         with tempfile.TemporaryDirectory() as directory, patch.object(sync, 'PORT', 0), \
-                patch.object(sync, 'lan_addresses', return_value=networks):
+                patch.object(sync, 'lan_addresses', return_value=networks), \
+                patch.object(sync, '_local_name', return_value='work-mac.local'):
             manager = sync.install_phone_sync(FastAPI(), Path(directory), 19865)
             try:
                 await manager.listen(address)
                 sync.PORT = manager.server.servers[0].sockets[0].getsockname()[1]
                 ctx = ssl.create_default_context(cafile=str(manager.folder / 'phone-cert.pem'))
-                async with httpx.AsyncClient(base_url=manager.url, verify=ctx, trust_env=False) as client:
+                async with httpx.AsyncClient(base_url=f'https://{address}:{sync.PORT}', verify=ctx, trust_env=False) as client:
                     self.assertEqual((await client.get('/phone-pair')).status_code, 200)
                     self.assertEqual((await client.get('/api/articles')).status_code, 401)
                     self.assertEqual((await client.get(sync.PREFIX + 'index')).status_code, 401)
+                named = ssl.create_default_context(cafile=str(manager.folder / 'local' / 'phone-cert.pem'))
+                reader, writer = await asyncio.open_connection(address, sync.PORT, ssl=named, server_hostname=manager.hostname)
+                try:
+                    writer.write(f'GET /phone-pair HTTP/1.1\r\nHost: {manager.hostname}:{sync.PORT}\r\nConnection: close\r\n\r\n'.encode())
+                    await writer.drain()
+                    self.assertIn(b'200 OK', await reader.readline())
+                    await reader.read()
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
             finally:
                 await manager.stop()

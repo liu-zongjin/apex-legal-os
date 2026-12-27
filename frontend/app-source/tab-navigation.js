@@ -765,7 +765,7 @@ function ensureCloseAllTabsConfirmPopover() {
 
 function positionCloseAllTabsConfirmPopover() {
   const popover = $('tab-close-all-confirm-popover');
-  const trigger = $('tab-bar-close-all-btn');
+  const trigger = $('mobile-bar-more') || $('tab-bar-close-all-btn');
   if (!popover || !trigger) return;
   const rect = trigger.getBoundingClientRect();
   const edge = 10;
@@ -799,7 +799,7 @@ function hideCloseAllTabsConfirmPopover(restoreFocus = false) {
   window.setTimeout(() => {
     if (!popover.classList.contains('show')) popover.hidden = true;
   }, 160);
-  if (restoreFocus) $('tab-bar-close-all-btn')?.focus();
+  if (restoreFocus) ($('mobile-bar-more') || $('tab-bar-close-all-btn'))?.focus();
 }
 
 function closeAllOpenTabs() {

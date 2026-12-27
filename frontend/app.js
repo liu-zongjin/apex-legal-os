@@ -1186,7 +1186,7 @@ function syncReaderPanelButtons(tabId) {
     const panel = $(button.getAttribute('aria-controls'));
     if (!panel) continue;
     const toc = button.classList.contains('reader-sidebar-toggle');
-    const overlay = matchMedia(toc ? '(max-width: 1100px)' : '(max-width: 760px)').matches;
+    const overlay = toc ? matchMedia('(max-width: 1100px)').matches : shouldUseTabbedArticleReader();
     if (!overlay) panel.classList.remove('reader-overlay-open');
     const visible = overlay ? panel.classList.contains('reader-overlay-open')
       : !panel.classList.contains('reader-panel-closed');
@@ -1430,6 +1430,7 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
 
   // 在异步请求前绑定导航和滚动同步，笔记请求失败也可正常阅读。
   setupReaderSidebars(tabId);
+  window.setupMobileArticleReader?.(pageEl.querySelector('.tab-article-detail'));
   setupTabArticleNoteSync(tabId);
   
   // 设置文本选中功能
@@ -2203,6 +2204,10 @@ function updateArticleBackToTopVisibility(tabId, scroller) {
   const max = scroller.scrollHeight - scroller.clientHeight;
   const label = max > 0 ? Math.min(100, Math.max(0, Math.round(100 * scroller.scrollTop / max))) + '%' : '';
   if (progress.textContent !== label) progress.textContent = label;
+  const toolbar = button.closest('.tab-article-toolbar');
+  if (toolbar && toolbar.style.getPropertyValue('--reading-progress') !== label) {
+    toolbar.style.setProperty('--reading-progress', label);
+  }
 }
 
 function handleArticleScroll(tabId, scroller) {
@@ -2405,7 +2410,8 @@ document.addEventListener('click', event => {
 });
 
 function shouldUseTabbedArticleReader() {
-  return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches);
+  return !!(window.matchMedia && window.matchMedia('(max-width: 760px)').matches)
+    || document.documentElement.classList.contains('stella-mobile');
 }
 
 async function refreshCurrentArticleView(articleId) {
@@ -3540,14 +3546,15 @@ function toggleTabNotesPanel(tabId, force, pane = 'notes') {
   if (!panel) return;
   if (force === true) panel.showReaderPane?.(pane);
   const show = force ?? $(tabId).querySelector('.reader-notes-toggle').getAttribute('aria-expanded') !== 'true';
-  if (matchMedia('(max-width: 760px)').matches) {
+  if (shouldUseTabbedArticleReader()) {
     dismissReaderOverlays(tabId);
     if (show) {
       toggleTabRelationsPanel(tabId, false);
       panel.classList.add('reader-overlay-open');
       panel.querySelector('.reader-close-notes')?.focus({preventScroll: true});
     } else {
-      $(tabId).querySelector('.reader-notes-toggle')?.focus({preventScroll: true});
+      const reader = $(tabId);
+      (reader.querySelector('.mobile-reader-more') || reader.querySelector('.reader-notes-toggle'))?.focus({preventScroll: true});
     }
   } else {
     panel.classList.toggle('reader-panel-closed', !show);
@@ -5524,7 +5531,7 @@ function ensureCloseAllTabsConfirmPopover() {
 
 function positionCloseAllTabsConfirmPopover() {
   const popover = $('tab-close-all-confirm-popover');
-  const trigger = $('tab-bar-close-all-btn');
+  const trigger = $('mobile-bar-more') || $('tab-bar-close-all-btn');
   if (!popover || !trigger) return;
   const rect = trigger.getBoundingClientRect();
   const edge = 10;
@@ -5558,7 +5565,7 @@ function hideCloseAllTabsConfirmPopover(restoreFocus = false) {
   window.setTimeout(() => {
     if (!popover.classList.contains('show')) popover.hidden = true;
   }, 160);
-  if (restoreFocus) $('tab-bar-close-all-btn')?.focus();
+  if (restoreFocus) ($('mobile-bar-more') || $('tab-bar-close-all-btn'))?.focus();
 }
 
 function closeAllOpenTabs() {
@@ -5848,7 +5855,9 @@ function renderOpenPagesOverview(categoryId = '') {
     ? `<section class="open-pages-category-panel" role="${groupId ? 'group' : 'tabpanel'}" aria-label="${activeCategory?.label || '已打开页面'}">
         <div class="open-pages-category-grid">${categoryPages.map((tab, index) => renderOpenPageCard(tab, index)).join('')}</div>
       </section>`
-    : `<div class="open-pages-category-empty">${activeCategory?.label || '该分类'}暂无已打开页面</div>`;
+    : !pages.length && document.getElementById('mobile-navigation')
+      ? '<div class="open-pages-category-empty">还没有打开的页面</div>'
+      : `<div class="open-pages-category-empty">${activeCategory?.label || '该分类'}暂无已打开页面</div>`;
   const summary = document.getElementById('open-pages-overview-summary');
   if (summary) summary.textContent = groupId
     ? `共 ${categoryPages.length} ${groupId === 'article' ? '篇文章' : '个页面'}，按最近查看时间排列`
@@ -5895,7 +5904,9 @@ function closeOpenPagesOverview(restoreFocus = true) {
   const overview = document.getElementById('open-pages-overview');
   if (!overview?.classList.contains('open')) return;
   overview.inert = true;
-  if (restoreFocus && overview.dataset.group) {
+  if (restoreFocus && document.getElementById('mobile-navigation')) {
+    document.getElementById(overview.dataset.group === 'case-manager' ? 'mobile-bar-cases' : 'mobile-bar-pages').focus({ preventScroll: true });
+  } else if (restoreFocus && overview.dataset.group) {
     const trigger = document.querySelector(`#tab-bar-tabs [data-workspace-group="${overview.dataset.group}"]`);
     trigger?.focus({ preventScroll: true });
   }
@@ -6678,6 +6689,7 @@ async function openCaseResearchForCase(caseId, section = 'ledger') {
   const targetSection = ['memo', 'qa'].includes(section) ? section : 'ledger';
   // 台账和备忘录已迁入案件详情；从任意旧入口都直接打开对应案件的详情工作区。
   if (targetSection !== 'qa') {
+    if (globalThis.StellaOfflineView?.openOfflineCase(id, targetSection)) return;
     let caseTab = tabState.tabs.find(tab => tab.id === tabState.activeTabId && tab.type === TAB_TYPES.CASE_MANAGER)
       || tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_MANAGER);
     if (!caseTab) {
@@ -6722,6 +6734,12 @@ function openSelectionReminderRecognition(kind, selectedText) {
 }
 
 function openCaseManagerTab(viewState = {}) {
+  if (globalThis.StellaOffline?.offline) {
+    if (!window.StellaOfflineView.openOfflineCase(viewState.caseId || viewState.seriesId)) {
+      window.StellaOfflineView.open('cases');
+    }
+    return;
+  }
   openTab(TAB_TYPES.CASE_MANAGER, '案件管理', { viewState });
 }
 
@@ -23517,6 +23535,11 @@ function focusCurrentKnowledgeSearch() {
 
   const ask = page.querySelector('#ask-panel.open');
   if (ask && !ask.classList.contains('history-open')) toggleAskHistorySidebar(true);
+  const readerFind = page.querySelector('.mobile-reader-bar .mobile-reader-find');
+  if (readerFind && !ask) {
+    readerFind.click();
+    return true;
+  }
   return search.toggle(page);
 }
 

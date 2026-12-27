@@ -1,4 +1,4 @@
-const SHELL_VERSION = '629';
+const SHELL_VERSION = '652';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -7,9 +7,9 @@ const SHELL_URL = '/case-manager';
 const CACHE_READY_URL = `/__apex_shell_ready__/${SHELL_VERSION}`;
 const SHELL_URLS = [
   SHELL_URL,
-  '/static/mobile-layout.js?v=2026122701',
-  '/static/mobile-layout.css?v=2026122701',
-  '/static/mobile-cases.css?v=2026122701',
+  '/static/mobile-layout.js?v=2026122703',
+  '/static/mobile-layout.css?v=2026122703',
+  '/static/mobile-cases.css?v=2026122703',
   '/static/navigation-glass.css?v=2026121301',
   '/static/navigation-glass.css?v=2026121301',
   '/static/navigation-glass.js?v=2026110702',
@@ -27,11 +27,11 @@ const SHELL_URLS = [
   '/static/dot-grid-loader.css?v=2',
   '/static/dot-grid-loader.js?v=3',
   '/static/case-intake-applying.css?v=2',
-  '/static/case-manager.css?v=629&rev=6be11be69732c6ea',
+  '/static/case-manager.css?v=652&rev=6be11be69732c6ea',
   '/static/apex-reorder.css?v=d7a2fa910630102f',
   '/static/apex-reorder.js?v=bdfdd42548991657',
   '/static/series-table-advanced.js?v=404',
-  '/static/case-manager.js?v=629&rev=f824fa9ad988acbe',
+  '/static/case-manager.js?v=652&rev=c47e1be0c603a12f',
   '/static/case-intake.js?v=22&rev=b5d69a3208d94673',
   '/static/apex-downloads.js?v=a8e5d89c238a70b6',
   '/static/apex-downloads.css?v=1',
@@ -70,7 +70,7 @@ const HOME_READY_URL = `/__stella_home_ready__/${SHELL_VERSION}`;
 const HOME_RESOURCES = [
   '/static/mobile-install.css?v=b413c31402083ec7',
   '/static/mobile-install.js?v=5b87a87cc5da36c4',
-  '/static/mobile-workspace.css?v=2026122701',
+  '/static/mobile-workspace.css?v=2026122703',
   '/static/mail-cache.js?v=1',
   '/static/navigation-glass.js?v=20261218inbox',
   '/static/color-theme.js?v=9',
@@ -109,10 +109,10 @@ const HOME_RESOURCES = [
   '/static/apex-design-tokens.css?v=0225abe298305c1c',
   '/static/apex-feature-loader.js?v=e42292f3c50df659',
   '/static/ask-reasoning-slider.js?v=20261217depth1',
-  '/static/app-bootstrap.js?v=b6fbc86ee2a70012',
+  '/static/app-bootstrap.js?v=bc2778260ba0cdaf',
   '/static/search-shortcut.js?v=2',
   '/static/work-sidebar.css?v=20261217nav1',
-  '/static/work-sidebar.js?v=2026121901',
+  '/static/work-sidebar.js?v=2026122702',
   '/static/vendor/gsap-3.12.7.min.js',
   '/static/home-workbench.js?v=572eb40404c2aec3',
   '/static/home-workbench.css?v=d9eadd78575223b4',

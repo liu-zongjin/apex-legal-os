@@ -124,6 +124,28 @@ const tests = {
     assert.deepEqual([...fx.context.caseNumberDisplayRows({id: 1, case_number_display_selection: display}, rows)], [second]);
     assert.equal(fx.context.caseNumberDisplayRows({id: 1, case_number_display_selection: []}, rows).size, 0);
   },
+  async 'paired phone opens the requested saved case without a network or after a disconnect'() {
+    const fx = setup('cases');
+    let offline = true;
+    fx.context.StellaOfflineView = {openOfflineCase(id) {
+      if (offline) fx.opened.push(id);
+      return offline;
+    }};
+    await fx.context.openDetail('cases', 7);
+    assert.equal(fx.requests.length, 0);
+    offline = false;
+    const waiting = fx.context.openDetail('cases', 8);
+    offline = true;
+    fx.requests[0].reject({kind: 'offline'});
+    await waiting;
+    assert.deepEqual(fx.opened, [7, 8]);
+    offline = false;
+    const forbidden = fx.context.openDetail('cases', 9);
+    offline = true;
+    fx.requests[1].reject({kind: 'server', status: 403});
+    await assert.rejects(forbidden, {status: 403});
+    assert.deepEqual(fx.opened, [7, 8]);
+  },
   async 'only the latest requested case can open'() {
     const fx = setup('cases');
     const first = fx.context.openDetail('cases', 1);

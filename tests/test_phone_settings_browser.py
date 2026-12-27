@@ -1,5 +1,6 @@
 """Check phone sync navigation in the assembled local desktop workspace."""
 import os
+import time
 import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -7,6 +8,7 @@ from urllib.parse import urlsplit
 
 FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
 HOST = "127.0.0.1:19801"
+FINGERPRINT = ":".join(["AA", "BB", "CC", "DD"] * 8)
 
 
 @unittest.skipUnless(os.environ.get("STELLA_RUN_BROWSER_TESTS") == "1", "isolated browser test")
@@ -21,10 +23,14 @@ class PhoneSettingsBrowser(unittest.TestCase):
         if path == "/api/phone-sync/status":
             self.assertEqual(route.request.method, "GET")
             self.assertEqual(route.request.headers.get("x-stella-desktop"), "1")
-            return route.fulfill(json={
-                "enabled": False, "running": False, "addresses": ["192.168.1.8"], "ip": "",
-                "url": "", "fingerprint": "", "devices": [], "pairing": None, "error": "",
-            })
+            return route.fulfill(json=self.status)
+        if path == "/api/phone-sync/pair":
+            self.assertEqual(route.request.method, "POST")
+            self.assertEqual(route.request.post_data_json, {"use_ip": True, "ip": self.status["ip"]})
+            self.status.update(url="https://192.168.1.9:18867", fingerprint=FINGERPRINT,
+                               pairing={"qr": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
+                                        "expires_at": time.time() + 120})
+            return route.fulfill(json=self.status)
         if path.startswith("/api/"):
             fixtures = {
                 "/api/phone-sync/changes": {"enabled": False},
@@ -49,6 +55,10 @@ class PhoneSettingsBrowser(unittest.TestCase):
                            "server": ("127.0.0.1", 19801), "query_string": b"",
                            "client": ("127.0.0.1", 12345), "headers": [(b"host", HOST.encode())]})
         self.html = render_page((FRONTEND / "index.html").read_text(encoding="utf-8"), request, workspace=True)
+        self.status = {
+            "enabled": False, "running": False, "addresses": ["192.168.1.8"], "ip": "",
+            "url": "", "fingerprint": "", "devices": [], "pairing": None, "error": "",
+        }
         playwright = sync_playwright().start()
         self.addCleanup(playwright.stop)
         browser = playwright.chromium.launch(headless=True)
@@ -85,6 +95,8 @@ class PhoneSettingsBrowser(unittest.TestCase):
 
         phone.click()
         check_panel()
+        expect(page.locator("#settings-group-intro-phone-sync")).to_contain_text("电脑连接手机热点")
+        expect(page.locator("#phone-sync-note")).to_contain_text("授权后")
         page.locator(".settings-nav-item[data-settings-section=backup]").click()
         expect(page.locator("#settings-section-backup")).to_be_visible()
         expect(switch).to_be_hidden()
@@ -92,6 +104,47 @@ class PhoneSettingsBrowser(unittest.TestCase):
         page.locator("#settings-search").fill("手机同步")
         page.locator("#settings-search-results button").filter(has_text="手机同步").first.click()
         check_panel()
+        page.locator(".settings-nav-item[data-settings-section=backup]").click()
+        self.status.update(enabled=True, addresses=[], ip="192.168.1.8",
+                           devices=[{"id": "abc", "name": "iPhone · Safari", "created_at": 1, "last_seen": 2}])
+        phone.click()
+        expect(page.locator("#phone-sync-state")).to_have_text("等待网络连接")
+        expect(page.locator("#phone-sync-list")).to_contain_text("iPhone · Safari")
+        expect(page.locator("#phone-sync-count")).to_have_text("1")
+        expect(page.locator("#phone-sync-list time")).to_be_visible()
+        expect(page.get_by_role("button", name="解除授权")).to_be_visible()
+        expect(page.locator("#phone-sync-pair")).to_be_hidden()
+        self.status.update(running=True, addresses=["192.168.1.9"], ip="192.168.1.9",
+                           url="https://work-mac.local:18867", hostname="work-mac.local", fingerprint="AA:AA")
+        page.get_by_role("button", name="重新检查", exact=True).click()
+        expect(page.locator("#phone-sync-state")).to_have_text("手机同步已开启")
+        expect(page.locator("#phone-sync-url")).to_have_text("https://work-mac.local:18867")
+        expect(page.locator("#phone-sync-url")).to_be_hidden()
+        expect(page.get_by_role("button", name="扫码连接手机")).to_be_visible()
+        expect(page.locator("#phone-sync-visual")).to_be_visible()
+        expect(page.locator("#phone-sync-pair")).to_be_hidden()
+        expect(page.locator("#phone-sync-error")).to_be_empty()
+        page.locator("#phone-sync-help summary").click()
+        page.locator('[data-action="ip-pair"]').click()
+        expect(page.locator("#phone-sync-pair")).to_be_visible()
+        expect(page.locator("#phone-sync-visual")).to_be_hidden()
+        expect(page.locator("#phone-sync-instructions")).to_be_visible()
+        expect(page.get_by_role("button", name="刷新二维码")).to_be_visible()
+        page.locator("#phone-sync-cert summary").press("Enter")
+        expect(page.locator("#phone-sync-url")).to_be_visible()
+        expect(page.locator("#phone-sync-url")).to_have_text("https://192.168.1.9:18867")
+        fingerprint = page.locator("#phone-sync-fingerprint")
+        self.assertEqual(fingerprint.text_content(), FINGERPRINT)
+        expect(page.locator("#phone-sync-fallback")).to_be_hidden()
+        section = page.locator("#settings-section-phone-sync")
+        for width in (1280, 768, 390):
+            page.set_viewport_size({"width": width, "height": 844})
+            expect(fingerprint).to_be_visible()
+            self.assertTrue(section.evaluate("el => el.scrollWidth <= el.clientWidth"), width)
+            self.assertTrue(fingerprint.evaluate("el => el.scrollWidth <= el.clientWidth"), width)
+        expect(page.locator("#phone-sync-image")).to_be_visible()
+        page.locator("#phone-sync-cert summary").press("Enter")
+        expect(fingerprint).to_be_hidden()
         self.assertEqual(errors, [])
 
     def test_separate_home_screen_storage_accepts_only_a_confirmed_link_from_this_computer(self):
@@ -121,6 +174,7 @@ class PhoneSettingsBrowser(unittest.TestCase):
                 page.add_init_script("Object.defineProperty(navigator, 'standalone', {value:true})")
                 page.route("**/*", serve_pair)
                 page.goto(origin + "/phone-pair")
+                expect(page.locator("small")).to_contain_text("这部手机的热点")
                 field = page.locator("#pair-link")
                 confirm = page.locator("#confirm")
                 expect(field).to_be_visible()

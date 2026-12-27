@@ -97,6 +97,7 @@ async function removeSeriesDetailMapping(sourceKey,targetKey){
   if (await persistSeriesDetailMappings(mappings)) { renderSeriesDetailMappingPanel(); toast('字段映射已删除'); }
 }
 async function openSeriesChildDetail(childId){
+  if (globalThis.StellaOfflineView?.openOfflineCase(childId)) return;
   const request = beginSeriesSideRequest();
   const series = request.workspace;
   if (!series?.id) return;

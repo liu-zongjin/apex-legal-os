@@ -13,20 +13,27 @@ WORKSPACE = "a" * 32
 
 @unittest.skipUnless(os.environ.get("STELLA_RUN_BROWSER_TESTS") == "1", "isolated browser test")
 class PhoneOfflineBrowser(unittest.TestCase):
+    @staticmethod
+    def launch(driver):
+        webkit = os.getenv("STELLA_TEST_WEBKIT_PATH")
+        if webkit:
+            return driver.webkit.launch(headless=True, executable_path=webkit)
+        return driver.chromium.launch(headless=True)
+
     def serve(self, route):
         req = route.request
         url = urlsplit(req.url)
         if url.netloc != "127.0.0.1":
             return route.abort()
         path = url.path
-        if path in ("/", "/phone-offline"):
+        if path in ("/", "/phone-offline") or (path == "/case-manager" and not self.peer):
             html = (FRONTEND / "phone-offline.html").read_text(encoding="utf-8")
             if path == "/":
-                html = html.replace("data-offline-shell",
-                                    f'data-workspace="{WORKSPACE}" data-until="{int(time.time()) + 3600}"')
+                until = getattr(self, "until", int(time.time()) + 3600)
+                html = html.replace("data-offline-shell", f'data-workspace="{WORKSPACE}" data-until="{until}"')
             return route.fulfill(body=html, content_type="text/html")
         if path.startswith("/static/") and Path(path).name in {
-            "phone-offline.css", "phone-offline-ui.js", "phone-offline.js",
+            "phone-offline.css", "phone-offline-ui.js", "phone-offline.js", "phone-sync-refresh.js",
             "color-theme.js", "apex-design-tokens.css",
         }:
             return route.fulfill(path=FRONTEND / Path(path).name)
@@ -44,12 +51,167 @@ class PhoneOfflineBrowser(unittest.TestCase):
             return route.fulfill(json={"id": 7, "case_id": 7})
         return route.abort()
 
+    def cached_phone(self, *, disconnect=True):
+        from playwright.sync_api import expect, sync_playwright
+
+        self.peer, self.posts = WORKSPACE, []
+        cases = [
+            {"id": 7, "title": "示例案件", "case_number": "示例民初017号", "todos": [],
+             "details": {
+                 "case_type": "示例纠纷", "current_stage": "一审", "memo": "示例摘要",
+                 "party_contact": "示例代理人", "court_contact": "示例书记员",
+                 "parties": [{"party_group": "client", "role": "原告", "name": "示例委托人"}],
+                 "case_numbers": [{"number_type": "一审", "case_no": "示例民初017号",
+                                   "court": "示例法院", "handler_contact": "示例承办人"}],
+                 "records": [{"title": f"办案记录{i}", "content": f"正文{i} " + "X" * 90}
+                             for i in range(1, 13)],
+                 "ledgers": [{"title": "办案台账", "content": "<img src=x onerror=alert()>"}],
+                 "todos": [{"todo_title": "已核对原件", "status": "completed", "completed_at": "2026-01-01"}],
+                 "hearings": [{"hearing_at": "2026-01-05 09:30", "location": "示例法庭"}],
+                 "preservations": [{"asset_content": "示例保全财产", "deadline_at": "2026-05-06"}],
+                 "appeals": [{"appeal_type": "示例上诉", "deadline_at": "2026-07-08"}],
+             }},
+            {"id": 8, "title": "归档案件", "archived": True, "todos": [], "details": {"memo": "已归档摘要"}},
+        ]
+        driver = sync_playwright().start()
+        self.addCleanup(driver.stop)
+        browser = self.launch(driver)
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport={"width": 320, "height": 640}, is_mobile=True,
+                                has_touch=True, service_workers="block")
+        page.set_default_timeout(5000)
+        if hasattr(self, "until"):
+            page.clock.install(time=self.until - 60)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        self.addCleanup(self.assertEqual, errors, [])
+        page.route("**/*", self.serve)
+        page.route("**/api/phone-sync/index", lambda route: route.fulfill(json={"cases": cases}), times=1)
+        page.goto(ORIGIN)
+        page.locator("#phone-offline-entry").click()
+        expect(page.locator("#po-cases [data-case-id]")).to_have_count(2)
+        # No further case data is served. The route supplies only the cached shell and assets.
+        if disconnect:
+            self.peer = None
+        return page
+
+    def test_open_case_list_expires_even_when_the_next_sync_is_minutes_away(self):
+        from playwright.sync_api import expect
+
+        self.until = int(time.time()) + 60
+        page = self.cached_phone(disconnect=False)
+        page.route("**/phone-pair", lambda r: r.fulfill(content_type="text/html", body="<p>Pair</p>"))
+        page.clock.fast_forward(61000)
+        expect(page).to_have_url(ORIGIN + "/phone-pair", timeout=2500)
+        self.assertFalse(page.evaluate("""async () => new Promise(resolve => {
+            const db = indexedDB.open('stella-phone-offline');
+            db.onsuccess = () => {
+                const active = db.result.transaction('records').objectStore('records').get('active');
+                active.onsuccess = () => resolve(!!active.result);
+            };
+        })"""))
+
+    def test_offline_case_details_after_restart_and_local_additions(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone()
+        self.assertFalse(page.evaluate("StellaOfflineView.openCase(8, 'ledger', true)"))
+        self.assertTrue(page.evaluate("StellaOfflineView.openCase(7, 'memo', true)"))
+        expect(page.locator('[data-group="备忘录"]')).to_be_visible()
+        page.goto(ORIGIN + "/phone-offline")
+        view = page.locator("#phone-offline-view")
+        expect(view.locator("#po-status")).to_contain_text("电脑离线")
+        search = view.locator(".po-search input")
+        for query in ("民初017", "示例书记员"):
+            search.fill(query)
+            rows = view.locator("#po-cases [data-case-id]")
+            expect(rows).to_have_count(1)
+            expect(rows).to_have_attribute("data-case-id", "7")
+        view.locator("#po-cases [data-case-id='7']").click()
+        detail = view.locator("[data-page=detail]")
+        for text in ("示例纠纷", "一审", "示例委托人", "示例承办人", "示例书记员", "示例代理人",
+                     "正文6", "已核对原件", "示例法庭", "示例保全财产", "示例上诉"):
+            expect(detail).to_contain_text(text)
+        self.assertTrue(view.locator(".po-scroll").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        self.assertEqual(detail.locator("img").count(), 0)
+        expect(detail).to_contain_text("<img src=x onerror=alert()>")
+        detail.locator('[data-group="备忘录"] .po-more').click()
+        expect(detail).to_contain_text("正文12")
+        for action, field, value in (("case_note", "notes", "现场补记"), ("todo", "title", "现场待办")):
+            detail.locator(f"[data-action={action}]").click()
+            form = view.locator(f"form[data-kind={action}]")
+            form.locator(f"[name={field}]").fill(value)
+            form.locator("[type=submit]").click()
+        for text in ("现场补记", "现场待办", "正文6", "正文12", "已核对原件"):
+            expect(detail).to_contain_text(text)
+        self.assertEqual(self.posts, [])
+        view.locator("[data-action=back]").click()
+        search.fill("")
+        view.locator("#po-cases [data-case-id='8']").click()
+        expect(detail).to_contain_text("已归档摘要")
+        expect(detail.locator("[data-action=case_note], [data-action=todo]")).to_have_count(0)
+
+    def test_case_frame_routes_offline_to_the_same_top_level_store(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone(disconnect=False)
+        view = page.locator("#phone-offline-view")
+        view.locator("[data-action=close]").click()
+        page.evaluate("""() => {
+            const frame = document.createElement('iframe');
+            frame.srcdoc = '<script src="/static/phone-offline-ui.js"></script>';
+            document.body.append(frame);
+        }""")
+        page.wait_for_function("() => !!frames[0].StellaOfflineView")
+        self.assertFalse(page.evaluate("frames[0].StellaOfflineView.openOfflineCase(7)"))
+        self.peer = None
+        page.evaluate("window.dispatchEvent(new Event('offline'))")
+        self.assertTrue(page.evaluate("frames[0].StellaOfflineView.openOfflineCase(7, 'ledger')"))
+        expect(view.locator("[data-page=detail]")).to_contain_text("办案台账")
+        self.assertTrue(page.evaluate("frames[0].StellaOfflineView.openOfflineCase(8)"))
+        expect(view.locator("[data-page=detail]")).to_contain_text("已归档摘要")
+
+    def test_offline_case_deep_link_uses_persisted_details(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone()
+        page.goto(ORIGIN + "/case-manager?case_id=7")
+        detail = page.locator("#phone-offline-view [data-page=detail]")
+        expect(detail).to_be_visible()
+        expect(detail).to_contain_text("示例承办人")
+
+    def test_offline_entry_receives_desktop_edits_after_reconnecting(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone()
+        page.goto(ORIGIN + "/phone-offline")
+        expect(page.locator("#po-cases")).to_contain_text("示例案件")
+        self.peer = WORKSPACE
+        updated = False
+
+        def notify(route):
+            nonlocal updated
+            if "since=" in route.request.url:
+                updated = True
+            route.fulfill(json={"enabled": True, "workspace": WORKSPACE,
+                                "revision": "epoch:2" if updated else "epoch:1",
+                                "areas": ["cases"] if updated else []})
+
+        def index(route):
+            title = "电脑新修改的案件" if updated else "原案件"
+            route.fulfill(json={"cases": [{"id": 7, "title": title, "todos": []}]})
+
+        page.route("**/api/phone-sync/changes*", notify)
+        page.route("**/api/phone-sync/index", index)
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        expect(page.locator("#po-cases")).to_contain_text("电脑新修改的案件")
+
     def test_filter_discards_rows_from_the_previous_page(self):
         from playwright.sync_api import expect, sync_playwright
 
         self.peer = WORKSPACE
         with sync_playwright() as driver:
-            browser = driver.chromium.launch(headless=True)
+            browser = self.launch(driver)
             try:
                 page = browser.new_page(viewport={"width": 375, "height": 812}, is_mobile=True,
                                         has_touch=True, service_workers="block")
@@ -77,7 +239,7 @@ class PhoneOfflineBrowser(unittest.TestCase):
         self.peer, self.posts, self.lose_receipt = None, [], True
         playwright = sync_playwright().start()
         self.addCleanup(playwright.stop)
-        browser = playwright.chromium.launch(headless=True)
+        browser = self.launch(playwright)
         self.addCleanup(browser.close)
         page = browser.new_page(viewport={"width": 375, "height": 812}, is_mobile=True,
                                 has_touch=True, service_workers="block")

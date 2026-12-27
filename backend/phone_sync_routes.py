@@ -54,6 +54,8 @@ def allowed_request(method, path):
 
 def change_areas(path):
     # Called only for successful writes. Exclude probes, search and preview requests.
+    if re.fullmatch(r'/api/case-research/(?:projects/\d+/(?:ledgers|memo-entries)|(?:ledgers|memo-entries)/\d+)', path):
+        return ('cases',)
     if path.startswith(_CASE):
         name = path[len(_CASE):].split('/')[0]
         if '/local-files/' in path or '/folder-binding' in path:

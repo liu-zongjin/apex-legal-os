@@ -22,7 +22,7 @@ class PhoneHomeIconsTests(unittest.IsolatedAsyncioTestCase):
         runtime = self.enterContext(tempfile.TemporaryDirectory())
         self.sync = phone_sync.PhoneSync(self.desktop, runtime, 8000)
         self.sync.ip = '192.168.23.10'
-        self.sync.network = ipaddress.ip_network('192.168.23.0/24')
+        self.sync.networks = {self.sync.ip: ipaddress.ip_network('192.168.23.0/24')}
         self.sync.task = SimpleNamespace(done=lambda: False)
         self.sync.server = SimpleNamespace(started=True, should_exit=False)
         self.client = self.browser()

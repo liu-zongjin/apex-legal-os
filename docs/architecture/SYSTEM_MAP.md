@@ -2385,13 +2385,27 @@ the script that activates the top-level Settings group before Backup.
 The existing private login remains required. Paired requests on the separate
 phone listener carry a server-set ASGI grant only after the device and route
 checks succeed. Neither a request header nor a copied phone cookie grants
-access on the private server or on a reverse proxy. Only an explicit desktop action creates a separate
-HTTPS listener on one private interface. The listener checks peers, Host,
-Origin, cookie grants and the method/path allowlist in `phone_sync_routes.py`.
+access on the private server or on a reverse proxy. Only the desktop can enable
+the separate HTTPS service. While enabled, it watches eligible LAN addresses
+even with Settings closed. Each available address has an explicit socket.
+Peers must belong to that socket's subnet, including a phone providing
+a hotspot. Neither forwarded addresses nor a union of subnets are used.
+Changes to the LAN addresses invalidate invitations and refresh cursors
+without creating grants. Reconnection can request an immediate cursor
+check before returning to long polling. The cached offline entry uses the
+same change cursor to refresh its local case index after reconnecting.
+The gateway checks Host, Origin,
+cookie grants and the method/path allowlist in `phone_sync_routes.py`.
 The QR fragment expires after 120 seconds and is consumed on a phone tap.
 Device secrets are stored as digests and expire in 90 days. A visible window
 polls for invalidations, deferring refresh during editing. No cloud relay,
 port mapping or change to standalone private deployments is required.
+
+When available, the OS local name is the default QR host. The exact name
+selects a separate DNS leaf via TLS SNI so its fingerprint and browser
+origin survive DHCP changes. The separate IP certificate lists only the bound IPv4 addresses.
+Invitations are bound to their issued origin. The desktop can generate
+an IP invitation when the network does not resolve local names.
 
 The phone homepage replaces the desktop tour with a dismissible home screen
 hint. Settings keeps the installation action available. Installed apps omit
@@ -2411,7 +2425,19 @@ launch readiness. The phone keeps a searchable IndexedDB projection from
 must identify the original workspace before submission. Re-pairing at the
 same origin can recover unsent work. Revocation rejects further access and
 retires the cached index when observed. Remote deletion while disconnected
-is impossible. An address change creates a distinct browser storage origin.
+is impossible. Switching between IP literals or from IP to a local name
+creates a distinct browser storage origin. Unsent items stay at the old one.
+
+Each authorized index entry retains its summary and adds a `details` object.
+The phone reads explicit columns for active and archived cases, including
+visible series children and their effective claims. It caches text records,
+contacts and reminders, excluding identity fields, client profiles, attached
+files, raw judicial SMS and audit logs. The top-level phone window overlays
+unsent entries after each IndexedDB transaction. Embedded case views open
+the same detail on disconnect. Cold navigation can restore `case_id` or
+`restore_case_id`. Older summaries work until an index refresh succeeds.
+Desktop changes to ledgers and memos invalidate the phone index without
+granting direct access to research projects.
 
 Case creation, additive memos and reminders use transaction-bound receipts
 in `phone_case_inbox.py`. Temporary IDs and pending dependent items are
@@ -2454,9 +2480,20 @@ worker registration, but must never remove either user-data store.
 Legacy top-level case entries enter the existing main tab host at /?workspace=cases
 and reuse its mobile floating navigation. Case iframes are never redirected.
 At widths up to 760px the main workspace reserves the floating bar and bottom
-safe area outside the home page and embedded tab viewports. Embedded pages
-use the available viewport for lists, drawers and dialogs. The article reader
-and AI panel manage their own bottom controls.
+safe area outside the home page and embedded tab viewports. On compact phones
+the top-level mobile loader keeps five fixed navigation targets. It reuses
+the existing home and tools controls, groups open tabs in the page overview,
+and moves secondary actions into the More sheet, including late-arriving phone
+and message controls. Leaving compact mode restores the original controls.
+Embedded pages use the available viewport for lists, drawers and dialogs.
+On phones the article reader reuses the original action buttons and search
+field in a compact header and a disclosure panel. The body remains the scroll
+container for restoration, highlights and notes. Only a vertical swipe over
+the body can hide the bottom dock. A reverse swipe or tap brings it back.
+The phone sidebar keeps its footer outside the scrolling directory.
+Existing LAN case details omit the desktop folder section and use the local
+case snapshot for ledger and memo shortcuts. An absent group leaves the case
+open. The phone gateway keeps the same permissions.
 The worker prepares the main
 page and its required assets from public data-free /app-shell and static assets.
 Installation requires a complete main shell even in a fresh standalone store.

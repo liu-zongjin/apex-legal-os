@@ -43,6 +43,10 @@
         "backend/case_manager.py",
         "backend/appearance.py",
         "frontend/home-workbench.js",
+        "frontend/app-source/legal-tools.js",
+        "frontend/case-manager/case-details-and-research.js",
+        "frontend/case-manager/series.js",
+        "frontend/case-manager/series-child-editor.js",
         "frontend/case-manager/workspace.js",
         "frontend/app-source/settings-navigation.js",
         "frontend/app-source/knowledge-import.js",
@@ -59,10 +63,14 @@
         "tests/test_phone_sync_material.py",
         "tests/test_phone_case_inbox.py",
         "tests/test_phone_article_inbox.py",
+        "tests/test_phone_offline.py",
+        "tests/case_manager_async_ui.js",
+        "tests/test_case_manager_async_ui.py",
+        "tests/case_manager_api_errors_ui.js",
         "tests/test_phone_offline_browser.py",
         "tests/phone_sync_refresh.js"
       ],
-      "compatibility": "Opt-in on direct source desktop windows only. Pairing grants apply only on the separate mobile gateway. Single-use invitations and revocable per-browser grants protect the phone listener. A standalone phone shell caches only its assets. Reconnect submits add-only operations with transactional receipts scoped to the original installation. Desktop UI and private server PWA paths retain their existing storage."
+      "compatibility": "Opt-in on direct source desktop windows only. Pairing grants apply only on the separate mobile gateway. While enabled, phone sync follows eligible LAN addresses and checks each peer against the receiving socket’s subnet, including a phone providing its own hotspot. Its exact local name can retain a stable browser origin across Wi-Fi changes. IP bookmarks remain supported. Single-use invitations are origin-bound and device grants remain revocable per browser. A standalone phone shell caches only its assets. Workspace-scoped IndexedDB stores case summaries and allowlisted text details for active and archived cases. Legacy summaries remain readable. Reconnect submits add-only operations with transactional receipts scoped to the original installation. Desktop UI and private server PWA paths retain their existing storage."
     },
     {
       "id": "manual-list-order",
@@ -336,6 +344,14 @@
       ],
       "data_source": [],
       "consumers": [
+        "frontend/app-source/article-reader.js",
+        "frontend/app-source/reader-position-and-search.js",
+        "frontend/app-source/reader-format-and-notes.js",
+        "frontend/app-source/keyboard-shortcuts.js",
+        "frontend/case-manager/case-details-and-research.js",
+        "frontend/app-source/tab-navigation.js",
+        "frontend/app-source/open-pages-and-tab-reordering.js",
+        "frontend/work-sidebar.js",
         "frontend/index.html",
         "frontend/case-manager.html",
         "frontend/case-files.html",
@@ -361,7 +377,7 @@
         "tests/test_security.py",
         "tests/test_theme_sync.py"
       ],
-      "compatibility": "Desktop layout takes priority. Only a mobile top-level viewport activates html.stella-mobile and its page-specific stylesheet. Desktop windows and their narrow frames retain existing styles. Test orientation changes and offline shell startup with both home dashboards enabled. Retain full case/file text in accessible content or title tooltips. Long names and paths may shrink/wrap while actions keep readable labels; intentional local toolbar/table scrollers do not widen pages. Above 760px AI keeps its integrated composer and separate history column; narrow remaining desktop panes reserve two control rows, attachments never overlap multiline input. Mobile composers use independent rows. Model, menu and send behavior, themes, reduced motion/transparency and offline storage remain intact. Test 761-2560px native desktop windows in tab/drawer and history states, both sides of responsive boundaries, light/dark and Chromium/WebKit. Rules are component scoped and do not change document typography. Shell 427 refreshes the home toolbar while preserving control geometry and navigation. The in-app search scope menu shares the existing settings preference, saved views and server synchronization. Shell 435 removes the outer desktop card around case and reminder lists while retaining their separate header, scrolling list and mobile layout."
+      "compatibility": "Desktop layout takes priority. Only a mobile top-level viewport activates html.stella-mobile and its page-specific stylesheet. Desktop windows and their narrow frames retain existing styles. Compact phone navigation has five fixed targets, independent of open tab and sync counts. Return controls to their original containers on wider views. Keep article scrolling independent of toolbar disclosure and restore the phone dock on touch. Directory controls and case shortcuts must remain reachable on compact screens. Test orientation changes and offline shell startup with both home dashboards enabled. Retain full case/file text in accessible content or title tooltips. Long names and paths may shrink/wrap while actions keep readable labels; intentional local toolbar/table scrollers do not widen pages. Above 760px AI keeps its integrated composer and separate history column; narrow remaining desktop panes reserve two control rows, attachments never overlap multiline input. Mobile composers use independent rows. Model, menu and send behavior, themes, reduced motion/transparency and offline storage remain intact. Test 761-2560px native desktop windows in tab/drawer and history states, both sides of responsive boundaries, light/dark and Chromium/WebKit. Rules are component scoped and do not change document typography. Shell 427 refreshes the home toolbar while preserving control geometry and navigation. The in-app search scope menu shares the existing settings preference, saved views and server synchronization. Shell 435 removes the outer desktop card around case and reminder lists while retaining their separate header, scrolling list and mobile layout."
     },
     {
       "id": "case-manager-edit-safety",

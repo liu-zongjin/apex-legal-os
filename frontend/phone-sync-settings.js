@@ -29,9 +29,10 @@
 
   function updateDevices(items, enabled) {
     get('authorized').hidden = !enabled && !items.length;
+    get('count').textContent = items.length;
     get('revoke-note').textContent = items.length
-      ? '解除后立即停止同步。离线手机下次连接时移除案件缓存，未发送的内容保留在手机上。'
-      : '暂无已绑定设备';
+      ? '解除授权会立即停止同步。手机下次连接时会移除案件缓存，保留未发送的内容。'
+      : '暂无已绑定设备。用手机扫码确认后，设备会显示在这里。';
     // Keep the focused button stable while the phone is in use.
     const existing = new Map([...devices.children].map(row => [row.dataset.id, row]));
     for (const item of items) {
@@ -40,23 +41,36 @@
         row = document.createElement('div');
         row.className = 'phone-sync-row';
         row.dataset.id = item.id;
-        row.innerHTML = '<div class="phone-sync-info"><strong dir="auto"></strong><span></span><span></span></div>';
+        row.innerHTML = `<div class="phone-sync-device-icon" aria-hidden="true">
+          <svg class="phone-sync-icon" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 5h4m-3 14h2"/></svg>
+        </div>
+        <div class="phone-sync-device"><strong dir="auto"></strong><span></span></div>
+        <div class="phone-sync-recent">最近使用<time></time></div>`;
         const revoke = button('解除授权', () => request('revoke', {id: item.id}));
         revoke.classList.add('phone-sync-danger');
-        row.firstElementChild.id = 'phone-sync-device-' + item.id;
-        revoke.setAttribute('aria-describedby', row.firstElementChild.id);
+        const info = row.querySelector('.phone-sync-device');
+        info.id = 'phone-sync-device-' + item.id;
+        revoke.setAttribute('aria-describedby', info.id);
         row.append(revoke);
         devices.append(row);
       }
       const created = new Date(item.created_at * 1000).toLocaleString('zh-CN');
       const used = item.last_seen ? new Date(item.last_seen * 1000).toLocaleString('zh-CN') : '尚未使用';
       row.querySelector('strong').textContent = item.name;
-      const [createdLine, usedLine] = row.querySelectorAll('span');
-      createdLine.textContent = '绑定时间 ' + created;
-      usedLine.textContent = '最近使用 ' + used;
+      row.querySelector('span').textContent = '绑定于 ' + created;
+      row.querySelector('time').textContent = used;
       existing.delete(item.id);
     }
     for (const row of existing.values()) row.remove();
+  }
+
+  function showPairing(pairing, now) {
+    get('pair').hidden = get('instructions').hidden = !pairing;
+    get('visual').hidden = get('note').hidden = !!pairing;
+    action('pair').querySelector('span').textContent = pairing ? '刷新二维码' : '扫码连接手机';
+    if (!pairing) return qr.removeAttribute('src');
+    if (qr.getAttribute('src') !== pairing.qr) qr.src = pairing.qr;
+    get('countdown').textContent = Math.ceil(pairing.expires_at - now) + ' 秒后失效';
   }
 
   function render(next) {
@@ -65,33 +79,39 @@
     const noNetwork = !addresses.length;
     const now = Date.now() / 1000;
     const pairing = running && next.pairing?.expires_at > now ? next.pairing : null;
+    section.dataset.state = running ? 'running' : enabled ? 'waiting' : 'off';
     toggle.setAttribute('aria-checked', String(enabled));
     toggle.disabled = !enabled && noNetwork;
-    const title = running ? '手机同步已开启' : enabled ? '手机连接已中断' : '开启手机同步';
+    const title = running ? '手机同步已开启' : !enabled ? '开启手机同步'
+      : noNetwork ? '等待网络连接' : '正在重新连接';
     if (heading.textContent !== title) heading.textContent = title;
-    get('note').textContent = noNetwork ? '未找到可用的局域网。请接入 Wi-Fi 或个人热点，再重新检查。'
-      : enabled ? '请保持电脑唤醒并运行 Stella。关闭同步会断开连接，保留已绑定设备。'
-        : '仅在可信网络开启。绑定后，手机可查看和编辑案件、待办和知识笔记。';
+    get('note').textContent = noNetwork
+      ? enabled ? '网络恢复后会自动重连，无需重新授权。' : '请先接入局域网或连接手机热点。'
+      : enabled ? '请保持电脑唤醒并运行 Stella。关闭同步会保留手机授权。'
+        : '授权后，手机可查看和编辑案件、待办和知识笔记。';
     get('error').textContent = actionError || next.error || '';
     action('status').hidden = !noNetwork && !actionError && !next.error;
-    action('resume').hidden = !enabled || running || noNetwork || (addresses.length > 1 && !addresses.includes(ip));
-    if (enabled && !running && !noNetwork) get('help').open = true;
-    get('pair').hidden = !pairing;
-    if (!pairing) qr.removeAttribute('src');
-    else {
-      if (qr.getAttribute('src') !== pairing.qr) qr.src = pairing.qr;
-      get('countdown').textContent = Math.ceil(pairing.expires_at - now) + ' 秒后失效';
+    showPairing(pairing, now);
+    get('connection').hidden = get('cert').hidden = !running;
+    if (get('url').textContent !== url) get('url').textContent = url;
+    const named = running && next.hostname && new URL(url).hostname === next.hostname;
+    get('fallback').hidden = !named;
+    get('address-note').textContent = named ? '换网后可沿用此地址。' : '电脑 IP 地址变化后，备用入口可能需要重新扫码。';
+    // Wrap at eight-byte boundaries without modifying the fingerprint or interrupting selection.
+    const cert = get('fingerprint');
+    if (cert.textContent !== fingerprint) {
+      cert.replaceChildren(...(fingerprint.match(/.{1,24}/g) || []).map(text => {
+        const span = document.createElement('span');
+        span.textContent = text;
+        return span;
+      }));
     }
-    get('connection').hidden = !running;
-    get('url').textContent = url;
-    get('fingerprint').textContent = fingerprint.replace(/^((?:[a-f0-9]{2}:){16})/i, '$1\n');
-    action('pair').textContent = pairing ? '刷新二维码' : items.length ? '添加设备' : '重新生成二维码';
     updateDevices(items, enabled);
     get('networks').hidden = !enabled || addresses.length < 2;
-    if (state?.ip !== ip || running !== state?.running || addresses.join() !== state?.addresses.join()) {
+    if (state?.url !== url || running !== state?.running || addresses.join() !== state?.addresses.join()) {
       get('ips').replaceChildren(...addresses.map(address => {
-        const node = button(address, () => request('pair', {ip: address}));
-        node.disabled = running && ip === address;
+        const node = button(address, () => request('pair', {ip: address, use_ip: true}));
+        node.disabled = running && address === new URL(url).hostname;
         return node;
       }));
     }
@@ -123,8 +143,7 @@
       if (enabledHere) body.scrollTo({top: 0, behavior: 'instant'});
     } catch (error) {
       if (controller !== current || !active) return;
-      get('pair').hidden = true;
-      qr.removeAttribute('src');
+      showPairing(null);
       get('error').textContent = current.signal.aborted ? '连接超时，请重新检查。' : error.message;
       if (write) actionError = get('error').textContent;
       action('status').hidden = false;
@@ -142,8 +161,11 @@
 
   toggle.onclick = () => request(state?.enabled ? 'disable' : 'enable');
   action('status').onclick = () => { actionError = ''; request('status'); };
-  action('pair').onclick = action('resume').onclick = () => {
-    request('pair', {ip: state.addresses.includes(state.ip) ? state.ip : state.addresses[0]});
+  action('ip-pair').onclick = () => request('pair', {ip: state.addresses[0], use_ip: true});
+  action('pair').onclick = () => {
+    const host = new URL(state.url).hostname;
+    const direct = state.pairing && state.addresses.includes(host);
+    request('pair', direct ? {ip: host, use_ip: true} : {});
   };
   const body = overlay.querySelector('.settings-modal-body');
   function syncVisibility() {
@@ -163,11 +185,12 @@
     actionError = '';
     toggle.disabled = true;
     heading.textContent = '正在检查连接…';
-    get('pair').hidden = get('connection').hidden = get('authorized').hidden = true;
-    action('resume').hidden = action('status').hidden = get('networks').hidden = true;
+    delete section.dataset.state;
+    showPairing(null);
+    get('connection').hidden = get('cert').hidden = get('authorized').hidden = true;
+    action('status').hidden = get('networks').hidden = get('fallback').hidden = true;
     get('error').textContent = '';
     devices.replaceChildren();
-    qr.removeAttribute('src');
   }
   const observer = new MutationObserver(syncVisibility);
   for (const el of [overlay, section, body]) observer.observe(el, {attributes: true, attributeFilter: ['class']});

@@ -399,7 +399,7 @@ const OFFLINE_KEY = 'latest';
 const LOCAL_PIN_KEY = 'case-manager-local-pinned-case-ids';
 const PENDING_CASE_OPS_KEY = 'case-manager-pending-case-ops';
 const OFFLINE_SYNCED_AT_KEY = 'case-manager-offline-synced-at';
-// LAN devices use the top-level phone outbox and a compact case index.
+// LAN devices use the top-level phone outbox and its scoped case details.
 // Never submit the legacy full-record edit queue on that connection.
 const phoneLan = document.documentElement?.dataset?.phoneSync === 'lan';
 const OFFLINE_REFRESH_AGE = 60 * 60 * 1000;
@@ -633,7 +633,7 @@ async function initOfflineSupport() {
   if (phoneLan) return;
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=629', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=652', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1167,6 +1167,12 @@ async function api(url, options = {}) {
       throw e;
     }
     if (isCaseManagerRead && !bypassOffline) {
+      if (phoneLan && (e.kind === 'offline' || e.kind === 'timeout')) {
+        window.top.StellaOffline?.disconnected();
+        // The full online workspace snapshot is optional on a paired phone.
+        // Let the initiating view reopen its own case on the phone instead.
+        if (!state.offlineSnapshot) throw e;
+      }
       const data = offlineApi(url);
       const confirmedOffline = noteCaseServerFailure();
       if (confirmedOffline) {
@@ -1256,6 +1262,7 @@ async function readPwaSessionStatus(timeoutMs = 1500) {
   };
 }
 function enterOfflineMode() {
+  if (phoneLan) window.top.StellaOffline?.disconnected();
   if (!state.offlineReady) return;
   const alreadyOffline = state.offlineMode;
   state.offlineMode = true;

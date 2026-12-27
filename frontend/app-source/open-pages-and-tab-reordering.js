@@ -183,7 +183,9 @@ function renderOpenPagesOverview(categoryId = '') {
     ? `<section class="open-pages-category-panel" role="${groupId ? 'group' : 'tabpanel'}" aria-label="${activeCategory?.label || '已打开页面'}">
         <div class="open-pages-category-grid">${categoryPages.map((tab, index) => renderOpenPageCard(tab, index)).join('')}</div>
       </section>`
-    : `<div class="open-pages-category-empty">${activeCategory?.label || '该分类'}暂无已打开页面</div>`;
+    : !pages.length && document.getElementById('mobile-navigation')
+      ? '<div class="open-pages-category-empty">还没有打开的页面</div>'
+      : `<div class="open-pages-category-empty">${activeCategory?.label || '该分类'}暂无已打开页面</div>`;
   const summary = document.getElementById('open-pages-overview-summary');
   if (summary) summary.textContent = groupId
     ? `共 ${categoryPages.length} ${groupId === 'article' ? '篇文章' : '个页面'}，按最近查看时间排列`
@@ -230,7 +232,9 @@ function closeOpenPagesOverview(restoreFocus = true) {
   const overview = document.getElementById('open-pages-overview');
   if (!overview?.classList.contains('open')) return;
   overview.inert = true;
-  if (restoreFocus && overview.dataset.group) {
+  if (restoreFocus && document.getElementById('mobile-navigation')) {
+    document.getElementById(overview.dataset.group === 'case-manager' ? 'mobile-bar-cases' : 'mobile-bar-pages').focus({ preventScroll: true });
+  } else if (restoreFocus && overview.dataset.group) {
     const trigger = document.querySelector(`#tab-bar-tabs [data-workspace-group="${overview.dataset.group}"]`);
     trigger?.focus({ preventScroll: true });
   }

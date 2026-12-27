@@ -11,7 +11,7 @@
   const draw = () => view.render(model);
   const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('stella-phone') : null;
-  let workspace = page.workspace, db, stopped = false, syncing = false, nextSync, refreshIndex = true;
+  let workspace = page.workspace, db, stopped = false, syncing = false, nextSync, expiryTimer, refreshIndex = true;
   const storeName = 'records';
   const expired = () => new Error('授权已到期，请连接电脑重新扫码。');
   function openDb() {
@@ -41,7 +41,7 @@
           store.put(active, 'active');
         }
         if (init && standalone) workspace = active?.workspace;
-        if (!active || active.workspace !== workspace || active.until <= Date.now() / 1000) {
+        if (!active || active.workspace !== workspace || !(active.until > Date.now() / 1000)) {
           failed = expired();
           tx.abort();
           return;
@@ -64,8 +64,13 @@
       tx.oncomplete = () => {
         if (stopped) return resolve();
         model.ready = true;
+        if (model.until !== active.until) {
+          model.until = active.until;
+          watchExpiry();
+        }
         model.savedAt = active.savedAt;
         model.pending = outbox.pending;
+        model.hasDetails = active.cases.every(item => item.details);
         const items = new Map(active.cases.map(item => [item.id, item]));
         for (const [temp, real] of Object.entries(outbox.aliases)) {
           if (items.has(real)) items.get(real).localId = temp;
@@ -78,11 +83,22 @@
             items.set(op.id, item);
           }
         }
-        for (const {kind, data} of outbox.pending) {
+        for (const {kind, data, createdAt} of outbox.pending) {
           const item = items.get(outbox.aliases[data.case_id] || data.case_id);
           if (!item) continue;
-          if (kind === 'todo') item.todos.unshift(data.title + ' · 待同步');
-          if (kind === 'case_note') item.notes = [item.notes, data.notes + ' · 待同步'].filter(Boolean).join('\n\n');
+          // Overlay drafts only on the in-memory copy after the transaction.
+          // Keep the legacy summary usable until the first detailed refresh.
+          if (item.details) {
+            if (kind === 'todo') (item.details.todos ??= []).unshift({
+              todo_title: data.title, notes: data.notes, remind_at: data.due_date, pending: true,
+            });
+            if (kind === 'case_note') (item.details.records ??= []).unshift({
+              title: '手机补充案情', content: data.notes, happened_at: new Date(createdAt).toLocaleString('zh-CN'), pending: true,
+            });
+          } else {
+            if (kind === 'todo') item.todos.unshift([data.due_date, data.title, data.notes, '待同步'].filter(Boolean).join(' · '));
+            if (kind === 'case_note') item.notes = [item.notes, data.notes + ' · 待同步'].filter(Boolean).join('\n\n');
+          }
         }
         model.cases = [...added, ...active.cases];
         if (change) channel?.postMessage({workspace, action: 'changed'});
@@ -95,19 +111,40 @@
     clearTimeout(nextSync);
     if (!stopped && !document.hidden) nextSync = setTimeout(sync, delay);
   }
+  // Authorization can expire before the next sync or during an in-flight
+  // request. A 90-day grant exceeds the browser's signed 32-bit timer range.
+  function watchExpiry() {
+    clearTimeout(expiryTimer);
+    if (stopped || !model.ready) return;
+    const remaining = model.until * 1000 - Date.now();
+    if (remaining <= 0) {
+      // Another window may have renewed this workspace in the meantime.
+      void transaction().then(() => schedule(), () => revoke());
+      return;
+    }
+    expiryTimer = setTimeout(watchExpiry, Math.min(remaining, 2147483647));
+  }
+  function showOfflineCases() {
+    if (view.isOpen() || document.hidden) return;
+    const frame = document.querySelector('.tab-page.active iframe[src*="case-manager"]');
+    for (const doc of [document, frame?.contentDocument]) {
+      if (doc?.activeElement?.matches('input,textarea,select,[contenteditable=true]') ||
+          doc?.querySelector('dialog[open],.modal-overlay.open,.modal-overlay.show,.drawer.show')) return;
+    }
+    view.open('cases');
+  }
   function disconnected() {
     const transition = model.connected;
     model.connected = false;
     if (!model.ready || stopped) return;
     draw();
-    if (transition && !view.isOpen() && !document.hidden &&
-        !document.activeElement?.matches('input,textarea,select,[contenteditable=true]') &&
-        !document.querySelector('dialog[open],.modal-overlay.open,.modal-overlay.show')) view.open('cases');
+    if (transition) showOfflineCases();
   }
   async function revoke() {
     if (stopped) return;
     stopped = true;
     clearTimeout(nextSync);
+    clearTimeout(expiryTimer);
     document.documentElement.replaceChildren();
     try {
       if (!db) db = await openDb();
@@ -175,6 +212,7 @@
 
   async function sync() {
     if (!model.ready || stopped || syncing || document.hidden) return;
+    if (model.until <= Date.now() / 1000) return watchExpiry();
     syncing = true;
     let completed = 0;
     try {
@@ -293,6 +331,7 @@
       draw();
       return;
     }
+    if (!model.connected && !standalone) showOfflineCases();
     schedule();
     if (!standalone && navigator.serviceWorker) {
       try {
@@ -312,7 +351,7 @@
   window.addEventListener('offline', disconnected);
   window.addEventListener('pageshow', e => { if (e.persisted) schedule(); });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) { refreshIndex = true; schedule(); }
+    if (!document.hidden) { watchExpiry(); refreshIndex = true; schedule(); }
   });
   void prepare();
 })();

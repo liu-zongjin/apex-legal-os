@@ -1,7 +1,16 @@
 // One view for the online workspace and the small, cached phone entry.
 (() => {
   'use strict';
-  if (window !== window.top) return;
+  // The case workspace is usually embedded. Only the top document owns data.
+  function openOfflineCase(id, section) {
+    const top = window.top;
+    if (!top.StellaOffline?.offline && navigator.onLine !== false) return false;
+    return top.StellaOfflineView?.openCase(id, section) || false;
+  }
+  if (window !== window.top) {
+    window.StellaOfflineView = {openOfflineCase};
+    return;
+  }
   const names = {rename: '修改案件名称', case: '新建案件', todo: '添加待办', case_note: '追加记录', article: '收录正文', link: '收录链接'};
   const labels = {title: '标题', case_number: '案号', client: '委托人', opponent: '对方当事人', court: '法院或仲裁机构', notes: '记录', due_date: '截止日期', content: '正文', url: '链接'};
   const paths = {
@@ -22,7 +31,7 @@
   };
   const update = (el, value) => { if (el.textContent !== value) el.textContent = value; };
   const date = ms => ms ? new Date(ms).toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
-  let model, view, entry, current = 'cases', limit = 40, selected, saving = false;
+  let model, view, entry, current = 'cases', limit = 40, selected, saving = false, listTop = 0;
   const $ = selector => view.querySelector(selector);
   const findCase = id => model.cases.find(c => String(c.id) === String(id) || (c.localId != null && String(c.localId) === String(id)));
 
@@ -62,7 +71,7 @@
         <p id="po-warning" hidden>请保留此页面，当前浏览器尚不能断网重开。</p>
         <section data-page="cases">
           <div class="po-tools">
-            <label class="po-search">${icon('search')}<input type="search" autocomplete="off" placeholder="案件、案号或当事人" aria-label="查找案件" /></label>
+            <label class="po-search">${icon('search')}<input type="search" autocomplete="off" placeholder="案名、案号、联系人" aria-label="查找案件" /></label>
             <button class="po-primary" data-action="new-case">${icon('plus')}新建案件</button>
           </div>
           <div class="po-between po-caption"><strong id="po-total"></strong><span id="po-saved"></span></div>
@@ -110,10 +119,28 @@
   function close() {
     if (view?.open && !model.standalone && !saving) view.close();
   }
+  function openCase(id, section, requireGroup = false) {
+    if (!id || !model?.ready || current === 'edit' || saving) return false;
+    const item = findCase(id);
+    if (!item) return false;
+    if (requireGroup && !item.details?.[section === 'memo' ? 'records' : 'ledgers']?.length) return false;
+    if (!view.open) view.showModal();
+    if (current === 'cases') listTop = $('.po-scroll').scrollTop;
+    selected = id;
+    go('detail');
+    const target = section === 'memo' ? '备忘录' : section === 'ledger' ? '案件台账' : '';
+    if (target) $('[data-group="' + target + '"]')?.scrollIntoView({block: 'start'});
+    return true;
+  }
   function back() {
     if (current === 'edit') {
       const kind = $('[data-page=edit] form').dataset.kind;
       return go(kind === 'rename' ? 'pending' : kind === 'case' ? 'cases' : 'detail');
+    }
+    if (current === 'detail') {
+      go('cases');
+      $('.po-scroll').scrollTop = listTop;
+      return;
     }
     if (current !== 'cases') return go('cases');
     close();
@@ -160,16 +187,28 @@
     entry.dataset.offline = String(!next.connected);
     entry.lastElementChild.hidden = !n && next.connected;
     update(entry.lastElementChild, n ? n > 99 ? '99+' : String(n) : '离线');
-    if (next.standalone && !view.open) open();
+    if (next.standalone && !view.open) {
+      const params = new URLSearchParams(location.search);
+      if (!openCase(params.get('case_id') || params.get('restore_case_id'))) open();
+    }
     else if (view.open) paint();
   }
 
+  const searchable = text => String(text || '').normalize('NFKC').toLowerCase().replace(/\s/g, '');
+  function matchesCase(c, query) {
+    const d = c.details;
+    const contains = value => searchable(value).includes(query);
+    return [c.title, c.case_number, c.client, c.opponent, c.court, d?.case_type, d?.current_stage,
+      d?.series_display_name, d?.court_contact, d?.party_contact].some(contains)
+      || d?.parties?.some(p => contains(p.name))
+      || d?.case_numbers?.some(n => [n.case_no, n.court, n.handler_contact].some(contains));
+  }
   function listCases() {
-    const query = $('.po-search input').value.trim().toLowerCase();
-    const matches = !query ? model.cases : model.cases.filter(c =>
-      [c.title, c.case_number, c.client, c.opponent, c.court].some(v => String(v || '').toLowerCase().includes(query)));
+    const query = searchable($('.po-search input').value);
+    const matches = !query ? model.cases : model.cases.filter(c => matchesCase(c, query));
     update($('#po-total'), query ? matches.length + ' 个结果' : '本机案件 · ' + matches.length);
-    update($('#po-saved'), model.savedAt ? '更新于 ' + date(model.savedAt) : '');
+    update($('#po-saved'), model.savedAt ? (model.hasDetails ? '详情已更新 ' : '摘要已更新 ') + date(model.savedAt)
+      : model.ready && model.connected ? '正在保存案件详情…' : '');
     const list = $('#po-cases');
     $('[data-action=more]').hidden = limit >= matches.length;
     if (!matches.length) {
@@ -188,7 +227,7 @@
       row.dataset.caseId = c.id;
       update(row.querySelector('strong'), c.title || '未命名案件');
       update(row.querySelector('small'), [c.archived ? '已归档' : typeof c.id === 'string' ? '待同步' : '',
-        c.case_number, c.client || c.court || c.opponent].filter(Boolean).join(' · '));
+        c.details?.current_stage, c.case_number, c.client || c.court || c.opponent].filter(Boolean).join(' · '));
     }
     while (list.children.length > Math.min(limit, matches.length)) list.lastElementChild.remove();
   }
@@ -198,20 +237,128 @@
     const panel = $('[data-page=detail]');
     const c = findCase(selected);
     if (!c) { lastDetail = null; panel.textContent = '案件信息已更新，请返回列表重新选择。'; return; }
-    const snapshot = JSON.stringify(c);
-    if (lastDetail === snapshot) return;
-    lastDetail = snapshot;
-    const rows = [['案号', c.case_number], ['委托人', c.client], ['对方当事人', c.opponent], ['法院或仲裁机构', c.court], ['案件记录', c.notes]];
+    if (lastDetail === c) return;
+    const sameCase = lastDetail?.id === c.id;
+    lastDetail = c;
+    const d = c.details;
     const card = node('div', null, 'po-card');
-    card.append(node('h2', c.title));
+    card.append(node('h2', c.title || '未命名案件'));
+    const status = [d?.case_type, d?.current_stage, c.archived ? '已归档 · 仅供查看' : '',
+      typeof c.id === 'string' ? '待同步' : model.savedAt ? '缓存于 ' + date(model.savedAt) : ''].filter(Boolean);
+    if (status.length) card.append(node('p', status.join(' · '), 'po-meta'));
     if (!c.archived) {
       const buttons = node('div', null, 'po-collect');
       buttons.innerHTML = `<button data-action="case_note">${icon('note')}追加记录</button><button class="po-primary" data-action="todo">${icon('plus')}添加待办</button>`;
       card.append(buttons);
-    } else card.append(node('p', '已归档 · 仅供查看', 'po-help'));
-    if (c.todos?.length) rows.push(['待办', c.todos.join('\n')]);
-    card.append(fields(rows));
-    panel.replaceChildren(card);
+    }
+    if (!d) {
+      card.append(fields([['案号', c.case_number], ['委托人', c.client], ['对方当事人', c.opponent],
+        ['法院或仲裁机构', c.court], ['案件记录', c.notes], ['待办', c.todos?.join('\n')]]));
+      if (typeof c.id !== 'string') card.append(node('p', '本机仅有摘要，连接电脑后自动补齐详情。', 'po-help'));
+      panel.replaceChildren(card);
+      return;
+    }
+    const jumps = node('div', null, 'po-jumps');
+    const parts = [];
+    function group(label, items, renderRow) {
+      if (!items?.length) return;
+      const section = node('section', null, 'po-card po-section');
+      const heading = node('h3', label);
+      heading.tabIndex = -1;
+      if (items.length > 1) heading.append(node('small', String(items.length)));
+      section.append(heading);
+      const jump = node('button', label);
+      jump.onclick = () => {
+        heading.focus({preventScroll: true});
+        section.scrollIntoView({block: 'start'});
+      };
+      jumps.append(jump);
+      const more = node('button', '', 'po-more');
+      let shown = 0;
+      function appendBatch(count) {
+        more.remove();
+        section.dataset.limit = shown + count;
+        const end = Math.min(shown + count, items.length);
+        for (; shown < end; shown++) {
+          const row = node('div', null, 'po-detail-row');
+          renderRow(row, items[shown]);
+          section.append(row);
+        }
+        if (shown < items.length) {
+          more.textContent = '显示更多' + label + '（剩余 ' + (items.length - shown) + '）';
+          section.append(more);
+        }
+      }
+      section.dataset.group = label;
+      const previous = sameCase ? panel.querySelector('[data-group="' + label + '"]') : null;
+      appendBatch(Number(previous?.dataset.limit) || 10);
+      more.onclick = () => appendBatch(10);
+      parts.push(section);
+    }
+    const when = value => String(value || '').replace(/^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d).*/, '$1 $2');
+    const join = (...parts) => parts.filter(Boolean).join(' · ');
+    function heading(row, title, subtitle, text) {
+      if (title) row.append(node('strong', title));
+      if (subtitle) row.append(node('small', subtitle));
+      if (text) row.append(node('p', text));
+    }
+    const linkCase = (row, item) => {
+      const link = node('button', item.title || '未命名案件', 'po-case-link');
+      link.dataset.caseId = item.id;
+      row.append(link);
+      heading(row, '', join(item.details?.current_stage, item.case_number, item.archived && '已归档'));
+    };
+    if (d.parent_series_id) group('所属系列', [findCase(d.parent_series_id)].filter(Boolean), linkCase);
+    group('办理程序', d.case_numbers, (row, n) => {
+      heading(row, join(n.number_type, n.case_no), n.court, n.handler_contact);
+      row.append(fields([['一审立案', when(n.first_filing_at)], ['一审裁判送达', when(n.first_judgment_served_at)],
+        ['二审立案', when(n.second_filing_at)], ['二审裁判生效', when(n.second_judgment_effective_at)]]));
+    });
+    group('当事人', d.parties, (row, p) => heading(row, p.name, join(p.party_group === 'client' ? '委托人' : '其他当事人', p.role)));
+    group('联系方式', [['法院联系', d.court_contact], ['当事人联系', d.party_contact]].filter(r => r[1]),
+      (row, [label, text]) => heading(row, label, '', text));
+    group('案情', [['案件焦点', d.case_focus], ['案件备注', d.memo]].filter(r => r[1]),
+      (row, [label, text]) => heading(row, label, '', text));
+    const entry = (row, r) => heading(row, r.title, join(r.pending && '待同步', when(r.happened_at)), r.content);
+    group('备忘录', d.records, entry);
+    group('案件台账', d.ledgers, entry);
+    group('待办', d.todos, (row, r) => {
+      const done = r.status === 'completed';
+      const repeat = {weekly: '每星期', semimonthly: '每半个月', monthly: '每月',
+        bimonthly: '每两个月', quarterly: '每三个月', semiannual: '每半年'}[r.recurrence];
+      heading(row, r.todo_title, join(r.pending ? '待同步' : done ? '已完成' : '未完成', when(r.remind_at), repeat), r.notes);
+      if (done && r.completed_at) row.append(node('small', '完成于 ' + when(r.completed_at)));
+    });
+    const contacts = r => fields([['法院联系', r.court_contact], ['当事人联系', r.party_contact], ['备注', r.notes]]);
+    group('开庭', d.hearings, (row, r) => {
+      heading(row, join(when(r.hearing_at), r.reminder_type), join(r.case_no, r.court), r.location);
+      row.append(contacts(r));
+    });
+    group('保全', d.preservations, (row, r) => {
+      heading(row, r.preservation_type, r.renewal_court, r.asset_content);
+      row.append(fields([['起始日', when(r.start_at)], ['到期日', when(r.deadline_at)],
+        ['期限', r.period_years && r.period_years + ' 年'], ['备注', r.notes]]));
+    });
+    group('上诉或异议期', d.appeals, (row, r) => {
+      heading(row, join(r.appeal_type, r.reminder_status), join(r.case_no, r.court));
+      row.append(fields([['起算日', r.reminder_status !== '待核送达日' && when(r.start_at)],
+        ['期限', !r.reminder_status && r.period_days && r.period_days + ' 天'],
+        ['截止日', !r.reminder_status && when(r.deadline_at)]]), contacts(r));
+    });
+    if (d.case_kind === 'series') group('子案', model.cases.filter(item => item.details?.parent_series_id === c.id), linkCase);
+    const mode = value => value === 'replace' ? '（替换）' : value === 'supplement' ? '（补充）' : '';
+    group('系列案情', [['共同事实', d.common_facts], ['共同合同条款', d.common_contract_terms], ['系列备注', d.series_memo],
+      ['个案事实' + mode(d.facts_mode), d.facts_difference], ['合同条款' + mode(d.contract_mode), d.contract_difference],
+      ['其他差异', d.other_differences]].filter(r => r[1]), (row, [label, text]) => heading(row, label, '', text));
+    group('诉请', d.claims, (row, r) => {
+      heading(row, r.claim_text, r.amount_text && join(r.amount_text, r.currency));
+      row.append(fields([['计算依据', r.calculation_basis], ['法律依据', r.legal_basis], ['备注', r.notes]]));
+    });
+    group('案件节点', d.milestones, (row, r) => heading(row, r.title, join(when(r.happened_at), r.milestone_type,
+      ({planned: '计划中', completed: '已完成', cancelled: '已取消'})[r.milestone_status]), r.notes));
+    group('案件时间', [['创建', d.created_at], ['更新', d.updated_at]].filter(r => r[1]),
+      (row, [label, time]) => heading(row, label, when(time)));
+    panel.replaceChildren(card, ...(parts.length > 1 ? [jumps] : []), ...parts);
   }
 
   function fields(rows) {
@@ -414,7 +561,7 @@
     if (!button || button.disabled || saving) return;
     const {action, tab, caseId} = button.dataset;
     if (tab) return go(tab);
-    if (caseId != null) { selected = caseId; return go('detail'); }
+    if (caseId != null) return openCase(caseId);
     if (action === 'close') return close();
     if (action === 'online') return location.replace('/');
     if (action === 'back') return back();
@@ -445,5 +592,5 @@
       }
     }
   }
-  window.StellaOfflineView = {render, open, close, isOpen: () => !!view?.open};
+  window.StellaOfflineView = {render, open, openCase, openOfflineCase, close, isOpen: () => !!view?.open};
 })();

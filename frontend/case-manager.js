@@ -474,7 +474,7 @@ const OFFLINE_KEY = 'latest';
 const LOCAL_PIN_KEY = 'case-manager-local-pinned-case-ids';
 const PENDING_CASE_OPS_KEY = 'case-manager-pending-case-ops';
 const OFFLINE_SYNCED_AT_KEY = 'case-manager-offline-synced-at';
-// LAN devices use the top-level phone outbox and a compact case index.
+// LAN devices use the top-level phone outbox and its scoped case details.
 // Never submit the legacy full-record edit queue on that connection.
 const phoneLan = document.documentElement?.dataset?.phoneSync === 'lan';
 const OFFLINE_REFRESH_AGE = 60 * 60 * 1000;
@@ -708,7 +708,7 @@ async function initOfflineSupport() {
   if (phoneLan) return;
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=629', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=652', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1242,6 +1242,12 @@ async function api(url, options = {}) {
       throw e;
     }
     if (isCaseManagerRead && !bypassOffline) {
+      if (phoneLan && (e.kind === 'offline' || e.kind === 'timeout')) {
+        window.top.StellaOffline?.disconnected();
+        // The full online workspace snapshot is optional on a paired phone.
+        // Let the initiating view reopen its own case on the phone instead.
+        if (!state.offlineSnapshot) throw e;
+      }
       const data = offlineApi(url);
       const confirmedOffline = noteCaseServerFailure();
       if (confirmedOffline) {
@@ -1331,6 +1337,7 @@ async function readPwaSessionStatus(timeoutMs = 1500) {
   };
 }
 function enterOfflineMode() {
+  if (phoneLan) window.top.StellaOffline?.disconnected();
   if (!state.offlineReady) return;
   const alreadyOffline = state.offlineMode;
   state.offlineMode = true;
@@ -4018,10 +4025,18 @@ async function openDetail(tab, id, encodedItem = '', inSeriesWorkspace = false) 
   setSeriesChildDetailOverlay(inSeriesWorkspace);
   let item = null;
   if (tab === 'cases') {
+    if (globalThis.StellaOfflineView?.openOfflineCase(id)) return;
     const listed = (state.items.cases || []).find(x => Number(x.id) === Number(id)) || offlineCaseById(id);
     if (listed?.case_kind === 'series') return openSeriesWorkspace(id);
-    item = await api(`/api/case-manager/cases?case_id=${id}`);
+    try {
+      item = await api(`/api/case-manager/cases?case_id=${id}`);
+    } catch (error) {
+      if (requestSequence !== caseDetailLoadSequence) return;
+      if (['offline', 'timeout'].includes(error.kind) && globalThis.StellaOfflineView?.openOfflineCase(id)) return;
+      throw error;
+    }
     if (requestSequence !== caseDetailLoadSequence) return;
+    if (globalThis.StellaOfflineView?.openOfflineCase(id)) return;
     if (item?.case_kind === 'series') return openSeriesWorkspace(id);
   } else if (encodedItem) {
     if (tab === 'preservations' && !inSeriesWorkspace) item = (state.items[tab] || []).find(record => Number(record.id) === Number(id));
@@ -4134,6 +4149,10 @@ function renderCaseDetailBody(item, folder = null) {
   makeDetailFieldsCopyable(body);
   if (state.editing.isNew) return;
 
+  // Paired phones cannot read desktop files. Omit the section before building
+  // its navigation stops. The new-case intake panel has a separate lifecycle.
+  const automation = body.querySelector('#caseAutomationPanel');
+  if (phoneLan) automation.remove();
   body.querySelectorAll('[data-case-nav]').forEach((section, index) => {
     section.id ||= `case-detail-${index}`;
     const button = document.createElement('button');
@@ -4155,7 +4174,7 @@ function renderCaseDetailBody(item, folder = null) {
   });
   caseDetailNavObserver.observe(body);
   caseDetailNavObserver.observe(body.querySelector('.case-detail-layout'));
-  caseDetailNavObserver.observe(body.querySelector('#caseAutomationPanel'));
+  if (!phoneLan) caseDetailNavObserver.observe(automation);
   caseDetailNavObserver.observe(body.querySelector('.court-activity-panel'));
   scheduleCaseDetailNav();
 }
@@ -4282,7 +4301,7 @@ function openCaseDetailDrawer(item, seriesId = 0) {
       if (contacts.offsetWidth && $('drawer').classList.contains('show')) jumpToCaseSection(contacts);
     });
   }
-  loadCaseAutomationPanel(Number(item.id));
+  if (!phoneLan) loadCaseAutomationPanel(Number(item.id));
   notifyCaseManagerContext(item.title || '案件详情', currentCaseManagerPageLabel(), { id: item.id, title: item.title });
 }
 
@@ -4441,10 +4460,22 @@ function renderCaseResearchFloatHost() {
   if (focusCard) host.querySelector('.case-research-close').focus({preventScroll: true});
 }
 
+function showPhoneCaseRecords(id, section) {
+  if (section === 'notes') return false;
+  if (globalThis.StellaOfflineView?.openOfflineCase(id, section)) return true;
+  // The LAN listener shares these records via the case snapshot only.
+  if (!phoneLan) return false;
+  if (!window.top.StellaOfflineView?.openCase(id, section, true)) {
+    toast('手机上暂未同步到这类记录');
+  }
+  return true;
+}
+
 async function openCaseResearchWorkspace(caseId, section) {
   const id = Number(caseId || 0);
   if (!id) return toast('当前案件无法打开案件台账');
   const target = section === 'notes' ? 'notes' : section === 'memo' ? 'memo' : 'ledger';
+  if (showPhoneCaseRecords(id, target)) return;
   if (state.editing?.tab !== 'cases' || Number(state.editing?.item?.id) !== id) {
     return openCaseResearchShortcut(id, target);
   }
@@ -4479,6 +4510,7 @@ async function openCaseResearchShortcut(caseId, section) {
   const id = Number(caseId || 0);
   if (!id) return toast('当前案件无法打开案件台账');
   const target = section === 'notes' ? 'notes' : section === 'memo' ? 'memo' : 'ledger';
+  if (showPhoneCaseRecords(id, target)) return;
   if (state.editing?.tab === 'cases' && Number(state.editing?.item?.id) === id) {
     return openCaseResearchWorkspace(id, target);
   }
@@ -11937,6 +11969,7 @@ function offlineSeriesData(id) {
 }
 async function openSeriesWorkspace(id, tab) {
   id = Number(id);
+  if (globalThis.StellaOfflineView?.openOfflineCase(id)) return;
   tab = isSeriesWorkspaceTab(tab) ? tab : seriesPreferredTab(id);
   if (Number(state.seriesWorkspace?.id) === id) return switchSeriesWorkspaceTab(tab);
   caseDetailLoadSequence += 1;
@@ -14932,6 +14965,7 @@ async function removeSeriesDetailMapping(sourceKey,targetKey){
   if (await persistSeriesDetailMappings(mappings)) { renderSeriesDetailMappingPanel(); toast('字段映射已删除'); }
 }
 async function openSeriesChildDetail(childId){
+  if (globalThis.StellaOfflineView?.openOfflineCase(childId)) return;
   const request = beginSeriesSideRequest();
   const series = request.workspace;
   if (!series?.id) return;

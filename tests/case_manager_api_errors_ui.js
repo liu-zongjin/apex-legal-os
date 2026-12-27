@@ -6,6 +6,7 @@ const start = source.indexOf('async function parseApiResponse(');
 const end = source.indexOf('\nasync function applyCaseServerConnection', start);
 let currentResponse, redirects = [], fallback = 0;
 const context = vm.createContext({
+  phoneLan: false,
   state: {offlineMode:false, offlineReady:true},
   window: {location:{assign:url=>redirects.push(url)}},
   location:{origin:'http://localhost:8000'},
@@ -40,6 +41,19 @@ function response(status, body, contentType = 'application/json', marker = '') {
   context.fetchWithTimeout=async()=>{throw new TypeError('Failed to fetch');};
   assert.equal((await context.api('/api/case-manager/cases')).cached,true);
   assert.equal(fallback,1);
+  // The phone's detail view owns its disconnected store. A rejected read
+  // must not signal a disconnect or substitute a local case.
+  context.phoneLan = true;
+  let disconnected = 0;
+  context.window.top = {StellaOffline: {disconnected() { disconnected++; }}};
+  context.fetchWithTimeout=async()=>response(403,'{}');
+  await assert.rejects(context.api('/api/case-manager/cases?case_id=7'),e=>e.status===403);
+  assert.equal(disconnected,0);
+  context.fetchWithTimeout=async()=>{throw Object.assign(new Error('offline'), {kind:'offline'});};
+  await assert.rejects(context.api('/api/case-manager/cases?case_id=7'),e=>e.kind==='offline');
+  assert.equal(disconnected,1);
+  assert.equal(fallback,1);
+  context.phoneLan = false;
   context.fetchWithTimeout=async()=>response(401,'Authentication required','text/plain','local');
   await assert.rejects(context.api('/api/case-manager/cases'),e=>e.kind==='unauthenticated');
   assert.equal(redirects.length,1);
