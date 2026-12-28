@@ -1,0 +1,125 @@
+.doc-quick-format {
+  position: fixed;
+  z-index: 160;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: var(--apex-space-1, 4px);
+  border: 1px solid rgba(255,255,255,.16);
+  border-radius: var(--apex-radius-md, 10px);
+  color: white;
+  background: rgba(31,37,48,.96);
+  box-shadow: var(--apex-shadow-float, 0 10px 28px rgba(15,23,42,.28));
+}
+.doc-quick-format[hidden], #mount[inert] + .doc-quick-format { display: none; }
+.doc-quick-format button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--apex-radius-sm, 7px);
+  color: inherit;
+  background: transparent;
+  font: 700 14px/1 var(--apex-font-sans, sans-serif);
+  cursor: pointer;
+}
+.doc-quick-format button:disabled { opacity: .45; cursor: default; }
+.doc-quick-format button:hover:not(:disabled) { background: rgba(255,255,255,.14); }
+.doc-quick-format button[aria-pressed=true] { background: rgba(255,255,255,.26); box-shadow: inset 0 0 0 1px rgba(255,255,255,.32); }
+.doc-quick-format button:focus-visible { outline: 2px solid white; }
+.doc-quick-format [data-quick-format=highlight] span {
+  padding: 1px 3px;
+  border-radius: 2px;
+  color: #2d2b20;
+  background: #fff0a1;
+}
+.doc-quick-format [data-quick-format=red] { color: #ff8f8a; }
+.doc-quick-format [data-quick-format=underline] { text-decoration: underline; }
+.doc-quick-format [data-quick-format=italic] { font-style: italic; }
+
+/* A floating table handle can otherwise obscure a selection just above a table. */
+.article-mode #mount:has(+ .doc-quick-format:not([hidden])) .docx-table-column-controls:not(:focus-within) {
+  visibility: hidden;
+}
+.doc-quick-format .quick-rewrite {
+  width: auto;
+  padding-inline: var(--apex-space-2);
+  color: white;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: rgba(255,255,255,.14);
+}
+
+/* The document owns the selection even while focus is in the menu. Show
+   only one set of inline actions and keep room for all eight format icons. */
+#mount:has(.article-context-menu, .word-context-menu, .stella-size-menu) + .doc-quick-format { display: none; }
+.work .docx-editor :is(.article-context-menu, .word-context-menu) {
+  box-sizing: border-box;
+  width: min(296px, 100vw - 16px);
+  padding: var(--apex-space-2);
+  border: 1px solid var(--apex-border-subtle);
+  border-radius: var(--apex-radius-xl);
+  background: var(--apex-surface-solid);
+  box-shadow: var(--apex-shadow-float);
+  font: 13px/1.4 var(--apex-font-sans);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.work :is(.article-context-menu, .word-context-menu) .docx-menubar__item {
+  gap: var(--apex-space-3);
+  min-height: 32px;
+  padding: 6px var(--apex-space-3);
+  border-radius: var(--apex-radius-md);
+  font-family: inherit;
+  transition-duration: var(--apex-duration-fast);
+}
+.work :is(.article-context-menu, .word-context-menu) .docx-menubar__item:focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -2px;
+}
+.work .article-context-tools,
+.work .article-context-tools [role="group"] {
+  display: flex;
+  align-items: center;
+}
+.work .article-context-tools { gap: var(--apex-space-2); }
+.work .article-context-tools [role="group"] {
+  flex: 1;
+  background: var(--well, var(--soft));
+  border-radius: var(--apex-radius-md);
+}
+.work .article-context-tools .docx-menubar__item {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--apex-radius-sm);
+}
+.work .article-context-tools .docx-menubar__item-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.work .article-context-tools [data-active] .docx-menubar__item-icon { color: var(--kb-theme-ink); }
+.word-format-notice:not(:empty) {
+  position: absolute;
+  bottom: var(--apex-space-4);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 150;
+  width: max-content;
+  max-width: calc(100% - 48px);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--apex-radius-lg);
+  box-shadow: var(--apex-shadow-float);
+  padding: var(--apex-space-2) var(--apex-space-4);
+  font-size: 13px;
+  pointer-events: none;
+}

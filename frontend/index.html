@@ -24,7 +24,9 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=78a4bcae5c1fa444" />
+  <link rel="stylesheet" href="/static/style.min.css?v=f54510b2f4123784" />
+  <link rel="stylesheet" href="/static/apex-attachment-preview.css?v=9441b49f41a850a3" />
+  <script defer src="/static/apex-attachment-preview.js?v=8c066ba92bb345b4"></script>
   <link rel="stylesheet" href="/static/work-sidebar.css?v=20261217nav1" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=d9eadd78575223b4" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
@@ -247,8 +249,8 @@
   <link rel="stylesheet" href="/static/navigation-glass.css?v=2026121301">
   <script defer src="/static/navigation-glass.js?v=20261218inbox"></script>
 <link rel="stylesheet" href="/static/summary-generation-glow.css?v=1">
-  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=31e77b51d075fe59">
-  <script defer src="/static/workbuddy-entry.js?v=c423c2e03cbe0395"></script>
+  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=1ae5a31c86bdeea4">
+  <script defer src="/static/workbuddy-entry.js?v=c31fcd1f7db47004"></script>
   <script defer src="/static/mobile-layout.js?v=2026122703" data-page="index" data-sheet="workspace"></script>
   <link rel="stylesheet" href="/static/mobile-install.css?v=b413c31402083ec7">
   <script defer src="/static/mobile-install.js?v=5b87a87cc5da36c4"></script>
@@ -319,6 +321,9 @@
     </symbol>
     <symbol id="reader-icon-search" viewBox="0 0 24 24">
       <circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>
+    </symbol>
+    <symbol id="task-center-spark" viewBox="0 0 24 24">
+      <path d="M9.5 4.5C10.5 10 12 11.5 17 12.5C12 13.5 10.5 15 9.5 21C8.5 15 7 13.5 2 12.5C7 11.5 8.5 10 9.5 4.5ZM18 2v6m-3-3h6" stroke-width="1.9"/>
     </symbol>
     <symbol id="reader-icon-ai" viewBox="0 0 24 24">
       <path d="m2.5 19 4.4-12h.7L12 19m-7.8-4.5h6.1M15.5 10.5V19" stroke-width="2"/>
@@ -569,7 +574,7 @@
       </button>
       <button type="button" class="wb-task-entry" id="workbuddy-task-btn" hidden
               aria-label="AI扩展任务中心" title="AI扩展任务中心">
-        <span class="ai-marks ai-dual" data-ai-marks aria-hidden="true"><img data-logo="workbuddy" width="16" height="16" src="/static/workbuddy-brand.png" alt=""><img data-logo="codex" width="16" height="16" src="/static/codex-brand.png" alt=""></span>
+        <span class="ai-marks" data-ai-marks aria-hidden="true"><img hidden data-logo="workbuddy" width="16" height="16" src="/static/workbuddy-brand.png" alt=""><img hidden data-logo="codex" width="16" height="16" src="/static/codex-brand.png" alt=""><img hidden data-logo="kimi" width="16" height="16" src="/static/kimi-brand.png" alt=""><img hidden data-logo="harness" width="16" height="16" src="/static/harness-brand.png" alt=""><svg width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><use href="#task-center-spark"/></svg></span>
         <span data-ai-title>AI扩展任务中心</span>
       </button>
       <div class="assist-island-anchor" id="tools-anchor">
@@ -1258,7 +1263,7 @@
           <div class="submit-intro">
             <svg class="submit-art" viewBox="0 0 120 104" aria-hidden="true"><use href="#inbox-write"/></svg>
             <h3>写一篇新文章</h3>
-            <p>创建后即可编辑正文，标题也可以稍后再填。</p>
+            <p>在 Word 编辑器中撰写正文，标题可随时修改。</p>
           </div>
           <div class="form-group">
             <div class="submit-field">
@@ -1604,6 +1609,10 @@
 
   <div class="modal-overlay body-editor-overlay" id="edit-body-modal" onclick="handleOverlayClick(event)">
     <div class="modal body-editor-modal" role="dialog" aria-modal="true" aria-labelledby="body-editor-title">
+      <div class="article-word-loading">
+        <span role="status">正在打开 Word 编辑器…</span>
+        <button class="btn-secondary" type="button" onclick="closeEditBodyModal()">取消</button>
+      </div>
       <header class="body-editor-header">
         <div class="body-editor-heading">
           <span class="body-editor-document-icon" aria-hidden="true">
@@ -3426,13 +3435,14 @@
             <span class="settings-list-copy"><strong>Skill 管理</strong><small>技能列表与使用情况</small></span>
             <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
-          <button class="settings-list-item" type="button" id="workbuddy-card" hidden>
-            <span class="settings-list-icon"><span class="ai-marks ai-dual" data-ai-marks aria-hidden="true"><img data-logo="workbuddy" width="16" height="16" src="/static/workbuddy-brand.png" alt=""><img data-logo="codex" width="16" height="16" src="/static/codex-brand.png" alt=""></span></span>
-            <span class="settings-list-copy"><strong data-ai-title>AI扩展任务中心</strong><small>WorkBuddy 与 Codex · 任务、连接与权限</small></span>
+          <button class="settings-list-item" type="button" id="workbuddy-card" aria-controls="task-center-settings" hidden>
+            <span class="settings-list-icon"><span class="ai-marks" data-ai-marks aria-hidden="true"><img hidden data-logo="workbuddy" width="16" height="16" src="/static/workbuddy-brand.png" alt=""><img hidden data-logo="codex" width="16" height="16" src="/static/codex-brand.png" alt=""><img hidden data-logo="kimi" width="16" height="16" src="/static/kimi-brand.png" alt=""><img hidden data-logo="harness" width="16" height="16" src="/static/harness-brand.png" alt=""><svg width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><use href="#task-center-spark"/></svg></span></span>
+            <span class="settings-list-copy"><strong>AI 扩展任务中心</strong><small>显示入口、工作区、任务偏好、模型、常用指令与文书范本</small></span>
             <span class="settings-list-arrow" aria-hidden="true"></span>
           </button>
 
         </section>
+        <section id="task-center-settings" aria-labelledby="tcp-title" hidden></section>
         <div class="settings-group-intro" id="settings-group-intro-workspace" data-settings-group-intro="workspace"><h2 tabindex="-1">工作空间</h2><p>管理侧边栏、离线资料、案件文件夹与归档方式。</p></div>
         <section class="settings-section" data-settings-group="workspace" id="settings-section-work-sidebar" aria-labelledby="settings-work-sidebar-title">
           <div class="settings-section-head"><svg class="settings-section-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM10 4v16M6 8h1m-1 4h1"/></svg>
@@ -3735,23 +3745,32 @@
   <link rel="stylesheet" href="/static/settings-accordion.css?v=20261215settings">
   <link rel="stylesheet" href="/static/task-result-storage.css?v=93990a13de926ee1">
   <link rel="stylesheet" href="/static/stella-welcome.css?v=92af364dbab4777d">
-  <script defer src="/static/workbuddy-guide.js?v=186983e4728af0b2"></script>
+  <script defer src="/static/workbuddy-guide.js?v=86130897956aceb3"></script>
   <script defer src="/static/stella-welcome.js?v=f53e042579c0490c"></script>
   <script defer src="/static/settings-accordion.js?v=20261215settings"></script>
   <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
-  <script defer src="/static/task-result-storage.js?v=0547644bda66a53c"></script>
+  <script defer src="/static/task-result-storage.js?v=2ca07403d779c1a2"></script>
   <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
   <script defer src="/static/home-workbench.js?v=572eb40404c2aec3"></script>
   <script defer src="/static/mail-cache.js?v=1"></script>
-  <script src="/static/apex-feature-loader.js?v=e42292f3c50df659"></script>
+  <script src="/static/apex-feature-loader.js?v=dc8ea47c0f303b73"></script>
   <script src="/static/ask-reasoning-slider.js?v=20261217depth1"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=01837e4edce9026e">
-  <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
-  <script defer src="/static/workbuddy-settings.js?v=c6cefafa63be3eb8"></script>
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=996d702145f5fdb6">
+  <script defer src="/static/ai-task-center.js?v=d273b79babc6d772"></script>
+  <link rel="stylesheet" href="/static/task-center-settings.css?v=e828d92ba82f4f6b">
+  <link rel="stylesheet" href="/static/task-pin-settings.css?v=0c49589bc7ec2cca">
+  <link rel="stylesheet" href="/static/task-model-settings.css?v=7467ec4b03b4c744">
+  <script defer src="/static/workbuddy-quick.js?v=747250603da656ec"></script>
+  <script defer src="/static/task-workspace-pins.js?v=52209435d6bbe3e0"></script>
+  <script defer src="/static/task-pin-settings.js?v=fbbbb4aeda6fdfc0"></script>
+  <script defer src="/static/task-model-settings.js?v=e61f11db84bd3446"></script>
+  <script defer src="/static/task-pleading-settings.js?v=835416839ed80e0f"></script>
+  <script defer src="/static/task-center-settings.js?v=1f61159f3f6bd3a9"></script>
+  <script defer src="/static/workbuddy-settings.js?v=c613fd9ec46a5d25"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=bc2778260ba0cdaf"></script>
+  <script src="/static/app-bootstrap.js?v=8d5f7a9ce279bdfb"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=770bee2d6eac7d66"></script>
   <script src="/static/sidebar-directory.js?v=71207cd5fb2a5a5d"></script>

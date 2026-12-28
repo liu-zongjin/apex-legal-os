@@ -13,7 +13,7 @@
     <div class="wb-context-join" aria-hidden="true"><div></div></div>
     <div class="wb-context-choices">
       <button type="button">
-        <span class="wb-context-mark"><img src="/static/workbuddy-brand.png" width="18" height="18" alt=""><img hidden src="/static/codex-brand.png" width="18" height="18" alt=""></span>
+        <span class="wb-context-mark" aria-hidden="true"></span>
         <span class="wb-context-label">或交给 AI任务中心</span>
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7"/></svg>
       </button>
@@ -96,10 +96,19 @@
   function show(anchor, entry) {
     close();
     if (!anchor.getClientRects().length || anchor.disabled || !entry.enabled()) return;
-    const recipient = (host ? window : parent).StellaTaskCenter?.recipient || 'AI 任务中心';
-    const [wb, cx] = action.querySelectorAll('img');
-    wb.hidden = recipient === 'Codex';
-    cx.hidden = recipient === 'WorkBuddy';
+    const center = (host ? window : parent).StellaTaskCenter;
+    const marks = action.querySelector('.wb-context-mark');
+    const ids = center?.logos || Object.keys(center?.agents || {workbuddy:true,codex:true});
+    if (marks.dataset.logos !== ids.join(' ')) {
+      marks.dataset.logos = ids.join(' ');
+      marks.replaceChildren(...ids.map(id => {
+        const logo = document.createElement('img');
+        logo.width = logo.height = ids.length >= 3 ? 14 : 18;
+        logo.alt = '';
+        logo.src = center?.agents?.[id].icon || '/static/' + id + '-brand.png';
+        return logo;
+      }));
+    }
     current = {anchor, entry};
     if (entry.hub) anchor.setAttribute('aria-expanded','true');
     if (!popup.isConnected) document.body.append(popup);

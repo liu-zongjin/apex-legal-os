@@ -1,0 +1,350 @@
+/* Article window. Keep the paper's type, dimensions and content colours in Word. */
+.article-mode {
+  color-scheme: light;
+  --desk: color-mix(in srgb, var(--apex-text-secondary) 10%, var(--apex-surface-solid));
+  --well: color-mix(in srgb, var(--apex-text-secondary) 8%, var(--apex-surface-solid));
+  --tool-ink: color-mix(in srgb, var(--apex-text) 78%, var(--apex-text-secondary));
+  --tool-hover: color-mix(in srgb, var(--apex-text) 7%, transparent);
+  --paper-shadow: 0 0 0 1px var(--apex-border-subtle), 0 3px 12px rgb(15 23 42 / .06), 0 12px 36px rgb(15 23 42 / .04);
+  background: var(--desk);
+}
+.article-mode.dark-mode {
+  color-scheme: dark;
+  --desk: color-mix(in srgb, var(--apex-surface-solid), black 36%);
+  --well: color-mix(in srgb, var(--apex-text-secondary) 10%, var(--apex-surface-solid));
+  --paper-shadow: 0 0 0 1px var(--apex-border-subtle), 0 4px 24px rgb(0 0 0 / .24);
+}
+.article-mode header.bar {
+  padding: var(--apex-space-2) var(--apex-space-4);
+  gap: var(--apex-space-2);
+  background: var(--surface);
+}
+.article-mode header .brand {
+  width: 32px;
+  height: 32px;
+  justify-content: center;
+  background: var(--kb-theme-soft);
+  border-radius: var(--apex-radius-md);
+}
+.article-mode #article-title {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding-inline: var(--apex-space-2);
+  box-sizing: border-box;
+  color: var(--ink);
+  background: transparent;
+  font: 600 15px/1.4 var(--apex-font-sans);
+  text-overflow: ellipsis;
+  border: 1px solid transparent;
+  border-radius: var(--apex-radius-md);
+  caret-color: var(--kb-theme-ink);
+}
+.article-mode #article-title:hover { background: var(--well); }
+.article-mode #article-title:focus {
+  background: var(--surface);
+  border-color: var(--kb-theme-line);
+  outline: 2px solid var(--kb-theme-line);
+}
+.article-mode #dirty {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-1);
+  font-variant-numeric: tabular-nums;
+}
+.article-mode #dirty:not(:empty)::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='black' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='9' r='7.2'/%3E%3Cpath d='m5.8 9 2.2 2.3 4.4-4.6'/%3E%3C/svg%3E");
+  -webkit-mask: var(--check) center / contain no-repeat;
+  mask: var(--check) center / contain no-repeat;
+}
+.article-mode #dirty.unsaved::before {
+  width: 7px;
+  height: 7px;
+  margin-inline: 3.5px;
+  border-radius: 50%;
+  -webkit-mask: none;
+  mask: none;
+}
+.article-mode header.bar button {
+  flex: none;
+  color: var(--tool-ink);
+  border-radius: var(--apex-radius-md);
+  gap: 6px;
+  transition: background-color var(--apex-duration-fast), color var(--apex-duration-fast);
+}
+.article-mode header.bar button:hover,
+.article-mode header.bar button[aria-expanded=true] {
+  background: var(--tool-hover);
+  color: var(--ink);
+}
+.article-mode header #image-note {
+  color: var(--tool-ink);
+  font-size: 12px;
+  background: transparent;
+  padding-inline: 6px;
+}
+.article-mode header #image-note:is(:hover,[aria-expanded=true]) {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+}
+.article-mode #article-zoom {
+  padding: 2px;
+  background: var(--well);
+  border-radius: var(--apex-radius-lg);
+  margin-inline: var(--apex-space-1) var(--apex-space-2);
+}
+.article-mode #article-zoom button { height: 28px; color: var(--tool-ink); }
+.article-mode #article-zoom button:is(:hover,[aria-pressed=true]) {
+  color: var(--kb-theme-ink);
+  background: var(--surface);
+  box-shadow: var(--apex-shadow-sm);
+}
+.article-mode #article-zoom #zoom-value { font-size: 13px; font-weight: 550; }
+.article-mode header #save {
+  padding-inline: var(--apex-space-4);
+  background: var(--kb-theme-gradient);
+  border-radius: var(--apex-radius-xl);
+  color: white;
+  box-shadow: inset 0 1px rgb(255 255 255 / .14), var(--apex-shadow-sm);
+}
+.article-mode header #save:hover { background: var(--kb-theme-hover); }
+.article-mode header #save:active { box-shadow: inset 0 2px 5px rgb(0 0 0 / .18); }
+.article-mode header #close { border-radius: 50%; margin-left: var(--apex-space-1); }
+.article-mode :is(#retention,#shelf,.doc-quick-format,#local-fonts) {
+  box-sizing: border-box;
+  background: var(--apex-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--apex-radius-lg);
+  box-shadow: var(--apex-shadow-float);
+  -webkit-backdrop-filter: blur(var(--apex-blur));
+  backdrop-filter: blur(var(--apex-blur));
+}
+.article-mode #retention {
+  position: absolute;
+  top: 100%;
+  left: clamp(12px, var(--note-x) - 150px, 100% - 312px);
+  width: min(300px, calc(100% - 24px));
+  padding: var(--apex-space-3);
+  white-space: normal;
+  line-height: 1.7;
+}
+.article-mode #shelf {
+  background: var(--apex-surface-solid);
+  right: var(--apex-space-3);
+  padding: var(--apex-space-1);
+  width: min(224px, calc(100% - 24px));
+}
+.article-mode #shelf button { font-size: 13px; padding: var(--apex-space-2) var(--apex-space-3); }
+.article-mode #shelf:not(.office) button:last-child { color: var(--apex-danger); }
+.article-mode.dark-mode #shelf:not(.office) button:last-child { color: #ffc3bd; }
+.article-mode #status:not(.err) { color: var(--tool-ink); background: var(--well); }
+.article-mode #status { text-align: center; }
+.article-mode .work:has(#mount:empty) #status {
+  position: absolute;
+  top: 44%;
+  align-self: center;
+  z-index: 2;
+  box-sizing: border-box;
+  max-width: min(440px, calc(100vw - 32px));
+  line-height: 1.75;
+  border-radius: var(--apex-radius-lg);
+  padding: var(--apex-space-4) var(--apex-space-5);
+}
+.article-mode .work:has(#mount:empty) #status:not(.err) { background: transparent; color: var(--muted); }
+
+/* Use the same materials for the engine's menus, rulers, outline and format row.
+   Its internal --accent and --muted are HSL triplets, not workspace colours. */
+.article-mode .docx-editor {
+  --doc-surface: var(--apex-surface-solid);
+  --doc-bg: var(--desk);
+  --doc-bg-subtle: var(--well);
+  --doc-bg-hover: var(--tool-hover);
+  --doc-bg-input: var(--apex-surface-solid);
+  --doc-text: var(--apex-text);
+  --doc-text-muted: var(--tool-ink);
+  --doc-text-subtle: color-mix(in srgb, var(--apex-text-secondary) 70%, var(--desk));
+  --doc-text-placeholder: var(--apex-text-secondary);
+  --doc-border: var(--line);
+  --doc-border-light: var(--line);
+  --doc-border-input: var(--line);
+  --doc-primary: var(--kb-theme-ink);
+  --doc-accent: var(--kb-theme-ink);
+  --doc-primary-light: var(--kb-theme-soft);
+  --doc-toggle-active-bg: var(--kb-theme-soft);
+  --doc-toggle-active-fg: var(--kb-theme-ink);
+  --doc-focus-ring: var(--kb-theme-ink);
+  --doc-shadow-lg: var(--apex-shadow-float);
+  font-family: var(--apex-font-sans);
+}
+.article-mode .docx-editor.dark {
+  --doc-page-bg-rendered: color-mix(in srgb, var(--apex-surface-solid) 92%, white);
+}
+.article-mode .docx-editor > div > div:has(> .docx-toolbar) {
+  padding: 0 var(--apex-space-3) var(--apex-space-2) !important;
+}
+.article-mode .docx-toolbar {
+  border-radius: var(--apex-radius-lg);
+  background: var(--well);
+  font-family: var(--apex-font-sans);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 35%, transparent);
+}
+.article-mode .docx-toolbar__separator { height: 18px; margin-inline: var(--apex-space-2); }
+.article-mode .docx-toolbar :is(button, input) { border-radius: var(--apex-radius-sm); }
+.article-mode .docx-toolbar :is(.docx-toolbar__style-trigger,.docx-toolbar__font-family-trigger) {
+  height: 30px;
+  min-width: 0;
+  padding-inline: var(--apex-space-2);
+  background: var(--doc-surface);
+  box-shadow: var(--apex-shadow-sm);
+  border: 1px solid var(--line);
+}
+.article-mode .docx-toolbar__style-trigger { width: 110px; }
+.article-mode .docx-toolbar__font-family-trigger { width: 148px; }
+.article-mode .docx-toolbar__stepper-value--boxed { border-radius: var(--apex-radius-sm); }
+.article-mode .docx-toolbar :is(.docx-toolbar__button,.docx-toolbar__stepper-button) {
+  width: 30px;
+  height: 30px;
+}
+.article-mode .docx-toolbar :is(.docx-toolbar__style-trigger,.docx-toolbar__font-family-trigger,.docx-toolbar__button,.docx-toolbar__stepper-button):hover:not(:disabled,[data-active]) {
+  background: var(--tool-hover);
+  color: var(--doc-text);
+}
+.article-mode .docx-toolbar :is(.docx-toolbar__more-panel,.docx-toolbar__menu,.docx-toolbar__mode-menu) {
+  border-radius: var(--apex-radius-lg);
+  box-shadow: var(--apex-shadow-float);
+}
+/* The sample text uses the DOCX's light-paper ink inline. Change only the
+   menu samples, keeping each style's size, weight, and italic treatment. */
+.article-mode .docx-toolbar__style-content {
+  min-width: 156px;
+  max-height: min(480px, 100dvh - 154px);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.article-mode.dark-mode .docx-toolbar__style-item > span:first-child { color: var(--doc-text) !important; }
+.article-mode .docx-toolbar__style-item[data-selected] { background: var(--kb-theme-soft); }
+.article-mode .docx-toolbar :is(button,input):focus-visible,
+.article-mode .doc-quick-format button:focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -2px;
+}
+.article-mode .doc-quick-format { color: var(--ink); }
+.article-mode .doc-quick-format button { height: 32px; }
+.article-mode .doc-quick-format button:hover:not(:disabled) { background: var(--tool-hover); }
+.article-mode .doc-quick-format button[aria-pressed=true] {
+  background: var(--kb-theme-soft);
+  box-shadow: inset 0 0 0 1px var(--kb-theme-line);
+}
+.article-mode:not(.dark-mode) .doc-quick-format [data-quick-format=red] { color: #c62828; }
+.article-mode .docx-editor .docx-page { box-shadow: var(--paper-shadow); }
+.article-mode .docx-editor .docx-editor__scroll-container { padding-block: 0; }
+.article-mode .docx-editor .docx-paginated-surface { margin-block: var(--apex-space-4); }
+.article-mode .docx-editor-shell__page-indicator-chip { border-radius: var(--apex-radius-lg); }
+/* Use the left end of the 34px ruler row and its 6px/2px padding without
+   moving the paper or the ruler's drag targets. */
+.article-mode .docx-editor > :has(> .docx-ruler-frame) + * > .docx-nav--open:not(.docx-nav--overlay) {
+  inset-block-start: -42px;
+}
+.article-mode .docx-editor .docx-nav__toggle {
+  inset-block-start: var(--apex-space-4);
+  background: var(--apex-glass);
+  box-shadow: var(--apex-shadow-sm);
+  -webkit-backdrop-filter: blur(var(--apex-blur));
+  backdrop-filter: blur(var(--apex-blur));
+}
+.article-mode .docx-editor .docx-nav__panel-shell {
+  background: color-mix(in srgb, var(--apex-surface-solid) 65%, var(--desk));
+  border-radius: var(--apex-radius-xl);
+  inset-block: var(--apex-space-2) var(--apex-space-4);
+  box-sizing: border-box;
+  padding: 0 var(--apex-space-2) var(--apex-space-2);
+  border: 1px solid var(--apex-glass-border);
+  box-shadow: var(--apex-shadow-sm);
+}
+.article-mode .docx-editor .docx-nav--overlay .docx-nav__panel-shell {
+  background: var(--apex-surface-solid);
+  box-shadow: var(--apex-shadow-float);
+}
+.article-mode .docx-editor .docx-nav__header { gap: var(--apex-space-1); padding: 2px 0 var(--apex-space-2); }
+.article-mode .docx-editor .docx-nav__title { font-size: 14px; }
+.article-mode .docx-editor .docx-nav__tabs {
+  border: none;
+  margin: 0 var(--apex-space-1) var(--apex-space-3);
+  background: var(--tool-hover);
+  border-radius: var(--apex-radius-md);
+  padding: 3px;
+  gap: 0;
+}
+.article-mode .docx-editor .docx-nav__tab {
+  flex: 1;
+  margin: 0;
+  padding: 5px var(--apex-space-1);
+  line-height: 18px;
+  font-size: 13px;
+  border: 0;
+  border-radius: var(--apex-radius-sm);
+  color: var(--tool-ink);
+}
+.article-mode .docx-editor .docx-nav__tab--selected {
+  color: var(--kb-theme-ink);
+  font-weight: 600;
+  background: var(--doc-surface);
+  box-shadow: var(--apex-shadow-sm);
+}
+.article-mode.dark-mode .docx-nav__tab--selected { background: var(--doc-border); }
+.article-mode .docx-editor .docx-nav__searchbox {
+  padding: 7px var(--apex-space-2);
+  border-radius: var(--apex-radius-md);
+  color: var(--apex-text-secondary);
+}
+.article-mode .docx-editor .docx-nav__searchbox:focus-within { box-shadow: 0 0 0 2px var(--kb-theme-line); }
+.article-mode .docx-editor .docx-nav__list { overscroll-behavior: contain; scrollbar-width: thin; }
+.article-mode .docx-editor .docx-nav__heading {
+  color: var(--tool-ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  line-height: 1.6;
+  font-weight: 500;
+  border-radius: var(--apex-radius-md);
+  padding-block: var(--apex-space-2);
+  margin-block: 1px;
+}
+.article-mode .docx-editor .docx-nav__heading--current {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+  font-weight: 600;
+}
+@media (max-width: 1030px) {
+  .article-mode #article-actions { padding: var(--apex-space-1); border-radius: var(--apex-radius-lg); }
+  .article-mode #article-actions button { padding-inline: var(--apex-space-3); height: 36px; }
+}
+@media (max-width: 805px) {
+  .article-mode header #image-note span,.article-mode header .brand { display: none; }
+  .article-mode header.bar { gap: var(--apex-space-1); padding-inline: var(--apex-space-2); }
+  .article-mode header #save { padding-inline: var(--apex-space-3); }
+  .article-mode #article-title { font-size: 14px; }
+}
+@media (max-width: 660px) {
+  .article-mode header.bar { flex-wrap: wrap; }
+  .article-mode header .tools { flex-basis: 100%; }
+  .article-mode #article-more span { display: none; }
+  .article-mode #article-zoom { margin: 0 auto 0 0; }
+  .article-mode .docx-editor > div > div:has(> .docx-toolbar) {
+    padding-inline: var(--apex-space-2) !important;
+  }
+  .article-mode .docx-toolbar__separator { margin-inline: var(--apex-space-1); }
+}
+@media (max-width: 380px) {
+  .article-mode header .tools { gap: 0; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .article-mode :is(#shelf,#retention,.doc-quick-format,#local-fonts) { background: var(--surface); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .article-mode :is(.docx-toolbar,.docx-nav,.docx-ruler-frame) * { transition: none; }
+}

@@ -3,7 +3,7 @@
   const host = document.getElementById('task-result-storage');
   if (!host) return;
   const section = host.closest('.settings-section');
-  const agents = {codex:'Codex', workbuddy:'WorkBuddy'};
+  const agents = {codex:'Codex', workbuddy:'WorkBuddy', kimi:'Kimi', harness:'DeepSeek Harness'};
   let generation = 0;
 
   function node(tag, text = '', cls = '') {
@@ -148,6 +148,7 @@
     host.append(node('small','统计当前账号在本机保存的会话内容，不含索引、原件和独立成果文件。实际释放空间以磁盘统计为准。'));
     const box = node('div');
     for (const [agent, name] of Object.entries(agents)) {
+      if (['kimi','harness'].includes(agent) && !window.StellaTaskCenter?.[agent]) continue;
       const row = node('div','','trs-line trs-summary');
       const stats = node('span','正在统计…');
       row.append(node('b',name),stats);

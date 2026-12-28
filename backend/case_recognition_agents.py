@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .codex_client import CodexError
 
-_NAMES = {"workbuddy": "WorkBuddy", "codex": "Codex"}
+_NAMES = {"workbuddy": "WorkBuddy", "codex": "Codex", "kimi": "Kimi", "harness": "DeepSeek Harness"}
 _SLOTS = BoundedSemaphore(3)
 _FORMS = {
     "todos": ("待办事项", ("todo_title", "remind_at", "notes")),
@@ -34,7 +34,7 @@ def recognition_agent(request, kind):
     if agent is None:
         return None
     if agent not in _NAMES:
-        raise HTTPException(400, "请选择 WorkBuddy 或 Codex。")
+        raise HTTPException(400, "请选择已连接的识别智能体。")
     bind = getattr(request.app.state, "case_recognition", None)
     if not bind:
         raise HTTPException(503, "本机服务尚未启用扩展识别。")
@@ -149,14 +149,18 @@ def workbuddy_recognize(profile, instructions, text):
     try:
         with tempfile.TemporaryDirectory(prefix="stella-recognition-") as directory:
             result = subprocess.run(command, input=text.encode("utf-8"), cwd=directory, env=env,
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         raise HTTPException(504, "WorkBuddy 识别超时，请稍后重试。") from None
     except OSError:
         raise HTTPException(503, "无法启动 WorkBuddy，请检查本机安装。") from None
     if result.returncode or not result.stdout.strip():
-        raise HTTPException(502, "WorkBuddy 未能完成识别，请检查桌面版登录状态与连接。")
+        # Some bundled versions exit successfully after requesting sign-in on stderr.
+        # Never return or log raw CLI diagnostics, which can include account details.
+        if b"Authentication required." in (result.stderr or b""):
+            raise HTTPException(403, "WorkBuddy 的非交互入口要求登录。请在 WorkBuddy 核对登录状态和授权后重试。")
+        raise HTTPException(502, "WorkBuddy 未返回结果，请检查桌面版登录状态与连接。")
     response = json.loads(result.stdout)
     # Desktop CLI builds may wrap the final result in a transcript. Never
     # interpret an echoed input, tool message or intermediate answer as a draft.

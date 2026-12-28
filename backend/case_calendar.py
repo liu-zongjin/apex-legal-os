@@ -52,10 +52,6 @@ def normalize_todo_recurrence(value: Any) -> str:
     return recurrence
 
 
-def script_quote(value: str) -> str:
-    return '"' + (value or "").replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
 def parse_reminder_days(value: Any, fallback: List[int]) -> List[int]:
     raw = value
     if isinstance(raw, str):
@@ -97,31 +93,9 @@ def calendar_rule(settings: Dict[str, Any], item_type: str) -> Dict[str, Any]:
     }
 
 
-def applescript_date(var_name: str, value: dt.datetime) -> str:
-    month_names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-    return "\n".join([
-        f"set {var_name} to current date",
-        f"set year of {var_name} to {value.year}",
-        f"set month of {var_name} to {month_names[value.month - 1]}",
-        f"set day of {var_name} to {value.day}",
-        f"set time of {var_name} to {value.hour * 3600 + value.minute * 60 + value.second}",
-    ])
-
-
-def run_osascript(script: str) -> str:
-    try:
-        proc = subprocess.run(["osascript", "-e", script], text=True, capture_output=True, timeout=30)
-    except FileNotFoundError:
-        raise HTTPException(status_code=500, detail="当前系统不支持 osascript，无法同步苹果日历")
-    except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=500, detail="日历同步超时，请确认日历 App 可正常打开")
-    if proc.returncode != 0:
-        message = (proc.stderr or proc.stdout or "日历同步失败").strip()
-        raise HTTPException(status_code=500, detail=message)
-    return (proc.stdout or "").strip()
-
-
 def run_calendar_bridge(command: str, *args: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    if os.environ.get("STELLA_DISABLE_CALENDAR_BRIDGE") == "1":
+        raise HTTPException(status_code=503, detail="当前环境已禁用系统日历访问")
     bridge_binary = macos_helper('APEXCalendarBridge') or next((path for path in (CALENDAR_BRIDGE_BINARY, LEGACY_CALENDAR_BRIDGE_BINARY) if path.exists()), None)
     if not CALENDAR_BRIDGE.exists() and bridge_binary is None:
         raise HTTPException(status_code=500, detail="日历同步桥接程序不存在")
@@ -142,8 +116,10 @@ def run_calendar_bridge(command: str, *args: str, payload: Optional[Dict[str, An
                 payload_path = fh.name
             bridge_args = [*bridge_prefix, payload_path, *args]
         proc = subprocess.run(bridge_args, text=True, capture_output=True, timeout=90)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"无法运行日历桥接程序：{exc}")
     except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=500, detail="iCloud 日历同步超时，请确认日历 App 和 iCloud 日历可正常访问")
+        raise HTTPException(status_code=500, detail="iCloud 日历同步超时，请检查日历权限及 iCloud 连接")
     finally:
         if payload_path:
             try:
@@ -210,48 +186,8 @@ def sync_icloud_contact(payload: Dict[str, Any]) -> Dict[str, Any]:
     return data
 
 
-def calendar_prelude(target_calendar: str) -> List[str]:
-    return [
-        "set targetCalendar to missing value",
-        "repeat with candidateCalendar in calendars",
-        f"  if (name of candidateCalendar as text) is {script_quote(target_calendar)} then",
-        "    set targetCalendar to candidateCalendar",
-        "    exit repeat",
-        "  end if",
-        "end repeat",
-        "if targetCalendar is missing value then",
-        f"  error {script_quote(f'未找到名为“{target_calendar}”的日历。请先在 macOS 日历 App 的 iCloud 分组下创建该日历，或在页面选择已有 iCloud 日历。')}",
-        "end if",
-    ]
-
-
-def calendar_names_via_applescript() -> List[str]:
-    script = "\n".join([
-        'tell application "Calendar"',
-        'set output to ""',
-        'repeat with c in calendars',
-        '  set output to output & (name of c as text) & linefeed',
-        'end repeat',
-        'return output',
-        'end tell',
-    ])
-    out = run_osascript(script)
-    return [line.strip() for line in out.splitlines() if line.strip()]
-
-
-def create_calendar_event_via_applescript(target_calendar: str, spec: Dict[str, Any]) -> str:
-    script_lines = [
-        'tell application "Calendar"',
-        *calendar_prelude(target_calendar),
-        applescript_date("eventStart", spec["start"]),
-        applescript_date("eventEnd", spec["end"]),
-        f"set newEvent to make new event at end of events of targetCalendar with properties {{summary:{script_quote(spec['title'])}, start date:eventStart, end date:eventEnd, description:{script_quote(spec['description'])}}}",
-    ]
-    for idx, alarm_at in enumerate(spec["alarms"], start=1):
-        script_lines.append(applescript_date(f"alarmDate{idx}", alarm_at))
-        script_lines.append(f"make new display alarm at end of display alarms of newEvent with properties {{trigger date:alarmDate{idx}}}")
-    script_lines.extend(["set uidValue to uid of newEvent", "return uidValue", "end tell"])
-    return run_osascript("\n".join(script_lines))
+def list_icloud_calendars() -> List[Dict[str, str]]:
+    return run_calendar_bridge("list").get("calendars", [])
 
 
 def default_calendar_settings(stamp: str = "") -> Dict[str, Any]:
@@ -293,23 +229,7 @@ def delete_calendar_event(uid: str, calendar_name: str) -> None:
         return
     if not uid:
         return
-    try:
-        run_calendar_bridge("delete", uid)
-        return
-    except HTTPException:
-        # Existing records may contain Calendar.app's UID instead of
-        # EventKit's identifier, so retain the legacy cleanup fallback.
-        pass
-    script = f"""
-tell application "Calendar"
-  repeat with candidateCalendar in calendars
-    try
-      delete (first event of candidateCalendar whose uid is {script_quote(uid)})
-    end try
-  end repeat
-end tell
-"""
-    run_osascript(script)
+    run_calendar_bridge("delete", uid)
 
 
 def calendar_item_label(item_type: str, item: Dict[str, Any]) -> str:
@@ -456,11 +376,6 @@ class CaseCalendar:
         with self.get_db() as conn:
             existing = conn.execute("SELECT * FROM case_manager_calendar_sync WHERE item_type=? AND item_id=?", (item_type, item_id)).fetchone()
         uid = existing["calendar_uid"] if existing else ""
-        if uid:
-            try:
-                delete_calendar_event(uid, target_calendar)
-            except HTTPException:
-                pass
         bridge_payload = {
             "calendarName": target_calendar,
             "title": spec["title"],
@@ -471,31 +386,7 @@ class CaseCalendar:
             "existingIdentifier": uid or None,
             "recurrence": spec.get("recurrence") or None,
         }
-        # EventKit is the preferred path because it can verify that the target
-        # belongs to iCloud.  The API runs in a Swift subprocess, however, and
-        # macOS can deny that helper even when the long-running Python service
-        # already has permission to control Calendar.app.  In that situation
-        # do not leave newly-created reminders unsynchronised: use the same
-        # Calendar.app automation path that successfully supplies the calendar
-        # list to this page.  The selected calendar name is intentionally kept
-        # unchanged, so a uniquely named iCloud calendar remains the target.
-        method = "EventKit"
-        warning = ""
-        try:
-            new_uid = run_calendar_bridge("upsert", payload=bridge_payload).get("identifier") or ""
-        except HTTPException as bridge_error:
-            try:
-                new_uid = create_calendar_event_via_applescript(target_calendar, spec)
-                method = "Calendar App"
-                warning = "EventKit 未获系统授权，已通过 macOS 日历 App 写入 iCloud 日历。"
-            except HTTPException as calendar_error:
-                raise HTTPException(
-                    status_code=500,
-                    detail=(
-                        f"iCloud 日历写入失败：{bridge_error.detail}；"
-                        f"日历 App 备用写入也失败：{calendar_error.detail}"
-                    ),
-                )
+        new_uid = run_calendar_bridge("upsert", payload=bridge_payload).get("identifier") or ""
         if not new_uid:
             raise HTTPException(status_code=500, detail="iCloud 日历未返回事件标识")
         stamp = now_iso()
@@ -522,8 +413,8 @@ class CaseCalendar:
             "due_at": spec["start"].isoformat(sep=" "),
             "alarms": [a.isoformat(sep=" ") for a in spec["alarms"]],
             "calendar_name": target_calendar,
-            "method": method,
-            "warning": warning,
+            "method": "EventKit",
+            "warning": "",
         }
 
     def delete_calendar_sync_record(self, item_type: str, item_id: int) -> None:
@@ -533,8 +424,13 @@ class CaseCalendar:
             if row and row["calendar_uid"]:
                 try:
                     delete_calendar_event(row["calendar_uid"], row["calendar_name"] or settings.get("calendar_name") or DEFAULT_CALENDAR_NAME)
-                except HTTPException:
-                    pass
+                except HTTPException as exc:
+                    conn.execute(
+                        "UPDATE case_manager_calendar_sync SET status='failed',last_error=?,updated_at=? WHERE item_type=? AND item_id=?",
+                        (str(exc.detail)[:500], now_iso(), item_type, item_id),
+                    )
+                    conn.commit()
+                    return
             conn.execute("DELETE FROM case_manager_calendar_sync WHERE item_type=? AND item_id=?", (item_type, item_id))
             conn.commit()
 

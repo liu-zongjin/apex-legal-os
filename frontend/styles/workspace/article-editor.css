@@ -420,3 +420,53 @@ body.dark-mode .body-editor-shortcuts { background: rgba(24, 30, 39, .98); }
     padding-top: var(--macos-nav-safe-inset);
   }
 }
+
+/* 案件记录继续使用富文本控件。文章只需保留计算段落样式的源节点，
+   从打开到关闭都不渲染第二套工具栏，也不让它们进入键盘顺序。 */
+#edit-body-modal:not(.record-editor) .body-editor-modal > :not(.article-word-loading, iframe[data-stella-editor]),
+#edit-body-modal.record-editor .article-word-loading,
+.body-editor-modal:has(> iframe[data-stella-editor]:not([hidden],[data-loading])) .article-word-loading {
+  display: none !important;
+}
+.body-editor-modal > iframe[data-stella-editor][data-loading] { visibility: hidden; }
+.article-word-loading {
+  display: flex;
+  margin: auto;
+  align-items: center;
+  gap: var(--apex-space-3);
+  color: var(--apex-text-secondary);
+  font-size: 14px;
+}
+/* 独立阅读弹窗占满整个窗口，编辑时原位覆盖，关闭后保留原来的阅读位置。 */
+#detail-modal.open:has(~ #edit-body-modal.open:not(.record-editor)) { visibility: hidden; }
+#detail-modal.open ~ #edit-body-modal:not(.record-editor) {
+  inset: 0;
+  z-index: 10000;
+}
+#edit-body-modal:not(.record-editor) > .body-editor-modal {
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+}
+
+/* DOCX 使用浅色纸面。只固定排版源的默认墨色，不覆盖原文内联的颜色、底纹和高亮。 */
+#edit-body-modal:not(.record-editor) #body-editor {
+  --text: #1d1d1f;
+  --text-secondary: #66666d;
+  --bg-secondary: #f5f6f8;
+  --kb-theme-rgb: var(--kb-solid-rgb);
+  --kb-theme-ink: rgb(var(--kb-solid-rgb));
+  --kb-theme-surface: color-mix(in srgb, var(--kb-theme-ink) 5%, white);
+  color: var(--text);
+  background: transparent;
+}
+#edit-body-modal:not(.record-editor) #body-editor p.body-heading { color: #2e2e33; }
+#edit-body-modal:not(.record-editor) #body-editor p:is(.body-label-heading, .body-heading-secondary) { color: var(--kb-theme-ink); }
+#edit-body-modal:not(.record-editor) #body-editor p.body-weixin-banner { background-color: var(--kb-theme-surface); }
+#edit-body-modal:not(.record-editor) #body-editor pre { background-color: var(--bg-secondary); }
+#edit-body-modal:not(.record-editor) #body-editor pre code { color: inherit; }
+#edit-body-modal:not(.record-editor) #body-editor .body-web-import.body-web-palette {
+  color: inherit;
+  background-color: transparent;
+  padding: 0;
+}

@@ -210,6 +210,22 @@
 /* The intake follows the object the operator is working with on each page. */
 .fact-mode #inputStage .work-grid:not(.with-picker) > .form { width: min(100%, 1040px); }
 .fact-mode #inputStage .form-heading { margin-bottom: var(--apex-space-5); }
+.fact-example:not([hidden]) {
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--apex-space-2) var(--apex-space-4);
+  padding:var(--apex-space-3) var(--apex-space-4);margin-bottom:var(--apex-space-4);
+  background:var(--apex-accent-soft);border-radius:var(--apex-radius-md);
+  font-size:13px;line-height:1.6;
+}
+.fact-example b,.fact-example strong {color:var(--workflow-accent);}
+.fact-example span + span::before {content:'→';margin-right:var(--apex-space-3);color:var(--apex-text-secondary);}
+.fact-reader {scroll-margin-top:var(--workflow-context-offset,135px);}
+.fact-review-header .entry-controls {flex-wrap:wrap;}
+.fact-review-header .note {max-width:50em;}
+.fact-review-header h3 {line-height:1.5;}
+@media(max-width:760px) {
+  .fact-example:not([hidden]) {display:grid;}
+  .fact-example span + span::before {content:none;}
+}
 .fact-intake-pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);

@@ -338,9 +338,9 @@
   let positionFrame=0;addEventListener('scroll',()=>{if(positionFrame)return;positionFrame=requestAnimationFrame(()=>{positionFrame=0;syncTimelinePosition();});},{passive:true});
   const workspaceModes = {
     fact_check: {
-      action:'新建核对', submit:'逐句检查事实', setup:'文书里的事实，材料对得上吗？', document:'要检查的文书',
-      choose:'选择起诉状、申请书或答辩状', sources:'拿来对照的材料', add:'选合同、凭证等材料',
-      intro:'对照日期、金额和事实经过，找出写错的地方和缺出处的句子。',
+      action:'核对新文书', submit:'开始核对', setup:'提交前，查一查文书里的错漏', document:'1　要检查的内容',
+      choose:'选择本案文书', sources:'2　用来核对的证据', add:'选择对照材料',
+      intro:'可以查整份文书，也可以只贴一句话。AI 会标出与材料有出入、找不到依据的地方，供你对照原文。',
     },
     evidence_book: {
       action:'新建证据目录', submit:'生成目录草稿', setup:'给这份文书配一套证据', document:'拟提交的文书',
@@ -431,6 +431,7 @@
   $('closeMaterials').onclick = closeMaterialsPicker;
   $('draftOptions').addEventListener('toggle', () => {
     if ($('draftOptions').open && materialsRole === 'draft') setMaterialsPicker('');
+    if (state.kind==='fact_check' && $('draftOptions').open && !$('draft').value && $('draftOptions').contains(document.activeElement)) $('draft').focus();
   });
   function workspaceJobs() {
     return state.tasks.filter(row => belongsToWorkspace(row)).sort((a,b) =>
@@ -469,6 +470,36 @@
     }
     renderTasks();
   }
+  // Reuse the file selection only. Each submission checks the active originals again.
+  function previousCheckFiles() {
+    if (state.kind !== 'fact_check' || state.sources.length) return null;
+    const job = state.tasks.find(item => ['fact_check','timeline'].includes(item.kind)
+      && item.status==='completed' && item.case_id === state.caseId);
+    if (job?.delivery || !job?.sources?.length || job.sources.length>40 ||
+        job.sources.some(file=>!file.path || file.source_kind==='external_file' || file.path===state.draftPath)) return null;
+    return job;
+  }
+  function updateCheckFiles() {
+    const previous = previousCheckFiles(), button = $('reuseCheckFiles');
+    button.hidden = !previous;
+    button.disabled = state.busy;
+    if (!previous) return;
+    button.textContent = '沿用'+(previous.kind==='timeline'?'时间轴':'上次核对')+'的 '+previous.sources.length+' 份材料';
+    button.title = previous.sources.map(file=>file.path).join('\n');
+  }
+  $('reuseCheckFiles').onclick = () => {
+    const previous = previousCheckFiles();
+    if (!previous || state.busy) return;
+    const paths = previous.sources.map(file=>file.path);
+    state.sources = paths;
+    state.timelineMaterials = previous.kind==='timeline'
+      ? {id:previous.id, revision:previous.revision, paths:[...paths]} : null;
+    clearPickerSelection();
+    closeMaterialsPicker();
+    renderInputs();
+    $('chooseSources').focus({preventScroll:true});
+    toast('已列出上次所用的材料，可移出不需要的文件。');
+  };
   function latestCompletedFact() {
     return state.tasks.filter(row => row.kind === 'fact_check' && row.status === 'completed' && row.draft?.trim())
       .sort((a,b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0];
@@ -676,7 +707,7 @@
     draftOptions.open = Boolean($('draft').value.trim());
     draftOptions.querySelector('summary').textContent = needsDraft ? '粘贴文书' : material ? '粘贴材料文字' : '粘贴文书或材料摘录';
     $('draftLabel').textContent = needsDraft ? '文书正文' : '材料文字';
-    $('draft').placeholder = needsDraft ? '粘贴需要处理的文书正文，保留原有分段。' : '粘贴本次要处理的文字。';
+    $('draft').placeholder = fact ? '粘贴要查的一句话、一段或整份文书' : needsDraft ? '粘贴需要处理的文书正文，保留原有分段。' : '粘贴本次要处理的文字。';
     $('documentTitle').textContent = workspace?.document || '';
     $('formTitle').textContent = workspace?.setup || (material ? '这批材料里，先找什么？' : '确认材料来源');
     $('formIntro').textContent = workspace?.intro || '';
@@ -780,9 +811,13 @@
     evidencePlan.captureEntries();
     if (event.data.itemCode === 'draft') {
       if (paths.length !== 1) return toast('请选择一份法律文书');
+      if (state.kind==='fact_check' && state.sources.includes(paths[0]))
+        return toast('这份文件已用作证据。请先从对照材料中移出，再选为待查文书。');
       state.draftPath = paths[0];
       if (materialsRole === 'draft') closeMaterialsPicker();
     } else if (event.data.itemCode === 'source') {
+      if (state.kind==='fact_check' && paths.includes(state.draftPath))
+        return toast('不能用文书本身证明自己的内容。请取消勾选这份文书，再添加证据。');
       const selected = [...new Set([...state.sources,...paths])];
       if (selected.length > 40) return toast('一次最多40份材料，本次未加入');
       state.sources = selected;
@@ -1035,7 +1070,7 @@
     if (state.kind === 'timeline') {
       if (timelineIntake) renderTimelineSources();
       else $('sources').replaceChildren();
-    } else $('sources').innerHTML = state.sources.map((path,index) => `<div class="source-row"><span title="${esc(path)}">${esc(path.split('/').pop())}</span><button class="button small" type="button" data-remove-source="${index}">移出</button></div>`).join('') || `<p class="note">${state.kind==='material_analysis'?'尚未添加文件':state.kind==='knowledge_match'?'尚未添加文件':state.kind==='evidence_book'?'可选合同、付款记录、往来邮件等原件。':'例如，合同、付款凭证、聊天记录。'}</p>`;
+    } else $('sources').innerHTML = state.sources.map((path,index) => `<div class="source-row"><span title="${esc(path)}">${esc(path.split('/').pop())}</span><button class="button small" type="button" data-remove-source="${index}">移出</button></div>`).join('') || `<p class="note">${state.kind==='material_analysis'?'尚未添加文件':state.kind==='knowledge_match'?'尚未添加文件':state.kind==='evidence_book'?'可选合同、付款记录、往来邮件等原件。':'合同、回单、聊天记录等，最多 40 份。'}</p>`;
     $('draftFile').textContent = state.draftPath.split('/').pop();
     $('draftFile').title = state.draftPath;
     $('draftFileRow').hidden = !state.draftPath;
@@ -1052,11 +1087,17 @@
     }
     const fromTimeline = state.timelineMaterials?.paths.length || 0;
     if (state.kind !== 'timeline') $('sourceCount').textContent = `${state.sources.length} 份${textAsSource ? ' · 已粘贴文字' : ''}${fromTimeline ? ` · ${fromTimeline} 份来自时间轴` : ''}`;
+    $('factExample').hidden = state.kind!=='fact_check' || Boolean(state.draftPath || pasted || state.sources.length);
+    updateCheckFiles();
     $('documentState').textContent = state.draftPath ? '已选文书' : pasted ? '已粘贴正文' : '';
     if (state.kind === 'fact_check' || state.kind === 'evidence_book') {
-      $('draftOptions').querySelector('summary').textContent = pasted ? '查看或编辑文书正文' : '粘贴文书';
+      $('draftOptions').querySelector('summary').textContent = pasted ? '查看或编辑文书正文' : state.kind==='fact_check' ? '粘贴一句或整段' : '粘贴文书';
     }
     updateEvidenceReuse();
+    if (state.kind==='fact_check') {
+      $('chooseSourcesLabel').textContent=state.sources.length?'再加材料':'选择对照材料';
+      $('draftLabel').textContent='粘贴要检查的内容';
+    }
     $('chooseDraft').disabled = state.busy;
     $('chooseDraftLabel').textContent = state.draftPath ? '更换文书' : pasted ? '改用文书文件' :
       workspaceModes[state.kind]?.choose || '从案件文件选择';
@@ -1659,7 +1700,10 @@
     const timeline = state.job;
     if (state.busy || timeline?.kind !== 'timeline' || timeline.status !== 'completed') return;
     if (state.reviewDirty) return toast('请先保存或撤销当前时间轴修改');
-    const original = state.drafts.get(`${state.caseId}:fact_check`)?.sources || [];
+    const check = state.drafts.get(`${state.caseId}:fact_check`);
+    if (check?.draftPath && timeline.sources.some(file=>file.path===check.draftPath))
+      return toast('时间轴中包含待查文书。请在「核对文书事实」中单独选择对照材料。');
+    const original = check?.sources || [];
     const paths = timeline.sources.map(row => row.path);
     const selection = [...new Set([...original, ...paths])];
     if (selection.length > 40) return toast('核对文书一次最多使用 40 份材料，请先减少核对草稿中的材料');
@@ -1725,6 +1769,7 @@
     }
     if (!workspaceModes[state.kind]) return;
     updateEvidenceReuse();
+    updateCheckFiles();
     const jobs = workspaceJobs();
     const historyMarkup = jobs.map(row => taskMarkup(row,'data-workspace-job',state.workspaceView === 'record' && state.job?.id === row.id)).join('') ||
       '<p class="note">尚无办理记录。</p>';
@@ -1960,6 +2005,14 @@
   function timelineSourceLocation(ref, eventId) {
     return state.timelineLocations?.[eventId] || sourceLocation(ref);
   }
+  function verificationLabel(ref) {
+    if (ref?.verified === true) return '引句已逐字匹配';
+    return ref?.verification_note || (ref?.verified === false ? '引句待核' : '');
+  }
+  function verificationNote(ref, reason = '') {
+    const note = verificationLabel(ref);
+    return note && note !== reason ? '<small class="note" data-citation-check>' + esc(note) + '</small>' : '';
+  }
   function stopTimelineGlow() {
     timelineGlowGeneration++;
     if (timelineGlow) {
@@ -2120,11 +2173,29 @@
     if(state.busy)$('detail').querySelectorAll('input,textarea,button').forEach(el=>{if(el.dataset.busyDisabled===undefined)el.dataset.busyDisabled=String(el.disabled);el.disabled=true;});
   }
   const factFilters = {
-    all:'全部事项', contradicted:'有矛盾', missing:'依据待补', supported:'有支持', other:'观点与请求',
+    all:'全部', issues:'只看疑点', contradicted:'有矛盾', missing:'缺依据或待核', supported:'有依据', other:'观点与请求',
   };
   const factTypes = {fact:'待证事实',legal:'法律观点',request:'诉讼请求',opinion:'推测或意见'};
   const factLabels = {supported:'找到支持材料',contradicted:'材料存在矛盾',not_found:'未找到依据',inference:'依据待核'};
-  const factReviewLabels = {pending:'待复核',confirmed:'确认初核',rejected:'否定初核',amended:'文书需修改'};
+  const factReviewLabels = {confirmed:'同意判断',amended:'标记要改',rejected:'不同意 AI 判断',pending:'暂不判断'};
+  function confirmFactLabel(row) {
+    if (factGroup(row)==='other') return '同意分类';
+    return {supported:'确认原文支持',contradicted:'确认有矛盾',not_found:'未找到依据',inference:'仍需核实'}[row.status] || '同意判断';
+  }
+  function decisionLabel(row) {
+    return row.review_status==='confirmed' ? confirmFactLabel(row) : factReviewLabels[row.review_status] || '';
+  }
+  const needsReason = row => ['rejected','amended'].includes(row.review_status);
+  const noteLabel = row => needsReason(row) ? '写明原因或建议改法（必填）' : '我的备注（选填）';
+  const isIssue = row => ['contradicted','missing'].includes(factGroup(row));
+  function issueList(rows) {
+    return rows.filter(isIssue).map((row,index) => [
+      (index+1)+'. '+[row.document_locator, row.claim].filter(Boolean).join('　'),
+      'AI 提示　'+[factState(row),row.reason].filter(Boolean).join('　'),
+      ...(row.evidence||[]).map(ref=>'对照材料　'+[ref.path,sourceLocation(ref),ref.quote].filter(Boolean).join('　')),
+      '我的判断　'+(!row.review_status || row.review_status==='pending'?'尚未判断':decisionLabel(row))
+    ].filter(Boolean).join('\n')).join('\n\n');
+  }
   let factView = {id:null,filter:'all',selected:null};
   function factGroup(row) {
     if (row.statement_type && row.statement_type !== 'fact') return 'other';
@@ -2196,8 +2267,9 @@
     const counts = {all:rows.length,contradicted:0,missing:0,supported:0,other:0};
     for (const row of rows) counts[factGroup(row)]++;
     const reviewed = rows.filter(row => row.review_status && row.review_status !== 'pending').length;
+    counts.issues = counts.contradicted + counts.missing;
     const scope = factView.filter;
-    const visible = rows.filter(row => scope === 'all' || factGroup(row) === scope);
+    const visible = rows.filter(row => scope === 'all' || (scope==='issues' ? isIssue(row) : factGroup(row) === scope));
     const active = chooseFactRow(visible, scope);
     factView.selected = active?.id || null;
     const position = visible.indexOf(active);
@@ -2206,9 +2278,12 @@
     const source = job.draft_source?.path?.split('/').pop();
     return `<section class="fact-workbench" aria-label="文书事实复核">
       <header class="fact-review-header">
-        <div><h3>逐项复核</h3><p class="note">${source ? esc(source)+' · ' : ''}<span id="factReviewCount">${reviewed} / ${rows.length} 项已复核</span></p></div>
+        <div><h3>${counts.issues ? '建议先看这 '+counts.issues+' 处疑点' : counts.supported ? 'AI 未标出明显疑点' : '请查看原句和材料'}</h3>
+        <p class="note">${counts.issues ? [counts.contradicted && counts.contradicted+' 处有矛盾',counts.missing && counts.missing+' 处缺依据或需要核实'].filter(Boolean).join('，')+'。未找到依据不代表写错。' : '可逐项查看依据，自行判断。'}</p>
+        <p class="note">${source ? esc(source)+' · ' : ''}<span id="factReviewCount">${reviewed} / ${rows.length} 项已复核</span></p></div>
         <div class="entry-controls">
-          <button id="useForBook" class="button workflow-tool" type="button">${icon('folder')}用本次文书编排证据</button>
+          ${counts.issues?'<button type="button" class="button" id="copyFactIssues">复制疑点清单</button>':''}
+          <button id="useForBook" class="button workflow-tool" type="button">${icon('folder')}编排证据</button>
           <details class="fact-exports"><summary class="button workflow-tool">${icon('download')}下载核对成果</summary>
             <div class="fact-export-links"><div class="downloads">${artifactLinks(job,job.revision,job.artifacts || [])}</div>
             ${(job.versions || []).slice(0,-1).reverse().map(version=>`<div><p class="note">第 ${version.revision} 版</p><div class="downloads">${artifactLinks(job,version.revision,version.artifacts)}</div></div>`).join('')}</div>
@@ -2222,15 +2297,15 @@
           <nav aria-label="文书事项" class="fact-rail">${visible.map(row=>`<button class="fact-rail-item" type="button" data-fact-select="${esc(row.id)}" aria-current="${row.id===active?.id?'true':'false'}">
             <span class="fact-item-meta">${esc(row.document_locator || '事项 '+row.id)}<span data-reminder-state>${reminderOn(row)?'提醒已选':''}</span></span>
             <strong title="${esc(row.claim)}">${esc(row.claim)}</strong>
-            <span class="fact-item-meta"><span data-fact-tone="${factGroup(row)}">${esc(factState(row))}</span>${prior.has(row.claim)?'<span>曾有纠正</span>':''}<span data-fact-reviewed>${row.review_status && row.review_status!=='pending'?'已复核':''}</span></span>
+            <span class="fact-item-meta"><span data-fact-tone="${factGroup(row)}">${esc(factState(row))}</span>${prior.has(row.claim)?'<span>曾有纠正</span>':''}<span data-fact-reviewed>${row.review_status && row.review_status!=='pending'?esc(decisionLabel(row)):''}</span></span>
           </button>`).join('') || '<p class="note fact-empty">这个范围没有文书事项。</p>'}</nav>
         </aside>
         <div class="fact-reader">${active ? renderFactItem(active, position, visible.length, previous, next, prior.has(active.claim)) : '<div class="fact-empty"><h3>没有匹配事项</h3><button class="button" type="button" data-fact-filter="all">查看全部事项</button></div>'}</div>
       </div>
       <footer class="fact-save-area">
-        <span class="note" id="factSaveState" role="status">${state.reviewDirty?'有未保存的复核意见':'当前成果第 '+job.revision+' 版'}</span>
+        <span class="note" id="factSaveState" role="status">${state.reviewDirty?'可只保存你看过的几项，其余仍待判断。':'当前成果第 '+job.revision+' 版'}</span>
         <div class="entry-controls"><button id="restoreFactReview" class="button" type="button" ${state.reviewDirty?'':'hidden'}>撤销未保存修改</button>
-        <button id="saveReview" class="button primary" type="button" ${state.reviewDirty?'':'disabled'}>保存复核</button></div>
+        <button id="saveReview" class="button primary" type="button" ${state.reviewDirty?'':'disabled'}>保存我的判断</button></div>
       </footer>
     </section>`;
   }
@@ -2251,18 +2326,19 @@
         ${refs.map(ref=>`<div class="fact-quote">
           <div><strong title="${esc(ref.path)}">${esc(ref.path?.split('/').pop())}</strong><span class="note">${esc(sourceLocation(ref))}</span></div>
           <blockquote>${esc(ref.quote)}</blockquote>
+          ${verificationNote(ref, row.verification_note || row.reason)}
           <button class="button small workflow-tool" type="button" data-source="${esc(ref.id)}" data-result-source="${esc(row.id)}">${icon('document')}核对关联原文</button>
         </div>`).join('') || (group==='other'?'':'<p class="fact-no-source note">所选材料中没有可引证的原句。</p>')}
       </section>
       </div>
       <section class="fact-human-review">
-        <div class="fact-review-title"><h3>人工复核</h3>
+        <div class="fact-review-title"><h3>你的判断（可选）</h3>
           ${hasPrevious ? '<button class="button small" type="button" data-previous-correction aria-expanded="false" aria-controls="factPreviousNote">比对本案历史纠正</button>' : ''}
         </div>
         <div id="factPreviousNote" role="status" hidden></div>
-        <div class="review-actions" role="group" aria-label="复核结论">${Object.entries(factReviewLabels).map(([value,label])=>
-          `<button class="button small" type="button" data-review="${value}" aria-pressed="${(row.review_status || 'pending')===value}">${label}</button>`).join('')}</div>
-        <label for="factNote">复核意见</label><textarea id="factNote" rows="2" maxlength="2000" data-note placeholder="记录需要改写的事实、待补的材料或判断依据">${esc(row.review_note)}</textarea>
+        <div class="review-actions" role="group" aria-label="你的判断">${Object.entries(factReviewLabels).map(([value,label])=>
+          `<button class="button small" type="button" data-review="${value}" aria-pressed="${(row.review_status || 'pending')===value}">${value==='confirmed'?confirmFactLabel(row):label}</button>`).join('')}</div>
+        <label for="factNote">${noteLabel(row)}</label><textarea id="factNote" rows="2" maxlength="2000" data-note aria-required="${needsReason(row)}" placeholder="例如，去掉“已全部付清”，向客户补要剩余款项的回单。">${esc(row.review_note)}</textarea>
         <div id="factReminderChoice">${renderReminderChoice(row)}</div>
       </section>
       <nav class="fact-turn" aria-label="切换文书事项">
@@ -2281,7 +2357,7 @@
     else if (row.top < bounds.top) rail.scrollTop -= bounds.top - row.top;
   }
   function showUnsavedFactReview() {
-    $('factSaveState').textContent = '有未保存的复核意见';
+    $('factSaveState').textContent = '可只保存你看过的几项，其余仍待判断。';
     $('restoreFactReview').hidden = false;
     $('saveReview').disabled = state.busy;
     $('useForBook').disabled = true;
@@ -2457,7 +2533,8 @@
     const conflictIssues=row=>safeIssues.filter(issue=>issue.type==='possible_conflict'&&issue.event_ids.includes(row.id));
     const conflictDetail=row=>{const items=conflictIssues(row);if(!items.length)return '';return `<details class="timeline-comparison"><summary>查看需要对照的记录</summary>${items.map(issue=>{const peers=(issue.event_ids||[]).filter(id=>id!==row.id).map(id=>events.find(event=>event.id===id)).filter(event=>event&&event.review_status!=='excluded');const explanation=issue.type==='date_difference'?'系统将下列记录归为相同事项和主体，但日期不同；也可能是不同时间发生的独立事件，请结合内容与原文判断。':(issue.label||'不同材料的记载可能不一致，请对照原文判断。');return `<div class="timeline-comparison-group"><p>${esc(explanation)}</p>${peers.map(peer=>`<div class="timeline-comparison-peer"><strong>${esc(peer.date_text||'日期不明')} · ${esc(peer.party||peer.evidence?.[0]?.party||'来源待确认')}</strong><span>${esc(peer.description)}</span><small>${esc(peer.evidence?.[0]?.path||'来源待确认')} · ${esc(state.timelineLocations?.[peer.id]||sourceLocation(peer.evidence?.[0]||{}))}</small>${peer.evidence?.length?`<button type="button" class="button small" data-time-source="${esc(peer.id)}">查看这条记录的原文</button>`:''}</div>`).join('')||'<p>关联记录当前不可用，请刷新记录后重试。</p>'}</div>`;}).join('')}<p class="timeline-comparison-note">这只是待核对的线索，不能单凭日期不同认定事实冲突。单条事件“已确认”与关联记录是否存在差异是两项独立状态。</p></details>`;};
     const eventBadges=row=>{const status=row.review_status==='pending'?(row.requires_review===true||conflicts.has(row.id)||unsupportedNumbers(row)||row.date_precision==='unknown'?'待复核':''):({confirmed:'已确认',amended:'人工修改',excluded:'已删除'}[row.review_status]||'');return status?`<span class="timeline-badge status-${esc(row.review_status)}">${status}</span>`:'';};
-    const eventAlert=row=>unsupportedNumbers(row)?'数值与引文不一致':conflicts.has(row.id)?'有关联记录需对照':'';
+    const eventAlert=row=>unsupportedNumbers(row)?'数值与引文不一致':conflicts.has(row.id)?'有关联记录需对照':
+      row.review_status==='pending' && row.verification_note ? '依据待核' : '';
     const nodes = timelineDateNodes(cards);
     const hasClient = cards.some(row => eventSide(row) === 'client');
     const hasOther = cards.some(row => eventSide(row) === 'other');
@@ -2628,6 +2705,8 @@
         <button id="closeTimelineReview" class="button icon-button" type="button" aria-label="关闭复核" title="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
       </header>
       <div class="timeline-review-body">
+        ${row.review_status==='pending' && row.verification_note ? '<p class="note" data-event-check>'+esc(row.verification_note)+'</p>' : ''}
+        ${timelineCompact ? verificationNote(ref, row.verification_note) : ''}
         <div class="timeline-review-fields">
           <div class="timeline-review-row"><label class="timeline-field-label" for="timelineReviewDate">日期原文</label><div class="timeline-field-control"><input id="timelineReviewDate" type="text" maxlength="100" data-time-field="date_text" value="${esc(row.date_text)}" placeholder="日期不明可留空" ${row.date_warning?'aria-describedby="timelineDateHint"':''}>${row.date_warning?`<small id="timelineDateHint" class="note">${esc(row.date_warning)}</small>`:''}</div></div>
           <div class="timeline-review-row"><label class="timeline-field-label" for="timelineReviewActors">主体</label><div class="timeline-field-control"><input id="timelineReviewActors" type="text" maxlength="300" data-time-field="actors" value="${esc(actorDefault || row.actors)}" placeholder="选填" ${actorDefault?'data-source-default aria-describedby="timelineActorHint"':''}>${actorDefault?'<small id="timelineActorHint" class="note">按来源方带入</small>':''}</div></div>
@@ -2640,6 +2719,7 @@
           <div class="timeline-field-control">
             ${ref?`<button class="button review-document" type="button" data-time-source="${esc(row.id)}" title="${esc(path)}">${icon(ref.source_kind==='case_folder'?'folder':'document')}<span><strong>${esc(path.split(/[\\/]/).pop())}</strong><small>${esc(locator)}</small></span>${icon(ref.source_kind==='case_folder'?'external':'chevron')}</button>
             ${ref.quote?`<blockquote class="quote">${esc(ref.quote)}</blockquote>`:`<p class="note">${ref.source_kind==='case_folder'?'已关联文件夹，可打开核对。':'尚未附上原文引句。'}</p>`}`:'<p class="note">尚未关联材料。</p>'}
+            ${verificationNote(ref, row.verification_note)}
           </div>
         </section>`}
         <details class="timeline-review-original"><summary>${icon('chevron')}${row.origin==='manual'?'添加时填写':'原始提取'}</summary><p>${esc(original.date_text||'日期不明')} · ${esc(original.description)}</p></details>
@@ -3016,6 +3096,15 @@
       }
       return;
     }
+    if (event.target.closest('#copyFactIssues') && state.job?.kind==='fact_check') {
+      try {
+        await navigator.clipboard.writeText('文书核对疑点清单（请对照原件核实）\n\n'+issueList(state.job.results));
+        toast('已复制疑点和出处，未复制私人备注。');
+      } catch {
+        toast('未能写入剪贴板，请点「下载核对成果」查看完整记录。');
+      }
+      return;
+    }
     const factControl = event.target.closest('[data-fact-filter],[data-fact-select]');
     if (factControl && state.job?.kind === 'fact_check' && !state.busy) {
       const scroll = $('detail').querySelector('.fact-rail').scrollTop;
@@ -3027,7 +3116,9 @@
       keepFactSelectionVisible(rail);
       const focus = factControl.dataset.factFilter ? $('detail').querySelector(`[data-fact-filter="${factView.filter}"]`) : $('factCurrentItem');
       focus?.focus({preventScroll:true});
-      if (factControl.closest('.fact-turn')) $('detailPanel').scrollIntoView({block:'start',behavior:scrollBehavior()});
+      if (factControl.closest('.fact-turn') || (factControl.dataset.factSelect && matchMedia('(max-width:790px)').matches)) {
+        $('detail').querySelector('.fact-reader').scrollIntoView({block:'start',behavior:scrollBehavior()});
+      }
       return;
     }
     const previous = event.target.closest('[data-previous-correction]');
@@ -3047,12 +3138,14 @@
       const row = state.job.results.find(result => result.id === item.dataset.result);
       if (row.review_status === review.dataset.review) return;
       row.review_status = review.dataset.review;
+      item.querySelector('label[for="factNote"]').textContent=noteLabel(row);
+      $('factNote').setAttribute('aria-required',String(needsReason(row)));
       row._remind = false;
       refreshReminderChoice(row);
       item.querySelectorAll('[data-review]').forEach(button=>button.setAttribute('aria-pressed',String(button===review)));
       const count = state.job.results.filter(result=>result.review_status && result.review_status!=='pending').length;
       $('factReviewCount').textContent = `${count} / ${state.job.results.length} 项已复核`;
-      $('detail').querySelector('[data-fact-select][aria-current="true"] [data-fact-reviewed]').textContent = row.review_status==='pending'?'':'已复核';
+      $('detail').querySelector('[data-fact-select][aria-current="true"] [data-fact-reviewed]').textContent = row.review_status==='pending'?'':decisionLabel(row);
       state.reviewDirty = true;
       showUnsavedFactReview();
       return;
@@ -3079,13 +3172,13 @@
     }
     if (action.id === 'saveReview') {
       captureReviews();
-      const incomplete = job.results.find(row=>['rejected','amended'].includes(row.review_status) && !row.review_note?.trim());
+      const incomplete = job.results.find(row=>needsReason(row) && !row.review_note?.trim());
       if (incomplete) {
         factView.filter = 'all';
         factView.selected = incomplete.id;
         renderDetail();
         $('factNote').focus();
-        return toast('否定初核或标注文书需修改时，请填写复核意见');
+        return toast('请写下不同意的原因或建议改法，再保存。');
       }
     }
     busy(true);action.disabled=true;
@@ -3101,7 +3194,8 @@
           leaveCancelledTimeline(state.job);
           toast('已取消本次办理，记录已保留');
         }
-        if(action.id==='saveReview')toast('已保存复核并更新成果版本');
+        if(action.id==='saveReview')toast(updated.results.some(row=>row.review_status==='confirmed' && ['supported','contradicted'].includes(factGroup(row)))
+          ? '已保存。下次在 AI 扩展任务中心选同一版原件，可查找你确认过的记录。' : '已保存你的判断，原文书未改动。');
       }
     } catch (error) {
       if (action.id === 'saveReview' && error.status === 409 && error.message === '核对表已更新，请刷新后重试') {
@@ -3205,7 +3299,7 @@
     const locationLabel = timelineEvent ? timelineSourceLocation(ref, timelineEvent.id) : sourceLocation(ref);
     $('previewPath').textContent = path;
     $('previewPath').title = path;
-    $('previewLocator').textContent = locationLabel || '尚未定位原文';
+    $('previewLocator').textContent = [locationLabel || '尚未定位原文', verificationLabel(ref)].filter(Boolean).join(' · ');
     $('previewQuote').textContent = ref.quote || '尚未附上原文引句。';
     $('previewEvent').hidden = !timelineEvent && !statement;
     $('previewContextTitle').textContent = statement ? '文书事项' : '关联事件';
@@ -3223,7 +3317,8 @@
       link.href = `${endpoint}/source?source_id=${encodeURIComponent(ref.id)}${page?'#page='+page:''}`;
       $('sourceLinkLabel').textContent = '在新窗口打开原件';
     }
-    const unbound = ref.verified===false && !ref.sha256;
+    // A literal match can still belong to a task preview with no saved case record.
+    const unbound = !ref.sha256 && (ref.verified===false || !!ref.bound || !!delivery);
     link.hidden = unbound;
     const supported = !unbound && /\.(pdf|docx?|png|jpe?g)$/i.test(path);
     frame.hidden = !supported;
@@ -3347,11 +3442,20 @@
   setMode({tasks:'material_analysis',research:'case_research',visualization:'case_visualization',fact:'fact_check',evidence:'evidence_book',knowledge:'knowledge_match'}[initialMode] || 'timeline');
   busy(false);
   const initialCaseId = state.caseId;
+  const fileDraft = window.frameElement?.stellaTask;
+  if (fileDraft?.kind === 'fact_draft') delete window.frameElement.stellaTask;
   if (!initialCaseId) standaloneRecord().catch(error=>toast(error.message));
   const initialCasePending = () => state.caseId === initialCaseId && !state.caseTitle;
   if (initialCaseId) {
     api(`/api/case-workflows/cases/${initialCaseId}`).then(item => {
-      if (initialCasePending()) selectCase(item, {restored: initialParams.get('restored') === '1'});
+      if (!initialCasePending()) return;
+      selectCase(item, {restored: initialParams.get('restored') === '1'});
+      if (fileDraft?.kind === 'fact_draft' && fileDraft.caseId === state.caseId && state.kind === 'fact_check' &&
+          !state.draftPath && !$('draft').value && !state.sources.length) {
+        state.draftPath = fileDraft.path;
+        showWorkspaceComposer();
+        renderInputs();
+      }
     }).catch(error => {
       if (initialCasePending()) toast(error.message);
     });

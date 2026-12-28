@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from backend import case_calendar, platform_capabilities
@@ -57,16 +58,24 @@ class StandaloneTodoTests(unittest.TestCase):
             payloads.append(json.loads(Path(args[2]).read_text(encoding='utf-8')))
             return subprocess.CompletedProcess(args, 0, stdout='{"ok":true,"identifier":"anonymous-event"}', stderr='')
 
+        # The suite disables real calendar access. Only the fake bridge below
+        # sees an enabled flag, without changing the process-wide environment.
         with patch.object(platform_capabilities, 'enabled', return_value=True), \
              patch.object(case_calendar, 'macos_helper', return_value=bridge_path), \
-             patch.object(case_calendar.subprocess, 'run', side_effect=calendar_bridge):
+             patch.object(case_calendar, 'subprocess', SimpleNamespace(
+                 run=calendar_bridge, TimeoutExpired=subprocess.TimeoutExpired)), \
+             patch.object(case_calendar, 'os', SimpleNamespace(environ={'STELLA_DISABLE_CALENDAR_BRIDGE': '0'})):
             synced = self.client.post('/api/case-manager/calendar/sync')
         self.assertEqual(synced.status_code, 200, synced.text)
         self.assertEqual(synced.json()['synced'], 1)
+        self.assertEqual(synced.json()['failed'], 0)
+        self.assertEqual(len(payloads), 1)
         self.assertEqual(synced.json()['details'][0]['item_id'], item_id)
         self.assertEqual(payloads[0]['recurrence'], 'weekly')
         self.assertIn(self.body['todo_title'], payloads[0]['title'])
         with self.fx.get_db() as db:
+            self.assertEqual(tuple(db.execute('SELECT item_type,item_id,calendar_uid FROM case_manager_calendar_sync').fetchone()),
+                             ('todo', item_id, 'anonymous-event'))
             self.assertEqual(db.execute('SELECT count(*) FROM case_manager_cases').fetchone()[0], 1)
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
     def test_associate_detach_edit_and_complete_without_case_ledger(self):

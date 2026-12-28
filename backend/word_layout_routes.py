@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 import datetime
 import json
 from typing import Callable, NamedTuple
@@ -44,18 +45,29 @@ def _validated_custom_word_layout(value: dict, *, layout_id: str = "") -> dict:
     if value.get("sample") is not None:
         from .word_sample import validated
         result["sample"] = validated(value["sample"])
+        if value.get("use_stella_logo") is True:
+            result["use_stella_logo"] = True
+        # These shared overrides are separate from per-section local artwork.
+        for key in ("header_text","footer_text"):
+            text = value.get(key,"")
+            if not isinstance(text,str) or len(text)>120 or any(
+                    ord(c)<32 or "\ud800"<=c<="\udfff" or c in "\ufffe\uffff" for c in text):
+                raise HTTPException(400,"页眉页脚文字须为 120 字以内的单行文字。")
+            if text.strip():
+                result[key] = text
     for key in ("body_font", "heading1_font", "heading2_font", "title_font"):
-        font = str(value.get(key) or "").strip()
-        if not font or len(font) > 80:
+        font = value.get(key)
+        if (not isinstance(font,str) or not font.strip() or len(font.strip()) > 80 or
+                any(ord(c)<32 or "\ud800"<=c<="\udfff" or c in "\ufffe\uffff" for c in font)):
             raise HTTPException(status_code=400, detail=f"{key} 字体名称不正确")
-        result[key] = font
+        result[key] = font.strip()
     for key, (minimum, maximum) in _WORD_EXPORT_NUMERIC_RULES.items():
         try:
             number = float(value.get(key))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(status_code=400, detail=f"{key} 必须是数字")
         if "sample" in result:
-            minimum, maximum = (1, 100) if key.endswith("_size") else (0, 1584)
+            minimum, maximum = (1, 200) if key.endswith("_size") else (0, 1584)
         if not minimum <= number <= maximum:
             raise HTTPException(status_code=400, detail=f"{key} 超出允许范围")
         result[key] = number
@@ -72,15 +84,44 @@ def _validated_custom_word_layout(value: dict, *, layout_id: str = "") -> dict:
         result["margins_cm"] = (tuple(float(v) for v in margins) if "sample" in result else
                                 tuple(max(0.5, min(8.0, float(item))) for item in margins))
         result["page_size_cm"] = tuple(max(10.0, min(50.0, float(item))) for item in page_size)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise HTTPException(status_code=400, detail="页面尺寸或页边距必须是数字")
     result["heading1_bold"] = bool(value.get("heading1_bold", True))
     result["heading2_bold"] = bool(value.get("heading2_bold", True))
     accent = value.get("accent", [0, 0, 0])
     if not isinstance(accent, (list, tuple)) or len(accent) != 3:
         accent = [0, 0, 0]
-    result["accent"] = tuple(max(0, min(255, int(item))) for item in accent)
+    try:
+        result["accent"] = tuple(max(0, min(255, int(item))) for item in accent)
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(400, "请使用数字设置 Word 颜色。")
     return result
+
+
+def _preserve_sample_edits(previous, updated):
+    """Apply manual edits only to the same template, never across re-recognition."""
+    old, new = previous.get("sample"), updated.get("sample")
+    if not isinstance(old,dict) or not new or new.get("version")!=3:
+        return
+    mapping = new.get("paragraphMap")
+    if old.get("paragraphMap")!=mapping:
+        return
+    if mapping and "representatives" not in mapping:
+        # Older v3 layouts have the styles but no record of which style was
+        # shown in the editor. Recover it before replacing the old values.
+        indices = {}
+        for i,(role,style) in enumerate(mapping["styles"]):
+            if old.get(role)==style:
+                indices.setdefault(role,i)
+        mapping["representatives"] = indices
+    for role in ("body","heading1","heading2"):
+        if role not in new or not isinstance(old.get(role),dict):
+            continue
+        for key in ("before","after"):
+            fmt = new[role]
+            if (key in fmt and key+"Lines" not in fmt and fmt.get(key+"Autospacing")
+                    and fmt[key]!=old[role].get(key) and updated[role+"_"+key]!=previous.get(role+"_"+key)):
+                fmt[key+"Autospacing"] = False
 
 
 def _set_word_type_default(layouts, layout):
@@ -96,7 +137,10 @@ def _resolve_word_export_layout(layout_id: str, load_layouts) -> dict:
         return dict(_AI_ASK_WORD_LAYOUTS[layout_id])
     for item in load_layouts():
         if item.get("id") == layout_id:
-            return _validated_custom_word_layout(item, layout_id=layout_id)
+            preset = _validated_custom_word_layout(item, layout_id=layout_id)
+            if item.get("template_revision"):
+                preset["template_revision"] = item["template_revision"]
+            return preset
     raise HTTPException(status_code=400, detail="未找到所选 Word 排版格式")
 
 
@@ -110,15 +154,19 @@ class LayoutRoutes(NamedTuple):
 
 
 def create_router(get_db, *, resolve_model, call_ai) -> LayoutRoutes:
+    from .word_sample_resources import PendingResources, save_resources, layout_signature
     router = APIRouter()
+    pending = PendingResources()
 
     def _load_custom_word_layouts() -> list[dict]:
-        conn = get_db()
+        with closing(get_db()) as conn:
+            return _read_layouts(conn)
+
+    def _read_layouts(conn):
         row = conn.execute(
             "SELECT value_json FROM app_preferences WHERE preference_key=?",
             (_WORD_EXPORT_LAYOUTS_PREFERENCE_KEY,),
         ).fetchone()
-        conn.close()
         if not row:
             return []
         try:
@@ -128,19 +176,33 @@ def create_router(get_db, *, resolve_model, call_ai) -> LayoutRoutes:
         return layouts if isinstance(layouts, list) else []
 
 
-    def _save_custom_word_layouts(layouts: list[dict]) -> None:
-        now = datetime.datetime.now().isoformat()
-        conn = get_db()
-        conn.execute(
-            """INSERT INTO app_preferences (preference_key, value_json, updated_at)
-           VALUES (?, ?, ?)
-           ON CONFLICT(preference_key) DO UPDATE SET
-             value_json=excluded.value_json, updated_at=excluded.updated_at""",
-            (_WORD_EXPORT_LAYOUTS_PREFERENCE_KEY, json.dumps(layouts, ensure_ascii=False), now),
-        )
-        conn.commit()
-        conn.close()
+    @contextmanager
+    def _edit_layouts():
+        # Read-modify-write the list and its local resources atomically.
+        with closing(get_db()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            layouts = _read_layouts(conn)
+            now = datetime.datetime.now().isoformat()
+            yield layouts, conn, now
+            conn.execute(
+                """INSERT INTO app_preferences (preference_key, value_json, updated_at)
+                   VALUES (?, ?, ?) ON CONFLICT(preference_key) DO UPDATE SET
+                   value_json=excluded.value_json, updated_at=excluded.updated_at""",
+                (_WORD_EXPORT_LAYOUTS_PREFERENCE_KEY, json.dumps(layouts, ensure_ascii=False), now),
+            )
 
+    def _bind_assets(body, layout, conn, now, previous=None):
+        # Never accept a client-supplied asset blob or a reference to another card.
+        revision = (previous or {}).get("template_revision")
+        if layout.get("sample", {}).get("version") != 3:
+            if revision:
+                save_resources(conn, layout["id"], None, now)
+            return
+        if "recognition_token" in body:
+            revision, data = pending.read(body["recognition_token"])
+            save_resources(conn, layout["id"], data, now)
+        if revision:
+            layout["template_revision"] = revision
 
     def _load_builtin_word_layout_names() -> dict[str, str]:
         conn = get_db()
@@ -201,7 +263,7 @@ def create_router(get_db, *, resolve_model, call_ai) -> LayoutRoutes:
     @router.post("/api/preferences/word-export-layouts/recognize")
     async def recognize_word_export_layout(request: Request):
         from starlette.concurrency import run_in_threadpool
-        from .task_legacy_doc import convert_doc, is_doc
+        from .task_legacy_doc import convert_doc, doc_typography, is_doc
         from .word_sample import MAX_FILE, recognize
         length = request.headers.get("content-length", "")
         mode = request.headers.get("x-stella-word-sample")
@@ -220,24 +282,39 @@ def create_router(get_db, *, resolve_model, call_ai) -> LayoutRoutes:
         data = await request.body()
         legacy = await run_in_threadpool(is_doc, data)
         if legacy:
+            typography = await run_in_threadpool(doc_typography, data)
             data = await run_in_threadpool(convert_doc, data)
-        result = await recognize(data, classify if mode=="ai" else None)
+        resources = {}
+        result = await recognize(data, classify if mode=="ai" else None, resources=resources)
         if legacy:
+            result["layout"]["sample"]["page"].update(typography)
             result["warnings"].insert(0, "旧版 DOC 已在本机转换为 DOCX。复杂版式可能有变化，请对照原件核对表格、页眉和段落间距。")
-        _validated_custom_word_layout(result["layout"])
+        resources["format"] = layout_signature(_validated_custom_word_layout(result["layout"]))
+        result["layout"]["recognition_token"] = pending.stage(resources)
+        obsolete = []
+        if resources.get("artwork_skipped"):
+            result["warnings"].append("部分图文引用无法读取，仅保留可识别的版式。")
+        if resources.get("artwork"):
+            obsolete.extend(("仅保留页脚图片", "未复制范本图片", "范本页眉页脚的固定文字",
+                             "连续多节的手填数字页脚"))
+        if resources.get("footnotes"):
+            obsolete.append("脚注、尾注的原文")
+        if resources.get("pages"):
+            obsolete.append("目录由新文书标题")
+        result["warnings"] = [w for w in result["warnings"] if not w.startswith(tuple(obsolete))]
         return result
 
 
     @router.post("/api/preferences/word-export-layouts")
     async def create_word_export_layout(request: Request):
         body = await request.json()
-        layouts = _load_custom_word_layouts()
-        if len(layouts) >= 50:
-            raise HTTPException(status_code=400, detail="最多可保存 50 个自定义格式")
         layout = _validated_custom_word_layout(body)
-        _set_word_type_default(layouts, layout)
-        layouts.append(layout)
-        _save_custom_word_layouts(layouts)
+        with _edit_layouts() as (layouts, conn, now):
+            if len(layouts) >= 50:
+                raise HTTPException(status_code=400, detail="最多可保存 50 个自定义格式")
+            _bind_assets(body, layout, conn, now)
+            _set_word_type_default(layouts, layout)
+            layouts.append(layout)
         return {"success": True, "layout": layout}
 
 
@@ -246,24 +323,31 @@ def create_router(get_db, *, resolve_model, call_ai) -> LayoutRoutes:
         if not layout_id.startswith("custom_"):
             raise HTTPException(status_code=400, detail="系统内置格式不可修改")
         body = await request.json()
-        layouts = _load_custom_word_layouts()
-        index = next((i for i, item in enumerate(layouts) if item.get("id") == layout_id), -1)
-        if index < 0:
-            raise HTTPException(status_code=404, detail="自定义格式不存在")
-        layout = _validated_custom_word_layout(body, layout_id=layout_id)
-        _set_word_type_default(layouts, layout)
-        layouts[index] = layout
-        _save_custom_word_layouts(layouts)
+        with _edit_layouts() as (layouts, conn, now):
+            index = next((i for i, item in enumerate(layouts) if item.get("id") == layout_id), -1)
+            if index < 0:
+                raise HTTPException(status_code=404, detail="自定义格式不存在")
+            layout = _validated_custom_word_layout(body, layout_id=layout_id)
+            previous_revision = layouts[index].get("template_revision")
+            _bind_assets(body, layout, conn, now, layouts[index])
+            _preserve_sample_edits(layouts[index], layout)
+            _set_word_type_default(layouts, layout)
+            layouts[index] = layout
+        if previous_revision != layout.get("template_revision"):
+            pending.discard(previous_revision)
         return {"success": True, "layout": layout}
 
 
     @router.delete("/api/preferences/word-export-layouts/{layout_id}")
     def delete_word_export_layout(layout_id: str):
-        layouts = _load_custom_word_layouts()
-        retained = [item for item in layouts if item.get("id") != layout_id]
-        if len(retained) == len(layouts):
-            raise HTTPException(status_code=404, detail="自定义格式不存在")
-        _save_custom_word_layouts(retained)
+        with _edit_layouts() as (layouts, conn, now):
+            retained = [item for item in layouts if item.get("id") != layout_id]
+            if len(retained) == len(layouts):
+                raise HTTPException(status_code=404, detail="自定义格式不存在")
+            revision = next(item.get("template_revision") for item in layouts if item.get("id") == layout_id)
+            layouts[:] = retained
+            save_resources(conn, layout_id, None, now)
+        pending.discard(revision)
         return {"success": True}
 
     return LayoutRoutes(

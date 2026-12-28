@@ -8,6 +8,9 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import FastAPI
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.oxml import parse_xml
+from docx.oxml.ns import qn
 
 from backend import case_search_channels as channels, main, yuandian_mcp
 from backend.case_research import search_cases_structured
@@ -140,7 +143,22 @@ class DatabaseResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(draft["cases"][0]["database_excerpt"])
         draft["cases"][0]["database_excerpt"] = False
         doc = Document(io.BytesIO(render_report(saved, dict(draft, opinion="缺少验收记录。"))))
-        self.assertIn("专业法律数据库同案详情节选", doc.tables[0].cell(5, 1).text)
+        # The server's source qualification must survive a tampered draft,
+        # as a Word comment attached to this case's digest only.
+        digest = doc.tables[0].cell(5, 1)
+        self.assertIn(item["point"], digest.text)
+        self.assertNotIn("专业法律数据库同案详情节选", doc._element.xml)
+        self.assertNotIn("全文待核", doc._element.xml)
+        refs = digest._tc.xpath(".//w:commentReference")
+        self.assertEqual(len(refs), 1)
+        comment_id = refs[0].get(qn("w:id"))
+        self.assertIsNotNone(comment_id)
+        for tag in ("commentRangeStart", "commentRangeEnd"):
+            self.assertEqual([node.get(qn("w:id")) for node in digest._tc.xpath(".//w:" + tag)], [comment_id])
+        comments = parse_xml(doc.part.part_related_by(RT.COMMENTS).blob)
+        notes = ["".join(t.text or "" for t in c.iter(qn("w:t")))
+                 for c in comments if c.get(qn("w:id")) == comment_id]
+        self.assertEqual(notes, ["据专业法律数据库同案详情节选，裁判全文待核。"])
         self.assertTrue(any(HOLDING in p.text for p in doc.paragraphs))
         self.assertFalse(any("全文待核" in p.text for p in doc.paragraphs))
 

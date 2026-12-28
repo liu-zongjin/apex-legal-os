@@ -79,12 +79,13 @@
       "data_source": ["data-reorder-list children and apex:reorder"],
       "consumers": [
         "frontend/task-workspace-pins.js", "frontend/pleading-composer.js",
+        "frontend/task-pin-settings.js", "frontend/task-center-settings.js",
         "frontend/case-workflow-evidence.js", "frontend/case-visualization.js",
         "frontend/case-manager/series.js", "frontend/series-table-advanced.js",
         "frontend/case-archive.js", "frontend/app-source/ai-capabilities-and-source-selection.js"
       ],
       "tests": [
-        "tests/task_workspace_pins_ui.py", "tests/pleadings_ui.py", "tests/case_workflows_browser.py",
+        "tests/task_center_settings_ui.py", "tests/task_workspace_pins_ui.py", "tests/pleadings_ui.py", "tests/case_workflows_browser.py",
         "tests/case_visualization_browser.py", "tests/test_case_home_browser.py", "tests/series_table_advanced_browser.js",
         "tests/test_offline_app_shell.py"
       ],
@@ -583,6 +584,10 @@
         "backend/backup_management.py",
         "backend/storage_inventory.py",
         "backend/storage_cleanup.py",
+        "backend/storage_manual.py",
+        "backend/storage_inspect.py",
+        "backend/storage_rebuild.py",
+        "backend/case_embeddings.py",
         "backend/storage_bridge_logs.py",
         "backend/court_online_service.py",
         "frontend/app-source/storage-inventory.js",
@@ -614,6 +619,9 @@
         "GET /api/storage-info?compact=true and GET /api/storage/files by category, page and search term",
         "POST /api/storage/cleanup type cache_batch with rebuildable cache categories",
         "GET /api/storage/uploads and POST /api/storage/cleanup types files or uploads with preview revisions",
+        "GET /api/storage/files?manage=true and POST /api/storage/cleanup types manual_files and rebuildable with revisions",
+        "GET /api/storage/preview",
+        "POST /api/storage/reveal",
         "GET /api/storage/history-backups",
         "POST /api/{codex,workbuddy}/tasks/storage (summary, preview, clear)",
         "GET /api/backup-management",
@@ -634,6 +642,9 @@
         "tests/test_storage_batch.py",
         "tests/test_storage_categories.py",
         "tests/test_storage_dashboard.py",
+        "tests/test_storage_manual.py",
+        "tests/test_storage_inspect.py",
+        "tests/test_storage_rebuild.py",
         "tests/storage_breakdown_ui.js",
         "tests/storage_temporary_ui.js",
         "tests/storage_exports_ui.js",
@@ -651,7 +662,7 @@
         "tests/test_case_home_browser.py",
         "tests/workspace_refresh_browser.js"
       ],
-      "compatibility": "Additive display metadata and optional revision checks preserve original file identities and API paths. Backup management combines scheduled backups and rollback snapshots. The inventory counts each canonical regular-file path once by logical byte length. Browser offline data is estimated separately and requires explicit selection. Only rebuildable local caches qualify for batch cleanup. Sensitive categories keep aggregate source labels. Business uploads are excluded from article-original cleanup. Old databases and Feishu queues are protected. The local welcome guide can be dismissed and reopened from settings. Model setup precedes AI intake. Local video recordings support playback speed, seeking and synchronized captions. Settings targets reuse existing forms. Closing a destination or returning home resumes the same step. Mac-only sync topics are hidden on Windows."
+      "compatibility": "Additive display metadata and optional revision checks preserve original file identities and API paths. Backup management combines scheduled backups and rollback snapshots. The inventory counts each canonical regular-file path once by logical byte length. Browser offline data is estimated separately and requires explicit selection. Only rebuildable local caches qualify for batch cleanup. Sensitive categories keep aggregate source labels in the overview. Maintenance backups are selectable with sidecars after management authorization. Search models and the derived index require separate confirmation. Business uploads are excluded from article-original cleanup. Old databases and Feishu queues are protected. The local welcome guide can be dismissed and reopened from settings. Model setup precedes AI intake. Local video recordings support playback speed, seeking and synchronized captions. Settings targets reuse existing forms. Closing a destination or returning home resumes the same step. Mac-only sync topics are hidden on Windows."
     },
     {
       "id": "storage-output-review",
@@ -1166,6 +1177,7 @@
         "frontend/apex-attachment-preview.js",
         "frontend/apex-attachment-preview.css",
         "backend/attachment_preview.py",
+        "backend/storage_manual.py",
         "backend/mail_mime.py",
         "backend/qq_mail_mcp.py",
         "backend/qq_mail_routes.py",
@@ -1173,20 +1185,24 @@
       ],
       "data_source": [
         "GET /api/qq-mail/mails/{uid}/attachments/{attachment_id}/preview",
+        "GET /api/storage/preview",
         "GET /api/case-manager/court-online/attachments/{attachment_id}/preview"
       ],
       "consumers": [
         "frontend/qq-mail.html",
+        "frontend/app-source/storage-cleanup-dialogs.js",
         "frontend/case-manager/court.js"
       ],
       "tests": [
         "tests/test_attachment_preview.py",
+        "tests/test_storage_manual.py",
+        "tests/test_storage_dashboard.py",
         "tests/test_authentication_boundary.py",
         "tests/test_qq_mail_mcp.py",
         "tests/test_court_online_service.py",
         "tests/attachment_preview_browser.js"
       ],
-      "compatibility": "Both authenticated preview routes return a raster image or plain text with no-store. Page requests reuse a short-lived account and file scoped PDF. The court preview no longer saves or archives files. Existing download and archive actions remain separate."
+      "compatibility": "Preview routes return a raster image or plain text with no-store. Page requests reuse a short-lived PDF scoped to the account and attachment or the local storage category, file ID and revision. Storage rechecks the file for each page and offers desktop location. Mail and court downloads and archiving remain separate."
     },
     {
       "id": "download-records",
@@ -2855,17 +2871,138 @@
       "source": [
         "backend/case_recognition_agents.py", "backend/workbuddy_connector.py",
         "backend/codex_tasks.py", "backend/codex_client.py",
+        "backend/kimi_tasks.py",
+        "backend/harness_profile.py",
+        "backend/harness_setup.py",
+        "backend/harness_runtime.py",
+        "backend/harness_transport.py",
+        "backend/harness_client.py",
+        "backend/harness_tasks.py",
+        "backend/pleading_plan.py", "backend/kimi_client.py", "backend/kimi_profile.py", "backend/kimi_runtime.py",
         "frontend/case-manager/records.js", "frontend/styles/cases/reminder-editor.css"
       ],
       "consumers": [
         "backend/main.py", "backend/case_manager.py", "backend/case_notice_recognition.py",
         "backend/reminder_recognition.py", "backend/case_contacts.py", "backend/judicial_messages.py",
+        "backend/document_revision.py",
         "frontend/case-manager/workspace.js", "frontend/case-manager/contacts.js", "frontend/case-manager/judicial.js"
       ],
       "tests": [
-        "tests/test_case_recognition_agents.py", "tests/test_codex_tasks.py", "tests/case_recognition_agents_ui.py"
+        "tests/test_case_recognition_agents.py", "tests/test_codex_tasks.py", "tests/test_kimi_tasks.py",
+        "tests/case_recognition_agents_ui.py", "tests/test_document_revision.py"
       ],
-      "compatibility": "Local opt-in with X-Stella-Recognition-Agent. Without the header the original behavior is preserved. Selection runs one tool-free call and fails closed on a grant change or provider failure. Five forms return drafts. For manual SMS only the confirmation button selects an agent. Preview is local, case candidates stay local and the confirmed message and analysis are saved together."
+      "compatibility": "Case forms opt in with X-Stella-Recognition-Agent. Without the header the original behavior is preserved. Selection runs one tool-free call and fails closed on a grant change or provider failure. Five forms return drafts. For manual SMS only the confirmation button selects an agent. Preview is local, case candidates stay local and the confirmed message and analysis are saved together. The DOCX editor explicitly selects Codex or WorkBuddy in its JSON request and reuses the same grant checks and tool-free call."
+    },
+    {
+      "id": "pleading-document-editor",
+      "kind": "service",
+      "source": [
+        "backend/pleading_local.py", "backend/pleading_rewrite.py", "backend/pleading_tasks.py",
+        "backend/document_editor.py", "backend/document_fonts.py", "backend/document_revision.py", "backend/document_preview_local.py",
+        "backend/task_document_preview.py", "backend/pleading_actions.py", "backend/pleading_delivery.py",
+        "frontend/document-editor-host.js", "frontend/document-editor/index.html", "frontend/document-editor/design.css",
+        "scripts/document_editor/editor-chrome.jsx", "scripts/document_editor/character-indents.js",
+        "scripts/document_editor/font-size.jsx", "scripts/document_editor/font-size.css", "scripts/document_editor/font-sizes.js",
+        "scripts/document_editor/article-context-menu.jsx", "scripts/document_editor/word-shortcuts.js",
+        "scripts/private_reload.py", "frontend/app-source/tab-workspace.js", "frontend/app-source/workspace-startup.js",
+        "frontend/app-source/open-pages-and-tab-reordering.js", "frontend/app-source/keyboard-shortcuts.js",
+        "frontend/document-editor/article.css",
+        "scripts/document_editor/article-document.js", "scripts/document_editor/article-images.js",
+        "scripts/document_editor/quick-format.js", "scripts/document_editor/article-zoom.js", "frontend/document-editor/quick-format.css",
+        "scripts/document_editor/main.jsx", "scripts/document_editor/build.cjs", "scripts/document_editor/local-fonts.js", "scripts/document_editor/local-fonts.css",
+        "frontend/document-editor/main.js", "frontend/document-editor/main.css", "frontend/document-editor/harfbuzz.wasm"
+      ],
+      "consumers": [
+        "frontend/index.html", "frontend/styles/workspace/article-editor.css",
+        "frontend/app-source/knowledge-import.js", "frontend/app-source/reader-position-and-search.js",
+        "frontend/app-source/article-editor.js", "frontend/app-source/article-editor-layout-and-save.js",
+        "frontend/app-source/article-html.js", "frontend/app-source/tab-navigation.js",
+        "backend/main.py", "frontend/pleading-composer.js", "frontend/workbuddy-manager.html", "frontend/case-manager-sw.js"
+      ],
+      "tests": [
+        "tests/test_pleading_local.py", "tests/test_pleading_rewrite.py", "tests/pleadings_ui.py",
+        "tests/test_pleading_references.py", "tests/test_pleading_download.py", "tests/document_editor_font_size_ui.py",
+        "tests/test_pleadings.py", "tests/test_document_editor.py", "tests/test_document_revision.py",
+        "tests/document_editor_navigation_ui.py", "tests/test_private_reload.py",
+        "tests/test_document_preview_local.py", "tests/document_editor_ui.py", "tests/article_word_editor_ui.py", "tests/test_article_editor_save.py",
+        "tests/web_article_fidelity_browser.py"
+      ],
+      "compatibility": "The on-demand editor frame opens a local DOCX or a draft from the existing pleading workflow. Standalone DOCX files keep revisions in memory until export or close. Task documents support owner-scoped local versions and explicit handoff of a saved version to the original agent. Temporary outputs require a manual save. Saved case drafts use the existing revision workflow with a snapshot digest and create a new version. Manual edits and explicit acceptance of selected-text suggestions remain separate. Local PDF preview identifies the renderer. On macOS and Windows, the font response lists available Word and WPS targets for temporary read-only comparison. Both editors use the same Chinese font size picker. Both Word surfaces handle their own context menus. In document mode, formatting shortcuts use the current editor selection. Verified source names are display-only. Single-document download may opt into saving to the originally bound case folder, preserving existing versions and external edits. Knowledge articles use the owning article tab and an in-memory DOCX view with selection formatting. Switching tabs preserves the live draft and undo history. The DOCX uses computed article typography and heading levels for the outline, while unchanged paragraphs retain their source HTML. Only the pleading workflow offers AI rewrites. The local font picker uses the existing loopback endpoints with font IDs, without exposing filesystem paths. New and existing articles enter Word directly. The editor follows Stella appearance without changing source or exported ink. Saving checks the bound article and uses the existing HTML editor endpoint with the acknowledged title and content. Unsupported structures block editing or saving without replacing the original.",
+      "rules": [
+        {
+          "id": "pleading-document-download",
+          "when": "在任务成果中下载单份 Word 文稿，或读取历史待核事项",
+          "requirement": "仅对原绑定目录的所选文稿执行存案，已有文件保持原样。历史编号只用明确且唯一的来源对应关系显示名称。",
+          "pitfall": "不能按调阅顺序推断材料编号，也不能复制同批其他文稿或覆盖外部修改。",
+          "anchors": ["backend/pleading_actions.py#_case_document", "backend/pleading_delivery.py#_reference_names"],
+          "tests": [
+            "tests/test_pleading_download.py::test_reuse_saved_version_after_rename_keep_manual_edits_and_offer_browser_copy",
+            "tests/test_pleading_download.py::test_temporary_batch_publishes_only_requested_file_and_preserves_evidence_source",
+            "tests/test_pleading_download.py::test_temporary_download_rejects_user_paths_wrong_binding_and_expired_access",
+            "tests/test_pleading_references.py::test_historical_reference_names_require_explicit_unambiguous_pairs"
+          ]
+        },
+        {
+          "id": "pleading-version-rewrite",
+          "when": "从交付卡片、历史或编辑器把指定版本交给原智能体继续修改",
+          "requirement": "先保存手改稿。由用户确认发送，按原智能体和账号核对指定文件摘要，不继承旧案卷授权。逐项核对原文，在同一系列另存新版。",
+          "pitfall": "不能把上次回答、初稿或其他文稿当作手改稿。续改期间文件已被替换时拒绝写入。单独保存临时文稿不附带证据原件。",
+          "anchors": [
+            "backend/pleading_rewrite.py#prepare_rewrite",
+            "backend/pleading_rewrite.py#build_rewrite",
+            "backend/pleading_local.py#save_temporary"
+          ],
+          "tests": [
+            "tests/test_pleading_rewrite.py::RewriteTests::test_from_saved_manual_edit_only_selected_body_no_material_grant",
+            "tests/test_pleading_rewrite.py::RewriteTests::test_source_change_after_build_is_not_published",
+            "tests/test_pleading_local.py::test_explicit_editor_save_keeps_only_one_doc_and_survives_grant_expiry",
+            "tests/test_pleading_local.py::test_saved_history_only_links_to_explicit_local_draft"
+          ]
+        },
+        {
+          "id": "pleading-editor-snapshot",
+          "when": "从文书结果打开副本，或将编辑后的 DOCX 存回本案",
+          "requirement": "只读取授权版本登记的文书，保存前复核底稿摘要，另存新版本并保留原稿。临时文稿可主动单份存入本机文稿，普通外部文件仍在内存暂存并导出 DOCX。",
+          "pitfall": "不能接受任意文件路径、覆盖外部修改过的底稿或在修改证据清单时重新编排表格。",
+          "anchors": ["backend/pleading_delivery.py#editor_copy", "frontend/document-editor-host.js#session"],
+          "tests": [
+            "tests/test_pleadings.py::DraftTests::test_editor_snapshot_and_save_new_version_without_rewriting_other_files",
+            "tests/test_pleadings.py::DraftTests::test_editor_rejects_conflict_invalid_kind_and_combined_revision",
+            "tests/test_pleadings.py::DraftTests::test_editor_list_keeps_table_bytes_and_updates_proof_purpose",
+            "tests/test_pleadings.py::DraftTests::test_editor_temporary_draft_requires_task_and_cannot_revise_until_saved"
+          ]
+        },
+        {
+          "id": "pleading-editor-selection",
+          "when": "用户请求 Codex 或 WorkBuddy 修改同一段内的选区",
+          "requirement": "仅发送选区和修改要求，复核所选智能体授权，禁用工具。只返回单段建议，由用户对照原文决定是否替换。",
+          "pitfall": "不可附带整份文件或案件上下文，不得因失败切换智能体，也不得在活动摘要或错误回显中保留选区。",
+          "anchors": ["backend/document_revision.py#_selection", "backend/document_revision.py#_suggest"],
+          "tests": [
+            "tests/test_document_revision.py::DocumentRevisionTests::test_codex_ephemeral_tool_free_final_only",
+            "tests/test_document_revision.py::DocumentRevisionTests::test_workbuddy_selection_only_and_no_content_in_receipt",
+            "tests/test_document_revision.py::DocumentRevisionTests::test_local_authorization_and_revocation_do_not_switch_agents",
+            "tests/test_document_revision.py::DocumentRevisionTests::test_bad_request_never_echoes_or_sends_private_content"
+          ]
+        },
+        {
+          "id": "pleading-editor-local-preview",
+          "when": "用户要求预览当前编辑快照或用 Microsoft Word、WPS 核对",
+          "requirement": "仅在本机校验 DOCX 后交 WPS 或 LibreOffice 转换，标明实际转换程序。外部核对仅调用用户选择的本机 Word 或 WPS，使用独立且限时清理的只读副本。",
+          "pitfall": "不可直接打开案件原文，也不能将预览排版当作 Word 或 WPS 实际显示结果。",
+          "anchors": ["backend/document_preview_local.py#render_pdf", "backend/document_preview_local.py#open_wps_copy", "backend/document_preview_local.py#open_word_copy"],
+          "tests": [
+            "tests/test_document_editor.py::DocumentEditorTests::test_read_and_write_require_local_stella_context",
+            "tests/test_document_preview_local.py::LocalPreviewTests::test_failed_wps_uses_clean_office_profile_and_reports_converter",
+            "tests/test_document_preview_local.py::LocalPreviewTests::test_rejects_damaged_docs_and_external_relationships_before_opening",
+            "tests/test_document_preview_local.py::LocalPreviewTests::test_open_temporary_read_only_copy_and_expire",
+            "tests/test_document_preview_local.py::LocalPreviewTests::test_word_copy_uses_only_selected_mac_app_and_rechecks_at_launch",
+            "tests/test_document_preview_local.py::LocalPreviewTests::test_windows_launch_uses_fixed_executable_and_read_only_snapshot",
+            "tests/test_document_preview_local.py::LocalPreviewTests::test_busy_copy_stays_read_only_until_retry",
+            "tests/test_document_preview_local.py::LocalPreviewTests::test_copy_cleanup_retries_are_bounded"
+          ]
+        }
+      ]
     },
     {
       "id": "selection-reminder-recognition",
@@ -3226,6 +3363,45 @@
       "kind": "service",
       "rules": [
         {
+          "id": "agent-case-verified-reuse",
+          "when": "案件任务调阅材料、调用核验、交回成果或附上确认过的记录",
+          "requirement": "引用须核对任务内材料、版本、已提供的页段、原文、数字和付款方向。仅在用户勾选后按当前案件、选材、任务和复核版本重验记录。检索缓存只在本任务内存使用。",
+          "pitfall": "检索片段、扫描文字和模型自报的核验标志均不能代替原文。已确认的反证必须保留相反含义。",
+          "anchors": [
+            "backend/task_case_evidence.py#verify_references",
+            "backend/task_case_scope.py#access",
+            "backend/task_case_context.py#reviewed_rows"
+          ],
+          "tests": [
+            "tests/test_case_workflows.py::WorkflowTests::test_fact_draft_cannot_be_its_own_source",
+            "tests/test_task_case_context.py::TestReviewedCase::test_preflight_and_delivery_agree",
+            "tests/test_task_case_context.py::TestReviewedCase::test_unrelated_fact_does_not_erase_confirmation_and_old_plans_cannot_revive_it",
+            "tests/test_task_case_context.py::TestReviewedCase::test_timeline_records_are_per_source_and_never_return_after_child_removal",
+            "tests/test_task_case_context.py::test_committed_agent_review_is_reusable_across_tasks_until_lawyer_rejects_it",
+            "tests/test_task_local_folders.py::test_repeated_forward_search_preserves_cached_tail_across_cursors",
+            "tests/test_case_workflows.py::WorkflowTests::test_same_receipt_across_native_and_agent_fact_check_and_timeline",
+            "tests/test_task_case_isolation.py::test_same_receipt_through_each_agent_transport",
+            "tests/test_task_case_context.py::TestReviewedCase::test_changed_file_or_lawyer_review_invalidates_preview",
+            "tests/test_task_local_folders.py::test_batch_search_reuses_native_pages_inside_one_scope_only",
+            "tests/test_case_workflows.py::WorkflowTests::test_agent_citation_is_bound_to_read_page_and_frozen_version"
+          ]
+        },
+        {
+          "id": "agent-task-legal-tools",
+          "when": "新任务请求本案专用、知识库引文核对或文书结构预览",
+          "requirement": "内嵌本案专用任务仅用隔离会话，按任务限制工具和写操作。核对文章须具备正文权限及本次命中。文书预览仅返回结构。",
+          "pitfall": "WorkBuddy 独立连接不受关联任务约束。本机法规快照只显示历史核对信息。禁止从其他案件、历史任务或文件路径补足权限。",
+          "anchors": [
+            "backend/task_case_context.py#actions",
+            "backend/task_legal_tools.py#verify_article"
+          ],
+          "tests": [
+            "tests/test_task_case_isolation.py::test_case_only_grant_limits_tools_and_checks_read_evidence",
+            "tests/test_task_legal_dispatch.py::WorkBuddyLegalDispatch::test_require_claim_then_bind_law_matches_to_this_task_until_expiry",
+            "tests/test_task_legal_tools.py::StructuralDraftPreview::test_headers_properties_identity_paths_and_body_are_never_returned"
+          ]
+        },
+        {
           "id": "workbuddy-handoff-resume",
           "when": "WorkBuddy 预填后刷新页面或本机服务重启",
           "requirement": "仅在原授权和有效期内接续，写入中断不得自动重放。第一次成功领取后尝试切回发起窗口。",
@@ -3240,6 +3416,23 @@
           ]
         },
         {
+          "id": "kimi-independent-grant",
+          "when": "在 AI 扩展任务中心接入 Kimi、切换账号、审批或撤销授权",
+          "requirement": "仅在独立授权有效时展示其他页面的 Kimi 选项。每次任务使用独立的 Kimi Code ACP 会话，仅提供本次获准的 Stella 工具，识别不提供工具。切换账号需重新授权。",
+          "pitfall": "已安装和已登录都不等于已授权。不同智能体不得互用任务、审批和历史，Kimi 不得沿用 Codex 原生权限。",
+          "anchors": ["backend/kimi_tasks.py#KimiTasks", "backend/kimi_profile.py#prepare_profile", "backend/kimi_client.py#Session", "backend/workbuddy_connector.py#provider_for"],
+          "tests": [
+            "tests/test_kimi_tasks.py::KimiTests::test_independent_grants_and_history",
+            "tests/test_kimi_tasks.py::KimiTests::test_revoke_pending_approval",
+            "tests/test_kimi_tasks.py::KimiTests::test_stale_identity_blocks_access_and_new_grants",
+            "tests/test_kimi_tasks.py::KimiTests::test_model_test_is_opt_in_and_isolated",
+            "tests/test_kimi_tasks.py::KimiTests::test_model_test_checks_grant_again_after_opening_the_session",
+            "tests/test_kimi_tasks.py::KimiTests::test_subscription_failure_is_safe_in_live_and_retained_tasks",
+            "tests/test_kimi_tasks.py::ErrorTests::test_auth_wrapper_is_not_a_login_diagnosis",
+            "tests/test_kimi_tasks.py::ProfileTests::test_profile_strips_hook_and_never_enables_default_tools"
+          ]
+        },
+        {
           "id": "agent-task-history",
           "when": "在任务与历史查找原对话、接续工作或打开操作涉及的文件和页面",
           "requirement": "按智能体和账号绑定任务及副本，先去重再翻页。只有可继续的原线程显示续聊。预填问答后由用户发送。文件位置仅按原回执标识和当前权限复核。",
@@ -3248,6 +3441,7 @@
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_history_omits_bound_tasks_before_paging_and_restores_expired_copies",
             "tests/test_codex_tasks.py::CodexTests::test_history_binds_only_resumable_tasks_and_searches_followups_without_tool_status",
+            "tests/test_kimi_tasks.py::KimiTests::test_independent_grants_and_history",
             "tests/test_workbuddy_connector.py::WorkBuddyConnectorTests::test_activity_file_targets_follow_stored_ids_and_grants_not_names_or_paths"
           ]
         },
@@ -3265,11 +3459,13 @@
         {
           "id": "codex-public-task-progress",
           "when": "Codex 任务中心显示执行进度和多轮对话",
-          "requirement": "只展示公开消息和工具状态，区分收到完成事件与结果未知。连续调用在页面分组，普通答复保留在交回处，聊天导出沿用原始下标。",
+          "requirement": "只展示公开消息和工具状态，区分收到完成事件与结果未知。连续调用在页面分组，普通答复保留在交回处，聊天导出沿用原始下标。原生工具摘要只随本机副本保存，限固定类别和动作、位置、已知状态与耗时，排除在分享、检索和导出之外。",
           "pitfall": "工具启动不代表成功。把正文置于对话之外会打乱追问顺序，原始命令、工具参数和输出不得复制到进度记录。",
-          "anchors": ["backend/codex_tasks.py#_end_tool", "frontend/workbuddy-tasks.js#chatLines"],
+          "anchors": ["backend/codex_tasks.py#_end_tool", "backend/task_results.py#snapshot", "frontend/workbuddy-tasks.js#chatLines", "frontend/workbuddy-tasks.js#renderTranscript"],
           "tests": [
             "tests/test_codex_tasks.py::CodexTests::test_public_tool_activity_and_message_phases",
+            "tests/test_codex_tasks.py::CodexTests::test_command_summaries_use_action_types_without_paths_or_arguments",
+            "tests/test_codex_tasks.py::CodexTests::test_local_process_snapshot_has_only_bounded_native_metadata",
             "tests/test_codex_tasks.py::CodexTests::test_result_position_survives_followups_and_progress_eviction"
           ]
         },
@@ -3541,12 +3737,20 @@
         }
       ],
       "source": [
+        "backend/task_case_context.py",
+        "backend/task_case_evidence.py",
+        "backend/task_legal_tools.py",
         "backend/workbuddy_connector.py",
         "backend/codex_client.py",
         "backend/codex_modes.py",
         "backend/codex_approvals.py",
         "backend/task_document_preview.py",
         "backend/codex_tasks.py",
+        "backend/kimi_client.py",
+        "backend/kimi_profile.py",
+        "backend/kimi_runtime.py",
+        "backend/kimi_setup.py",
+        "backend/kimi_tasks.py",
         "backend/task_results.py",
         "backend/task_result_storage.py",
         "backend/task_pdf_split.py",
@@ -3581,9 +3785,30 @@
         "backend/word_layout_routes.py",
         "backend/word_sample.py",
         "backend/word_sample_table.py",
+        "backend/word_sample_toc.py",
+        "backend/word_sample_numbering.py",
+        "backend/word_sample_sections.py",
+        "backend/word_sample_furniture.py",
+        "backend/word_sample_gaps.py",
+        "backend/word_sample_variants.py",
+        "backend/word_sample_notes.py",
+        "backend/word_sample_resources.py",
+        "backend/word_sample_artwork.py",
+        "backend/word_review_comments.py",
         "frontend/ai-task-center.js",
+        "frontend/task-center-settings.js",
+        "frontend/task-center-settings.css",
+        "frontend/task-pin-settings.js",
+        "frontend/task-pin-settings.css",
+        "frontend/task-model-settings.js",
+        "frontend/task-model-settings.css",
+        "frontend/task-pleading-settings.js",
         "frontend/filing-review.js",
         "frontend/codex-brand.png",
+        "frontend/kimi-brand.png",
+        "frontend/harness-brand.png",
+        "frontend/harness-tasks.js",
+        "frontend/pleading-plan.js",
         "backend/workbuddy_activity.py",
         "backend/workbuddy_quick.py",
         "backend/workbuddy_tasks.py",
@@ -3637,6 +3862,18 @@
       ],
       "data_source": [
         "GET /api/ai-task-center",
+        "POST /api/{agent}/tasks/pleading-presets for authorized, version-checked personal or opt-in shared libraries",
+        "GET/PUT/DELETE /api/kimi/settings",
+        "GET/PUT/DELETE /api/harness/settings",
+        "POST /api/harness/install, install-cancel and uninstall only for managed runtime files",
+        "POST /api/harness/auth, login, logout, check and test-model for official DeepSeek credentials",
+        "GET/POST /api/harness/tasks and POST /api/harness/tasks/{operation} including answer, continue, pause, resume, pleading-resplit, pleading-confirm",
+        "GET /api/harness/activity and POST /api/harness/activity/search",
+        "POST /api/kimi/install requires explicit local consent and grants no data permissions",
+        "POST /api/kimi/check and /api/kimi/login",
+        "POST /api/kimi/test-model requires a matching local grant and explicit consent for a fixed tool-free prompt",
+        "GET/POST /api/kimi/tasks and POST /api/kimi/tasks/{operation}",
+        "GET /api/kimi/activity and POST /api/kimi/activity/search",
         "GET/PUT/DELETE /api/codex/settings",
         "POST /api/codex/check and /api/codex/login",
         "GET/POST /api/codex/tasks and POST /api/codex/tasks/{operation}",
@@ -3669,6 +3906,10 @@
         "backend/main.py"
       ],
       "tests": [
+        "tests/test_task_case_context.py",
+        "tests/test_task_case_isolation.py",
+        "tests/test_task_legal_dispatch.py",
+        "tests/test_task_legal_tools.py",
         "tests/test_workbuddy_connector.py",
         "tests/test_task_local_folders.py",
         "tests/test_task_folder_drop.py",
@@ -3678,9 +3919,30 @@
         "tests/test_codex_tasks.py",
         "tests/test_task_document_preview.py",
         "tests/test_word_sample.py",
+        "tests/test_word_sample_toc.py",
+        "tests/test_word_sample_numbering.py",
+        "tests/test_word_sample_sections.py",
+        "tests/test_word_sample_furniture.py",
+        "tests/test_word_sample_pixels.py",
+        "tests/test_word_sample_gaps.py",
+        "tests/test_word_sample_variants.py",
+        "tests/test_word_sample_notes.py",
+        "tests/test_word_sample_resources.py",
+        "tests/test_word_sample_artwork.py",
+        "tests/test_word_sample_table.py",
         "tests/task_progress_ui.py",
         "tests/codex_tasks_ui.py",
         "tests/codex_app_server_local.py",
+        "tests/test_kimi_tasks.py",
+        "tests/test_kimi_setup.py",
+        "tests/test_harness_tasks.py",
+        "tests/test_harness_official.py",
+        "tests/test_harness_runtime.py",
+        "tests/harness_tasks_ui.py",
+        "tests/test_pleading_plan.py",
+        "tests/pleading_plan_ui.py",
+        "tests/kimi_tasks_ui.py",
+        "tests/kimi_acp_local.py",
         "tests/test_workbuddy_tasks.py",
         "tests/workbuddy_tasks_ui.py",
         "tests/task_workspace_pins_ui.py",
@@ -3689,6 +3951,8 @@
         "tests/test_pleadings.py",
         "tests/pleadings_ui.py",
         "tests/pleading_goals.js",
+        "tests/task_center_settings_ui.py",
+        "tests/task_model_settings_ui.py",
         "tests/test_case_workflows.py",
         "tests/case_hub_ui.js",
         "tests/test_workbuddy_actions.py",
@@ -3700,7 +3964,7 @@
         "tests/user_manual_ui.js",
         "tests/extension_settings_ui.js"
       ],
-      "compatibility": "Opt-in localhost connector, independent scopes, no cloud endpoint or data migration. Existing WorkBuddy entries are retained. Recent results support Markdown and the AI Word layout picker while keeping ZIP study packages. Codex uses separate opt-in grants and ephemeral local App Server threads. Local previews never start an agent. Results remain temporary by default. Saving a result grants no remote access. The optional stella-history stdio connector reads only individually shared Codex results or short-lived selections for new conversations. New content requires renewed consent. Only scoped Stella tools are exposed. Writes require confirmation. No automatic cross-agent fallback. The toolbar, welcome guide and settings reuse a local task tab. Opening the tab never authorizes a tool. Contextual entries prefill only. Case workflow actions create editable custom goals. Explicit workflow keys route results to matching case tabs without overwriting native drafts. Only explicit original selections enter recipient-specific review, with no native passage ranking or automatic whole-folder selection. Article study drafts pass the selected ID and title in memory. On submission, the article source requires article_details and supplies the selected text as task pages without enabling full-library search. The workspace accepts apex:workbuddy-draft v1 from the matching active same-origin tab and keeps pending input in memory. An ambiguous installation or an unreadable WorkBuddy configuration is surfaced to the user. Legacy grants keep their original scope. Newly selectable sources are off by default, validated against a public type enum and projected through fixed local queries. A read-only check distinguishes saved authorization from local registration without testing external trust. Bulk read authorization preserves existing write grants. The separate explicit full-access action saves all 11 read and 4 add scopes together. Direct shortcuts keep short fixed drafts. Per-agent quick action model defaults persist in local connector storage. A model-default operation changes only the selected shortcut and never starts a task. The task center passes a random identifier to WorkBuddy and supports whole-file handoff via X-Stella-Materials, with legacy page reads under the original grant. Isolated sessions receive bounded image and text batches without local path access. PDF splitting binds one picker selection to a task, validates continuous coverage and publishes a new sibling directory. Local directory links are separate from shared results. Result notices stay local. Drafts from the task center require browser confirmation before case creation. Case intake records only an explicit client selection or an explicit decision to leave it open. Case parties, profiles, native contact groups, numbers and claims commit together, with field counts in the receipt. Shared public legal links may use the existing article grant. Article writes require WorkBuddy summary and claims with verifiable quotes, or an explicit reason for no claims. URL previews return analysis_required until the same grant reads and submits the original. Unprocessed legacy writes get corrective feedback. WorkBuddy article analysis never invokes a configured Stella provider. The original sanitized web HTML stays local. The managed WorkBuddy launcher requires a source-verified outline and runs receipt-scoped BGE indexing using the shared local model. Older launchers retain local queuing. Missing models require explicit setup. Ambiguous materials require a decision in WorkBuddy. The four optional create permissions default off. Authorized writes execute immediately and reserve a per-grant operation ID before calling the business services. The local activity list is separate from the MCP grants and does not expose operation arguments. The existing article_details grant covers recent_articles in collection order. article_text accepts article_id or record_id. Registration recognizes directory aliases of the same runtime only. Schedule details expose next_offset without changing complete count results. The existing Stella library query routes retain their default behavior."
+      "compatibility": "Opt-in localhost connector, independent scopes, no cloud endpoint or data migration. Existing WorkBuddy entries are retained. Recent results support Markdown and the AI Word layout picker while keeping ZIP study packages. Codex uses separate opt-in grants and ephemeral local App Server threads. Kimi uses an independent, account-bound grant and a dedicated Kimi Code CLI profile with temporary ACP sessions and per-task Stella tools. DeepSeek Harness is opt-in and uses scoped local SDK processes, three official credential sources and account-bound history. A saved continuation has no previous attachments, pending decisions or tool access. New attachments require explicit selection. Only connected agents appear on related pages. Toolbar and settings show all supported brands when no agent is connected, otherwise only connected brands. Displaying a brand never enables an agent. Disconnecting an agent does not alter the other agents. Local previews never start an agent. Saved conversations default to local retention while access to input files remains temporary. Saving a result grants no remote access. The optional stella-history stdio connector reads only individually shared Codex results or short-lived selections for new conversations. New content requires renewed consent. Only scoped Stella tools are exposed. Writes require confirmation. No automatic cross-agent fallback. The toolbar, welcome guide and settings reuse a local task tab. Opening the tab never authorizes a tool. Contextual entries prefill only. Case workflow actions create editable custom goals. Explicit workflow keys route results to matching case tabs without overwriting native drafts. Only explicit original selections enter recipient-specific review, with no native passage ranking or automatic whole-folder selection. Article study drafts pass the selected ID and title in memory. On submission, the article source requires article_details and supplies the selected text as task pages without enabling full-library search. The workspace accepts apex:workbuddy-draft v1 from the matching active same-origin tab and keeps pending input in memory. An ambiguous installation or an unreadable WorkBuddy configuration is surfaced to the user. Legacy grants keep their original scope. Newly selectable sources are off by default, validated against a public type enum and projected through fixed local queries. A read-only check distinguishes saved authorization from local registration without testing external trust. Bulk read authorization preserves existing write grants. The separate explicit full-access action saves all 11 read and 4 add scopes together. Direct shortcuts keep short fixed drafts. Per-agent quick action model defaults persist in local connector storage. A model-default operation changes only the selected shortcut and never starts a task. The task center passes a random identifier to WorkBuddy and supports whole-file handoff via X-Stella-Materials, with legacy page reads under the original grant. Isolated sessions receive bounded image and text batches without local path access. PDF splitting binds one picker selection to a task, validates continuous coverage and publishes a new sibling directory. Local directory links are separate from shared results. Result notices stay local. Drafts from the task center require browser confirmation before case creation. Case intake records only an explicit client selection or an explicit decision to leave it open. Case parties, profiles, native contact groups, numbers and claims commit together, with field counts in the receipt. Shared public legal links may use the existing article grant. Article writes require WorkBuddy summary and claims with verifiable quotes, or an explicit reason for no claims. URL previews return analysis_required until the same grant reads and submits the original. Unprocessed legacy writes get corrective feedback. WorkBuddy article analysis never invokes a configured Stella provider. The original sanitized web HTML stays local. The managed WorkBuddy launcher requires a source-verified outline and runs receipt-scoped BGE indexing using the shared local model. Older launchers retain local queuing. Missing models require explicit setup. Ambiguous materials require a decision in WorkBuddy. The four optional create permissions default off. Authorized writes execute immediately and reserve a per-grant operation ID before calling the business services. The local activity list is separate from the MCP grants and does not expose operation arguments. The existing article_details grant covers recent_articles in collection order. article_text accepts article_id or record_id. Registration recognizes directory aliases of the same runtime only. Schedule details expose next_offset without changing complete count results. The existing Stella library query routes retain their default behavior."
     },
     {
       "id": "public-source-boundary",
@@ -3791,6 +4055,8 @@
           ],
           "tests": [
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_roles_are_local_descriptions_not_a_decision_on_truth",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_spaced_pdf_price_is_checked_without_rewriting_the_quote",
+            "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_spaced_price_keeps_sign_unit_and_number_boundaries",
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_same_amount_does_not_identify_a_contract_or_installment",
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_independent_evidence_must_concern_the_same_payment",
             "tests/test_evidence_semantics.py::EvidenceSemanticsTests::test_service_date_must_match_the_receipt_not_the_document_date",
@@ -4100,17 +4366,66 @@
           ]
         },
         {
+          "id": "word-sample-structure",
+          "when": "保存、重新识别或套用带标题、目录和分节的 Word 范本",
+          "requirement": "按大纲级别区分标题。目录只使用成稿标题与新书签。按结构匹配分节，分别还原首页、奇偶页与普通页的页眉页脚。手写与自动编号混排须先核对序列，合并表格不得覆盖新稿内容。按新稿的勾选值还原符号，文本框和兼容副本只读取一次。",
+          "pitfall": "旧目录条目不能参与正文统计。改稿后不得带入原案脚注、删除线、专用图文、域指令或旧页码。小数金额不可当作编号。重新识别须保留原版式引用并替换旧资源。",
+          "anchors": [
+            "backend/word_sample.py#finish_document",
+            "backend/word_sample.py#_request_lists",
+            "backend/word_sample_resources.py#bind",
+            "backend/word_sample_artwork.py#apply",
+            "backend/word_sample_toc.py#apply_toc",
+            "backend/word_sample_sections.py#restore_sections",
+            "backend/word_sample_gaps.py#restore_gaps",
+            "backend/word_sample_variants.py#plan_variants",
+            "backend/word_sample.py#structured_plan",
+            "backend/word_sample_table.py#select_table",
+            "backend/word_sample_notes.py#apply_notes",
+            "backend/word_sample_numbering.py#apply_body_lists",
+            "backend/word_sample_furniture.py#apply_furniture",
+            "backend/word_sample_numbering.py#apply_numbering"
+          ],
+          "tests": [
+            "tests/test_word_sample.py::WordSamples::test_relearn_complex_sample_and_export_through_saved_default",
+            "tests/test_word_sample_sections.py::test_nine_levels_dont_collapse_into_legal_roles_or_the_toc",
+            "tests/test_word_sample_sections.py::test_first_landscape_columns_do_not_leak_into_portrait_section",
+            "tests/test_word_sample_pixels.py::test_same_renderer_pixel_parity",
+            "tests/test_word_sample_resources.py::test_default_notes_are_local_and_bound_to_body",
+            "tests/test_word_sample_resources.py::test_edited_negation_does_not_inherit_old_strike_marks",
+            "tests/test_word_sample_variants.py::test_native_requests_with_typed_tail_and_decimal_amounts",
+            "tests/test_word_sample_table.py::test_full_grid_preserves_mixed_rectangles_without_repeating_text_or_hiding_edits",
+            "tests/test_word_sample_resources.py::test_toc_display_numbers_expire_on_reflow",
+            "tests/test_word_sample_resources.py::test_table_edits_and_relearn_do_not_reuse_private_parts",
+            "tests/test_word_sample_artwork.py::test_private_banner_and_zero_distance_footer_without_configured_logo",
+            "tests/test_word_sample_variants.py::test_consecutive_sections_with_only_blanks_keep_distinct_boundaries",
+            "tests/test_word_sample_variants.py::test_native_body_list_keeps_its_own_weight_and_highlight",
+            "tests/test_word_sample_variants.py::test_cover_then_directory_markers_are_one_anchor_in_both_exports",
+            "tests/test_word_sample_variants.py::test_role_edit_only_changes_the_edited_properties_in_mixed_paragraphs",
+            "tests/test_word_sample_sections.py::test_missing_middle_section_keeps_link_target_without_carrying_its_page_restart",
+            "tests/test_word_sample_table.py::test_inserted_table_does_not_lose_later_column_design",
+            "tests/test_word_sample_notes.py::test_fresh_native_notes_keep_measured_layout_and_separate_evidence",
+            "tests/test_word_sample_gaps.py::test_page_breaks_before_text_after_text_and_in_separate_paragraphs",
+            "tests/test_word_sample_table.py::test_repeated_report_tables_keep_column_fonts_box_and_widths",
+            "tests/test_word_sample_toc.py::test_new_bookmarks_native_toc_and_pageref_are_bound_to_the_new_document",
+            "tests/test_word_sample_furniture.py::WordFurniture::test_header_footer_variants_and_fields_in_saved_layout",
+            "tests/test_word_sample_numbering.py::HeadingNumbers::test_new_numbering_sequence_and_toc_prefixes"
+          ]
+        },
+        {
           "id": "word-citation-delivery",
           "when": "下载问答或单份 Markdown 制品为 Word",
           "requirement": "正文保留一次，规则表格转为原生表格。依据留在引用位置，文末列明对应摘录及可用出处。",
-          "pitfall": "不能清空依据列，不能借用其他制品的出处或伪造原件位置。",
+          "pitfall": "不能清空依据列、借用其他制品的出处或伪造原件位置。未匹配的原始标记保留，核验提示进入 Word 批注，禁止插入正文或表格。",
           "anchors": [
             "backend/ask_export_rendering.py#_word_answer",
+            "backend/word_review_comments.py#separate_review_notices",
             "backend/ai_artifacts.py#markdown_table",
             "backend/ai_artifacts.py#ensure_requested_document"
           ],
           "tests": [
             "tests/test_ai_artifacts.py::ArtifactTests::test_word_artifact_retains_editable_rows_and_only_its_own_citations",
+            "tests/test_ai_ask_exports.py::AiAskExportTests::test_word_comments_leave_original_citations_bold_and_table_runs_intact",
             "tests/test_ai_ask_exports.py::AiAskExportTests::test_word_uses_located_article_quote_and_avoids_duplicate_document",
             "tests/test_ai_artifacts.py::ArtifactTests::test_descriptive_document_request_keeps_body_once",
             "tests/test_ai_artifacts.py::ArtifactTests::test_empty_or_bare_file_claim_is_not_a_success",
@@ -4159,6 +4474,16 @@
         "backend/ask_export_rendering.py",
         "backend/word_sample.py",
         "backend/word_sample_table.py",
+        "backend/word_sample_toc.py",
+        "backend/word_sample_numbering.py",
+        "backend/word_sample_sections.py",
+        "backend/word_sample_furniture.py",
+        "backend/word_sample_gaps.py",
+        "backend/word_sample_variants.py",
+        "backend/word_sample_notes.py",
+        "backend/word_sample_resources.py",
+        "backend/word_sample_artwork.py",
+        "backend/word_review_comments.py",
         "backend/ask_calculation_review.py",
         "backend/ask_intent.py",
         "backend/ask_routing.py",
@@ -4231,6 +4556,17 @@
         "tests/test_ask_boundaries.py",
         "tests/test_ai_artifacts.py",
         "tests/test_word_sample.py",
+        "tests/test_word_sample_toc.py",
+        "tests/test_word_sample_numbering.py",
+        "tests/test_word_sample_sections.py",
+        "tests/test_word_sample_furniture.py",
+        "tests/test_word_sample_pixels.py",
+        "tests/test_word_sample_gaps.py",
+        "tests/test_word_sample_variants.py",
+        "tests/test_word_sample_notes.py",
+        "tests/test_word_sample_resources.py",
+        "tests/test_word_sample_artwork.py",
+        "tests/test_word_sample_table.py",
         "tests/test_ai_ask_exports.py"
       ],
       "compatibility": "Combined ask supports knowledge, Fada, files and public cases with unified citations. Knowledge and case-file evidence is divided into contiguous citation spans; older saved citations remain readable but may only identify a broad excerpt. Case-file citations open an in-app preview with PDF page navigation or Word table and paragraph locations. Reused Word references can target distinct verbatim quotes in one source span. Legacy excerpts and nearby fields are labeled separately. Ambiguous or missing matches keep the original available for review. A single-answer Word export contains clean answer prose without citation markers or a source appendix, uses the saved firm logo in the header when available, and defaults to the bound case's Stella办案成果 folder with an alternate save location. Source citations remain available in the original answer. AI output remains excluded from whole-folder research; downloaded materials keep their existing locations. Case hub opens before a timeline exists. It prefers completed timeline paths, falls back to smart folder retrieval without a timeline, and uses knowledge_only with a notice for known unavailable folders or too many paths. Case hub explicitly adds opt-in case and legal MCPs, extracts search issues from selected case materials first, and defaults to the bound folder. The whole-folder sentinel selects a deferred scope of any file count. Relative paths ending in / select recursive directories and may be combined with individual files. This deferred union is validated per question and restricts the inventory, cache lookup, citations and OCR grants. The root sentinel must stand alone. case_read_mode defaults to smart and accepts full for explicit full review. The server reports actual coverage and accepts cloud OCR only with a single-use case_ocr_grant for the listed pages and unchanged files. Smart retrieval can report local_shape_pages for transient thumbnail comparisons. These only guide selection within the existing visual budget. Direct and combined answers preserve citations when withdrawing a clearly unsupported speaker attribution. Explicit attachments keep their existing limits and consent path. Knowledge-pack export uses full stored originals for all lexical matches, one Word document per item, with a coverage caveat. Retrieval is bounded and not a guarantee of exhaustive relevant results. Other MCP modes retain their existing isolation behavior. Direct AI enhancement may select the entire bound folder. A vision-capable selected/default model receives scanned pages directly; combined answers and knowledge packages do not silently omit them. Model transcriptions are explicitly unverified; OCR retains consent for nonvisual models. The explicit web source adds general web retrieval to the existing knowledge, Fada and file combinations, with attributed source links and no implicit network access in local-only mode. Optional applicable case preset/stance metadata supplements the original text. Structured public and professional citations retain case identification and verification metadata. Candidate-only cards remain accessible and carry an explicit citation_status in the existing citation payload. Restrictive case scope also applies to fallback results."

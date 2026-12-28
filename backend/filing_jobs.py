@@ -231,7 +231,7 @@ def _execution_revision(row: Any) -> str:
 
 def _workbuddy_job(row) -> bool:
     """The server assigns this namespace. It survives manual field edits and retries."""
-    return str(row["real_path"]).startswith(("workbuddy:", "execution:workbuddy:", "codex:", "execution:codex:"))
+    return str(row["real_path"]).startswith(("workbuddy:", "execution:workbuddy:", "codex:", "execution:codex:", "kimi:", "execution:kimi:", "harness:", "execution:harness:"))
 
 
 def _job_dict(conn: Any, row: Any, *, recover_reason: bool = False) -> dict[str, Any]:

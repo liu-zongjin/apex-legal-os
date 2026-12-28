@@ -306,7 +306,7 @@ def _application_reasons(facts, task, materials, transcripts):
                 or _pleading_kind("", texts.get(i, "")) == "execution"):
             has_application = True
         if i in visual and (not complete or not execution._execution_reason_section(text)[0]):
-            text, method = texts.get(i, ""), "codex" if "codex" in task else "workbuddy"
+            text, method = texts.get(i, ""), task.get("agent", "workbuddy")
             complete = bool(text)
         documents[item["path"]] = dict(text=text, complete=complete, read_method=method)
     _check(has_application or not re.search(r"执行异议之诉(?:一案)?$", re.sub(r"\s+", "", facts.get("case_name", ""))),
@@ -526,7 +526,7 @@ def save(get_db, task, draft):
         facts = execution_draft_facts(facts)
     stamp = civil._now()
     root = Path(source["folder"])
-    agent = "Codex" if "codex" in task else "WorkBuddy"
+    agent = task.get("agent", "").capitalize() or "WorkBuddy"
     key = ("execution:" if enforce else "") + agent.lower() + ":" + task["id"]
     with get_db() as conn:
         # Profiles are consulted locally only after approval. Never send them back to the agent.

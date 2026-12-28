@@ -324,8 +324,8 @@
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
 <script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
   <link rel="stylesheet" href="/static/apex-cause-picker.css?v=2">
-  <link rel="stylesheet" href="/static/task-progress.css?v=58da5a05b048fc9b">
-  <script src="/static/task-progress.js?v=24470de52d69b33a"></script>
+  <link rel="stylesheet" href="/static/task-progress.css?v=cd738ea81ae89c7a">
+  <script src="/static/task-progress.js?v=f54f8eb905f7d38a"></script>
   <script src="/static/filing-review.js?v=d93d8b66e7e70c98"></script>
   <script src="/static/apex-cause-picker.js?v=4"></script>
   <link rel="stylesheet" href="/static/apex-tribunal-picker.css?v=1">
@@ -348,8 +348,8 @@
     .empty-prompt { text-align: center; }
   </style>
   <link rel="stylesheet" href="/static/styles/automation-filing.css">
-  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=31e77b51d075fe59">
-  <script defer src="/static/workbuddy-entry.js?v=c423c2e03cbe0395"></script>
+  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=1ae5a31c86bdeea4">
+  <script defer src="/static/workbuddy-entry.js?v=c31fcd1f7db47004"></script>
   <script defer src="/static/mobile-layout.js?v=2026122701" data-page="automation-filing" data-sheet="tools"></script>
 </head>
 <body>
@@ -801,7 +801,8 @@
         ? `<small>${basisSource?.document?`类别依据来自《${esc(basisSource.document)}》`:'根据执行依据文书案号识别类别'}</small>`:'';
       const reasonSource=f.execution_reason_manually_edited?'':(f.execution_reason_source?.document||ai.field_sources?.execution_reason?.document);
       const localOcr=f.execution_reason_source?.read_method==='local_ocr';
-      const reasonHint=f.execution_reason_issue||((f.execution_reason&&reasonSource)?`事实与理由来自《${reasonSource}》${localOcr?'（本机 OCR，请核对原文）':f.execution_reason_source?.read_method==='workbuddy'?'（WorkBuddy 转录，请核对原文）':f.execution_reason_source?.read_method==='codex'?'（Codex 转录，请核对原文）':''}`:'');
+      const transcriber=StellaTaskProgress.agentNames[f.execution_reason_source?.read_method];
+      const reasonHint=f.execution_reason_issue||((f.execution_reason&&reasonSource)?`事实与理由来自《${reasonSource}》${localOcr?'（本机 OCR，请核对原文）':transcriber?`（${transcriber} 转录，请核对原文）`:''}`:'');
       const legacyReason=f.execution_reason_legacy_draft&&f.execution_reason_legacy_draft!==f.execution_reason
         ? `<details class="wide execution-documents" id="legacyExecutionReason"><summary>升级前保存的执行理由</summary><label>核对原件后，可将需要保留的内容填入上方执行理由<textarea readonly aria-label="升级前保存的执行理由">${esc(f.execution_reason_legacy_draft)}</textarea></label></details>`:'';
       $('review').innerHTML=`${preflight}<section class="form-section" id="executionCase"><h3>案件与执行依据</h3><div class="facts">${field('execCaseName','案件名称',f.case_name,false,job.suggested_case_name||'留空时按当事人生成')}${field('execCourt','执行法院',f.court_name)}${field('execBasisType','执行依据类别',f.basis_type,false,'',basisHint)}${field('execBasisNumber','原审案号',f.basis_number)}${field('execBasisIssuer','作出执行依据单位',f.basis_issuer)}${field('execBasisDocumentNumber','执行依据文书文号',f.basis_document_number)}</div></section><section class="form-section" id="executionClaims"><h3>请求与标的</h3><div class="facts">${field('execRequest','执行请求',f.request,true)}${field('execReason','执行理由',f.execution_reason,true,'',reasonHint?`<small id="execReasonSource">${esc(reasonHint)}</small>`:'')}${legacyReason}${field('execTargetTypes','执行标的类型（多项以顿号分隔）',f.target_types)}${field('execAmount','申请执行标的金额（元）',f.monetary_amount)}${field('execBehavior','申请执行标的行为',f.target_behavior,true)}${field('execRights','申请执行标的财产权利',f.target_property_rights,true)}${field('execMovable','执行标的动产',f.target_movable,true)}${field('execImmovable','执行标的不动产',f.target_immovable,true)}</div></section>${partyCards('plaintiffs','申请执行人',(f.applicants||[]).map(x=>typeof x==='string'?{name:x}:x))}${partyCards('defendants','被执行人',(f.respondents||[]).map(x=>typeof x==='string'?{name:x}:x))}<section class="form-section" id="executionRepresentation"><h3>代理与送达</h3><div class="facts"><label>申请人身份/代理方式<select id="execRepresentationMode"><option value="unknown">待核对</option><option value="lawyer_agent" ${!f.representation_mode||f.representation_mode==='unknown'||f.representation_mode==='lawyer_agent'?'selected':''}>律师代理</option><option value="legal_representative" ${f.representation_mode==='legal_representative'?'selected':''}>法定代表人</option><option value="employee_agent" ${f.representation_mode==='employee_agent'?'selected':''}>员工代理</option><option value="self" ${f.representation_mode==='self'?'selected':''}>当事人本人</option></select></label><label>复用送达信息<select id="executionServiceProfile" onchange="applyServiceContact(this.value)"><option value="">选择已保存的送达信息</option>${(referenceData.service_contacts||[]).map((item,index)=>`<option value="${index}">${esc(item.mobile)} · ${esc(item.address)}</option>`).join('')}</select></label><label>送达手机号码<input id="serviceMobile" value="${esc(service.mobile||'')}"></label><label>送达地址<input id="serviceAddress" value="${esc(service.address||'')}"></label>${defaultService?'<small class="wide">已带入 Stella 保存的送达资料，请按本案需要核对。</small>':''}</div><div id="executionAgents">${(f.agents?.length?f.agents:[{}]).map((a,i)=>executionAgentCard(a,i)).join('')}</div><button type="button" onclick="addExecutionAgent()">添加代理人</button></section>${renderExecutionPaymentAccount(f.payment_account)}<section class="form-section" id="executionMaterials" tabindex="-1"><h3>材料</h3>${materials.map((m,i)=>`<label class="material"><input type="checkbox" data-material="${i}" ${m.selected?'checked':''} ${m.readable?'':'disabled data-permanent-disabled'}><div><strong>${esc(m.name)}</strong><small>${esc(m.relative_path||'')}</small></div><span class="chip">${esc(m.category==='other'&&m.label!=='内部审批表'?'未归类':m.label||m.category)}</span></label>`).join('')}${warnings.map(w=>`<div class="warn">${esc(w)}</div>`).join('')}</section>${recognition}`;
@@ -916,7 +917,7 @@
       return {...a,document_type:'居民身份证',document_number:profile.document_number,_fromAgentLibrary:true};
     }
     function connectorReview(){
-      return ['Codex','WorkBuddy'].includes(job?.ai?.model)&&job.status==='review_ready'&&!job.localEdits&&
+      return Object.values(StellaTaskProgress.agentNames).includes(job?.ai?.model)&&job.status==='review_ready'&&!job.localEdits&&
         !job.confirmed_at&&!job.facts?.api_draft_id&&!job.facts?.execution_run?.draft_id;
     }
     function civilReviewFacts(f,sources){
@@ -1552,7 +1553,7 @@
       $('review').closest('.main').classList.toggle('execution-workspace',execution);
       $('filingReviewTitle').textContent=job?.facts?.case_name||job?.suggested_case_name||(execution?'核对申请执行信息':'核对一审立案信息');
       $('filingReviewTitle').title=$('filingReviewTitle').textContent;
-      const fromBuddy=['WorkBuddy','Codex'].includes(job?.ai?.model)&&sameFilingScope();
+      const fromBuddy=Object.values(StellaTaskProgress.agentNames).includes(job?.ai?.model)&&sameFilingScope();
       $('reviewSubtitle').textContent=(fromBuddy?job.ai.model+' 回填 · ':'')+(execution?'申请执行':'一审民商事诉讼')+' · '+(job?.facts?.court_name||'立案信息');
       $('railLabel').textContent=has?folderName+' · '+job.materials.length+' 份':sourcePath?folderName:'查看立案任务';
       shell.classList.toggle('is-empty',!has);
@@ -2860,7 +2861,7 @@
           await referenceReady;
           if(sequence!==taskViewSequence||!frame.stellaTask)return;
           if(latest.id!==id)throw new Error('请核对本地立案任务。');
-          const author = frame.stellaTask.agent==='codex'?'Codex':'WorkBuddy';
+          const author = StellaTaskProgress.agentNames[frame.stellaTask.agent];
           parent.StellaFinishFilingTask(frame,id);
           clearView();
           filingProgress=null;

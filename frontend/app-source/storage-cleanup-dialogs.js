@@ -13,7 +13,7 @@ async function showExportFilesModal() {
   overlay.className = 'storage-export-overlay';
   overlay.innerHTML = `<section role="dialog" aria-modal="true" aria-labelledby="storage-export-title" class="storage-export-dialog">
     <div class="storage-export-head"><strong id="storage-export-title">导出文件 · 完整明细</strong><button class="storage-action-btn" data-action="close">关闭</button></div>
-    <p>包括应用打包副本、发布压缩包、验收截图、检查记录及业务导出。下载后可用本机应用查看；删除会移除本机这一份文件，已保存到其它位置的副本不受影响。应用包内文件建议按完整目录核对，避免误删仍需使用的发布副本。</p>
+    <p>包括应用打包副本、发布压缩包、验收截图、检查记录及业务导出。可预览或打开所在目录；删除会移除本机这一份文件，已保存到其它位置的副本不受影响。应用包内文件建议按完整目录核对，避免误删仍需使用的发布副本。</p>
     <div class="storage-export-toolbar"><input type="search" aria-label="搜索导出文件" placeholder="搜索文件名、路径或用途"><button class="storage-action-btn" data-action="csv">下载完整清单</button><button class="storage-action-btn" data-action="refresh">刷新</button></div>
     <div data-role="summary" role="status">正在读取完整文件列表…</div>
     <div class="storage-export-list" data-role="list"></div>
@@ -44,7 +44,7 @@ async function showExportFilesModal() {
     $('[data-action="csv"]').disabled = !ready || busy;
     $('[data-action="select"]').disabled = !ready || busy;
     $('[data-action="refresh"]').disabled = busy;
-    $('[data-role="list"]').innerHTML = visible.map(f => `<div class="storage-export-row"><input type="checkbox" aria-label="选择 ${escapeHtml(f.name)}" data-name="${escapeHtml(f.name)}" ${selected.has(f.name)?'checked':''} ${busy?'disabled':''}><div><strong>${escapeHtml(f.name.split('/').pop())}</strong><div class="storage-export-path">outputs/${escapeHtml(f.name)}</div><small>${escapeHtml(f.purpose)} · ${escapeHtml(f.modified)}</small></div><div><strong>${escapeHtml(f.size_fmt)}</strong><a class="storage-action-btn" href="/api/storage/exports/download?name=${encodeURIComponent(f.name)}" download>下载查看</a></div></div>`).join('') || '<p>没有匹配文件</p>';
+    $('[data-role="list"]').innerHTML = visible.map(f => `<div class="storage-export-row"><input type="checkbox" aria-label="选择 ${escapeHtml(f.name)}" data-name="${escapeHtml(f.name)}" ${selected.has(f.name)?'checked':''} ${busy?'disabled':''}><div><strong>${escapeHtml(f.name.split('/').pop())}</strong><div class="storage-export-path">outputs/${escapeHtml(f.name)}</div><small>${escapeHtml(f.purpose)} · ${escapeHtml(f.modified)}</small>${storageFileActions('outputs', f)}</div><div><strong>${escapeHtml(f.size_fmt)}</strong><a class="storage-action-btn" href="/api/storage/exports/download?name=${encodeURIComponent(f.name)}" download>下载查看</a></div></div>`).join('') || '<p>没有匹配文件</p>';
   }
   async function load() {
     try {
@@ -145,7 +145,7 @@ function showTemporaryFilesModal() {
         ${row.cleanable ? `<input type="checkbox" data-index="${index}" aria-label="选择 ${escapeHtml(row.name)}" ${selected.has(row.name) ? 'checked' : ''} ${busy ? 'disabled' : ''}>` : '<span aria-hidden="true">—</span>'}
         <div><strong>${escapeHtml(row.title)} · ${label}</strong><div class="storage-export-path">${escapeHtml(row.name)}</div>
         <p>${escapeHtml(row.recommendation)}</p><p>清理影响：${escapeHtml(row.impact)}</p>
-        <small>${row.count} 个文件 · 最近修改 ${escapeHtml(new Date(row.modified_at * 1000).toLocaleString('zh-CN'))}</small></div>
+        <small>${row.count} 个文件 · 最近修改 ${escapeHtml(new Date(row.modified_at * 1000).toLocaleString('zh-CN'))}</small>${storageFileActions('temp_files', row)}</div>
         <div><strong>${escapeHtml(row.size_fmt)}</strong>${row.disk_size !== row.size ? `<small>整项 ${escapeHtml(row.disk_size_fmt)}<br>含另列缓存或日志</small>` : ''}</div></label>`;
     }).join('') || '<p>没有匹配的临时文件。</p>';
     overlay.querySelector('[data-pagination]').innerHTML = `<span>${filtered.length} 项 · 第 ${page + 1} / ${pages} 页</span><button class="storage-action-btn" data-page="-1" ${page === 0 ? 'disabled' : ''}>上一页</button><button class="storage-action-btn" data-page="1" ${page + 1 === pages ? 'disabled' : ''}>下一页</button>`;
@@ -209,23 +209,95 @@ function showTemporaryFilesModal() {
   render(); overlay.querySelector('button')?.focus();
 }
 
+function storageFileActions(category, file) {
+  if (!file.revealable && !file.previewable) return '';
+  const name = escapeHtml(file.name.split('/').pop());
+  return `<span class="storage-file-actions" data-category="${escapeHtml(category)}" data-file-id="${escapeHtml(file.id)}"
+      data-revision="${escapeHtml(file.revision)}" data-file-name="${name}">
+    ${file.previewable ? `<button type="button" data-inspect="preview" aria-label="预览 · ${name}" onclick="inspectStorageFile(event)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>预览</button>` : ''}
+    ${file.revealable ? `<button type="button" data-inspect="reveal" aria-label="打开所在目录 · ${name}" onclick="inspectStorageFile(event)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7V5a1 1 0 0 1 1-1h6l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7Zm0 2h20"/></svg>打开所在目录</button>` : ''}
+    <span role="alert"></span>
+  </span>`;
+}
+
+function inspectStorageFile(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const trigger = event.currentTarget;
+  const group = trigger.closest('.storage-file-actions');
+  const {category, fileId: id, revision, fileName: name} = group.dataset;
+  const file = {category, id, revision};
+  const feedback = group.querySelector('[role=alert]');
+  feedback.textContent = '';
+  const folder = group.querySelector('[data-inspect=reveal]');
+  async function reveal() {
+    if (folder.disabled) return;
+    folder.disabled = true;
+    try {
+      await fetchStorageJson('/api/storage/reveal', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(file)
+      });
+    } catch (error) {
+      feedback.textContent = error.message || '无法打开所在目录，请刷新后重试。';
+    } finally {
+      folder.disabled = false;
+    }
+  }
+  if (trigger === folder) return reveal();
+  if (!window.ApexAttachmentPreview) {
+    feedback.textContent = '预览组件未加载，请刷新页面或打开所在目录。';
+    return;
+  }
+  ApexAttachmentPreview.open({url: '/api/storage/preview?' + new URLSearchParams(file),
+    name, trigger, reveal: folder ? reveal : null});
+}
+
 function showStorageFileDetails(raw, opener = document.activeElement) {
   const item = storageDataCache?.items?.find(entry => entry.raw === raw);
   if (!item) return;
-  document.getElementById('storage-file-details')?.remove();
-  const review = raw === 'review_artifacts' && item.kind !== 'system';
-  const files = item.files || [];
-  const remote = item.file_pages && !files.length;
+  if (document.getElementById('storage-file-details')) return;
+  const managed = item.manual_files || item.kind === 'rebuildable';
   const overlay = document.createElement('div');
   overlay.id = 'storage-file-details';
   overlay.className = 'storage-export-overlay';
+  overlay.innerHTML = `<section role="dialog" aria-modal="true" aria-labelledby="storage-detail-title" class="storage-export-dialog storage-details">
+    <div class="storage-export-head"><strong id="storage-detail-title">${escapeHtml(item.name)} · ${escapeHtml(item.size_fmt)}</strong>
+      <button type="button" id="storage-detail-close" class="btn-icon" aria-label="关闭明细"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
+    <div class="storage-managed"></div>
+  </section>`;
+  let busy = false;
+  const close = () => {
+    if (busy) return;
+    overlay.remove();
+    opener?.focus({preventScroll: true});
+  };
+  overlay.querySelector('#storage-detail-close').onclick = close;
+  overlay.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+    if (event.key === 'Tab') {
+      const controls = [...overlay.querySelectorAll('button:enabled,input:enabled')].filter(node => node.getClientRects().length);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault(); (event.shiftKey ? last : first).focus();
+      }
+    }
+  });
+  const host = overlay.querySelector('.storage-managed');
+  if (managed) {
+    document.body.appendChild(overlay);
+    overlay.querySelector('#storage-detail-close').focus();
+    return manageStorageFiles(host, item, close, value => { busy = value; });
+  }
+  const review = raw === 'review_artifacts' && item.kind !== 'system';
+  const files = item.files || [];
+  const remote = item.file_pages && !files.length;
   const breakdown = item.breakdown || [];
   const remainder = (item.size || 0) - breakdown.reduce((n, row) => n + row.size, 0);
   const sources = breakdown.map(row => `<span>${escapeHtml(row.name)} · ${row.count} 个 <b>${formatStorageBytes(row.size)}</b></span>`);
   if (sources.length && remainder > 0) sources.push(`<span>其余文件 <b>${formatStorageBytes(remainder)}</b></span>`);
-  overlay.innerHTML = `<section role="dialog" aria-modal="true" aria-labelledby="storage-detail-title" class="storage-export-dialog storage-details">
-    <div class="storage-export-head"><strong id="storage-detail-title">${escapeHtml(item.name)} · ${escapeHtml(item.size_fmt)}</strong>
-      <button type="button" id="storage-detail-close" class="btn-icon" aria-label="关闭明细"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
+  host.outerHTML = `
     <p>${escapeHtml(item.desc)}${review ? '' : '。仅供查看。'}</p>
     ${sources.length ? `<div class="storage-sources">${sources.join('')}</div>` : ''}
     ${remote ? `<form class="storage-export-toolbar"><input type="search" placeholder="输入文件名或路径" aria-label="搜索文件名或路径" maxlength="256">
@@ -237,29 +309,13 @@ function showStorageFileDetails(raw, opener = document.activeElement) {
       <button type="button" class="storage-action-btn" data-page="1" disabled>下一页</button>` : ''}
       ${review ? '<button type="button" class="storage-action-btn" id="storage-detail-delete">删除所选截图</button>' : ''}
     </div>
-  </section>`;
+  `;
   const list = overlay.querySelector('[data-files]');
   const feedback = overlay.querySelector('#storage-detail-feedback');
   const search = overlay.querySelector('input[type=search]');
   const deleteButton = overlay.querySelector('#storage-detail-delete');
   const pagination = overlay.querySelectorAll('[data-page]');
-  let page = 1, term = '', busy = false, loading = false;
-  const close = () => {
-    if (busy) return;
-    overlay.remove();
-    opener?.focus({preventScroll: true});
-  };
-  overlay.querySelector('#storage-detail-close').onclick = close;
-  overlay.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-    if (event.key === 'Tab') {
-      const controls = [...overlay.querySelectorAll('button:enabled,input:enabled')];
-      const first = controls[0], last = controls[controls.length - 1];
-      if (document.activeElement === (event.shiftKey ? first : last)) {
-        event.preventDefault(); (event.shiftKey ? last : first).focus();
-      }
-    }
-  });
+  let page = 1, term = '', loading = false;
   async function load(number) {
     if (loading || busy) return;
     loading = true;
@@ -282,9 +338,9 @@ function showStorageFileDetails(raw, opener = document.activeElement) {
       } finally { submit.disabled = loading = false; }
     }
     page = number;
-    list.innerHTML = rows.map((file, index) => `<label>
+    list.innerHTML = rows.map((file, index) => `<div class="storage-detail-row"><label>
       ${review && file.cleanable ? `<input type="checkbox" data-index="${index}" aria-label="选择 ${escapeHtml(file.name)}">` : ''}
-      <span>${escapeHtml(file.name)}</span><b>${escapeHtml(file.size_fmt)}</b></label>`).join('') || '没有匹配文件';
+      <span>${escapeHtml(file.name)}</span><b>${escapeHtml(file.size_fmt)}</b></label>${storageFileActions(raw, file)}</div>`).join('') || '没有匹配文件';
     list.scrollTop = 0;
     if (remote || pages > 1) {
       feedback.textContent = `${count} 个文件 · ${formatStorageBytes(size)} · 第 ${page} / ${pages} 页`;
@@ -327,6 +383,174 @@ function showStorageFileDetails(raw, opener = document.activeElement) {
   overlay.querySelector('#storage-detail-close').focus();
 }
 
+// A selection belongs to the preview that produced its revisions. Never carry
+// hidden selections across filters, refreshes or an unsuccessful deletion.
+async function manageStorageFiles(host, item, close, setBusy) {
+  const category = item.raw;
+  const rebuild = item.kind === 'rebuildable';
+  const backup = ['private_backups', 'maintenance_backups'].includes(category);
+  const find = selector => host.querySelector(selector);
+  const retry = message => {
+    host.innerHTML = `<p role="alert">${escapeHtml(message)}</p>
+      <button type="button" class="storage-action-btn">重新读取明细</button>`;
+    find('button').onclick = () => manageStorageFiles(host, item, close, setBusy);
+    find('button').focus();
+  };
+  host.innerHTML = '<p role="status">正在读取明细…</p>';
+  let preview;
+  try {
+    preview = await fetchStorageJson('/api/storage/files?' + new URLSearchParams({category, manage: 'true'}));
+  } catch (error) {
+    if (host.isConnected) retry(error.message);
+    return;
+  }
+  if (!host.isConnected) return;
+  if (preview.blocked_reason) {
+    retry(preview.blocked_reason);
+    return;
+  }
+  const files = preview.files || [];
+  const sources = new Map();
+  if (category === 'private_backups') {
+    for (const file of files) sources.set(file.group, (sources.get(file.group) || 0) + file.size);
+  }
+  const warning = rebuild ? preview.warning : backup
+    ? '删除后无法再用所选备份恢复数据。请确认其他备份可用，或已不再需要这些历史版本。'
+    : '所选文件将永久删除，关联记录可能无法再打开原文件。请确认已另存所需材料。';
+  const day = row => {
+    if (row.backup_time) return row.backup_time.slice(0, 10);
+    const local = new Date(row.mtime * 1000);
+    return [local.getFullYear(), String(local.getMonth() + 1).padStart(2, '0'), String(local.getDate()).padStart(2, '0')].join('-');
+  };
+  host.innerHTML = `
+    <p data-note></p>
+    <div class="storage-manual-filters">
+      ${sources.size > 1 ? `<div class="storage-manual-groups" role="group" aria-label="按来源筛选">
+        ${[...sources].sort((a,b) => b[1]-a[1]).map(([name, size]) =>
+          `<button type="button" class="storage-tab" aria-pressed="false" data-group="${escapeHtml(name)}">${escapeHtml(name)} · ${formatStorageBytes(size)}</button>`).join('')}
+      </div>` : ''}
+      <input type="search" aria-label="搜索文件名或来源" placeholder="搜索文件名或来源">
+      <label>起始日期<span><input type="date" aria-label="起始日期"><span aria-hidden="true">不限</span></span></label>
+      <label>至<span><input type="date" aria-label="结束日期"><span aria-hidden="true">不限</span></span></label>
+    </div>
+    <div class="storage-export-toolbar">
+      <button type="button" class="storage-action-btn" data-all>全选筛选结果</button>
+      <span data-count></span>
+      <button type="button" class="storage-action-btn" data-prev>上一页</button>
+      <button type="button" class="storage-action-btn" data-next>下一页</button>
+    </div>
+    <div class="storage-export-list" data-files></div>
+    <div class="storage-export-toolbar">
+      <span role="status" data-summary></span>
+      <button type="button" class="storage-action-btn" data-action="delete"></button>
+      <button type="button" class="storage-action-btn" data-back>返回修改</button>
+    </div>`;
+  const list = find('[data-files]'), note = find('[data-note]'), filters = find('.storage-manual-filters');
+  const [search, start, end] = filters.querySelectorAll('input');
+  const all = find('[data-all]'), back = find('[data-back]'), action = find('[data-action=delete]');
+  const prev = find('[data-prev]'), next = find('[data-next]');
+  let matches = files, page = 0, reviewing = false;
+  const selected = new Set();
+  const total = rows => formatStorageBytes(rows.reduce((sum, row) => sum + row.size, 0));
+  function update() {
+    const chosen = rebuild ? files : [...selected];
+    all.disabled = !matches.some(row => row.cleanable);
+    all.textContent = selected.size && matches.every(row => !row.cleanable || selected.has(row)) ? '取消全选' : '全选筛选结果';
+    action.disabled = !chosen.length || (rebuild && !preview.revision);
+    find('[data-summary]').textContent = rebuild ? `当前占用 ${formatStorageBytes(preview.size)}` :
+      `已选 ${chosen.length} 项 · ${total(chosen)}`;
+  }
+  function render() {
+    const rows = reviewing && !rebuild ? matches.filter(row => selected.has(row)) : matches;
+    const pages = Math.max(1, Math.ceil(rows.length / 50));
+    filters.hidden = all.hidden = reviewing || rebuild;
+    back.hidden = !reviewing;
+    action.textContent = reviewing ? (rebuild ? '确认清理' : '确认永久删除') : (rebuild ? '清理前核对' : '核对所选');
+    note.textContent = reviewing || rebuild ? warning :
+      (backup ? '按备份日期筛选，日期不明时采用修改时间。数据库与配套日志一起管理。' : item.desc + '。按修改日期筛选。') + '更改筛选条件会清空勾选。';
+    note.classList.toggle('storage-confirm-note', reviewing);
+    prev.hidden = next.hidden = pages === 1;
+    prev.disabled = page === 0;
+    next.disabled = page + 1 >= pages;
+    find('[data-count]').hidden = rebuild;
+    find('[data-count]').textContent = `${rows.length} 项 · ${total(rows)}` + (pages > 1 ? ` · 第 ${page+1}/${pages} 页` : '');
+    list.innerHTML = rows.slice(page * 50, page * 50 + 50).map((row, i) => {
+      const time = row.backup_time ? '备份于 ' + row.backup_time :
+        row.mtime ? '修改于 ' + day(row) + ' ' + new Date(row.mtime * 1000).toTimeString().slice(0, 5) : '';
+      const subtitle = (backup || rebuild ? [row.group, row.reason, time, row.blocked_reason] :
+        [time, row.blocked_reason]).filter(Boolean).join(' · ');
+      return `<div class="storage-detail-row"><label>${!reviewing && row.cleanable && !rebuild ? `<input type="checkbox" data-row="${page * 50 + i}" ${selected.has(row) ? 'checked' : ''}>` : ''}
+        <span>${escapeHtml(row.name)}<small>${escapeHtml(subtitle)}</small></span><b>${formatStorageBytes(row.size)}</b></label>${storageFileActions(category, row)}</div>`;
+    }).join('') || '<p>没有匹配的文件</p>';
+    list.scrollTop = 0;
+    update();
+  }
+  let group = '';
+  for (const button of filters.querySelectorAll('[data-group]')) {
+    button.onclick = () => {
+      group = group === button.dataset.group ? '' : button.dataset.group;
+      for (const tab of filters.querySelectorAll('[data-group]')) {
+        tab.setAttribute('aria-pressed', String(tab.dataset.group === group));
+      }
+      filterRows();
+    };
+  }
+  filters.oninput = filterRows;
+  function filterRows() {
+    for (const input of [start, end]) input.nextElementSibling.hidden = !!input.value;
+    selected.clear();
+    const term = search.value.trim().toLowerCase();
+    matches = files.filter(row => (!group || row.group === group) && (!term || [row.name, row.group, row.reason].join(' ').toLowerCase().includes(term)) &&
+      (!start.value || day(row) >= start.value) && (!end.value || day(row) <= end.value));
+    page = 0;
+    render();
+    if (start.value && end.value && end.value < start.value) note.textContent = '结束日期不能早于开始日期。';
+  }
+  list.onchange = event => {
+    const row = matches[Number(event.target.dataset.row)];
+    if (event.target.checked) selected.add(row);
+    else selected.delete(row);
+    update();
+  };
+  all.onclick = () => {
+    const eligible = matches.filter(row => row.cleanable);
+    if (eligible.length === selected.size) selected.clear();
+    else eligible.forEach(row => selected.add(row));
+    render();
+  };
+  prev.onclick = () => { page--; render(); };
+  next.onclick = () => { page++; render(); };
+  back.onclick = () => { reviewing = false; page = 0; render(); action.focus(); };
+  action.onclick = async () => {
+    if (!reviewing) {
+      reviewing = true;
+      page = 0;
+      render();
+      back.focus();
+      return;
+    }
+    const body = rebuild ? {type: 'rebuildable', category, revision: preview.revision} :
+      {type: 'manual_files', category, files: [...selected].map(({id, revision}) => ({id, revision}))};
+    setBusy(true);
+    host.innerHTML = '<p role="status">正在核对并清理…</p>';
+    try {
+      const result = await fetchStorageJson('/api/storage/cleanup', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+      });
+      if (!result.ok) throw new Error(result.message || '未能完成清理。');
+      setBusy(false);
+      close();
+      if (typeof showToast === 'function') showToast(result.message || '清理完成', 'success');
+    } catch (error) {
+      retry(error.message);
+    } finally {
+      setBusy(false);
+      refreshStorageAfterCleanup();
+    }
+  };
+  render();
+}
+
 function showHistoryBackupsModal() {
   fetchStorageJson('/api/storage/history-backups')
     .then(data => {
@@ -358,6 +582,7 @@ function renderHistoryBackupsModal(files, data = {}) {
             <strong style="color:var(--text)">保留建议：</strong>${escapeHtml(f.retention_note || f.cleanup_note || '删除后不影响当前知识库运行，但会少一个回滚快照。')}
           </div>
           <small class="backup-original-name">原始文件名 ${escapeHtml(f.name)}</small>
+          ${storageFileActions('history_backups', f)}
         </div>
         <span style="font-size:13px;color:var(--text-muted);font-weight:800;white-space:nowrap">${escapeHtml(f.size_fmt || '')}</span>
       </div>`;
@@ -481,11 +706,12 @@ function renderUploadFilesModal(files) {
       : '<span class="upload-unlinked-badge">未关联</span>';
     const ambiguousBadge = f.association_ambiguous ? '<span class="upload-ambiguous-badge">重名待确认</span>' : '';
     return `
-    <div class="upload-file-item" data-path="${escapeHtml(f.path)}" data-name="${displayName.toLowerCase()}" style="display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;cursor:pointer;transition:background .2s" onclick="if(event.target.tagName!=='INPUT') this.querySelector('.file-checkbox').click()" onmouseover="this.style.background='rgba(var(--kb-theme-rgb), .06)'" onmouseout="this.style.background='transparent'">
+    <div class="upload-file-item" data-path="${escapeHtml(f.path)}" data-name="${displayName.toLowerCase()}" style="display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;cursor:pointer;transition:background .2s" onclick="if(!event.target.closest('input,.storage-file-actions')) this.querySelector('.file-checkbox').click()" onmouseover="this.style.background='rgba(var(--kb-theme-rgb), .06)'" onmouseout="this.style.background='transparent'">
       <input type="checkbox" class="file-checkbox" data-path="${escapeHtml(f.path)}" style="width:18px;height:18px;cursor:pointer;accent-color:var(--kb-theme-ink);flex-shrink:0">
       <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px" title="${displayName}">${namePart}</span>
       ${folderChip}
       ${linkedBadge}${ambiguousBadge}
+      ${storageFileActions('uploads', f)}
       <span style="font-size:12px;color:var(--text-muted);flex-shrink:0;margin-left:8px">${escapeHtml(f.size_fmt)}</span>
     </div>`;
   }).join('');
@@ -635,6 +861,7 @@ function renderRuntimeLogsModal(files, data = {}) {
         <div style="font-size:13px;line-height:1.55;color:var(--text-muted)">
           <strong style="color:var(--text)">清理影响：</strong>${escapeHtml(f.cleanup_note || '只清空历史日志内容，不影响知识库数据。')}
         </div>
+        ${storageFileActions('runtime_logs', f)}
         ${String(f.name || '').endsWith('bridge.log') ? `
           <button type="button" data-bridge-log-sections="1" onclick="showBridgeLogSectionsModal(event)" style="margin-top:10px;padding:8px 12px;border-radius:8px;border:1px solid var(--kb-theme-ink);background:rgba(var(--kb-theme-rgb), .06);color:var(--kb-theme-ink);cursor:pointer;font-size:13px;font-weight:700">
             细分清理 bridge.log

@@ -7,7 +7,23 @@ from docx import Document
 from fastapi import HTTPException
 from openpyxl import load_workbook
 
-from backend.task_case_output import checked_output, export, present, FILES
+from backend.task_case_output import checked_output, copy_text, export, native_record, present, FILES
+
+
+def receipt_findings():
+    receipt = '甲公司已收到工程款10万元。'
+    # One identical file and the same proposed findings on every path.
+    # The model deliberately declares even false statements supported.
+    examples = [
+        (receipt, receipt, 'supported'),
+        ('甲公司已收到工程款100万元。', receipt, 'inference'),
+        ('甲公司已收到工程款100万元。', '甲公司已收到工程款100万元。', 'not_found'),
+        ('甲公司未收到工程款10万元。', receipt, 'inference'),
+        ('甲公司已支付工程款10万元。', receipt, 'inference'),
+        ('乙公司已收到工程款10万元。', receipt, 'inference'),
+        ('甲公司已收到工程款10元。', receipt, 'inference'),
+    ]
+    return receipt, examples
 
 
 def examples():
@@ -32,6 +48,31 @@ def examples():
 
 
 class NativeOutput(unittest.TestCase):
+    def test_unverified_findings_keep_original_opinion_and_follow_up(self):
+        data = examples()['material_analysis']
+        submitted = data['analysis_items'][1]
+        submitted['follow_up'] = '建议调取签收回单。'
+        output = checked_output('material_analysis', json.dumps(data))
+        pending = output['analysis_items'][1]
+        self.assertEqual(pending['type'], 'gap')
+        self.assertIn('未调阅', pending['verification_note'])
+        self.assertEqual(pending['follow_up'], submitted['follow_up'])
+        for field in ('title', 'analysis', 'follow_up'):
+            self.assertIn(submitted[field], copy_text(output))
+        # A record from before citation checks must not regain supported
+        # status or lose the original recommendation in the display copy.
+        facts = examples()['fact_check']
+        previous = checked_output('fact_check', json.dumps(facts))
+        record = previous['results'][0]
+        record.pop('verification_note')
+        record.update(status='supported', reason=facts['results'][0]['reason'])
+        task = dict(id='archived', created_at='2026-01-01', workflow='fact_check', case_output=previous)
+        shown = native_record(task, 'Kimi')['results'][0]
+        self.assertEqual(shown['status'], 'inference')
+        self.assertIn('旧版', shown['verification_note'])
+        self.assertIn(record['reason'], shown['reason'])
+        self.assertEqual(record['status'], 'supported')
+
     def test_files_use_native_templates_without_trusting_agent_fields(self):
         titles = dict(timeline='案件事实时间轴',fact_check='事实核对报告',material_analysis='材料分析草稿',
                       evidence_book='证据目录',knowledge_match='案件关联知识报告')

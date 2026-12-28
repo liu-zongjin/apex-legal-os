@@ -15,7 +15,7 @@ const source = fs.readFileSync('frontend/app.js', 'utf8');
   window.requests=[];window.fetchStorageJson=async(url,options)=>{requests.push(JSON.parse(options.body));return {ok:true,message:'已清理'};};
   window.refreshStorageAfterCleanup=msg=>window.refreshed=msg;
  });
- await page.addScriptTag({content:source.slice(source.indexOf('function showStorageFileDetails('),source.indexOf('function showHistoryBackupsModal('))});
+ await page.addScriptTag({content:source.slice(source.indexOf('function storageFileActions('),source.indexOf('function showHistoryBackupsModal('))});
  await page.locator('#opener').focus();await page.evaluate(()=>showStorageFileDetails('review_artifacts'));
  for(const width of [1440,1024,390])for(const dark of [false,true]){
   await page.setViewportSize({width,height:900});await page.evaluate(d=>document.body.classList.toggle('dark-mode',d),dark);

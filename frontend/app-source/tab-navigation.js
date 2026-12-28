@@ -432,9 +432,22 @@ function navigateWorkspacePage(forward) {
   showToast(forward ? '没有可前进的页面' : '没有上一页面');
 }
 
+function handleEditorTabSwitch(event) {
+  const key = event.key.toLowerCase();
+  if (!(event.ctrlKey && key === 'tab') && !(event.metaKey && event.shiftKey && ['[', ']'].includes(key))) return false;
+  const ordered = ['main', ...tabState.tabs.map(tab => tab.id)];
+  const current = Math.max(0, ordered.indexOf(tabState.activeTabId));
+  const backwards = event.shiftKey && (key === 'tab' || key === '[');
+  const next = (current + (backwards ? -1 : 1) + ordered.length) % ordered.length;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  switchTab(ordered[next]);
+  return true;
+}
+
 function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearchMatch = null, fromHistory = false } = {}) {
   requestAnimationFrame(() => syncAskAccountBalance());
-  _suspendBodyEditorForTabSwitch(tabId);
+  if (_suspendBodyEditorForTabSwitch(tabId) === false) return;
   const contentArea = $('tab-content-area');
   const previousActiveTabId = tabState.activeTabId;
   if (tabState.activeTabId === 'main' && tabId !== 'main' && contentArea) {
@@ -602,6 +615,24 @@ function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearc
 }
 
 function hasPendingNoteWrite(tabs) {
+  // Single, group and workspace closes all consult the live document.
+  for (const tab of tabs) {
+    const editor = tab.type === TAB_TYPES.DOCUMENT_EDITOR && $(tab.id)?.documentEditor;
+    if (editor && editor.hasChanges()) {
+      closeOpenPagesOverview(false);
+      if (tabState.activeTabId !== tab.id) switchTab(tab.id);
+      if (tabState.activeTabId === tab.id && !editor.requestClose()) {
+        showToast('请先退出文稿预览，或等当前操作完成后再关闭。', 'warning');
+      }
+      return true;
+    }
+    if (tab.type !== TAB_TYPES.ARTICLE) continue;
+    if (_articleWordContext(tab)?.word?.hasChanges()) {
+      if (tabState.activeTabId !== tab.id) switchTab(tab.id);
+      showToast('请先保存文章，或在 Word 编辑器中关闭并放弃修改。');
+      return true;
+    }
+  }
   if (!tabs.some(tab => tab.type === TAB_TYPES.MY_NOTES && $(tab.id)?.notesWorkspace?.busy)) return false;
   showToast('正在保存笔记更改，请稍后再关闭。');
   return true;
@@ -610,17 +641,26 @@ function hasPendingNoteWrite(tabs) {
 // 单个关闭、整组关闭和全部关闭都释放同一份阅读状态。
 function removeClosedTabPage(tab) {
   if (tab.type === TAB_TYPES.ARTICLE) {
+    const context = _articleWordContext(tab);
+    if (context) {
+      context.word?.dispose();
+      _bodyEditorSessions.delete(context.articleId);
+      if (_bodyEditorReturnContext === context && $('edit-body-modal')?.classList.contains('open')) {
+        closeEditBodyModal(true);
+      }
+    }
     state.noteSelectedTextsByTab.delete(tab.id);
     state.noteSelectionAnchorsByTab.delete(tab.id);
     state.pendingPdfPageNoteByTab?.delete(tab.id);
     if (_readerSelectionContext?.tabId === tab.id) _hideReaderSelectionMenu();
   }
   const page = $(tab.id);
+  page?.documentEditor?.dispose();
   page?.notesWorkspace?.destroy?.();
   page?.remove();
 }
 
-function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = false) {
+function closeTab(tabId, _legacyEditorDecision = false, preserveGroupMenu = false) {
   const workbookFrame = document.getElementById(tabId)?.querySelector('iframe.article-workbook-frame');
   if (workbookFrame?.contentWindow?.ApexWorkbook?.hasChanges()) {
     showToast('电子表格有未保存修改，请先保存或在表格内放弃草稿'); return;
@@ -630,23 +670,6 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const closingTab = tabState.tabs[tabIndex];
   if (hasPendingNoteWrite([closingTab])) return;
   const wasActiveForCitationReturn = tabState.activeTabId === tabId;
-  if (closingTab.type === TAB_TYPES.ARTICLE && tabState.activeTabId === tabId
-      && $('edit-body-modal')?.classList.contains('open')) _persistActiveBodyEditorSession();
-  const editorSession = closingTab.type === TAB_TYPES.ARTICLE
-    ? _bodyEditorSessions.get(Number(closingTab.data?.articleId || 0))
-    : null;
-  if (!editorDecisionResolved && editorSession?.dirty) {
-    if (tabState.activeTabId === tabId) _persistActiveBodyEditorSession();
-    if (confirm('这篇文章有未保存的编辑内容。是否先保存再关闭标签？')) {
-      if (tabState.activeTabId !== tabId) switchTab(tabId);
-      saveBody({ closeAfter: false }).then(saved => { if (saved) closeTab(tabId, true); });
-      return;
-    }
-    if (!confirm('不保存更改并关闭该文章标签？')) return;
-    _bodyEditorSessions.delete(Number(closingTab.data?.articleId || 0));
-    try { localStorage.removeItem(`legal_kb_body_draft_${closingTab.data?.articleId}`); } catch (_) { /* ignore */ }
-    if (tabState.activeTabId === tabId) $('edit-body-modal')?.classList.remove('open');
-  }
   if (closingTab.type === TAB_TYPES.RESEARCH_PROJECTS) {
     researchStatesByTabId.delete(tabId);
   }
@@ -659,7 +682,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const notesReturn = closingTab.data?.notesReturnTabId && tabState.tabs.find(tab =>
     tab.id === closingTab.data.notesReturnTabId && tab.type === TAB_TYPES.MY_NOTES);
   const inboxReturn = document.getElementById(tabId)?.querySelector('iframe.qq-mail-frame')?.caseInboxTabId;
-  const returnTabId = inboxReturn || notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
+  const returnTabId = inboxReturn || notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES, TAB_TYPES.DOCUMENT_EDITOR].includes(closingTab.type)
     ? (closingTab.data?.returnTabId || fallbackCaseManagerTab)
     : null);
   if (isAskWorkspaceTab(closingTab) && document.getElementById(closingTab.id)?.contains(document.getElementById('ask-panel'))) detachAskPanelFromTab();
@@ -859,6 +882,7 @@ function closeAllTabsByTypes(types, successMessage) {
   const matchingTabs = tabState.tabs.filter(tab => typeSet.has(tab.type));
   if (!matchingTabs.length || hasPendingNoteWrite(matchingTabs)) return;
 
+  if (matchingTabs.some(isAskWorkspaceTab)) detachAskPanelFromTab();
   const closingIds = new Set(matchingTabs.map(tab => tab.id));
   flushAllArticleReadPositions();
   matchingTabs.forEach(removeClosedTabPage);
@@ -893,7 +917,6 @@ function closeAllSettingsTabs() {
 }
 
 function closeAllToolsTabs() {
-  if (tabState.tabs.some(isAskWorkspaceTab)) detachAskPanelFromTab();
   closeAllTabsByTypes(TOOL_TAB_TYPES, '已关闭所有效率中心页面');
 }
 

@@ -658,18 +658,19 @@ window.addEventListener('apex:app-ready', async ()=>{
     if (!ref) return;
     sessionStorage.removeItem('apex:open-task-answer');
     const {agent,id,archived} = JSON.parse(ref);
-    if (!['workbuddy','codex'].includes(agent) || typeof id!=='string') return;
+    if (typeof agent!=='string' || !Object.hasOwn(window.StellaTaskCenter?.agents || {},agent) || typeof id!=='string') return;
     const result = await apiFetch(`/api/${agent}/tasks/${archived?'saved':'details'}`, {
       method:'POST',headers:{'Content-Type':'application/json','X-Stella-Tasks':'1'},body:JSON.stringify({id})
     });
     if (!result.result || result.workflow || result.state!=='done') return;
     await openTaskAnswer({agent,question:result.request || result.title,answer:result.result,
-      artifacts:result.artifacts,createdAt:result.created_at});
+      artifacts:result.artifacts,createdAt:result.created_at,layout:result.layout});
   } catch { showToast('请在任务中心重新打开回答。','error'); }
 },{once:true});
-async function openTaskAnswer({question,answer,agent,artifacts,createdAt}) {
+async function openTaskAnswer({question,answer,agent,artifacts,createdAt,layout}) {
   await ensureAskHistoryLoaded();
-  const model = agent === 'codex' ? 'Codex' : 'WorkBuddy';
+  const model = window.StellaTaskCenter?.agents?.[agent]?.name;
+  if (!model) return;
   const ts = Date.parse(createdAt) || Date.now();
   let key = '';
   for (const [candidate, messages] of askHistoryCache) {
@@ -681,7 +682,7 @@ async function openTaskAnswer({question,answer,agent,artifacts,createdAt}) {
   if (!key) key = 'ask_history_global__chat_' + genAskId();
   const records = [
     {id:genAskId(),role:'user',content:question,ts,noMemory:true},
-    {id:genAskId(),role:'ai',content:answer,model,generatedBy:model,artifacts:artifacts||[],ts,noMemory:true},
+    {id:genAskId(),role:'ai',content:answer,model,generatedBy:model,artifacts:artifacts||[],ts,noMemory:true,wordLayout:layout},
   ];
   temporaryTaskAnswers.add(records);
   askHistoryCache.set(key,records);

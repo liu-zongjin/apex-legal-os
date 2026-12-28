@@ -502,6 +502,8 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
         finally:
             install_lock.release()
 
+    @router.get("/api/harness/activity")
+    @router.get("/api/kimi/activity")
     @router.get("/api/codex/activity")
     @router.get("/api/workbuddy/activity")
     def get_activity(request: Request, response: Response, offset: int = 0, limit: int = 20,
@@ -509,6 +511,8 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
                      status: Literal["all", "success", "failed", "running"] = "all", category: str = "all"):
         return activity_results(request, response, offset, limit, kind, status, category)
 
+    @router.post("/api/harness/activity/search")
+    @router.post("/api/kimi/activity/search")
     @router.post("/api/codex/activity/search")
     @router.post("/api/workbuddy/activity/search")
     def search_activity(request: Request, response: Response, body: ActivitySearch):
@@ -526,8 +530,17 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
             raise HTTPException(422, "请检查任务记录的分页范围。")
         response.headers["Cache-Control"] = "no-store"
         with read_snapshot(get_db):
-            history = codex.activity if request.url.path.startswith("/api/codex/") else activity
-            page = history.page(get_db(), offset, limit, kind, status, category, query, case_id)
+            history = activity if route_agent(request) == "workbuddy" else provider_for(request).activity
+            if history is harness.activity:
+                with harness.lock:
+                    owner = harness.auth.history_owner(request.scope["server"][1])
+                    if not owner:
+                        return {"items": [], "total": 0}
+                    page = history.page(get_db(), offset, limit, kind, status, category, query, case_id)
+                    if owner != harness.auth.history_owner(request.scope["server"][1]):
+                        raise HTTPException(409, "账号已变化，请刷新历史。")
+            else:
+                page = history.page(get_db(), offset, limit, kind, status, category, query, case_id)
         articles = {int(row["open_in_stella"].split("=")[1]): row for row in page["items"]
                     if row["label"] == WRITE_LABELS["stella_create_article"]
                     and re.fullmatch(r"/\?open_article=[0-9]+", row["open_in_stella"])}
@@ -631,8 +644,13 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
         return {"opened": True}
 
     from .codex_tasks import CodexTasks
+    from .kimi_tasks import KimiTasks
+    from .harness_tasks import HarnessTasks
     from .codex_history import Desktop
     codex = CodexTasks(runtime, _atomic_write)
+    kimi = KimiTasks(runtime, _atomic_write)
+    harness = HarnessTasks(runtime, _atomic_write)
+    providers = {"kimi": kimi, "codex": codex, "harness": harness}
     codex.desktop = Desktop(codex)
     router.add_event_handler("shutdown", codex.desktop.clear)
 
@@ -661,7 +679,12 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
     workbuddy = service(tasks, lock, current, activity)
     embedded = service(codex.tasks, codex.lock, codex.current, codex.activity, codex)
     codex.dispatch = embedded.dispatch
-    for pool in (tasks, codex.tasks):
+    kimi_api = service(kimi.tasks, kimi.lock, kimi.current, kimi.activity, kimi)
+    kimi.dispatch = kimi_api.dispatch
+    harness_api = service(harness.tasks, harness.lock, harness.current, harness.activity, harness)
+    harness.dispatch = harness_api.dispatch
+    task_apis = {codex: embedded, kimi: kimi_api, harness: harness_api}
+    for pool in (tasks, codex.tasks, kimi.tasks, harness.tasks):
         router.add_event_handler("startup", pool.results.cleanup)
         router.add_event_handler("shutdown", pool.results.close)
     @router.on_event("shutdown")
@@ -671,6 +694,8 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
             tasks.shutdown()
 
     router.add_event_handler("shutdown", codex.close)
+    router.add_event_handler("shutdown", kimi.close)
+    router.add_event_handler("shutdown", harness.close)
 
     def workbuddy_grant(port):
         with lock:
@@ -684,26 +709,30 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
     def task_center(request: Request, response: Response):
         port = _local_port(request, browser=True)
         response.headers["Cache-Control"] = "no-store"
-        return {"workbuddy": bool(workbuddy_grant(port)), "codex": codex.configured(port)}
+        return {"workbuddy": bool(workbuddy_grant(port)), "codex": codex.configured(port),
+                "kimi": kimi.configured(port), "harness": harness.configured(port)}
 
     def bind_recognition(request, agent):
         from .case_recognition_agents import workbuddy_recognize
 
         port = _local_port(request, browser=True)
-        if agent == "codex":
-            grant = codex.current()
-            if grant.get("port") != port or not codex.configured(port):
-                raise HTTPException(403, "请先在本机连接 Codex。")
-            run = partial(codex.recognize, grant)
-            read_grant = codex.current
-            log = codex.activity
-        else:
+        if agent in providers:
+            provider = providers[agent]
+            grant = provider.current()
+            if grant.get("port") != port or not provider.configured(port):
+                raise HTTPException(403, f"请先在本机连接 {provider.agent}。")
+            run = partial(provider.recognize, grant)
+            read_grant = provider.current
+            log = provider.activity
+        elif agent == "workbuddy":
             read_grant = partial(workbuddy_grant, port)
             grant = read_grant()
             if not grant:
                 raise HTTPException(403, "请先在本机连接 WorkBuddy。")
             run = partial(workbuddy_recognize, config_path.parent)
             log = activity
+        else:
+            raise HTTPException(403, "请重新选择智能体。")
 
         def invoke(instructions, text):
             # Upload parsing/OCR and the model turn can outlive a connection.
@@ -719,41 +748,95 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
     if app_state is not None:
         app_state.case_recognition = bind_recognition
 
-    def with_codex_defaults(data):
-        data["model_defaults"] = _model_defaults(codex.activity) if data["enabled"] else {}
+    def route_agent(request):
+        # Use FastAPI's matched route even when ASGI is mounted under a prefix.
+        return request.scope["route"].path.split("/")[2]
+
+    def provider_for(request):
+        provider = providers.get(route_agent(request))
+        if not provider:
+            raise HTTPException(403, "请重新选择智能体。")
+        return provider
+
+    def with_defaults(provider, data):
+        data["model_defaults"] = _model_defaults(provider.activity) if data["enabled"] else {}
         return data
 
+    @router.get("/api/harness/settings")
+    @router.get("/api/kimi/settings")
     @router.get("/api/codex/settings")
     def codex_settings(request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return with_codex_defaults(codex.settings(_local_port(request, browser=True), preview=True))
+        provider = provider_for(request)
+        return with_defaults(provider, provider.settings(_local_port(request, browser=True), preview=True))
 
+    @router.post("/api/harness/check")
+    @router.post("/api/kimi/check")
     @router.post("/api/codex/check")
     def check_codex(request: Request):
-        result = codex.check(_local_port(request, browser=True), request.query_params.get("models_only") == "1")
-        return with_codex_defaults(result)
+        provider = provider_for(request)
+        result = provider.check(_local_port(request, browser=True), request.query_params.get("models_only") == "1")
+        return with_defaults(provider, result)
 
+    @router.post("/api/harness/install")
+    @router.post("/api/harness/install-cancel")
+    @router.post("/api/harness/uninstall")
+    @router.post("/api/harness/auth")
+    @router.post("/api/harness/logout")
+    def harness_manage(request: Request, response: Response, consent: dict):
+        port = _local_port(request, browser=True)
+        response.headers["Cache-Control"] = "no-store"
+        operation = request.scope["route"].path.rsplit("/", 1)[1]
+        return with_defaults(harness, harness.manage(operation, port, consent))
+
+    @router.post("/api/harness/test-model")
+    @router.post("/api/kimi/test-model")
+    def test_kimi_model(request: Request, consent: dict):
+        port = _local_port(request, browser=True)
+        if consent.get("test_model") is not True:
+            raise HTTPException(403, "请在连接管理中主动测试默认模型。")
+        return provider_for(request).test_model(port)
+
+    @router.post("/api/kimi/install")
+    def install_kimi(request: Request, consent: dict):
+        port = _local_port(request, browser=True)
+        if consent.get("authorize_connection") is not True:
+            raise HTTPException(403, "请先授权连接 Kimi 并安装所需组件。")
+        from . import kimi_setup
+        kimi_setup.install()
+        return with_defaults(kimi, kimi.settings(port, preview=True))
+
+    @router.post("/api/harness/login")
+    @router.post("/api/kimi/login")
     @router.post("/api/codex/login")
-    def login_codex(request: Request):
+    def login_codex(request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
         _local_port(request, browser=True)
-        return codex.login()
+        return provider_for(request).login()
 
+    @router.put("/api/harness/settings")
+    @router.put("/api/kimi/settings")
     @router.put("/api/codex/settings")
     def save_codex(request: Request, permissions: CodexPermissions):
-        return with_codex_defaults(codex.save(_local_port(request, browser=True),
-                                              {scope: getattr(permissions, scope) for scope in SCOPES}))
+        provider = provider_for(request)
+        return with_defaults(provider, provider.save(_local_port(request, browser=True),
+                                                     {scope: getattr(permissions, scope) for scope in SCOPES}))
 
+    @router.delete("/api/harness/settings")
+    @router.delete("/api/kimi/settings")
     @router.delete("/api/codex/settings")
     def revoke_codex(request: Request):
-        return codex.revoke(_local_port(request, browser=True))
+        return provider_for(request).revoke(_local_port(request, browser=True))
 
     @router.get("/api/workbuddy/tasks")
     def workbuddy_list(request: Request, response: Response):
         return workbuddy.list(request, response)
 
+    @router.get("/api/harness/tasks")
+    @router.get("/api/kimi/tasks")
     @router.get("/api/codex/tasks")
     def codex_list(request: Request, response: Response):
-        return embedded.list(request, response)
+        return task_apis[provider_for(request)].list(request, response)
 
     @router.post("/api/workbuddy/tasks")
     async def workbuddy_prepare(request: Request, response: Response):
@@ -769,9 +852,19 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
         await run_in_threadpool(persist)
         return view
 
+    @router.post("/api/harness/tasks")
+    @router.post("/api/kimi/tasks")
     @router.post("/api/codex/tasks")
     async def codex_prepare(request: Request, response: Response):
-        return await embedded.prepare(request, response)
+        return await task_apis[provider_for(request)].prepare(request, response)
+
+    @router.post("/api/workbuddy/tasks/pleading-presets")
+    @router.post("/api/harness/tasks/pleading-presets")
+    @router.post("/api/kimi/tasks/pleading-presets")
+    @router.post("/api/codex/tasks/pleading-presets")
+    async def pleading_presets(request: Request, response: Response):
+        api = workbuddy if route_agent(request)=="workbuddy" else task_apis[provider_for(request)]
+        return await api.presets(request,response)
 
     @router.post("/api/workbuddy/tasks/{operation}")
     def workbuddy_action(operation: str, request: Request, response: Response, body: dict):
@@ -781,9 +874,11 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
                 tasks.checkpoint(body.get("id"))
         return result
 
+    @router.post("/api/harness/tasks/{operation}")
+    @router.post("/api/kimi/tasks/{operation}")
     @router.post("/api/codex/tasks/{operation}")
     def codex_action(operation: str, request: Request, response: Response, body: dict):
-        return embedded.action(operation, request, response, body)
+        return task_apis[provider_for(request)].action(operation, request, response, body)
 
     @router.post("/api/workbuddy/call")
     async def call(request: Request):
@@ -835,11 +930,12 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
 
 
 def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, plain_text, search_cards,
-              action, fada_items, render_study, vector_states, refresh_article_receipts, codex, parse_file, workbuddy_dir):
+              action, fada_items, render_study, vector_states, refresh_article_receipts, embedded, parse_file, workbuddy_dir):
     """Agents have separate grants, temporary tasks, local results and receipts."""
     tasks.results = Results(activity)
-    source = "Codex" if codex else MCP
-    agent = "Codex" if codex else "WorkBuddy"
+    source = activity.source
+    agent = activity.agent
+    has_desktop = agent == "Codex"
     # Only the local composer can preview an exact allowlist. Tickets are single-use,
     # short lived and separate for each agent. PDF tickets retain only the chosen path and version.
     reviews = {}
@@ -858,7 +954,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
         settings = current()
         if not settings.get("token") or settings.get("port") != port:
             raise HTTPException(403, f"请先在本机连接 {agent}。")
-        if codex and kind in ("brief", "digest"):
+        if embedded and kind in ("brief", "digest"):
             raise HTTPException(422, "定时任务请切换至 WorkBuddy。")
         if kind != "custom" and kind not in CENTER_TASKS and (kind not in SHORTCUTS or kind == "phone"):
             raise HTTPException(422, "请重新选择任务。")
@@ -869,7 +965,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
 
     def can_continue(task):
         # A running turn can be steered, but cannot start a new reply yet.
-        return bool(codex and task.get("thread") and not task["running"] and not task.get("approval")
+        return bool(embedded and task.get("thread") and not task["running"] and not task.get("approval") and not task.get("question")
                     and task["state"] not in ("review", "cancelled", "failed"))
 
     def check_grant(record, port):
@@ -877,6 +973,46 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
         latest = task_settings("custom", port)
         if any(latest.get(k) != record.get(k) for k in ("token", "account", "permissions")):
             raise HTTPException(409, "连接或权限已变化，请重新选择。")
+
+    def check_rewrite_owner(record, draft):
+        if draft and draft.get("mode") == "rewrite" and record.get("account", "") != draft["owner"]:
+            raise HTTPException(403, "账号已切换，请用原账号重新选择文稿。")
+        return record
+
+    async def save_presets(request, response):
+        from starlette.concurrency import run_in_threadpool
+        from starlette.datastructures import UploadFile
+        from .pleading_tasks import update_presets
+
+        port = _local_port(request, browser=True)
+        response.headers["Cache-Control"] = "no-store"
+        if request.headers.get("x-stella-tasks") != "1":
+            raise HTTPException(403,"请在本机 Stella 设置中操作。")
+        with lock:
+            initial = task_settings("custom",port)
+
+        def verify():
+            with lock:
+                check_grant(initial,port)
+
+        length = request.headers.get("content-length","")
+        if not length.isdigit() or len(length)>9 or int(length)>MAX_UPLOAD+2*MAX_REQUEST:
+            raise HTTPException(413,"每次上传的范本合计不超过 64 MiB。")
+        async with request.form(max_files=MAX_FILES,max_fields=1) as form:
+            try:
+                options = json.loads(form.get("options",""))
+            except (TypeError,ValueError,RecursionError):
+                raise HTTPException(422,"请核对范本设置。") from None
+            files = form.getlist("sample")
+            if set(form)-{"options","sample"} or any(not isinstance(f,UploadFile) for f in files):
+                raise HTTPException(422,"请重新选择范本。")
+            if sum(f.size for f in files)>MAX_UPLOAD or any(f.size>16*1024**2 for f in files):
+                raise HTTPException(413,"每份范本不超过 16 MiB，合计不超过 64 MiB。")
+            uploads = [(f.filename,await f.read()) for f in files]
+        try:
+            return await run_in_threadpool(update_presets,runtime,agent,initial.get("account",""),options,uploads,verify)
+        except OSError:
+            raise HTTPException(409,"无法保存范本，请检查本机目录权限和剩余空间，刷新后重试。") from None
 
     def task_list(request: Request, response: Response, query=""):
         port = _local_port(request, browser=True)
@@ -914,7 +1050,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
         refresh_article_receipts(views)
         data = {"items": views}
         if recent:
-            live = {_digest(t["id"]): t for t in views}
+            live = {t.get("saved_id") or t.get("snapshot_id") or _digest(t["id"]): t for t in views}
             owner = settings.get("account", "")
             older = activity.handoffs(live, owner)
             for item in tasks.results.recent(owner, len(live)+9):
@@ -985,14 +1121,20 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
         with lock:
             initial = task_settings("custom", port)
         model = request.headers.get("x-stella-model", "")
-        if codex:
+        if embedded:
             from .codex_modes import MODES
             # Existing clients never consented to native tools.
-            mode = request.headers.get("x-stella-codex-mode", "isolated")
+            mode = request.headers.get("x-stella-codex-mode", "native" if agent == "Harness" else "isolated")
+            if agent == "Harness":
+                rounds = request.headers.get("x-stella-goal-rounds", "0")
+                if not re.fullmatch(r"0|[2-9]|[12][0-9]|30", rounds):
+                    raise HTTPException(422, "连续执行请选择 2 至 30 轮。")
+            if agent == "Kimi" and mode != "isolated":
+                raise HTTPException(422, "Kimi 仅支持隔离模式。")
             if mode not in MODES:
-                raise HTTPException(422, "请选择有效的 Codex 执行模式。")
+                raise HTTPException(422, "请选择有效的执行模式。")
             effort = request.headers.get("x-stella-effort", "")
-            await run_in_threadpool(codex.validate_selection, model, effort)
+            await run_in_threadpool(embedded.validate_selection, model, effort)
         elif model:
             options = await run_in_threadpool(handoff_models, workbuddy_dir)
             choice = next((item for item in options if item["model"] == model), None)
@@ -1000,7 +1142,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 raise HTTPException(422, "WorkBuddy 模型目录已变化，请重新打开任务中心或选择「跟随 WorkBuddy」。")
         # Only updated composers disclose handing over actual files. Old clients retain page delivery.
         documents = request.headers.get("x-stella-materials") == "originals-v1"
-        whole = documents and (not codex or mode != "isolated")
+        whole = documents and (not embedded or mode != "isolated")
         # Browsers can drop empty headers. Accept the legacy empty value too.
         keep = request.headers.get("x-stella-retention", "always")
         if keep == "temporary":
@@ -1010,7 +1152,9 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             raise HTTPException(422, "请核对保存期限与导出版式。")
         async with request.form(max_files=MAX_FILES, max_fields=5) as form:
             kind, text, target = form.get("kind", ""), form.get("text", ""), form.get("case_id", "")
-            supplement = codex and kind in ("supplement","handoff")
+            if kind == "handoff" and not has_desktop:
+                raise HTTPException(422, "当前智能体不支持客户端接续。")
+            supplement = embedded and kind in ("supplement","handoff")
             if not all(isinstance(v, str) for v in (kind, text, target)) or len(text.encode()) > MAX_REQUEST:
                 raise HTTPException(422, "任务要求过长，单次文本传输上限为 1 MiB。")
             if not supplement:
@@ -1028,6 +1172,9 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                         raise ValueError
                 except (ValueError, TypeError, RecursionError):
                     raise HTTPException(422, "请重新选择提问范围。") from None
+            case_only = bool(scope and scope.get("case_only") is True)
+            if case_only and (embedded and mode != "isolated" or kind != "custom"):
+                raise HTTPException(422, "本案专用仅限普通案件任务，内嵌智能体须使用隔离模式。")
             uploads = form.getlist("file")
             templates = form.getlist("sample")
             dropped = form.getlist("folder_file")
@@ -1040,7 +1187,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 raise HTTPException(413, "每次材料合计不超过 64 MiB。")
             if templates and kind != "custom":
                 raise HTTPException(422, "请在起草文书时添加范本。")
-            if codex and not supplement and mode == "full":
+            if embedded and not supplement and mode == "full":
                 signature = confirmation_key(initial["token"], kind, target, text, form.get("options", ""),
                                              form.get("case_scope", ""), [f.filename for f in uploads+templates])
                 with lock:
@@ -1078,7 +1225,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                         if record["token"] != initial["token"]:
                             raise HTTPException(403,"授权已改变。")
                         if kind == "handoff":
-                            return codex.desktop.handoff(record,body,pages,work=handoff_work)
+                            return embedded.desktop.handoff(record,body,pages,work=handoff_work)
                         task = tasks.get(body.get("id"),record["token"])
                         task_settings(task["kind"],port,task["scopes"])
                         # Earlier clients used a supplement to request a new selection of excerpts.
@@ -1089,7 +1236,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                         params = {"text":body.get("text")}
                         if model:
                             params.update(model=model,effort=effort)
-                        return codex.control(task,"reply",params,(pages,[name for name,_ in files],files) if files else None)
+                        return embedded.control(task,"reply",params,(pages,[name for name,_ in files],files) if files else None)
                 return await run_in_threadpool(extend)
             if kind == "pdf_split" and (uploads or target or request.headers.get("x-stella-tasks") != "1"):
                 raise HTTPException(422, "请使用本机选择器单独选择一份 PDF。")
@@ -1131,11 +1278,21 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                     and not (target and kind in ("inventory", "find_case"))):
                 raise HTTPException(422, "请填写任务要求或添加材料。")
         workflow = options.get("workflow", "") if isinstance(options, dict) else ""
+        if case_only and workflow == "knowledge_match":
+            raise HTTPException(422, "关联知识需要检索知识库，请重新核对授权范围。")
         draft_opts = options.get("pleadings") if isinstance(options, dict) else None
         if samples or draft_opts is not None:
             if (not isinstance(draft_opts, dict) or workflow or kind != "custom" or not documents
                     or request.headers.get("x-stella-tasks") != "1"):
                 raise HTTPException(422, "请从本机起草文书入口重新提交。")
+            if draft_opts.get("mode") == "rewrite":
+                # Multipart text normalizes line endings, but JSON-escaped newlines stay as typed.
+                text = text.replace("\r\n", "\n").strip()
+                if (selected or scope or files or samples or folders or set(options) != {"pleadings"}
+                        or text != draft_opts.get("instruction")):
+                    raise HTTPException(422, "续改只接受选定文稿和本次修改要求。")
+                # Disable case-wide reads and independent lookups for this turn, including native agents.
+                case_only = True
         if scope and scope.get("pleadings") and draft_opts is None:
             raise HTTPException(422, "请重新核对选材范围。")
         if not isinstance(workflow, str) or (workflow and (kind != "custom" or workflow not in CASE_WORKFLOWS)):
@@ -1167,7 +1324,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             study = study_options(options, selected, files or scope or folders)
             if scope and "files" in study["sources"]:
                 raise HTTPException(422, "指定范围与全案索引不能同时使用。")
-            if codex and mode == "isolated" and set(study["sources"]) & {"publicweb", "database"}:
+            if embedded and mode == "isolated" and set(study["sources"]) & {"publicweb", "database"}:
                 raise HTTPException(422, "隔离模式仅使用本地来源，请改用原生模式或 WorkBuddy。")
             if study["article_id"]:
                 with lock:
@@ -1181,7 +1338,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             if not ticket or ticket[0] <= time.monotonic() or ticket[1] != initial["token"]:
                 raise HTTPException(409, "选择已失效，请重新选择 PDF。")
             pdf = ticket[2]
-            if not codex:
+            if not embedded:
                 from .codex_modes import workspace
                 local_inputs = workspace("stella-workbuddy-pdf-")
                 pages = [await run_in_threadpool(pdf.copy_to, local_inputs, absolute=True)]
@@ -1215,6 +1372,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 names[0] = "《" + study["article"]["title"] + "》"
         scopes = list(study["scopes"]) if study else []
         materials = None
+        review_keys = []
         if scope:
             from .task_case_scope import prepare as prepare_scope
             scopes.append("case_materials")
@@ -1225,9 +1383,16 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             with lock:
                 key = scope.get("review_id")
                 ticket = reviews.pop(key, None) if isinstance(key, str) else None
-                if (scope.get("approved_for") != agent or not ticket or ticket[0] <= time.monotonic()
-                        or ticket[1:] != (initial["token"], fingerprint)):
+                if (scope.get("approved_for") not in (("Harness", "DeepSeek Harness") if agent == "Harness" else (agent,)) or not ticket or ticket[0] <= time.monotonic()
+                        or ticket[1:3] != (initial["token"], fingerprint)):
                     raise HTTPException(409, "授权已失效或清单发生变化，请重新核对本次接收方和原件。")
+            review_keys = scope.get("review_keys", [])
+            if review_keys != []:
+                from .task_case_context import selected_reviews
+                if (not isinstance(review_keys, list) or not review_keys or len(review_keys) > len(ticket[3])
+                        or any(not isinstance(k, str) or k not in ticket[3] for k in review_keys)):
+                    raise HTTPException(403, "仅允许沿用本次预览中勾选的本案复核记录。")
+                await run_in_threadpool(selected_reviews, materials, get_db, review_keys)
         if folders:
             from .task_local_folders import combine
             materials = await run_in_threadpool(combine, materials, folders)
@@ -1235,18 +1400,21 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
         if draft_opts is not None:
             from . import pleading_tasks
             from .pleading_delivery import Delivery
+            def verify_draft_grant():
+                with lock:
+                    check_grant(initial,port)
             draft = await run_in_threadpool(pleading_tasks.prepare, runtime, get_db, agent, initial, selected,
-                                            materials, draft_opts, files, samples, whole)
+                                            materials, draft_opts, files, samples, whole, verify_draft_grant)
             if draft["mode"] == "amend":
                 await run_in_threadpool(Delivery(runtime,get_db,agent,draft["owner"]).previous, draft)
         inputs = []
-        if whole and not codex and (files or filing or materials or draft):
+        if whole and not embedded and (files or filing or materials or draft and draft["mode"] != "rewrite"):
             from .codex_modes import workspace
             local_inputs = workspace("stella-workbuddy-task-")
             inputs = await run_in_threadpool(task_documents.copies, local_inputs, files, filing, absolute=True)
             if draft:
                 await run_in_threadpool(pleading_tasks.stage_samples, draft, local_inputs)
-        elif not codex and materials and not local_inputs:
+        elif not embedded and materials and not local_inputs:
             # Archive originals stay behind their existing per-file write checks.
             from .codex_modes import workspace
             local_inputs = workspace("stella-workbuddy-task-")
@@ -1254,12 +1422,17 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             record = task_settings(kind, port, scopes)
             if record["token"] != initial["token"]:
                 raise HTTPException(403, "连接已变更，请重新选择材料。")
+            check_rewrite_owner(record, draft)
             task = tasks.add(record["token"], kind, text, selected, pages, originals, names, filing=filing, study=study, workflow=workflow)
             if draft:
                 task.update(pleading=draft, drafting=True, title="起草文书",
                             prompt=f"请用 stella_read_task 领取任务 {task['id']}，按 pleadings 和 instruction 起草，"
                                    "通过 stella_submit_task 的 result 交回 JSON。只使用本任务授权的材料，勿向外发送。")
-                if draft["originals"]:
+                if draft["mode"] == "rewrite":
+                    task.update(title="续改文书", subject=draft["title"],
+                                prompt=f"请用 stella_read_task 领取任务 {task['id']}，只按本次要求修改指定正文。"
+                                       "按 instruction 用 stella_submit_task 的 result 交回修改清单 JSON，勿读取其他资料。")
+                elif draft["originals"]:
                     task["prompt"] += pleading_tasks.STYLE_BOUNDARY
             if kind == "pdf_split":
                 task.update(subject=names[0], split_source=pdf)
@@ -1272,17 +1445,23 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 task["diagram_templates"] = diagrams
                 task["recommend_templates"] = options.get("recommend_templates") is True
             task.update(whole=whole, documents=documents, workspace_inputs=inputs)
+            if review_keys:
+                task["review_keys"] = review_keys
+            if case_only:
+                task["case_only"] = True
             if materials:
                 tasks.attach_materials(task, materials, len(files))
             task.update(keep=keep,layout=layout,selected_articles=bool(recent))
-            if codex:
+            if embedded:
                 task["mode"] = mode
+                if agent == "Harness" and int(rounds):
+                    task["goal"] = dict(round=1, limit=int(rounds), paused=False, reason="")
                 if mode != "isolated" and kind not in ("archive", "filing"):
                     task["uploads"] = files
-                codex.start(task, port, record, model, effort)
+                embedded.start(task, port, record, model, effort)
             elif model:
                 task["handoff_model"] = {"model": choice["model"], "name": choice["name"]}
-            if not codex:
+            if not embedded:
                 task["_owner"] = record.get("account", "")
                 tasks.results.checkpoint(task)
             view = tasks.view(task, True)
@@ -1298,11 +1477,11 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             if item.get("saved_id") in removed or item.get("snapshot_id") in removed:
                 item.update(saved_id=None, snapshot_id=None, keep="", save_error=False)
                 tasks.checkpoint(item["id"])
-        if codex:
-            for key, pending in list(codex.desktop.pending.items()):
+        if has_desktop:
+            for key, pending in list(embedded.desktop.pending.items()):
                 if pending["id"] in removed or _digest(pending["id"]) in removed:
                     pending["timer"].cancel()
-                    codex.desktop.expire(key)
+                    embedded.desktop.expire(key)
 
     def task_action(operation: str, request: Request, response: Response, body: dict):
         if operation == "search":
@@ -1317,18 +1496,18 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 raise HTTPException(403, "请在本机任务中心操作。")
             from .pleading_actions import local
             return local(operation[9:], body, runtime, get_db, agent, lock, tasks,
-                         lambda scopes=(): task_settings("custom", port, scopes))
+                         lambda scopes=(): task_settings("custom", port, scopes), embedded=embedded)
         if operation == "model-default":
             if request.headers.get("x-stella-tasks") != "1":
                 raise HTTPException(403, "请在本机任务中心操作。")
             key, model = body.get("shortcut"), body.get("model")
             if (not isinstance(key, str) or not isinstance(model, str)
                     or key not in (*SHORTCUTS, *CASE_WORKFLOWS, "filing", "pdf_split", "pleadings")
-                    or key in ("phone", "find_case") or (codex and key in ("brief", "digest"))):
+                    or key in ("phone", "find_case") or (embedded and key in ("brief", "digest"))):
                 raise HTTPException(422, "请重新选择快捷操作和模型。")
             record = task_settings("custom", port)
-            if model and codex:
-                codex.validate_selection(model, "", require_listed=True)
+            if model and embedded:
+                embedded.validate_selection(model, "", require_listed=True)
             elif model and not any(item["model"] == model for item in handoff_models(workbuddy_dir)):
                 raise HTTPException(422, "WorkBuddy 模型目录已变化，请重新选择。")
             with lock:
@@ -1394,10 +1573,17 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 key = secrets.token_urlsafe(24)
                 pdf_choices[key] = (time.monotonic() + 1800, record["token"], selected)
             return dict(selection=key, name=selected.path.name, pages=selected.count)
-        if codex and operation == "reply" and ("model" in body or "effort" in body):
+        if embedded and operation == "reply" and ("model" in body or "effort" in body):
             task_settings("custom", port)
-            codex.validate_selection(body.get("model", ""), body.get("effort", ""))
-        if codex and operation == "full-access":
+            embedded.validate_selection(body.get("model", ""), body.get("effort", ""))
+        if agent == "Kimi" and operation in ("desktop", "full-access"):
+            raise HTTPException(403, "Kimi 仅支持隔离模式。")
+        if agent == "Harness" and operation == "continue":
+            if request.headers.get("x-stella-tasks") != "1":
+                raise HTTPException(403, "请从本机任务中心继续。")
+            with lock:
+                return embedded.continue_history(task_settings("custom", port), body)
+        if (has_desktop or agent == "Harness") and operation == "full-access":
             if (body.get("confirmed") is not True or request.headers.get("x-stella-tasks") != "1"
                     or not isinstance(body.get("text"), str) or len(body["text"].encode()) > MAX_REQUEST
                     or not isinstance(body.get("kind"), str)):
@@ -1420,14 +1606,21 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 raise HTTPException(422, "请先选择案件和材料。")
             materials = prepare_scope(get_db, case_id, scope)
             fingerprint = materials.fingerprint()
+            reviewed = []
+            if body.get("with_reviews") is True:
+                if request.headers.get("x-stella-tasks") != "1":
+                    raise HTTPException(403, "请在本机任务中心选择复核记录。")
+                from .task_case_context import reviewed_rows
+                reviewed = reviewed_rows(materials, get_db)
             with lock:
                 if task_settings("custom", port, ("case_materials",))["token"] != record["token"]:
                     raise HTTPException(409, "连接已改变，请重新核对。")
                 while len(reviews) >= 12:
                     reviews.pop(next(iter(reviews)))
                 key = secrets.token_urlsafe(24)
-                reviews[key] = (time.monotonic() + 300, record["token"], fingerprint)
-            return dict(review_id=key, recipient=agent, summary=materials.summary,
+                reviews[key] = (time.monotonic() + 300, record["token"], fingerprint, {r["key"] for r in reviewed})
+            return dict(review_id=key, recipient="DeepSeek Harness" if agent == "Harness" else agent,
+                        summary=materials.summary, reviewed=reviewed,
                         names=[item.relative for item in materials.entries.values()])
         if operation == "case-scope":
             from .task_case_scope import ACCESS, binding
@@ -1462,9 +1655,9 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 if task_settings(kind,port)["token"] != record["token"]:
                     raise HTTPException(403,"授权已改变。")
                 return result
-        if codex and operation == "desktop":
+        if has_desktop and operation == "desktop":
             with lock:
-                return codex.desktop.configure(task_settings("custom",port),body.get("op"))
+                return embedded.desktop.configure(task_settings("custom",port),body.get("op"))
         if operation == "case-record":
             from .task_case_output import native_record
             if request.headers.get("x-stella-tasks") != "1":
@@ -1492,14 +1685,23 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 if not record.get("permissions",{}).get("case_materials"):
                     snapshot.pop("case_links",None)
                     snapshot.pop("case_versions",None)
-            service = getattr(request.app.state, "case_workflows", None)
-            if commit and not service:
-                raise HTTPException(409, "案件服务暂不可用。")
-            result = native_record(snapshot,"Codex" if codex else "WorkBuddy",service,commit,body.get("diagram_id"))
+                service = getattr(request.app.state, "case_workflows", None)
+                if commit:
+                    if not service:
+                        raise HTTPException(409, "案件服务暂不可用。")
+                    # Never acknowledge revocation while a write with this grant is in progress.
+                    result = native_record(snapshot, agent, service, True, body.get("diagram_id"))
+                    return dict(record=result, revision=snapshot.get("revision"))
+            result = native_record(snapshot, agent, service, False, body.get("diagram_id"))
             if "material" in body:
                 from .task_case_output import material_preview
-                return material_preview(service,result,body)
-            return dict(record=result,revision=snapshot.get("revision"))
+                preview = material_preview(service, result, body)
+                with lock:
+                    check_grant(record, port)
+                    return preview
+            with lock:
+                check_grant(record, port)
+                return dict(record=result, revision=snapshot.get("revision"))
         if operation == "case-results":
             from .task_case_output import record_id
             # Only return routing metadata. Opening the actual reply uses case-record
@@ -1535,17 +1737,28 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 for item in items:
                     item["record_id"] = record_id(item["id"],item.get("archived"))
                 return {"items": items[:20]}
+        show_process = operation == "saved" and body.get("process") is True
+        if show_process or operation in ("trace", "activity-file"):
+            if (request.headers.get("x-stella-tasks") != "1" or
+                    request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")):
+                raise HTTPException(403, "请在本机任务中心查看。")
         if operation in ("save","history","saved","modify","saved-export","storage"):
             from .workbuddy_study import export
             with lock:
-                record = task_settings("custom",port)
-                owner = record.get("account","")
+                if agent == "Harness" and operation in ("history", "saved") and not current():
+                    owner = embedded.auth.history_owner(port)
+                    if not owner or request.headers.get("x-stella-tasks") != "1":
+                        raise HTTPException(403, "请核对本机和原 DeepSeek 连接身份。")
+                    record = {"account": owner}
+                else:
+                    record = task_settings("custom",port)
+                    owner = record.get("account","")
                 if operation == "storage":
                     if request.headers.get("x-stella-tasks") != "1":
                         raise HTTPException(403, "请从本机储存管理操作。")
                     from .task_result_storage import manage
                     tasks.prune(record)
-                    active = {_digest(t["id"]) for t in tasks.items.values()
+                    active = {t.get("history_key") or _digest(t["id"]) for t in tasks.items.values()
                               if t["state"] in ACTIVE or t.get("running") or t.get("writing") or t.get("approval")}
                     result, removed = manage(tasks.results, owner, record["token"], body, active)
                     if removed:
@@ -1554,7 +1767,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 if operation == "save":
                     task = tasks.get(body.get("id"),record["token"])
                     task_settings(task["kind"],port,task["scopes"])
-                    if task.get("running") or (codex and body.get("revision") != task["revision"]):
+                    if task.get("running") or (embedded and body.get("revision") != task["revision"]):
                         raise HTTPException(409,"请等待本轮结束后刷新再保存。")
                     return tasks.results.save(task,body.get("keep"),body.get("star") is True)
                 if operation in ("history", "saved"):
@@ -1563,7 +1776,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                     for task in tasks.items.values():
                         binding = task.get("saved_id") or task.get("snapshot_id")
                         if (binding and task["state"] != "cancelled" and task.get("account", task.get("_owner", "")) == owner
-                                and binding == _digest(task["id"])):
+                                and binding == (task.get("history_key") or _digest(task["id"]))):
                             active[binding] = task
 
                     def mark_live(item):
@@ -1579,18 +1792,21 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                     for item in page["items"]:
                         mark_live(item)
                     return page
-                desktop = codex.desktop.current(record) if codex else {}
+                desktop = embedded.desktop.current(record) if has_desktop else {}
                 grant = _digest(desktop["token"]) if desktop else ""
                 if operation == "modify":
                     result = tasks.results.update(owner,body,grant)
                     if body["op"] == "delete":
                         detach_saved({body["id"]})
                     return result
-                saved = tasks.results.get(owner,body.get("id"),grant=grant)
+                saved = tasks.results.get(owner,body.get("id"),grant=grant,include_process=show_process)
                 if operation == "saved":
                     from .task_case_output import present
                     from .ai_artifacts import extract_artifacts
                     mark_live(saved)
+                    if show_process:
+                        # Resolve local receipts only after checking ownership of this exact copy.
+                        saved["steps"] = activity.handoff_steps(saved["id"])
                     saved["has_chat"] = bool(saved.get("chat"))
                     artifacts = [] if saved.get("workflow") else extract_artifacts(saved.get("result",""))
                     return present(dict(saved,desktop=bool(desktop),artifacts=artifacts))
@@ -1598,11 +1814,14 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                     raise HTTPException(409, "成果已更新，请重新核对导出内容。")
                 if "chat_index" in body:
                     ix = body["chat_index"]
-                    if type(ix) is not int or not 0<=ix<len(saved["chat"]) or saved["chat"][ix]["who"] != "codex":
+                    if type(ix) is not int or not 0<=ix<len(saved["chat"]) or saved["chat"][ix]["who"] != agent.lower():
                         raise HTTPException(422,"请选择已保存的回答。")
                     saved.pop("workflow", None)
                     saved.pop("case_output", None)
                     saved["result"] = saved["chat"][ix]["text"]
+                    if agent in ("Kimi", "Harness") and saved["interrupted"]:
+                        # Only the validated chat turn is exported, never the interruption reason.
+                        saved["state"] = "done"
             return export(saved,get_db,fada_items,plain_text,render_study,
                           fmt=body.get("format"), case_options=body.get("case_options"), layout=body.get("layout",saved.get("layout","legal_standard")))
         if operation == "filing-files":
@@ -1623,13 +1842,13 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 task_settings(task["kind"], port, task["scopes"])
                 # Freeze the selected answer under the task lock. Never render client-supplied prose.
                 snapshot = dict(task)
-                if task.get("case_output") and codex and (task["running"] or body.get("revision") != task["revision"]):
+                if task.get("case_output") and embedded and (task["running"] or body.get("revision") != task["revision"]):
                     raise HTTPException(409, "成果已更新，请刷新后重试。")
                 if "chat_index" in body:
                     index = body["chat_index"]
-                    if (not codex or task["running"] or task["state"] == "cancelled"
+                    if (not embedded or task["running"] or task["state"] == "cancelled"
                             or body.get("revision") != task["revision"] or type(index) is not int
-                            or not 0 <= index < len(task["chat"]) or task["chat"][index]["who"] != "codex"):
+                            or not 0 <= index < len(task["chat"]) or task["chat"][index]["who"] != agent.lower()):
                         raise HTTPException(409, "请在回复结束后重新选择要导出的回答。")
                     snapshot.pop("workflow", None)
                     snapshot.pop("case_output", None)
@@ -1640,9 +1859,6 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 tasks.get(task["id"], task_settings(task["kind"], port, task["scopes"])["token"])
             return result
         if operation in ("trace", "activity-file"):
-            if (request.headers.get("x-stella-tasks") != "1" or
-                    request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")):
-                raise HTTPException(403, "请在本机任务中心查看。")
             if operation == "activity-file":
                 line = body.get("line")
                 with lock:
@@ -1659,7 +1875,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 else:
                     task = tasks.get(body.get("id"), record["token"])
                     task_settings(task["kind"], port, task["scopes"])
-                    key = _digest(task["id"])
+                    key = task.get("history_key") or _digest(task["id"])
             with read_snapshot(get_db):
                 trace = activity.page(get_db(), 0, 1, "all", "all", "all", task_key=key)
             with lock:
@@ -1698,7 +1914,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                     key = body.get("id")
                     if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}", key):
                         raise HTTPException(422, "请选择有效的历史任务。")
-                    if codex and key not in activity.handoffs({}, grant["account"]):
+                    if embedded and key not in activity.handoffs({}, grant["account"]):
                         tasks.results.get(grant["account"], key)  # Older saved answer, owner checked.
                     return {"steps": activity.handoff_steps(key)}
                 task = tasks.get(body.get("id"), grant["token"])
@@ -1706,7 +1922,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 if body.get("progress") is True:
                     return tasks.progress(task, body.get("known"), body.get("known_files"))
                 view = tasks.view(task, True)
-            if not codex:
+            if not embedded:
                 view["steps"] = activity.handoff_steps(_digest(task["id"]))
             refresh_article_receipts([view])
             return view
@@ -1721,7 +1937,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 return {"items": [{"case_id": r["case_id"], "title": r["title"]} for r in rows]}
             task = tasks.get(body.get("id"), settings["token"])
             task_settings(task["kind"], port, task["scopes"])
-            if codex and operation == "download":
+            if embedded and operation == "download":
                 filename = body.get("filename")
                 if not isinstance(filename, str) or filename not in task.get("outputs", {}):
                     raise HTTPException(404, "临时文件不存在或已到期。")
@@ -1729,19 +1945,20 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 return Response(task["outputs"][filename], media_type="application/octet-stream",
                                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                                          "Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe="")})
-            if codex and operation in ("reply", "approve", "interrupt"):
-                return codex.control(task, operation, body)
+            if embedded and (operation in ("reply", "approve", "interrupt") or
+                             agent == "Harness" and operation in ("answer", "pause", "resume")):
+                return embedded.control(task, operation, body)
             if operation == "cancel" and task["state"] in ("waiting", "reading", "review"):
                 if task["writing"]:
                     raise HTTPException(409, "正在保存，请等待本次写入结束后再取消。")
-                if codex:
-                    codex.stop(task)
+                if embedded:
+                    embedded.stop(task)
                 activity.log(DESKTOP, "connection", "取消 · " + task["title"], "已取消任务，已保存的记录保留", task=task)
                 tasks.finish(task, "cancelled")
                 return tasks.view(task)
             if operation == "confirm" and settings["permissions"].get("create_case") and action:
                 return tasks.confirm(task, body, lambda t, n, a: activity.write(t, n, a, action, task=task))
-            if codex or operation != "open" or task["state"] != "waiting":
+            if embedded or operation != "open" or task["state"] != "waiting":
                 raise HTTPException(409, "任务状态或授权已改变，请刷新后查看。")
             key, kind, label = task["id"], task["kind"], task["title"]
 
@@ -1790,23 +2007,23 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             record = task_settings(task["kind"], port, task["scopes"])
             if record["token"] != token or not task.get("case_scope"):
                 raise HTTPException(403, "本任务未授权案件原件。")
-            if (not task.get("materials") or not (task["state"] == "reading" or codex and task["state"] == "done")
-                    or codex and (not task["running"] or task["stopped"].is_set())):
+            if (not task.get("materials") or not (task["state"] == "reading" or embedded and task["state"] == "done")
+                    or embedded and (not task["running"] or task["stopped"].is_set())):
                 raise HTTPException(409, "请先领取任务，仅能在有效会话中调阅。")
             return task
 
         with lock:
             task = granted()
             scope = task["materials"]
-            work = task.get("work") if codex else task.get("local_inputs")
+            work = task.get("work") if embedded else task.get("local_inputs")
         # Slow file I/O must not prevent cancellation, expiry or a permission change.
-        if codex and not work and task.get("documents") and arguments.get("action") == "document":
+        if embedded and not work and task.get("documents") and arguments.get("action") == "document":
             from .task_case_scope import document
             result = document(scope, arguments, get_db, parse_file)
         elif work and arguments.get("action") == "workspace":
             from .codex_modes import copy_original
             result = copy_original(scope, arguments, get_db, work)
-            if not codex:
+            if not embedded:
                 result["workspace_file"] = str(Path(work.name) / result["workspace_file"])
         else:
             result = access(scope, arguments, get_db, parse_file)
@@ -1815,10 +2032,12 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 raise HTTPException(409, "任务已变化。")
             action = arguments["action"]
             if action in ("read", "image", "workspace", "document"):
+                from .task_case_output import mark_page_read
                 number = result["file_id"]
+                mark_page_read(task, action, result)
                 if number not in task["opened"]:
                     task["opened"][number] = result["filename"]
-                    if codex:
+                    if embedded:
                         task["revision"] += 1
                     activity.log(source, "read", "调阅 · " + task["title"], f"已调阅原件 {len(task['opened'])} 份", task=task)
             elif action == "search":
@@ -1833,7 +2052,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             raise HTTPException(401, "本次连接已失效，请检查授权。")
         permissions = settings.get("permissions", {})
         origin = f"http://127.0.0.1:{port}"
-        if codex and name in ("stella_return_files", "stella_preview_document"):
+        if embedded and name in ("stella_return_files", "stella_preview_document"):
             from .codex_modes import collect
             def owner():
                 task = tasks.get(arguments["task_id"], token)
@@ -1860,6 +2079,34 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 task["outputs"] = outputs
                 task["revision"] += 1
                 return {"files_ready": list(outputs), "temporary": True}
+        if (name == "stella_read_task" and "action" in arguments or
+                name == "stella_read_case_material" and arguments.get("action") in ("check_claim", "reviewed")):
+            from .task_case_context import TOOL_LABELS, use_tool
+            op = arguments["action"]
+            if name == "stella_read_task" and op not in ("verify_article", "preview_draft", "search_laws"):
+                raise HTTPException(422, "请检查操作类型。")
+
+            def checked_task():
+                item = tasks.get(arguments.get("task_id"), token)
+                grant = task_settings(item["kind"], port, item["scopes"])
+                if (grant["token"] != token or item["state"] != "reading" and not (embedded and item["state"] == "done")
+                        or embedded and (not item["running"] or item["stopped"].is_set())):
+                    raise HTTPException(409, "请先领取任务，仅可在有效任务中操作。")
+                return item
+
+            with lock:
+                task = checked_task()
+                snapshot = dict(task)
+            result = use_tool(snapshot, arguments, get_db, plain_text, render_study, permissions)
+            with lock:
+                check_grant(settings, port)
+                if checked_task() is not task:
+                    raise HTTPException(409, "任务已变更。")
+                if op == "search_laws":
+                    task.setdefault("matches", set()).update(("article_text", row["article_id"])
+                                                           for row in result["items"])
+                activity.log(source, "read", TOOL_LABELS[op], "已处理", task=task)
+                return result
         if name == "stella_read_case_material":
             return read_material(token, port, arguments)
         if name == "stella_submit_task" and "result" in arguments:
@@ -1880,9 +2127,11 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                     tasks.checkpoint(task["id"], writing=True)
             if drafting:
                 from .pleading_actions import submit
+                def current_grant():
+                    return check_rewrite_owner(task_settings("custom", port, task["scopes"]), task.get("pleading"))
                 outcome = submit(task, arguments, runtime, get_db, agent, lock, tasks,
-                                 lambda: task_settings("custom", port, task["scopes"]))
-                activity.log(source, "read", "交回 · 起草文书", outcome["message"], task=task)
+                                 current_grant)
+                activity.log(source, "read", "交回 · " + task["title"], outcome["message"], task=task)
                 return outcome
             if splitting:
                 try:
@@ -1890,7 +2139,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                         with lock:
                             record = task_settings("pdf_split", port)
                             if (tasks.get(task["id"], record["token"]) is not task or task["state"] != "reading"
-                                    or codex and (not task["running"] or task["stopped"].is_set())):
+                                    or embedded and (not task["running"] or task["stopped"].is_set())):
                                 raise HTTPException(409, "任务已变化，未保存。")
                             task["split_folder"], report = publish(pdf, staged, parts)
                             tasks.finish(task, "done", report)
@@ -1901,12 +2150,28 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                         task["writing"] = False
         if name in TASK_TOOLS:
             piece = search_pages = None
+            # Source verification may parse PDFs. Never hold up cancellation or other tasks.
+            case_output = None
+            if name == "stella_submit_task" and isinstance(arguments.get("result"), str):
+                with lock:
+                    candidate = tasks.get(arguments.get("task_id"), token)
+                    workflow = candidate.get("workflow")
+                    verify = (candidate["state"] == "reading" and workflow
+                              and workflow not in ("case_research", "case_visualization"))
+                    if verify:
+                        original_grant = task_settings(candidate["kind"], port, candidate["scopes"])
+                        if len(arguments["result"].encode()) > MAX_SUBMISSION:
+                            raise HTTPException(413, "单次提交过大，请分开交付。")
+                        snapshot = dict(candidate)
+                if verify:
+                    from .task_case_output import checked_output
+                    case_output = checked_output(workflow, arguments["result"], task=snapshot, get_db=get_db)
             with lock:
                 task = tasks.get(arguments.get("task_id"), token)
                 grant = task_settings(task["kind"], port, task["scopes"])
                 if name == "stella_read_task" and "find" in arguments:
                     if (set(arguments) - {"task_id", "find", "page"} or
-                            not (task["state"] == "reading" or codex and task["state"] == "done" and task["running"])):
+                            not (task["state"] == "reading" or embedded and task["state"] == "done" and task["running"])):
                         raise HTTPException(409, "请先领取任务，再仅传编号、find 和可选起始页。")
                     search_pages = tuple(task["pages"])
                     page = arguments.get("page", 1)
@@ -1916,8 +2181,11 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                                     lambda query, page: read_tool("stella_search_knowledge",
                                         {"query": query, "page": page}, origin, ""))
                     if arguments.get("source") == "knowledge" and permissions.get("article_details"):
+                        task.setdefault("matches", set()).update(("article_text", row["article_id"])
+                            for row in result["items"] if "article_id" in row)
                         result["rule"] += "可用 stella_read_records(type=article_text, record_id=article_id) 续读命中文章全文。"
                 elif name == "stella_read_task":
+                    check_rewrite_owner(grant, task.get("pleading"))
                     if task.get("materials") and arguments.get("page", 1) == 1:
                         task["materials"].verify(get_db)
                     page = arguments.get("page", 1)
@@ -1935,17 +2203,24 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                           or task["kind"] == "pdf_split" and task.get("mode") != "isolated"):
                         piece = task["pages"][page-1]
                         # Decide while the grant is live. A reread always gets the original rendition.
-                        bundle_text = not codex and piece.get("_text_layer") and page not in task["read_pages"]
+                        bundle_text = not embedded and piece.get("_text_layer") and page not in task["read_pages"]
                         preview = bundle_text or (for_material_turn and (piece.get("_text_layer")
                                   or task["kind"] == "filing" and piece.get("file_id") not in task["filing"]["pleadings"]))
                     elif task["kind"] in ("create_case", "filing"):
                         task["directory_read"] = True
                 else:
+                    if task.get("case_only") and arguments.get("case_draft") is not None:
+                        raise HTTPException(403, "本案专用任务不允许创建案件。")
                     if arguments.get("case_draft") is not None and not grant["permissions"].get("create_case"):
                         raise HTTPException(403, "请先开启新建案件权限。")
                     before = task["state"]
                     try:
-                        result = tasks.submit(task, arguments, get_db)
+                        if case_output is not None:
+                            check_grant(original_grant, port)
+                            if (task is not candidate or task["state"] != "reading" or
+                                    embedded and (not task["running"] or task["stopped"].is_set())):
+                                raise HTTPException(409, "任务已变化，未保存。")
+                        result = tasks.submit(task, arguments, get_db, case_output=case_output)
                     except HTTPException as exc:
                         if before == "reading":
                             reason = ERRORS.get(exc.status_code, "未能交回任务")
@@ -1972,8 +2247,8 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 with lock:
                     record = task_settings(task["kind"], port, task["scopes"])
                     if (tasks.get(task["id"], token) is not task or record["token"] != token
-                            or task["state"] != "reading" and not (codex and task["state"] == "done")
-                            or codex and (not task["running"] or task["stopped"].is_set())
+                            or task["state"] != "reading" and not (embedded and task["state"] == "done")
+                            or embedded and (not task["running"] or task["stopped"].is_set())
                             or len(task["pages"]) < page
                             or task["pages"][page-1] is not (piece if piece is not None else search_pages[page-1])):
                         raise HTTPException(409, "任务或权限已变化。")
@@ -1984,19 +2259,24 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                         return result
                     # A prepared turn is not a delivery. Mark it only after turn/start succeeds.
                     if for_material_turn:
-                        if not codex or task["kind"] not in ("filing", "create_case", "pdf_split") or not task.get("feeding"):
+                        if not embedded or task["kind"] not in ("filing", "create_case", "pdf_split") or not task.get("feeding"):
                             raise HTTPException(403, "当前任务不能批量提供材料。")
                     else:
-                        if codex:
-                            codex.stage_filing_image(task, page, result)
+                        if embedded:
+                            embedded.stage_filing_image(task, page, result)
                         tasks.mark_read(task, page, piece)
                     # A bare task ID starts a batch. An explicit first page stays a single-page read.
                     if bundle_text or (not for_material_turn and task["kind"] == "create_case"
                                        and not piece.get("_scan")
                                        and ("page" not in arguments or task.get("batch_next") == page)):
                         tasks.deliver_case_batch(task, page, result)
-            if codex and name == "stella_read_task":
-                codex.adapt_instructions(result, task)
+            if name == "stella_read_task" and not arguments.get("source") and arguments.get("page", 1) == 1:
+                from .task_case_context import actions
+                legal = actions(task, grant["permissions"])
+                if legal:
+                    result["legal_tools"] = legal
+            if embedded and name == "stella_read_task":
+                embedded.adapt_instructions(result, task)
             elif name == "stella_read_task" and arguments.get("page", 1) == 1 and not arguments.get("source"):
                 with lock:
                     if task["state"] == "reading" and "claimed_at" not in task and tasks.items.get(task["id"]) is task:
@@ -2044,8 +2324,8 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             receipt = None
             try:
                 write_action = partial(action, connector_index=True) if connector_index else action
-                if codex and name in ("stella_create_article", "stella_add_material"):
-                    write_action = partial(action, agent="Codex")
+                if embedded and name in ("stella_create_article", "stella_add_material"):
+                    write_action = partial(action, agent=agent)
                 receipt = activity.write(token, name, arguments, write_action, task=task)
                 if name == "stella_create_article" and receipt.get("saved_fields"):
                     status = vector_states([receipt["id"]]).get(receipt["id"], "unavailable")
@@ -2073,17 +2353,30 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                         raise HTTPException(403, "收录授权已失效。")
                     if task and tasks.get(task["id"], token)["state"] != "reading":
                         raise HTTPException(409, "本次收录任务已结束。")
-                if codex:
-                    codex.adapt_instructions(receipt, task)
+                if embedded:
+                    embedded.adapt_instructions(receipt, task)
                 return receipt
             return {**receipt, "open_in_stella": origin + receipt["open_in_stella"]}
 
-        if not codex and name in TASK_READS and "task_id" in arguments:
+        if not embedded and name in TASK_READS and "task_id" in arguments:
             with lock:
                 read_task = tasks.get(arguments.pop("task_id"), token)
                 task_settings(read_task["kind"], port, read_task["scopes"])
                 if read_task["state"] != "reading" or not read_task.get("claimed_at"):
                     raise HTTPException(409, "请先领取任务，仅在处理期间关联查询。")
+                if read_task.get("case_only"):
+                    raise HTTPException(403, "本案专用任务只可调阅本次授权的原件及复核记录。")
+                if read_task.get("case_scope") and read_task["kind"] in ("custom", "study"):
+                    record_type = arguments.get("type")
+                    study_sources = (read_task.get("study") or {}).get("sources", ())
+                    record_id = arguments.get("record_id", arguments.get("article_id"))
+                    matched_article = (name == "stella_read_records" and record_type == "article_text"
+                                       and type(record_id) is int and arguments.get("article_id", record_id) == record_id
+                                       and set(arguments) <= {"type", "record_id", "article_id", "char_offset", "limit", "offset"}
+                                       and (record_type, record_id) in read_task.get("matches", ()))
+                    if (read_task["kind"] == "study" and "knowledge" not in study_sources or
+                            name != "stella_search_knowledge" and not matched_article):
+                        raise HTTPException(403, "请使用本次选材及本次知识库检索命中的文章。")
         kind = arguments.pop("type", None) if name == "stella_read_records" else None
         label = READ_LABELS.get(name, "查询资料")
         try:
@@ -2111,6 +2404,14 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
         except Exception:
             activity.log(source, "read", label, "查询未完成", "failed", task=read_task)
             raise
+        if not embedded and read_task is not None:
+            with lock:
+                check_grant(settings, port)
+                if tasks.get(read_task["id"], token) is not read_task or read_task["state"] != "reading":
+                    raise HTTPException(409, "任务已结束。")
+                if name == "stella_search_knowledge":
+                    read_task.setdefault("matches", set()).update(("article_text", row["article_id"])
+                        for row in result["items"] if "article_id" in row)
         summary = "已读取"
         if "items" in result:
             summary = f"本次返回 {len(result['items'])} 条"
@@ -2175,4 +2476,5 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 return read_user_data(conn, runtime, kind, filters, origin, plain_text)
             return _read_schedule(conn, ScheduleQuery(**arguments), origin)
 
-    return SimpleNamespace(list=task_list, prepare=prepare_task, action=task_action, dispatch=dispatch)
+    return SimpleNamespace(list=task_list, prepare=prepare_task, action=task_action, dispatch=dispatch,
+                           presets=save_presets)

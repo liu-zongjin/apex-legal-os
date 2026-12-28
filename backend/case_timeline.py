@@ -58,7 +58,7 @@ def _date_key_text(text):
         return '[' + bounds['date_precision'] + ':' + bounds['sort_start'] + ':' + bounds['sort_end'] + ']'
     return _DATE_OCCURRENCE.sub(replace, text)
 
-def numeric_claims_supported(description, quote):
+def numeric_claims_supported(description, quote, *, check_amounts=False):
     """Match date precision separately from amounts and other literal numbers."""
     def extract(text):
         dates=[]
@@ -72,7 +72,14 @@ def numeric_claims_supported(description, quote):
             return ' '
         text=_DATE_OCCURRENCE.sub(take_date,text)
         text=re.sub(r'(?<=\d)[,，](?=\d{3}(?:\D|$))','',text)
-        return dates,set(re.findall(r'(?<![\d.])\d+(?:\.\d+)?(?![\d.])',text))
+        # Tables may supply their units in a separate heading. A standalone
+        # fact, however, needs the amount and unit in the quoted passage.
+        amounts = set()
+        if check_amounts:
+            amounts = {(_literal_key(m.group()), text[max(0, m.start()-8):m.start()].rstrip().endswith(('-', '−', '负')))
+                       for m in _AMOUNT.finditer(text)}
+            text = _AMOUNT.sub(' ', text)
+        return dates, amounts | set(re.findall(r'(?<![\d.])\d+(?:\.\d+)?(?![\d.])',text))
     claimed_dates,claimed_numbers=extract(description)
     source_dates,source_numbers=extract(quote)
     # A quoted day can support the same month/year, but not the reverse.
@@ -81,6 +88,14 @@ def numeric_claims_supported(description, quote):
                     else (source_start is not None and start <= source_start and source_end <= end)
                     for source_start,source_end in source_dates)
                 for start,end in claimed_dates))
+
+
+def event_numbers_supported(row):
+    """Check the whole event against one original passage, including currency units."""
+    quote = (row.get('evidence') or [{}])[0].get('quote', '')
+    if row.get('manual_unverified') and not quote:
+        return True
+    return numeric_claims_supported(row.get('description', ''), quote, check_amounts=True)
 
 
 def date_bounds(value):
@@ -148,7 +163,10 @@ def grounded_event(proposal,sources,*,align_layout=False):
             return None
     description=plain(proposal.get('description',''),1200)
     if not description:raise HTTPException(422,'AI未填写事件内容')
-    if not numeric_claims_supported(description, quote):
+    # Keep existing proposals with the same digits but conflicting units
+    # available for correction. Also accept exact conversions (10万元 = 100000元).
+    if not (numeric_claims_supported(description, quote)
+            or numeric_claims_supported(description, quote, check_amounts=True)):
         return None
     date_text=plain(proposal.get('date_text',''),100)
     warning=''
@@ -162,12 +180,21 @@ def grounded_event(proposal,sources,*,align_layout=False):
     ref['party']=source.get('party','待确认')
     ref['document_type']=source.get('document_type','案件材料')
     ref['vision']=bool(source.get('vision'))
+    if source.get('ocr'):
+        ref['ocr'] = True
     ref['quote']=quote
+    ref['verified'] = not (ref['vision'] or ref.get('ocr') or source.get('scan'))
+    from .evidence_semantics import quote_context, support_gap
+    context = quote_context(quote, source['text'])
+    gap = ('扫描或视觉识读结果，请对照原件复核。' if not ref['verified']
+           else support_gap(description, [(quote, context)]))
     identifier=hashlib.sha256(json.dumps([source['path'],source['locator'],quote,date_text,description,actors,proposal.get('topic','')],ensure_ascii=False).encode()).hexdigest()[:24]
     return {'id':identifier,'description':description,'actors':actors,'date_text':date_text,
             'topic':plain(proposal.get('topic',''),200), 'category':proposal.get('category') if isinstance(proposal.get('category'),str) and proposal.get('category') in CATEGORIES else '其他', 'party':ref['party'], 'document_type':ref['document_type'], **date_bounds(date_text),
             'date_warning':warning or date_bounds(date_text)['date_warning'],
-            'evidence':[ref],'review_status':'pending','review_note':'', 'requires_review':proposal.get('requires_review') is not False or ref['vision'], 'original':{'date_text':date_text,'description':description,'actors':actors}}
+            'evidence':[ref],'review_status':'pending','review_note':'', 'requires_review':proposal.get('requires_review') is not False or bool(gap),
+            **({'verification_note': gap} if gap else {}),
+            'original':{'date_text':date_text,'description':description,'actors':actors}}
 
 
 def ordered(events):
@@ -356,13 +383,14 @@ class _DuplicateKey(NamedTuple):
 def _duplicate_key(row):
     """Only compare unedited, cited statements with a known date or period."""
     if (not row.get('id') or row.get('_timeline_no_group') or row.get('origin') == 'manual' or row.get('manual_unverified')
+            or row.get('verification_note') and row.get('review_status') == 'pending'
             or row.get('review_status') not in ('pending', 'confirmed') or row.get('date_precision') not in ('day', 'month', 'year')):
         return None
     original = row.get('original') or {}
     if any(row.get(key, '') != original.get(key, '') for key in ('date_text', 'description', 'actors')):
         return None
     refs = row.get('evidence') or []
-    if not refs or not refs[0].get('quote') or not numeric_claims_supported(row.get('description', ''), refs[0]['quote']):
+    if not refs or not refs[0].get('quote') or not event_numbers_supported(row):
         return None
     description = re.sub(r'\s+', '', _date_key_text(row.get('description', '')))
     description = _SOURCE_PREFIX.sub('', description).rstrip('。.;；')
@@ -651,7 +679,7 @@ def artifacts(job,folder,formats=None):
     requested = {'pdf','svg','docx','xlsx','md','json'} if formats is None else set(formats)
     blocked=conflict_event_ids(job)
     events=[{**row,'_timeline_no_group':True} if row['id'] in blocked else row for row in ordered(job['timeline_events'])]
-    active={row['id'] for row in events if row['review_status']!='excluded' and row.get('evidence') and numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))}
+    active={row['id'] for row in events if row['review_status']!='excluded' and row.get('evidence') and event_numbers_supported(row)}
     conflicts=[{**item,'event_ids':[event_id for event_id in item.get('event_ids',[]) if event_id in active]}
                for item in job.get('timeline_conflicts',[])]
     job['timeline_issues']=issues(events)+[item for item in conflicts if len(item['event_ids']) >= 2]

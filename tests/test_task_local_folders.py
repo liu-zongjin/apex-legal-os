@@ -1,5 +1,5 @@
 """Disposable project trees for the shared task material reader."""
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -52,6 +52,146 @@ def test_picker_and_large_inventory(tmp_path, monkeypatch):
     last = task_case_scope.document(scope, dict(file_id=1010), None, parse)
     assert last["filename"] == "材料/办案成果/1009.txt" and last["text"] == "原件 1009"
     assert str(tmp_path) not in repr(first)
+
+
+def test_batch_search_reuses_native_pages_inside_one_scope_only(tmp_path, monkeypatch):
+    import fitz
+    root = project(tmp_path / "选定", "参见 XYZ.12，尾款期限另议。" * 1200)
+    with fitz.open() as pdf:
+        for i in range(47):
+            page = pdf.new_page()
+            if i != 3:
+                page.insert_text((60, 60), "XYZ.12 XYZ.12 xyzA12 Payment")
+        pdf.save(root / "01.pdf")
+    (tmp_path / "范围外.txt").write_text("Payment")
+    scope = local.scan(root)
+    snapshot = asdict(scope)
+    decoded = []
+    extract = task_case_scope._text
+
+    def count(path, pdf, page, parser):
+        decoded.append((path.name, page))
+        return extract(path, pdf, page, parser)
+
+    monkeypatch.setattr(task_case_scope, "_text", count)
+    words = ["xyz.12", "payment", "尾款", "期限"]
+    cursor, hits, gaps = {}, [], []
+    while cursor is not None:
+        result = task_case_scope.access(scope, dict(action="search", queries=words, **cursor), None, parse)
+        assert len(result["matches"]) + len(result["gaps"]) <= 80
+        assert "另议" not in str(result) and "xyzA12" not in str(result) and str(root) not in str(result)
+        cursor = result["next"]
+        hits.extend(result["matches"])
+        gaps.extend(result["gaps"])
+    assert gaps == [dict(file_id=1, page=4, reason="无原生文字")]
+    assert [(hit["page"], hit["query"]) for hit in hits if hit["file_id"] == 1] == [
+        (page, term) for page in range(1, 48) if page != 4 for term in words[:2]]
+    assert [(hit["query"], hit["match_offset"]) for hit in hits if hit["file_id"] == 2] == [
+        ("xyz.12", 3), ("尾款", 10), ("期限", 12)]
+    assert len(decoded) == 48 and asdict(scope) == snapshot
+    # Repeating a search or following a hit to the original must not copy or decode it again.
+    with monkeypatch.context() as check:
+        check.setattr(task_case_scope, "_copy", lambda *args: pytest.fail("duplicated material copy"))
+        old = task_case_scope.access(scope, dict(action="search", query="尾款"), None, parse)
+        assert old["matches"] == [dict(file_id=2, page=1, match_offset=10, offset=0)]
+        row = task_case_scope.access(scope, dict(action="read", file_id=2), None, parse)
+        tail = task_case_scope.access(scope, dict(action="read", **row["next"]), None, parse)
+        assert row["text"] + tail["text"] == (root / "合同.txt").read_text(encoding="utf-8")
+        line = task_case_scope.access(scope, dict(action="read", file_id=1, page=47), None, parse)
+        assert "Payment" in line["text"] and line["page_count"] == 47 and line["next"] is None
+    assert len(decoded) == 48
+    fresh = local.scan(root)
+    task_case_scope.access(fresh, dict(action="read", file_id=2), None, parse)
+    assert len(decoded) == 49
+    (root / "合同.txt").write_text("改写后的材料", encoding="utf-8")
+    for params in (dict(action="search", queries=["尾款"]), dict(action="read", file_id=2)):
+        with pytest.raises(HTTPException) as exc:
+            task_case_scope.access(scope, params, None, parse)
+        assert exc.value.status_code == 409
+
+
+def test_repeated_forward_search_preserves_cached_tail_across_cursors(tmp_path, monkeypatch):
+    import fitz
+    monkeypatch.setattr(task_case_scope._TextCache, "MAX_PAGES", 80)
+    with fitz.open() as pdf:
+        for _ in range(85):
+            pdf.new_page().insert_text((60, 60), "Signed")
+        pdf.save(tmp_path / "example.pdf")
+    scope = local.scan(tmp_path)
+    decoded = []
+    extract = task_case_scope._text
+
+    def count(path, pdf, page, parser):
+        decoded.append(page)
+        return extract(path, pdf, page, parser)
+
+    monkeypatch.setattr(task_case_scope, "_text", count)
+    for expected in (85, 5):
+        decoded.clear()
+        cursor, hits = {}, []
+        while cursor is not None:
+            result = task_case_scope.access(scope, dict(action="search", query="Signed", **cursor), None, parse)
+            hits.extend(hit["page"] for hit in result["matches"])
+            cursor = result["next"]
+        assert hits == list(range(1, 86))
+        assert decoded == list(range(1, expected + 1))
+        assert len(scope._cache.pages) == 80
+        with monkeypatch.context() as check:
+            check.setattr(task_case_scope, "_copy", lambda *args: pytest.fail("recopied cached last page"))
+            last = task_case_scope.access(scope, dict(action="read", file_id=1, page=85), None, parse)
+            assert "Signed" in last["text"]
+    # Jumping back interactively can still displace a cached page.
+    decoded.clear()
+    for _ in range(2):
+        task_case_scope.access(scope, dict(action="read", file_id=1, page=1), None, parse)
+    assert decoded == [1]
+
+
+def test_batch_search_rechecks_early_cached_hits_before_returning(tmp_path):
+    root = project(tmp_path / "材料", "另见附件")
+    source = root / "01.txt"
+    source.write_text("签收", encoding="utf-8")
+    scope = local.scan(root)
+    task_case_scope.access(scope, dict(action="read", file_id=1), None, parse)
+
+    def change_first(path, ocr):
+        source.write_text("未签收", encoding="utf-8")
+        return parse(path, ocr)
+
+    with pytest.raises(HTTPException) as exc:
+        task_case_scope.access(scope, dict(action="search", queries=["签收", "附件"]), None, change_first)
+    assert exc.value.status_code == 409
+
+
+def test_scope_cache_evicts_pages_and_skips_oversize_text(tmp_path, monkeypatch):
+    root = project(tmp_path / "材料", "甲" * 5000)
+    for i in range(3):
+        (root / f"{i}.txt").write_text(str(i), encoding="utf-8")
+    scope = local.scan(root)
+    monkeypatch.setattr(task_case_scope._TextCache, "MAX_PAGES", 2)
+    monkeypatch.setattr(task_case_scope._TextCache, "MAX_BYTES", 1024)
+    parsed = []
+
+    def record(path, ocr):
+        parsed.append(path.name)
+        return parse(path, ocr)
+
+    for index in (1, 2, 1, 3, 4, 4, 1, 2):
+        task_case_scope.access(scope, dict(action="read", file_id=index), None, record)
+    assert parsed == ["0.txt", "1.txt", "2.txt", "合同.txt", "合同.txt", "1.txt"]
+
+
+@pytest.mark.parametrize("fields", [
+    {}, dict(query="签收", queries=["尾款"]), dict(queries=[]), dict(queries="尾款"),
+    dict(queries=[" "]), dict(queries=["词" * 161]), dict(queries=[True]),
+    dict(queries=["尾款", "尾款"]), dict(queries=list("一二三四五六七八九")),
+    dict(queries=["签收"], path="范围外.txt"),
+])
+def test_batch_search_validates_literal_terms(tmp_path, fields):
+    scope = local.scan(project(tmp_path / "案件", "正文"))
+    with pytest.raises(HTTPException) as exc:
+        task_case_scope.access(scope, dict(action="search", **fields), None, parse)
+    assert exc.value.status_code == 422
 
 
 def test_same_names_case_and_local_keep_separate_paths(tmp_path):

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
@@ -34,8 +35,9 @@ class AiAskExportTests(unittest.TestCase):
         self.assertIn('匿名检索报告', text)
         self.assertIn('正文内容', text)
         self.assertIn('依据《民法典》第五条', text)
-        self.assertNotIn('【依据', text)
+        self.assertIn('正文内容【依据 1】【依据2】。', text)
         self.assertNotIn('来源提示', text)
+        self.assertIn('材料未穷尽', document.part.part_related_by(RT.COMMENTS).blob.decode())
         self.assertNotIn('元典·案例库 MCP', text)
         for unwanted in ('预约合同能否强制履行', '法律操作系统', 'deepseek', '检索与核验记录'):
             self.assertNotIn(unwanted, text)
@@ -61,11 +63,49 @@ class AiAskExportTests(unittest.TestCase):
                             dict(citation_index=2, title='重号一'), dict(citation_index=2, title='重号二')]}
         doc = Document(io.BytesIO(main._generate_ai_ask_export_docx(data)))
         text = '\n'.join(p.text for p in doc.paragraphs)
-        self.assertIn('交付〔文件5〕。网页〔网页5〕。待查〔依据1待核实〕〔依据2待核实〕。', text)
+        self.assertIn('交付〔文件5〕。网页〔网页5〕。待查【依据1】【依据2】。', text)
+        comments = doc.part.part_related_by(RT.COMMENTS).blob.decode()
+        self.assertIn('依据1未能对应唯一出处', comments)
+        self.assertIn('依据2未能对应唯一出处', comments)
         self.assertIn('〔文件5〕签收单 · 第3页\n原文。\n页末文字。', text)
         self.assertIn('〔网页5〕网页记录 · https://example.invalid/file', text)
         self.assertNotIn('检索候选', text)
         self.assertNotIn('重号', text)
+
+    def test_word_comments_leave_original_citations_bold_and_table_runs_intact(self):
+        data = dict(answer_only=True, answer=(
+            '# 质证意见\n即使**[文件 2]**和[FILE:2]存疑，事实仍待核实。\n'
+            '| 名称 | 文件 |\n|---|---|\n| 甲 | **[文件1]** |\n| 乙 | [WEB:3] |\n'
+            '材料[FILE:4]。'), sources=[dict(id='file-4', title='原件', ocr=True, source_note='来源尚待查证')])
+        doc = Document(io.BytesIO(main._generate_ai_ask_export_docx(data)))
+        self.assertEqual(doc.paragraphs[1].text, '即使[文件 2]和[FILE:2]存疑，事实仍待核实。')
+        self.assertTrue(doc.paragraphs[1].runs[1].bold)
+        self.assertEqual(doc.tables[0].cell(1,1).text, '[文件1]')
+        self.assertTrue(doc.tables[0].cell(1,1).paragraphs[0].runs[0].bold)
+        self.assertEqual(doc.tables[0].cell(2,1).text, '[WEB:3]')
+        part = doc.part.part_related_by(RT.COMMENTS)
+        self.assertEqual(str(part.partname), '/word/comments.xml')
+        for message in ('文件1未能对应唯一出处', '文件2未能对应唯一出处', '网页3未能对应唯一出处',
+                        '来源尚待查证', '原文位置待核', '识读文字，请核对原页'):
+            self.assertIn(message, part.blob.decode())
+            self.assertNotIn(message, doc._element.xml)
+        for tag in ('commentReference', 'commentRangeStart', 'commentRangeEnd'):
+            self.assertEqual(doc._element.xpath(f'.//w:{tag}/@w:id'), ['0', '1', '2', '3'])
+        plain = Document(io.BytesIO(main._generate_ai_ask_export_docx(
+            dict(answer_only=True, answer='普通正文原文待核实。'))))
+        with self.assertRaises(KeyError):
+            plain.part.part_related_by(RT.COMMENTS)
+
+    def test_chat_guard_notices_are_not_written_into_the_draft(self):
+        claim = '待核实。引文为当事人陈述，尚需核对认定该事实的独立依据。'
+        warning = '已撤回所引文件片段不足以证实的归纳，请按保留的引用核对原件。'
+        data = dict(answer_only=True, answer=f'正文待核实。{claim}[FILE:1]\n\n> 来源提示：{warning}')
+        doc = Document(io.BytesIO(main._generate_ai_ask_export_docx(data)))
+        self.assertEqual(doc.paragraphs[0].text, '正文待核实。[FILE:1]')
+        self.assertIn(claim, doc.part.part_related_by(RT.COMMENTS).blob.decode())
+        data['answer'] = claim + '[FILE:1]'
+        doc = Document(io.BytesIO(main._generate_ai_ask_export_docx(data)))
+        self.assertEqual(doc.paragraphs[0].text, data['answer'])
 
     def test_word_uses_located_article_quote_and_avoids_duplicate_document(self):
         from backend.ai_artifacts import ensure_requested_document
@@ -233,6 +273,22 @@ class ResearchQuestionExportTests(unittest.TestCase):
         self.assertIn("示丆某诉示一某合同纠纷案", text)
         self.assertIn("合同是否有效？", text)
         self.assertIn("合同原则上有效", text)
+
+    def test_multi_record_review_notes_do_not_become_report_prose(self):
+        record = dict(self.records[0], answer="仍待核实。\n\n> 来源提示：原件未取得。",
+                      sources=[dict(title='附件', source_note='请核对签名。')])
+        records = [record, self.records[0]]
+        doc = Document(io.BytesIO(main._research_questions_docx(self.project, records)))
+        body = '\n'.join(p.text for p in doc.paragraphs)
+        markdown = main._build_research_questions_export_markdown(self.project, records)
+        comments = doc.part.part_related_by(RT.COMMENTS).blob.decode()
+        for text in (body, markdown):
+            self.assertIn("仍待核实。", text)
+            self.assertIn("合同原则上有效。", text)
+            for phrase in ("请核实重要信息", "请核对签名", "原件未取得"):
+                self.assertNotIn(phrase, text)
+        self.assertIn("第 1 条问答 · 原件未取得。", comments)
+        self.assertIn("附件 · 请核对签名。", comments)
 
 
 class AiAskBlankRecoveryTests(unittest.IsolatedAsyncioTestCase):

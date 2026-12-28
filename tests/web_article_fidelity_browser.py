@@ -10,12 +10,13 @@ import mimetypes
 from pathlib import Path
 from unittest.mock import patch
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from tests.test_web_article_fidelity import FIXTURE, import_fixture, URL
 
 FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
 ORIGIN = "http://127.0.0.1:17882"
+EDITOR = "iframe[data-stella-editor]"
 
 
 async def verify_dynamic_wechat_import(launch):
@@ -250,78 +251,58 @@ def verify_editor_outline(page, article):
     html = '<div class="body-web-import">' + ''.join(blocks) + '</div>'
     assert page.evaluate("html=>renderBodyContentWithToc(html,true).toc.map(x=>x.text)", html) == labels
     page.evaluate("a=>enableEditBody(a)", dict(article, content=html))
-    links = page.locator('.body-editor-outline-link')
-    assert links.all_text_contents() == labels
-    assert page.locator('#body-editor-heading-count').text_content() == '24 个标题'
+    ed = page.frame_locator(EDITOR).locator
+    links = ed('.docx-nav__heading')
+    expect(links).to_have_text(labels, timeout=15000)
+    assert len(labels) == 24
     assert page.locator('#body-editor h2').last.text_content() == '版权声明'
     links.nth(12).click()
-    page.wait_for_function("""label=>{
-      const host = document.getElementById('content-editor-wrapper').getBoundingClientRect();
-      const target = [...document.querySelectorAll('#body-editor p')].find(p=>p.textContent===label);
-      const rect = target.getBoundingClientRect();
-      return rect.top >= host.top && rect.bottom <= host.bottom;
-    }""", arg=labels[12])
-    assert page.evaluate("!_bodyEditorHasChanges()")
-    page.evaluate("closeEditBodyModal(true)")
+    expect(ed('.docx-page .docx-line').filter(has_text=labels[12]).first).to_be_in_viewport()
+    expect(ed('#dirty')).to_have_text('已保存')
+    ed('#close').click()
+    expect(page.locator(EDITOR)).to_have_count(0)
 
     # A line may have no element of its own. Refreshing the outline must leave the
     # editable DOM untouched, including the empty line after the heading.
     multi = '<div class="body-web-import"><p>【案情】<br><br>' + '事实。' * 700 + '<br>【评析】<br>结论。</p></div>'
-    page.evaluate("a=>enableEditBody(a)", dict(article, content=multi))
-    assert links.all_text_contents() == ['【案情】', '【评析】']
-    assert page.evaluate("""()=>{
-      const before = _bodyEditorContentHtml();
-      updateBodyEditorOutline();
-      return !_bodyEditorHasChanges() && _bodyEditorContentHtml()===before &&
-        !document.querySelector('#body-editor :is([data-reader-line-anchor],[data-reader-spacer],[data-reader-line-title],[data-editor-heading-id])');
-    }""")
-    links.last.click()
-    page.wait_for_function("document.getElementById('content-editor-wrapper').scrollTop > 500")
-    page.evaluate("closeEditBodyModal(true)")
+    assert page.evaluate("""html=>{
+      const source = document.createElement('div');
+      source.innerHTML = html;
+      const before = source.innerHTML;
+      const headings = _bodyEditorHeadings(source).map(entry=>entry.text);
+      return source.innerHTML === before && headings;
+    }""", multi) == ['【案情】', '【评析】']
 
 
 def verify_editor_frame(page):
-    def unobstructed(selector):
-        return page.locator(selector).first.evaluate("""el=>{
-          const r = el.getBoundingClientRect();
-          return r.width > 0 && r.right <= innerWidth + 1 && r.left >= 0 &&
-            el.contains(document.elementFromPoint(r.left + 3, r.top + r.height / 2));
-        }""")
-
-    for width in (1470, 960, 769):
-        page.set_viewport_size({"width": width, "height": 923})
-        assert page.evaluate("""()=>{
-          const frame = document.querySelector('.body-editor-modal').getBoundingClientRect();
-          const rail = document.getElementById('sidebar').getBoundingClientRect();
-          const tabs = document.getElementById('tab-bar').getBoundingClientRect();
-          return rail.width > 0 && frame.left===rail.right && frame.top===tabs.bottom && frame.right===innerWidth;
-        }"""), width
-        for selector in ('.body-editor-document-icon', '.format-toolbar-row', '.body-editor-outline-header span',
-                         '.body-editor-outline-link', '#body-editor-word-count', '.editor-save-btn'):
-            assert unobstructed(selector), (width, selector)
-        if width == 1470:
-            assert unobstructed('.format-toolbar-label')
-    page.locator('#body-editor-focus-toggle').click()
-    assert not page.locator('#body-editor-outline').is_visible()
-    page.locator('#body-editor-outline-toggle').click()
-    assert unobstructed('.body-editor-outline-header span')
-    page.locator('#body-editor-view-continuous').click()
-    assert page.locator('.body-editor-page.continuous-mode').is_visible()
+    ed = page.frame_locator(EDITOR).locator
+    expect(ed('#save')).to_be_enabled(timeout=15000)
+    expect(ed('.docx-nav__heading')).to_have_count(7)
+    ed('[aria-label="收起文档大纲"]').click()
+    expect(ed('.docx-nav__title')).to_be_hidden()
+    for width in (1470, 960, 769, 430, 320):
+        page.set_viewport_size({"width": width, "height": 923 if width > 760 else 760})
+        if width > 760:
+            assert page.locator(EDITOR).evaluate("""el=>{
+              const frame = el.getBoundingClientRect();
+              const rail = document.getElementById('sidebar').getBoundingClientRect();
+              const tabs = document.getElementById('tab-bar').getBoundingClientRect();
+              return rail.width > 0 && frame.left===rail.right && frame.top===tabs.bottom && frame.right===innerWidth;
+            }"""), width
+        for selector in ('#article-title', '#save', '#close', '.docx-toolbar'):
+            assert ed(selector).first.evaluate("""el=>{
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.right <= innerWidth + 1 && r.left >= 0 &&
+                el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+            }"""), (width, selector)
+        assert ed('header.bar').evaluate('el=>el.scrollWidth <= el.clientWidth'), width
+    page.set_viewport_size({"width": 1470, "height": 923})
     page.evaluate("document.body.classList.remove('work-sidebar-enabled')")
     assert page.locator('.body-editor-modal').bounding_box()['x'] == 0
-    page.evaluate("document.body.classList.add('work-sidebar-enabled','dark-mode')")
-    for width in (430, 320):
-        page.set_viewport_size({"width": width, "height": 760})
-        assert unobstructed('.editor-save-btn') and unobstructed('#body-editor-word-count'), width
-        assert unobstructed('#body-editor-reading-time') and unobstructed('.editor-export-btn'), width
-        assert unobstructed('#body-editor-outline-toggle') and unobstructed('.format-toolbar-row'), width
-    page.locator('.body-editor-outline-link').first.click()
-    assert page.locator('#body-editor-outline-toggle').get_attribute('aria-expanded') == 'false'
-    page.set_viewport_size({"width": 1470, "height": 923})
-    page.evaluate("document.body.classList.remove('dark-mode')")
-    page.locator('#body-editor-view-paged').click()
-    page.locator('#body-editor-outline-toggle').click()
-    assert page.evaluate("!_bodyEditorHasChanges()")
+    page.evaluate("document.body.classList.add('work-sidebar-enabled')")
+    ed('[aria-label="打开文档大纲"]').click()
+    expect(ed('.docx-nav__title')).to_be_visible()
+    expect(ed('#dirty')).to_have_text('已保存')
 
 
 def verify_reader_annotations(page):
@@ -816,6 +797,8 @@ def run(browser, screenshots, baseline, baseline_frontend):
             data = article
         if path == "/api/articles":
             data = {"articles": [], "total": 0, "page": 1, "page_size": 20}
+        if path == "/api/document-editor/fonts":
+            data = {"fonts": []}
         if path in {"/api/notes/1", "/api/domains", "/api/tag-categories"}:
             data = []
         if path == "/api/articles/1/editor":
@@ -870,21 +853,29 @@ def run(browser, screenshots, baseline, baseline_frontend):
     page.set_viewport_size({"width": 1440, "height": 900})
     page.evaluate("document.body.classList.remove('dark-mode')")
 
-    page.evaluate("openEditBodyModalInTab(tabState.activeTabId)")
+    page.locator('.tab-page.active .article-edit-action').click()
     verify_editor_frame(page)
-    editor = page.locator("#body-editor .body-web-import")
-    editor.locator("h3").wait_for()
-    assert editor.evaluate("(el) => el.firstElementChild.style.maxWidth") == "680px"
-    assert editor.locator(".body-web-reader-column").count() == 0
-    assert editor.locator("ol").get_attribute("start") == "3"
-    assert editor.locator("ol").get_attribute("type") == "A"
-    assert editor.locator(".body-web-toc-entry a").count() == 0
-    assert editor.locator(".body-web-toc").is_visible()
-    editor.locator("p").last.evaluate("(el) => el.append('补记。')")
-    assert page.evaluate("saveBody()")
+    ed = page.frame_locator(EDITOR).locator
+    expect(ed('.docx-page .docx-line').filter(has_text='目录').first).to_be_visible()
+    expect(ed('.docx-page .docx-line').filter(has_text='查阅补充协议').first).to_be_visible()
+    expect(ed('.docx-page .docx-line').filter(has_text='交易条件').first).to_be_visible()
+    ed('.docx-page .docx-line').filter(has_text='审查结论').first.click()
+    page.keyboard.insert_text('补记。')
+    expect(ed('#dirty')).to_contain_text('未保存')
+    ed('#save').click()
+    expect(ed('#dirty')).to_have_text('已保存')
+    ed('#close').click()
+    expect(page.locator(EDITOR)).to_have_count(0)
     assert len(saves) == 1 and "补记。" in saves[0] and 'data-article-toc-target' not in saves[0]
     assert "680px" in saves[0] and "body-web-reader-column" not in saves[0]
     assert "data-editor-heading-id" not in saves[0] and "data-reader-line-" not in saves[0]
+    assert page.evaluate("""html=>{
+      const source = document.createElement('template');
+      source.innerHTML = html;
+      return !!source.content.querySelector('ol[start="3"][type="A"] > li[value="6"] > ul > li')
+        && source.content.querySelector('table caption')?.textContent === '交易条件'
+        && !source.content.querySelector('.body-web-toc-entry a');
+    }""", saves[0])
     page.reload()
     page.wait_for_function("appStartupComplete")
     page.evaluate("openArticleInTab(1, '匿名公司回购实务笔记')")

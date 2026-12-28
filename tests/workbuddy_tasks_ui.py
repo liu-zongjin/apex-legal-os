@@ -336,17 +336,33 @@ def test_ui(engine, fixture, origin, launcher):
             original_id=current.get_attribute("data-relearn-layout")
             with page.expect_file_chooser() as files:
                 current.click()
-            files.value.set_files({"name":"重识别.docx","mimeType":"application/octet-stream","buffer":specimen()})
+            from io import BytesIO
+            from tests.test_word_sample_pixels import _reference
+            complex_sample = BytesIO()
+            _reference("combined")[0].save(complex_sample)
+            files.value.set_files({"name":"重识别.docx","mimeType":"application/octet-stream","buffer":complex_sample.getvalue()})
             submit=el(".ask-word-layout-editor-form button[type=submit]").filter(has_text="确认更新此版式")
             submit.wait_for()
             el(".ask-word-sample-summary button").click()
-            assert "一级标题" in el(".ask-word-sample-summary").inner_text()
+            summary = el(".ask-word-sample-summary").inner_text()
+            for part in ("一级标题","五级标题","目录至 3 级","2 个分节","页眉","页脚"):
+                assert part in summary, summary
+            assert el("[name=document_type]").input_value()=="民事答辩状"
+            assert el("[name=header_text]").input_value()==""
+            el("[name=header_text]").fill("复核意见")
+            page.set_viewport_size({"width":390,"height":800})
+            assert el(".ask-word-export-dialog").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            page.set_viewport_size({"width":1440,"height":860})
             assert el(".ask-word-layout-editor-form").get_attribute("data-layout-id")==original_id
             submit.click()
             el("#ask-word-export-modal").wait_for(state="hidden")
             el("#wb-layout").click()
             assert el("[data-relearn-layout]").count()==1
             assert el("[data-relearn-layout]").get_attribute("data-relearn-layout")==original_id
+            el("[data-edit-layout]").first.click()
+            assert el("[name=header_text]").input_value()=="复核意见"
+            assert "2 个分节" in el(".ask-word-sample-summary").inner_text()
+            el(".ask-word-layout-editor-hide").click()
             el('[data-layout=auto]').click()
             el(".ask-word-export-confirm").click()
             request.evaluate("""el => openAskWordExportModal(null,el,{layout:"auto",question:"起草民事答辩状"})""")
@@ -943,6 +959,7 @@ def test_ui(engine, fixture, origin, launcher):
             tools = el("#wb-detail .wb-result-tools")
             tools.get_by_text("复制回答").click()
             assert el("body").evaluate("()=>window.copied") == report
+            tools.get_by_text("导出与更多").click()
             with page.expect_download() as download:
                 tools.get_by_text("导出 MD").click()
             assert download.value.suggested_filename == "匿名检索结果.md"
@@ -971,6 +988,7 @@ def test_ui(engine, fixture, origin, launcher):
               };
             }""")
             el(".wb-task-row").filter(has_text="法律研究").first.click()
+            tools.get_by_text("导出与更多").click()
             tools.get_by_text("导出 Word").click()
             assert modal.locator('input[value=other]').is_checked()
             modal.locator('input[value=case]').check()
@@ -1196,6 +1214,14 @@ def test_ui(engine, fixture, origin, launcher):
                     row = el("#wb-journal .wb-saved-row").filter(has_text=path.name)
                     row.get_by_text("打开拆分目录").click()
                     row.get_by_text("原件目录").click()
+                    if tab=="本机保存":
+                        row.locator(".wb-record-toggle").click()
+                        report = el("#wb-journal .wb-history-turns .cx-files")
+                        report.locator("li").nth(1).wait_for()
+                        assert report.locator("li > span:first-child").all_inner_texts() == ["第 1–2 页","第 3 页"]
+                        assert report.locator("li > span:last-child").all_inner_texts() == ["01 买卖合同.pdf","02 收款凭证.pdf"]
+                        el("#wb-journal .wb-result-tools").get_by_text("复制回答").click()
+                        assert "- 第 1–2 页 · 01 买卖合同.pdf" in el("body").evaluate("()=>window.copied")
                     page.set_viewport_size({"width":390,"height":860})
                     assert row.evaluate("e=>e.scrollWidth<=e.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth")
                     shot("pdf-"+tab)
@@ -1243,8 +1269,26 @@ def test_ui(engine, fixture, origin, launcher):
             el("#wb-journal-tabs").get_by_text("本机保存").click()
             el("#wb-history-search").fill("关注文中关于付款时间")
             el("#wb-history-search").press("Enter")
-            el("#wb-journal .wb-record-toggle").click()
-            el("#wb-journal .wb-history-turns").filter(has_text="实务笔记").wait_for()
+            with page.expect_response("**/api/workbuddy/tasks/saved") as opened:
+                el("#wb-journal .wb-record-toggle").click()
+            assert opened.value.request.post_data_json["process"] is True
+            steps = opened.value.json()["steps"]
+            turns = el("#wb-journal .wb-history-turns")
+            turns.filter(has_text="实务笔记").wait_for()
+            assert "WorkBuddy" in turns.locator(".wb-assistant").inner_text()
+            assert "整理一份阅读清单" in turns.locator(".cx-user").inner_text()
+            toggle = turns.locator(".wb-process .cx-tool-summary")
+            process = turns.locator(".wb-process ol")
+            assert toggle.get_attribute("aria-expanded") == "false" and process.is_hidden()
+            toggle.click()
+            process.locator("li").filter(has_text="交回 · ").locator("time").wait_for()
+            assert toggle.get_attribute("aria-expanded") == "true"
+            assert len(steps) == 4 and process.locator("time").all_inner_texts() == [s["at"][11:19] for s in steps]
+            labels = process.inner_text()
+            assert all(s["label"] in labels for s in steps)
+            shot("saved-process")
+            toggle.click()
+            assert toggle.get_attribute("aria-expanded") == "false" and process.is_hidden()
             el("#wb-journal").get_by_text("带上对话新建",exact=True).click()
             el("#wb-draft-choice").get_by_text("保留当前草稿").wait_for()
             assert request.input_value()=="请精简"
@@ -1299,7 +1343,8 @@ def run():
     app.get("/")(lambda: HTMLResponse("""<!doctype html><meta charset="utf-8">
       <meta name="stella-system-messages" content="https://example.invalid/v1/messages">
       <style>body{margin:0}iframe{display:block;width:100vw;height:100vh;border:0}.tab-bar-actions{position:fixed;bottom:0;right:0}</style>
-      <script src="/static/apex-system-messages.js" defer></script><script src="/static/workbuddy-settings.js" defer></script>
+      <script src="/static/apex-system-messages.js" defer></script><script src="/static/ai-task-center.js" defer></script>
+      <script src="/static/workbuddy-settings.js" defer></script>
       <div class="tab-bar-actions"><button id="workbuddy-task-btn"></button></div>
       <script>function openWorkbuddyTaskCenter(){if(document.querySelector('iframe'))return;
       const frame=document.createElement('iframe');frame.className='workbuddy-frame';frame.src='/workbuddy-manager';document.body.append(frame);}

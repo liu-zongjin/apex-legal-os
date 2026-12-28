@@ -151,6 +151,8 @@ async function checkWelcome(page) {
   assert(await video.isHidden() && await play.isHidden());
   assert(await video.evaluate(v => v.paused && !v.hasAttribute('src')));
   assert.match(await diagram.innerText(), /自定义连接器/);
+  const service = diagram.getByRole('img', {name:/stella-local.*开关/});
+  await service.evaluate(img => img.decode());
   assert.match(await title.innerText(), /stella-local/);
   const desktop = page.viewportSize();
   for (const width of [1440,390]) {
@@ -158,6 +160,7 @@ async function checkWelcome(page) {
     if (width === 390) await page.evaluate(() => { state.darkMode = true; applyTheme(); });
     assert(await guide.locator('.welcome-main').evaluate(e => e.scrollWidth <= e.clientWidth + 1));
     assert(await diagram.evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+    assert(await service.isVisible(), 'the actual Stella service row is visible at ' + width);
     if (process.env.STELLA_MANUAL_QA_OUTPUT) await page.screenshot({path:path.join(process.env.STELLA_MANUAL_QA_OUTPUT, 'connector-' + width + '.png')});
   }
   await page.evaluate(() => { state.darkMode = false; applyTheme(); });

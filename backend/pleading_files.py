@@ -106,13 +106,12 @@ def _role(text, index, hint):
 
 def style_profile(blob):
     """Measure representative styles by role, keeping sample content local."""
-    groups, sequence, _, warnings, page, dimensions, margins, extra = word_sample.inspect_sample(blob)
+    lines = []
+    groups, sequence, _, warnings, page, dimensions, margins, extra = word_sample.inspect_sample(
+        blob, measured_lines=lines)
     _check(groups, "范本缺少正文，无法提取版式。")
-    with ZipFile(BytesIO(blob)) as z:
-        root = ET.fromstring(z.read("word/document.xml"), ET.XMLParser(resolve_entities=False, no_network=True))
-    lines = (_text(p).strip() for p in root.findall(W+"body/"+W+"p"))
     weights = {}
-    for i,(line,gid) in enumerate(zip(filter(None,lines),sequence)):
+    for i,(line,gid) in enumerate(zip(lines,sequence)):
         role = _role(line,i,groups[gid]["hint"])
         counts = weights.setdefault(role,{})
         counts[gid] = counts.get(gid,0)+len(line)
@@ -155,7 +154,8 @@ def compare_layout(original, result, title, issues, expected=None, combined=Fals
         labels = {"eastAsia":"字体","ascii":"西文字体","sz":"字号","line":"行距","lineRule":"行距类型",
                   "before":"段前","after":"段后","beforeLines":"段前","afterLines":"段后",
                   "firstLine":"缩进","firstLineChars":"缩进","jc":"对齐","b":"加粗"}
-        for role,name in (("body","正文"),("title","标题"),("heading1","一级标题"),("heading2","二级标题"),
+        for role,name in (("body","正文"),("title","标题"),
+                          *((role,str(i)+" 级标题") for i,role in enumerate(word_sample.HEADINGS,1)),
                           ("caseNumber","案号"),("party","当事人"),("signature","落款"),("representative","签署栏"),("date","日期")):
             fmt = expected["sample"].get(role,{})
             other = actual["sample"].get(role,{})
@@ -183,7 +183,10 @@ def blank(layout=None):
         sec.page_width, sec.page_height = map(Cm,layout["page_size_cm"])
         for key, value in zip(("top","bottom","left","right"),layout["margins_cm"]):
             setattr(sec, key + "_margin", Cm(value))
-        word_sample.apply_page(doc, sec, layout["sample"])
+        if layout["sample"].get("version")!=3:
+            word_sample.apply_page(doc, sec, layout["sample"])
+        else:
+            word_sample.apply_document_defaults(doc, layout["sample"].get("page",{}))
     return doc
 
 
@@ -205,24 +208,62 @@ def paragraph(doc, text, role, layout):
     return p
 
 
+def _heading_label(text):
+    # Evidence anchors belong to the original paragraph, never the TOC cache.
+    return TOKEN.sub("",text)
+
+
 def from_text(text, title, destination, layout=None):
+    from .word_review_comments import ReviewComments, separate_review_notices
+
     _check(isinstance(text, str) and text.strip(), title + "缺少正文。")
+    text, notices = separate_review_notices(text)
     doc = blank(layout)
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    paragraph(doc, title, "title", layout)
+    heading = paragraph(doc, title, "title", layout)
+    comments = ReviewComments(doc)
+    for notice in notices:
+        comments.add(heading._p, notice)
     if lines and lines[0].lstrip("# ") == title:
         lines.pop(0)
     _check(lines, title + "只有标题。")
-    for line in lines:
-        role = "heading1" if re.match(r"^(?:#+\s|[一二三四五六七八九十]+、)", line) else (
-            "heading2" if re.match(r"^（[一二三四五六七八九十]+）", line) else "body")
-        paragraph(doc, line.lstrip("# "), role, layout)
+    if layout and layout["sample"].get("version")==3:
+        blocks = [(heading,"title")]
+        content = ["# "+title,*lines]
+        plan,variants,markers,literal,_ = word_sample.structured_plan(doc,content,layout)
+        toc_index = None
+        for i,line in enumerate(lines,1):
+            if i in markers:
+                if toc_index is None:
+                    toc_index = len(blocks)
+                continue
+            if i in literal:
+                p = doc.add_paragraph(line)
+                word_sample.format_block(p,"body",layout)
+                blocks.append((p,"literal"))
+                continue
+            role,number = plan.get(i,("body",None))
+            if role=="body":
+                role = _role(line,i,"")
+            value = re.sub(r"^#{1,10}\s+", "",line)
+            p = doc.add_paragraph(re.sub(r"<br\s*/?>", "\n",value,flags=re.I))
+            if role in word_sample.HEADINGS or role=="factsHeading":
+                p.style = "Heading "+("1" if role=="factsHeading" else role[-1])
+            word_sample.format_block(p,role,layout,number,fmt=variants.get(i) if role!="caseNumber" else None)
+            blocks.append((p,role))
+        word_sample.finish_document(doc,layout,blocks,heading_label=_heading_label,toc_index=toc_index)
+    else:
+        for line in lines:
+            role = "heading1" if re.match(r"^(?:#+\s|[一二三四五六七八九十]+、)", line) else (
+                "heading2" if re.match(r"^（[一二三四五六七八九十]+）", line) else "body")
+            paragraph(doc, line.lstrip("# "), role, layout)
+    comments.apply()
     doc.save(destination)
 
 
 def make_list(path, title, rows, layout=None):
     doc = blank(layout)
-    paragraph(doc, title, "title", layout)
+    heading = paragraph(doc, title, "title", layout)
     table = doc.add_table(rows=1, cols=3)
     table.style = "Table Grid"
     for cell, name in zip(table.rows[0].cells, ("序号", "证据名称", "证明目的")):
@@ -230,10 +271,12 @@ def make_list(path, title, rows, layout=None):
     for n, item in enumerate(rows, 1):
         for cell, value in zip(table.add_row().cells, (str(n).zfill(2), item["name"], item["purpose"])):
             cell.text = value
-    shape = (layout or {}).get("sample",{}).get("table")
-    if shape and len(shape["widths"])==3:
-        from .word_sample_table import restore_table
+    from .word_sample_table import restore_table, select_table
+    shape = select_table((layout or {}).get("sample",{}),0,table.rows)
+    if shape:
         restore_table(table,shape,[[c.text for c in r.cells] for r in table.rows],layout)
+    if layout and layout["sample"].get("version")==3:
+        word_sample.finish_document(doc,layout,[(heading,"title"),(table,"table")])
     doc.save(path)
 
 
@@ -342,6 +385,22 @@ def _replace(runs, start, end, value):
         run.text = run.text[:a] + (value if not i else "") + run.text[b:]
 
 
+def _drop_citation_joins(text, operations):
+    """Remove a dangling separator only between two managed evidence references."""
+    joins = re.compile(r'[ \t]*(?:[、,，]|以及|及|和|与)[ \t]*')
+    for i, (a, b, replacement, key) in enumerate(operations):
+        if key is not False:
+            continue
+        # Never reassign a removed citation's number to another exhibit.
+        # Once an earlier reference survives, consume preceding separators,
+        # including for successive removals at the end of a list.
+        if i and operations[i-1][3] is not None and joins.fullmatch(text[operations[i-1][1]:a]):
+            a = operations[i-1][1]
+        elif i + 1 < len(operations) and operations[i+1][3] is not None and joins.fullmatch(text[b:operations[i+1][0]]):
+            b = operations[i+1][0]
+        operations[i] = a, b, replacement, key
+
+
 def references(path, rows, issues, *, before=None, anchors=None, changes=()):
     """Bind only declared citations. Never search/replace bare numbers or quoted opponent labels."""
     tree = _body(path)
@@ -351,7 +410,8 @@ def references(path, rows, issues, *, before=None, anchors=None, changes=()):
     for change in changes:
         source = change["old"]
         hits = [(i, text.index(source)) for i, (_, _, text) in enumerate(paragraphs) if source in text]
-        _check(len(hits) == 1 and paragraphs[hits[0][0]][2].count(source) == 1,
+        # count() misses overlapping positions, e.g. 000 in 10000.
+        _check(source and len(hits) == 1 and paragraphs[hits[0][0]][2].rfind(source) == hits[0][1],
                "底稿已变化或原文不唯一，请核对后再采用。", 409)
         i, a = hits[0]
         # Keep the unaffected runs (including a numbered reference) when a lawyer
@@ -374,10 +434,12 @@ def references(path, rows, issues, *, before=None, anchors=None, changes=()):
             start = ref["offset"]
             if key not in targets:
                 issues.append(path.stem + "原引文失去依据，请核实「" + ref["context"][:100] + "」。")
-                replacement = "〔原引证据已移除，待核〕"
+                # The review panel records the affected clause. No warning
+                # or stale evidence number belongs in the revised pleading.
+                edits.setdefault(i, []).append((start, start+ref["length"], "", False))
             else:
                 replacement = "我方证据" + str(targets[key])
-            edits.setdefault(i, []).append((start, start+ref["length"], replacement, key if key in targets else None))
+                edits.setdefault(i, []).append((start, start+ref["length"], replacement, key))
     else:
         for i, (_, _, text) in enumerate(paragraphs):
             for token in TOKEN.finditer(text):
@@ -394,6 +456,7 @@ def references(path, rows, issues, *, before=None, anchors=None, changes=()):
             issues.append(path.stem + "存在未接受修订或域，请核实「" + text[:100] + "」。")
             continue
         _check(all(a[1] <= b[0] for a, b in zip(operations, operations[1:])), "建议与证据引用重叠，请分开处理。", 409)
+        _drop_citation_joins(text, operations)
         for a, b, new, _ in reversed(operations):
             if text[a:b] != new:
                 _replace(runs, a, b, new)
@@ -420,17 +483,20 @@ def _header_image(doc):
 
 
 def _restore_furniture(source, doc, page, issues, title):
+    from .word_sample_furniture import reserved_letterhead
     from docx.oxml import OxmlElement
     from docx.shared import Twips
     from docx.enum.text import WD_ALIGN_PARAGRAPH
 
-    def empty(area):
+    def empty(area, spacer=None):
         return len(area.paragraphs)==1 and not area.tables and not _text(area._element).strip() and not any(
-            node.tag in (W+"drawing",W+"pict",W+"instrText",W+"fldSimple",W+"object") for node in area._element.iter())
+            node is not spacer and node.tag in (W+"drawing",W+"pict",W+"instrText",W+"fldSimple",W+"object")
+            for node in area._element.iter())
 
     section = doc.sections[0]
     header = section.header
-    if empty(header) and not section.different_first_page_header_footer:
+    spacer = reserved_letterhead(header)
+    if empty(header,spacer) and not section.different_first_page_header_footer:
         image = _header_image(source)
         old = source.sections[0].header
         caption = _text(old._element).strip()
@@ -440,6 +506,8 @@ def _restore_furniture(source, doc, page, issues, title):
             with Image.open(BytesIO(image)) as pic:
                 if pic.width>=2*pic.height and pic.width*pic.height<=8000000:
                     p = header.paragraphs[0]
+                    if spacer is not None:
+                        spacer.getparent().remove(spacer)
                     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                     p.add_run().add_picture(BytesIO(image),width=Twips(page["logoWidth"]))
         elif len(old.paragraphs)==1 and not old.tables and re.fullmatch(
@@ -461,7 +529,46 @@ def _restore_furniture(source, doc, page, issues, title):
         p._p.append(field)
 
 
-def apply_layout(path, original, layout, title, issues):
+def _native_heading(p):
+    level = word_sample._val(p._p.find(W+"pPr"),"outlineLvl")
+    style = p.style
+    for _ in range(24):
+        if style is None:
+            break
+        level = level or word_sample._val(style.element.find(W+"pPr"),"outlineLvl")
+        hint = word_sample._heading_style(style.name or "",level)
+        if hint:
+            return hint
+        style = style.base_style
+    return word_sample._heading_style("",level)
+
+
+def _format_native(doc, layout, title):
+    profile = layout["sample"]
+    # Don't format the cached results of a draft's existing TOC as body text.
+    from .word_sample_toc import _fields
+    children = list(doc._element.body)
+    excluded = {p for start,end,_ in _fields(children) for p in children[start:end+1]}
+    paragraphs = [p for p in doc.paragraphs if p._p not in excluded and p.text.strip()]
+    lines = [p.text.strip() for p in paragraphs]
+    roles = word_sample.paragraph_roles(lines,title,outlines=[_native_heading(p) for p in paragraphs])
+    blocks = []
+    for i,(p,hint) in enumerate(zip(paragraphs,roles)):
+        role = _role(lines[i],i,hint or word_sample._hint(lines[i],{},"",None,i))
+        blocks.append((p,role))
+        if role not in profile and role!="representative":
+            continue
+        if p._p.find(W+"pPr/"+W+"numPr") is not None:
+            continue  # preserve native numbering and its paragraph mark
+        for key in ("spacing","ind"):
+            old = p._p.find(W+"pPr/"+W+key)
+            if old is not None:
+                old.getparent().remove(old)
+        word_sample.apply_paragraph(p,role,layout)
+    return blocks
+
+
+def apply_layout(path, original, layout, title, issues, *, from_text=False):
     """Apply only measured formatting to this draft, before recording its evidence anchors."""
     try:
         doc = Document(path)
@@ -471,22 +578,15 @@ def apply_layout(path, original, layout, title, issues):
         sec.page_width,sec.page_height = map(Cm,layout["page_size_cm"])
         for edge,cm in zip(("top","bottom","left","right"),layout["margins_cm"]):
             setattr(sec,edge+"_margin",Cm(cm))
-        word_sample.apply_page(doc,sec,profile)
+        # Generated files already carry the selected layout. A second pass
+        # would misclassify TOC entries, evidence tokens and numbered headings.
+        if profile.get("version")!=3:
+            _format_native(doc,layout,title)
+            word_sample.apply_page(doc,sec,profile)
+        elif not from_text:
+            blocks = _format_native(doc,layout,title)
+            word_sample.finish_document(doc,layout,blocks,existing=True,heading_label=_heading_label)
         _restore_furniture(source,doc,profile["page"],issues,title)
-        paragraphs = [p for p in doc.paragraphs if p.text.strip()]
-        lines = [p.text.strip() for p in paragraphs]
-        roles = word_sample.paragraph_roles(lines,title)
-        for i,(p,hint) in enumerate(zip(paragraphs,roles)):
-            role = _role(lines[i],i,hint)
-            if role not in profile and role!="representative":
-                continue
-            if p._p.find(W+"pPr/"+W+"numPr") is not None:
-                continue  # preserve native numbering and its paragraph mark
-            for key in ("spacing","ind"):
-                old = p._p.find(W+"pPr/"+W+key)
-                if old is not None:
-                    old.getparent().remove(old)
-            word_sample.apply_paragraph(p,role,layout)
         result = BytesIO()
         doc.save(result)
         checked_package(result.getvalue())

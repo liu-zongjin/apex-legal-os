@@ -83,8 +83,14 @@ def check_entries(browser, engine):
         elif path == "/api/workbuddy/settings":
             data = dict(enabled=True, registered=True, task_handoff=True, shortcuts=list(SHORTCUTS.values()),
                         permissions={k:True for a in SHORTCUTS.values() for k in a["scopes"]} | {"case_materials":True})
-        elif path == "/api/case-manager/cases/1/folder-binding" and "/case-files" not in request.frame.url:
+        elif path == "/api/case-manager/cases/1/folder-binding" and "_picker=1" not in request.frame.url:
             data = dict(real_path="/example", available=True, bound=True)
+        elif path == "/api/case-manager/cases/1/local-files/list":
+            data = dict(path="", items=[dict(name=name, path=name, is_directory=False, ai_supported=True)
+                                        for name in ("模拟答辩稿.docx", "对账单.pdf")])
+        elif path == "/api/case-workflows/cases/1/tasks" and request.method == "POST":
+            writes.append(path)
+            return route.abort()
         elif path == "/api/workbuddy/tasks/filing-files":
             inventories.append(request.post_data_json)
             data = {"items":[dict(key=str(i), relative_path=f"申请材料/{i}.pdf") for i in range(3)]}
@@ -274,6 +280,16 @@ def check_entries(browser, engine):
         assert frame.locator(".wb-context-action").is_visible()
         page.mouse.move(770, 600)
         frame.locator(".wb-context-action").wait_for(state="hidden")
+        for count in (3, 4):
+            page.evaluate("n => StellaTaskCenter.update({workbuddy:true,codex:true,kimi:true,harness:n===4})", count)
+            hover(heading)
+            assert frame.locator(".wb-heading .wb-context-mark img").count() == count
+            bubble = frame.locator(".wb-context-join").bounding_box()
+            assert bubble["x"] + bubble["width"] + 8 <= frame.locator("#filingSwitch").bounding_box()["x"]
+            assert abs(frame.locator(".filing-heading h1").bounding_box()["x"] -
+                       frame.locator(".wb-context-label").first.bounding_box()["x"]) <= 3
+            page.mouse.move(770, 600)
+            frame.locator(".wb-context-action").wait_for(state="hidden")
         page.set_viewport_size({"width":1024,"height":768})
         page.evaluate("StellaTaskCenter.update({workbuddy:true,codex:false})")
         page.emulate_media(reduced_motion="reduce")
@@ -371,7 +387,18 @@ def check_entries(browser, engine):
         center.locator("#wb-case-review").filter(has_text="付款.pdf").wait_for()
         assert center.locator("#wb-case-review").get_by_text("长期保留",exact=True).get_attribute("aria-pressed") == "true"
         assert reviewed == [dict(case_id=2,scope=dict(paths=["材料/付款.pdf"],binding="fixture",access="agent_read_v1"))]
-        center.get_by_text("返回调整",exact=True).click()
+        draft_text = center.locator("#wb-request").input_value()
+        center.locator("#wb-review-facts").click()
+        center.locator("#wb-case-review").get_by_text("可以直接交办", exact=False).wait_for()
+        assert reviewed[-1]['with_reviews'] and center.locator("#wb-approve-case").is_enabled()
+        center.get_by_role("button",name="去核对文书事实").click()
+        frame.locator("#factMode[aria-pressed=true]").wait_for()
+        assert 'case_id=2' in frame.locator("body").evaluate("()=>location.search")
+        frame.locator("#caseHubBack").click()
+        center.locator("#wb-request").wait_for()
+        assert center.locator("#wb-request").input_value() == draft_text
+        assert center.locator("#wb-scope-trigger").get_attribute("title") == "材料/付款.pdf"
+        assert not center.locator("#wb-case-review").count() and not writes and not native
         center.locator("#wb-filing-back").click()
         center.locator("#wb-categories [data-group=案件]").click()
         for key in ("timeline","case_visualization","material_analysis","knowledge_match","fact_check","evidence_book","case_research"):
@@ -500,6 +527,30 @@ def check_entries(browser, engine):
         answer.get_by_text("由 Codex 生成", exact=True).wait_for()
         answer.locator(".ask-msg-bubble h2").filter(has_text="研究结论").wait_for()
         assert answer.locator(".ask-msg-actions").count()
+        # Selecting one file starts a fresh, unsent fact check and preserves another draft in the same case.
+        original = page.evaluate("()=>{openCaseWorkflowsTab(1, '', 'fact');return tabState.activeTabId}")
+        frame.locator("#draftOptions summary").click()
+        frame.locator("#draft").fill("正在修改的文书")
+        source = page.evaluate("()=>{openCaseFilesTab(1);return tabState.activeTabId}")
+        document = frame.locator('.file-row[data-path="模拟答辩稿.docx"]')
+        document.click()
+        check = frame.get_by_role("button", name="核对文书事实", exact=True)
+        check.wait_for()
+        frame.locator('.file-row[data-path="对账单.pdf"]').click(modifiers=["Shift"])
+        assert check.is_hidden()
+        document.click()
+        check.click()
+        frame.locator("#draftFile").filter(has_text="模拟答辩稿.docx").wait_for()
+        assert frame.locator("#sourceCount").text_content().startswith("0 份")
+        assert not frame.locator("#draft").input_value()
+        assert page.evaluate("tabState.activeTabId") != original
+        assert page.evaluate("""() => !JSON.stringify(tabState.tabs).includes('模拟答辩稿.docx') &&
+            !document.querySelector('.tab-page.active > iframe').stellaTask""")
+        frame.locator("#caseHubBack").click()
+        document.wait_for()
+        assert page.evaluate("tabState.activeTabId") == source
+        page.evaluate("id=>switchTab(id)", original)
+        assert frame.locator("#draft").input_value() == "正在修改的文书"
         page.goto(origin+"/workbuddy-manager")
         with page.expect_navigation():
             page.evaluate("""()=>StellaWorkBuddy.tasks.resultLink({id:'study-fixture',archived:true,kind:'study'}).click()""")
@@ -565,7 +616,12 @@ def check_deliveries(browser, engine):
                             return route.fulfill(content_type="image/png",body=doc[0].get_pixmap().tobytes("png"),
                                 headers={"X-Stella-Citation-Status":"exact_text","X-Stella-Citation-Y":"0.3"})
                     return route.fulfill(json=dict(pages=2,page_basis="原件物理页码"))
-                record["timeline_events"][0]["evidence"][0].update(bound=True,modified_ns="1")
+                # Simulate a server-verified quote in a live task. It has no saved
+                # case hash yet and must still use the scoped preview route.
+                event = record["timeline_events"][0]
+                event["evidence"][0].update(bound=True, modified_ns="1", verified=True,
+                                             verification_note="已逐字匹配原文，证明力待复核。")
+                event["verification_note"] = "所列日期未见于已核对的引文，请核对原件。"
             if params.get("commit"):
                 records.append(params)
             return route.fulfill(json=dict(record=record,revision="v1"))
@@ -622,6 +678,8 @@ def check_deliveries(browser, engine):
                 frame.locator("#closePreview").click()
                 frame.locator(".timeline-event").first.click()
                 frame.locator("#timelineEventReview").wait_for()
+                assert "所列日期" in frame.locator("#timelineEventReview [data-event-check]").inner_text()
+                assert frame.locator("#timelineEventReview [data-citation-check]").inner_text() == "引句已逐字匹配"
                 frame.locator("#closeTimelineReview").click()
                 assert frame.locator(".timeline-pair").count() == 3
                 assert frame.locator(".timeline-date").first.inner_text() == "2025年1月"
@@ -651,14 +709,18 @@ def check_deliveries(browser, engine):
                 page.keyboard.press("Escape")
             if kind == "fact_check":
                 frame.locator('[data-fact-filter="missing"]').click()
+                reason = frame.locator(".fact-reason").inner_text()
+                assert "未调阅" in reason and frame.locator(".fact-material-review").inner_text().count(reason) == 1
+                frame.locator('.fact-rail-item[data-fact-select="2"]').click()
                 frame.locator(".fact-document-statement").get_by_text("已收到付款。").wait_for()
                 selected = frame.locator('[data-fact-filter="missing"]')
                 selected.hover()
                 assert selected.evaluate("(el)=>getComputedStyle(el).backgroundColor===getComputedStyle(el).borderTopColor")
                 assert frame.locator("#saveReview").is_visible()
             if kind == "material_analysis":
-                frame.locator('[data-agent-view="statement"]').click()
-                frame.locator(".agent-findings").get_by_text("交付安排").wait_for()
+                frame.locator('[data-agent-view="focus"]').click()
+                frame.locator('.agent-index-button').filter(has_text='材料依据待核').click()
+                frame.locator(".agent-findings").get_by_text("材料依据待核").wait_for()
                 assert not frame.locator("[data-agent-open-source]").count()
             if kind == "knowledge_match":
                 frame.locator(".knowledge-evidence summary").click()

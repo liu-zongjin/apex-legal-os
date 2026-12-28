@@ -84,7 +84,7 @@ async function editorSave({typing = false, modal = false} = {}) {
     renderBodyContentWithToc: html => ({html, toc: []}), refreshModalSidebarToc() {},
     refreshTabSidebarToc() {}, enhancePdfPageGalleries() {}, setupTextSelection() {},
     loadNotes: async () => {}, setupTabTextSelection() {}, loadNotesForTab: async () => {},
-    renderTabs() {}, saveTabsState() {},
+    renderTabs() {}, saveTabsState() {}, loadLawDirectory() {},
   });
   vm.runInContext(functions('frontend/app.js', ['saveBody']), context);
   assert.equal(await context.saveBody({closeAfter: false}), true);

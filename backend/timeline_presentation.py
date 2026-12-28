@@ -30,8 +30,8 @@ def options(value=None):
     return {'style':style,'include_evidence':include}
 
 
-def presentation(events,settings=None):
-    from .case_timeline import collapse_events
+def presentation(events,settings=None,*,separate_notice=False):
+    from .case_timeline import collapse_events, event_numbers_supported
     settings=options(settings);visible=collapse_events([row for row in events if row['review_status']!='excluded'])
     references=[];keys={};rows=[]
     for row in visible:
@@ -41,7 +41,18 @@ def presentation(events,settings=None):
                 key=(ref['path'],ref['locator'],ref['quote'])
                 if key not in keys:keys[key]=len(references)+1;references.append(ref)
                 numbers.append(keys[key])
-        rows.append({**row,'note_numbers':numbers})
+        # Attach review text only to the presentation copy, never the
+        # original event or the verbatim source. Dual cards have a badge.
+        numeric = event_numbers_supported(row)
+        notice = '' if numeric else '数值与引文不一致'
+        if not notice and row.get('review_status') == 'pending':
+            notice = row.get('verification_note', '')
+        display = dict(row, note_numbers=numbers, numeric_supported=numeric)
+        if separate_notice:
+            display['review_notice'] = notice
+        elif notice:
+            display['description'] += '\n【待核】' + notice
+        rows.append(display)
     return rows,references,settings
 
 
@@ -251,14 +262,13 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
     import fitz
     from collections import deque
     from functools import lru_cache
-    from .case_timeline import numeric_claims_supported
     if orientation not in ('landscape', 'portrait'):
         raise ValueError('请选择横版或竖版')
     blocked=set(conflict_ids)
     events=[{**row,'_timeline_no_group':True} if row['id'] in blocked else row for row in events]
-    rows, _, _ = presentation(events, {'style':'axis','include_evidence':include_evidence})
+    rows, _, _ = presentation(events, {'style':'axis','include_evidence':include_evidence}, separate_notice=True)
     def unsupported(row):
-        return bool(row.get('evidence')) and not (row.get('manual_unverified') and not row['evidence'][0].get('quote')) and not numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))
+        return not row['numeric_supported']
     sides = {**sides, '我方':'client', '对方':'other'}
     def side(row):
         party=row.get('party') or (row.get('evidence') or [{}])[0].get('party')
@@ -320,7 +330,7 @@ def fishbone_pdf(events, sides, destination, include_evidence=True, conflict_ids
         status={'confirmed':'已确认','amended':'人工修改'}.get(row.get('review_status'),'')
         if row.get('review_status')=='pending' and (row.get('requires_review') is True or row['id'] in conflict_ids or unsupported(row) or row.get('date_precision')=='unknown'):status='待复核'
         if status:add(status, 9, muted, 14)
-        if unsupported(row):add('数值与引文不一致', 9, accent, 15)
+        if row['review_notice']:add(row['review_notice'], 9, accent, 15)
         elif row['id'] in conflict_ids:add('有关联记录需对照', 9, accent, 15)
         if row.get('actors'):add(row['actors'], 10, ink, 16)
         add(row.get('description'), 11, ink, 18)

@@ -22,6 +22,7 @@ for _name in (
     os.environ.pop(_name, None)
 
 os.environ.update({
+    "STELLA_DISABLE_CALENDAR_BRIDGE": "1",
     "LEGAL_KB_RUNTIME_DIR": str(_root),
     "LEGAL_KB_CONFIG_DIR": str(_root / "config"),
     "LEGAL_KB_PRIVATE_ENV_PATH": str(_root / ".env.private"),

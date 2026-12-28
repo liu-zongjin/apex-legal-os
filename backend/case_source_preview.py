@@ -58,22 +58,34 @@ class CitationIndex:
             offset += len(part) + 1
         self.text, self.offsets = _compact('\n'.join(self.parts))
 
-    def find(self, quote, *, literal=False, limit=None):
-        needle, _ = _compact(quote if literal else _PAGE_MARKER.sub('', quote))
+    def find(self, quote, *, literal=False, limit=None, verbatim=False, source_spans=None):
+        """Count only exact single-part passages in verbatim mode.
+
+        Optional spans use original offsets, so numeric boundaries are still
+        checked against the full text when a read starts mid-number.
+        """
+        needle, _ = _compact(quote if literal or verbatim else _PAGE_MARKER.sub('', quote))
         if len(needle) < 4:
             return []
         hits = []
         offset = 0
         while (start := self.text.find(needle, offset)) >= 0:
             end = start + len(needle)
-            offset = end
+            # A rejected layout match may overlap the next exact passage.
+            offset = start + 1 if verbatim else end
             if needle[0].isdigit() and self._number_continues(start - 1, -1):
                 continue
             if needle[-1].isdigit() and self._number_continues(end, 1):
                 continue
             left, right = self.offsets[start], self.offsets[end - 1] + 1
+            if source_spans is not None and not any(a <= left and right <= b for a, b in source_spans):
+                continue
             first = bisect_right(self.starts, left) - 1
             last = bisect_right(self.starts, right - 1) - 1
+            if verbatim and (first != last or right - left != len(quote)
+                             or not self.parts[first].startswith(quote, left - self.starts[first])):
+                continue
+            offset = end
             ranges = []
             for part in range(first, last + 1):
                 beginning = self.starts[part]

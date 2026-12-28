@@ -532,19 +532,22 @@ function lookupHearingTypes(input, filter = false) {
 
 // Only the direct-recognition endpoint can opt this server into agent requests.
 // Older servers ignore the header and must never display the extension menu.
-const recognitionAgentNames = {workbuddy: 'WorkBuddy', codex: 'Codex'};
+const recognitionAgentNames = Object.fromEntries(
+  Object.entries(window.StellaTaskCenter?.agents || {}).map(([key, agent]) => [key, agent.name])
+);
 let recognitionAgents = [], recognitionRevision = 0;
 async function refreshRecognitionAgents() {
   const revision = ++recognitionRevision;
+  state.closeRecognitionMenu?.();
   let flags;
   try {
     const response = await fetchWithTimeout('/api/ai-task-center/recognition', {cache: 'no-store'}, 5000);
     if (response.ok) flags = await response.json();
   } catch { /* Original controls stay available while offline. */ }
-  if (revision !== recognitionRevision) return;
+  if (revision !== recognitionRevision) return false;
   recognitionAgents = Object.keys(recognitionAgentNames).filter(key => flags?.[key] === true);
-  state.closeRecognitionMenu?.();
   document.querySelectorAll('.recognition-toggle').forEach(toggle => { toggle.hidden = !recognitionAgents.length; });
+  return recognitionAgents.length > 0;
 }
 window.addEventListener('storage', event => {
   if (event.key === 'stella.taskState' && document.querySelector('.recognition-toggle')) refreshRecognitionAgents();
@@ -559,16 +562,19 @@ function recognitionActions(button, run = '', {refresh = true} = {}) {
       ${caseHomeIcon('right', 14)}
     </button></div>`;
 }
-function toggleRecognitionMenu(toggle, run, action = '') {
+async function toggleRecognitionMenu(toggle, run, action = '') {
   const open = toggle.getAttribute('aria-expanded') === 'true';
   state.closeRecognitionMenu?.();
   if (open || toggle.disabled || !recognitionAgents.length) return;
+  // A grant can be revoked while the drawer is still open, even in another window.
+  toggle.focus({preventScroll: true});
+  if (!await refreshRecognitionAgents() || !toggle.isConnected || toggle.disabled || document.activeElement !== toggle) return;
   const menu = document.createElement('div');
   menu.className = 'case-folder-menu-host show recognition-menu';
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', toggle.getAttribute('aria-label'));
   menu.innerHTML = recognitionAgents.map(key => `<button type="button" role="menuitem" tabindex="-1" data-recognition-agent="${key}">
-    <img src="/static/${key}-brand.png" width="18" height="18" alt="">${recognitionAgentNames[key]}
+    <img src="${StellaTaskCenter.agents[key].icon}" width="18" height="18" alt="">${recognitionAgentNames[key]}
   </button>`).join('');
   if (action) {
     const label = document.createElement('span');

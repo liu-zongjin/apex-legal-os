@@ -15,6 +15,34 @@ from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
 
 
+def check_amount_example(browser, base, output):
+    """A different amount must stay a conflict when the lawyer agrees with the warning."""
+    page = browser.new_page(viewport={'width':1440, 'height':940}, reduced_motion='reduce')
+    page.set_default_timeout(8000)
+    url = base + '/api/case-workflows/cases/1/tasks'
+    res = page.request.post(url, data=dict(kind='fact_check',paths=['01_合同.pdf'],
+        draft='合同约定价款为10万元。付款日期为2026年1月1日。已支付全部价款。'))
+    assert res.ok, res.text()
+    key = res.json()['id']
+    page.goto(base + '/case-workflows?mode=fact&case_id=1')
+    page.locator(f'[data-workspace-job="{key}"][aria-current=true]').wait_for(state='attached')
+    page.get_by_text('建议先看这 2 处疑点',exact=True).wait_for()
+    page.locator('[data-fact-filter="issues"]').click()
+    assert page.locator('.fact-rail-item').count()==2
+    page.locator('.fact-document-statement').get_by_text('合同约定价款为10万元。').wait_for()
+    assert '相差 9 万元' in page.locator('.fact-reason').inner_text()
+    assert '10000元' in page.locator('.fact-quote blockquote').inner_text().replace(' ', '')
+    assert page.locator('[data-review=pending]').get_attribute('aria-pressed')=='true'
+    page.screenshot(path=str(output/'金额疑点.png'))
+    page.get_by_role('button',name='确认有矛盾',exact=True).click()
+    page.locator('#saveReview').click()
+    page.get_by_text('当前成果第 2 版',exact=True).wait_for()
+    saved=next(job for job in page.request.get(url).json()['items'] if job['id']==key)
+    assert [(r['status'],r['review_status']) for r in saved['results']]==[
+        ('contradicted','confirmed'), ('supported','pending'), ('not_found','pending')]
+    page.close()
+
+
 def check_fact_reminders(browser, base, output):
     """A lawyer opts in once. A later review can compare but stays independent."""
     page = browser.new_page(viewport={'width':1120, 'height':860}, reduced_motion='reduce')
@@ -163,7 +191,14 @@ def run(output):
                 page.get_by_text('03_草稿.txt',exact=True).wait_for()
                 assert page.locator('#draftFile').inner_text()=='03_草稿.txt'
                 page.locator('#materialsPicker').wait_for(state='hidden')
+                page.locator('#chooseSources').click()
+                frame.locator('.file-row').filter(has_text='03_草稿.txt').click()
+                frame.locator('#archiveAssignBtn').click()
+                page.locator('#toast').filter(has_text='不能用文书本身').wait_for()
+                assert page.locator('#sources .source-row').count()==0
+                page.locator('#closeMaterials').click()
                 page.locator('#clearDraftFile').click()
+                page.locator('#factExample').wait_for()
                 page.locator('#chooseSources').click()
                 frame.locator('.file-row').filter(has_text='01_合同.pdf').click()
                 frame.locator('.file-row').filter(has_text='02_付款凭证.pdf').click(modifiers=['Meta'])
@@ -189,11 +224,22 @@ def run(output):
                 page.locator('#saveReview').wait_for(timeout=20000)
                 assert page.locator('.fact-rail [data-fact-select]').count()==3
                 assert page.locator('#inputStage').is_hidden()
+                page.locator('.fact-review-header').get_by_text('建议先看这 1 处疑点').wait_for()
+                page.locator('[data-fact-filter="issues"]').click()
+                assert page.locator('.fact-rail .fact-rail-item').count() == 1
+                assert page.locator('[data-review=confirmed]').inner_text()=='未找到依据'
+                page.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.issueText=t}})")
+                page.locator('#copyFactIssues').click()
+                copied = page.evaluate('window.issueText')
+                assert '已支付全部价款' in copied and '未找到依据' in copied and '价款为10000元' not in copied
+                assert page.locator('#saveReview').is_disabled()
                 page.locator('[data-fact-filter="missing"]').click()
                 assert page.locator('[data-result="3"]').is_visible()
                 page.locator('[data-fact-filter="all"]').click()
                 page.locator('.fact-rail [data-fact-select="1"]').click()
+                assert page.locator('[data-review=confirmed]').inner_text()=='确认原文支持'
                 page.locator('[data-review="amended"]').click()
+                assert page.locator('#factNote').get_attribute('aria-required')=='true'
                 page.locator('#saveReview').click()
                 assert page.locator('#factNote').evaluate('(element)=>element===document.activeElement')
                 page.locator('#factNote').fill('核对付款与合同约定。')
@@ -207,6 +253,13 @@ def run(output):
                 page.get_by_text('当前成果第 2 版',exact=True).wait_for()
                 tasks_url=base+'/api/case-workflows/cases/1/tasks'
                 fact_job=next(row for row in page.request.get(tasks_url).json()['items'] if row['kind']=='fact_check')
+                assert [r['review_status'] for r in fact_job['results']]==['confirmed','pending','pending']
+                page.locator('#workflowNew').click()
+                page.locator('#reuseCheckFiles').click()
+                assert page.locator('#sources .source-row').count()==2
+                assert not page.locator('#draft').input_value()
+                page.locator('#workflowBack').click()
+                page.locator('.fact-rail [data-fact-select="1"]').click()
                 # A second window has saved a newer revision. A rejected save retains the local draft,
                 # and explicit restore reloads the authoritative server version.
                 review_url=f"{tasks_url}/{fact_job['id']}/review"
@@ -684,6 +737,7 @@ def run(output):
                 assert page.evaluate('window.archiveAssignment.paths')==['01_合同.pdf']
                 assert not errors,errors
                 check_fact_reminders(browser, base, output)
+                check_amount_example(browser, base, output)
                 browser.close()
             (output/'browser-result.json').write_text(json.dumps({'passed':True,'console_errors':errors,'fixture_model':True,'scenarios':['真实文件选择','事实初核','人工复核及版本','原文打开','定稿文书与证据关联','AI摘要建议','合并与拆分','选页边界','草稿保存及刷新恢复','证据顺序调整','PDF和Office导出','1440和1024明暗页面','时间轴逐字出处及修订保存','时间轴补录与刷新恢复','六种时间轴导出','三种导出样式及实际预览','隐藏依据后保存与刷新恢复']},ensure_ascii=False,indent=2))
             print('Browser workflow scenarios passed; screenshots and artifacts:',output)

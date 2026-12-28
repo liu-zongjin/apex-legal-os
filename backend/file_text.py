@@ -10,6 +10,34 @@ W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 # This internal marker cannot occur in XML 1.0 text. A literal ☑ was already
 # visible in older extractions, while a Word symbol run was not.
 _SYMBOL_CHECK = '\x01'
+_SYMBOL_EMPTY = '\x02'
+_MC = '{http://schemas.openxmlformats.org/markup-compatibility/2006}'
+# The same code point in another font may have a completely different meaning.
+BOX_FONTS = {'Wingdings': ('A8', 'FE'), 'Wingdings 2': ('A3', '52')}
+
+
+def word_checkbox(symbol):
+    code = symbol.get(W + 'char', '').upper()
+    font = symbol.get(W + 'font', '').strip().casefold()
+    for family, pair in BOX_FONTS.items():
+        if family.casefold() == font and code[:2] in ('00', 'F0') and code[2:] in pair:
+            return family, '☑' if code[2:] == pair[1] else '☐'
+
+
+def select_word_branches(node):
+    """A DrawingML object and its VML fallback are alternate views of one object."""
+    for item in reversed(list(node.iter(_MC + 'AlternateContent'))):
+        options = [n for n in item if n.tag in (_MC + 'Choice', _MC + 'Fallback')]
+        if len(options) < 2:
+            continue
+        visible = [n for n in options if any(t.text for t in n.iter(W + 't'))]
+        if not visible:
+            continue
+        selected = next((n for n in visible if n.tag == _MC + 'Choice'
+                         and next(n.iter(W + 'drawing'), None) is not None), visible[0])
+        for branch in options:
+            if branch is not selected:
+                item.remove(branch)
 
 
 @dataclass(frozen=True)
@@ -22,16 +50,13 @@ class DocxTextBlock:
 
 
 def _paragraph_text(node):
+    select_word_branches(node)
     parts = []
     for child in node.iter():
         if child.tag == W + 't':
             parts.append(child.text or '')
-        elif (child.tag == W + 'sym'
-              and child.get(W + 'font', '').strip().casefold() == 'wingdings 2'
-              and child.get(W + 'char', '').upper() in {'0052', 'F052'}):
-            # Word stores this checked box as a symbol run (Wingdings 2, 0x52).
-            # The same code in an unrelated font need not be a check mark.
-            parts.append(_SYMBOL_CHECK)
+        elif child.tag == W + 'sym' and (box := word_checkbox(child)):
+            parts.append(_SYMBOL_CHECK if box[1] == '☑' else _SYMBOL_EMPTY)
         elif child.tag == W + 'tab':
             parts.append('\t')
         elif child.tag in (W + 'br', W + 'cr'):
@@ -122,15 +147,16 @@ def _raw_docx_blocks(path):
 
 def read_docx_blocks(path):
     for block in _raw_docx_blocks(path):
-        if _SYMBOL_CHECK not in block.text:
+        if _SYMBOL_CHECK not in block.text and _SYMBOL_EMPTY not in block.text:
             yield block
             continue
         # Keep indices aligned for previews of older quotes. The zero-width
         # placeholder is ignored by the citation index, never shown or saved.
         yield DocxTextBlock(
-            block.text.replace(_SYMBOL_CHECK, '☑'), block.location, block.table,
-            tuple(cell.replace(_SYMBOL_CHECK, '☑') for cell in block.cells),
-            tuple(part.replace(_SYMBOL_CHECK, '\u200b') for part in (block.cells or (block.text,))),
+            block.text.replace(_SYMBOL_CHECK, '☑').replace(_SYMBOL_EMPTY, '☐'), block.location, block.table,
+            tuple(cell.replace(_SYMBOL_CHECK, '☑').replace(_SYMBOL_EMPTY, '☐') for cell in block.cells),
+            tuple(part.replace(_SYMBOL_CHECK, '\u200b').replace(_SYMBOL_EMPTY, '\u200b')
+                  for part in (block.cells or (block.text,))),
         )
 
 

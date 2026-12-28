@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import tempfile
+from threading import RLock
 import unicodedata
 
 from fastapi import HTTPException
@@ -16,6 +18,10 @@ from fastapi import HTTPException
 from . import codex_modes, pleading_files as word
 from .pleading_review import amounts_in
 from .workbuddy_tasks import MAX_FILES, MAX_UPLOAD, _check
+
+
+PRESET_KINDS = word.DOCS.keys() - {"folder", "custom"}
+_preset_lock = RLock()
 
 
 def digest(blob):
@@ -31,12 +37,73 @@ def _preset(root, name):
     names = entry.get("names", [entry["name"]] if entry.get("name") else [])
     _check(re.fullmatch("[a-f0-9]{24}",entry["stamp"]) and isinstance(names,list) and len(names)<=MAX_FILES,
            "常用范本记录已变更，请重新保存。",409)
-    return dict(skill=entry["skill"],reference=entry["reference"],stamp=entry["stamp"],
+    auto = entry.get("auto_apply") is True and (not names or entry["reference"] == "layout")
+    return dict(skill=entry["skill"],reference=entry["reference"],stamp=entry["stamp"],auto_apply=auto,
                 name=names[0] if names else "",names=names,layout_index=entry.get("layout_index"))
 
 
 def presets(root):
-    return {name:record for name in word.DOCS.keys()-{"folder","custom"} if (record:=_preset(root,name))}
+    with _preset_lock:
+        return {name:record for name in PRESET_KINDS if (record:=_preset(root,name))}
+
+
+def library(personal, expected):
+    with _preset_lock:
+        shared = personal.parent / "shared"
+        enabled = (shared / ".enabled").is_file()
+        _check(enabled is expected, "范本库已切换，请刷新后重新选择。", 409)
+        return shared if enabled else personal
+
+
+def settings(personal):
+    with _preset_lock:
+        shared = personal.parent / "shared"
+        enabled = (shared / ".enabled").is_file()
+        own = presets(personal)
+        return dict(shared=enabled, shared_exists=shared.is_dir(),
+                    personal_count=sum(bool(p["names"]) for p in own.values()),
+                    presets=presets(shared) if enabled else own)
+
+
+def switch_library(personal, expected, enable, seed, verify):
+    """Publish a first library as one directory. Later switches never rewrite either collection."""
+    shared = personal.parent / "shared"
+    marker = shared / ".enabled"
+    with _preset_lock:
+        library(personal, expected)
+        if shared.is_dir():
+            verify()
+            if enable:
+                marker.touch(exist_ok=False)
+            else:
+                marker.unlink()
+            return settings(personal)
+        source = presets(personal) if seed else {}
+
+    shared.parent.mkdir(exist_ok=True, parents=True, mode=0o700)
+    with tempfile.TemporaryDirectory(dir=shared.parent) as tmp:
+        staged = Path(tmp) / "shared"
+        staged.mkdir(mode=0o700)
+        copies = {}
+        for kind, row in source.items():
+            if not row["names"]:
+                continue
+            # Fresh stamps keep references issued by the personal library out of the new one.
+            stamp = secrets.token_hex(12)
+            refs = [dict(preset=row["stamp"],index=i) for i in range(len(row["names"]))]
+            files = _selected(dict(kind=kind,samples=refs),personal,[])
+            for i, (name, blob) in enumerate(files):
+                _write_copy(_path(staged,stamp,i,name),blob,copies,digest(blob))
+            skill = row["skill"] if row["skill"].startswith("stella-") else ""
+            entry = dict(row, stamp=stamp, skill=skill)
+            (staged / (kind+".json")).write_text(json.dumps(entry,ensure_ascii=False),encoding="utf-8")
+        (staged / ".enabled").touch()
+        with _preset_lock:
+            _check(not shared.exists() and (not seed or source==presets(personal)),
+                   "范本库已变化，请刷新后重试。",409)
+            verify()
+            staged.rename(shared)
+            return settings(personal)
 
 
 def _path(root, stamp, index, filename):
@@ -45,28 +112,73 @@ def _path(root, stamp, index, filename):
     return root / (stamp + (f"-{index}" if index else "") + suffix)
 
 
-def save(root, name, metadata, blobs):
-    root.mkdir(exist_ok=True, parents=True, mode=0o700)
-    old = _preset(root,name)
-    stamp = secrets.token_hex(12)
-    temporary = root / (stamp+".tmp")
-    created = []
+def _write_copy(path, blob, copies, key):
+    # Identical, immutable samples can share space within one library. Never link two libraries.
+    if key in copies:
+        try:
+            os.link(copies[key],path)
+            return
+        except OSError:
+            pass  # Volumes without hard links need independent copies.
+    output = path.open("xb")
     try:
-        for index, blob in enumerate(blobs):
-            path = _path(root,stamp,index,metadata["names"][index])
-            with path.open("xb") as output:
-                created.append(path)
-                output.write(blob)
-        temporary.write_text(json.dumps(dict(metadata,stamp=stamp),ensure_ascii=False),encoding="utf-8")
-        os.replace(temporary,root/(name+".json"))
+        with output:
+            output.write(blob)
     except OSError:
-        for f in [temporary,*created]:
-            f.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
         raise
-    if old:
-        for i, filename in enumerate(old["names"]):
-            _path(root,old["stamp"],i,filename).unlink(missing_ok=True)
-    return dict(metadata,stamp=stamp)
+    copies[key] = path
+
+
+def _save(root, saves, expected, verify):
+    """Stage immutable files once, then publish all selected kinds or restore their old records."""
+    if not saves:
+        if verify:
+            verify()
+        return {}
+    root.mkdir(exist_ok=True, parents=True, mode=0o700)
+    staged, copies = {}, {}
+    with tempfile.TemporaryDirectory(dir=root) as tmp, ExitStack() as files:
+        for name, (metadata, blobs) in saves.items():
+            stamp = secrets.token_hex(12)
+            staged[name] = dict(metadata,stamp=stamp)
+            for index, blob in enumerate(blobs):
+                path = _path(root,stamp,index,metadata["names"][index])
+                _write_copy(path,blob,copies,id(blob))
+                files.callback(path.unlink,missing_ok=True)
+        with _preset_lock, ExitStack() as rollback:
+            old = {k:_preset(root,k) for k in saves.keys() | expected.keys()}
+            _check(all((old[k] or {}).get("stamp")==stamp for k,stamp in expected.items()),
+                   "常用搭配已变化，请刷新后重新选择。",409)
+            if verify:
+                verify()
+            for name, record in staged.items():
+                previous = old[name]
+                if not record["names"] or record["reference"]=="layout":
+                    record.setdefault("auto_apply",bool(previous and previous["auto_apply"]))
+                else:
+                    record["auto_apply"] = False
+                target = root / (name+".json")
+                backup = Path(tmp) / (name+".old")
+                if previous:
+                    backup.write_bytes(target.read_bytes())
+                if expected and not record["names"] and not record["skill"]:
+                    target.unlink(missing_ok=True)
+                else:
+                    fresh = Path(tmp) / target.name
+                    fresh.write_text(json.dumps(record,ensure_ascii=False),encoding="utf-8")
+                    os.replace(fresh,target)
+                if previous:
+                    rollback.callback(os.replace,backup,target)
+                else:
+                    rollback.callback(target.unlink,missing_ok=True)
+            rollback.pop_all()
+            files.pop_all()
+        for name in saves:
+            if old[name]:
+                for i, filename in enumerate(old[name]["names"]):
+                    _path(root,old[name]["stamp"],i,filename).unlink(missing_ok=True)
+    return staged
 
 
 def _selected(item, root, uploads):
@@ -89,7 +201,8 @@ def _selected(item, root, uploads):
         else:
             _check(set(ref)=={"preset","index"},"无法识别范本来源，请重新选择。")
             if preset is None:
-                preset = _preset(root,item["kind"])
+                with _preset_lock:
+                    preset = _preset(root,item["kind"])
             i = ref["index"]
             _check(preset and preset["stamp"]==ref["preset"] and type(i) is int,
                    "常用范本已变化，请重新核对。",409)
@@ -169,6 +282,7 @@ class Collection:
         self.native = native
         self.attachments = {digest(blob) for _,blob in files}
         self.originals = {}
+        self.sample_names = {}
         self.sources = {}
         self.legacy_sizes = {}
         self.fingerprints = {}
@@ -205,6 +319,8 @@ class Collection:
                 _check(self.size<=MAX_UPLOAD and len(self.index)<MAX_FILES,"本次范本合计超限，请减少文件数量或大小。")
                 sid = "S"+str(len(self.index)+1)
                 self.index[signature] = sid
+                # Local metadata only. The model-facing sample spec must never expose these names.
+                self.sample_names[sid] = filename.replace("\\", "/").rsplit("/", 1)[-1]
                 self.sources[sid] = source
                 self.originals[sid] = blob
                 self.fingerprints[sid] = fingerprint(blob)
@@ -258,8 +374,8 @@ class Collection:
             metadata = dict(names=names,skill=skill,reference=spec,layout_index=ids.index(preferred) if preferred else None)
             self.saves[name] = (metadata,[self.sources[sid] for sid in ids])
 
-    def commit(self):
-        return {name:save(self.root,name,*args) for name,args in self.saves.items()}
+    def commit(self, expected=None, verify=None):
+        return _save(self.root,self.saves,expected or {},verify)
 
 
 def stage_samples(data,workspace):

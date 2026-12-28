@@ -284,6 +284,7 @@ def render_report(data, payload, logo=None):
     from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
     from .ask_export_rendering import add_firm_header_logo
+    from .word_review_comments import ReviewComments
 
     draft = report_draft(data)
     profile = payload.get("profile")
@@ -300,6 +301,7 @@ def render_report(data, payload, logo=None):
     stamp = _chinese_date(_text(payload.get("date", draft["date"]), 10))
     cases = selected_cases(draft, payload)
     doc = Document(TEMPLATES / (profile + ".docx"))
+    comments = ReviewComments(doc)
     if logo:
         add_firm_header_logo(doc.sections[0].header.paragraphs[0], logo)
         doc.sections[1].header.is_linked_to_previous = False
@@ -367,16 +369,20 @@ def render_report(data, payload, logo=None):
         table = add(parts[table_at])
         for row, key in zip(table.findall(qn("w:tr")), FIELDS):
             cell = row.findall(qn("w:tc"))[1]
-            value = case[key] or "待核实"
+            value = case[key] or ""
+            anchor = cell.find(qn("w:p"))
+            if not value:
+                comments.add(anchor, "此项未填写，请核对原始裁判文书。")
             if key == "digest" and case.get("stance") in ("related", "different"):
                 value = ("文书对象有别，仅作对照。" if case['stance']=="different" else "仅作对照，未计入支持案例。") + value
             if key == "digest" and case.get("indexed_copy"):
-                value += "（据公开索引留存的裁判正文，原站待核。）"
+                comments.add(anchor, "据公开索引留存的裁判正文，原站待核。")
             if key == "digest" and case.get("database_excerpt"):
-                value += "（据专业法律数据库同案详情节选，裁判全文待核。）"
+                comments.add(anchor, "据专业法律数据库同案详情节选，裁判全文待核。")
             cell.find(".//" + qn("w:t")).text = value
         add(parts[table_at+1])
         paragraph(parts[table_at+2], "“" + case["excerpt"] + "”", emphasis=case["focus"])
+    comments.apply()
     output = BytesIO()
     doc.save(output)
     return output.getvalue()

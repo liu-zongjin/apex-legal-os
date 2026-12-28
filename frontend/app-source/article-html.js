@@ -305,6 +305,10 @@ function escapeAttr(str) {
 function sanitizeBodyHtml(html, {asTemplate = false} = {}) {
   const inert = document.createElement('template');
   inert.innerHTML = html;
+  return sanitizeBodyTemplate(inert, asTemplate);
+}
+
+function sanitizeBodyTemplate(inert, asTemplate) {
   const tmp = inert.content;
   const readerClasses = ['body-web-reader-column', 'body-web-legacy-scroll', 'body-web-legacy-scroll-cue', 'body-web-scroll-heading-color'];
   tmp.querySelectorAll(readerClasses.map(name => `.${name}`).join(',')).forEach(node => node.classList.remove(...readerClasses));

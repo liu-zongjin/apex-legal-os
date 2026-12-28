@@ -10,11 +10,13 @@ from .article_paragraphs import _plain_article_text
 from .ask_citations import parse_cited_sources as _parse_cited_sources
 from .ask_export_rendering import (
     format_source_lines as _ai_ask_source_lines, safe_research_trace_text as _safe_research_trace_text,
+    source_reviews,
 )
+from .word_review_comments import separate_review_notices
 from .ask_local_search import build_paragraph_context, search_paragraphs_for_qa
 
 
-def _build_research_questions_export_markdown(project: dict, records: list) -> str:
+def _build_research_questions_export_markdown(project: dict, records: list, *, notices=None) -> str:
     case_title = project.get("case_title") or project.get("name") or "未命名案件"
     lines = [
         "# 案件资料问答",
@@ -25,6 +27,10 @@ def _build_research_questions_export_markdown(project: dict, records: list) -> s
         f"- 记录数量：{len(records)}",
     ]
     for index, record in enumerate(records, 1):
+        answer, reviews = separate_review_notices(str(record.get("answer") or "暂无回答内容"))
+        if notices is not None:
+            reviews.extend(source_reviews(record.get("sources")))
+            notices.extend(f"第 {index} 条问答 · {note}" for note in reviews)
         lines.extend([
             "", "---", "",
             f"## {index}. {str(record.get('question') or '未命名问题').strip()}",
@@ -32,7 +38,7 @@ def _build_research_questions_export_markdown(project: dict, records: list) -> s
             f"- 生成时间：{record.get('created_at') or '未记录'}",
             f"- AI 模型：{record.get('model') or '未记录'}",
             "", "### 回答", "",
-            str(record.get("answer") or "暂无回答内容").strip(),
+            answer.strip(),
         ])
         source_lines = _ai_ask_source_lines(record.get("sources") or [])
         if source_lines:
@@ -44,12 +50,12 @@ def _build_research_questions_export_markdown(project: dict, records: list) -> s
                 "", "### 检索与核验记录", "",
                 safe_trace,
             ])
-    lines.extend(["", "---", "", "由法律操作系统导出。AI 生成内容可能存在错误，请核实重要信息。"])
     return "\n".join(lines).strip() + "\n"
 
 
 def _research_questions_docx(project: dict, records: list, layout: str = "legal_standard", *, render_docx) -> bytes:
-    markdown = _build_research_questions_export_markdown(project, records)
+    notices = []
+    markdown = _build_research_questions_export_markdown(project, records, notices=notices)
     # 主标题和元数据由 Word 模板负责，正文从首条问答开始，避免重复标题。
     body = re.sub(r"^# 案件资料问答\s+.*?(?=\n---\n)", "", markdown, count=1, flags=re.DOTALL).strip()
     return render_docx({
@@ -63,6 +69,7 @@ def _research_questions_docx(project: dict, records: list, layout: str = "legal_
         "context": {"type": "case_research"},
         "case_title": project.get("case_title") or project.get("name") or "",
         "sources": [],
+        "_review_notices": notices,
     }, layout=layout)
 
 

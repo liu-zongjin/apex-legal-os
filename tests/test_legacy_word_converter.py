@@ -2,12 +2,44 @@
 import asyncio
 import os
 from pathlib import Path
+from struct import pack_into
 import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 from docx import Document
-from backend import main, national_law_documents
+from backend import main, national_law_documents, task_legacy_doc
+
+
+class LegacySampleTypographyTests(unittest.TestCase):
+    def read(self, bits, *, flags=0, count=164, offset=40, size=616, truncate=False):
+        word = bytearray(154 + 164 * 8)
+        word[:2] = b"\xec\xa5"
+        for position, value in [(10, flags), (32, 14), (62, 22), (152, count)]:
+            pack_into("<H", word, position, value)
+        pack_into("<II", word, 402, offset, size)
+        table = bytearray(656)
+        table[130] = bits
+        streams = {"WordDocument": bytes(word[:400] if truncate else word),
+                   "1Table" if flags & 512 else "0Table": bytes(table)}
+        with patch("xlrd.compdoc.CompDoc") as parser:
+            parser.return_value.get_named_stream.side_effect = streams.get
+            return task_legacy_doc.doc_typography(bytes.fromhex("d0cf11e0a1b11ae1"))
+
+    def test_recovers_original_spacing_from_either_table_stream(self):
+        for bits, mode in enumerate(("doNotCompress", "compressPunctuation",
+                                     "compressPunctuationAndJapaneseKana")):
+            self.assertEqual(self.read(bits * 2, count=93, size=500),
+                             {"compression": mode, "noPunctuationKerning": True})
+            self.assertEqual(self.read(0xf9 | (bits * 2), flags=0x0200),
+                             {"compression": mode, "noPunctuationKerning": False})
+
+    def test_unknown_or_truncated_settings_leave_converter_defaults_intact(self):
+        self.assertEqual(task_legacy_doc.doc_typography(b"not a sample"), {})
+        self.assertEqual(self.read(6), {})
+        for invalid in ({"flags": 0x0100}, {"count": 31}, {"offset": 41}, {"size": 90},
+                        {"truncate": True}, {"count": 93}):
+            self.assertEqual(self.read(2, **invalid), {})
 
 
 class LegacyWordConverterTests(unittest.TestCase):

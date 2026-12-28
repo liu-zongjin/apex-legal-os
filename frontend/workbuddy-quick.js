@@ -73,6 +73,8 @@
   if (center) spacious.addEventListener('change', () => {
     if (activeGroup === '常用' && !search.value && latest) render();
   });
+  const agentName = (agent='workbuddy') => window.StellaTaskCenter.agents[agent].name;
+  const direct = agent => ['codex','kimi','harness'].includes(agent);
   let latest;
   let actions = [], activeGroup = '常用', enabled = false, permissions = {}, opening = false;
   function icon(id) {
@@ -98,9 +100,10 @@
     out.hidden = !message;
     return out;
   }
-  function missing(action) {
-    const key = action.scopes.find(scope => !permissions[scope]);
-    return !enabled ? (latest?.agent === 'codex' ? '连接 Codex' : '连接 WorkBuddy') : key && (titles[key] || '相关权限');
+  function missing(action,data=latest) {
+    if (!data?.enabled || data.registered === false) return '连接 ' + agentName(data?.agent);
+    const key = action.scopes.find(scope => !data.permissions?.[scope]);
+    return key && (titles[key] || '相关权限');
   }
   function showPermission(action, button) {
     const scope = action.scopes.find(s => !permissions[s]) || action.scopes[0] || 'knowledge';
@@ -110,7 +113,7 @@
       return;
     }
     const name = titles[scope];
-    const out = feedback(button, enabled ? '请开启「' + name + '」并保存权限，再回来使用。' : '请先连接 WorkBuddy 并保存所需权限。');
+    const out = feedback(button, enabled ? '请开启「' + name + '」并保存权限，再回来使用。' : '请先连接 ' + agentName(latest?.agent) + ' 并保存所需权限。');
     const link = node('a', '去权限设置 →');
     link.href = '/workbuddy-manager#workbuddy-access-title';
     link.target = '_blank';
@@ -122,8 +125,20 @@
     });
     out.append(' ', link);
   }
+  function handoffActions(source) {
+    const items = [...source.filter(item => !item.workflow), ...workflows];
+    if (!items.some(a => a.id === 'filing')) {
+      items.push({id:'filing', group:'案件', title:'一张网自动化立案',
+        subtitle:'从文件夹或案件准备申请执行、民事一审材料', scopes:['case_materials']});
+    }
+    if (!items.some(a => a.id === 'pdf_split')) {
+      items.push({id:'pdf_split', group:'案件', title:'智能拆分 PDF',
+        subtitle:'按内容拆分扫描合集，逐份重命名', scopes:[]});
+    }
+    return items;
+  }
   function configure(data) {
-    const codex = data.agent === 'codex';
+    const embedded = direct(data.agent);
     if (latest?.agent !== data.agent) {
       activeGroup = '常用';
       if (search) search.value = '';
@@ -133,17 +148,9 @@
     permissions = data.permissions || {};
     if (Array.isArray(data.shortcuts)) actions = data.shortcuts;
     if (!center) return;
-    if (data.task_handoff) actions = [...actions.filter(item => !item.workflow), ...workflows];
-    if (data.task_handoff && !actions.some(a => a.id === 'filing')) {
-      actions = [...actions, {id:'filing', group:'案件', title:'一张网自动化立案',
-        subtitle:'从文件夹或案件准备申请执行、民事一审材料', scopes:['case_materials']}];
-    }
-    if (data.task_handoff && !actions.some(a => a.id === 'pdf_split')) {
-      actions = [...actions, {id:'pdf_split', group:'案件', title:'智能拆分 PDF',
-        subtitle:'按内容拆分扫描合集，逐份重命名', scopes:[]}];
-    }
+    if (data.task_handoff) actions = handoffActions(actions);
     window.StellaWorkBuddy.workspacePins.configure(enabled && data.task_handoff && !data.welcome ? desktopActions() : [],data.agent);
-    window.StellaWorkBuddy.tasks?.configure(enabled && !!data.task_handoff, codex, codex ? data.model_preview : data.handoff_models,
+    window.StellaWorkBuddy.tasks?.configure(enabled && !!data.task_handoff, data.agent, embedded ? data.model_preview : data.handoff_models,
       data.model_defaults, !!permissions.case_materials);
     if (setup) {
       const state = data.embedding_model;
@@ -170,11 +177,11 @@
         categories.append(button);
       }
     }
-    categories.querySelector('[data-group="定时任务"]').hidden = codex;
+    categories.querySelector('[data-group="定时任务"]').hidden = embedded;
     defaultsButton.hidden = !data.task_handoff || !enabled || !!data.welcome;
     editModels(false);
     render();
-    if (!codex) renderPhone();
+    if (!embedded) renderPhone();
   }
   function renderPhone() {
     const examples = document.getElementById('wb-examples');
@@ -205,7 +212,7 @@
     customization = null;
     defaultsStatus.hidden = !editing;
     if (editing) {
-      const agent = latest.agent === 'codex' ? 'Codex' : 'WorkBuddy';
+      const agent = agentName(latest.agent);
       defaultsStatus.textContent = agent + ' · 点选快捷操作设置默认模型，选择后自动保存到本机。';
     }
   }
@@ -214,11 +221,16 @@
     render();
   });
   // Keep legacy task IDs available for history and case-page handoffs only.
-  const desktopActions = () => actions.filter(item => item.group !== '手机' && item.id !== 'find_case');
-  const pinsKey = () => 'stella.taskPins.' + (latest.agent || 'workbuddy');
-  function pins(items) {
+  const desktopActions = (items=actions) => items.filter(item => item.group !== '手机' && item.id !== 'find_case');
+  const pinsKey = (data=latest) => 'stella.taskPins.' + (data.agent || 'workbuddy');
+  if (center) window.addEventListener('storage', e => {
+    if (!latest || (e.key && e.key !== pinsKey()) || activeGroup !== '常用' || search.value) return;
+    customization = null;
+    render();
+  });
+  function pins(items,data=latest) {
     try {
-      const saved = JSON.parse(localStorage.getItem(pinsKey()));
+      const saved = JSON.parse(localStorage.getItem(pinsKey(data)));
       if (Array.isArray(saved)) {
         const kept = [...new Set(saved)].map(k => items.find(i => i.id === k)).filter(Boolean).slice(0,6);
         if (kept.length || !saved.includes('find_case')) return kept;
@@ -226,16 +238,16 @@
     } catch {}
     const priority = ['create_case','save_article','add_todo','filing','research','archive'];
     const ordered = [...new Set([...priority.map(k => items.find(i => i.id === k)).filter(Boolean), ...items])];
-    return [...ordered.filter(i => !missing(i)), ...ordered.filter(i => missing(i))].slice(0,6);
+    return [...ordered.filter(i => !missing(i,data)), ...ordered.filter(i => missing(i,data))].slice(0,6);
   }
   const storageError = '未能保存常用操作，请检查本机存储权限。';
-  function savePins(value) {
+  function savePins(value,data=latest,output=results) {
     try {
-      if (value === null) localStorage.removeItem(pinsKey());
-      else localStorage.setItem(pinsKey(), value);
+      if (value === null) localStorage.removeItem(pinsKey(data));
+      else localStorage.setItem(pinsKey(data), value);
     } catch {
-      results.hidden = false;
-      results.textContent = storageError;
+      output.hidden = false;
+      output.textContent = storageError;
       return false;
     }
     return true;
@@ -493,7 +505,7 @@
     feedback(search, '');
     clear.hidden = !search.value;
     for (const button of categories.children) button.setAttribute('aria-pressed', String(!query && button.dataset.group === activeGroup));
-    document.getElementById('wb-article-note').hidden = latest.agent === 'codex' || !!query || activeGroup !== '知识';
+    document.getElementById('wb-article-note').hidden = direct(latest.agent) || !!query || activeGroup !== '知识';
     grid.replaceChildren();
     const desktop = desktopActions();
     let visible;
@@ -571,7 +583,7 @@
       copyBtn.addEventListener('click', () => copy(item.id, copyBtn));
       card.append(launch);
       if (!customization) window.StellaWorkBuddy.workspacePins.addControl(card,item);
-      if (!['filing','pdf_split'].includes(item.id) && latest.agent !== 'codex') card.append(copyBtn);
+      if (!['filing','pdf_split'].includes(item.id) && !direct(latest.agent)) card.append(copyBtn);
       grid.append(card);
     }
     if (customization) showPinEditor(desktop);
@@ -579,7 +591,8 @@
   async function loadAction(id) {
     const res = await fetch('/api/workbuddy/settings', {cache:'no-store'});
     if (!res.ok) throw new Error();
-    configure(await res.json());
+    // The WorkBuddy settings response omits the agent ID. Keep the active filter on refresh.
+    configure({...await res.json(), agent:'workbuddy'});
     const action = actions.find(item => item.id === id);
     if (!action) throw new Error();
     return action;
@@ -621,7 +634,7 @@
     }
     opening = true;
     button.disabled = true;
-    if (center && latest?.agent === 'codex') {
+    if (center && direct(latest?.agent)) {
       try {
         const action = actions.find(a => a.id === id);
         if (!action) return;
@@ -720,7 +733,9 @@
     latest.welcome = false;
     render();
   }
-  window.StellaWorkBuddy = { start, copy, configure, leavePreview, opening:() => opening, node, icon, action: id => actions.find(a => a.id === id),
+  window.StellaWorkBuddy = { agentName, direct, start, copy, configure, leavePreview, opening:() => opening, node, icon, action: id => actions.find(a => a.id === id),
+    workspaceActions: shortcuts => desktopActions(handoffActions(shortcuts)),
+    favoriteCards: {key:pinsKey,pins,savePins},
     check(action, button) {
       if (!action || !missing(action)) return true;
       showPermission(action, button);

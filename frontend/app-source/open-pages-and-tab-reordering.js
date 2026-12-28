@@ -43,6 +43,7 @@ function getOpenPageTypeLabel(type) {
     [TAB_TYPES.MCP_MANAGER]: 'MCP 服务管理',
     [TAB_TYPES.SKILL_MANAGER]: 'Skill 管理',
     [TAB_TYPES.WORKBUDDY_MANAGER]: window.StellaTaskCenter?.name || 'AI扩展任务中心',
+    [TAB_TYPES.DOCUMENT_EDITOR]: '文书编辑',
     [TAB_TYPES.RECORDING]: '会议录音',
     [TAB_TYPES.SCANNER_INBOX]: '打印机扫描盘',
     [TAB_TYPES.TEAM_EXPENSES]: '团队费用管理',
@@ -555,6 +556,9 @@ function initOpenPagesOverview() {
       }
     }, true);
     frameDocument.addEventListener('contextmenu', event => {
+      // The Word surface handles the live document selection, including
+      // formatted clipboard actions which cannot be inferred from window.getSelection().
+      if (frameWindow.frameElement?.matches('iframe[data-stella-editor]')) return;
       const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
       if (!target || target.closest('.stella-page-context-menu, input[type="password"], .series-table-wrap[data-series-edit-mode="true"]')) return;
       let selected = frameWindow.getSelection()?.toString() || '';
@@ -581,6 +585,8 @@ function initOpenPagesOverview() {
     for (let depth = 0; depth < 12; depth++) {
       target = sourceDocument.elementFromPoint(localX, localY);
       if (target?.tagName !== 'IFRAME') break;
+      // Ask the native shell to replay right/control-click into the editor.
+      if (target.matches('iframe[data-stella-editor]')) return false;
       try {
         const childDocument = target.contentDocument;
         if (!childDocument?.body) return false;
@@ -618,6 +624,12 @@ function initOpenPagesOverview() {
         frameDocument.__legalKbOpenPagesParentBridgeReady = true;
         installSelectionMenu(frameWindow, frameDocument);
         frameWindow.addEventListener('keydown', event => {
+          // The editor handles Find and formatting chords in its own document.
+          if (iframe.hasAttribute('data-stella-editor') && event.target?.closest?.('.docx-pages')
+              && (event.metaKey || event.ctrlKey) && event.key !== 'Meta') {
+            cancelPendingOpenPagesCommand();
+            return;
+          }
           if (window.ApexSearchShortcut?.handle(event, focusCurrentKnowledgeSearch) ||
               handleCustomShortcutEvent(event)) {
             cancelPendingOpenPagesCommand();
@@ -638,7 +650,7 @@ function initOpenPagesOverview() {
         frameWindow.addEventListener('blur', resetOpenPagesCommandState);
         // WebKit 给 iframe 空白处显示“在新窗口中打开帧框”。业务页自己的
         // contextmenu 优先；未处理的位置提供当前 Stella 页面的操作。
-        if (iframe.ownerDocument === document && iframe.closest('.tab-page')) {
+        if (iframe.ownerDocument === document && iframe.closest('.tab-page') && !iframe.hasAttribute('data-stella-editor')) {
           frameDocument.addEventListener('contextmenu', event => {
             if (event.defaultPrevented || event.target?.nodeType !== 1) return;
             if (event.target.closest('input, textarea, select, [contenteditable], a, iframe, .stella-page-context-menu')) return;

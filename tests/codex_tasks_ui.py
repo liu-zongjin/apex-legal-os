@@ -78,7 +78,9 @@ def check(browser, session, mock, engine):
         if path == "/api/case-manager/case-lookup":
             return route.fulfill(json={"items":[{"id":1,"title":"测试合同案件","current_stage":"一审"}]})
         if path == "/api/codex/tasks/case-review":
-            return route.fulfill(json={"review_id":"fixture","recipient":"Codex","summary":"授权调阅 1 份原件","names":["答辩状.docx"]})
+            rows = [dict(key="review-key",decision="确认存在反证",date="",statement="模拟已付款项",
+                         note="检查原文",sources=[dict(file_id=1,locator="第2页")])] if req.post_data_json.get("with_reviews") else []
+            return route.fulfill(json={"review_id":"fixture","recipient":"Codex","summary":"授权调阅 1 份原件","names":["答辩状.docx"],"reviewed":rows})
         if path == "/api/codex/tasks/case-scope":
             return route.fulfill(json={"binding":"fixture","access":"agent_read_v1"})
         if path == "/api/case-manager/cases/1/local-files/list":
@@ -117,16 +119,21 @@ def check(browser, session, mock, engine):
         if os.getenv("STELLA_UI_CAPTURE"):
             page.screenshot(path=str(Path(os.environ["STELLA_UI_CAPTURE"])/f"{engine}-{label}.png"))
 
-    def brand(label, logos):
+    def brand(label, connected):
         page.locator('#workbuddy-task-btn[aria-label="' + label + '"]').wait_for()
         assert entry.inner_text() == label
+        assert page.evaluate("StellaTaskCenter.connected") == connected
+        logos = connected or ["workbuddy", "codex", "kimi", "harness"]
+        assert entry.locator("[data-ai-marks] svg").is_hidden()
+        assert page.locator("#workbuddy-card img:not([hidden])").evaluate_all("els=>els.map(e=>e.dataset.logo)") == logos
         if os.getenv("STELLA_UI_CAPTURE"):
             entry.screenshot(path=str(Path(os.environ["STELLA_UI_CAPTURE"])/f"{engine}-tab-{label}.png"))
         assert entry.locator("img:visible").evaluate_all("els=>els.map(e=>e.dataset.logo)") == logos
         page.wait_for_function("Array.from(document.querySelectorAll('#workbuddy-task-btn img')).every(i=>i.naturalWidth>0)")
-        if len(logos)==2:
-            a,b = entry.locator("img").evaluate_all("els=>els.map(e=>e.getBoundingClientRect())")
-            assert a["x"] < b["x"] < a["right"]
+        # Masked logos have different transparent margins and CSS scales. Compare their layout slots.
+        slots = entry.locator("img:visible").evaluate_all("els=>els.map(e=>[e.offsetLeft,e.offsetWidth,e.offsetTop])")
+        for a,b in zip(slots,slots[1:]):
+            assert a[2]==b[2] and a[1]>0 and 0 <= b[0]-a[0]-a[1] <= 2, (logos, slots)
         assert page.locator("iframe.workbuddy-frame").count()==1
 
     def heading(agent):
@@ -134,12 +141,19 @@ def check(browser, session, mock, engine):
         names = {"codex":"Codex 任务中心","workbuddy":"WorkBuddy 任务中心"}
         el(f'h1 .ai-marks:not(.ai-dual) [data-logo="{agent}"]').wait_for()
         assert el('h1').inner_text() == names[agent]
-        assert el('h1 img').count() == 1 and el('.ai-switch img').count() == 1
-        assert el('.ai-switch').inner_text() == names[other].split()[0]
-        assert el('.ai-switch img').get_attribute("data-logo") == other
-        assert el('.ai-switch').get_attribute("aria-label") == "切换至 " + names[other]
+        assert el('h1 img').count() == 1 and el('.ai-switch img').count() == 3
+        alternate = el(f'.ai-switch[data-agent="{other}"]')
+        assert alternate.inner_text() == names[other].split()[0]
+        assert alternate.locator('img').get_attribute("data-logo") == other
+        assert alternate.get_attribute("aria-label") == "切换至 " + names[other]
+        kimi = el('.ai-switch[data-agent="kimi"]')
+        assert kimi.inner_text() == 'Kimi' and kimi.get_attribute('data-connected') == 'false'
+        assert kimi.locator('img').get_attribute("data-logo") == 'kimi'
+        harness = el('.ai-switch[data-agent="harness"]')
+        assert harness.inner_text() == 'DeepSeek Harness' and harness.get_attribute('data-connected') == 'false'
+        assert harness.locator('img').get_attribute("data-logo") == 'harness'
         title = el('h1').bounding_box()
-        bubble = el('.ai-switch').bounding_box()
+        bubble = alternate.bounding_box()
         assert 0 < bubble['x'] - title['x'] - title['width'] <= 20
         assert abs(title['y']+title['height']/2 - bubble['y']-bubble['height']/2)<3
         if os.getenv("STELLA_UI_CAPTURE"):
@@ -174,12 +188,27 @@ def check(browser, session, mock, engine):
         page.wait_for_function("typeof appStartupComplete!=='undefined'&&appStartupComplete")
         entry.click()
         el("#ai-welcome").wait_for()
-        brand("AI扩展任务中心",["workbuddy","codex"])
-        assert el(".ai-switch").is_hidden()
+        brand("AI扩展任务中心",[])
+        # All other combinations are exercised by the connection flow below.
+        for logos in (["kimi"], ["workbuddy","kimi"], ["codex","kimi"], ["workbuddy","codex","kimi"],
+                      ["harness"], ["workbuddy","codex","kimi","harness"]):
+            page.evaluate("ids => StellaTaskCenter.update({workbuddy:ids.includes('workbuddy'),codex:ids.includes('codex'),kimi:ids.includes('kimi'),harness:ids.includes('harness')})", logos)
+            brand(("DeepSeek Harness 任务中心" if logos == ["harness"] else "Kimi 任务中心") if len(logos)==1 else "AI 扩展任务中心",logos)
+        page.evaluate("() => StellaTaskCenter.refresh()")
+        brand("AI扩展任务中心",[])
+        assert el(".ai-switch:visible").count() == 0
+        assert el('#ai-welcome [data-setup=kimi]').is_visible()
+        assert el('#ai-welcome [data-setup=harness]').is_visible()
         sizes("welcome")
         el('[data-wb-start="add_todo"]').click()
         el("#ai-welcome h2").filter(has_text="记一条待办").wait_for()
+        # Simulate an independent window connecting Kimi after this iframe loaded.
+        page.evaluate("StellaTaskCenter.update({workbuddy:false,codex:false,kimi:true})")
         el('[data-setup="codex"]').click()
+        el("#cx-check").wait_for()
+        brand("Kimi 任务中心", ["kimi"])
+        page.evaluate("() => StellaTaskCenter.refresh()")
+        brand("AI扩展任务中心", [])
         el("#cx-check").click()
         el("#cx-status").filter(has_text="已通过").wait_for()
         sizes("connect")
@@ -255,8 +284,11 @@ def check(browser, session, mock, engine):
                     if (JSON.stringify(row)!==JSON.stringify(samples.at(-1))) samples.push(row);
                 };
                 await wait(); await wait(); sample();
-                for (let i=0;i<2;i++) {
-                    document.querySelector('.ai-switch').click();
+                for (const next of ['codex','workbuddy']) {
+                    document.querySelector('.ai-switch[data-agent='+next+']').click();
+                    const timeout = performance.now() + 5000;
+                    while (body.dataset.agent !== next && performance.now() < timeout) { await wait(); sample(); }
+                    if (body.dataset.agent !== next) throw new Error('Did not switch to ' + next);
                     const end = performance.now() + 550;
                     while (performance.now() < end) { await wait(); sample(); }
                 }
@@ -472,6 +504,8 @@ def check(browser, session, mock, engine):
         el(".cx-lines").filter(has_text="收到补充问题").wait_for()
         assert mock.params["model"]=="small" and mock.params["effort"]=="low"
         answer = el(".cx-codex").filter(has_text="收到补充问题")
+        assert not answer.get_by_text("导出 MD").is_visible()
+        answer.get_by_text("导出与更多").press("Enter")
         answer.get_by_text("导出 MD").wait_for()
         answer.get_by_text("导出 Word").click()
         el("#ask-word-export-modal [data-layout=court_document]").wait_for()
@@ -573,10 +607,28 @@ def check(browser, session, mock, engine):
         el("#wb-case-options [data-case-index]").first.click()
         assert "整个案件文件夹" in el("#wb-scope-trigger").inner_text()
         assert "Codex 可按需调阅" in el(".wb-chip-case").inner_text()
+        def many_documents(route):
+            return route.fulfill(json={"review_id":"many","recipient":"Codex","summary":"授权调阅 163 份原件",
+                "names":["合同材料/附件"+str(i)+".pdf" for i in range(1,164)], "reviewed":[]})
+        page.route("**/api/codex/tasks/case-review", many_documents, times=2)
         with page.expect_request("**/api/codex/tasks/case-review") as review_request:
             el("#wb-send").click()
         assert review_request.value.post_data_json["scope"]["paths"] == ["__CASE_ROOT__"]
-        el("#wb-case-review").get_by_role("button",name="返回调整").click()
+        assert not review_request.value.post_data_json.get("with_reviews")
+        panel = el("#wb-case-review")
+        assert len(el("#wb-grant-files").inner_text().splitlines())==3
+        panel.get_by_role("button",name="查看全部 163 份").click()
+        assert '附件163.pdf' in el("#wb-grant-files").inner_text()
+        panel.get_by_role("button",name="收起清单").click()
+        el("#wb-review-facts").click()
+        panel.get_by_text("可以直接交办",exact=False).wait_for()
+        assert el("#wb-approve-case").is_enabled()
+        for width in (390,1440):
+            page.set_viewport_size({"width":width,"height":900})
+            assert panel.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+            if os.getenv("STELLA_UI_CAPTURE"):
+                panel.screenshot(path=str(Path(os.environ["STELLA_UI_CAPTURE"])/f"{engine}-empty-{width}.png"),scale="css")
+        panel.get_by_role("button",name="返回调整").click()
         el("#wb-scope-trigger").click()
         el(".wb-scope-modes").get_by_role("button",name="按需勾选").click()
         el("#wb-scope-tree input.apf-check").first.check()
@@ -588,6 +640,18 @@ def check(browser, session, mock, engine):
         el("#wb-case-review").filter(has_text="答辩状.docx").wait_for()
         assert not el("#wb-case-review").get_by_role("group",name="本次成果保存期限").count()
         assert el("#wb-approve-case").inner_text() == "授权并交给 Codex"
+        el("#wb-review-facts").click()
+        record = el(".wb-review-item").filter(has_text="原文与这句话矛盾")
+        record.wait_for()
+        assert record.get_attribute("aria-pressed") == "false"
+        record.click()
+        assert record.get_attribute("aria-pressed") == "true"
+        assert "已选 1 条" in el("#wb-case-review").inner_text()
+        el("#wb-review-facts").click()
+        assert not record.is_visible() and "已选 1 条" in el("#wb-review-facts").inner_text()
+        el("#wb-review-facts").click()
+        assert record.get_attribute("aria-pressed")=="true"
+        shot("case-reviews")
         el("#wb-case-review").get_by_role("button",name="返回调整").click()
         assert el("#wb-request").input_value()=="这篇文章讲了啥？"
         el(".wb-chip-case .wb-remove").click()
@@ -627,6 +691,9 @@ def check(browser, session, mock, engine):
         el(".wb-fullscreen").click()
         shot("article-run")
         page.keyboard.press("Escape")
+        cmd = dict(id="local",type="commandExecution",command="hidden-command")
+        mock.emit("item/started",item=cmd)
+        mock.emit("item/completed",item=dict(cmd,status="completed",durationMs=145))
         mock.tool("stella_submit_task",task_id=mock.key,result="测试文章回答")
         assert mock.responses.get(timeout=3)["success"]
         mock.emit("item/completed",item=dict(id="final",type="agentMessage",phase="final_answer",text="测试文章回答"))
@@ -802,7 +869,18 @@ def check(browser, session, mock, engine):
         el('#wb-journal .wb-record-toggle').click()
         el('#wb-journal .wb-history-turns').filter(has_text="测试文章回答").wait_for()
         el('#wb-journal button').filter(has_text="继续原对话").wait_for()
-        turns = el("#wb-journal .wb-history-turns").inner_text()
+        saved_turns = el("#wb-journal .wb-history-turns")
+        assert saved_turns.locator(".wb-assistant").count() == 1
+        assert "hidden-command" not in saved_turns.text_content()
+        toggle = saved_turns.locator(".cx-progress-toggle")
+        toggle.press("Enter")
+        assert saved_turns.locator(".cx-commentary").is_hidden()
+        assert saved_turns.get_by_text("测试文章回答",exact=True).is_visible()
+        toggle.press("Space")
+        saved_turns.locator(".cx-status .cx-tool-summary").click()
+        saved_turns.locator(".cx-status li").filter(has_text="已完成 · 145 毫秒").wait_for()
+        assert not saved_turns.locator(".cx-commentary .wb-result-tools").count()
+        turns = saved_turns.inner_text()
         assert turns.count("测试文章回答")==1
         assert turns.index("测试文章回答") < turns.index("请简要说明依据") < turns.index("收到补充问题")
         el('#wb-journal button').filter(has_text="更多操作").click()
@@ -933,6 +1011,26 @@ def check(browser, session, mock, engine):
         assert el("#wb-request").input_value()==""
         el('.ai-switch[data-agent=codex]').click()
         el("#cx-mode").wait_for()
+        # A case-only grant changes only this dispatch. Intercept it before creating a task.
+        if execution.inner_text() != "原生模式":
+            choose_mode("原生模式")
+        el("#wb-request").fill("核对已收金额")
+        el("#wb-relate").click()
+        el("#wb-case-options [data-case-index]").first.click()
+        el("#wb-send").click()
+        el("#wb-case-only").click()
+        assert "关闭终端" in el("#wb-case-review").inner_text()
+        el("#wb-review-facts").click()
+        el(".wb-review-item").first.click()
+        shot("case-only")
+        page.route("**/api/codex/tasks", lambda route: route.fulfill(status=422, json={"detail":"模拟核对完成"}), times=1)
+        with page.expect_request(lambda r:r.method=="POST" and urlsplit(r.url).path=="/api/codex/tasks") as submission:
+            el("#wb-approve-case").click()
+        assert submission.value.headers.get("x-stella-codex-mode")=="isolated"
+        el("#wb-prepare-status").filter(has_text="模拟核对完成").wait_for()
+        assert execution.inner_text()=="原生模式"
+        el(".wb-chip-case .wb-remove").click()
+        el("#wb-request").fill("")
         el("#wb-pleadings").filter(has_text="继续起草").click()
         el('[data-goal=appeal] input:checked').wait_for()
         assert el("#wb-request").input_value()=="请起草民事上诉状和质证意见"
@@ -949,6 +1047,11 @@ def check(browser, session, mock, engine):
         choose("#cx-models","选择思考强度","中")
         assert "思考强度 · 中" in el("#cx-models").inner_text()
         sizes("draft-case")
+        el(".pl-option").filter(has_text="发送前选择我确认过的记录").click()
+        el("#wb-send").click()
+        el(".wb-review-item").first.wait_for()
+        assert el(".wb-review-item").first.get_attribute("aria-pressed")=="false"
+        el("#wb-case-review").get_by_role("button",name="返回调整").click()
         position=el("#wb-send").bounding_box()["y"]-el("#wb-request").bounding_box()["y"]
         el(".pl-writing summary").click()
         assert el("#wb-send").bounding_box()["y"]-el("#wb-request").bounding_box()["y"]==position
@@ -956,8 +1059,39 @@ def check(browser, session, mock, engine):
         el('#workbuddy-revoke').click()
         el('#wb-revoke-confirm').click()
         brand("Workbuddy 任务中心",["workbuddy"])
+        # A stale Kimi login must be recoverable without granting access to the old account.
+        kimi = dict(agent="kimi", installed=True, enabled=True, registered=False, changed_account=True,
+                    task_handoff=True, permissions={}, shortcuts=[])
+        def kimi_settings(route):
+            if route.request.method == "DELETE":
+                kimi.update(enabled=False, changed_account=False)
+            route.fulfill(json=kimi)
+        page.route("**/api/kimi/settings", kimi_settings)
+        page.route("**/api/kimi/check", lambda r:r.fulfill(json=dict(kimi, signed_in=True, method="Kimi Code")))
+        page.route("**/api/kimi/check", lambda r:r.fulfill(status=503, json={"detail":"登录配置已失效"}), times=1)
+        page.route("**/api/kimi/login", lambda r:r.fulfill(json={"url":"https://example.invalid/login","code":"DEMO-CODE"}))
+        el('.ai-switch[data-agent=kimi]').click()
+        el("#cx-status").filter(has_text="撤销").wait_for()
+        assert el("#cx-login").is_hidden() and el("#cx-access").is_hidden()
+        el("#workbuddy-revoke").click()
+        el("#wb-revoke-confirm").click()
+        el("#cx-login").wait_for()
+        el("#cx-check").click()
+        el("#workbuddy-status").filter(has_text="登录配置已失效").wait_for()
+        assert el("#cx-login").is_enabled() and el("#cx-login").is_visible() and el("#cx-access").is_hidden()
+        el("#cx-check").click()
+        el("#cx-access").wait_for()
+        el("#cx-login").filter(has_text="重新登录").click()
+        el("#kimi-device-code").filter(has_text="DEMO-CODE").wait_for()
+        assert el("#cx-access").is_hidden()
+        el('.wb-nav a[href="#workbuddy-access-title"]').click()
+        assert el("#wb-save").is_hidden()
+        el("#cx-check").click()
+        el("#cx-access").click()
+        el("#wb-save").wait_for()
+        brand("Workbuddy 任务中心",["workbuddy"])
         assert not errors,errors
-        print(engine, "four toolbar states, agent choice, live progress, background notices, approval, reply, interrupt, revoke and sizes OK")
+        print(engine, "eight toolbar states, agent choice, live progress, background notices, approval, reply, interrupt, revoke and sizes OK")
     except Exception:
         print(errors,page.locator("body").inner_text()[:1000] if not page.locator("iframe.workbuddy-frame").count()
               else el("body").inner_text()[:1000])

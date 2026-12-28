@@ -158,6 +158,15 @@ def create_preview_app(runtime=None, *, vision=False):
             source=data['sources'][0]
             return json.dumps({'title':Path(data['path']).stem,'summary':'匿名夹具：'+source['text'].strip(),'purpose':'证明文书中对应的合同约定或付款情况','quotes':[{'source_id':source['id'],'quote':source['text'].strip()}]}), '', '匿名演示模型'
         for claim in data['claims']:
+            # A deliberate disagreement, only for the anonymous review example.
+            if claim['claim']=='合同约定价款为10万元。':
+                contract = next((s for s in data['sources'] if '价款为10000元。' in re.sub(r'\s+', '', s['text'])), None)
+                if contract:
+                    quote = next(line for line in contract['text'].splitlines() if '价款为10000元。' in re.sub(r'\s+', '', line))
+                    rows.append(dict(id=claim['id'], status='contradicted',
+                        reason='合同写的是 1 万元，文书写的是 10 万元，相差 9 万元。请核实是否另有变更价款的补充协议。',
+                        evidence=[dict(source_id=contract['id'], quote=quote)]))
+                    continue
             source=next((s for s in data['sources'] if re.sub(r'\s+','',claim['claim']) in re.sub(r'\s+','',s['text'])),None)
             quote = source['text'].strip() if source else ''
             rows.append({'id':claim['id'],'status':'supported' if source else 'not_found','reason':'匿名演示：逐字匹配；不代表真实AI能力。','evidence':[{'source_id':source['id'],'quote':quote}] if source else []})

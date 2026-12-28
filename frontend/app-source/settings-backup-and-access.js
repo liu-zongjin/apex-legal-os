@@ -641,6 +641,7 @@ function logoutAccessUser() {
 }
 
 function closeSettingsModal() {
+  window.StellaTaskSettings?.close();
   const overlay = document.getElementById('settings-modal-overlay');
   overlay?.classList.remove('open');
   overlay?.querySelectorAll('input[type="password"]').forEach(input => { input.value = ''; });

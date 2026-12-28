@@ -20,6 +20,7 @@ from .workbuddy_tasks import MAX_UPLOAD, _check
 MODES = ("isolated", "native", "full")
 STATUS = {"commandExecution": "执行终端命令", "fileChange": "处理文件",
           "webSearch": "检索网页", "mcpToolCall": "调用插件或 MCP"}
+COMMAND_ACTIONS = {"read": "读取文件", "listFiles": "列出目录", "search": "搜索文件"}
 APPROVALS = {"item/commandExecution/requestApproval", "item/fileChange/requestApproval",
              "item/permissions/requestApproval", "mcpServer/elicitation/request"}
 RETURN_FILES = dict(type="function", name="stella_return_files",

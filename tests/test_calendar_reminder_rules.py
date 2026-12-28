@@ -1,6 +1,7 @@
 """Exercise calendar routes with anonymous SQLite and a fake native process."""
 import datetime as dt
 import json
+import os
 import sqlite3
 import subprocess
 import tempfile
@@ -37,9 +38,10 @@ class CalendarReminderTests(unittest.TestCase):
 
         self.bridge_path = self.path.with_name('anonymous-calendar-bridge')
         self.bridge_payloads = []
-        self.applescripts = []
+        self.commands = []
         self.fail_eventkit = False
         for override in (
+            patch.dict(os.environ, STELLA_DISABLE_CALENDAR_BRIDGE="0"),
             patch.object(platform_capabilities, 'enabled', return_value=True),
             patch.object(case_calendar, 'macos_helper', return_value=self.bridge_path),
             patch.object(case_calendar, 'subprocess', SimpleNamespace(
@@ -53,19 +55,18 @@ class CalendarReminderTests(unittest.TestCase):
         self.create('todos', todo_title='匿名待办', remind_at=self.start.isoformat(), recurrence='weekly')
 
     def calendar_process(self, args, **_):
-        if args[:2] == ['osascript', '-e']:
-            if 'make new event' in args[2]:
-                self.applescripts.append(args[2])
-                return subprocess.CompletedProcess(args, 0, 'anonymous-script-event', '')
-            self.assertIn('repeat with c in calendars', args[2])
-            return subprocess.CompletedProcess(args, 0, '匿名-iCloud\n', '')
+        self.commands.append(args[1])
         self.assertEqual(args[0], str(self.bridge_path))
+        if self.fail_eventkit:
+            return subprocess.CompletedProcess(args, 1, '{"ok":false,"error":"anonymous denial"}', '')
+        if args[1] == 'list':
+            return subprocess.CompletedProcess(args, 0, json.dumps({
+                'ok': True, 'calendars': [{'title': '匿名-iCloud', 'sourceTitle': 'iCloud', 'sourceType': 'calDAV'}],
+            }), '')
         if args[1] == 'delete':
             return subprocess.CompletedProcess(args, 0, '{"ok":true}', '')
         self.assertEqual(args[1], 'upsert')
         self.bridge_payloads.append(json.loads(Path(args[2]).read_text(encoding='utf-8')))
-        if self.fail_eventkit:
-            return subprocess.CompletedProcess(args, 1, '{"ok":false,"error":"anonymous denial"}', '')
         return subprocess.CompletedProcess(args, 0, '{"ok":true,"identifier":"anonymous-event"}', '')
 
     def create(self, plural, **body):
@@ -123,10 +124,36 @@ class CalendarReminderTests(unittest.TestCase):
         expected = [(self.start - dt.timedelta(days=d)).replace(hour=8, minute=45).isoformat() for d in [7, 3, 0]]
         self.assertEqual(spec['alarms'], expected)
         self.assertEqual(spec['start'], self.start.isoformat())
+
+    def test_background_list_update_delete_and_denial(self):
+        self.commands.clear()
+        data = self.client.get('/api/case-manager/calendar/calendars').json()
+        self.assertEqual(data['calendars'], ['匿名-iCloud'])
+        self.assertEqual(data['calendar_details'][0]['sourceTitle'], 'iCloud')
+        self.assertTrue(data['icloud_verified'])
+        self.assertEqual(self.sync()[0]['method'], 'EventKit')
+        self.assertEqual(self.bridge_payloads[0]['existingIdentifier'], 'anonymous-event')
+        self.assertEqual(self.commands, ['list', 'upsert'])
         self.fail_eventkit = True
-        self.assertEqual(self.sync()[0]['method'], 'Calendar App')
-        self.assertEqual(self.applescripts[0].count('make new display alarm'), 3)
-        self.assertIn('set time of alarmDate1 to 31500', self.applescripts[0])
+        self.assertIn('anonymous denial', self.client.get('/api/case-manager/calendar/calendars').json()['error'])
+        self.assertEqual(self.client.post('/api/case-manager/calendar/sync').json()['failed'], 1)
+        calendar = case_calendar.CaseCalendar(self.get_db)
+        calendar.delete_calendar_sync_record('todo', 1)
+        with self.get_db() as db:
+            row = db.execute('SELECT status,calendar_uid FROM case_manager_calendar_sync').fetchone()
+            self.assertEqual(tuple(row), ('failed', 'anonymous-event'))
+        self.fail_eventkit = False
+        calendar.delete_calendar_sync_record('todo', 1)
+        self.assertEqual(self.commands, ['list', 'upsert', 'list', 'upsert', 'delete', 'delete'])
+        with self.get_db() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM case_manager_calendar_sync').fetchone()[0], 0)
+
+    def test_disabled_bridge_never_starts_a_process(self):
+        self.commands.clear()
+        with patch.dict(os.environ, STELLA_DISABLE_CALENDAR_BRIDGE='1'):
+            self.assertIn('error', self.client.get('/api/case-manager/calendar/calendars').json())
+            self.assertEqual(self.client.post('/api/case-manager/calendar/sync').json()['failed'], 1)
+        self.assertEqual(self.commands, [])
 
     def test_empty_time_reset_and_old_clients_preserve_todo_rule(self):
         saved = self.save(todo_reminder_days='3,0', todo_reminder_time='08:45')

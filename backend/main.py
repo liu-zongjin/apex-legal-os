@@ -293,6 +293,10 @@ async def private_basic_auth(request: Request, call_next):
         "/static/case-folder-settings.js",
         "/static/workbuddy-brand.png",
         "/static/codex-brand.png",
+        "/static/kimi-brand.png",
+        "/static/harness-brand.png",
+        "/static/harness-tasks.js",
+        "/static/pleading-plan.js",
         "/static/ai-task-center.js",
         "/static/workbuddy-settings.js",
         "/static/workbuddy-entry.js",
@@ -1184,6 +1188,11 @@ app.include_router(create_workbuddy_router(
     search_cards=lambda query, offset: knowledge_center.search_cards(query, "", None, None, 5, offset, False, record_usage=False),
 ))
 
+
+from .document_editor import create_router as create_document_editor_router
+from .document_revision import create_router as create_document_revision_router
+app.include_router(create_document_editor_router())
+app.include_router(create_document_revision_router())
 
 from .court_directory import register_court_directory_routes
 register_court_directory_routes(app, get_db, FRONTEND_DIR, weixin_fetcher=fetch_weixin_article_async)

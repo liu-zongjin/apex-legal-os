@@ -683,6 +683,56 @@ body.dark-mode .body-editor-shortcuts { background: rgba(24, 30, 39, .98); }
   }
 }
 
+/* 案件记录继续使用富文本控件。文章只需保留计算段落样式的源节点，
+   从打开到关闭都不渲染第二套工具栏，也不让它们进入键盘顺序。 */
+#edit-body-modal:not(.record-editor) .body-editor-modal > :not(.article-word-loading, iframe[data-stella-editor]),
+#edit-body-modal.record-editor .article-word-loading,
+.body-editor-modal:has(> iframe[data-stella-editor]:not([hidden],[data-loading])) .article-word-loading {
+  display: none !important;
+}
+.body-editor-modal > iframe[data-stella-editor][data-loading] { visibility: hidden; }
+.article-word-loading {
+  display: flex;
+  margin: auto;
+  align-items: center;
+  gap: var(--apex-space-3);
+  color: var(--apex-text-secondary);
+  font-size: 14px;
+}
+/* 独立阅读弹窗占满整个窗口，编辑时原位覆盖，关闭后保留原来的阅读位置。 */
+#detail-modal.open:has(~ #edit-body-modal.open:not(.record-editor)) { visibility: hidden; }
+#detail-modal.open ~ #edit-body-modal:not(.record-editor) {
+  inset: 0;
+  z-index: 10000;
+}
+#edit-body-modal:not(.record-editor) > .body-editor-modal {
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+}
+
+/* DOCX 使用浅色纸面。只固定排版源的默认墨色，不覆盖原文内联的颜色、底纹和高亮。 */
+#edit-body-modal:not(.record-editor) #body-editor {
+  --text: #1d1d1f;
+  --text-secondary: #66666d;
+  --bg-secondary: #f5f6f8;
+  --kb-theme-rgb: var(--kb-solid-rgb);
+  --kb-theme-ink: rgb(var(--kb-solid-rgb));
+  --kb-theme-surface: color-mix(in srgb, var(--kb-theme-ink) 5%, white);
+  color: var(--text);
+  background: transparent;
+}
+#edit-body-modal:not(.record-editor) #body-editor p.body-heading { color: #2e2e33; }
+#edit-body-modal:not(.record-editor) #body-editor p:is(.body-label-heading, .body-heading-secondary) { color: var(--kb-theme-ink); }
+#edit-body-modal:not(.record-editor) #body-editor p.body-weixin-banner { background-color: var(--kb-theme-surface); }
+#edit-body-modal:not(.record-editor) #body-editor pre { background-color: var(--bg-secondary); }
+#edit-body-modal:not(.record-editor) #body-editor pre code { color: inherit; }
+#edit-body-modal:not(.record-editor) #body-editor .body-web-import.body-web-palette {
+  color: inherit;
+  background-color: transparent;
+  padding: 0;
+}
+
 /* ========================================================================
    文章阅读工作区 · 现代纸张式阅读体验
    统一工具栏、摘要、正文、知识卡片、笔记与阅读操作的视觉语言。
@@ -15488,6 +15538,7 @@ body.dark-mode .tab-body-edit-btn {
 .storage-hero .btn-primary:disabled, .storage-cleanup button:disabled, .storage-action-btn:disabled { opacity: .5; cursor: default; box-shadow: none; }
 .storage-action-btn:hover:enabled, .storage-cleanup .btn-secondary:hover:enabled { color: var(--kb-theme-ink); background: var(--kb-theme-soft); }
 .st-cleanable { --st-color: #24956e; }
+.st-rebuildable { --st-color: var(--kb-theme-primary); }
 .st-optional { --st-color: #d99024; }
 .st-system { --st-color: #758aa8; }
 .storage-meter { display: flex; height: 12px; border-radius: var(--apex-radius-sm); overflow: hidden; margin: var(--apex-space-4) 0 var(--apex-space-3); background: var(--border-light); }
@@ -15542,7 +15593,7 @@ body.dark-mode .tab-body-edit-btn {
 .storage-cleanup-choices label, .storage-cleanup-result, .storage-details [data-files] label {
   display: flex; gap: var(--apex-space-3); align-items: center; padding: var(--apex-space-3) var(--apex-space-1); font-size: 13px;
 }
-.storage-cleanup-choices > :not(:last-child), .storage-details [data-files] label:not(:last-child) { border-bottom: 1px solid var(--border-light); }
+.storage-cleanup-choices > :not(:last-child), .storage-details .storage-detail-row:not(:last-child) { border-bottom: 1px solid var(--border-light); }
 .storage-cleanup-choices label { cursor: pointer; }
 .storage-cleanup-choices small { display: block; margin-top: var(--apex-space-1); overflow-wrap: anywhere; }
 .storage-cleanup-result { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--apex-space-1); }
@@ -15569,6 +15620,87 @@ body.dark-mode .tab-body-edit-btn {
 .storage-details .storage-export-list { flex: 1 1 auto; }
 .storage-details .storage-export-list[hidden] { display: none; }
 .storage-details #storage-detail-delete { color: var(--apex-danger); }
+.storage-managed {
+  display: flex; flex-direction: column; gap: var(--apex-space-3); min-height: 0;
+}
+.storage-managed [hidden] { display: none !important; }
+.storage-managed p { margin: 0; font-size: 13px; }
+.storage-managed .storage-confirm-note { color: var(--apex-danger); font-weight: 600; }
+.storage-managed .storage-export-list { min-height: 116px; max-height: 52dvh; overscroll-behavior: contain; }
+.storage-managed [data-files] small { display: block; margin-top: var(--apex-space-1); }
+.storage-managed [data-files] label:has(input) { cursor: pointer; }
+.storage-details .storage-detail-row:has(input:checked) { background: var(--kb-theme-soft); }
+.storage-detail-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--apex-space-2);
+}
+.storage-file-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--apex-space-1);
+  font: 500 12px/1.4 var(--apex-font-sans);
+}
+.storage-file-actions button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--apex-space-1);
+  min-height: 32px; padding-inline: var(--apex-space-2); border-radius: var(--apex-radius-sm);
+  border: 0; background: transparent; color: var(--text-secondary); font: inherit; white-space: nowrap; cursor: pointer;
+}
+.storage-file-actions svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round;
+  stroke-linejoin: round; stroke-width: 1.65;
+}
+.storage-file-actions [data-inspect=preview] { color: var(--kb-theme-ink); }
+.storage-file-actions button:hover:enabled { color: var(--kb-theme-ink); background: var(--kb-theme-soft); }
+.storage-file-actions button:focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: -2px; }
+.storage-file-actions button:disabled { opacity: .6; cursor: progress; }
+.storage-file-actions [role=alert]:empty { display: none; }
+.storage-file-actions [role=alert] { color: var(--apex-danger); flex-basis: 100%; overflow-wrap: anywhere; max-width: 180px; }
+.storage-export-row .storage-file-actions, .db-backup-item .storage-file-actions, .runtime-log-item .storage-file-actions {
+  margin-top: var(--apex-space-1);
+}
+.upload-file-item:has(.storage-file-actions) { flex-wrap: wrap; }
+.upload-file-item .storage-file-actions { flex-basis: 100%; order: 1; margin-left: 30px; }
+@media (max-width: 680px) {
+  .storage-detail-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .storage-detail-row .storage-file-actions { justify-content: flex-end; margin-bottom: var(--apex-space-2); }
+  .storage-details [data-files] .storage-detail-row:has(.storage-file-actions) label { padding-bottom: var(--apex-space-1); }
+  .upload-file-item:has(.storage-file-actions) > span:first-of-type { flex-basis: calc(100% - 34px) !important; }
+}
+.storage-managed [data-action=delete] { color: var(--apex-danger); }
+.storage-managed [data-action=delete]:has(+ [data-back][hidden]) { color: var(--kb-theme-ink); background: var(--kb-theme-soft); }
+.storage-manual-filters, .storage-manual-filters label {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--apex-space-2);
+  font-size: 13px; color: var(--text-secondary);
+}
+.storage-manual-groups { max-height: 14dvh; overflow-y: auto; display: flex; flex-wrap: wrap; gap: var(--apex-space-1); flex-basis: 100%; }
+.storage-manual-groups button { font-size: 12px; background: var(--bg-soft); }
+.storage-manual-groups button[aria-pressed=true] { background: var(--kb-theme-soft); box-shadow: none; }
+.storage-manual-filters input {
+  font: inherit; color: var(--text); background: var(--bg-soft);
+  border: 1px solid var(--border-light); border-radius: var(--apex-radius-md);
+  padding: var(--apex-space-2); min-height: 36px; min-width: 0; box-sizing: border-box;
+}
+.storage-manual-filters input[type=search] { flex: 1 1 160px; }
+/* WebKit draws today's date for empty controls. Distinguish an open range. */
+.storage-manual-filters label > span { position: relative; min-width: 0; }
+.storage-manual-filters input[type=date] { width: 146px; }
+.storage-manual-filters input[type=date] + span {
+  pointer-events: none; position: absolute; inset: 1px; display: flex; align-items: center;
+  padding-inline: var(--apex-space-2); background: var(--bg-soft); border-radius: var(--apex-radius-md);
+}
+.storage-manual-filters input[type=date]:has(+ span:not([hidden])) {
+  color: transparent; -webkit-text-fill-color: transparent;
+}
+.storage-managed .storage-export-toolbar { gap: var(--apex-space-2); }
+@media (max-width: 640px) {
+  .storage-manual-filters input[type=search], .storage-managed [data-summary] { flex-basis: 100%; }
+  .storage-manual-filters label { flex: 1 1 112px; min-width: 0; gap: var(--apex-space-1); }
+  .storage-manual-filters label > span { width: 100%; }
+  .storage-manual-filters input[type=date] { width: 100%; padding-inline: var(--apex-space-1); }
+  .storage-managed .storage-export-toolbar { justify-content: flex-end; }
+  .storage-managed [data-count] { order: -1; flex-basis: 100%; }
+  .storage-managed .storage-action-btn { font-size: 12px; padding-inline: var(--apex-space-2); }
+}
+@media (max-height: 580px) {
+  .storage-managed { flex-shrink: 0; }
+}
 .storage-export-dialog .storage-action-btn svg { fill: none; stroke: currentColor; }
 @media (prefers-reduced-motion: reduce) { .storage-spinner { animation: none; } }
 @media (max-width: 460px) {
@@ -15817,7 +15949,7 @@ body.dark-mode .offline-cache-status { color: #62dba0; }
   .storage-overview-line { display: grid; }
   .storage-batch-entry { display: flex; align-items: center; flex-wrap: wrap; }
   .storage-hero-value { font-size: 28px; }
-  .storage-legend { display: grid; gap: var(--apex-space-2); grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .storage-legend { display: grid; gap: var(--apex-space-2); grid-template-columns: repeat(2,minmax(0,1fr)); }
   .storage-legend b { font-size: 12px; }
   .storage-tab { padding-inline: var(--apex-space-1); font-size: 12px; }
   .storage-tab b { display: none; }

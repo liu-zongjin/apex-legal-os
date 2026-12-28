@@ -373,6 +373,11 @@ def _confirmed(draft, selection):
             "client_selection": "unassigned" if unassigned else "specified"}
 
 
+def embedded_agent(task):
+    # A live embedded task has an explicit speaker. Older Codex task fixtures used a flag.
+    return task.get("agent") or ("codex" if task.get("codex") else "")
+
+
 class Tasks:
     """All mutations run inside the connector grant lock. Only WorkBuddy resumes."""
     def __init__(self, lock, *, release=None, recovery=None):
@@ -504,14 +509,20 @@ class Tasks:
     def view(task, detail=False):
         from .task_case_output import record_id
         info = {k: task[k] for k in ("id", "kind", "title", "state", "created_at")}
-        info["record_id"] = record_id(task["id"])
+        info["record_id"] = task["history_key"][:32] if task.get("history_key") else record_id(task["id"])
+        if task.get("agent") == "harness":
+            for field in ("question", "goal", "usage", "queued", "context_only", "clipped"):
+                if field == "goal" and task.get("pleading", {}).get("mode") == "plan":
+                    continue  # Continuous execution starts only after the plan is confirmed.
+                if field in task:
+                    info[field] = task[field]
         if task.get("drafting"):
             info["drafting"] = True
             result = task.get("draft_result") or {}
             if result:
                 info["draft_status"] = ("待澄清" if result.get("question") else "待审方案" if result.get("plan")
                     else "尚有缺件" if result.get("missing") else "保存失败" if result.get("save_error")
-                    else "已存本案" if result.get("saved") else "暂存初稿")
+                    else "已存本机" if result.get("local") else "已存本案" if result.get("saved") else "暂存初稿")
             if detail and task.get("draft_result"):
                 info["draft_result"] = task["draft_result"]
         subject = task.get("subject") or (task["case"] or {}).get("title")
@@ -530,7 +541,7 @@ class Tasks:
                 info["pdf_read"] = len(task["read_pages"])
         if task.get("handoff_model"):
             info["requested_model"] = task["handoff_model"]["name"]
-        if "codex" not in task:
+        if not embedded_agent(task):
             if task.get("launched_at"):
                 info["launched_at"] = task["launched_at"]
             if task.get("claimed_at"):
@@ -555,8 +566,8 @@ class Tasks:
         if task["receipts"]:
             info["receipt"] = list(task["receipts"].values())[-1]
             info["saved"] = len(task["receipts"])
-        if "codex" in task:
-            info.update(agent="codex", mode=task.get("mode", "isolated"), running=task["running"], phase=task["phase"], revision=task["revision"])
+        if embedded_agent(task):
+            info.update(agent=embedded_agent(task), mode=task.get("mode", "isolated"), running=task["running"], phase=task["phase"], revision=task["revision"])
             if task["running"] and "run_started" in task:
                 info["run_seconds"] = int(time.monotonic() - task["run_started"])
             if detail:
@@ -655,11 +666,11 @@ class Tasks:
             data["result"] = task["result"]
         if task["state"] == "review" and known != "review":
             data["draft"] = task["draft"]
-        if task.get("codex"):
+        if embedded_agent(task):
             data["mode"] = task.get("mode", "isolated")
             data["model"] = task.get("model")
             data["updates"] = [dict(who=line["who"], text=line["text"][-800:])
-                               for line in task["chat"][-8:] if line["who"] in ("status", "codex")]
+                               for line in task["chat"][-8:] if line["who"] in ("status", embedded_agent(task))]
             if task.get("approval"):
                 data["approval_key"] = task["approval"]["key"]
                 if known != data["approval_key"]:
@@ -668,12 +679,12 @@ class Tasks:
 
     def finish(self, task, state, result=""):
         task.pop("pleading", None)
-        if "codex" not in task:
+        if not embedded_agent(task):
             task.setdefault("ended_at", time.time())
             task.pop("return_target", None)
             task.pop("workspace_inputs", None)
-        # Only the same live Codex thread may re-open non-writing attachments for a follow-up.
-        keep_pages = (state == "done" and task.get("codex") and task.get("thread")
+        # Only the same live agent thread may re-open non-writing attachments for a follow-up.
+        keep_pages = (state == "done" and embedded_agent(task) and task.get("thread")
                       and task["kind"] not in (*WRITES, "filing", "create_case", "pdf_split"))
         if not keep_pages:
             self.discard_inputs(task)
@@ -684,6 +695,8 @@ class Tasks:
             source_bindings(task)
         if not keep_pages:
             task.pop("materials", None)
+            task.pop("review_keys", None)
+            task.pop("citation_pages", None)
         if self.results and state in ("done", "failed"):
             # The connector can disconnect between accepting delivery and turn/completed.
             self.results.checkpoint(task)
@@ -691,7 +704,7 @@ class Tasks:
             task.update(request="", case=None, names=[], subject="", case_scope="", opened={})
 
     def read(self, task, page, *, overview=False):
-        followup = task["state"] == "done" and task.get("codex") and task.get("running")
+        followup = task["state"] == "done" and embedded_agent(task) and task.get("running")
         _check(task["state"] in ("waiting", "reading") or followup, "任务已交回或已结束，请勿重复执行。", 409)
         pages = task["pages"]
         _check(type(page) is int and 1 <= page <= len(pages) and (task["state"] != "waiting" or page == 1)
@@ -700,8 +713,9 @@ class Tasks:
             task["state"] = "reading"
         kind = task["kind"]
         via = WRITES.get(kind, "stella_submit_task")
-        flow = WORKFLOWS.get(kind, "交付 user_request 要求的成果。建案仅交 case_draft 由用户确认，归档须由用户选择归档任务。"
-                                   "仅在用户要求外部检索时联网。" + EXTERNAL_SEARCH)
+        external = "" if task.get("case_only") else "仅在用户要求外部检索时联网。" + EXTERNAL_SEARCH
+        flow = WORKFLOWS.get(kind, "交付 user_request 要求的成果。" if task.get("case_only") else
+                             "交付 user_request 要求的成果。建案仅交 case_draft 由用户确认，归档须由用户选择归档任务。" + external)
         data = {"task_id": task["id"], "instruction": flow, "user_request": task["request"],
                 "return_via": "直接回复本轮追问" if followup else via, "page": page,
                 "next_page": 1 if overview else page + 1 if page < len(pages) else None,
@@ -717,15 +731,14 @@ class Tasks:
             data["instruction"] = flow + "具体问题、详略和格式以用户要求为准。"
         if task.get("workflow") and task["workflow"] != "case_visualization" and not followup:
             from .task_case_output import instruction
-            data["instruction"] = (instruction(task["workflow"]) if page == 1 else "沿用本任务的原生交付格式。") + (
-                "仅在用户要求外部检索时联网。" + EXTERNAL_SEARCH)
+            data["instruction"] = (instruction(task["workflow"]) if page == 1 else "沿用本任务的原生交付格式。") + external
         if "diagram_templates" in task and not followup:
             from .task_visualization import instruction
-            data["instruction"] = (instruction(task["diagram_templates"],task.get("recommend_templates")) if page == 1 else "沿用本任务的原生图稿格式。") + (
-                "仅在用户要求外部检索时联网。" + EXTERNAL_SEARCH)
+            data["instruction"] = (instruction(task["diagram_templates"],task.get("recommend_templates")) if page == 1
+                                   else "沿用本任务的原生图稿格式。") + external
         # Legacy paged writes require delivery of every part, not a particular reading strategy.
         if (kind in (*WRITES, "create_case", "filing") and data["next_page"]
-                and not task.get("whole") and not task.get("feeding") and not (kind == "filing" and task.get("codex"))):
+                and not task.get("whole") and not task.get("feeding") and not (kind == "filing" and embedded_agent(task))):
             data["rule"] += "此版本分段交付，提交前需领齐材料。next_page 指向下一批，已附的 additional_parts 无需重复领取。"
         if kind == "pdf_split":
             from .task_pdf_split import GUIDE, ISOLATED, WHOLE
@@ -734,7 +747,7 @@ class Tasks:
             if not isolated:
                 data.pop("attachments", None)
                 data["next_page"] = None
-        if task["case"]:
+        if task["case"] and not task.get("history_key"):
             data["case"] = task["case"]
         if task.get("selected_articles"):
             data["instruction"] = "按用户要求概括本次所选文章的要点，附原文链接。仅限所选文章和附件。"
@@ -766,10 +779,16 @@ class Tasks:
                                  "这里的 file_id 与附件编号分开，按需调阅。") + FOLDER_RULES.get(kind, "")
             if task.get("work") or task.get("local_inputs"):
                 data["rule"] += "按 file_id 使用 action=workspace 可一次取得该文件的完整副本，无需按页领取。"
-            elif task.get("documents") and task.get("codex"):
+            elif task.get("documents") and embedded_agent(task):
                 data["rule"] += "隔离模式下 action=document 按文件提供图文，超限时可按 next 分批接收。"
             if page == 1:
                 data["case_materials"] = materials.listing()
+        if page == 1:
+            if task.get("review_keys"):
+                data["reviewed_count"] = len(task["review_keys"])
+                data["rule"] += "可用 stella_read_case_material 的 reviewed 查看用户勾选的复核记录。记录是线索，事实仍以原件为据。"
+        if task.get("case_only"):
+            data["rule"] += "本案专用，限本次选材、用户勾选的复核记录及本次要求，禁用其他资料、建案、外部检索与独立连接。"
         if task.get("pleading") and not followup and page == 1:
             from .pleading_tasks import assignment
             assignment(task, data)
@@ -779,7 +798,7 @@ class Tasks:
     def check_complete(task):
         _check(len(task["read_pages"]) == len(task["pages"]), "仍有材料未交付，请领齐剩余部分后再提交。", 409)
 
-    def submit(self, task, args, get_db=None):
+    def submit(self, task, args, get_db=None, *, case_output=None):
         if task["state"] in ("review", "done", "failed"):
             return {"state": task["state"], "message": "已交回 Stella，请勿重复执行。"}
         _check(not task.get("drafting") or set(args) == {"task_id","error"}, "请按本任务约定交回文书成果。")
@@ -830,7 +849,7 @@ class Tasks:
             _check(len(result.strip()) <= 6000, "案件要点请控制在 6000 字以内。")
         elif task.get("workflow") and task["workflow"] != "case_visualization":
             from .task_case_output import checked_output, copy_text
-            output = checked_output(task["workflow"], result)
+            output = case_output if case_output is not None else checked_output(task["workflow"], result, task=task, get_db=get_db)
             result = copy_text(output)
             task["case_output"] = output
         if task.get("workflow"):

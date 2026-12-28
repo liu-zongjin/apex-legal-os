@@ -36,7 +36,11 @@ def create_router(get_db, *, load_message, load_layouts, call_ai) -> ExportRoute
             layout = match_layout(load_layouts(), data.get("draft_request") or data.get("question") or "",
                                   data.get("answer") or "")
         preset = _resolve_word_export_layout(layout, load_layouts)
-        if logo is None and data.get("answer_only") and preset.get("sample",{}).get("page",{}).get("useLogo"):
+        if data.get("answer_only") and preset.get("template_revision"):
+            from .word_sample_resources import load_resources
+            load_resources(get_db, preset)
+        if (logo is None and data.get("answer_only") and preset.get("sample",{}).get("page",{}).get("useLogo")
+                and (preset.get("use_stella_logo") or not preset.get("_resources", {}).get("artwork"))):
             from .appearance import get_appearance, logo_stream
             stream = logo_stream(get_appearance(get_db))
             logo = stream.getvalue() if stream else None
@@ -118,12 +122,14 @@ def create_router(get_db, *, load_message, load_layouts, call_ai) -> ExportRoute
                 raise HTTPException(status_code=400, detail="文件格式与生成内容不匹配")
             filename = artifact["filename"]
             if fmt == "docx":
+                from .word_review_comments import source_notice
                 filename = filename.rsplit(".", 1)[0] + ".docx"
                 content = _generate_ai_ask_export_docx({
                     **data, "answer": artifact["content"], "question": "", "answer_heading": "",
                     "draft_request": data.get("question") or filename,
                     "reasoning": "", "artifact_only": True, "answer_only": True,
                     "multiple_artifacts": len(artifacts) > 1,
+                    "_warning_context": source_notice(data["answer"]),
                 }, layout=layout, logo=logo)
                 media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             else:

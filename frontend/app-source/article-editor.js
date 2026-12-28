@@ -195,6 +195,9 @@ function _persistActiveBodyEditorSession() {
     ...existing,
     articleId: Number(_bodyEditorArticleId),
     tabId: _bodyEditorReturnContext?.tabId || existing.tabId || '',
+    context: _bodyEditorReturnContext,
+    editRevision: _bodyEditorEditRevision,
+    isWebArticle: _bodyEditorIsWebArticle,
     html: _bodyEditorContentHtml(),
     title: $('body-editor-document-title')?.value || '未命名知识',
     initialHtml: _bodyEditorInitialHtml,
@@ -202,8 +205,6 @@ function _persistActiveBodyEditorSession() {
     serverContent: _bodyEditorServerContent,
     initialMargins: _bodyEditorInitialMargins,
     dirty: _bodyEditorDirty,
-    scrollTop: $('content-editor-wrapper')?.scrollTop || 0,
-    pageMode: _bodyEditorPageMode,
     margins: { ..._bodyEditorMargins },
   });
 }
@@ -213,35 +214,44 @@ function _suspendBodyEditorForTabSwitch(targetTabId) {
   const currentTabId = _bodyEditorReturnContext?.tabId;
   if (currentTabId && currentTabId !== targetTabId) {
     if (_bodyEditorRecordSession) { closeEditBodyModal(true); return; }
+    // The frame serializes the DOCX and uploads new images before saveBody
+    // can take its lock. Keep the owning tab active during both phases.
+    if (_bodyEditorReturnContext.word && (_bodyEditorSaving || _bodyEditorReturnContext.word.isSaving?.())) {
+      showToast('正在保存文章，请稍后再切换标签');
+      return false;
+    }
     _persistActiveBodyEditorSession();
+    _bodyEditorReturnContext.word?.visible(false);
     closeBodyEditorNoteComposer(); _hideBodyEditorSelectionMenu();
     $('edit-body-modal').classList.remove('open');
   }
 }
 
 function _resumeBodyEditorForActiveTab() {
-  if (_bodyEditorSaving) return;
+  if (_bodyEditorSaving || $('edit-body-modal')?.classList.contains('open')) return;
   const tab = tabState.tabs.find(item => item.id === tabState.activeTabId && item.type === TAB_TYPES.ARTICLE);
-  const session = tab ? _bodyEditorSessions.get(Number(tab.data?.articleId || 0)) : null;
-  if (!session) return;
+  const session = tab ? _bodyEditorSessions.get(Number(tab.data?.articleId || 0))
+    : [..._bodyEditorSessions.values()].find(s => s.tabId === tabState.activeTabId);
+  if (!session || session.tabId !== tabState.activeTabId) return;
   _bodyEditorArticleId = session.articleId;
   _bodyEditorInitialHtml = session.initialHtml;
   _bodyEditorInitialTitle = session.initialTitle;
   _bodyEditorServerContent = session.serverContent;
   _bodyEditorInitialMargins = session.initialMargins;
-  _bodyEditorEditRevision = 0;
-  _bodyEditorLayoutPromise = Promise.resolve();
+  _bodyEditorEditRevision = session.editRevision;
+  _bodyEditorIsWebArticle = session.isWebArticle;
+  _bodyEditorLayoutPromise = session.context.layout;
   _bodyEditorDirty = session.dirty;
-  _bodyEditorReturnContext = { type: 'tab', tabId: tab.id, articleId: session.articleId, openAnchor: null };
+  // The Word save callback is bound to this exact context and edit revision.
+  _bodyEditorReturnContext = session.context;
+  _bodyEditorSavedRange = _bodyEditorActiveBlock = null;
   $('body-editor').innerHTML = session.html;
   _normalizeBodyEditorLists();
-  _bodyEditorPageMode = session.pageMode || _bodyEditorPageMode;
   _bodyEditorMargins = { ..._bodyEditorMargins, ...(session.margins || {}) };
   $('body-editor-document-title').value = session.title;
   $('edit-body-modal').classList.add('open');
-  _updateBodyEditorSaveState(session.dirty ? '本地草稿，尚未保存' : '正文已载入', session.dirty ? 'dirty' : 'saved');
-  updateBodyEditorMetrics(); updateBodyEditorOutline(); _applyBodyEditorPageGeometry();
-  requestAnimationFrame(() => { $('content-editor-wrapper').scrollTop = session.scrollTop || 0; });
+  if (session.context.word) session.context.word.visible(true);
+  else openArticleWordEditor(); // Switched away before the module or page margins arrived.
 }
 
 function _bodyEditorAnchorBlocks(root) {
@@ -393,29 +403,25 @@ function _restoreReadingToClosingEditorPosition(context, editorAnchor) {
   }));
 }
 
-function enableEditBody(article = state.currentArticle, returnContext = null, recordSession = null) {
+async function enableEditBody(article = state.currentArticle, returnContext = null, recordSession = null) {
   if (_bodyEditorSaving) { showToast('正文正在保存，请稍候'); return; }
   if (!article?.id) return;
+  const modal = $('edit-body-modal');
+  if (modal.classList.contains('open')) return;
   if (!recordSession && /\.xlsx?$/i.test(article.source_filename || article.source_localpath || '')) {
     const frame = [...document.querySelectorAll('iframe.article-workbook-frame')].find(item => Number(item.dataset.articleId) === Number(article.id));
     frame?.scrollIntoView({block:'center'}); frame?.focus();
     showToast('请在电子表格中编辑并点击保存修改'); return;
   }
 
-  if (returnContext) {
-    _bodyEditorReturnContext = returnContext;
-  } else if (!_bodyEditorReturnContext || _bodyEditorReturnContext.articleId !== Number(article.id)) {
-    _bodyEditorReturnContext = _createBodyEditorReturnContext('detail', '', article.id);
+  const existing = !recordSession && _bodyEditorSessions.get(Number(article.id));
+  if (existing) {
+    switchTab(existing.tabId);
+    return;
   }
 
-  _bodyEditorRecordSession = recordSession;
-  $('edit-body-modal').classList.toggle('record-editor', !!recordSession);
-  const saveLabel = document.querySelector('#edit-body-modal .editor-save-btn span');
-  if (saveLabel) saveLabel.textContent = recordSession ? '应用格式' : '保存正文';
+  const context = returnContext || _createBodyEditorReturnContext('detail', tabState.activeTabId, article.id);
   const raw = article.content || '';
-  _bodyEditorServerContent = raw;
-  _bodyEditorIsWebArticle = article.source_type === 'url';
-  _readStoredBodyEditorPageSettings();
 
   // 编辑页和阅读页使用同一条正文转换链。无论正文来自手动创建、网页抓取、
   // 文件导入还是历史纯文本，目录、章节标题和段落结构都保持一致。
@@ -425,35 +431,48 @@ function enableEditBody(article = state.currentArticle, returnContext = null, re
       : enhanceArticleTocHtml(editableSource, article.source_type === 'url').html);
   if (!editorHtml.trim()) editorHtml = '<p><br></p>';
 
+  // 旧版留下的本机草稿仍可直接在 Word 恢复。仅明确保存才更新原文。
+  let draft;
+  if (!recordSession) {
+    try { draft = JSON.parse(localStorage.getItem(`legal_kb_body_draft_${article.id}`)); }
+    catch (_) { /* ignore unavailable or invalid local draft */ }
+    if (draft?.html && draft.html !== editorHtml) {
+      const restore = await confirmArticleTrashAction('恢复本机草稿？', draft.baseContent === raw
+        ? '这篇文章有未保存的本机草稿。'
+        : '原文已更新。请先核对旧草稿，保存后将覆盖当前版本。', '恢复草稿', false, {cancelLabel:'打开原文'});
+      if (modal.classList.contains('open') || tabState.activeTabId !== context.tabId) return;
+      if (!restore) draft = null;
+    } else draft = null;
+  }
+  _bodyEditorReturnContext = context;
+  _bodyEditorRecordSession = recordSession;
   _bodyEditorArticleId = article.id;
-  const resumed = recordSession ? null : _bodyEditorSessions.get(Number(article.id));
-  if (resumed) editorHtml = resumed.html;
-  if (resumed?.pageMode) _bodyEditorPageMode = resumed.pageMode;
-  if (resumed?.margins) _bodyEditorMargins = { ..._bodyEditorMargins, ...resumed.margins };
-  _bodyEditorInitialHtml = resumed?.initialHtml || editorHtml;
-  _bodyEditorInitialTitle = resumed?.initialTitle || (article.title || '未命名知识');
-  if (resumed?.serverContent !== undefined) _bodyEditorServerContent = resumed.serverContent;
-  _bodyEditorDirty = Boolean(resumed?.dirty);
-  _bodyEditorEditRevision = 0;
-  _bodyEditorInitialMargins = resumed?.initialMargins || { ..._bodyEditorMargins };
-
-  // 若上次意外退出留下了本地草稿，允许继续编辑，避免长文丢失。
-  try {
-    const draft = JSON.parse(localStorage.getItem(_getBodyEditorDraftKey()) || 'null');
-    const stale = draft?.baseContent === undefined || draft.baseContent !== raw;
-    const message = stale
-      ? '这篇文章在草稿创建后已更新。恢复旧草稿将覆盖新版本，请先核对内容。仍要恢复吗？'
-      : '检测到这篇文章有未保存的本地草稿，是否继续编辑该草稿？';
-    if (!recordSession && draft?.html && draft.html !== editorHtml && confirm(message)) {
-      editorHtml = draft.html;
-      if (draft.margins) _bodyEditorMargins = { ..._bodyEditorMargins, ...draft.margins };
-      _bodyEditorDirty = true;
-      _bodyEditorEditRevision = 1;
-    }
-  } catch (_) { /* ignore unavailable or invalid local draft */ }
-
-  const modal = $('edit-body-modal');
+  _bodyEditorServerContent = raw;
+  _bodyEditorIsWebArticle = article.source_type === 'url';
+  _bodyEditorInitialHtml = editorHtml;
+  _bodyEditorInitialTitle = article.title || '未命名知识';
+  _bodyEditorDirty = Boolean(draft);
+  _bodyEditorEditRevision = draft ? 1 : 0;
+  _readStoredBodyEditorPageSettings();
+  _bodyEditorInitialMargins = { ..._bodyEditorMargins };
+  if (draft?.margins) _bodyEditorMargins = { ..._bodyEditorMargins, ...draft.margins };
+  modal.classList.toggle('record-editor', !!recordSession);
   modal.classList.add('open');
+  $('body-editor').innerHTML = draft ? sanitizeBodyHtml(draft.html) : editorHtml;
+  _normalizeBodyEditorLists();
+  _ensureBodyEditorBlockStructure();
+  if (!_bodyEditorDirty) _bodyEditorInitialHtml = _bodyEditorContentHtml();
+  _bodyEditorSavedRange = _bodyEditorActiveBlock = null;
+  $('body-editor-document-title').value = _bodyEditorInitialTitle;
+  if (!recordSession) {
+    context.opener = document.activeElement;
+    context.layout = _bodyEditorLayoutPromise = apiFetch(`/api/articles/${article.id}/editor-layout`)
+      .catch(() => null); // Without a saved layout, use the current page defaults.
+    return openArticleWordEditor();
+  }
+
+  _bodyEditorLayoutPromise = Promise.resolve();
+  modal.querySelector('.editor-save-btn span').textContent = '应用格式';
   modal.querySelector('.body-editor-modal')?.classList.remove('focus-mode');
   modal.querySelector('.body-editor-modal')?.classList.toggle('outline-hidden', window.innerWidth <= 760);
   syncBodyEditorViewButtons();
@@ -463,36 +482,14 @@ function enableEditBody(article = state.currentArticle, returnContext = null, re
   // 设置段落分隔符为 <p>（确保 Enter 键插入 <p> 而非 <div>/<br>）
   document.execCommand('defaultParagraphSeparator', false, 'p');
 
-  $('body-editor').innerHTML = editorHtml;
-  _normalizeBodyEditorLists();
-  if (!_bodyEditorDirty) _bodyEditorInitialHtml = _bodyEditorContentHtml();
-  _ensureBodyEditorBlockStructure();
-  _bodyEditorSavedRange = null;
   _bodyEditorActiveBlock = $('body-editor').querySelector('p,div,li,h1,h2,h3,h4,blockquote');
   $('body-editor').scrollTop = 0;
   if ($('content-editor-wrapper')) $('content-editor-wrapper').scrollTop = 0;
   $('body-editor').focus();
 
-  const title = resumed?.title || article.title || '未命名知识';
-  if ($('body-editor-document-title')) $('body-editor-document-title').value = title;
-  _updateBodyEditorSaveState(_bodyEditorDirty ? '草稿已恢复，尚未保存' : '正文已载入', _bodyEditorDirty ? 'dirty' : 'saved');
   updateBodyEditorMetrics();
   updateBodyEditorOutline();
   _applyBodyEditorPageGeometry();
-  if (!resumed && !recordSession) {
-    const openingArticleId = Number(article.id);
-    _bodyEditorLayoutPromise = apiFetch(`/api/articles/${openingArticleId}/editor-layout`).then(layout => {
-      if (Number(_bodyEditorArticleId) !== openingArticleId) return;
-      const margins = layout?.margins;
-      if (!margins) return;
-      _bodyEditorInitialMargins = { ...margins };
-      if (_bodyEditorEditRevision === 0) _bodyEditorMargins = { ...margins };
-      _applyBodyEditorPageGeometry();
-      _bodyEditorDirty = _bodyEditorHasChanges();
-    }).catch(() => { /* keep the visible defaults if the service is unavailable */ });
-  } else {
-    _bodyEditorLayoutPromise = Promise.resolve();
-  }
   _restoreEditorToOpeningReadingPosition();
 
   // 关键：阻止工具栏按钮点击时编辑器失焦（保持选区）
@@ -662,27 +659,29 @@ function _handleBodyEditorPaste(event) {
 
 function closeEditBodyModal(force = false) {
   if (_bodyEditorSaving && !force) { showToast('正文正在保存，请稍候'); return; }
-  if (!_bodyEditorRecordSession && !force && _bodyEditorDirty && !confirm('正文还有未保存的更改。确定退出编辑吗？本地草稿会继续保留。')) return;
-  if (!_bodyEditorRecordSession && !force && _bodyEditorDirty) {
-    try { localStorage.setItem(_getBodyEditorDraftKey(), JSON.stringify({ html: _bodyEditorContentHtml(), baseContent: _bodyEditorServerContent, margins: _bodyEditorMargins, savedAt: Date.now() })); } catch (_) { /* ignore */ }
-  }
+  // Word owns its discard decision. An outer close must never commit or discard
+  // the HTML used to measure the original document in place of the live draft.
+  const returnContext = _bodyEditorReturnContext;
+  if (returnContext?.word?.hasChanges()) { showToast('请先保存文章，或在 Word 编辑器中关闭并放弃修改。'); return; }
+  returnContext?.word?.dispose();
   window.clearTimeout(_bodyEditorDraftTimer);
   window.clearTimeout(_bodyEditorPaginationTimer);
   cancelAnimationFrame(_bodyEditorPaginationFrame);
   _bodyEditorComposing = false;
-  const returnContext = _bodyEditorReturnContext;
-  const editorAnchor = _captureBodyEditorScrollAnchor($('body-editor'), $('content-editor-wrapper'));
+  const editorAnchor = _bodyEditorRecordSession
+    ? _captureBodyEditorScrollAnchor($('body-editor'), $('content-editor-wrapper')) : returnContext?.openAnchor;
   _bodyEditorSavedRange = null;
   _bodyEditorActiveBlock = null;
   _deactivateFormatPainter();
   closeBodyEditorNoteComposer(); _hideBodyEditorSelectionMenu();
   $('edit-body-modal').classList.remove('open');
-  if (force || !_bodyEditorDirty) _bodyEditorSessions.delete(Number(_bodyEditorArticleId));
+  _bodyEditorSessions.delete(Number(_bodyEditorArticleId));
   _bodyEditorReturnContext = null;
   const recordSession = _bodyEditorRecordSession;
   _bodyEditorRecordSession = null;
   modalRecordCleanup(recordSession, editorAnchor);
   _restoreReadingToClosingEditorPosition(returnContext, editorAnchor);
+  if (returnContext?.opener?.isConnected) returnContext.opener.focus({preventScroll:true});
 }
 
 function _getBodyEditorDraftKey() {
@@ -801,10 +800,7 @@ function updateBodyEditorMetrics() {
   if ($('body-editor-reading-time')) $('body-editor-reading-time').textContent = `约 ${readingMinutes} 分钟阅读`;
 }
 
-function updateBodyEditorOutline() {
-  const editor = $('body-editor');
-  const list = $('body-editor-outline-list');
-  if (!editor || !list) return;
+function _bodyEditorHeadings(editor) {
   const headings = [];
   for (const node of editor.querySelectorAll(
     '.body-web-import, h1, h2, h3, h4, h5, h6, p.body-heading, p.body-heading-secondary, p.body-label-heading'
@@ -819,7 +815,14 @@ function updateBodyEditorOutline() {
     const level = node.tagName === 'P' ? (node.classList.contains('body-heading') ? 1 : 2) : Number(node.tagName.slice(1));
     headings.push({ node, text, level });
   }
+  return headings;
+}
 
+function updateBodyEditorOutline() {
+  const editor = $('body-editor');
+  const list = $('body-editor-outline-list');
+  if (!editor || !list) return;
+  const headings = _bodyEditorHeadings(editor);
   $('body-editor-heading-count').textContent = headings.length + ' 个标题';
   // 把定位目标留在导航按钮上。给正文写入临时序号会误触发草稿变更并污染导出。
   const fragment = document.createDocumentFragment();
@@ -1162,6 +1165,7 @@ function _toggleBodyEditorList(listTag) {
 
 function _handleBodyEditorKeydown(event) {
   if (!$('edit-body-modal')?.classList.contains('open')) return;
+  if (!_bodyEditorRecordSession) return;
   const mod = event.metaKey || event.ctrlKey;
   const key = String(event.key || '').toLowerCase();
 
@@ -1177,13 +1181,7 @@ function _handleBodyEditorKeydown(event) {
     return;
   }
 
-  if ((event.ctrlKey && key === 'tab') || (event.metaKey && event.shiftKey && ['[', ']'].includes(key))) {
-    const ordered = ['main', ...tabState.tabs.map(tab => tab.id)];
-    const current = Math.max(0, ordered.indexOf(tabState.activeTabId));
-    const backwards = event.shiftKey && (key === 'tab' || key === '[');
-    const next = (current + (backwards ? -1 : 1) + ordered.length) % ordered.length;
-    event.preventDefault(); event.stopImmediatePropagation(); switchTab(ordered[next]); return;
-  }
+  if (handleEditorTabSwitch(event)) return;
 
   if (event.key === 'Enter' && !mod && !event.altKey && !event.shiftKey
       && $('body-editor')?.contains(event.target)
@@ -1449,4 +1447,112 @@ function applyIndentValue(value) {
     block.style.textIndent = `${amount}em`; block.style.paddingLeft = '';
   });
   editor.focus(); _onBodyEditorInput();
+}
+
+// Refresh the original HTML and conflict baseline only after save succeeds.
+function _setBodyEditorWordContent({html, title, margins}) {
+  $('body-editor').innerHTML = sanitizeBodyHtml(html);
+  $('body-editor-document-title').value = title;
+  _bodyEditorMargins = { ...margins };
+  _bodyEditorSavedRange = _bodyEditorActiveBlock = null;
+  _normalizeBodyEditorLists();
+}
+
+function _articleWordContext(tab) {
+  const context = _bodyEditorReturnContext?.tabId === tab.id
+    ? _bodyEditorReturnContext : _bodyEditorSessions.get(Number(tab.data?.articleId))?.context;
+  return context?.type === 'tab' && context.tabId === tab.id ? context : null;
+}
+
+async function openArticleWordEditor() {
+  const id = Number(_bodyEditorArticleId);
+  const context = _bodyEditorReturnContext;
+  const current = () => id && context && !_bodyEditorRecordSession && !_bodyEditorSaving
+    && id === Number(_bodyEditorArticleId) && context === _bodyEditorReturnContext
+    && $('edit-body-modal').classList.contains('open');
+  if (!current() || context.word) return;
+  const failed = message => {
+    if (current()) closeEditBodyModal(true);
+    else if (_bodyEditorSessions.get(id)?.context === context) _bodyEditorSessions.delete(id);
+    else return;
+    showToast(message, 'error');
+  };
+  document.querySelector('#edit-body-modal .article-word-loading button').focus({preventScroll:true});
+  try {
+    const [{openEditor}, layout] = await Promise.all([import('/static/document-editor-host.js'), context.layout]);
+    if (!current() || context.word) return;
+    if (layout?.margins) {
+      _bodyEditorInitialMargins = { ...layout.margins };
+      if (!_bodyEditorDirty) _bodyEditorMargins = { ...layout.margins };
+    }
+    const {html, styles} = _articleWordSource();
+    const title = $('body-editor-document-title').value;
+    const margins = { ..._bodyEditorMargins };
+    let revision = _bodyEditorEditRevision;
+    // A title-only save must not rewrite the original article as reader HTML.
+    let lastBody = !_bodyEditorDirty && _bodyEditorServerContent?.trim() ? html : null;
+    context.word = openEditor({
+      article: {
+        id, title, html, styles, margins, dirty: _bodyEditorDirty,
+        async save(word) {
+          if (!current() || revision !== _bodyEditorEditRevision) {
+            throw Error('文章编辑状态已变化，请先导出 DOCX 保留修改。');
+          }
+          if (!await saveBody({closeAfter: false, word, keepBody: word.html === lastBody})) throw Error('正文未保存，请稍后重试。');
+          if (!current()) throw Error('文章已关闭，请重新打开检查保存结果。');
+          revision = _bodyEditorEditRevision;
+          lastBody = word.html;
+          return _bodyEditorInitialTitle;
+        },
+        onKeydown: context.type === 'tab' ? handleEditorTabSwitch : null,
+        disposed() { delete context.word; },
+        close() { if (current()) closeEditBodyModal(true); },
+      },
+      onError: failed,
+    });
+    if (!context.word) throw Error('未能打开文章编辑器，请关闭其他编辑窗口后重试。');
+    return true;
+  } catch (error) {
+    failed(error.message || '未能打开 Word 编辑器，请稍后重试。');
+    return false;
+  }
+}
+
+// Read computed values from the live page exactly once. Pair the nodes *before*
+// removing spacers and reader-only elements, then send styles separately so
+// theme colors and measured dimensions never become the article's source HTML.
+function _articleWordSource() {
+  const editor = $('body-editor');
+  const copy = document.createElement('template');
+  const clone = copy.content.ownerDocument.importNode(editor, true);
+  const live = editor.querySelectorAll('*');
+  const source = new WeakMap();
+  clone.querySelectorAll('*').forEach((node, index) => source.set(node, live[index]));
+  clone.querySelectorAll('.body-editor-page-break-spacer').forEach(node => node.remove());
+  while (clone.firstChild) copy.content.appendChild(clone.firstChild);
+  sanitizeBodyTemplate(copy, true);
+
+  const levels = new Map(_bodyEditorHeadings(editor).map(({node, level}) => [node, level]));
+  const base = getComputedStyle(editor);
+  const measure = el => {
+    if (!el) return null;
+    const css = el === editor ? base : getComputedStyle(el);
+    const style = {
+      tag: el.localName, outline: levels.get(el), color: css.color, fontFamily: css.fontFamily,
+      fontWeight: css.fontWeight, fontSize: css.fontSize, fontStyle: css.fontStyle,
+      textDecorationLine: css.textDecorationLine, letterSpacing: css.letterSpacing,
+      backgroundColor: css.backgroundColor,
+    };
+    if (el === editor || el.matches('p,h1,h2,h3,h4,h5,h6,li,pre,blockquote,figcaption,dt,dd,td,th')) {
+      Object.assign(style, {
+        textIndent: css.textIndent, textAlign: css.textAlign, lineHeight: css.lineHeight,
+        marginTop: css.marginTop, marginBottom: css.marginBottom,
+        marginLeft: css.marginLeft, marginRight: css.marginRight,
+        paddingLeft: css.paddingLeft, paddingRight: css.paddingRight,
+      });
+    }
+    return style;
+  };
+  const nodes = Array.from(copy.content.querySelectorAll('*'), node => measure(source.get(node)));
+  return {html: copy.innerHTML.trim() || '<p><br></p>', styles: {base: measure(editor), nodes}};
 }

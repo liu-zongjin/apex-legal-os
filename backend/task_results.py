@@ -11,8 +11,9 @@ import time
 
 from fastapi import HTTPException
 
+from .codex_modes import COMMAND_ACTIONS, STATUS as NATIVE_TOOLS
 from .workbuddy_activity import _digest, _search_text
-from .workbuddy_tasks import _check
+from .workbuddy_tasks import _check, embedded_agent
 
 
 RETENTION = {"7": 7, "30": 30, "always": 0}
@@ -30,6 +31,14 @@ def snapshot(task):
             data["draft_version"] = {"case_id": draft["case_id"], "version_id": draft["id"]}
         elif draft.get("plan"):
             data["draft_result"] = {"plan": draft["plan"], "question": bool(draft.get("question"))}
+            if task.get("agent") == "harness" and draft.get("review_key"):
+                data["draft_result"]["review_key"] = draft["review_key"]
+        elif task.get("local_drafts"):
+            versions = list(reversed(task["local_drafts"].values()))
+            data["draft_version"] = {"case_id": 0, "version_id": versions[0]}
+            if len(versions) > 1:
+                data["draft_version"]["others"] = versions[1:]
+            data["result"] = "手动保存的文稿可从本机文稿打开。"
         elif draft:
             data["draft_temporary"] = True
             data["result"] = "本次文书仅临时保存。会话结束后，无法从这条记录下载文书。"
@@ -40,19 +49,38 @@ def snapshot(task):
             data["case_output"] = task["case_output"]
         if task.get("case_links"):
             data["case_versions"] = {name:item["version"] for name,item in task["case_links"].items()}
-    chat = []
+    agent = embedded_agent(task)
+    chat, process = [], []
     for line in task.get("chat", ()):
+        if line.get("history_result"):
+            continue  # Already represented by the original structured deliverable.
         if line.get("result_ready"):
-            # Tool events are transient. Store only the insertion point in the saved conversation.
+            # Positions and export indexes count messages only.
             data["result_position"] = len(chat)
-        if line["who"] in ("user", "codex"):
+        if line["who"] in ("user", "codex", "kimi", "harness"):
             message = {"who":line["who"], "text":line["text"]}
             if line.get("phase") in ("commentary", "partial_answer", "final_answer"):
                 message["phase"] = line["phase"]
             chat.append(message)
+        elif agent in ("codex", "harness") and line["who"] == "status" and line.get("kind") in NATIVE_TOOLS:
+            # Keep only native metadata, never commands, arguments, outputs or live labels.
+            step = {"position": len(chat), "kind": line["kind"]}
+            if line["kind"] == "commandExecution" and line.get("action") in COMMAND_ACTIONS:
+                step["action"] = line["action"]
+            if "result_position" in data:
+                step["after_result"] = True
+            if line.get("outcome") in ("completed", "failed", "declined", "interrupted"):
+                step["outcome"] = line["outcome"]
+            duration = line.get("duration_ms")
+            if type(duration) is int and 0 <= duration <= 7_200_000:
+                step["duration_ms"] = duration
+            process.append(step)
+    if process:
+        data["process"] = process[-64:]
     data.update(subject=task.get("subject") or (task["case"] or {}).get("title") or "", chat=chat,
-                layout=task.get("layout", "legal_standard"), codex=bool(task.get("codex")))
-    if task.get("codex"):
+                layout=task.get("layout", "legal_standard"), codex=agent == "codex")
+    if agent:
+        data["agent"] = agent
         data["mode"] = task.get("mode", "isolated")
         data["modelChoice"] = {k:task.get(k, "") for k in ("model","effort")}
     if task.get("study"):
@@ -72,7 +100,7 @@ def page_number(value):
 def search_fields(task):
     """Use the same user-facing fields in a live turn and its saved copy."""
     subject = task.get("subject") or (task.get("case") or {}).get("title") or ""
-    messages = (line["text"] for line in task.get("chat", ()) if line["who"] in ("user", "codex"))
+    messages = (line["text"] for line in task.get("chat", ()) if line["who"] in ("user", "codex", "kimi", "harness"))
     plan = (task.get("draft_result") or {}).get("plan", "")
     return (task["title"], subject, task["created_at"], *task["names"], task["request"], task["result"], plan, *messages)
 
@@ -130,7 +158,7 @@ def _index_query(terms):
 
 class Results:
     def __init__(self, activity):
-        self.path = activity.path.with_name("results.sqlite3")
+        self.path = getattr(activity, "results_path", activity.path.with_name("results.sqlite3"))
         self.guard = Lock()
         self.timer = None
         self.deadline = None
@@ -201,15 +229,29 @@ class Results:
     def save(self, task, retention, star=False):
         _check(isinstance(retention, str) and retention in RETENTION, "请选择保存期限。")
         _check(task["state"] == "done", "请在任务完成后保存。", 409)
-        return self._store(task, retention, star)
+        return self._store(task, retention, star, manual=True)
 
-    def _store(self, task, retention, star=False):
+    def _store(self, task, retention, star=False, *, manual=False):
         data = snapshot(task)
         interrupted = task["state"] != "done"
-        key = _digest(task["id"])
+        key = task.get("history_key") or _digest(task["id"])
         days = RETENTION[retention]
         until = int(time.time()) + days * 86400 if days else None
         with self.db() as db:
+            if task.get("history_key"):
+                old = db.execute("SELECT document,expires,interrupted FROM results WHERE id=? AND owner=?",
+                                 (key, task["account"])).fetchone()
+                if not old:
+                    task.update(keep="", saved_id=None, snapshot_id=None)
+                    return {}
+                # Keep the original, possibly structured deliverable, version, and expiry intact.
+                prior = json.loads(old["document"])
+                prior["chat"] = data["chat"]
+                data = prior
+                # An interrupted follow-up cannot turn a completed deliverable into a failure.
+                interrupted = bool(old["interrupted"]) and interrupted
+                if not manual:
+                    until = old["expires"]
             # A changed answer always needs fresh approval before it can be read from a desktop chat.
             db.execute("""INSERT INTO results(id,owner,created,kind,title,subject,document,expires,star,interrupted)
                        VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -338,7 +380,9 @@ class Results:
                 if history and self.indexed:
                     where.append("rowid IN (SELECT rowid FROM history_fts WHERE history_fts MATCH ?)")
                     args.append(_index_query(terms))
-                where.append("matches_terms(document)" if history else "matches_terms(created || ' ' || document)")
+                # Desktop search scans the serialized result. Exclude local activity from its matches.
+                where.append("matches_terms(document)" if history else
+                             "matches_terms(created || ' ' || json_remove(document, '$.process'))")
             records = db.execute("""SELECT id,created AS created_at,kind,title,subject,star,
                                  CASE WHEN star=0 THEN expires END AS expires,
                                  substr(json_extract(document,'$.request'),1,72) AS brief""" + extra +
@@ -363,12 +407,17 @@ class Results:
         _check(row, "未找到或无权读取该记录。", 404)
         return row["id"]
 
-    def get(self, owner, key, *, grant="", require_shared=False):
+    def get(self, owner, key, *, grant="", require_shared=False, include_process=False):
         _check(isinstance(key, str) and len(key) == 64, "请重新选择保存的任务。")
         with self.db() as db:
             row = db.execute("SELECT * FROM results WHERE id=? AND owner=?", (key, owner)).fetchone()
         _check(row and (not require_shared or (grant and row["shared"] == grant)), "未找到或无权读取该记录。", 404)
-        return dict(json.loads(row["document"]), id=key, archived=True, record_id=key[:32],
+        data = json.loads(row["document"])
+        process = data.pop("process", None)
+        if process and include_process and not require_shared:
+            data["process"] = [dict(step, text=COMMAND_ACTIONS.get(step.get("action"), NATIVE_TOOLS[step["kind"]])) for step in process
+                               if step["kind"] in NATIVE_TOOLS]
+        return dict(data, id=key, archived=True, record_id=key[:32],
                     interrupted=bool(row["interrupted"]), state="failed" if row["interrupted"] else "done",
                     revision=_digest(row["document"]), expires=row["expires"],
                     star=bool(row["star"]), shared=bool(grant and row["shared"] == grant))

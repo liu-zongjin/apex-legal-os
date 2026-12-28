@@ -12,8 +12,9 @@ from contextlib import closing
 from functools import cached_property
 from pathlib import Path
 
-from .backup_management import backup_retention_note, backup_revision, backup_root, backup_timestamp, scheduled_backup_files
+from .backup_management import backup_retention_note, backup_root, backup_timestamp, scheduled_backup_files
 from .database import quote_identifier
+from .storage_inspect import listed_fields
 
 
 def _storage_is_runtime_log_file(path: Path) -> bool:
@@ -204,9 +205,13 @@ _STORAGE_REVIEW_IMAGE_NAMES = {
     *{f"{state}-{width}-{theme}.png" for state in ("progress", "completed")
       for width in ("390", "1024", "1440") for theme in ("light", "dark")},
 }
+MANUAL_CATEGORIES = frozenset({
+    "private_backups", "maintenance_backups", "download_records", "invoice_collections",
+    "judicial_downloads", "contract_previews", "maintenance_records",
+})
 _STORAGE_DETAIL_CATEGORIES = {
-    "download_records": ("下载中心文件与记录", "已下载文书、下载索引和隐藏记录；可能是业务材料，请在下载中心核对", "system"),
-    "invoice_collections": ("发票归集压缩包", "按邮箱和月份归集的发票原件包；请核对保存情况，不作为无用缓存", "system"),
+    "download_records": ("下载中心文件与记录", "可选择删除已下载的本地文件，保留下载索引和隐藏记录", "system"),
+    "invoice_collections": ("发票归集压缩包", "按邮箱和月份归集的发票包，删除前请核对原件是否已另存", "system"),
     "mail_invoice_data": ("邮件与发票业务记录", "邮件摘要、联系人、发票元数据、归集设置和导出历史；保留业务记录与自动化配置", "system"),
     "review_artifacts": ("界面验收截图", "开发验收生成的页面截图，不参与应用运行；无需保留验收记录时可逐项删除", "optional"),
     "database_sidecars": ("数据库事务与共享内存", "SQLite 的 WAL、SHM 和事务日志，可能含尚未写回的数据；禁止手动删除", "system"),
@@ -217,7 +222,7 @@ _STORAGE_DETAIL_CATEGORIES = {
 
 # These groups expose only aggregate sources in the initial report. In particular,
 # device keys, connector account files and archived material should not be listed.
-_STORAGE_PROTECTED = {
+_STORAGE_AGGREGATE = {
     "mail_attachments": ("邮箱发票与附件原件", "从邮箱下载的发票及附件，归集压缩包另计"),
     "recording_files": ("录音与音频文件", "录音转写和回放使用的音频原件与转换文件"),
     "article_workbooks": ("知识库工作簿", "表格编辑时保存的工作簿副本，可能含未导出的修改"),
@@ -228,14 +233,15 @@ _STORAGE_PROTECTED = {
     "judicial_profile": ("司法短信浏览器资料", "打开短信送达链接使用的浏览器会话、设置及页面数据"),
     "contract_previews": ("委托合同预览", "生成合同时保存的 Word、PDF 和网页预览，可能仍关联未定稿的合同"),
     "document_templates": ("合同模板与文书预设", "委托合同模板、诉讼文书填写预设及历史版本"),
-    "agent_data": ("AI 任务中心数据", "Codex 和 WorkBuddy 的会话库、检索索引、操作记录与连接设置，管理会话可单独筛选"),
+    "agent_data": ("AI 任务中心数据", "Codex、Kimi、DeepSeek Harness 和 WorkBuddy 的会话库、检索索引、操作记录与连接设置，管理会话可单独筛选"),
     "phone_sync": ("手机同步与配对", "已配对设备记录和本机安全连接凭据"),
     "public_case_cache": ("公开案例检索库", "公开案例检索结果与来源页面，历史检索可复用"),
     "maintenance_records": ("维护与验收留档", "资料核对、功能验收和维护记录，可能包含业务材料"),
-    "search_index": ("知识库检索索引", "当前知识库的全文和语义检索索引，供搜索与推荐使用"),
-    "search_models": ("本地检索模型", "语义检索和相关性排序使用的模型、词表与配套组件"),
+    "search_index": ("知识库检索索引", "清理后将按需重建全文和语义索引，重建期间搜索结果可能不完整"),
+    "search_models": ("本地检索模型", "语义检索和相关性排序共用，移除后需重新联网安装"),
+    "search_dependencies": ("检索运行组件", "本地检索使用的程序依赖，移除模型时保留"),
     "workspace_archive": ("工作区历史归档", "Stella/WorkspaceArchive 中的旧工作区资料，可能是历史文件的唯一副本"),
-    "private_backups": ("独立维护备份", "Stella/private-backups 中的迁移与专项修复备份，未纳入常规备份计划"),
+    "private_backups": ("独立维护备份", "工作区迁移、材料恢复等操作留下的副本，未纳入定时备份计划"),
 }
 _STORAGE_DATA_GROUPS = {
     "backups": "maintenance_backups",
@@ -244,6 +250,8 @@ _STORAGE_DATA_GROUPS = {
     "contract_templates": "document_templates",
     "pleading-presets": "document_templates",
     "pleading-versions": "document_templates",
+    "harness-connector": "agent_data",
+    "kimi-connector": "agent_data",
     "codex-connector": "agent_data",
     "workbuddy-connector": "agent_data",
     "download-center": "download_records",
@@ -342,6 +350,10 @@ def _storage_source_label(path: Path, key: str) -> str:
             return "页面与脚本缓存"
         return "图形与组件缓存"
     if key == "agent_data":
+        if "harness-connector" in path.parts:
+            return "DeepSeek Harness"
+        if "kimi-connector" in path.parts:
+            return "Kimi"
         return "Codex" if "codex-connector" in path.parts else "WorkBuddy"
     if key == "mail_attachments":
         return "邮箱附件" if "邮箱附件" in path.parts else "发票文件"
@@ -532,8 +544,7 @@ class StorageInventory:
         if reranker := self._model_folders.get("相关性排序模型"):
             for name in knowledge_reranker.FILES:
                 files[reranker / Path(name).name] = "search_models"
-            if (reranker / "model_quantized.onnx").is_file():
-                directories[reranker / "python"] = "search_models"
+            directories[reranker / "python"] = "search_dependencies"
         return directories, files
 
     def is_history_backup_file(self, path: Path, kb_dir: Path) -> bool:
@@ -720,6 +731,15 @@ class StorageInventory:
         first = parts[0] if parts else path.name
         rel_posix = rel.as_posix()
 
+        # A configured directory can take over a former output or temporary
+        # tree without changing the current files' dates or revisions.
+        if first in {"outputs", ".tmp"} and any(
+            folder.is_relative_to(kb_dir / first) and path.is_relative_to(folder)
+            for folder in (self.backup_dir, self.data_dir)
+        ):
+            return "app_runtime_data"
+        if parts[:2] in {("data", "backups"), ("backend", "backups")}:
+            return "maintenance_backups"
         if re.search(r"\.(?:db|bak|sqlite3?)-(?:wal|shm|journal)$", path.name):
             return "database_sidecars"
         if first in {"data", "backend"} and (group := _storage_data_group(parts[1:])):
@@ -849,8 +869,12 @@ class StorageInventory:
 
         for raw, (name, desc, kind) in _STORAGE_DETAIL_CATEGORIES.items():
             categories[raw] = {"name": name, "desc": desc, "kind": kind, "size": 0, "count": 0}
-        for raw, (name, desc) in _STORAGE_PROTECTED.items():
+        for raw, (name, desc) in _STORAGE_AGGREGATE.items():
             categories[raw] = {"name": name, "desc": desc, "kind": "system", "size": 0, "count": 0}
+        for raw in MANUAL_CATEGORIES:
+            categories[raw]["kind"] = "optional"
+        for raw in ("search_index", "search_models"):
+            categories[raw]["kind"] = "rebuildable"
         details = {raw: [] for raw in _STORAGE_DETAIL_CATEGORIES if not compact or raw == "review_artifacts"}
         sources = {}
         temporary_files = []
@@ -871,9 +895,14 @@ class StorageInventory:
             if key == "temp_files":
                 temporary_files.append({"name": path.relative_to(kb_dir).as_posix(), "size": size})
             if key in details:
-                details[key].append({"name": self.display_path(path),
-                                     "size": size, "size_fmt": format_size(size),
-                                     "cleanable": key == "review_artifacts"})
+                entry = {"name": self.display_path(path), "size": size, "size_fmt": format_size(size),
+                         "cleanable": key == "review_artifacts"}
+                if key == "review_artifacts":
+                    try:
+                        entry.update(listed_fields(key, path, path.lstat()))
+                    except OSError:
+                        continue
+                details[key].append(entry)
 
         from backend.storage_temporary import inventory as temporary_inventory
         temporary_rows = temporary_inventory(kb_dir, temporary_files)
@@ -898,11 +927,12 @@ class StorageInventory:
             items.append({
                 "name": item["name"],
                 "raw": raw,
-                "path": str(path) if raw not in _STORAGE_PROTECTED else "",
+                "path": str(path) if raw not in _STORAGE_AGGREGATE else "",
                 "size": item["size"],
                 "size_fmt": format_size(item["size"]),
                 "type": item_type,
                 "kind": item["kind"],
+                **({"manual_files": True} if raw in MANUAL_CATEGORIES else {}),
                 "desc": item["desc"],
                 "count": item["count"],
                 "breakdown": sorted(sources[raw].values(), key=lambda group: (-group["size"], group["name"]))[
@@ -949,7 +979,7 @@ class StorageInventory:
                 files.append({
                     "name": rel_name,
                     "path": str(f),
-                    "revision": backup_revision(info),
+                    **listed_fields("uploads", f, info),
                     "size": size,
                     "size_fmt": format_size(size),
                     "article_count": len(association["ids"]),
@@ -996,8 +1026,9 @@ class StorageInventory:
         files = []
         for f in _storage_runtime_log_candidates(self.base_dir):
             try:
-                size = f.stat().st_size
-            except Exception:
+                info = f.lstat()
+                size = info.st_size
+            except OSError:
                 continue
             note = log_notes.get(f.name, {
                 "title": "运行日志",
@@ -1015,6 +1046,7 @@ class StorageInventory:
                 "purpose": note["purpose"],
                 "cleanup_note": note["cleanup_note"],
                 "cleanable": cleanable,
+                **listed_fields("runtime_logs", f, info, allowed=cleanable),
                 "action": "清空内容" if cleanable else ("已清空" if ".log" in f.name else "建议保留"),
             })
 
@@ -1054,7 +1086,7 @@ class StorageInventory:
                 "name": path.name, "path": str(path), "category": "rollback",
                 "size": info.st_size, "size_fmt": _storage_format_size(info.st_size),
                 **backup_timestamp(path.name, info),
-                "revision": backup_revision(info),
+                **listed_fields("history_backups", path, info),
                 "display_name": label, "file_type": "SQLite 数据库",
                 "article_count": article_count, "integrity": integrity,
                 "backup_kind": label, "backup_reason": reason,

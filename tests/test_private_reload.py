@@ -47,6 +47,17 @@ class PrivateReloadTests(unittest.TestCase):
             private_server.launch_verified(self.root)
             execute.assert_called_once_with(self.running.release)
 
+    def test_verified_editor_includes_the_font_shaper_and_tracks_updates(self):
+        asset = Path("frontend/document-editor/harfbuzz.wasm")
+        (self.root / asset).parent.mkdir()
+        (self.root / asset).write_bytes(b"\x00asm\x01\x00\x00\x00")
+        candidate = reload.prepare(self.root, reload.revision(self.root))
+        self.assertEqual((candidate / asset).read_bytes(), (self.root / asset).read_bytes())
+        self.assertNotEqual((candidate / "frontend-revision").read_text(),
+                            (self.running.release / "frontend-revision").read_text())
+        (self.root / asset).write_bytes(b"updated wasm")
+        self.assertNotEqual(reload.revision(self.root), candidate.name)
+
     def test_edit_during_validation_discards_candidate(self):
         self.main.write_text("revision 2")
         self.verify.side_effect = lambda _: self.main.write_text("revision 3 in progress")

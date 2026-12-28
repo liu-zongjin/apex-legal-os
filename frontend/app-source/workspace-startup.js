@@ -309,6 +309,16 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-workflows' && e.data.version === 1) {
       if (!getCaseManagerTabForMessageSource(e.source)) return;
       openCaseWorkflowsTab(e.data.caseId, e.data.caseTitle || '');
+    } else if (e.origin === location.origin && e.data?.type === 'apex:check-case-document' && e.data.version === 1) {
+      const source = getCaseFilesTabForMessageSource(e.source);
+      const {caseId, path} = e.data;
+      if (!source || source.id !== tabState.activeTabId || source.data.caseId !== caseId ||
+          !Number.isSafeInteger(caseId) || caseId <= 0 || !['localhost','127.0.0.1','[::1]'].includes(location.hostname) ||
+          typeof path !== 'string' || !path || path !== e.source.selectedFactDocument?.()) return;
+      // Keep the path on this new frame only. Reusing a workbench could overwrite an unfinished draft.
+      openTab(TAB_TYPES.CASE_WORKFLOWS, '核对文书事实', {
+        caseId, mode:'fact', returnTabId:source.id, liveTask:{kind:'fact_draft', caseId, path}
+      });
     } else if (e.origin === location.origin && e.data?.type === 'apex:case-inbox-back' && e.data.version === 1) {
       const mail = document.getElementById(tabState.activeTabId)?.querySelector('iframe.qq-mail-frame');
       if (!mail?.caseInboxTabId || mail.contentWindow !== e.source) return;
@@ -626,9 +636,11 @@ const WORKSPACE_RELOAD_KEY = 'legal_kb_tabs';
 function saveTabsState() {
   let snapshot;
   try {
+    // A document cannot be restored without its in-memory editing session.
+    const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
     snapshot = JSON.stringify({
-      tabs: tabState.tabs,
-      activeTabId: tabState.activeTabId,
+      tabs: tabState.tabs.filter(tab => tab.type !== TAB_TYPES.DOCUMENT_EDITOR),
+      activeTabId: active && active.type === TAB_TYPES.DOCUMENT_EDITOR ? active.data.returnTabId : tabState.activeTabId,
       tabCounter: tabState.tabCounter,
       sidebarState: {
         collapsed: $('sidebar')?.classList.contains('collapsed') || false,

@@ -8,6 +8,106 @@ from tests import workbuddy_tasks_ui as ui
 from tests.test_codex_tasks import Server
 
 
+def exercise_settings(page, engine, origin, el, errors):
+    # A second same-origin page exercises browser storage events in both directions.
+    panel = page.context.new_page()
+    panel.set_default_timeout(6000)
+    panel.set_viewport_size({'width':800,'height':650})
+    panel.on('pageerror',lambda error:errors.append(str(error)))
+    panel.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
+    panel.route(origin+'/pins-settings',lambda r:r.fulfill(content_type='text/html',body="""<!doctype html>
+        <meta charset="utf-8">
+        <link rel="stylesheet" href="/static/apex-design-tokens.css">
+        <link rel="stylesheet" href="/static/style.min.css">
+        <link rel="stylesheet" href="/static/color-theme.css">
+        <link rel="stylesheet" href="/static/settings-accordion.css">
+        <link rel="stylesheet" href="/static/workbuddy-settings.css">
+        <link rel="stylesheet" href="/static/apex-reorder.css">
+        <link rel="stylesheet" href="/static/task-center-settings.css">
+        <link rel="stylesheet" href="/static/task-pin-settings.css">
+        <script defer src="/static/ai-task-center.js"></script>
+        <script defer src="/static/apex-reorder.js"></script>
+        <script defer src="/static/workbuddy-quick.js"></script>
+        <script defer src="/static/task-workspace-pins.js"></script>
+        <script defer src="/static/task-pin-settings.js"></script>
+        <main class="settings-modal"><div id="task-center-settings"></div></main>"""))
+    panel.goto(origin+'/pins-settings')
+    get=panel.locator
+    order=get('#wb-pin-order > div')
+    options=get('#wb-pin-options button')
+    def mount(agent):
+        panel.evaluate("""agent=>{
+            window.dispose?.();
+            window.dispose=StellaTaskPinSettings.mount(document.querySelector('#task-center-settings'),agent);
+        }""",agent)
+        get('#wb-pins-shared').wait_for()
+    def capture(name):
+        if os.getenv('STELLA_UI_CAPTURE'):
+            panel.screenshot(path=str(Path(os.environ['STELLA_UI_CAPTURE'])/f'pins-{engine}-panel-{name}.png'))
+    try:
+        mount('workbuddy')
+        expect(order).to_have_count(0)
+        options.filter(has_text='工作日晨报').click()
+        options.filter(has_text='案件时间轴').click()
+        get('#wb-pins-shared').click()
+        expect(el('[data-workspace-action]')).to_have_count(2)
+        mount('codex')
+        expect(order).to_have_text(['案件时间轴'])
+        expect(options.filter(has_text='工作日晨报')).to_have_count(0)
+        get('#wb-pin-search').fill('起草文书')
+        options.click()
+        get('#wb-pin-search').clear()
+        get('#wb-pin-order .apex-reorder-grip').last.press('Home')
+        expect(el('[data-workspace-action]')).to_have_text(['工作日晨报','继续起草','案件时间轴'])
+        capture('shared')
+        # Exercise the other two local preference keys without checking real installations.
+        for agent in ('kimi','harness'):
+            panel.route(origin+'/api/'+agent+'/settings',lambda r:r.fulfill(json={'shortcuts':[]}))
+            mount(agent)
+            expect(order).to_have_text(['起草文书','案件时间轴'])
+            get('#wb-pins-shared').click()
+            expect(order).to_have_text(['起草文书'])
+            options.filter(has_text='案件研究').click()
+            assert panel.evaluate("agent=>JSON.parse(localStorage.getItem('stella.workspacePins.'+agent))",agent)==['pleadings','case_research']
+            get('#wb-pins-shared').click()
+        mount('codex')
+        el('#wb-search').fill('今日安排')
+        el('[data-pin-action=today]').click()
+        expect(order).to_have_text(['起草文书','案件时间轴','今日安排'])
+        get('#wb-pins-shared').click()
+        expect(order).to_have_count(5)
+        expect(el('[data-workspace-action]')).to_have_text(['工作日晨报','案件时间轴'])
+        get('#wb-pins-shared').click()
+        expect(order).to_have_text(['起草文书','案件时间轴','今日安排'])
+        mount('workbuddy')
+        expect(order).to_have_count(4)
+        el('#wb-search').clear()
+        el('#wb-categories [data-group="常用"]').click()
+        get('[data-pins-view=cards]').click()
+        expect(order).to_have_count(6)
+        expect(options.first).to_be_disabled()
+        order.last.locator('.wb-pin-minus').click()
+        options.filter(has_text='案件时间轴').click()
+        get('#wb-pin-order .apex-reorder-grip').last.press('Home')
+        expect(el('#wb-grid [data-wb-start]').first).to_have_attribute('data-wb-start','timeline')
+        expect(el('[data-workspace-action]')).to_have_count(4)
+        panel.evaluate("[document.body,document.documentElement].forEach(e=>e.classList.add('dark-mode'))")
+        capture('cards')
+        panel.set_viewport_size({'width':350,'height':670})
+        assert get('.tcp-pins').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        assert get('#wb-pin-order').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        capture('small')
+        get('#wb-pins-reset').click()
+        expect(el('#wb-grid [data-wb-start]').first).to_have_attribute('data-wb-start','create_case')
+        assert page.evaluate("localStorage.getItem('stella.taskPins.workbuddy')") is None
+        get('[data-pins-view=sidebar]').click()
+        get('#wb-pins-reset').click()
+        expect(el('[data-workspace-action]')).to_have_count(1)
+        expect(el('#wb-pleadings')).to_be_visible()
+    finally:
+        panel.close()
+
+
 def exercise(engine, fixture, origin, launcher):
     assert engine in ('chromium', 'webkit')
     exe = os.getenv('STELLA_TEST_BROWSER_PATH') if engine=='webkit' else None
@@ -15,7 +115,8 @@ def exercise(engine, fixture, origin, launcher):
         assert Path(exe).resolve().name == 'pw_run.sh'
     with sync_playwright() as p:
         browser = getattr(p,engine).launch(headless=True,executable_path=exe)
-        page=browser.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce')
+        context=browser.new_context(viewport={'width':1440,'height':900},reduced_motion='reduce')
+        page=context.new_page()
         errors=[]
         page.on('pageerror',lambda error:errors.append(str(error)))
         page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
@@ -254,6 +355,7 @@ def exercise(engine, fixture, origin, launcher):
                 el('.ai-switch[data-agent=workbuddy]').click()
                 el('body[data-agent=workbuddy]').wait_for()
                 assert not pinned()
+                exercise_settings(page,engine,origin,el,errors)
             assert not launcher.called
             assert not errors,errors
             print(engine,'workspace pins passed')

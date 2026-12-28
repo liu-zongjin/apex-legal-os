@@ -163,7 +163,13 @@ records[5].line_links = ['/case-files?case_id=26'];
         });
         assert.deepEqual(overflow, [], view + ' ' + width + 'px controls and long records fit');
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), view + ' ' + width + 'px page fits');
-        if (process.env.STELLA_UI_CAPTURE && [1440, 390].includes(width)) {
+        if (view === 'guide') {
+          const service = page.getByRole('img', {name:/stella-local.*开关/});
+          assert((await service.boundingBox()).height >= 34, 'service row remains legible at ' + width);
+          if (process.env.STELLA_UI_CAPTURE) {
+            await page.locator('#wb-trust').screenshot({ path: path.join(process.env.STELLA_UI_CAPTURE, 'workbuddy-guide-' + width + '.png') });
+          }
+        } else if (process.env.STELLA_UI_CAPTURE && [1440, 390].includes(width)) {
           await page.screenshot({ path: path.join(process.env.STELLA_UI_CAPTURE, 'workbuddy-' + view + '-' + width + '.png') });
         }
       }
@@ -189,11 +195,16 @@ records[5].line_links = ['/case-files?case_id=26'];
     await page.getByRole('link',{name:'查看图解'}).click();
     await onPage('使用指南');
     assert(await page.locator('#wb-trust[open]').isVisible());
+    const map = page.locator('#wb-guide-map figure');
+    assert.match(await map.innerText(), /专家·技能·连接器[\s\S]*顶部选「连接器」[\s\S]*自定义连接器[\s\S]*搜索 MCP/);
+    await map.getByRole('img', {name:/stella-local.*开关/}).scrollIntoViewIfNeeded();
+    await map.locator('img:visible').evaluateAll(images => Promise.all(images.map(img => img.decode())));
+    assert.equal(await map.getByRole('switch').count(), 0, 'the guide cannot toggle a WorkBuddy service');
+    await checkLayout('guide');
     await page.locator('[data-workbuddy-copy="workbuddy-prompt-check"]').click();
     assert.match(await page.evaluate(()=>window.copiedDraft), /stella-local.*stella_list_readable_data/);
     assert.equal(saves.length, 1);
     assert.equal(launches.length, 1);
-    await checkLayout('guide');
     await nav('快捷操作');
     const grid = page.locator('#wb-grid [data-wb-start]');
     assert.equal(await grid.count(), 6);

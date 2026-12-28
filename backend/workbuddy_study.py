@@ -91,7 +91,7 @@ def instruction(study, *, originals=False):
 def search(task, args, get_db, fada_items, knowledge):
     study = task.get("study")
     source, query, page = args.get("source"), args.get("query"), args.get("page", 1)
-    _check(study and (task["state"] == "reading" or task["state"] == "done" and task.get("codex")
+    _check(study and (task["state"] == "reading" or task["state"] == "done" and task.get("agent")
                       and task.get("running")) and source in study["sources"]
            and source in LOCAL_SOURCES, "请先读取任务，并仅检索本任务选定的本地来源。", 403)
     if source == "files" and query is None:
@@ -152,7 +152,7 @@ def export(task, get_db, fada_items, plain_text, render, *, fmt=None, layout="le
 
     def document(body):
         return render(dict(question="", draft_request=task.get("request",""), answer=body, answer_only=True, sources=[], reasoning="",
-                           model="Codex" if task.get("codex") else "WorkBuddy"), layout=layout)
+                           model=task.get("agent", "").capitalize() or ("Codex" if task.get("codex") else "WorkBuddy")), layout=layout)
 
     report = document(task["result"])
     if fmt == "docx":

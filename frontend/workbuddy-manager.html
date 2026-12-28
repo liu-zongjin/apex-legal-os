@@ -8,31 +8,35 @@
   <link rel="stylesheet" href="/static/style.min.css?v=78a4bcae5c1fa444">
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/settings-return.css?v=3">
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=01837e4edce9026e">
+  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=1ae5a31c86bdeea4">
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=996d702145f5fdb6">
   <script src="/static/color-theme.js?v=9"></script>
   <script defer src="/static/settings-return.js?v=2"></script>
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
   <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
   <script defer src="/static/apex-file-picker.js?v=20261217fp1"></script>
-  <script defer src="/static/task-case-picker.js?v=1ad5673a98a6670a"></script>
+  <script defer src="/static/task-case-picker.js?v=6c6e080e6c2f425f"></script>
   <script defer src="/static/apex-case-picker.js?v=1b140c2cd9e617cd"></script>
   <script defer src="/static/case-question-presets.js?v=e9eeeb45bf937725"></script>
-  <script defer src="/static/ai-task-center.js?v=7e31c139a2747366"></script>
-  <script defer src="/static/workbuddy-quick.js?v=43ac6ca5c7ba18f3"></script>
+  <script defer src="/static/ai-task-center.js?v=d273b79babc6d772"></script>
+  <script defer src="/static/workbuddy-quick.js?v=747250603da656ec"></script>
   <script defer src="/static/app-source/ai-markdown.js?v=c0c5f1525f238d3c"></script>
-  <script defer src="/static/app-source/ai-word-export.js?v=db02f78f401a4d51"></script>
+  <script defer src="/static/app-source/ai-word-export.js?v=1069c94874db4189"></script>
   <script defer src="/static/filing-review.js?v=d93d8b66e7e70c98"></script>
-  <script defer src="/static/task-workspace-pins.js?v=5765453aaf6b28ec"></script>
-  <script defer src="/static/task-workspace.js?v=cb6afa04e6966fcd"></script>
-  <link rel="stylesheet" href="/static/task-progress.css?v=58da5a05b048fc9b">
-  <script defer src="/static/task-progress.js?v=24470de52d69b33a"></script>
-  <script defer src="/static/case-task-results.js?v=f7e7d9d3f7d275b4"></script>
-  <link rel="stylesheet" href="/static/pleading-composer.css?v=a10c0a321004e030">
+  <script defer src="/static/task-workspace-pins.js?v=52209435d6bbe3e0"></script>
+  <script defer src="/static/task-workspace.js?v=8cdc79957f2a0058"></script>
+  <link rel="stylesheet" href="/static/task-progress.css?v=cd738ea81ae89c7a">
+  <script defer src="/static/task-progress.js?v=f54f8eb905f7d38a"></script>
+  <script defer src="/static/case-task-results.js?v=ec5898b4352836f4"></script>
+  <link rel="stylesheet" href="/static/pleading-composer.css?v=a33ff6ccf25728b6">
   <script defer src="/static/pleading-goals.js?v=6c741bd01ea60a8d"></script>
-  <script defer src="/static/pleading-composer.js?v=1f5e8b082a587708"></script>
-  <script defer src="/static/workbuddy-tasks.js?v=87aff7f1e91dbfcd"></script>
-  <script defer src="/static/workbuddy-guide.js?v=186983e4728af0b2"></script>
-  <script defer src="/static/workbuddy-settings.js?v=c6cefafa63be3eb8"></script>
+  <script defer src="/static/pleading-plan.js?v=cb435ae9e663e4ac"></script>
+  <script defer src="/static/pleading-composer.js?v=5890c5e84d81d0c9"></script>
+  <script defer src="/static/harness-tasks.js?v=1fccee8de522f46f"></script>
+  <script defer src="/static/task-model-settings.js?v=e61f11db84bd3446"></script>
+  <script defer src="/static/workbuddy-tasks.js?v=926e87c8fd066066"></script>
+  <script defer src="/static/workbuddy-guide.js?v=86130897956aceb3"></script>
+  <script defer src="/static/workbuddy-settings.js?v=c613fd9ec46a5d25"></script>
   <link rel="stylesheet" href="/static/apex-reorder.css?v=d7a2fa910630102f">
   <script defer src="/static/apex-reorder.js?v=bdfdd42548991657"></script>
   <script defer src="/static/mobile-layout.js?v=2026122701" data-page="workbuddy-manager" data-sheet="centers"></script>
@@ -40,7 +44,7 @@
 <body class="workbuddy-standalone">
   <main class="workbuddy-page">
     <header class="workbuddy-page-header">
-      <h1><span class="ai-marks ai-dual" aria-hidden="true"><img data-logo="workbuddy" width="32" height="32" src="/static/workbuddy-brand.png" alt=""><img data-logo="codex" width="32" height="32" src="/static/codex-brand.png" alt=""></span><span class="ai-name" aria-live="polite">AI扩展任务中心</span></h1>
+      <h1><span class="ai-marks ai-dual ai-triple" aria-hidden="true" hidden><img data-logo="workbuddy" width="32" height="32" src="/static/workbuddy-brand.png" alt=""><img data-logo="codex" width="32" height="32" src="/static/codex-brand.png" alt=""><img data-logo="kimi" width="32" height="32" src="/static/kimi-brand.png" alt=""><img data-logo="harness" width="32" height="32" src="/static/harness-brand.png" alt=""></span><span class="ai-name" aria-live="polite">AI扩展任务中心</span></h1>
       <button class="ai-switch" type="button" hidden><span class="ai-marks" aria-hidden="true"></span><span class="ai-alternate"></span></button>
       <div class="wb-tools" hidden>
         <a href="#wb-connect-title" id="workbuddy-access-state">正在检查</a>
@@ -99,20 +103,73 @@
           <div class="cx-heading"><img src="/static/codex-brand.png" width="52" height="52" alt="">
             <div><h2 id="cx-connect-title" tabindex="-1">连接 Codex</h2><p id="cx-status" role="status"></p></div>
           </div>
-          <ol class="wb-steps">
+          <ol class="wb-steps" id="cx-steps">
             <li><strong>在本机安装 Codex</strong><p>使用支持隔离会话的桌面应用或 <a href="https://developers.openai.com/codex/cli/" target="_blank" rel="noopener noreferrer">Codex CLI ↗</a>。Windows 请安装本机版本。</p></li>
             <li><strong>登录并检查账号</strong><p>可沿用 Codex 已登录的账号。ChatGPT 按套餐计量，API Key 按用量计费。Stella 不保存登录凭据。</p></li>
             <li><strong>选择资料权限</strong><p>任务要求、所选材料和授权查询结果会交给 Codex 模型处理，可能发送至云端。只添加可分享的资料。写入前由你确认。</p></li>
           </ol>
+          <div id="harness-setup" hidden>
+            <p class="wb-intro">Stella 按需安装独立组件。任务要求、所选材料及授权查询结果可能交给 DeepSeek 云端处理。请排除商业秘密等不宜分享的资料。写入 Stella 前由你确认。</p>
+            <div class="workbuddy-actions">
+              <button type="button" class="btn-primary" id="harness-install">启用 DeepSeek Harness</button>
+              <span id="harness-size"></span>
+              <button type="button" class="wb-link" id="harness-uninstall" hidden>卸载组件</button>
+            </div>
+            <div id="harness-installing" class="workbuddy-actions" hidden>
+              <progress id="harness-progress" max="100" aria-label="安装进度"></progress>
+              <span role="status" id="harness-stage"></span>
+              <button type="button" class="wb-link" id="harness-cancel">取消安装</button>
+            </div>
+            <div class="wb-sheet" id="harness-remove" hidden>
+              <p>卸载 Stella 安装的独立组件？将撤销授权、停止执行并清除临时文件。已保存的本机历史、成果及独立凭据会保留。再次使用需重新启用并授权。</p>
+              <div class="workbuddy-actions">
+                <button type="button" class="btn-secondary" id="harness-keep">保留组件</button>
+                <button type="button" class="btn-primary" id="harness-confirm">确认卸载</button>
+              </div>
+            </div>
+            <div id="harness-credentials" hidden>
+              <div class="workbuddy-actions" id="harness-methods" role="group" aria-label="DeepSeek 认证方式">
+                <button type="button" class="btn-secondary" data-auth="stella">复用 Stella 的官方密钥</button>
+                <button type="button" class="btn-secondary" data-auth="key">专用 API Key</button>
+                <button type="button" class="btn-secondary" data-auth="account">DeepSeek 账号</button>
+              </div>
+              <p id="harness-method-note"></p>
+              <div id="harness-key-editor" class="workbuddy-actions" hidden>
+                <input type="password" aria-label="DeepSeek 官方 API Key" id="harness-key" autocomplete="off" spellcheck="false" placeholder="输入 DeepSeek 官方 API Key">
+                <button type="button" class="btn-secondary" id="harness-save">保存密钥</button>
+                <button type="button" class="wb-link" id="harness-clear">清除专用密钥</button>
+              </div>
+              <div class="workbuddy-actions">
+                <button type="button" class="btn-secondary" id="harness-apply">使用此方式</button>
+                <button type="button" class="btn-secondary" id="harness-login">登录 DeepSeek 账号 ↗</button>
+                <button type="button" class="wb-link" id="harness-logout">退出 DeepSeek 账号</button>
+              </div>
+              <p class="wb-intro">原生模式允许读取任务目录外文件，额外权限按需审批。隔离模式仅开放本次授权的 Stella 工具。每次新任务使用完全访问均需确认。材料调阅最长 2 小时，已保存对话可在原窗口续办。</p>
+            </div>
+            <button type="button" id="harness-history" class="wb-link" hidden>查看本机历史（只读）</button>
+          </div>
+          <ol class="wb-steps" id="kimi-steps" hidden>
+            <li><strong>准备 Kimi Code CLI</strong><p>仅在你授权连接并安装后，Stella 才会下载缺少的组件。优先复用本机兼容的 Node.js。也可按<a href="https://www.kimi.com/code/docs/kimi-code-cli/guides/getting-started.html" target="_blank" rel="noopener noreferrer">官方指南 ↗</a>手动安装 2.11.0 或更新版。</p></li>
+            <li><strong>登录 Kimi 账号</strong><p>在官网输入设备码，登录 Stella 专用的 CLI。请到 <a href="https://www.kimi.com/code/console" target="_blank" rel="noopener noreferrer">Kimi Code 控制台 ↗</a> 核对订阅权益和可用额度。</p></li>
+            <li><strong>选择资料权限</strong><p>任务要求、所选材料及查询结果将交由 Kimi 云端处理。请仅授权可分享的资料，写入前由你确认。</p></li>
+          </ol>
           <div class="workbuddy-actions">
+            <button type="button" id="kimi-install" class="btn-primary" hidden>授权连接并安装 Kimi 组件</button>
             <button type="button" id="cx-check" class="btn-primary">检查 Codex 连接</button>
             <button type="button" id="cx-login" class="btn-secondary" hidden>使用 ChatGPT 登录</button>
+            <span id="kimi-device" role="status" hidden>设备码 <strong id="kimi-device-code"></strong></span>
             <a id="cx-auth" target="_blank" rel="noopener noreferrer" hidden>前往官方登录，完成后请重新检查 ↗</a>
             <button type="button" id="cx-access" class="btn-secondary">选择权限</button>
             <button type="button" id="cx-start" class="btn-primary" hidden>开始任务</button>
           </div>
+          <div id="kimi-model-test" hidden>
+            <p><button type="button" class="wb-link" id="kimi-test-model" aria-describedby="kimi-test-note">测试默认模型</button>
+              <span id="kimi-test-note">仅发送固定问候，不附带资料，可能消耗少量额度。</span></p>
+            <p id="kimi-test-result" role="status"></p>
+          </div>
           <p id="cx-usage"></p>
-          <p class="wb-intro">新任务默认使用原生模式，可使用 Codex 的终端、联网检索和已授权插件。敏感材料可选隔离模式。完全访问须按任务确认。关闭任务页后可继续执行。对话默认在本机长期保留，可选「仅本次临时使用」。材料调阅最长 2 小时，重启本地服务后授权结束。</p>
+          <p class="wb-intro" id="kimi-intro" hidden>Kimi 仅使用隔离模式，按本次任务和授权范围调用 Stella 工具。对话默认在本机长期保留，可选「仅本次临时使用」。关闭任务页后任务可继续执行。</p>
+          <p class="wb-intro" id="cx-intro">新任务默认使用原生模式，可使用 Codex 的终端、联网检索和已授权插件。敏感材料可选隔离模式。完全访问须按任务确认。关闭任务页后可继续执行。对话默认在本机长期保留，可选「仅本次临时使用」。材料调阅最长 2 小时，重启本地服务后授权结束。</p>
           <div id="cx-bridge" class="wb-sheet" hidden></div>
           <div id="cx-revoke-slot"></div>
         </section>
@@ -131,10 +188,10 @@
           </div>
           <p id="wb-connect-note"></p>
           <a id="wb-download" href="https://www.workbuddy.cn/" target="_blank" rel="noopener noreferrer">还没安装？前往 WorkBuddy 官网 ↗</a>
-          <p id="wb-trust-note" hidden>首次使用，请在 WorkBuddy 的「自定义连接器」中信任并启用 <code>stella-local</code>。<a href="#wb-trust">查看图解</a></p>
+          <p id="wb-trust-note" hidden>首次使用，请在 WorkBuddy 桌面版确认 <code>stella-local</code> 的开关已打开。<a href="#wb-trust">查看图解</a></p>
           <details class="workbuddy-manual" id="workbuddy-manual" hidden>
             <summary>无法自动连接？手动添加配置</summary>
-            <p>在 WorkBuddy 打开「连接器 → 自定义连接器」，在「MCP 服务管理」点「添加 MCP」，把 <code>stella-local</code> 条目并入 <code>mcpServers</code>，保留原有条目，然后保存。</p>
+            <p>在 WorkBuddy 左栏点「专家·技能·连接器」，顶部选「连接器」，再点右上角「自定义连接器」。在「MCP 服务管理」点「添加 MCP」，把 <code>stella-local</code> 条目并入 <code>mcpServers</code>，保留原有条目，然后保存。</p>
             <textarea id="workbuddy-config" class="form-input" aria-label="Stella 连接器配置" rows="8" readonly></textarea>
             <div class="workbuddy-actions"><button class="btn-secondary" type="button" id="workbuddy-copy">复制配置</button></div>
           </details>
@@ -155,6 +212,8 @@
             <div class="ai-choices">
               <button type="button" data-setup="workbuddy"><img width="18" height="18" src="/static/workbuddy-brand.png" alt=""><span><strong>连接 WorkBuddy</strong><small>前往桌面端发送任务，也可从手机分享资料</small></span></button>
               <button type="button" data-setup="codex"><img width="18" height="18" src="/static/codex-brand.png" alt=""><span><strong>连接 Codex</strong><small>在 Stella 内查看进度、补充要求和确认写入</small></span></button>
+              <button type="button" data-setup="harness"><img width="18" height="18" src="/static/harness-brand.png" alt=""><span><strong>连接 DeepSeek Harness</strong><small>在 Stella 内连续执行、审阅方案和续办任务</small></span></button>
+              <button type="button" data-setup="kimi"><img width="18" height="18" src="/static/kimi-brand.png" alt=""><span><strong>连接 Kimi</strong><small>用 Kimi Code 会员账号在 Stella 内交办任务</small></span></button>
             </div>
           </div>
           <div id="wb-task-home" hidden>
@@ -245,6 +304,16 @@
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v5c0 5 4 8 8 10 4-2 8-5 8-10V6Z"/></svg>
                       <span></span><i class="wb-chevron" aria-hidden="true"></i>
                     </button>
+                  </div>
+                  <div id="harness-goal" hidden>
+                    <button type="button" class="wb-link" id="harness-toggle" aria-pressed="false">连续执行</button>
+                    <span id="harness-limit" hidden>
+                      最多 <button type="button" aria-label="减少轮次" class="wb-link" id="harness-less">−</button>
+                      <output id="harness-rounds">6</output>
+                      <button type="button" aria-label="增加轮次" class="wb-link" id="harness-more">＋</button> 轮
+                    </span>
+                    <span id="harness-reason"></span>
+                    <button type="button" class="wb-link" id="harness-dismiss" hidden>忽略</button>
                   </div>
                   <span id="cx-hint"></span>
                 </div>
@@ -424,7 +493,7 @@
           </header>
           <p id="wb-access-block" hidden>请先完成本机连接，再开启权限。<a href="#wb-connect-title">前往连接管理</a></p>
           <p class="wb-intro" id="wb-access-intro"></p>
-          <p class="wb-intro" id="wb-enable-tip" hidden>首次使用，请在 WorkBuddy 的「连接器 → 自定义连接器」中信任并启用 <code>stella-local</code>。<a href="#wb-trust">查看图解</a></p>
+          <p class="wb-intro" id="wb-enable-tip" hidden>请切到 WorkBuddy 桌面版，从左栏「专家·技能·连接器」进入，按图启用 <code>stella-local</code>。<a href="#wb-trust">查看图解</a></p>
           <div class="wb-preset">
             <div>
               <h3>全部权限 · 11 项读取与 4 项新增</h3>
@@ -554,13 +623,13 @@
             </div>
             <div id="wb-guide-map"></div>
             <div class="wb-guide-check">
-              <h3>试一下连接</h3>
-              <p>在 WorkBuddy 新建任务，粘贴下方指令并发送。无需附上案件材料。</p>
+              <h3>验证连接</h3>
+              <p>复制下方指令，关闭 WorkBuddy 的「MCP 服务管理」窗口，点左栏「新建任务」，粘贴并发送。无需附上案件材料。</p>
               <div class="wb-guide-prompt">
                 <p id="workbuddy-prompt-check">请只调用 stella-local 的 stella_list_readable_data，告诉我调用是否成功。不要读取文章或案件，也不要新增资料。</p>
                 <button type="button" class="btn-secondary" data-workbuddy-copy="workbuddy-prompt-check">复制测试指令</button>
               </div>
-              <p>在 WorkBuddy 查看工具调用结果。调用成功就表示连接可用，即使扩展权限列表为空也正常。<a href="#wb-guide-help">调用失败怎么办？</a></p>
+              <p>在 WorkBuddy 对话里查看工具调用结果。调用成功就表示连接可用，返回的权限列表可以为空。<a href="#wb-guide-help">调用失败怎么办？</a></p>
             </div>
           </details>
 
@@ -573,7 +642,7 @@
             </ol>
             <p>附件最多 1000 份，合计不超过 64 MiB。文件名、内容和查询结果可能交给云端模型处理，只添加允许分享的材料。</p>
             <dl class="wb-guide-tasks">
-              <dt>编辑工作区</dt><dd>点快捷操作卡片上的图钉，将操作添加到「任务与历史」下方。点工作区右上角的「编辑」可增减操作，拖动自选操作调整顺序，点「完成」保存。WorkBuddy 和 Codex 分别保存。</dd>
+              <dt>编辑工作区</dt><dd>点快捷操作卡片上的图钉，将操作添加到「任务与历史」下方。点工作区右上角的「编辑」可增减操作，拖动自选操作调整顺序，点「完成」保存。默认分别保存，也可在「设置 → AI 与扩展功能 → AI 扩展任务中心 → 工作区」开启共用。</dd>
               <dt>起草文书</dt><dd>在案件中台点「起草文书」，写明要起草的文书和重点，核对我方身份、文书种类与材料。可先审阅方案，也可直接生成初稿。</dd>
               <dt>从材料建案</dt><dd>添加起诉状等材料，等草稿交回后核对信息，点选委托人或暂不指定，再确认建案。原件需另行归档。</dd>
               <dt>类案检索</dt><dd>输入争议焦点，或关联案件后选「预置问题」。在「检索设置」中选来源和立场。使用专业案例库还需在 WorkBuddy 授权。</dd>
@@ -612,7 +681,7 @@
             <h3 id="wb-guide-help" tabindex="-1">常见问题</h3>
             <details>
               <summary>在 WorkBuddy 搜不到 stella-local<i class="wb-chevron" aria-hidden="true"></i></summary>
-              <p>请从侧栏进入<a href="#wb-trust">图示中的「自定义连接器」</a>，在「MCP 服务管理」查看。输入框旁的「＋」菜单可能找不到本机连接器。</p>
+              <p>如果搜索框写着「搜索连接器」，先点它右边的<a href="#wb-trust">「自定义连接器」</a>。在弹出的「MCP 服务管理」里，用「搜索 MCP」查找 <code>stella-local</code>。</p>
               <p>如果管理页也没有，回到<a href="#wb-connect-title">连接管理</a>按提示连接或重新检查。自动添加失败时，可展开「手动添加配置」复制配置，将 <code>stella-local</code> 并入 <code>mcpServers</code>，保留其他条目。</p>
             </details>
             <details>
@@ -636,7 +705,7 @@
   <dialog id="cx-confirm-full" aria-labelledby="cx-full-title" aria-describedby="cx-full-task cx-full-risk cx-full-scope">
     <h3 id="cx-full-title">允许本次任务完全访问？</h3>
     <p id="cx-full-task" class="wb-prompt"></p>
-    <p id="cx-full-risk">本任务和后续追问将关闭 Codex 文件与网络沙箱。命令可能无需逐次确认就能读取、修改或删除任务目录外的文件，并向外发送数据。系统和账号策略仍有效。</p>
+    <p id="cx-full-risk">本任务和后续追问将关闭 <span id="cx-full-agent">Codex</span> 文件与网络沙箱。命令可能无需逐次确认就能读取、修改或删除任务目录外的文件，并向外发送数据。系统和账号策略仍有效。</p>
     <p id="cx-full-scope">在 Stella 建案、归档或收录仍需确认。取消后不会发送任务，已填写的内容保留，可改用原生或隔离模式。</p>
     <form method="dialog" class="wb-compose-tools">
       <button type="submit" value="cancel" class="btn-secondary" autofocus>取消发送</button>

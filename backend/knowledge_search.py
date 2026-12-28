@@ -224,7 +224,7 @@ class CorpusIndex:
                     LEFT JOIN knowledge_claim_evidence e ON e.claim_id=c.id
                     LEFT JOIN articles a ON a.id=e.article_id
                     WHERE i.status='active' AND (c.review_status='approved'
-                        OR (c.model IN ('WorkBuddy','Codex') AND c.review_status='pending' AND e.verified=1))'''
+                        OR (c.model IN ('WorkBuddy','Codex','Kimi','Harness') AND c.review_status='pending' AND e.verified=1))'''
                 if article_ids is not None:
                     marks = ','.join('?' for _ in article_ids)
                     claim_sql += f''' AND c.id IN (SELECT claim_id FROM knowledge_claim_evidence
@@ -480,7 +480,7 @@ def article_vector_states(conn, article_ids):
     cards = {article_id: [] for article_id in article_ids}
     for article_id, claim_id in conn.execute(f"""SELECT DISTINCT e.article_id,c.id
             FROM knowledge_claim_evidence e JOIN knowledge_claims c ON c.id=e.claim_id
-            WHERE e.article_id IN ({marks}) AND e.verified=1 AND c.model IN ('WorkBuddy','Codex')
+            WHERE e.article_id IN ({marks}) AND e.verified=1 AND c.model IN ('WorkBuddy','Codex','Kimi','Harness')
               AND c.review_status IN ('pending','approved')""", article_ids):
         cards[article_id].append(claim_id)
     with closing(sqlite3.connect(index.path.as_uri() + '?mode=ro', uri=True, timeout=.2)) as cache:

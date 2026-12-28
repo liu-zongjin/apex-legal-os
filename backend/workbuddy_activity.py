@@ -435,7 +435,7 @@ def _bind_task(db, row_id, task, operation_key=None):
     # Standalone writes can be linked only across corrections of the same
     # per-grant, per-tool request. A handoff may itself contain several writes.
     if task or operation_key:
-        key = _digest(task["id"]) if task else "write:" + operation_key
+        key = (task.get("history_key") or _digest(task["id"])) if task else "write:" + operation_key
         linked = (task.get("case") or {}).get("case_id") if task else None
         db.execute("INSERT INTO activity_task(activity_id,task_key,case_id) VALUES (?,?,?)", (row_id, key, linked))
 
@@ -548,7 +548,8 @@ class Activity:
         sources = []
         join = ""
         legacy = {}
-        if db.execute("SELECT 1 FROM main.sqlite_master WHERE name='automated_filing_jobs'").fetchone():
+        # Harness journals are per account. Do not merge unowned global filing rows into them.
+        if self.agent != "Harness" and db.execute("SELECT 1 FROM main.sqlite_master WHERE name='automated_filing_jobs'").fetchone():
             prefix = self.agent.lower() + ":"
             db.create_function("wb_task", 1, lambda path: _digest(path.partition(prefix)[2]))
             sources.append(f"""SELECT -id AS event,created_at,wb_task(real_path) AS bucket,

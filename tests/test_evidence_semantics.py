@@ -1,10 +1,39 @@
 """Evidence type checks only remove unwarranted certainty."""
 import unittest
 
-from backend.evidence_semantics import court_reason_gap, evidence_gap, quote_context
+from backend.evidence_semantics import court_reason_gap, evidence_gap, quote_context, support_gap
 
 
 class EvidenceSemanticsTests(unittest.TestCase):
+    def test_spaced_pdf_price_is_checked_without_rewriting_the_quote(self):
+        from backend.case_workflows import validate_classification
+
+        quote = '【第 1 页】\n匿名合同\n价款为1 0 0 0 0 元。\n付款日期为2 0 2 6 年1 月1 日。'
+        source = dict(id='1', path='合同.pdf', locator='第1页', chunk_index=0, text=quote, sha256='fixture')
+        proposed = dict(status='supported', evidence=[dict(source_id='1', quote=quote)])
+        for claim in ('价款为10000元。', '价款为1万元。', '付款日期为2026年1月1日。'):
+            with self.subTest(claim=claim):
+                row = validate_classification(dict(claim=claim), proposed, [source])
+                self.assertEqual(row['status'], 'supported')
+                self.assertEqual(row['review_status'], 'pending')
+                self.assertEqual(row['evidence'][0]['quote'], quote)
+        for claim in ('价款为0元。', '价款为10000万元。', '价款为-10000元。', '付款日期为2026年1月2日。'):
+            with self.subTest(claim=claim):
+                self.assertTrue(support_gap(claim, [(quote, quote)]))
+
+    def test_spaced_price_keeps_sign_unit_and_number_boundaries(self):
+        claim = '价款为10000元。'
+        for sign in ('-', '−', '负'):
+            quote = f'价款为{sign}1 0 0 0 0 元。'
+            with self.subTest(sign=sign):
+                self.assertTrue(support_gap(claim, [(quote, quote)]))
+                self.assertFalse(support_gap('价款为-10000元。', [(quote, quote)]))
+        for quote in ('价款为1 0 0 0 0 万元。', '价款为10 000 元。', '价款为1 0  0 0 0 元。',
+                      '价款为1 0\n0 0 0 元。', '价款为1 0\t0 0 0 元。', '价款为1 0　0 0 0 元。',
+                      '序号 金额\n1 0 0 0 0 元', '价款为1 0 元、0 0 0 元。', '价款为1 0 0 0 0 美元。'):
+            with self.subTest(quote=quote):
+                self.assertTrue(support_gap(claim, [(quote, quote)]))
+
     def test_payment_date_cannot_supply_an_issue_date(self):
         claim = '租金收据由出租人于 5 月 5 日出具'
         received = '出租人出具收据，5月5日收到租金38000元。'

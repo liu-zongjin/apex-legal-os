@@ -6,12 +6,16 @@ import re
 import shutil
 import subprocess
 
+from .storage_inspect import listed_fields
+
 _BUILD = re.compile(r"public-update-package-\d{8}(?:-(?:r\d+|final))?$")
 _PROTECTED_SUFFIXES = {'.db', '.sqlite', '.sqlite3', '.sql', '.bak', '.pem', '.key', '.p12', '.pfx'}
 
 
 def _snapshot(path):
     """No symlink traversal; fingerprint names and metadata, never private contents."""
+    from .storage_inventory import _STORAGE_IGNORED_UPLOAD_NAMES
+
     nodes = [path]
     if path.is_dir() and not path.is_symlink():
         for parent, dirs, files in os.walk(path, followlinks=False):
@@ -30,9 +34,11 @@ def _snapshot(path):
             except (ValueError, RuntimeError):
                 protected = True
         elif node.is_file():
+            if node.name in _STORAGE_IGNORED_UPLOAD_NAMES:
+                continue
             size += st.st_size
             count += 1
-            if ((node.suffix.lower() in _PROTECTED_SUFFIXES and not rel.endswith('Stella.app/Contents/Resources/Server/_internal/certifi/cacert.pem')) or node.name.startswith('.env')
+            if (st.st_nlink != 1 or (node.suffix.lower() in _PROTECTED_SUFFIXES and not rel.endswith('Stella.app/Contents/Resources/Server/_internal/certifi/cacert.pem')) or node.name.startswith('.env')
                     or any(word in node.name.lower() for word in ('credential', 'secret', 'backup'))
                     or any(part in {'uploads', 'article_images', 'history_backups', 'schema_backups'} for part in Path(rel).parts)
                     or node.name.endswith(('-wal', '-shm', '-journal'))):
@@ -59,7 +65,7 @@ def inventory(root, counted_files):
         path = tmp / name
         try:
             revision, disk_size, disk_count, protected = _snapshot(path)
-            updated = path.stat().st_mtime
+            info = path.lstat()
         except OSError:
             continue
         group, title, advice, impact, level = (
@@ -84,9 +90,16 @@ def inventory(root, counted_files):
             group, title, level = 'protected', '回滚、数据或敏感文件', 'keep'
             advice = '建议保留：发现数据库、SQL、备份或敏感文件，需单独核对。'
             impact = '可能用于恢复数据或保留配置，不纳入临时文件清理。'
+        elif disk_count != totals["count"] or disk_size != totals["size"]:
+            # Deleting a selected directory must not also delete an original
+            # belonging to a nested upload, backup or other unlisted folder.
+            group, title, level = 'protected', '含其他资料或文件已变化', 'keep'
+            advice = '目录中的文件与临时文件清单不一致，已保留。'
+            impact = '请核对目录用途并刷新清单。'
         rows.append(dict(name='.tmp/' + name, title=title, group=group, recommendation=advice,
-                         impact=impact, level=level, cleanable=level != 'keep', revision=revision,
-                         modified_at=updated, disk_size=disk_size, disk_count=disk_count, **totals))
+                         impact=impact, level=level, cleanable=level != 'keep',
+                         modified_at=info.st_mtime, disk_size=disk_size, disk_count=disk_count, **totals,
+                         **listed_fields("temp_files", path, info, revision=revision, allowed=level != 'keep')))
     return sorted(rows, key=lambda row: (-row['size'], row['name']))
 
 
@@ -127,6 +140,10 @@ def delete_selected(root, selections, current_rows):
     errors = []
     for path, row in chosen.values():
         try:
+            revision, _, _, protected = _snapshot(path)
+            if path.is_symlink() or protected or revision != row['revision']:
+                errors.append(row['name'])
+                continue
             if path.is_dir():
                 shutil.rmtree(path)
             else:

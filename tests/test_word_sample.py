@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 from zipfile import ZipFile
 
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from docx.shared import Pt, Twips
 from fastapi import HTTPException
@@ -65,9 +66,88 @@ class WordSamples(unittest.TestCase):
         self.url = "/api/preferences/word-export-layouts"
         app.post(self.url+"/recognize")(main.recognize_word_export_layout)
         app.post(self.url)(main.create_word_export_layout)
+        app.put(self.url+"/{layout_id}")(main.update_word_export_layout)
         app.get(self.url)(main.get_word_export_layouts)
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
+
+    def test_edit_legacy_variants_disables_automatic_spacing_and_preserves_other_settings(self):
+        doc = Document()
+        doc.add_paragraph("法律意见书")
+        for text,size in [("样段。",14),("普通正文使用另一种较小的字号。",12)]:
+            p = doc.add_paragraph(text)
+            p.runs[0].font.size = Pt(size)
+            spacing = p._p.get_or_add_pPr().get_or_add_spacing()
+            spacing.set(qn("w:afterAutospacing"),"1")
+        stream = BytesIO()
+        doc.save(stream)
+        layout = asyncio.run(sample.recognize(stream.getvalue()))["layout"]
+        layout["sample"]["paragraphMap"].pop("representatives",None)
+        saved = self.client.post(self.url,json=layout).json()["layout"]
+        saved["sample"]["body"]["sz"] = 28
+        saved["body_size"] = 14
+        path = self.url+"/"+saved["id"]
+        after = self.client.put(path,json=saved).json()["layout"]
+        def render(layout,extra=""):
+            raw = main.render_ask_export_docx(
+                {"answer":"# 法律意见书\n新稿内容。\n另一段。"+extra,"answer_only":True},
+                layout["id"],resolve_layout=lambda _:layout)
+            return Document(BytesIO(raw))
+        self.assertEqual(render(after).paragraphs[2].runs[0].font.size,Pt(14))
+        after["body_after"] = 9
+        after["sample"]["body"]["after"] = 180
+        changed = self.client.put(path,json=after).json()["layout"]
+        for p in render(changed,"\n新加段落。").paragraphs[1:]:
+            self.assertEqual(p.paragraph_format.space_after,Pt(9))
+            self.assertNotEqual(p._p.pPr.spacing.get(qn("w:afterAutospacing")),"1")
+
+    def test_malformed_editor_values_are_rejected_before_saving(self):
+        layout = asyncio.run(sample.recognize(specimen()))["layout"]
+        for changes in ({"accent":["unknown",1,2]}, {"title_font":"宋体\u0001"}, {"body_size":10**350}):
+            self.assertEqual(self.client.post(self.url,json={**layout,**changes}).status_code,400)
+        self.assertEqual(self.client.get(self.url).json()["layouts"],[])
+
+    def test_relearn_complex_sample_and_export_through_saved_default(self):
+        from docx.oxml import OxmlElement
+        def recognize(raw):
+            response = self.client.post(self.url+"/recognize",headers={"X-Stella-Word-Sample":"local"},content=raw)
+            self.assertEqual(response.status_code,200,response.text[:200])
+            return response.json()["layout"]
+        old = recognize(specimen())
+        old["sample"]["version"] = 2
+        saved = self.client.post(self.url,json=old).json()["layout"]
+        doc = Document()
+        doc.add_paragraph("民事答辩状")
+        doc.add_paragraph("目录")
+        field = OxmlElement("w:fldSimple")
+        field.set(qn("w:instr"),' TOC \\o "1-4" ')
+        doc.add_paragraph()._p.append(field)
+        doc.add_heading("旧案标题",4).runs[0].font.size=Pt(17.5)
+        doc.add_paragraph("旧案正文。")
+        doc.sections[0].header.paragraphs[0].text="旧案抬头"
+        doc.add_section().left_margin=Twips(1968)
+        doc.add_heading("旧案第二节",4).runs[0].font.size=Pt(17.5)
+        buf=BytesIO()
+        doc.save(buf)
+        draft=recognize(buf.getvalue())
+        self.assertNotIn("旧案",json.dumps(draft,ensure_ascii=False))
+        url=self.url+"/"+saved["id"]
+        self.assertEqual(self.client.put(url,json=dict(draft,header_text="\uffff")).status_code,400)
+        updated=self.client.put(url,json=dict(draft,header_text="新抬头",name=saved["name"])).json()["layout"]
+        self.assertEqual(saved["id"],updated["id"])
+        self.assertEqual(self.client.get(self.url).json()["layouts"],[updated])
+        task={"request":"起草民事答辩状","result":"# 民事答辩状\n##### 新标题\n新正文。\n##### 另一标题\n结论。",
+              "state":"done"}
+        raw=export(task,None,None,None,main._generate_ai_ask_export_docx,layout="auto").body
+        with ZipFile(BytesIO(raw)) as package:
+            for name in package.namelist():
+                self.assertNotIn("旧案".encode(),package.read(name))
+        out=Document(BytesIO(raw))
+        self.assertEqual(len(out.sections),2)
+        self.assertEqual(out.sections[1].left_margin.twips,1968)
+        self.assertEqual(out.sections[0].header.paragraphs[0].text,"新抬头")
+        self.assertEqual(out.styles["Heading 4"].font.size.pt,17.5)
+        self.assertEqual(out._element.xpath(".//w:hyperlink/w:r/w:t/text()"),["新标题","另一标题"])
 
     def test_round_trip_and_automatic_type(self):
         classify = AsyncMock(return_value=({"choices":[{"message":{"content":'{"title":0, "body":3, "sz":999}'}}]}, "fixture"))
@@ -269,8 +349,42 @@ class WordSamples(unittest.TestCase):
         for label in ("法定代表人：","二〇二六年五月十一日"):
             self.assertEqual(paragraphs[label].paragraph_format.right_indent.twips,561)
         self.assertEqual(paragraphs["附：计算表"].alignment,0)
-        self.assertTrue(paragraphs["材料来源与核对说明（供核对，非文书正文）"].paragraph_format.page_break_before)
-        self.assertIn("1. 备注保留。",paragraphs)
+        self.assertNotIn("材料来源与核对说明（供核对，非文书正文）",paragraphs)
+        self.assertNotIn("1. 备注保留。",paragraphs)
+        comments = saved.part.part_related_by(RT.COMMENTS).blob.decode()
+        for value in ("材料来源与核对说明（供核对，非文书正文）", "一、核对内容", "1. 备注保留。"):
+            self.assertIn(value,comments)
+
+    def test_review_appendices_are_comments_and_resume_at_the_next_section(self):
+        from backend.pleading_files import from_text
+        layout = asyncio.run(sample.recognize(specimen()))["layout"]
+        text = "\n".join((
+            "# 民事答辩状", "不争议的事实仍有待核实。", "## 待核事项（非文书正文）",
+            "### 内部小节", "原件尚未收到[文件 4]。", "## 证据说明", "请核对附件。",
+            "核对说明(不属于正文)", "内部核对。", "此致", "某法院", "答辩人：乙",
+            "附件：清单", "核对说明", "正文中的核对说明。"))
+        docs = [Document(BytesIO(main.render_ask_export_docx(
+            {"answer":text,"answer_only":True}, "custom", resolve_layout=lambda _:layout)))]
+        for style in (layout, None):
+            stream = BytesIO()
+            from_text(text, "民事答辩状", stream, style)
+            docs.append(Document(stream))
+        for doc in docs:
+            body = "\n".join(p.text for p in doc.paragraphs)
+            for visible in ("仍有待核实", "证据说明", "请核对附件。", "此致", "某法院", "答辩人：乙",
+                            "附件：清单", "正文中的核对说明。"):
+                self.assertIn(visible, body)
+            comments = doc.part.part_related_by(RT.COMMENTS).blob.decode()
+            for private in ("内部小节","原件尚未收到[文件 4]。","内部核对。","非文书正文","不属于正文"):
+                self.assertNotIn(private, body)
+                self.assertIn(private, comments)
+
+    def test_review_marker_inside_a_literal_or_quote_does_not_consume_the_rest(self):
+        from backend.word_review_comments import separate_review_notices
+        for opening in ("~~~\n## 待核事项（非文书正文）\n~~~", "> 核对清单（不纳入正文）",
+                        "    核对说明（非文书正文）", "核对说明（含正文）", "请审阅核对说明（非文书正文）。"):
+            text = opening + "\n仍属原文。"
+            self.assertEqual(separate_review_notices(text), (text, []))
 
     def test_legacy_profile_and_nonsequential_requests_do_not_move_or_renumber(self):
         saved = asyncio.run(sample.recognize(specimen()))["layout"]

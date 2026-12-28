@@ -132,7 +132,7 @@ async def classify_queued_article(
         # task center import must use local taxonomy rules even with a provider.
         imported = conn.execute(
             """SELECT content_hash FROM knowledge_extraction_jobs
-               WHERE article_id=? AND trigger_type IN ('workbuddy','codex') AND status='completed'
+               WHERE article_id=? AND trigger_type IN ('workbuddy','codex','kimi','harness') AND status='completed'
                ORDER BY id DESC LIMIT 1""", (article_id,),
         ).fetchone()
         local_only = bool(imported and imported[0] == content_hash(article["content"]))

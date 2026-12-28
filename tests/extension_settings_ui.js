@@ -20,16 +20,17 @@ const server=http.createServer(async(req,res)=>{
  if(pathname==='/real'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(index);return;}
  if(pathname==='/fixture'){
   res.setHeader('Content-Type','text/html; charset=utf-8');
-  res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/static/style.min.css"><link rel="stylesheet" href="/static/settings-accordion.css"><style>body{display:block;overflow:auto}.settings-modal{display:block;position:static;width:900px;max-width:100%;padding:30px;background:var(--bg-card)}iframe{width:100%;height:760px;border:0}</style><div class="settings-modal" id="settings-fixture">${list}</div><script>
+  res.end(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/static/apex-design-tokens.css"><link rel="stylesheet" href="/static/style.min.css"><link rel="stylesheet" href="/static/settings-accordion.css"><link rel="stylesheet" href="/static/task-center-settings.css"><style>body{display:block;overflow:auto}.settings-modal{display:block;position:static;width:900px;max-width:100%;padding:30px;background:var(--bg-card)}iframe{width:100%;height:760px;border:0}</style><div class="settings-modal" id="settings-fixture"><div class="settings-modal-body" data-settings-choices>${list}</div></div><script>
    const TAB_TYPES={ARTICLE:'article',RESEARCH_PROJECTS:'research',CASE_FILES:'casefiles',CASE_MANAGER:'case',AI_ASK:'ask',CASE_AI:'caseai',USER_MANUAL:'manual',AI_API_MANAGER:'ai',SEARCH_API_MANAGER:'search',OCR_SETTINGS:'ocr',MCP_MANAGER:'mcp',SKILL_MANAGER:'skill',WORKBUDDY_MANAGER:'workbuddy'};
    const SETTINGS_TAB_TYPES=new Set([TAB_TYPES.AI_API_MANAGER,TAB_TYPES.SEARCH_API_MANAGER,TAB_TYPES.OCR_SETTINGS,TAB_TYPES.MCP_MANAGER,TAB_TYPES.SKILL_MANAGER,TAB_TYPES.USER_MANUAL]);
    let tabState={tabs:[],activeTabId:'main'},settingsReturnTabType=null,appStartupComplete=true;const hibernatedTabState=new Map(),askCitationReturnByTabId=new Map();
    const routes={ai:'/ai-api-manager',search:'/search-api-manager',ocr:'/ocr-settings',mcp:'/mcp-manager',skill:'/skill-manager',workbuddy:'/workbuddy-manager'};
-   function $(id){return document.getElementById(id)}function isAskWorkspaceTab(){return false}function detachAskPanelFromTab(){}function saveTabsState(){}function renderTabs(){}function switchTab(id){tabState.activeTabId=id}function showToast(){}function closeSettingsModal(){document.getElementById('settings-fixture').hidden=true}function openSettingsModal(section){window.returnedSection=section;document.getElementById('settings-fixture').hidden=false}function openArticleInTab(id){window.openedArticle=id}
+   function $(id){return document.getElementById(id)}function isAskWorkspaceTab(){return false}function detachAskPanelFromTab(){}function saveTabsState(){}function renderTabs(){}function switchTab(id){tabState.activeTabId=id}function showToast(){}function closeSettingsModal(){StellaTaskSettings.close();document.getElementById('settings-fixture').hidden=true}function openSettingsModal(section){window.returnedSection=section;document.getElementById('settings-fixture').hidden=false}function openArticleInTab(id){window.openedArticle=id}
    function openTab(type,title){const tab={id:'setting-tab',type,title,data:{}};tabState.tabs=[tab];tabState.activeTabId=tab.id;const el=document.createElement('div');el.id=tab.id;const f=document.createElement('iframe');f.src=routes[type];el.append(f);document.body.append(el)}
    ${func('hasPendingNoteWrite')}\n${func('removeClosedTabPage')}\n${func('closeTab')}\n${func('openWorkbuddyTaskCenter')}\n${func('openWorkbuddyFromSettings')}\n${func('handleExtensionSettingsReturn')}\n${func('openRequestedExtensionSettings')}
    window.addEventListener('message',handleExtensionSettingsReturn);
-   </script><script defer src="/static/workbuddy-settings.js?v=5"></script>`);return;
+   </script><script defer src="/static/automation-filing-menus.js"></script><script defer src="/static/ai-task-center.js"></script>
+   <script defer src="/static/task-center-settings.js"></script><script defer src="/static/workbuddy-settings.js"></script>`);return;
  }
  if(pathname==='/api/ai-task-center')return json({workbuddy:enabled,codex:false});
  if(pathname==='/api/workbuddy/settings'){
@@ -70,9 +71,14 @@ const server=http.createServer(async(req,res)=>{
   assert(boxes[2].y>boxes[0].y && Math.abs(boxes[0].width-boxes[1].width)<2);
   await page.screenshot({path:'/private/tmp/stella-extension-grid.png'});
   await page.locator('#workbuddy-card').click();
+  const panel=page.locator('#task-center-settings');
+  await panel.waitFor();
+  assert.equal(await page.locator('#setting-tab iframe').count(),0,'the settings card must not launch a task tab');
+  await panel.getByRole('button',{name:'打开任务中心',exact:true}).click();
   let frame=page.frameLocator('#setting-tab iframe');
   await frame.getByRole('heading',{name:'WorkBuddy 任务中心',exact:true}).waitFor();
   await frame.getByRole('button',{name:'切换至 Codex 任务中心'}).waitFor();
+  await frame.getByRole('button',{name:'切换至 Kimi 任务中心'}).waitFor();
   await frame.getByRole('button',{name:'连接图解'}).click();
   await frame.locator('#wb-trust[open] .wb-connector-map').getByText('stella-local',{exact:true}).waitFor();
   assert.equal(saves.length,0,'reading the guide cannot grant access');
@@ -162,8 +168,7 @@ const server=http.createServer(async(req,res)=>{
   for(const [name,selector] of [
    ['AI API 管理','iframe.ai-api-manager-frame'],['搜索引擎 API','iframe[title="搜索引擎 API"]'],
    ['OCR 配置与测试','iframe.ocr-settings-frame'],['邮箱配置','iframe.mcp-manager-frame'],
-   ['MCP 服务管理','iframe.mcp-manager-frame'],['Skill 管理','iframe.skill-manager-frame'],
-   ['Workbuddy 任务中心','iframe[title="Workbuddy 任务中心"]']
+   ['MCP 服务管理','iframe.mcp-manager-frame'],['Skill 管理','iframe.skill-manager-frame']
   ]){
    await appPage.locator('#settings-section-manage button').filter({hasText:name}).click();
    const realFrame=appPage.frameLocator(selector);
@@ -171,9 +176,23 @@ const server=http.createServer(async(req,res)=>{
    await appPage.locator('#settings-modal-overlay.open #settings-section-manage.active').waitFor();
    assert.equal(await appPage.locator(selector).count(),0,`${name} tab should close`);
   }
-  await appPage.evaluate(()=>closeSettingsModal());
   const entry=appPage.locator('#workbuddy-task-btn:has(+ #tools-anchor)');
   const task=appPage.frameLocator('iframe.workbuddy-frame');
+  const preferences=appPage.locator('#task-center-settings');
+  await appPage.locator('#workbuddy-card').click();
+  await preferences.waitFor();
+  assert.equal(await appPage.locator('iframe.workbuddy-frame').count(),0);
+  await preferences.locator('[aria-label="只显示 Codex"]').click();
+  assert.deepEqual(await entry.locator('img:visible').evaluateAll(items=>items.map(img=>img.dataset.logo)),['codex']);
+  assert.equal(await entry.getAttribute('aria-label'),'Codex 任务中心');
+  await preferences.getByRole('button',{name:'恢复自动显示'}).click();
+  assert.deepEqual(await entry.locator('img:visible').evaluateAll(items=>items.map(img=>img.dataset.logo)),['workbuddy']);
+  assert.equal(saves.length,2,'display choices never grant access');
+  await preferences.getByRole('button',{name:'打开任务中心',exact:true}).click();
+  await task.getByRole('button',{name:'返回设置'}).click();
+  await appPage.locator('#settings-modal-overlay.open #settings-section-manage.active').waitFor();
+  assert.equal(await appPage.locator('iframe.workbuddy-frame').count(),0);
+  await appPage.evaluate(()=>closeSettingsModal());
   await entry.focus();
   await appPage.keyboard.press('Enter');
   await task.locator('#wb-demo').waitFor();
@@ -183,6 +202,7 @@ const server=http.createServer(async(req,res)=>{
   await task.locator('#wb-search').fill('保留搜索');
   await appPage.evaluate(()=>openSettingsModal('manage'));
   await appPage.locator('#workbuddy-card').click();
+  await preferences.getByRole('button',{name:'打开任务中心',exact:true}).click();
   await task.locator('.apex-settings-return').waitFor();
   await entry.click();
   assert.equal(await appPage.locator('.workbuddy-frame').count(),1);
@@ -195,8 +215,9 @@ const server=http.createServer(async(req,res)=>{
   assert.equal(await task.locator('#wb-search').inputValue(),'保留搜索');
   for (const width of [1440,1024,761,390,320]) {
    await appPage.setViewportSize({width,height:850});
-   const tools=await appPage.locator('#tools-anchor').boundingBox();
-   const center=await entry.boundingBox(),bell=await appPage.locator('#system-messages-btn').boundingBox();
+   // Adjacent actions resize together. Compare all three boxes in the same animation frame.
+   const [tools,center,bell]=await appPage.evaluate(()=>['tools-anchor','workbuddy-task-btn','system-messages-btn']
+     .map(id=>document.getElementById(id).getBoundingClientRect().toJSON()));
    assert(center.x+center.width<=tools.x+1 && tools.x+tools.width<=bell.x+1 && bell.x<width, 'toolbar placement '+width);
   }
   await appPage.setViewportSize({width:1440,height:900});

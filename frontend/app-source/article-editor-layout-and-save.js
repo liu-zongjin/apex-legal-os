@@ -657,6 +657,7 @@ function changeFontSizeByComputed(pxSize) {
 
 async function saveBody(options = {}) {
   if (_bodyEditorSaving) return false;
+  if (_bodyEditorReturnContext?.layout && !options.word) return false;
   if (_bodyEditorRecordSession) {
     _finalizeBodyEditorMultiSelections();
     const session = _bodyEditorRecordSession;
@@ -692,16 +693,20 @@ async function saveBody(options = {}) {
     }
     if (!uploadsOk) showToast('部分图片未能粘贴，已从正文中移除', 'error');
   }
-  const rawHtml = _bodyEditorContentHtml();
+  if (options.word && (returnContext !== _bodyEditorReturnContext || lockedArticleId !== Number(_bodyEditorArticleId))) {
+    _bodyEditorSaving = false;
+    return false;
+  }
+  const rawHtml = options.word?.html ?? _bodyEditorContentHtml();
   const savedRevision = _bodyEditorEditRevision;
-  const savedMargins = { ..._bodyEditorMargins };
+  const savedMargins = { ...(options.word?.margins || _bodyEditorMargins) };
   const baseContent = _bodyEditorServerContent;
   const baseTitle = _bodyEditorInitialTitle;
 
   // 空内容检查：去掉全空 <p><br></p> 的情况
   const textOnly = editor.innerText.trim();
   const titleInput = $('body-editor-document-title');
-  const rawTitle = titleInput?.value || '';
+  const rawTitle = options.word?.title ?? (titleInput?.value || '');
   const editedTitle = rawTitle.trim() || '未命名知识';
 
   // 保存目标在打开编辑器时已经锁定，不能再从会随标签/异步加载变化的
@@ -720,7 +725,7 @@ async function saveBody(options = {}) {
       if (saveBtnLabel) saveBtnLabel.textContent = '保存中…';
     }
     // 净化 HTML 后直接保存（统一 HTML 存储格式）
-    const cleanHtml = sanitizeBodyHtml(rawHtml);
+    const cleanHtml = options.word && options.keepBody ? baseContent : sanitizeBodyHtml(rawHtml);
 
     const saved = await apiFetch(`/api/articles/${articleId}/editor`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -728,6 +733,10 @@ async function saveBody(options = {}) {
       timeoutMs: 45000,
     });
     committed = true;
+    if (options.word && (returnContext !== _bodyEditorReturnContext || articleId !== Number(_bodyEditorArticleId))) {
+      state.bodyCache.delete(articleId);
+      return true;
+    }
     const savedTitle = saved.title;
     if (savedTitle !== baseTitle) {
       loadLawDirectory();
@@ -739,7 +748,10 @@ async function saveBody(options = {}) {
     state.bodyCache.delete(articleId);
 
     _bodyEditorServerContent = saved.content;
-    _bodyEditorInitialHtml = rawHtml;
+    if (options.word) {
+      _setBodyEditorWordContent({html: options.keepBody ? rawHtml : savedContent, title: savedTitle, margins: savedMargins});
+    }
+    _bodyEditorInitialHtml = options.word ? _bodyEditorContentHtml() : rawHtml;
     _bodyEditorInitialTitle = savedTitle;
     // The service normalizes titles. Keep its acknowledged value as the next
     // conflict baseline, without replacing edits made while the save was pending.
@@ -811,6 +823,7 @@ async function saveBody(options = {}) {
       showToast(`正文已保存，但阅读页刷新失败：${e.message || '请重新打开文章'}`, 'error');
       return true;
     }
+    if (options.word) throw e; // Keep the unsaved Word session open, including on HTTP 409.
     // 任何失败都立即落一份草稿；即使服务暂时不可用，用户的编辑也不会丢失。
     try { localStorage.setItem(_getBodyEditorDraftKey(), JSON.stringify({ html: _bodyEditorContentHtml(), baseContent: _bodyEditorServerContent, margins: _bodyEditorMargins, savedAt: Date.now() })); } catch (_) { /* ignore */ }
     _bodyEditorDirty = true;

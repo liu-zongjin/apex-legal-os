@@ -11,7 +11,7 @@ ORIGIN = "http://127.0.0.1:17650"
 
 
 def run(browser, width, appearance):
-    flags = {"workbuddy": False, "codex": False}
+    flags = {"workbuddy": False, "codex": False, "kimi": False}
     sent, errors, jumps = [], [], []
     sms_api = "/api/case-manager/judicial-messages"
     sms_imports, sms_pending = [], []
@@ -48,7 +48,7 @@ def run(browser, width, appearance):
                 return route.fulfill(json=dict(contacts=[dict(name="示例法官", phone="020-12345678")]))
             item = dict(todo_title="准备材料", location="第三法庭", appeal_type="上诉", asset_content="测试房屋")
             return route.fulfill(json={"item": item, "files": [], "ai": {"used": True, "model": agent or "fixture"}})
-        if path.startswith(("/workbuddy-manager", "/api/workbuddy/", "/api/codex/")):
+        if path.startswith(("/workbuddy-manager", "/api/workbuddy/", "/api/codex/", "/api/kimi/")):
             jumps.append(path)
         if path.startswith("/api/"):
             return route.fulfill(json=dict(items=[], total=0, counts={}, authenticated=True,
@@ -69,7 +69,7 @@ def run(browser, width, appearance):
         control.click()
         expect(menu).to_be_visible()
         assert [label.strip() for label in menu.locator("button").all_text_contents()] == [
-            name for name in ("WorkBuddy", "Codex") if flags[name.lower()]]
+            name for name in ("WorkBuddy", "Codex", "Kimi") if flags[name.lower()]]
         box = menu.bounding_box()
         assert 0 <= box["x"] <= width - box["width"] and box["y"] + box["height"] <= 850
         expect(menu.locator("button").first).to_be_focused()
@@ -83,13 +83,34 @@ def run(browser, width, appearance):
     page.locator("#recognizeReminderBtn").click()
     expect(page.locator('[name="todo_title"]')).to_have_value("准备材料")
     assert sent.pop() == ("/api/case-manager/todos/recognize", None)
+    # Changes in another settings frame update the drawer immediately.
+    def changed(**enabled):
+        flags.update(enabled)
+        page.evaluate("window.dispatchEvent(new StorageEvent('storage', {key:'stella.taskState'}))")
+    changed(kimi=True)
+    select("kimi")
+    expect(page.locator("#reminderNoticeResult")).to_contain_text("Kimi 已提取字段")
+    assert sent.pop() == ("/api/case-manager/todos/recognize", "kimi")
+    toggle.click()
+    expect(menu.locator('[data-recognition-agent="kimi"]')).to_be_visible()
+    changed(kimi=False)
+    expect(menu).to_have_count(0)
+    expect(toggle).to_be_hidden()
+    changed(workbuddy=True, kimi=True)
+    expect(toggle).to_be_visible()
+    # Even when an update event was missed, a revoked agent must not appear.
+    flags.update(kimi=False)
+    select("workbuddy")
+    expect(page.locator("#reminderNoticeResult")).to_contain_text("WorkBuddy 已提取字段")
+    assert sent.pop() == ("/api/case-manager/todos/recognize", "workbuddy")
     for kind, name, value, agent in [
         ("todos", "todo_title", "准备材料", "workbuddy"),
         ("hearings", "location", "第三法庭", "codex"),
         ("appeals", "appeal_type", "上诉", "workbuddy"),
         ("preservations", "asset_content", "测试房屋", "codex"),
+        ("preservations", "asset_content", "测试房屋", "kimi"),
     ]:
-        flags.update(workbuddy=kind != "hearings", codex=kind != "todos")
+        flags.update(workbuddy=kind != "hearings", codex=kind != "todos", kimi=agent == "kimi")
         page.evaluate("kind => openEditor(kind)", kind)
         page.locator(".reminder-notice textarea").fill("匿名材料")
         toggle.press("ArrowDown")
@@ -150,7 +171,7 @@ def run(browser, width, appearance):
     expect(original).to_have_text(draft["text"])
     assert sms_imports[1:] == [("POST", "workbuddy", draft)]
 
-    # Even with both agents configured, the regular click must omit the agent header.
+    # Even with all agents configured, the regular click must omit the agent header.
     page.evaluate("openManualJudicialImport()")
     expect(sms_toggle).to_be_visible()
     text.fill("直接粘贴的普通短信")
@@ -175,6 +196,12 @@ def run(browser, width, appearance):
     expect(preview.locator("[data-retry]")).to_contain_text("Codex")
     preview.locator("[data-cancel]").click()
     assert sent.pop() == ("/api/case-manager/contacts/ai-split", "codex")
+    select("kimi", page.locator(".contact-row-actions .recognition-toggle").first)
+    expect(preview.locator("[data-retry]")).to_contain_text("Kimi")
+    preview.locator("[data-retry]").click()
+    expect(preview.locator("[data-confirm]")).to_be_enabled()
+    preview.locator("[data-cancel]").click()
+    assert sent[-2:] == [("/api/case-manager/contacts/ai-split", "kimi")] * 2
     assert not jumps and not errors, (jumps, errors)
     page.close()
     print(browser.browser_type.name, width, appearance, "six inline drafts passed")

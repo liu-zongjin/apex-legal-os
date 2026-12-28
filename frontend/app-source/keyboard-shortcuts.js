@@ -43,6 +43,7 @@ let shortcutBulkFrom = 'alt', shortcutBulkTo = SHORTCUT_WINDOWS ? 'ctrl' : 'meta
 const SHORTCUT_CONTEXTUAL_TAB_TYPES = new Set([
   TAB_TYPES.MAIN,
   TAB_TYPES.ARTICLE,
+  TAB_TYPES.DOCUMENT_EDITOR,
   TAB_TYPES.CASE_FILES,
   TAB_TYPES.RESEARCH_PROJECTS, // retired page; legacy shortcuts must not reopen it
   TAB_TYPES.EXTERNAL,
@@ -289,7 +290,11 @@ function handleCustomShortcutEvent(event) {
 window.stellaHandleNativeReloadShortcut = function () {
   let target = document.activeElement;
   try {
-    while (target?.tagName === 'IFRAME' && target.contentDocument?.activeElement) target = target.contentDocument.activeElement;
+    while (target?.tagName === 'IFRAME' && target.contentDocument?.activeElement) {
+      // macOS dispatches ⌘R to the application before WebKit sees keydown.
+      if (target.hasAttribute('data-stella-editor') && target.stellaDocument?.alignRight?.()) return true;
+      target = target.contentDocument.activeElement;
+    }
   } catch (_) { /* An inaccessible frame is not an editable target we can inspect. */ }
   return handleCustomShortcutEvent({
     code: 'KeyR', key: 'r', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false,

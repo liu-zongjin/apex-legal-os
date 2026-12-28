@@ -5,6 +5,7 @@ from io import StringIO
 import os
 from pathlib import Path
 import shutil
+from struct import unpack_from
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,44 @@ def is_doc(data: bytes) -> bool:
     except Exception:
         # A malformed compound document can raise parser-specific exceptions.
         return False
+
+
+def doc_typography(data: bytes) -> dict:
+    """Recover East Asian spacing lost in DOC conversion, for validated layout samples only."""
+    if not data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")) or len(data) > 64 * 1024**2:
+        return {}
+    try:
+        from xlrd.compdoc import CompDoc
+        package = CompDoc(data, logfile=StringIO())
+        word = package.get_named_stream("WordDocument") or b""
+        if len(word) < 154 or not word.startswith(b"\xec\xa5"):
+            return {}
+        flags = unpack_from("<H", word, 10)[0]
+        if flags & 0x8100:
+            return {}
+        table = package.get_named_stream("1Table" if flags & 0x0200 else "0Table") or b""
+    except Exception:
+        # Like is_doc, isolate xlrd's varied errors on malformed compound streams.
+        return {}
+    # [MS-DOC] Fib. All supported versions share the FibRgFcLcb97 prefix.
+    if unpack_from("<H", word, 32)[0] != 14 or unpack_from("<H", word, 62)[0] != 22:
+        return {}
+    count = unpack_from("<H", word, 152)[0]
+    # cbRgFcLcb identifies the Word version, including the 2007–2013 extensions.
+    sizes = {93: (500,), 108: (544,), 136: (594,), 164: (616,), 183: (674, 690, 694)}
+    if count not in sizes or 154 + count * 8 > len(word):
+        return {}
+    offset, size = unpack_from("<II", word, 154 + 31 * 8)  # fcDop, lcbDop in the selected table
+    if size not in sizes[count] or offset + size > len(table):
+        return {}
+    # Dop97 starts with Dop95 (88 bytes), adt (2 bytes), then DopTypography.
+    # Read only fKerningPunct and iJustification, never the custom character lists.
+    typography = table[offset + 90]
+    compression = (typography >> 1) & 3
+    modes = ("doNotCompress", "compressPunctuation", "compressPunctuationAndJapaneseKana")
+    if compression >= len(modes):
+        return {}
+    return {"compression": modes[compression], "noPunctuationKerning": not (typography & 1)}
 
 
 def _office():

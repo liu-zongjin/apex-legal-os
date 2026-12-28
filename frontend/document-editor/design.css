@@ -1,0 +1,239 @@
+body{margin:0;background:var(--apex-surface-muted);font:14px/1.55 var(--apex-font-sans,-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif)}
+.work{
+  --accent:var(--kb-theme-primary,#982f29);
+  --ink:var(--apex-text,#242429);
+  --muted:var(--apex-text-secondary,#686872);
+  --surface:var(--apex-surface-solid,white);
+  --soft:var(--apex-surface-muted,#f5f5f7);
+  --line:var(--apex-border-subtle,#dedee3);
+  height:100dvh;display:flex;flex-direction:column;position:relative
+}
+.work [hidden]{display:none!important}
+.bar,.tools,.brand,.sidehead,.assist .line,.chips{display:flex;align-items:center;gap:var(--apex-space-2,8px)}
+.bar,.sidehead,.assist .line{justify-content:space-between}
+.bar,.tools,.sidehead{flex-wrap:wrap}
+.bar,.assist,#shelf{background:var(--surface);color:var(--ink)}
+.bar{padding:12px 20px;border-bottom:1px solid var(--line)}
+.brand{flex:none}
+.brand svg{color:var(--kb-theme-ink,var(--accent))}
+.work :where(.bar,.assist,#shelf,#paper-tools) button{
+  appearance:none;border:1px solid var(--line);border-radius:var(--apex-radius-md,10px);
+  padding:8px 14px;background:transparent;color:var(--ink);font:inherit;font-weight:500;cursor:pointer;line-height:1.4
+}
+.work :where(.bar,.assist,#shelf,#paper-tools) button:hover{background:var(--kb-theme-soft,var(--soft));color:var(--kb-theme-ink,var(--ink))}
+.work :where(.bar,.assist) button.primary{background:var(--accent);color:white;border-color:transparent}
+.work :where(.bar,.assist) button.primary:hover{background:var(--kb-theme-hover,#761919);color:white}
+.work :where(.bar,.assist) button:disabled{opacity:.48;pointer-events:none}
+.work :where(.bar,.assist,#shelf,#paper-tools) :focus-visible{outline:2px solid var(--kb-theme-ink,var(--accent));outline-offset:1px}
+#shelf{position:absolute;z-index:500;right:20px;top:calc(var(--bar-height,62px) + 4px);max-height:70vh;overflow:auto;
+  box-shadow:var(--apex-shadow-float,0 18px 55px #0002);padding:8px;border:1px solid var(--line);border-radius:var(--apex-radius-lg,14px);width:min(405px,85vw)}
+#shelf button{display:block;width:100%;text-align:left;border-color:transparent;overflow-wrap:anywhere}
+.studio{display:flex;position:relative;flex:1;min-height:0;isolation:isolate}
+#mount{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.assist{flex:none;box-sizing:border-box;width:clamp(354px,26vw,408px);display:flex;flex-direction:column;gap:var(--apex-space-4);padding:var(--apex-space-4);border-left:1px solid var(--line);overflow:auto;overscroll-behavior:contain}
+.assist > *{flex:none}
+.assist .sidehead{margin-bottom:calc(-1 * var(--apex-space-2))}
+.assist .sidehead #fold{display:grid;place-items:center;padding:0;width:32px;height:32px;color:var(--muted);border:0}
+.assist h1{margin:0;font-size:16px}
+.agents{display:flex;flex-wrap:wrap;gap:2px;border-radius:var(--apex-radius-md);padding:3px;background:var(--soft)}
+.work .agents button{flex:auto;white-space:nowrap;font-size:13px;padding:6px;background:transparent;border:none;color:var(--muted)}
+.work .agents button[aria-pressed=true]{background:var(--surface);color:var(--kb-theme-ink,var(--ink));font-weight:600;box-shadow:var(--apex-shadow-sm,0 1px 3px #0002)}
+.assist label,.assist b{font-size:14px;font-weight:600}
+.assist .minor,.assist .chips button{font-size:13px;padding:6px 8px;border:none;background:var(--soft)}
+.quote,.assist textarea{margin:8px 0;font:15px/1.75 var(--apex-font-sans,-apple-system,"PingFang SC",sans-serif);display:block;
+  border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;box-sizing:border-box}
+.quote{background:var(--soft);max-height:27vh;overflow:auto;min-height:72px}
+#source.empty,.hint,.assist .line span{color:var(--muted);font-size:13px}
+.hint{line-height:1.7}
+.chips{flex-wrap:wrap}
+.assist textarea{width:100%;border:1px solid var(--line);resize:vertical;color:inherit;background:transparent;min-height:96px}
+.assist .wide{margin-top:16px;width:100%;padding:11px}
+#status:empty{display:none}
+#status{font-size:13px;padding:6px var(--apex-space-4);max-height:22vh;overflow:auto;background:#f1f6f4;color:#225444;overflow-wrap:anywhere}
+#status.err{color:#8f2922;background:#fcf0ed}
+#review-note{color:#75430b;background:#fff3da;font-size:13px;padding:10px;border-radius:10px;margin:8px 0}
+#diff del{color:#ac3729;background:#ffe7e3}
+#diff ins{color:#17674b;background:#d8f2e6;text-decoration:none}
+#proof{position:absolute;inset:0;z-index:800;background:var(--surface);display:flex;flex-direction:column}
+#paper{overflow:auto;flex:1;min-height:0;background:var(--soft);padding:16px;overscroll-behavior:contain}
+#progress{color:var(--ink);text-align:center;margin:32px}
+#progress:empty{display:none}
+#sheet{display:block;width:min(900px,100%);height:auto;margin:0 auto;box-shadow:var(--apex-shadow-float,0 8px 24px #0002)}
+#sheet.large{width:max(100%,1250px)}
+#number{appearance:none;border:1px solid var(--line);color:inherit;background:var(--soft);padding:7px 4px;width:4ch;text-align:center;border-radius:8px;font:inherit}
+#proof b{font-weight:500;font-size:14px}
+/* The workspace owns the mode. Keep paper white and the chrome readable in both modes. */
+.dark-mode #status,.dark-mode #diff ins{color:#a7e4c7;background:#203b35}
+.dark-mode #status.err,.dark-mode #diff del{color:#ffc3bd;background:#48282a}
+.dark-mode #review-note{color:#f6d393;background:#43351d}
+#shelf.versions{left:clamp(8px,var(--version-left),100% - 312px);right:auto;width:min(280px,85vw)}
+.work #shelf.office{right:clamp(12px,var(--office-right),100% - 222px);width:min(210px,100% - 24px)}
+#office[aria-expanded]::after{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg);margin-inline:2px}
+@media(max-width:1030px){
+  .assist{position:absolute;z-index:175;inset-block:0;right:0;max-width:100%;box-shadow:var(--apex-shadow-float)}
+}
+@media(max-width:860px){
+  .tools{gap:4px}
+  .work .bar button{font-size:12px;padding:6px 8px}
+  .bar{padding:7px 12px}
+  .quote{max-height:20vh}
+}
+header.bar{
+  position:relative;z-index:200;flex-wrap:nowrap;gap:var(--apex-space-2,8px);
+  padding:6px var(--apex-space-3,12px);border:0;font-size:13px;white-space:nowrap
+}
+header button svg,#paper-tools button svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+header #article-more svg{fill:currentColor;stroke:none}
+header .tools{margin-left:auto;flex:none}
+header #current{display:flex;align-items:center;gap:var(--apex-space-2);min-width:0}
+#filename{overflow:hidden;text-overflow:ellipsis;font-size:15px;font-weight:600}
+#ver{flex:none;color:var(--muted);height:28px;font-size:12px;background:var(--soft)}
+#ver[aria-expanded=true],#assistant[aria-expanded=true],#rulers[aria-pressed=true]{background:var(--kb-theme-soft);color:var(--kb-theme-ink)}
+#assistant.has-review::after{content:"";display:block;width:6px;height:6px;border-radius:50%;background:var(--kb-theme-ink)}
+#dirty{white-space:nowrap}
+#paper-tools{
+  position:relative;z-index:20;display:flex;align-items:center;flex:none;min-height:36px;gap:var(--apex-space-3);
+  font:12px/1.4 var(--apex-font-sans);font-variant-numeric:tabular-nums;white-space:nowrap;
+  background:var(--surface);border-top:1px solid var(--line);padding-inline:var(--apex-space-4);color:var(--muted)
+}
+#paper-tools button{height:28px;color:var(--muted)}
+#paper-tools #pagination{color:var(--ink);font-weight:500}
+#go-page{
+  appearance:none;font:inherit;width:9ch;text-align:center;padding:4px;border:1px solid var(--line);
+  color:var(--ink);background:var(--soft);border-radius:var(--apex-radius-sm)
+}
+#text-size:empty,#font-notice:empty{display:none}
+#paper-tools #retention{margin-left:auto;overflow:hidden;text-overflow:ellipsis}
+:root:not(.dark-mode) #switch-mode .sun,.dark-mode #switch-mode .moon{display:none}
+#paper-tools #article-zoom{margin:0;background:transparent}
+#font-notice button{color:var(--kb-theme-ink);background:var(--kb-theme-soft)}
+.font-popover{
+  position:absolute;bottom:calc(100% + 6px);left:var(--apex-space-3);padding:var(--apex-space-4);
+  width:min(300px,calc(100vw - 24px));box-sizing:border-box;max-height:50vh;overflow:auto;white-space:normal;
+  overflow-wrap:anywhere;font-size:13px;line-height:1.6;border:1px solid var(--line);
+  border-radius:var(--apex-radius-lg);box-shadow:var(--apex-shadow-float);background:var(--surface);color:var(--ink)
+}
+.font-popover p{margin-block:var(--apex-space-2)}
+body:not(.article-mode) .docx-editor{
+  --doc-surface:var(--surface);--doc-bg:color-mix(in srgb,var(--soft),var(--ink) 5%);
+  --doc-text:var(--ink);--doc-text-muted:var(--apex-text-secondary);--doc-border:var(--line);
+  --doc-primary:var(--kb-theme-ink);--doc-primary-light:var(--kb-theme-soft);
+  --doc-toggle-active-fg:var(--kb-theme-ink);--doc-toggle-active-bg:var(--kb-theme-soft);
+  --doc-focus-ring:var(--kb-theme-ink);--doc-border-input:var(--line);--doc-shadow-lg:var(--apex-shadow-float)
+}
+.dark-mode body:not(.article-mode) .docx-editor{--doc-bg:color-mix(in srgb,var(--surface),black 30%)}
+/* The engine normally inverts the paper and then inverts images again.
+   Leave document colours, letterheads and highlights unchanged when reviewing. */
+body:not(.article-mode) .docx-editor.dark{
+  --doc-page-bg:white;--doc-page-bg-rendered:white;--doc-page-text:black;
+  --doc-caret:#202124;--doc-caret-contrast:white
+}
+body:not(.article-mode) .docx-editor.dark .docx-page :is(.docx-page-content,.docx-hf>*,.docx-hf-behind-layer,.docx-notes,.docx-drawing-layer,img,svg,canvas,video,[data-highlight],[data-no-color-invert]){
+  filter:none
+}
+body:not(.article-mode) .docx-editor .docx-toolbar{
+  background:color-mix(in srgb,var(--surface),var(--apex-text-secondary) 8%);padding-inline:var(--apex-space-2);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 35%,transparent);
+  font-family:var(--apex-font-sans);border-radius:var(--apex-radius-lg)
+}
+body:not(.article-mode) .docx-toolbar :is(button,input,.docx-toolbar__stepper-value--boxed){border-radius:var(--apex-radius-sm)}
+body:not(.article-mode) .docx-toolbar :is(.docx-toolbar__style-trigger,.docx-toolbar__font-family-trigger){
+  background:var(--surface);border:1px solid var(--line);height:30px;box-shadow:var(--apex-shadow-sm)
+}
+body:not(.article-mode) .docx-toolbar :is(.docx-toolbar__style-trigger,.docx-toolbar__font-family-trigger):hover{background:var(--kb-theme-soft)}
+body:not(.article-mode) .docx-toolbar .docx-toolbar__style-trigger{width:110px}
+body:not(.article-mode) .docx-toolbar .docx-toolbar__separator{height:18px}
+body:not(.article-mode) .docx-editor.dark .docx-toolbar__style-item>span:first-child{color:var(--doc-text)!important}
+body:not(.article-mode) .docx-editor .docx-nav__toggle{
+  inset-block-start:var(--apex-space-4);box-shadow:var(--apex-shadow-sm);background:var(--apex-glass);
+  border-color:var(--line);backdrop-filter:blur(var(--apex-blur));-webkit-backdrop-filter:blur(var(--apex-blur))
+}
+body:not(.article-mode) .docx-editor .docx-nav__toggle:hover{color:var(--kb-theme-ink);background:var(--surface)}
+body:not(.article-mode) .docx-editor .docx-editor__scroll-container{padding-block:0}
+body:not(.article-mode) .docx-editor .docx-page{box-shadow:0 0 0 1px var(--line),0 3px 12px rgb(15 23 42 / .09)}
+@media(prefers-reduced-transparency:reduce){
+  body:not(.article-mode) .docx-editor .docx-nav__toggle{background:var(--surface);backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media(max-width:760px){
+  #paper-tools{gap:var(--apex-space-1);padding-inline:var(--apex-space-2)}
+  #paper-tools #retention{font-size:0}
+}
+@media(max-width:600px){
+  #text-size,body:not(.article-mode) header .brand,body:not(.article-mode) #dirty:not(.unsaved){display:none}
+  #paper-tools #rulers{font-size:0;gap:0}
+  #paper-tools :is(#switch-mode,#rulers,#pagination){padding:0;min-width:28px}
+}
+@media(max-width:500px){
+  body:not(.article-mode) header.bar{flex-wrap:wrap}
+  body:not(.article-mode) header .tools{width:100%;justify-content:space-between}
+  #paper-tools{flex-wrap:wrap;padding-block:var(--apex-space-1)}
+  #paper-tools #font-notice button{padding-inline:var(--apex-space-1)}
+  #paper-tools #retention{display:none}
+  #paper-tools #switch-mode,#paper-tools #switch-mode[hidden]+#rulers{margin-left:auto}
+  #paper-tools #article-zoom{margin-left:auto}
+  #paper-tools #article-zoom button{min-width:26px}
+  .assist{padding:var(--apex-space-3)}
+}
+
+header .tools,#article-actions,#article-zoom{display:flex;align-items:center;flex-wrap:nowrap;gap:var(--apex-space-1,4px)}
+header.bar button,#paper-tools button{
+  display:inline-flex;align-items:center;justify-content:center;gap:var(--apex-space-1,4px);
+  height:32px;min-width:32px;padding:0 var(--apex-space-2,8px);border-color:transparent;
+  border-radius:var(--apex-radius-sm,7px);font-size:inherit
+}
+header #save{padding-inline:var(--apex-space-3,12px);font-weight:600}
+header #continue{color:var(--kb-theme-ink,var(--accent));background:var(--kb-theme-soft,var(--soft));font-weight:600}
+header #continue:hover{border-color:currentColor}
+header #close{padding:0;color:var(--muted)}
+#dirty{font-size:12px;color:var(--muted)}
+#dirty.unsaved{color:var(--kb-theme-ink)}
+#article-zoom{gap:0;margin-inline:var(--apex-space-1,4px);background:var(--soft);border-radius:var(--apex-radius-md,10px)}
+#article-zoom button{padding:0;background:transparent;color:var(--muted);font-size:17px}
+#article-zoom #zoom-value{width:48px;color:var(--ink);font-size:12px;font-variant-numeric:tabular-nums}
+#article-zoom button:is(:hover,[aria-pressed=true]),header button[aria-expanded=true]{
+  color:var(--kb-theme-ink,var(--accent));background:var(--kb-theme-soft,var(--surface))
+}
+header #article-more{display:none}
+/* The packaged title and toolbar are siblings. Stella already owns the title. */
+.docx-editor > div > :has(+ div > .docx-toolbar){display:none!important}
+.docx-editor > div > div:has(> .docx-toolbar){padding:0 var(--apex-space-3,12px) var(--apex-space-1,4px)!important}
+.docx-editor .docx-toolbar{margin:0;padding-block:2px;border-radius:var(--apex-radius-md,10px)}
+/* The outline adjusts the left gutter as the page scales. Follow the pointer immediately. */
+.docx-editor .docx-editor__scroll-container{transition:none}
+.docx-editor .docx-ruler-frame,.docx-editor .docx-editor__scroll-container>.docx-nav{transition:none}
+#mount[data-zooming] .docx-paginated-surface{will-change:transform}
+#mount[data-zooming] .docx-editor__scroll-container::after{
+  content:"";flex:none;height:0;width:calc(100% + var(--zoom-scroll-x,0px));pointer-events:none
+}
+#mount[data-zooming] + .doc-quick-format{visibility:hidden}
+/* The stock zoom group reappears when the toolbar has enough room. */
+.docx-toolbar__group:has(.docx-toolbar__zoom),
+.docx-toolbar__group:has(.docx-toolbar__zoom) + .docx-toolbar__separator{display:none}
+@media(max-width:1030px){
+  header #article-more{display:inline-flex}
+  #article-more[aria-expanded=false] + #article-actions{display:none}
+  #article-actions{
+    flex-direction:column;align-items:stretch;padding:var(--apex-space-1,4px);min-width:132px;
+    position:absolute;top:100%;right:var(--apex-space-3,12px);border:1px solid var(--line);
+    border-radius:var(--apex-radius-md,10px);background:var(--surface);box-shadow:var(--apex-shadow-float,0 18px 55px #0002)
+  }
+  #article-actions button{justify-content:flex-start}
+}
+@media(max-width:805px){
+  header.bar,header .tools{gap:var(--apex-space-1,4px);font-size:12px}
+  header.bar button{padding-inline:var(--apex-space-1,4px)}
+}
+@media(max-width:660px){
+  header #save{padding-inline:var(--apex-space-1,4px)}
+  header #continue svg,header:has(#continue:not([hidden])) #article-more span{display:none}
+  header:has(#continue:not([hidden])) #assistant{font-size:0;gap:0}
+}
+@media(max-width:555px){
+  header.bar:has(#continue:not([hidden])){flex-wrap:wrap}
+  header:has(#continue:not([hidden])) .tools{width:100%;justify-content:space-between}
+  header:has(#continue:not([hidden])) #current{flex:1}
+}
+@media(max-width:380px){
+  #article-zoom button{min-width:26px}
+  #article-zoom #zoom-value{width:38px}
+}

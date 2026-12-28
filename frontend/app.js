@@ -189,6 +189,7 @@ const TAB_TYPES = {
   MCP_MANAGER: 'mcp_manager', // MCP 服务管理
   SKILL_MANAGER: 'skill_manager', // Skill 管理
   WORKBUDDY_MANAGER: 'workbuddy_manager', // AI 扩展任务中心
+  DOCUMENT_EDITOR: 'document_editor', // 仅在当前窗口保留的文稿
   RECORDING: 'recording',     // 会议录音 · 实时转写
   EMAIL: 'email',             // 统一电子邮箱入口
   QQ_MAIL: 'qq_mail',        // QQ 邮箱邮件管理
@@ -341,6 +342,7 @@ const CASE_SYSTEM_TAB_TYPES = new Set([
 // 后续新增效率工具页时只需在这里登记，即可同步进入标签组与总览分类。
 const TOOL_TAB_TYPES = new Set([
   TAB_TYPES.WORKBUDDY_MANAGER,
+  TAB_TYPES.DOCUMENT_EDITOR,
   TAB_TYPES.FADA_WANG,
   TAB_TYPES.INTEREST_CALC,
   TAB_TYPES.SUOHAN,
@@ -405,6 +407,7 @@ const TAB_ICONS = {
   [TAB_TYPES.AI_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.SEARCH_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4" stroke="currentColor" stroke-width="1.2"/><path d="m9 9 3 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   [TAB_TYPES.WORKBUDDY_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M5.5 8.5a2.5 2.5 0 0 0 3.5 0l1.7-1.7a2.5 2.5 0 0 0-3.5-3.5L6.2 4.4M8.5 5.5a2.5 2.5 0 0 0-3.5 0L3.3 7.2a2.5 2.5 0 0 0 3.5 3.5l1.1-1.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  [TAB_TYPES.DOCUMENT_EDITOR]: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13M5.5 8h5M5.5 11H9"/></svg>',
   [TAB_TYPES.OCR_SETTINGS]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.MCP_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.6" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1.6" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>',
   [TAB_TYPES.SKILL_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 1.8h8v10.4H3z" stroke="currentColor" stroke-width="1.2"/><path d="M5 4.4h4M5 7h4M5 9.6h2.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
@@ -612,6 +615,66 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
   saveTabsState();
 }
 
+// Import in the shell so closing the task tab cannot destroy a live draft or
+// its save transport. Keep file handles, version identity and callbacks off disk.
+async function openDocumentEditorTab(source, options) {
+  const {openEditor} = await import('/static/document-editor-host.js');
+  const returnTabId = tabState.activeTabId;
+  if (!source || $(returnTabId)?.querySelector('iframe.workbuddy-frame') !== source) return;
+  const {args, base, kind, file, info, agentKey = options.agent} = options;
+  const versionKey = (caseId, versionId, taskId) =>
+    JSON.stringify([agentKey, base, caseId, taskId, versionId, kind]);
+  const key = file || versionKey(args.case_id, args.version_id, args.id);
+  const onSaved = saved => { if (source.isConnected) return options.onSaved?.(saved); };
+  const onContinue = async payload => {
+    // The original task tab may have closed, or its active AI may have changed.
+    // Reopen using the account that owns the displayed version.
+    if (window.StellaOpenWorkBuddyDraft) {
+      const {info, kind, sha256} = payload;
+      return window.StellaOpenWorkBuddyDraft({
+        kind: 'case_workflow', workflow: 'pleadings', paths: [],
+        rewrite: {
+          agentKey, case_id: info.case_id, base: info.id, kind, base_sha256: sha256,
+          version: info.version, name: info.documents[kind].file.split('/').pop()
+        }
+      });
+    }
+    if (!source.isConnected || !options.onContinue) return false;
+    return options.onContinue(payload);
+  };
+  const existing = tabState.tabs.find(tab =>
+    tab.type === TAB_TYPES.DOCUMENT_EDITOR && $(tab.id)?.documentEditor?.key === key);
+  if (existing) {
+    // The task list may have been refreshed or reopened while editing.
+    existing.data.returnTabId = returnTabId;
+    Object.assign($(existing.id).documentEditor, {onSaved, onContinue});
+    switchTab(existing.id);
+    return;
+  }
+  const title = (file?.name || info.documents[kind].file).split('/').pop();
+  const focus = source.contentDocument.activeElement;
+  openTab(TAB_TYPES.DOCUMENT_EDITOR, title, {returnTabId});
+  const mount = $(tabState.activeTabId);
+  const editor = openEditor({
+    ...options,
+    onSaved: saved => mount.documentEditor.onSaved(saved),
+    onVersion: row => {
+      if (row?.saved) mount.documentEditor.key = versionKey(row.case_id, row.id);
+    },
+    onContinue: !file && (options.onContinue || options.agentKey) ? async payload => {
+      const opened = await mount.documentEditor.onContinue(payload);
+      // A reopened task center has a new tab id. Return to its request form
+      // even after other workspaces have been opened since the handoff.
+      const editorTab = tabState.tabs.find(tab => tab.id === mount.id);
+      const taskTab = tabState.tabs.find(tab => $(tab.id)?.querySelector('iframe.workbuddy-frame'));
+      if (opened !== false && editorTab && taskTab) editorTab.data.returnTabId = taskTab.id;
+      return opened;
+    } : null,
+    onError: message => showToast(message, 'warning')
+  }, {mount, focus, close: () => closeTab(mount.id), onKeydown: handleEditorTabSwitch});
+  mount.documentEditor = {...editor, key, onSaved, onContinue};
+}
+
 function legalKnowledgeFrameSrc(tab) {
   if (!tab.data?.claimId) return '/legal-knowledge';
   const params = new URLSearchParams({ claim_id: tab.data.claimId });
@@ -797,6 +860,10 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
     case TAB_TYPES.WORKBUDDY_MANAGER:
       pageEl.innerHTML = '<iframe src="/workbuddy-manager" class="tab-iframe workbuddy-frame" data-task-entry frameborder="0" title="AI扩展任务中心"></iframe>';
       pageEl.firstElementChild.title = window.StellaTaskCenter?.name || tab.title;
+      break;
+
+    case TAB_TYPES.DOCUMENT_EDITOR:
+      // openDocumentEditorTab mounts the live iframe after activation.
       break;
 
     case TAB_TYPES.RECORDING:
@@ -3029,7 +3096,7 @@ async function openEditBodyModalInTab(tabId) {
     try {
       article = await apiFetch(`/api/articles/${articleId}`);
     } catch (error) {
-      alert('正文加载失败：' + (error.message || '请稍后重试'));
+      showToast('正文加载失败：' + (error.message || '请稍后重试'), 'error');
       return;
     }
     const currentTab = tabState.tabs.find(item => item.id === tabId);
@@ -3037,8 +3104,9 @@ async function openEditBodyModalInTab(tabId) {
     currentTab.data = { ...(currentTab.data || {}), article };
   }
 
+  if (tabState.activeTabId !== tabId) return false;
   const returnContext = _createBodyEditorReturnContext('tab', tabId, articleId);
-  enableEditBody(article, returnContext);
+  return enableEditBody(article, returnContext);
 }
 
 // 搜索结果持有 DOM 节点，随正文销毁，避免关闭标签后仍引用整页。
@@ -5198,9 +5266,22 @@ function navigateWorkspacePage(forward) {
   showToast(forward ? '没有可前进的页面' : '没有上一页面');
 }
 
+function handleEditorTabSwitch(event) {
+  const key = event.key.toLowerCase();
+  if (!(event.ctrlKey && key === 'tab') && !(event.metaKey && event.shiftKey && ['[', ']'].includes(key))) return false;
+  const ordered = ['main', ...tabState.tabs.map(tab => tab.id)];
+  const current = Math.max(0, ordered.indexOf(tabState.activeTabId));
+  const backwards = event.shiftKey && (key === 'tab' || key === '[');
+  const next = (current + (backwards ? -1 : 1) + ordered.length) % ordered.length;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  switchTab(ordered[next]);
+  return true;
+}
+
 function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearchMatch = null, fromHistory = false } = {}) {
   requestAnimationFrame(() => syncAskAccountBalance());
-  _suspendBodyEditorForTabSwitch(tabId);
+  if (_suspendBodyEditorForTabSwitch(tabId) === false) return;
   const contentArea = $('tab-content-area');
   const previousActiveTabId = tabState.activeTabId;
   if (tabState.activeTabId === 'main' && tabId !== 'main' && contentArea) {
@@ -5368,6 +5449,24 @@ function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearc
 }
 
 function hasPendingNoteWrite(tabs) {
+  // Single, group and workspace closes all consult the live document.
+  for (const tab of tabs) {
+    const editor = tab.type === TAB_TYPES.DOCUMENT_EDITOR && $(tab.id)?.documentEditor;
+    if (editor && editor.hasChanges()) {
+      closeOpenPagesOverview(false);
+      if (tabState.activeTabId !== tab.id) switchTab(tab.id);
+      if (tabState.activeTabId === tab.id && !editor.requestClose()) {
+        showToast('请先退出文稿预览，或等当前操作完成后再关闭。', 'warning');
+      }
+      return true;
+    }
+    if (tab.type !== TAB_TYPES.ARTICLE) continue;
+    if (_articleWordContext(tab)?.word?.hasChanges()) {
+      if (tabState.activeTabId !== tab.id) switchTab(tab.id);
+      showToast('请先保存文章，或在 Word 编辑器中关闭并放弃修改。');
+      return true;
+    }
+  }
   if (!tabs.some(tab => tab.type === TAB_TYPES.MY_NOTES && $(tab.id)?.notesWorkspace?.busy)) return false;
   showToast('正在保存笔记更改，请稍后再关闭。');
   return true;
@@ -5376,17 +5475,26 @@ function hasPendingNoteWrite(tabs) {
 // 单个关闭、整组关闭和全部关闭都释放同一份阅读状态。
 function removeClosedTabPage(tab) {
   if (tab.type === TAB_TYPES.ARTICLE) {
+    const context = _articleWordContext(tab);
+    if (context) {
+      context.word?.dispose();
+      _bodyEditorSessions.delete(context.articleId);
+      if (_bodyEditorReturnContext === context && $('edit-body-modal')?.classList.contains('open')) {
+        closeEditBodyModal(true);
+      }
+    }
     state.noteSelectedTextsByTab.delete(tab.id);
     state.noteSelectionAnchorsByTab.delete(tab.id);
     state.pendingPdfPageNoteByTab?.delete(tab.id);
     if (_readerSelectionContext?.tabId === tab.id) _hideReaderSelectionMenu();
   }
   const page = $(tab.id);
+  page?.documentEditor?.dispose();
   page?.notesWorkspace?.destroy?.();
   page?.remove();
 }
 
-function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = false) {
+function closeTab(tabId, _legacyEditorDecision = false, preserveGroupMenu = false) {
   const workbookFrame = document.getElementById(tabId)?.querySelector('iframe.article-workbook-frame');
   if (workbookFrame?.contentWindow?.ApexWorkbook?.hasChanges()) {
     showToast('电子表格有未保存修改，请先保存或在表格内放弃草稿'); return;
@@ -5396,23 +5504,6 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const closingTab = tabState.tabs[tabIndex];
   if (hasPendingNoteWrite([closingTab])) return;
   const wasActiveForCitationReturn = tabState.activeTabId === tabId;
-  if (closingTab.type === TAB_TYPES.ARTICLE && tabState.activeTabId === tabId
-      && $('edit-body-modal')?.classList.contains('open')) _persistActiveBodyEditorSession();
-  const editorSession = closingTab.type === TAB_TYPES.ARTICLE
-    ? _bodyEditorSessions.get(Number(closingTab.data?.articleId || 0))
-    : null;
-  if (!editorDecisionResolved && editorSession?.dirty) {
-    if (tabState.activeTabId === tabId) _persistActiveBodyEditorSession();
-    if (confirm('这篇文章有未保存的编辑内容。是否先保存再关闭标签？')) {
-      if (tabState.activeTabId !== tabId) switchTab(tabId);
-      saveBody({ closeAfter: false }).then(saved => { if (saved) closeTab(tabId, true); });
-      return;
-    }
-    if (!confirm('不保存更改并关闭该文章标签？')) return;
-    _bodyEditorSessions.delete(Number(closingTab.data?.articleId || 0));
-    try { localStorage.removeItem(`legal_kb_body_draft_${closingTab.data?.articleId}`); } catch (_) { /* ignore */ }
-    if (tabState.activeTabId === tabId) $('edit-body-modal')?.classList.remove('open');
-  }
   if (closingTab.type === TAB_TYPES.RESEARCH_PROJECTS) {
     researchStatesByTabId.delete(tabId);
   }
@@ -5425,7 +5516,7 @@ function closeTab(tabId, editorDecisionResolved = false, preserveGroupMenu = fal
   const notesReturn = closingTab.data?.notesReturnTabId && tabState.tabs.find(tab =>
     tab.id === closingTab.data.notesReturnTabId && tab.type === TAB_TYPES.MY_NOTES);
   const inboxReturn = document.getElementById(tabId)?.querySelector('iframe.qq-mail-frame')?.caseInboxTabId;
-  const returnTabId = inboxReturn || notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES].includes(closingTab.type)
+  const returnTabId = inboxReturn || notesReturn?.id || readingNoteReturn?.tabId || claimArticleReturn?.id || ([TAB_TYPES.AI_ASK, TAB_TYPES.CASE_AI, TAB_TYPES.CASE_FILES, TAB_TYPES.DOCUMENT_EDITOR].includes(closingTab.type)
     ? (closingTab.data?.returnTabId || fallbackCaseManagerTab)
     : null);
   if (isAskWorkspaceTab(closingTab) && document.getElementById(closingTab.id)?.contains(document.getElementById('ask-panel'))) detachAskPanelFromTab();
@@ -5625,6 +5716,7 @@ function closeAllTabsByTypes(types, successMessage) {
   const matchingTabs = tabState.tabs.filter(tab => typeSet.has(tab.type));
   if (!matchingTabs.length || hasPendingNoteWrite(matchingTabs)) return;
 
+  if (matchingTabs.some(isAskWorkspaceTab)) detachAskPanelFromTab();
   const closingIds = new Set(matchingTabs.map(tab => tab.id));
   flushAllArticleReadPositions();
   matchingTabs.forEach(removeClosedTabPage);
@@ -5659,7 +5751,6 @@ function closeAllSettingsTabs() {
 }
 
 function closeAllToolsTabs() {
-  if (tabState.tabs.some(isAskWorkspaceTab)) detachAskPanelFromTab();
   closeAllTabsByTypes(TOOL_TAB_TYPES, '已关闭所有效率中心页面');
 }
 
@@ -5715,6 +5806,7 @@ function getOpenPageTypeLabel(type) {
     [TAB_TYPES.MCP_MANAGER]: 'MCP 服务管理',
     [TAB_TYPES.SKILL_MANAGER]: 'Skill 管理',
     [TAB_TYPES.WORKBUDDY_MANAGER]: window.StellaTaskCenter?.name || 'AI扩展任务中心',
+    [TAB_TYPES.DOCUMENT_EDITOR]: '文书编辑',
     [TAB_TYPES.RECORDING]: '会议录音',
     [TAB_TYPES.SCANNER_INBOX]: '打印机扫描盘',
     [TAB_TYPES.TEAM_EXPENSES]: '团队费用管理',
@@ -6227,6 +6319,9 @@ function initOpenPagesOverview() {
       }
     }, true);
     frameDocument.addEventListener('contextmenu', event => {
+      // The Word surface handles the live document selection, including
+      // formatted clipboard actions which cannot be inferred from window.getSelection().
+      if (frameWindow.frameElement?.matches('iframe[data-stella-editor]')) return;
       const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
       if (!target || target.closest('.stella-page-context-menu, input[type="password"], .series-table-wrap[data-series-edit-mode="true"]')) return;
       let selected = frameWindow.getSelection()?.toString() || '';
@@ -6253,6 +6348,8 @@ function initOpenPagesOverview() {
     for (let depth = 0; depth < 12; depth++) {
       target = sourceDocument.elementFromPoint(localX, localY);
       if (target?.tagName !== 'IFRAME') break;
+      // Ask the native shell to replay right/control-click into the editor.
+      if (target.matches('iframe[data-stella-editor]')) return false;
       try {
         const childDocument = target.contentDocument;
         if (!childDocument?.body) return false;
@@ -6290,6 +6387,12 @@ function initOpenPagesOverview() {
         frameDocument.__legalKbOpenPagesParentBridgeReady = true;
         installSelectionMenu(frameWindow, frameDocument);
         frameWindow.addEventListener('keydown', event => {
+          // The editor handles Find and formatting chords in its own document.
+          if (iframe.hasAttribute('data-stella-editor') && event.target?.closest?.('.docx-pages')
+              && (event.metaKey || event.ctrlKey) && event.key !== 'Meta') {
+            cancelPendingOpenPagesCommand();
+            return;
+          }
           if (window.ApexSearchShortcut?.handle(event, focusCurrentKnowledgeSearch) ||
               handleCustomShortcutEvent(event)) {
             cancelPendingOpenPagesCommand();
@@ -6310,7 +6413,7 @@ function initOpenPagesOverview() {
         frameWindow.addEventListener('blur', resetOpenPagesCommandState);
         // WebKit 给 iframe 空白处显示“在新窗口中打开帧框”。业务页自己的
         // contextmenu 优先；未处理的位置提供当前 Stella 页面的操作。
-        if (iframe.ownerDocument === document && iframe.closest('.tab-page')) {
+        if (iframe.ownerDocument === document && iframe.closest('.tab-page') && !iframe.hasAttribute('data-stella-editor')) {
           frameDocument.addEventListener('contextmenu', event => {
             if (event.defaultPrevented || event.target?.nodeType !== 1) return;
             if (event.target.closest('input, textarea, select, [contenteditable], a, iframe, .stella-page-context-menu')) return;
@@ -7517,7 +7620,7 @@ function closeStorageModal() {
 }
 
 function setStorageListFilter(filter) {
-  storageListFilter = ['all', 'cleanable', 'optional', 'system', 'tasks'].includes(filter) ? filter : 'all';
+  storageListFilter = ['all', ...Object.keys(STORAGE_GROUPS), 'tasks'].includes(filter) ? filter : 'all';
   renderStorageList();
 }
 
@@ -7648,10 +7751,10 @@ async function refreshOfflineCacheNow() {
 }
 
 const STORAGE_CACHE_TYPES = new Set(['browser_runtime_cache', 'safe_cache', 'swift_cache']);
-const STORAGE_GROUPS = {cleanable: '可清理', optional: '需确认', system: '受保护'};
+const STORAGE_GROUPS = {cleanable: '可清理', rebuildable: '可重建', optional: '手动管理', system: '系统保护'};
 
 function storageKind(item) {
-  if (item.kind === 'system' || item.kind === 'optional') return item.kind;
+  if (['system', 'optional', 'rebuildable'].includes(item.kind)) return item.kind;
   if (STORAGE_CACHE_TYPES.has(item.raw) && (!item.kind || item.kind === 'cleanable')) return 'cleanable';
   // Older services included build products in the cache subtotal.
   return ['dist', 'outputs', 'temp_files', 'node_aux', 'project_archives', 'runtime_logs',
@@ -7777,9 +7880,9 @@ function renderStorageList() {
     const kind = storageKind(item);
     const percent = item.size * 100 / total;
     const ratio = percent && percent < .1 ? '&lt;0.1%' : `${percent.toFixed(1)}%`;
-    const review = kind === 'optional' && ['uploads', 'runtime_logs', 'history_backups', 'temp_files',
+    const review = item.manual_files || kind === 'optional' && ['uploads', 'runtime_logs', 'history_backups', 'temp_files',
       'node_aux', 'project_archives', 'dist', 'review_artifacts', 'outputs'].includes(item.raw);
-    const label = kind === 'cleanable' ? '清理' : review ? '选择清理' :
+    const label = kind === 'cleanable' ? '清理' : kind === 'rebuildable' ? '查看清理' : review ? '选择清理' :
       item.raw === 'scheduled_backups' ? '管理备份' : '查看明细';
     return `<article class="storage-item st-${kind}" data-item="${index}">
       <div class="storage-item-main">
@@ -8170,7 +8273,7 @@ async function showExportFilesModal() {
   overlay.className = 'storage-export-overlay';
   overlay.innerHTML = `<section role="dialog" aria-modal="true" aria-labelledby="storage-export-title" class="storage-export-dialog">
     <div class="storage-export-head"><strong id="storage-export-title">导出文件 · 完整明细</strong><button class="storage-action-btn" data-action="close">关闭</button></div>
-    <p>包括应用打包副本、发布压缩包、验收截图、检查记录及业务导出。下载后可用本机应用查看；删除会移除本机这一份文件，已保存到其它位置的副本不受影响。应用包内文件建议按完整目录核对，避免误删仍需使用的发布副本。</p>
+    <p>包括应用打包副本、发布压缩包、验收截图、检查记录及业务导出。可预览或打开所在目录；删除会移除本机这一份文件，已保存到其它位置的副本不受影响。应用包内文件建议按完整目录核对，避免误删仍需使用的发布副本。</p>
     <div class="storage-export-toolbar"><input type="search" aria-label="搜索导出文件" placeholder="搜索文件名、路径或用途"><button class="storage-action-btn" data-action="csv">下载完整清单</button><button class="storage-action-btn" data-action="refresh">刷新</button></div>
     <div data-role="summary" role="status">正在读取完整文件列表…</div>
     <div class="storage-export-list" data-role="list"></div>
@@ -8201,7 +8304,7 @@ async function showExportFilesModal() {
     $('[data-action="csv"]').disabled = !ready || busy;
     $('[data-action="select"]').disabled = !ready || busy;
     $('[data-action="refresh"]').disabled = busy;
-    $('[data-role="list"]').innerHTML = visible.map(f => `<div class="storage-export-row"><input type="checkbox" aria-label="选择 ${escapeHtml(f.name)}" data-name="${escapeHtml(f.name)}" ${selected.has(f.name)?'checked':''} ${busy?'disabled':''}><div><strong>${escapeHtml(f.name.split('/').pop())}</strong><div class="storage-export-path">outputs/${escapeHtml(f.name)}</div><small>${escapeHtml(f.purpose)} · ${escapeHtml(f.modified)}</small></div><div><strong>${escapeHtml(f.size_fmt)}</strong><a class="storage-action-btn" href="/api/storage/exports/download?name=${encodeURIComponent(f.name)}" download>下载查看</a></div></div>`).join('') || '<p>没有匹配文件</p>';
+    $('[data-role="list"]').innerHTML = visible.map(f => `<div class="storage-export-row"><input type="checkbox" aria-label="选择 ${escapeHtml(f.name)}" data-name="${escapeHtml(f.name)}" ${selected.has(f.name)?'checked':''} ${busy?'disabled':''}><div><strong>${escapeHtml(f.name.split('/').pop())}</strong><div class="storage-export-path">outputs/${escapeHtml(f.name)}</div><small>${escapeHtml(f.purpose)} · ${escapeHtml(f.modified)}</small>${storageFileActions('outputs', f)}</div><div><strong>${escapeHtml(f.size_fmt)}</strong><a class="storage-action-btn" href="/api/storage/exports/download?name=${encodeURIComponent(f.name)}" download>下载查看</a></div></div>`).join('') || '<p>没有匹配文件</p>';
   }
   async function load() {
     try {
@@ -8302,7 +8405,7 @@ function showTemporaryFilesModal() {
         ${row.cleanable ? `<input type="checkbox" data-index="${index}" aria-label="选择 ${escapeHtml(row.name)}" ${selected.has(row.name) ? 'checked' : ''} ${busy ? 'disabled' : ''}>` : '<span aria-hidden="true">—</span>'}
         <div><strong>${escapeHtml(row.title)} · ${label}</strong><div class="storage-export-path">${escapeHtml(row.name)}</div>
         <p>${escapeHtml(row.recommendation)}</p><p>清理影响：${escapeHtml(row.impact)}</p>
-        <small>${row.count} 个文件 · 最近修改 ${escapeHtml(new Date(row.modified_at * 1000).toLocaleString('zh-CN'))}</small></div>
+        <small>${row.count} 个文件 · 最近修改 ${escapeHtml(new Date(row.modified_at * 1000).toLocaleString('zh-CN'))}</small>${storageFileActions('temp_files', row)}</div>
         <div><strong>${escapeHtml(row.size_fmt)}</strong>${row.disk_size !== row.size ? `<small>整项 ${escapeHtml(row.disk_size_fmt)}<br>含另列缓存或日志</small>` : ''}</div></label>`;
     }).join('') || '<p>没有匹配的临时文件。</p>';
     overlay.querySelector('[data-pagination]').innerHTML = `<span>${filtered.length} 项 · 第 ${page + 1} / ${pages} 页</span><button class="storage-action-btn" data-page="-1" ${page === 0 ? 'disabled' : ''}>上一页</button><button class="storage-action-btn" data-page="1" ${page + 1 === pages ? 'disabled' : ''}>下一页</button>`;
@@ -8366,23 +8469,95 @@ function showTemporaryFilesModal() {
   render(); overlay.querySelector('button')?.focus();
 }
 
+function storageFileActions(category, file) {
+  if (!file.revealable && !file.previewable) return '';
+  const name = escapeHtml(file.name.split('/').pop());
+  return `<span class="storage-file-actions" data-category="${escapeHtml(category)}" data-file-id="${escapeHtml(file.id)}"
+      data-revision="${escapeHtml(file.revision)}" data-file-name="${name}">
+    ${file.previewable ? `<button type="button" data-inspect="preview" aria-label="预览 · ${name}" onclick="inspectStorageFile(event)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>预览</button>` : ''}
+    ${file.revealable ? `<button type="button" data-inspect="reveal" aria-label="打开所在目录 · ${name}" onclick="inspectStorageFile(event)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7V5a1 1 0 0 1 1-1h6l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7Zm0 2h20"/></svg>打开所在目录</button>` : ''}
+    <span role="alert"></span>
+  </span>`;
+}
+
+function inspectStorageFile(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const trigger = event.currentTarget;
+  const group = trigger.closest('.storage-file-actions');
+  const {category, fileId: id, revision, fileName: name} = group.dataset;
+  const file = {category, id, revision};
+  const feedback = group.querySelector('[role=alert]');
+  feedback.textContent = '';
+  const folder = group.querySelector('[data-inspect=reveal]');
+  async function reveal() {
+    if (folder.disabled) return;
+    folder.disabled = true;
+    try {
+      await fetchStorageJson('/api/storage/reveal', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(file)
+      });
+    } catch (error) {
+      feedback.textContent = error.message || '无法打开所在目录，请刷新后重试。';
+    } finally {
+      folder.disabled = false;
+    }
+  }
+  if (trigger === folder) return reveal();
+  if (!window.ApexAttachmentPreview) {
+    feedback.textContent = '预览组件未加载，请刷新页面或打开所在目录。';
+    return;
+  }
+  ApexAttachmentPreview.open({url: '/api/storage/preview?' + new URLSearchParams(file),
+    name, trigger, reveal: folder ? reveal : null});
+}
+
 function showStorageFileDetails(raw, opener = document.activeElement) {
   const item = storageDataCache?.items?.find(entry => entry.raw === raw);
   if (!item) return;
-  document.getElementById('storage-file-details')?.remove();
-  const review = raw === 'review_artifacts' && item.kind !== 'system';
-  const files = item.files || [];
-  const remote = item.file_pages && !files.length;
+  if (document.getElementById('storage-file-details')) return;
+  const managed = item.manual_files || item.kind === 'rebuildable';
   const overlay = document.createElement('div');
   overlay.id = 'storage-file-details';
   overlay.className = 'storage-export-overlay';
+  overlay.innerHTML = `<section role="dialog" aria-modal="true" aria-labelledby="storage-detail-title" class="storage-export-dialog storage-details">
+    <div class="storage-export-head"><strong id="storage-detail-title">${escapeHtml(item.name)} · ${escapeHtml(item.size_fmt)}</strong>
+      <button type="button" id="storage-detail-close" class="btn-icon" aria-label="关闭明细"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
+    <div class="storage-managed"></div>
+  </section>`;
+  let busy = false;
+  const close = () => {
+    if (busy) return;
+    overlay.remove();
+    opener?.focus({preventScroll: true});
+  };
+  overlay.querySelector('#storage-detail-close').onclick = close;
+  overlay.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+    if (event.key === 'Tab') {
+      const controls = [...overlay.querySelectorAll('button:enabled,input:enabled')].filter(node => node.getClientRects().length);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault(); (event.shiftKey ? last : first).focus();
+      }
+    }
+  });
+  const host = overlay.querySelector('.storage-managed');
+  if (managed) {
+    document.body.appendChild(overlay);
+    overlay.querySelector('#storage-detail-close').focus();
+    return manageStorageFiles(host, item, close, value => { busy = value; });
+  }
+  const review = raw === 'review_artifacts' && item.kind !== 'system';
+  const files = item.files || [];
+  const remote = item.file_pages && !files.length;
   const breakdown = item.breakdown || [];
   const remainder = (item.size || 0) - breakdown.reduce((n, row) => n + row.size, 0);
   const sources = breakdown.map(row => `<span>${escapeHtml(row.name)} · ${row.count} 个 <b>${formatStorageBytes(row.size)}</b></span>`);
   if (sources.length && remainder > 0) sources.push(`<span>其余文件 <b>${formatStorageBytes(remainder)}</b></span>`);
-  overlay.innerHTML = `<section role="dialog" aria-modal="true" aria-labelledby="storage-detail-title" class="storage-export-dialog storage-details">
-    <div class="storage-export-head"><strong id="storage-detail-title">${escapeHtml(item.name)} · ${escapeHtml(item.size_fmt)}</strong>
-      <button type="button" id="storage-detail-close" class="btn-icon" aria-label="关闭明细"><i class="apex-close-icon" aria-hidden="true"></i></button></div>
+  host.outerHTML = `
     <p>${escapeHtml(item.desc)}${review ? '' : '。仅供查看。'}</p>
     ${sources.length ? `<div class="storage-sources">${sources.join('')}</div>` : ''}
     ${remote ? `<form class="storage-export-toolbar"><input type="search" placeholder="输入文件名或路径" aria-label="搜索文件名或路径" maxlength="256">
@@ -8394,29 +8569,13 @@ function showStorageFileDetails(raw, opener = document.activeElement) {
       <button type="button" class="storage-action-btn" data-page="1" disabled>下一页</button>` : ''}
       ${review ? '<button type="button" class="storage-action-btn" id="storage-detail-delete">删除所选截图</button>' : ''}
     </div>
-  </section>`;
+  `;
   const list = overlay.querySelector('[data-files]');
   const feedback = overlay.querySelector('#storage-detail-feedback');
   const search = overlay.querySelector('input[type=search]');
   const deleteButton = overlay.querySelector('#storage-detail-delete');
   const pagination = overlay.querySelectorAll('[data-page]');
-  let page = 1, term = '', busy = false, loading = false;
-  const close = () => {
-    if (busy) return;
-    overlay.remove();
-    opener?.focus({preventScroll: true});
-  };
-  overlay.querySelector('#storage-detail-close').onclick = close;
-  overlay.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-    if (event.key === 'Tab') {
-      const controls = [...overlay.querySelectorAll('button:enabled,input:enabled')];
-      const first = controls[0], last = controls[controls.length - 1];
-      if (document.activeElement === (event.shiftKey ? first : last)) {
-        event.preventDefault(); (event.shiftKey ? last : first).focus();
-      }
-    }
-  });
+  let page = 1, term = '', loading = false;
   async function load(number) {
     if (loading || busy) return;
     loading = true;
@@ -8439,9 +8598,9 @@ function showStorageFileDetails(raw, opener = document.activeElement) {
       } finally { submit.disabled = loading = false; }
     }
     page = number;
-    list.innerHTML = rows.map((file, index) => `<label>
+    list.innerHTML = rows.map((file, index) => `<div class="storage-detail-row"><label>
       ${review && file.cleanable ? `<input type="checkbox" data-index="${index}" aria-label="选择 ${escapeHtml(file.name)}">` : ''}
-      <span>${escapeHtml(file.name)}</span><b>${escapeHtml(file.size_fmt)}</b></label>`).join('') || '没有匹配文件';
+      <span>${escapeHtml(file.name)}</span><b>${escapeHtml(file.size_fmt)}</b></label>${storageFileActions(raw, file)}</div>`).join('') || '没有匹配文件';
     list.scrollTop = 0;
     if (remote || pages > 1) {
       feedback.textContent = `${count} 个文件 · ${formatStorageBytes(size)} · 第 ${page} / ${pages} 页`;
@@ -8484,6 +8643,174 @@ function showStorageFileDetails(raw, opener = document.activeElement) {
   overlay.querySelector('#storage-detail-close').focus();
 }
 
+// A selection belongs to the preview that produced its revisions. Never carry
+// hidden selections across filters, refreshes or an unsuccessful deletion.
+async function manageStorageFiles(host, item, close, setBusy) {
+  const category = item.raw;
+  const rebuild = item.kind === 'rebuildable';
+  const backup = ['private_backups', 'maintenance_backups'].includes(category);
+  const find = selector => host.querySelector(selector);
+  const retry = message => {
+    host.innerHTML = `<p role="alert">${escapeHtml(message)}</p>
+      <button type="button" class="storage-action-btn">重新读取明细</button>`;
+    find('button').onclick = () => manageStorageFiles(host, item, close, setBusy);
+    find('button').focus();
+  };
+  host.innerHTML = '<p role="status">正在读取明细…</p>';
+  let preview;
+  try {
+    preview = await fetchStorageJson('/api/storage/files?' + new URLSearchParams({category, manage: 'true'}));
+  } catch (error) {
+    if (host.isConnected) retry(error.message);
+    return;
+  }
+  if (!host.isConnected) return;
+  if (preview.blocked_reason) {
+    retry(preview.blocked_reason);
+    return;
+  }
+  const files = preview.files || [];
+  const sources = new Map();
+  if (category === 'private_backups') {
+    for (const file of files) sources.set(file.group, (sources.get(file.group) || 0) + file.size);
+  }
+  const warning = rebuild ? preview.warning : backup
+    ? '删除后无法再用所选备份恢复数据。请确认其他备份可用，或已不再需要这些历史版本。'
+    : '所选文件将永久删除，关联记录可能无法再打开原文件。请确认已另存所需材料。';
+  const day = row => {
+    if (row.backup_time) return row.backup_time.slice(0, 10);
+    const local = new Date(row.mtime * 1000);
+    return [local.getFullYear(), String(local.getMonth() + 1).padStart(2, '0'), String(local.getDate()).padStart(2, '0')].join('-');
+  };
+  host.innerHTML = `
+    <p data-note></p>
+    <div class="storage-manual-filters">
+      ${sources.size > 1 ? `<div class="storage-manual-groups" role="group" aria-label="按来源筛选">
+        ${[...sources].sort((a,b) => b[1]-a[1]).map(([name, size]) =>
+          `<button type="button" class="storage-tab" aria-pressed="false" data-group="${escapeHtml(name)}">${escapeHtml(name)} · ${formatStorageBytes(size)}</button>`).join('')}
+      </div>` : ''}
+      <input type="search" aria-label="搜索文件名或来源" placeholder="搜索文件名或来源">
+      <label>起始日期<span><input type="date" aria-label="起始日期"><span aria-hidden="true">不限</span></span></label>
+      <label>至<span><input type="date" aria-label="结束日期"><span aria-hidden="true">不限</span></span></label>
+    </div>
+    <div class="storage-export-toolbar">
+      <button type="button" class="storage-action-btn" data-all>全选筛选结果</button>
+      <span data-count></span>
+      <button type="button" class="storage-action-btn" data-prev>上一页</button>
+      <button type="button" class="storage-action-btn" data-next>下一页</button>
+    </div>
+    <div class="storage-export-list" data-files></div>
+    <div class="storage-export-toolbar">
+      <span role="status" data-summary></span>
+      <button type="button" class="storage-action-btn" data-action="delete"></button>
+      <button type="button" class="storage-action-btn" data-back>返回修改</button>
+    </div>`;
+  const list = find('[data-files]'), note = find('[data-note]'), filters = find('.storage-manual-filters');
+  const [search, start, end] = filters.querySelectorAll('input');
+  const all = find('[data-all]'), back = find('[data-back]'), action = find('[data-action=delete]');
+  const prev = find('[data-prev]'), next = find('[data-next]');
+  let matches = files, page = 0, reviewing = false;
+  const selected = new Set();
+  const total = rows => formatStorageBytes(rows.reduce((sum, row) => sum + row.size, 0));
+  function update() {
+    const chosen = rebuild ? files : [...selected];
+    all.disabled = !matches.some(row => row.cleanable);
+    all.textContent = selected.size && matches.every(row => !row.cleanable || selected.has(row)) ? '取消全选' : '全选筛选结果';
+    action.disabled = !chosen.length || (rebuild && !preview.revision);
+    find('[data-summary]').textContent = rebuild ? `当前占用 ${formatStorageBytes(preview.size)}` :
+      `已选 ${chosen.length} 项 · ${total(chosen)}`;
+  }
+  function render() {
+    const rows = reviewing && !rebuild ? matches.filter(row => selected.has(row)) : matches;
+    const pages = Math.max(1, Math.ceil(rows.length / 50));
+    filters.hidden = all.hidden = reviewing || rebuild;
+    back.hidden = !reviewing;
+    action.textContent = reviewing ? (rebuild ? '确认清理' : '确认永久删除') : (rebuild ? '清理前核对' : '核对所选');
+    note.textContent = reviewing || rebuild ? warning :
+      (backup ? '按备份日期筛选，日期不明时采用修改时间。数据库与配套日志一起管理。' : item.desc + '。按修改日期筛选。') + '更改筛选条件会清空勾选。';
+    note.classList.toggle('storage-confirm-note', reviewing);
+    prev.hidden = next.hidden = pages === 1;
+    prev.disabled = page === 0;
+    next.disabled = page + 1 >= pages;
+    find('[data-count]').hidden = rebuild;
+    find('[data-count]').textContent = `${rows.length} 项 · ${total(rows)}` + (pages > 1 ? ` · 第 ${page+1}/${pages} 页` : '');
+    list.innerHTML = rows.slice(page * 50, page * 50 + 50).map((row, i) => {
+      const time = row.backup_time ? '备份于 ' + row.backup_time :
+        row.mtime ? '修改于 ' + day(row) + ' ' + new Date(row.mtime * 1000).toTimeString().slice(0, 5) : '';
+      const subtitle = (backup || rebuild ? [row.group, row.reason, time, row.blocked_reason] :
+        [time, row.blocked_reason]).filter(Boolean).join(' · ');
+      return `<div class="storage-detail-row"><label>${!reviewing && row.cleanable && !rebuild ? `<input type="checkbox" data-row="${page * 50 + i}" ${selected.has(row) ? 'checked' : ''}>` : ''}
+        <span>${escapeHtml(row.name)}<small>${escapeHtml(subtitle)}</small></span><b>${formatStorageBytes(row.size)}</b></label>${storageFileActions(category, row)}</div>`;
+    }).join('') || '<p>没有匹配的文件</p>';
+    list.scrollTop = 0;
+    update();
+  }
+  let group = '';
+  for (const button of filters.querySelectorAll('[data-group]')) {
+    button.onclick = () => {
+      group = group === button.dataset.group ? '' : button.dataset.group;
+      for (const tab of filters.querySelectorAll('[data-group]')) {
+        tab.setAttribute('aria-pressed', String(tab.dataset.group === group));
+      }
+      filterRows();
+    };
+  }
+  filters.oninput = filterRows;
+  function filterRows() {
+    for (const input of [start, end]) input.nextElementSibling.hidden = !!input.value;
+    selected.clear();
+    const term = search.value.trim().toLowerCase();
+    matches = files.filter(row => (!group || row.group === group) && (!term || [row.name, row.group, row.reason].join(' ').toLowerCase().includes(term)) &&
+      (!start.value || day(row) >= start.value) && (!end.value || day(row) <= end.value));
+    page = 0;
+    render();
+    if (start.value && end.value && end.value < start.value) note.textContent = '结束日期不能早于开始日期。';
+  }
+  list.onchange = event => {
+    const row = matches[Number(event.target.dataset.row)];
+    if (event.target.checked) selected.add(row);
+    else selected.delete(row);
+    update();
+  };
+  all.onclick = () => {
+    const eligible = matches.filter(row => row.cleanable);
+    if (eligible.length === selected.size) selected.clear();
+    else eligible.forEach(row => selected.add(row));
+    render();
+  };
+  prev.onclick = () => { page--; render(); };
+  next.onclick = () => { page++; render(); };
+  back.onclick = () => { reviewing = false; page = 0; render(); action.focus(); };
+  action.onclick = async () => {
+    if (!reviewing) {
+      reviewing = true;
+      page = 0;
+      render();
+      back.focus();
+      return;
+    }
+    const body = rebuild ? {type: 'rebuildable', category, revision: preview.revision} :
+      {type: 'manual_files', category, files: [...selected].map(({id, revision}) => ({id, revision}))};
+    setBusy(true);
+    host.innerHTML = '<p role="status">正在核对并清理…</p>';
+    try {
+      const result = await fetchStorageJson('/api/storage/cleanup', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+      });
+      if (!result.ok) throw new Error(result.message || '未能完成清理。');
+      setBusy(false);
+      close();
+      if (typeof showToast === 'function') showToast(result.message || '清理完成', 'success');
+    } catch (error) {
+      retry(error.message);
+    } finally {
+      setBusy(false);
+      refreshStorageAfterCleanup();
+    }
+  };
+  render();
+}
+
 function showHistoryBackupsModal() {
   fetchStorageJson('/api/storage/history-backups')
     .then(data => {
@@ -8515,6 +8842,7 @@ function renderHistoryBackupsModal(files, data = {}) {
             <strong style="color:var(--text)">保留建议：</strong>${escapeHtml(f.retention_note || f.cleanup_note || '删除后不影响当前知识库运行，但会少一个回滚快照。')}
           </div>
           <small class="backup-original-name">原始文件名 ${escapeHtml(f.name)}</small>
+          ${storageFileActions('history_backups', f)}
         </div>
         <span style="font-size:13px;color:var(--text-muted);font-weight:800;white-space:nowrap">${escapeHtml(f.size_fmt || '')}</span>
       </div>`;
@@ -8638,11 +8966,12 @@ function renderUploadFilesModal(files) {
       : '<span class="upload-unlinked-badge">未关联</span>';
     const ambiguousBadge = f.association_ambiguous ? '<span class="upload-ambiguous-badge">重名待确认</span>' : '';
     return `
-    <div class="upload-file-item" data-path="${escapeHtml(f.path)}" data-name="${displayName.toLowerCase()}" style="display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;cursor:pointer;transition:background .2s" onclick="if(event.target.tagName!=='INPUT') this.querySelector('.file-checkbox').click()" onmouseover="this.style.background='rgba(var(--kb-theme-rgb), .06)'" onmouseout="this.style.background='transparent'">
+    <div class="upload-file-item" data-path="${escapeHtml(f.path)}" data-name="${displayName.toLowerCase()}" style="display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;cursor:pointer;transition:background .2s" onclick="if(!event.target.closest('input,.storage-file-actions')) this.querySelector('.file-checkbox').click()" onmouseover="this.style.background='rgba(var(--kb-theme-rgb), .06)'" onmouseout="this.style.background='transparent'">
       <input type="checkbox" class="file-checkbox" data-path="${escapeHtml(f.path)}" style="width:18px;height:18px;cursor:pointer;accent-color:var(--kb-theme-ink);flex-shrink:0">
       <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px" title="${displayName}">${namePart}</span>
       ${folderChip}
       ${linkedBadge}${ambiguousBadge}
+      ${storageFileActions('uploads', f)}
       <span style="font-size:12px;color:var(--text-muted);flex-shrink:0;margin-left:8px">${escapeHtml(f.size_fmt)}</span>
     </div>`;
   }).join('');
@@ -8792,6 +9121,7 @@ function renderRuntimeLogsModal(files, data = {}) {
         <div style="font-size:13px;line-height:1.55;color:var(--text-muted)">
           <strong style="color:var(--text)">清理影响：</strong>${escapeHtml(f.cleanup_note || '只清空历史日志内容，不影响知识库数据。')}
         </div>
+        ${storageFileActions('runtime_logs', f)}
         ${String(f.name || '').endsWith('bridge.log') ? `
           <button type="button" data-bridge-log-sections="1" onclick="showBridgeLogSectionsModal(event)" style="margin-top:10px;padding:8px 12px;border-radius:8px;border:1px solid var(--kb-theme-ink);background:rgba(var(--kb-theme-rgb), .06);color:var(--kb-theme-ink);cursor:pointer;font-size:13px;font-weight:700">
             细分清理 bridge.log
@@ -11668,6 +11998,10 @@ function escapeAttr(str) {
 function sanitizeBodyHtml(html, {asTemplate = false} = {}) {
   const inert = document.createElement('template');
   inert.innerHTML = html;
+  return sanitizeBodyTemplate(inert, asTemplate);
+}
+
+function sanitizeBodyTemplate(inert, asTemplate) {
   const tmp = inert.content;
   const readerClasses = ['body-web-reader-column', 'body-web-legacy-scroll', 'body-web-legacy-scroll-cue', 'body-web-scroll-heading-color'];
   tmp.querySelectorAll(readerClasses.map(name => `.${name}`).join(',')).forEach(node => node.classList.remove(...readerClasses));
@@ -21660,13 +21994,7 @@ async function createBlankArticle() {
     loadStats();
     loadArticles().catch(() => { /* the open article remains usable if list refresh is temporarily unavailable */ });
     const tab = tabState.tabs.find(item => item.type === TAB_TYPES.ARTICLE && Number(item.data?.articleId) === Number(result.id));
-    const startEditing = () => {
-      if (!tab) return;
-      const article = tab.data?.article;
-      if (article) { state.currentArticle = article; openEditBodyModalInTab(tab.id); }
-      else window.setTimeout(startEditing, 80);
-    };
-    startEditing();
+    if (tab) await openEditBodyModalInTab(tab.id);
   } catch (error) {
     showToast(`创建空白知识失败：${error.message || '请稍后重试'}`, 'error');
   } finally {
@@ -23336,6 +23664,7 @@ let shortcutBulkFrom = 'alt', shortcutBulkTo = SHORTCUT_WINDOWS ? 'ctrl' : 'meta
 const SHORTCUT_CONTEXTUAL_TAB_TYPES = new Set([
   TAB_TYPES.MAIN,
   TAB_TYPES.ARTICLE,
+  TAB_TYPES.DOCUMENT_EDITOR,
   TAB_TYPES.CASE_FILES,
   TAB_TYPES.RESEARCH_PROJECTS, // retired page; legacy shortcuts must not reopen it
   TAB_TYPES.EXTERNAL,
@@ -23582,7 +23911,11 @@ function handleCustomShortcutEvent(event) {
 window.stellaHandleNativeReloadShortcut = function () {
   let target = document.activeElement;
   try {
-    while (target?.tagName === 'IFRAME' && target.contentDocument?.activeElement) target = target.contentDocument.activeElement;
+    while (target?.tagName === 'IFRAME' && target.contentDocument?.activeElement) {
+      // macOS dispatches ⌘R to the application before WebKit sees keydown.
+      if (target.hasAttribute('data-stella-editor') && target.stellaDocument?.alignRight?.()) return true;
+      target = target.contentDocument.activeElement;
+    }
   } catch (_) { /* An inaccessible frame is not an editable target we can inspect. */ }
   return handleCustomShortcutEvent({
     code: 'KeyR', key: 'r', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false,
@@ -24570,6 +24903,9 @@ function _persistActiveBodyEditorSession() {
     ...existing,
     articleId: Number(_bodyEditorArticleId),
     tabId: _bodyEditorReturnContext?.tabId || existing.tabId || '',
+    context: _bodyEditorReturnContext,
+    editRevision: _bodyEditorEditRevision,
+    isWebArticle: _bodyEditorIsWebArticle,
     html: _bodyEditorContentHtml(),
     title: $('body-editor-document-title')?.value || '未命名知识',
     initialHtml: _bodyEditorInitialHtml,
@@ -24577,8 +24913,6 @@ function _persistActiveBodyEditorSession() {
     serverContent: _bodyEditorServerContent,
     initialMargins: _bodyEditorInitialMargins,
     dirty: _bodyEditorDirty,
-    scrollTop: $('content-editor-wrapper')?.scrollTop || 0,
-    pageMode: _bodyEditorPageMode,
     margins: { ..._bodyEditorMargins },
   });
 }
@@ -24588,35 +24922,44 @@ function _suspendBodyEditorForTabSwitch(targetTabId) {
   const currentTabId = _bodyEditorReturnContext?.tabId;
   if (currentTabId && currentTabId !== targetTabId) {
     if (_bodyEditorRecordSession) { closeEditBodyModal(true); return; }
+    // The frame serializes the DOCX and uploads new images before saveBody
+    // can take its lock. Keep the owning tab active during both phases.
+    if (_bodyEditorReturnContext.word && (_bodyEditorSaving || _bodyEditorReturnContext.word.isSaving?.())) {
+      showToast('正在保存文章，请稍后再切换标签');
+      return false;
+    }
     _persistActiveBodyEditorSession();
+    _bodyEditorReturnContext.word?.visible(false);
     closeBodyEditorNoteComposer(); _hideBodyEditorSelectionMenu();
     $('edit-body-modal').classList.remove('open');
   }
 }
 
 function _resumeBodyEditorForActiveTab() {
-  if (_bodyEditorSaving) return;
+  if (_bodyEditorSaving || $('edit-body-modal')?.classList.contains('open')) return;
   const tab = tabState.tabs.find(item => item.id === tabState.activeTabId && item.type === TAB_TYPES.ARTICLE);
-  const session = tab ? _bodyEditorSessions.get(Number(tab.data?.articleId || 0)) : null;
-  if (!session) return;
+  const session = tab ? _bodyEditorSessions.get(Number(tab.data?.articleId || 0))
+    : [..._bodyEditorSessions.values()].find(s => s.tabId === tabState.activeTabId);
+  if (!session || session.tabId !== tabState.activeTabId) return;
   _bodyEditorArticleId = session.articleId;
   _bodyEditorInitialHtml = session.initialHtml;
   _bodyEditorInitialTitle = session.initialTitle;
   _bodyEditorServerContent = session.serverContent;
   _bodyEditorInitialMargins = session.initialMargins;
-  _bodyEditorEditRevision = 0;
-  _bodyEditorLayoutPromise = Promise.resolve();
+  _bodyEditorEditRevision = session.editRevision;
+  _bodyEditorIsWebArticle = session.isWebArticle;
+  _bodyEditorLayoutPromise = session.context.layout;
   _bodyEditorDirty = session.dirty;
-  _bodyEditorReturnContext = { type: 'tab', tabId: tab.id, articleId: session.articleId, openAnchor: null };
+  // The Word save callback is bound to this exact context and edit revision.
+  _bodyEditorReturnContext = session.context;
+  _bodyEditorSavedRange = _bodyEditorActiveBlock = null;
   $('body-editor').innerHTML = session.html;
   _normalizeBodyEditorLists();
-  _bodyEditorPageMode = session.pageMode || _bodyEditorPageMode;
   _bodyEditorMargins = { ..._bodyEditorMargins, ...(session.margins || {}) };
   $('body-editor-document-title').value = session.title;
   $('edit-body-modal').classList.add('open');
-  _updateBodyEditorSaveState(session.dirty ? '本地草稿，尚未保存' : '正文已载入', session.dirty ? 'dirty' : 'saved');
-  updateBodyEditorMetrics(); updateBodyEditorOutline(); _applyBodyEditorPageGeometry();
-  requestAnimationFrame(() => { $('content-editor-wrapper').scrollTop = session.scrollTop || 0; });
+  if (session.context.word) session.context.word.visible(true);
+  else openArticleWordEditor(); // Switched away before the module or page margins arrived.
 }
 
 function _bodyEditorAnchorBlocks(root) {
@@ -24768,29 +25111,25 @@ function _restoreReadingToClosingEditorPosition(context, editorAnchor) {
   }));
 }
 
-function enableEditBody(article = state.currentArticle, returnContext = null, recordSession = null) {
+async function enableEditBody(article = state.currentArticle, returnContext = null, recordSession = null) {
   if (_bodyEditorSaving) { showToast('正文正在保存，请稍候'); return; }
   if (!article?.id) return;
+  const modal = $('edit-body-modal');
+  if (modal.classList.contains('open')) return;
   if (!recordSession && /\.xlsx?$/i.test(article.source_filename || article.source_localpath || '')) {
     const frame = [...document.querySelectorAll('iframe.article-workbook-frame')].find(item => Number(item.dataset.articleId) === Number(article.id));
     frame?.scrollIntoView({block:'center'}); frame?.focus();
     showToast('请在电子表格中编辑并点击保存修改'); return;
   }
 
-  if (returnContext) {
-    _bodyEditorReturnContext = returnContext;
-  } else if (!_bodyEditorReturnContext || _bodyEditorReturnContext.articleId !== Number(article.id)) {
-    _bodyEditorReturnContext = _createBodyEditorReturnContext('detail', '', article.id);
+  const existing = !recordSession && _bodyEditorSessions.get(Number(article.id));
+  if (existing) {
+    switchTab(existing.tabId);
+    return;
   }
 
-  _bodyEditorRecordSession = recordSession;
-  $('edit-body-modal').classList.toggle('record-editor', !!recordSession);
-  const saveLabel = document.querySelector('#edit-body-modal .editor-save-btn span');
-  if (saveLabel) saveLabel.textContent = recordSession ? '应用格式' : '保存正文';
+  const context = returnContext || _createBodyEditorReturnContext('detail', tabState.activeTabId, article.id);
   const raw = article.content || '';
-  _bodyEditorServerContent = raw;
-  _bodyEditorIsWebArticle = article.source_type === 'url';
-  _readStoredBodyEditorPageSettings();
 
   // 编辑页和阅读页使用同一条正文转换链。无论正文来自手动创建、网页抓取、
   // 文件导入还是历史纯文本，目录、章节标题和段落结构都保持一致。
@@ -24800,35 +25139,48 @@ function enableEditBody(article = state.currentArticle, returnContext = null, re
       : enhanceArticleTocHtml(editableSource, article.source_type === 'url').html);
   if (!editorHtml.trim()) editorHtml = '<p><br></p>';
 
+  // 旧版留下的本机草稿仍可直接在 Word 恢复。仅明确保存才更新原文。
+  let draft;
+  if (!recordSession) {
+    try { draft = JSON.parse(localStorage.getItem(`legal_kb_body_draft_${article.id}`)); }
+    catch (_) { /* ignore unavailable or invalid local draft */ }
+    if (draft?.html && draft.html !== editorHtml) {
+      const restore = await confirmArticleTrashAction('恢复本机草稿？', draft.baseContent === raw
+        ? '这篇文章有未保存的本机草稿。'
+        : '原文已更新。请先核对旧草稿，保存后将覆盖当前版本。', '恢复草稿', false, {cancelLabel:'打开原文'});
+      if (modal.classList.contains('open') || tabState.activeTabId !== context.tabId) return;
+      if (!restore) draft = null;
+    } else draft = null;
+  }
+  _bodyEditorReturnContext = context;
+  _bodyEditorRecordSession = recordSession;
   _bodyEditorArticleId = article.id;
-  const resumed = recordSession ? null : _bodyEditorSessions.get(Number(article.id));
-  if (resumed) editorHtml = resumed.html;
-  if (resumed?.pageMode) _bodyEditorPageMode = resumed.pageMode;
-  if (resumed?.margins) _bodyEditorMargins = { ..._bodyEditorMargins, ...resumed.margins };
-  _bodyEditorInitialHtml = resumed?.initialHtml || editorHtml;
-  _bodyEditorInitialTitle = resumed?.initialTitle || (article.title || '未命名知识');
-  if (resumed?.serverContent !== undefined) _bodyEditorServerContent = resumed.serverContent;
-  _bodyEditorDirty = Boolean(resumed?.dirty);
-  _bodyEditorEditRevision = 0;
-  _bodyEditorInitialMargins = resumed?.initialMargins || { ..._bodyEditorMargins };
-
-  // 若上次意外退出留下了本地草稿，允许继续编辑，避免长文丢失。
-  try {
-    const draft = JSON.parse(localStorage.getItem(_getBodyEditorDraftKey()) || 'null');
-    const stale = draft?.baseContent === undefined || draft.baseContent !== raw;
-    const message = stale
-      ? '这篇文章在草稿创建后已更新。恢复旧草稿将覆盖新版本，请先核对内容。仍要恢复吗？'
-      : '检测到这篇文章有未保存的本地草稿，是否继续编辑该草稿？';
-    if (!recordSession && draft?.html && draft.html !== editorHtml && confirm(message)) {
-      editorHtml = draft.html;
-      if (draft.margins) _bodyEditorMargins = { ..._bodyEditorMargins, ...draft.margins };
-      _bodyEditorDirty = true;
-      _bodyEditorEditRevision = 1;
-    }
-  } catch (_) { /* ignore unavailable or invalid local draft */ }
-
-  const modal = $('edit-body-modal');
+  _bodyEditorServerContent = raw;
+  _bodyEditorIsWebArticle = article.source_type === 'url';
+  _bodyEditorInitialHtml = editorHtml;
+  _bodyEditorInitialTitle = article.title || '未命名知识';
+  _bodyEditorDirty = Boolean(draft);
+  _bodyEditorEditRevision = draft ? 1 : 0;
+  _readStoredBodyEditorPageSettings();
+  _bodyEditorInitialMargins = { ..._bodyEditorMargins };
+  if (draft?.margins) _bodyEditorMargins = { ..._bodyEditorMargins, ...draft.margins };
+  modal.classList.toggle('record-editor', !!recordSession);
   modal.classList.add('open');
+  $('body-editor').innerHTML = draft ? sanitizeBodyHtml(draft.html) : editorHtml;
+  _normalizeBodyEditorLists();
+  _ensureBodyEditorBlockStructure();
+  if (!_bodyEditorDirty) _bodyEditorInitialHtml = _bodyEditorContentHtml();
+  _bodyEditorSavedRange = _bodyEditorActiveBlock = null;
+  $('body-editor-document-title').value = _bodyEditorInitialTitle;
+  if (!recordSession) {
+    context.opener = document.activeElement;
+    context.layout = _bodyEditorLayoutPromise = apiFetch(`/api/articles/${article.id}/editor-layout`)
+      .catch(() => null); // Without a saved layout, use the current page defaults.
+    return openArticleWordEditor();
+  }
+
+  _bodyEditorLayoutPromise = Promise.resolve();
+  modal.querySelector('.editor-save-btn span').textContent = '应用格式';
   modal.querySelector('.body-editor-modal')?.classList.remove('focus-mode');
   modal.querySelector('.body-editor-modal')?.classList.toggle('outline-hidden', window.innerWidth <= 760);
   syncBodyEditorViewButtons();
@@ -24838,36 +25190,14 @@ function enableEditBody(article = state.currentArticle, returnContext = null, re
   // 设置段落分隔符为 <p>（确保 Enter 键插入 <p> 而非 <div>/<br>）
   document.execCommand('defaultParagraphSeparator', false, 'p');
 
-  $('body-editor').innerHTML = editorHtml;
-  _normalizeBodyEditorLists();
-  if (!_bodyEditorDirty) _bodyEditorInitialHtml = _bodyEditorContentHtml();
-  _ensureBodyEditorBlockStructure();
-  _bodyEditorSavedRange = null;
   _bodyEditorActiveBlock = $('body-editor').querySelector('p,div,li,h1,h2,h3,h4,blockquote');
   $('body-editor').scrollTop = 0;
   if ($('content-editor-wrapper')) $('content-editor-wrapper').scrollTop = 0;
   $('body-editor').focus();
 
-  const title = resumed?.title || article.title || '未命名知识';
-  if ($('body-editor-document-title')) $('body-editor-document-title').value = title;
-  _updateBodyEditorSaveState(_bodyEditorDirty ? '草稿已恢复，尚未保存' : '正文已载入', _bodyEditorDirty ? 'dirty' : 'saved');
   updateBodyEditorMetrics();
   updateBodyEditorOutline();
   _applyBodyEditorPageGeometry();
-  if (!resumed && !recordSession) {
-    const openingArticleId = Number(article.id);
-    _bodyEditorLayoutPromise = apiFetch(`/api/articles/${openingArticleId}/editor-layout`).then(layout => {
-      if (Number(_bodyEditorArticleId) !== openingArticleId) return;
-      const margins = layout?.margins;
-      if (!margins) return;
-      _bodyEditorInitialMargins = { ...margins };
-      if (_bodyEditorEditRevision === 0) _bodyEditorMargins = { ...margins };
-      _applyBodyEditorPageGeometry();
-      _bodyEditorDirty = _bodyEditorHasChanges();
-    }).catch(() => { /* keep the visible defaults if the service is unavailable */ });
-  } else {
-    _bodyEditorLayoutPromise = Promise.resolve();
-  }
   _restoreEditorToOpeningReadingPosition();
 
   // 关键：阻止工具栏按钮点击时编辑器失焦（保持选区）
@@ -25037,27 +25367,29 @@ function _handleBodyEditorPaste(event) {
 
 function closeEditBodyModal(force = false) {
   if (_bodyEditorSaving && !force) { showToast('正文正在保存，请稍候'); return; }
-  if (!_bodyEditorRecordSession && !force && _bodyEditorDirty && !confirm('正文还有未保存的更改。确定退出编辑吗？本地草稿会继续保留。')) return;
-  if (!_bodyEditorRecordSession && !force && _bodyEditorDirty) {
-    try { localStorage.setItem(_getBodyEditorDraftKey(), JSON.stringify({ html: _bodyEditorContentHtml(), baseContent: _bodyEditorServerContent, margins: _bodyEditorMargins, savedAt: Date.now() })); } catch (_) { /* ignore */ }
-  }
+  // Word owns its discard decision. An outer close must never commit or discard
+  // the HTML used to measure the original document in place of the live draft.
+  const returnContext = _bodyEditorReturnContext;
+  if (returnContext?.word?.hasChanges()) { showToast('请先保存文章，或在 Word 编辑器中关闭并放弃修改。'); return; }
+  returnContext?.word?.dispose();
   window.clearTimeout(_bodyEditorDraftTimer);
   window.clearTimeout(_bodyEditorPaginationTimer);
   cancelAnimationFrame(_bodyEditorPaginationFrame);
   _bodyEditorComposing = false;
-  const returnContext = _bodyEditorReturnContext;
-  const editorAnchor = _captureBodyEditorScrollAnchor($('body-editor'), $('content-editor-wrapper'));
+  const editorAnchor = _bodyEditorRecordSession
+    ? _captureBodyEditorScrollAnchor($('body-editor'), $('content-editor-wrapper')) : returnContext?.openAnchor;
   _bodyEditorSavedRange = null;
   _bodyEditorActiveBlock = null;
   _deactivateFormatPainter();
   closeBodyEditorNoteComposer(); _hideBodyEditorSelectionMenu();
   $('edit-body-modal').classList.remove('open');
-  if (force || !_bodyEditorDirty) _bodyEditorSessions.delete(Number(_bodyEditorArticleId));
+  _bodyEditorSessions.delete(Number(_bodyEditorArticleId));
   _bodyEditorReturnContext = null;
   const recordSession = _bodyEditorRecordSession;
   _bodyEditorRecordSession = null;
   modalRecordCleanup(recordSession, editorAnchor);
   _restoreReadingToClosingEditorPosition(returnContext, editorAnchor);
+  if (returnContext?.opener?.isConnected) returnContext.opener.focus({preventScroll:true});
 }
 
 function _getBodyEditorDraftKey() {
@@ -25176,10 +25508,7 @@ function updateBodyEditorMetrics() {
   if ($('body-editor-reading-time')) $('body-editor-reading-time').textContent = `约 ${readingMinutes} 分钟阅读`;
 }
 
-function updateBodyEditorOutline() {
-  const editor = $('body-editor');
-  const list = $('body-editor-outline-list');
-  if (!editor || !list) return;
+function _bodyEditorHeadings(editor) {
   const headings = [];
   for (const node of editor.querySelectorAll(
     '.body-web-import, h1, h2, h3, h4, h5, h6, p.body-heading, p.body-heading-secondary, p.body-label-heading'
@@ -25194,7 +25523,14 @@ function updateBodyEditorOutline() {
     const level = node.tagName === 'P' ? (node.classList.contains('body-heading') ? 1 : 2) : Number(node.tagName.slice(1));
     headings.push({ node, text, level });
   }
+  return headings;
+}
 
+function updateBodyEditorOutline() {
+  const editor = $('body-editor');
+  const list = $('body-editor-outline-list');
+  if (!editor || !list) return;
+  const headings = _bodyEditorHeadings(editor);
   $('body-editor-heading-count').textContent = headings.length + ' 个标题';
   // 把定位目标留在导航按钮上。给正文写入临时序号会误触发草稿变更并污染导出。
   const fragment = document.createDocumentFragment();
@@ -25537,6 +25873,7 @@ function _toggleBodyEditorList(listTag) {
 
 function _handleBodyEditorKeydown(event) {
   if (!$('edit-body-modal')?.classList.contains('open')) return;
+  if (!_bodyEditorRecordSession) return;
   const mod = event.metaKey || event.ctrlKey;
   const key = String(event.key || '').toLowerCase();
 
@@ -25552,13 +25889,7 @@ function _handleBodyEditorKeydown(event) {
     return;
   }
 
-  if ((event.ctrlKey && key === 'tab') || (event.metaKey && event.shiftKey && ['[', ']'].includes(key))) {
-    const ordered = ['main', ...tabState.tabs.map(tab => tab.id)];
-    const current = Math.max(0, ordered.indexOf(tabState.activeTabId));
-    const backwards = event.shiftKey && (key === 'tab' || key === '[');
-    const next = (current + (backwards ? -1 : 1) + ordered.length) % ordered.length;
-    event.preventDefault(); event.stopImmediatePropagation(); switchTab(ordered[next]); return;
-  }
+  if (handleEditorTabSwitch(event)) return;
 
   if (event.key === 'Enter' && !mod && !event.altKey && !event.shiftKey
       && $('body-editor')?.contains(event.target)
@@ -25824,6 +26155,114 @@ function applyIndentValue(value) {
     block.style.textIndent = `${amount}em`; block.style.paddingLeft = '';
   });
   editor.focus(); _onBodyEditorInput();
+}
+
+// Refresh the original HTML and conflict baseline only after save succeeds.
+function _setBodyEditorWordContent({html, title, margins}) {
+  $('body-editor').innerHTML = sanitizeBodyHtml(html);
+  $('body-editor-document-title').value = title;
+  _bodyEditorMargins = { ...margins };
+  _bodyEditorSavedRange = _bodyEditorActiveBlock = null;
+  _normalizeBodyEditorLists();
+}
+
+function _articleWordContext(tab) {
+  const context = _bodyEditorReturnContext?.tabId === tab.id
+    ? _bodyEditorReturnContext : _bodyEditorSessions.get(Number(tab.data?.articleId))?.context;
+  return context?.type === 'tab' && context.tabId === tab.id ? context : null;
+}
+
+async function openArticleWordEditor() {
+  const id = Number(_bodyEditorArticleId);
+  const context = _bodyEditorReturnContext;
+  const current = () => id && context && !_bodyEditorRecordSession && !_bodyEditorSaving
+    && id === Number(_bodyEditorArticleId) && context === _bodyEditorReturnContext
+    && $('edit-body-modal').classList.contains('open');
+  if (!current() || context.word) return;
+  const failed = message => {
+    if (current()) closeEditBodyModal(true);
+    else if (_bodyEditorSessions.get(id)?.context === context) _bodyEditorSessions.delete(id);
+    else return;
+    showToast(message, 'error');
+  };
+  document.querySelector('#edit-body-modal .article-word-loading button').focus({preventScroll:true});
+  try {
+    const [{openEditor}, layout] = await Promise.all([import('/static/document-editor-host.js'), context.layout]);
+    if (!current() || context.word) return;
+    if (layout?.margins) {
+      _bodyEditorInitialMargins = { ...layout.margins };
+      if (!_bodyEditorDirty) _bodyEditorMargins = { ...layout.margins };
+    }
+    const {html, styles} = _articleWordSource();
+    const title = $('body-editor-document-title').value;
+    const margins = { ..._bodyEditorMargins };
+    let revision = _bodyEditorEditRevision;
+    // A title-only save must not rewrite the original article as reader HTML.
+    let lastBody = !_bodyEditorDirty && _bodyEditorServerContent?.trim() ? html : null;
+    context.word = openEditor({
+      article: {
+        id, title, html, styles, margins, dirty: _bodyEditorDirty,
+        async save(word) {
+          if (!current() || revision !== _bodyEditorEditRevision) {
+            throw Error('文章编辑状态已变化，请先导出 DOCX 保留修改。');
+          }
+          if (!await saveBody({closeAfter: false, word, keepBody: word.html === lastBody})) throw Error('正文未保存，请稍后重试。');
+          if (!current()) throw Error('文章已关闭，请重新打开检查保存结果。');
+          revision = _bodyEditorEditRevision;
+          lastBody = word.html;
+          return _bodyEditorInitialTitle;
+        },
+        onKeydown: context.type === 'tab' ? handleEditorTabSwitch : null,
+        disposed() { delete context.word; },
+        close() { if (current()) closeEditBodyModal(true); },
+      },
+      onError: failed,
+    });
+    if (!context.word) throw Error('未能打开文章编辑器，请关闭其他编辑窗口后重试。');
+    return true;
+  } catch (error) {
+    failed(error.message || '未能打开 Word 编辑器，请稍后重试。');
+    return false;
+  }
+}
+
+// Read computed values from the live page exactly once. Pair the nodes *before*
+// removing spacers and reader-only elements, then send styles separately so
+// theme colors and measured dimensions never become the article's source HTML.
+function _articleWordSource() {
+  const editor = $('body-editor');
+  const copy = document.createElement('template');
+  const clone = copy.content.ownerDocument.importNode(editor, true);
+  const live = editor.querySelectorAll('*');
+  const source = new WeakMap();
+  clone.querySelectorAll('*').forEach((node, index) => source.set(node, live[index]));
+  clone.querySelectorAll('.body-editor-page-break-spacer').forEach(node => node.remove());
+  while (clone.firstChild) copy.content.appendChild(clone.firstChild);
+  sanitizeBodyTemplate(copy, true);
+
+  const levels = new Map(_bodyEditorHeadings(editor).map(({node, level}) => [node, level]));
+  const base = getComputedStyle(editor);
+  const measure = el => {
+    if (!el) return null;
+    const css = el === editor ? base : getComputedStyle(el);
+    const style = {
+      tag: el.localName, outline: levels.get(el), color: css.color, fontFamily: css.fontFamily,
+      fontWeight: css.fontWeight, fontSize: css.fontSize, fontStyle: css.fontStyle,
+      textDecorationLine: css.textDecorationLine, letterSpacing: css.letterSpacing,
+      backgroundColor: css.backgroundColor,
+    };
+    if (el === editor || el.matches('p,h1,h2,h3,h4,h5,h6,li,pre,blockquote,figcaption,dt,dd,td,th')) {
+      Object.assign(style, {
+        textIndent: css.textIndent, textAlign: css.textAlign, lineHeight: css.lineHeight,
+        marginTop: css.marginTop, marginBottom: css.marginBottom,
+        marginLeft: css.marginLeft, marginRight: css.marginRight,
+        paddingLeft: css.paddingLeft, paddingRight: css.paddingRight,
+      });
+    }
+    return style;
+  };
+  const nodes = Array.from(copy.content.querySelectorAll('*'), node => measure(source.get(node)));
+  return {html: copy.innerHTML.trim() || '<p><br></p>', styles: {base: measure(editor), nodes}};
 }
 
 function _ensureBodyEditorBlockStructure() {
@@ -26484,6 +26923,7 @@ function changeFontSizeByComputed(pxSize) {
 
 async function saveBody(options = {}) {
   if (_bodyEditorSaving) return false;
+  if (_bodyEditorReturnContext?.layout && !options.word) return false;
   if (_bodyEditorRecordSession) {
     _finalizeBodyEditorMultiSelections();
     const session = _bodyEditorRecordSession;
@@ -26519,16 +26959,20 @@ async function saveBody(options = {}) {
     }
     if (!uploadsOk) showToast('部分图片未能粘贴，已从正文中移除', 'error');
   }
-  const rawHtml = _bodyEditorContentHtml();
+  if (options.word && (returnContext !== _bodyEditorReturnContext || lockedArticleId !== Number(_bodyEditorArticleId))) {
+    _bodyEditorSaving = false;
+    return false;
+  }
+  const rawHtml = options.word?.html ?? _bodyEditorContentHtml();
   const savedRevision = _bodyEditorEditRevision;
-  const savedMargins = { ..._bodyEditorMargins };
+  const savedMargins = { ...(options.word?.margins || _bodyEditorMargins) };
   const baseContent = _bodyEditorServerContent;
   const baseTitle = _bodyEditorInitialTitle;
 
   // 空内容检查：去掉全空 <p><br></p> 的情况
   const textOnly = editor.innerText.trim();
   const titleInput = $('body-editor-document-title');
-  const rawTitle = titleInput?.value || '';
+  const rawTitle = options.word?.title ?? (titleInput?.value || '');
   const editedTitle = rawTitle.trim() || '未命名知识';
 
   // 保存目标在打开编辑器时已经锁定，不能再从会随标签/异步加载变化的
@@ -26547,7 +26991,7 @@ async function saveBody(options = {}) {
       if (saveBtnLabel) saveBtnLabel.textContent = '保存中…';
     }
     // 净化 HTML 后直接保存（统一 HTML 存储格式）
-    const cleanHtml = sanitizeBodyHtml(rawHtml);
+    const cleanHtml = options.word && options.keepBody ? baseContent : sanitizeBodyHtml(rawHtml);
 
     const saved = await apiFetch(`/api/articles/${articleId}/editor`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -26555,6 +26999,10 @@ async function saveBody(options = {}) {
       timeoutMs: 45000,
     });
     committed = true;
+    if (options.word && (returnContext !== _bodyEditorReturnContext || articleId !== Number(_bodyEditorArticleId))) {
+      state.bodyCache.delete(articleId);
+      return true;
+    }
     const savedTitle = saved.title;
     if (savedTitle !== baseTitle) {
       loadLawDirectory();
@@ -26566,7 +27014,10 @@ async function saveBody(options = {}) {
     state.bodyCache.delete(articleId);
 
     _bodyEditorServerContent = saved.content;
-    _bodyEditorInitialHtml = rawHtml;
+    if (options.word) {
+      _setBodyEditorWordContent({html: options.keepBody ? rawHtml : savedContent, title: savedTitle, margins: savedMargins});
+    }
+    _bodyEditorInitialHtml = options.word ? _bodyEditorContentHtml() : rawHtml;
     _bodyEditorInitialTitle = savedTitle;
     // The service normalizes titles. Keep its acknowledged value as the next
     // conflict baseline, without replacing edits made while the save was pending.
@@ -26638,6 +27089,7 @@ async function saveBody(options = {}) {
       showToast(`正文已保存，但阅读页刷新失败：${e.message || '请重新打开文章'}`, 'error');
       return true;
     }
+    if (options.word) throw e; // Keep the unsaved Word session open, including on HTTP 409.
     // 任何失败都立即落一份草稿；即使服务暂时不可用，用户的编辑也不会丢失。
     try { localStorage.setItem(_getBodyEditorDraftKey(), JSON.stringify({ html: _bodyEditorContentHtml(), baseContent: _bodyEditorServerContent, margins: _bodyEditorMargins, savedAt: Date.now() })); } catch (_) { /* ignore */ }
     _bodyEditorDirty = true;
@@ -27780,6 +28232,8 @@ function searchSettings(value) {
       document.getElementById('settings-search').value = '';
       searchSettings('');
       selectSettingsSection(group, false);
+      if (item.dataset.taskSection) return window.StellaTaskSettings.open(item.dataset.taskSection);
+      if (item.id === 'workbuddy-card') return item.click();
       window.SettingsAccordion?.open(section);
       requestAnimationFrame(() => { const target = item.isConnected ? item : section; target.scrollIntoView({block: 'center', behavior: 'auto'}); if (target.matches('button, input, select, textarea, [tabindex]')) target.focus({preventScroll: true}); });
     });
@@ -27981,6 +28435,7 @@ function setToolsMenuCloseDuration(seconds) {
 applyToolsMenuMotionSettings();
 
 function selectSettingsSection(sectionId, focusPanel = true) {
+  window.StellaTaskSettings?.close();
   const search = document.getElementById('settings-search');
   if (search?.value) { search.value = ''; searchSettings(''); }
   // 兼容既有直达入口：小项现在归入成熟设置页常见的一级分类中。
@@ -28829,6 +29284,7 @@ function logoutAccessUser() {
 }
 
 function closeSettingsModal() {
+  window.StellaTaskSettings?.close();
   const overlay = document.getElementById('settings-modal-overlay');
   overlay?.classList.remove('open');
   overlay?.querySelectorAll('input[type="password"]').forEach(input => { input.value = ''; });
@@ -30097,6 +30553,16 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-workflows' && e.data.version === 1) {
       if (!getCaseManagerTabForMessageSource(e.source)) return;
       openCaseWorkflowsTab(e.data.caseId, e.data.caseTitle || '');
+    } else if (e.origin === location.origin && e.data?.type === 'apex:check-case-document' && e.data.version === 1) {
+      const source = getCaseFilesTabForMessageSource(e.source);
+      const {caseId, path} = e.data;
+      if (!source || source.id !== tabState.activeTabId || source.data.caseId !== caseId ||
+          !Number.isSafeInteger(caseId) || caseId <= 0 || !['localhost','127.0.0.1','[::1]'].includes(location.hostname) ||
+          typeof path !== 'string' || !path || path !== e.source.selectedFactDocument?.()) return;
+      // Keep the path on this new frame only. Reusing a workbench could overwrite an unfinished draft.
+      openTab(TAB_TYPES.CASE_WORKFLOWS, '核对文书事实', {
+        caseId, mode:'fact', returnTabId:source.id, liveTask:{kind:'fact_draft', caseId, path}
+      });
     } else if (e.origin === location.origin && e.data?.type === 'apex:case-inbox-back' && e.data.version === 1) {
       const mail = document.getElementById(tabState.activeTabId)?.querySelector('iframe.qq-mail-frame');
       if (!mail?.caseInboxTabId || mail.contentWindow !== e.source) return;
@@ -30414,9 +30880,11 @@ const WORKSPACE_RELOAD_KEY = 'legal_kb_tabs';
 function saveTabsState() {
   let snapshot;
   try {
+    // A document cannot be restored without its in-memory editing session.
+    const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
     snapshot = JSON.stringify({
-      tabs: tabState.tabs,
-      activeTabId: tabState.activeTabId,
+      tabs: tabState.tabs.filter(tab => tab.type !== TAB_TYPES.DOCUMENT_EDITOR),
+      activeTabId: active && active.type === TAB_TYPES.DOCUMENT_EDITOR ? active.data.returnTabId : tabState.activeTabId,
       tabCounter: tabState.tabCounter,
       sidebarState: {
         collapsed: $('sidebar')?.classList.contains('collapsed') || false,
@@ -34176,18 +34644,19 @@ window.addEventListener('apex:app-ready', async ()=>{
     if (!ref) return;
     sessionStorage.removeItem('apex:open-task-answer');
     const {agent,id,archived} = JSON.parse(ref);
-    if (!['workbuddy','codex'].includes(agent) || typeof id!=='string') return;
+    if (typeof agent!=='string' || !Object.hasOwn(window.StellaTaskCenter?.agents || {},agent) || typeof id!=='string') return;
     const result = await apiFetch(`/api/${agent}/tasks/${archived?'saved':'details'}`, {
       method:'POST',headers:{'Content-Type':'application/json','X-Stella-Tasks':'1'},body:JSON.stringify({id})
     });
     if (!result.result || result.workflow || result.state!=='done') return;
     await openTaskAnswer({agent,question:result.request || result.title,answer:result.result,
-      artifacts:result.artifacts,createdAt:result.created_at});
+      artifacts:result.artifacts,createdAt:result.created_at,layout:result.layout});
   } catch { showToast('请在任务中心重新打开回答。','error'); }
 },{once:true});
-async function openTaskAnswer({question,answer,agent,artifacts,createdAt}) {
+async function openTaskAnswer({question,answer,agent,artifacts,createdAt,layout}) {
   await ensureAskHistoryLoaded();
-  const model = agent === 'codex' ? 'Codex' : 'WorkBuddy';
+  const model = window.StellaTaskCenter?.agents?.[agent]?.name;
+  if (!model) return;
   const ts = Date.parse(createdAt) || Date.now();
   let key = '';
   for (const [candidate, messages] of askHistoryCache) {
@@ -34199,7 +34668,7 @@ async function openTaskAnswer({question,answer,agent,artifacts,createdAt}) {
   if (!key) key = 'ask_history_global__chat_' + genAskId();
   const records = [
     {id:genAskId(),role:'user',content:question,ts,noMemory:true},
-    {id:genAskId(),role:'ai',content:answer,model,generatedBy:model,artifacts:artifacts||[],ts,noMemory:true},
+    {id:genAskId(),role:'ai',content:answer,model,generatedBy:model,artifacts:artifacts||[],ts,noMemory:true,wordLayout:layout},
   ];
   temporaryTaskAnswers.add(records);
   askHistoryCache.set(key,records);
@@ -37491,8 +37960,21 @@ function askWordLineDescription(fmt) {
 
 function matchAskWordLayout(question,answer) {
   const normalized=value=>String(value||'').replace(/\s+/g,'').toLowerCase();
-  const first=String(answer||'').trim().split('\n',1)[0].slice(0,100);
-  for (const text of [first,question]) {
+  const lines=String(answer||'').slice(0,2000).split('\n').filter(s=>s.trim()).slice(0,6);
+  const cover=[];
+  let vertical='';
+  for (const line of lines) {
+    const value=normalized(line.replace(/^\s*(?:#{1,10}|[-*•>])\s+/, '').replace(/\*\*|__/g,''));
+    if (value.length===1) { vertical+=value; continue; }
+    if (vertical) cover.push(vertical);
+    vertical='';
+    if (value.length<=60 && !/[。！？；]/.test(value)) cover.push(value);
+  }
+  if (vertical) cover.push(vertical);
+  const titles=cover.flatMap(line=>askWordCustomLayouts.filter(l=>l.document_type &&
+    (line.endsWith(normalized(l.document_type)) || (l.document_type==='质证意见' && /质证意见.{0,24}[：:]$/.test(line))))
+    .map(l=>normalized(l.document_type)));
+  for (const text of [(lines[0]||'').slice(0,100),...titles.sort((a,b)=>b.length-a.length),question]) {
     const candidates=askWordCustomLayouts.filter(l=>l.document_type && normalized(text).includes(normalized(l.document_type)));
     if (candidates.length) return candidates.sort((a,b)=>b.document_type.length-a.document_type.length)[0].id;
   }
@@ -37512,12 +37994,20 @@ function wordSampleReport(form,layout,report) {
     return item;
   };
   const names={title:'主标题',party:'当事人',partyDetail:'身份信息',partyEnd:'当事人组末行',
-    heading1:'一级标题',heading2:'二级标题',request:'请求项',requestNote:'请求附注',basis:'依据段',
+    heading1:'一级标题',heading2:'二级标题',heading3:'三级标题',heading4:'四级标题',heading5:'五级标题',
+    heading6:'六级标题',heading7:'七级标题',heading8:'八级标题',heading9:'九级标题',
+    request:'请求项',requestNote:'请求附注',basis:'依据段',
     factsHeading:'事实与理由标题',body:'正文',conclusion:'结语',salutation:'致送语',addressee:'受文单位',
     signature:'落款',representative:'签署人',date:'日期',attachment:'附件说明'};
   const roles=Object.keys(names).filter(key=>sample[key]);
+  const pages=[sample.page,...(sample.sections||[]).map(s=>s.page)];
+  const parts=pages.map(p=>p?.furniture || {});
+  const slots=parts.flatMap(part=>Object.entries(part).filter(([,rows])=>Array.isArray(rows)));
   const stats=[report && (report.mode==='ai'?'AI 辅助识别':'本机识别'), report && report.paragraphs+' 个段落',
-    roles.length+' 种段落格式', sample.number && '请求自动编号', sample.table && sample.table.widths.length+' 列表格'];
+    roles.length+' 种段落格式',sample.headingNumbers && '标题自动编号',sample.toc && '目录至 '+sample.toc.levels+' 级',
+    pages.length>1 && pages.length+' 个分节',parts.some(p=>p.first) && '首页不同',parts.some(p=>p.even) && '奇偶页不同',
+    slots.some(([k])=>k.endsWith('header')) && '页眉',slots.some(([k])=>k.endsWith('footer')) && '页脚',
+    sample.number && '请求自动编号', sample.table && sample.table.widths.length+' 列表格'];
   line('strong',stats.filter(Boolean).join(' · '));
   const align={both:'两端对齐',center:'居中',right:'右对齐',end:'右对齐',distribute:'分散对齐',left:'左对齐'};
   const priority=['title','party','request','body','signature'];
@@ -37551,21 +38041,33 @@ function wordSampleReport(form,layout,report) {
       toggle.textContent=details.hidden?'展开其余版式':'收起其余版式';
     };
   }
+  const learned=layout.recognition_token || layout.template_revision;
   if (sample.page?.logoWidth || sample.page?.useLogo) {
     const label=line('label','');
     label.className='check';
     const logo=document.createElement('input');
     logo.type='checkbox';
     logo.name='sample_logo';
-    logo.checked=sample.page.useLogo;
-    label.append(logo,'页眉使用 Stella 设置中的律所标识，未设置时留空');
+    logo.checked=learned ? !!layout.use_stella_logo : sample.page.useLogo;
+    label.append(logo,learned?'改用 Stella 设置中的律所标识':'页眉使用 Stella 设置中的律所标识，未设置时留空');
   }
-  if (sample.version!==2) line('small','旧版范本未记录当事人、请求项和表格。返回版式列表，点「重新识别」并选择原范本即可补齐。');
-  line('small',[...(report?.warnings||[]),'仅保存格式。范本正文、页眉文字、印章和图片不会复制。'].join(' '));
+  for (const [kind,name] of [['header','页眉'],['footer','页脚']]) {
+    if (!slots.some(([key,rows])=>key.endsWith(kind) && rows.some(row=>row.runs.some(r=>r.label)))) continue;
+    const label=line('label',name+'固定文字（可选，随版式保存，各节共用）');
+    const input=line('input','',label);
+    input.name=kind+'_text';
+    input.maxLength=120;
+    input.placeholder=learned?'留空沿用适用的范本内容':'留空不显示固定文字';
+    input.value=layout[input.name] || '';
+  }
+  if (!learned) line('small','旧版式仍可使用。要补齐版头、图形等细节，请点「重新识别」并选择原范本。');
+  if (learned) line('small','版式图文保存在本机，删除版式时一并移除。新稿可沿用通用版头，原脚注及与原稿绑定的图文仅在正文一致时恢复。');
+  if (report?.warnings?.length) line('small',report.warnings.join(' '));
 }
 
 function editedWordSample(original,next) {
   if (!original?.sample) return;
+  if (original.recognition_token) next.recognition_token=original.recognition_token;
   const sample=next.sample=JSON.parse(JSON.stringify(original.sample));
   const changed=key=>next[key]!==original[key];
   for (const role of ['body','heading1','heading2','title']) {
@@ -37628,9 +38130,8 @@ function attachWordSampleImport(modal) {
         data.layout.id=existing.id;
         data.layout.name=existing.name;
         data.layout.document_type=existing.document_type||'';
-        if (existing.sample.page?.useLogo===false && data.layout.sample.page?.logoWidth) {
-          data.layout.sample.page.useLogo=false;
-        }
+        for (const key of ['header_text','footer_text']) data.layout[key]=existing[key] || '';
+        if (existing.use_stella_logo) data.layout.use_stella_logo=true;
       }
       fillAskWordLayoutEditor(modal,data.layout,data);
     } catch(e) {
@@ -37641,7 +38142,9 @@ function attachWordSampleImport(modal) {
 
 function askWordLayoutDescription(layout) {
   if(layout.sample) return [layout.document_type && '自动用于'+layout.document_type,
-    layout.body_font+' '+layout.body_size+' 磅',askWordLineDescription(layout.sample.body),layout.sample.version!==2 && '旧版范本，建议重新识别'].filter(Boolean).join(' · ');
+    layout.body_font+' '+layout.body_size+' 磅',askWordLineDescription(layout.sample.body),
+    layout.sample.toc && '自动目录',layout.sample.sections && '多分节',
+    !layout.template_revision && '旧版范本，建议重新识别'].filter(Boolean).join(' · ');
   const margins = layout.margins_cm || [];
   return `页面 ${Number(layout.page_size_cm?.[0] || 21)}×${Number(layout.page_size_cm?.[1] || 29.7)}cm；${layout.body_font || '仿宋'}；${Number(layout.line_spacing || 24)}磅行距；页边距 ${margins.map(Number).join('/')}cm`;
 }
@@ -37693,7 +38196,7 @@ function fillAskWordLayoutEditor(modal, layout = ASK_WORD_DEFAULT_CUSTOM_LAYOUT,
       if (field.name.startsWith('margin_')) {field.min=0;field.max=20;}
       else if (!field.name.startsWith('page_')) {
         field.min=field.name.endsWith('_size')?1:0;
-        field.max=field.name.endsWith('_size')?100:1584;
+        field.max=field.name.endsWith('_size')?200:1584;
       }
     }
   }
@@ -37743,8 +38246,12 @@ function readAskWordLayoutEditor(modal) {
   };
   if(!text('line_spacing')) next.line_spacing=form.originalLayout.line_spacing;
   editedWordSample(form.originalLayout,next);
+  for (const key of ['header_text','footer_text']) if (form.elements.namedItem(key)) next[key]=text(key);
   const logo=form.elements.namedItem('sample_logo');
-  if (logo && next.sample?.page) next.sample.page.useLogo=logo.checked;
+  if (logo && next.sample?.page) {
+    if (next.recognition_token || form.originalLayout.template_revision) next.use_stella_logo=logo.checked;
+    else next.sample.page.useLogo=logo.checked;
+  }
   return next;
 }
 
@@ -37771,8 +38278,8 @@ function ensureAskWordExportModal() {
         <input type="file" class="ask-word-sample-file" accept=".doc,.docx" hidden>
         <button type="button" class="ask-word-layout-create ask-word-sample-import">上传 Word 范本</button>
         <button type="button" class="ask-word-layout-create ask-word-new">手动新建</button>
-        <label><input type="checkbox" class="ask-word-sample-ai" checked> AI 辅助识别层级</label>
-        <small>支持 .doc 和 .docx，最多 16 MiB。范本在本机解析。开启 AI 辅助后仅将匿名排版特征发给 Stella 默认模型，可能产生费用。</small>
+        <label><input type="checkbox" class="ask-word-sample-ai"> AI 辅助识别层级</label>
+        <small>支持 .doc 和 .docx，最多 16 MiB。默认在本机识别并保存版式图文。开启 AI 辅助后仅将匿名排版特征发给 Stella 默认模型，可能产生费用。</small>
         <small class="ask-word-sample-status" role="status"></small>
       </div>
       <div class="ask-word-export-grid"></div>
@@ -37805,7 +38312,7 @@ function ensureAskWordExportModal() {
       </section>
       <fieldset class="ask-word-destination" hidden><legend>保存位置</legend><label><input type="radio" name="ask-word-destination" value="case"> <span data-case-label>绑定的案件文件夹</span></label><label><input type="radio" name="ask-word-destination" value="other"> 选择其他位置</label></fieldset>
       <div class="ask-word-export-footer">
-        <span>输出格式：.docx · 所选页面尺寸 · 自动页码</span>
+        <span>输出格式：.docx · 页面与页码按所选版式生成</span>
         <div><button type="button" class="ask-word-export-cancel">取消</button><button type="button" class="ask-word-export-confirm">生成 Word</button></div>
       </div>
     </div>`;
@@ -37905,7 +38412,7 @@ function ensureAskWordExportModal() {
         closeAskWordExportModal();
         await state.onExport(data.layout.id);
       } else modal.querySelector('[data-layout].selected')?.focus();
-      showToast('已保存常用版式，两个任务中心和 AI 增强均可使用', 'success');
+      showToast('已保存常用版式，任务中心和 AI 增强均可使用', 'success');
     } catch(error) {
       if (state===askWordExportState) showToast(error.message || '版式未保存，请重试。','error');
     } finally {submit.disabled=false;}
@@ -37936,10 +38443,11 @@ async function openAskWordExportModal(messageId, buttonEl, task = null) {
   const manage=!!task?.manage;
   askWordExportState = { kind: task ? 'task' : 'ask', manage, messageId, buttonEl, layout: task?.layout || 'auto', onExport: task?.onExport };
   modal.querySelector('#ask-word-export-title').textContent=manage?'常用文书版式':'选择 Word 排版格式';
-  modal.querySelector('.ask-word-export-tip').textContent=manage?'上传满意的样稿，核对后保存。以后生成同类文书时自动选用，也可下方指定本次版式。':'选择格式后生成新的 Word 文件。可上传范本，保存后供两个任务中心和 AI 增强共同使用。';
+  modal.querySelector('.ask-word-export-tip').textContent=manage?'上传满意的样稿，核对后保存。以后生成同类文书时自动选用，也可在下方指定本次版式。':'选择格式后生成新的 Word 文件。可上传范本，保存后供任务中心和 AI 增强共同使用。';
   modal.querySelector('.ask-word-export-confirm').textContent=manage?'用于本次任务':'生成 Word';
   modal.querySelector('.ask-word-sample-status').textContent='';
   const record = task ? {caseLink:task} : loadAskHistory().find(item => item.id === messageId && item.role === 'ai');
+  if (record?.wordLayout) askWordExportState.layout=record.wordLayout;
   const caseId = Number(record?.caseLink?.caseId || record?.askContext?.files?.caseId || record?.askContext?.caseId || record?.focus_case_id || record?.case_id || 0);
   const destination = modal.querySelector('.ask-word-destination');
   destination.hidden = manage;
@@ -38009,7 +38517,7 @@ function renderAskArtifacts(container, record) {
       word.type = 'button';
       word.className = 'btn-secondary';
       word.textContent = '下载 Word';
-      word.addEventListener('click', () => exportAskAnswer(record.id, 'docx', word, 'auto', artifact.index));
+      word.addEventListener('click', () => exportAskAnswer(record.id, 'docx', word, record.wordLayout || 'auto', artifact.index));
       header.appendChild(word);
     }
     card.appendChild(header);

@@ -1,3 +1,26 @@
+/* The four source images have different margins. Align the visible symbols
+   within the same square without changing the size of buttons or hit areas. */
+img[src="/static/kimi-brand.png"] { transform: scale(.81); }
+img[src="/static/codex-brand.png"] {
+  transform: scale(1.36);
+  /* Follow the six lobes inside the opaque app tile. */
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Cpath d='M326 326A149 149 0 0 1 581 257A150 150 0 0 1 766 443A150 150 0 0 1 697 697A149 149 0 0 1 442 766A150 150 0 0 1 257 581A149 149 0 0 1 326 326Z'/%3E%3C/svg%3E");
+  mask-size: 100% 100%;
+}
+img[src="/static/harness-brand.png"] {
+  /* Subtract the light pixels twice to suppress the tile and its soft shadow. */
+  --whale: url("/static/harness-brand.png");
+  mask-image: linear-gradient(#fff 0 0), var(--whale), var(--whale);
+  mask-mode: alpha, luminance, luminance;
+  mask-composite: subtract, add;
+  mask-size: cover;
+  mask-position: center;
+  clip-path: inset(26% 14% 22% 16% round 8%);
+  transform: translate(-2.6%, -2.5%) scale(1.4);
+  filter: brightness(0);
+}
+.dark-mode img[src="/static/harness-brand.png"] { filter: brightness(0) invert(1); }
+
 /* Like the workspace tabs, leave the controls in place and grow the surface behind them. */
 .wb-context-action {
   --wb-edge: color-mix(in srgb, var(--apex-text) 11%, var(--apex-surface-solid));
@@ -165,7 +188,9 @@
   align-items: center;
   color: var(--kb-theme-ink);
 }
-.wb-context-mark img:not([hidden]) + img:not([hidden]) { margin-left: calc(-1 * var(--apex-space-2)); }
+.wb-context-mark img { flex: none; }
+.wb-context-mark:has(img:nth-child(2)):not(:has(img:nth-child(4))) { width: auto; }
+.wb-context-mark:has(img:nth-child(4)) { display: inline-grid; grid-template-columns: 14px 14px; }
 .wb-context-label { flex: 1; white-space: nowrap; }
 .wb-context-choices > button > svg { color: var(--apex-text-secondary); }
 .wb-context-choices > button:is(:hover,:focus-visible) {
@@ -201,6 +226,12 @@
 .wb-heading .wb-context-choices > button > svg { display: none; }
 .wb-heading .wb-context-choices > button { padding-inline: var(--apex-space-1); }
 .wb-heading .wb-context-mark { width: 24px; }
+/* Keep the filing title and menu text aligned regardless of connected agents. */
+.wb-heading .wb-context-mark:has(img:nth-child(2)) {
+  display: inline-grid;
+  grid-template-columns: repeat(2, 13px);
+}
+.wb-heading .wb-context-mark:has(img:nth-child(2)) img { width: 13px; height: 13px; }
 .wb-heading .wb-context-choices::before {
   content: "";
   display: block;

@@ -1331,6 +1331,251 @@ class WorkflowTests(unittest.TestCase):
         row=validate_classification({'id':'1','claim':'主张'}, {'status':'supported','evidence':[{'source_id':'1','quote':'原文中没有这一句'}]}, [{'id':'1','text':'合同价款10000元。','path':'a','sha256':'h','locator':'第1页','chunk_index':0}])
         self.assertEqual(row['status'],'not_found');self.assertEqual(row['evidence'],[])
 
+    def test_same_receipt_across_native_and_agent_fact_check_and_timeline(self):
+        from backend.task_case_output import check_claim, checked_output, mark_page_read
+        from backend.task_case_scope import ACCESS, access, binding, prepare
+        from backend.workbuddy_tasks import Tasks
+        original = self.root / '收款回执.txt'
+        from tests.test_task_case_output import receipt_findings
+        receipt, examples = receipt_findings()
+        original.write_text(receipt, encoding='utf8')
+
+        async def proposals(model, messages):
+            request = json.loads(messages[-1]['content'])
+            source, = request['sources']
+            self.assertEqual(source['text'], receipt)
+            if 'claims' in request:
+                rows = [dict(id=c['id'], status='supported', reason='回执显示已收款。',
+                             evidence=[dict(source_id=source['id'], quote=examples[int(c['id'])-1][1])])
+                        for c in request['claims']]
+                return json.dumps(dict(results=rows)), '', 'fixture'
+            events = [dict(source_id=source['id'], description=claim, quote=quote, requires_review=False)
+                      for claim, quote, _ in examples]
+            return json.dumps(dict(events=events)), '', 'fixture'
+
+        self.service.call_ai = proposals
+        native = self.done(self.create(dict(kind='timeline', paths=[original.name],
+                                            draft='\n'.join(claim for claim, _, _ in examples))).json())
+        self.assertEqual(native['status'], 'completed', native)
+        self.assertEqual(len(native['results']), len(examples))
+        self.assertEqual(native['timeline_coverage']['rejected_unverifiable'], 2)
+        native_events = {event['description']: event for event in native['timeline_events']}
+
+        db = self.service.get_db
+        scope = prepare(db, 1, dict(paths=[original.name], access=ACCESS, binding=binding(db, 1)))
+        task = dict(scopes=[], names=[])
+        Tasks.attach_materials(task, scope, 0)
+        read = access(scope, dict(action='read', file_id=1, page=1), db, self.service.parse_file)
+        self.assertEqual(read['text'], receipt)
+        task['opened'][1] = read['filename']
+        mark_page_read(task, 'read', read)
+        facts = [dict(claim=claim, status='supported', reason='回执显示已收款。',
+                      evidence=[dict(file_id=1, page=1, quote=quote, verified=True)]) for claim, quote, _ in examples]
+        events = [dict(description=r['claim'], evidence=r['evidence'], requires_review=False) for r in facts]
+        def deliver(kind, **data):
+            return checked_output(kind, json.dumps(data), task=task, get_db=db)
+        checked = deliver('fact_check', results=facts)['results']
+        submitted = deliver('timeline', timeline_events=events)
+        timeline = submitted['timeline_events']
+        plan = deliver('evidence_book', results=facts, plan_entries=[
+            dict(title='回执', claim_ids=list(range(1, len(facts)+1)), materials=[dict(path=original.name)])])
+        self.assertEqual([r['id'] for r in plan['gaps']], [str(i) for i in range(2, len(facts)+1)])
+        for i, (claim, quote, expected) in enumerate(examples):
+            with self.subTest(claim=claim, quote=quote):
+                supported, literal = expected == 'supported', quote == receipt
+                native_fact = native['results'][i]
+                self.assertEqual(native_fact['status'], expected)
+                self.assertEqual(bool(native_fact['evidence']), literal)
+                preflight = check_claim(task, db, claim, facts[i]['evidence'])
+                for result in (preflight, checked[i], plan['results'][i]):
+                    self.assertEqual(result['status'], 'supported' if supported else 'inference')
+                    self.assertEqual(result['evidence'][0]['verified'], literal)
+                # Native extraction drops fabricated quotes / wrong numbers;
+                # a submitted proposal remains inspectable, marked for review.
+                event = timeline[i]
+                self.assertEqual(event['description'], claim)
+                self.assertEqual(event['evidence'][0]['verified'], literal)
+                self.assertEqual(bool(event.get('verification_note')), not supported)
+                self.assertEqual(event['review_status'], 'pending')
+                self.assertEqual(event['numeric_supported'], not (literal and ('100万元' in claim or '10元' in claim)))
+                if '100万元' in claim:
+                    self.assertNotIn(claim, native_events)
+                else:
+                    counterpart = native_events[claim]
+                    self.assertEqual(counterpart.get('verification_note'), event.get('verification_note'))
+                    self.assertEqual(counterpart['requires_review'], not supported)
+                    self.assertEqual(counterpart['numeric_supported'], event['numeric_supported'])
+        from backend.case_timeline import artifacts, grounded_event
+        from backend.timeline_presentation import fishbone_pdf
+        converted = grounded_event(dict(source_id='1', quote=receipt, description='甲公司已收到工程款100000元。',
+                                        requires_review=False),
+                                   [dict(id='1', text=receipt, path=original.name, sha256='hash', locator='正文', chunk_index=0)])
+        self.assertFalse(converted['requires_review'])
+        artifacts(submitted, self.folder, formats={'json','md','xlsx','svg'})
+        audit = json.loads((self.folder/'时间轴核验底稿.json').read_text())['timeline_events']
+        self.assertEqual(audit[-1]['description'], examples[-1][0])
+        self.assertFalse(audit[-1]['numeric_supported'])
+        for suffix, stem in (('md','事实经过'), ('svg','事实时间轴')):
+            self.assertIn('数值与引文不一致', (self.folder/f'{stem}.{suffix}').read_text())
+        table = load_workbook(self.folder/'事实经过表.xlsx')['事实经过']
+        self.assertNotIn('待核', table['D2'].value)
+        self.assertIn('数值与引文不一致', table['D8'].value)
+        fishbone_pdf(timeline, {}, self.folder/'双侧.pdf')
+        with fitz.open(self.folder/'双侧.pdf') as pdf:
+            self.assertIn('数值与引文不一致', ''.join(page.get_text() for page in pdf))
+
+    def test_receipt_must_match_amount_unit_and_payment_direction(self):
+        claim = '甲公司已收到工程款100万元。'
+        def check(quote, **flags):
+            source = dict(id='1', text=quote, path='回执.pdf', locator='第 1 页', chunk_index=0, sha256='hash', **flags)
+            proposed = dict(status='supported', reason='回执显示已收款。', evidence=[dict(source_id='1', quote=quote)])
+            return validate_classification({'id':'1', 'claim':claim}, proposed, [source])
+        for quote in ('甲公司已收到工程款10万元。', '甲公司已收到工程款100元。', '甲公司已支付工程款100万元。',
+                      '乙公司已收到工程款100万元。', '甲公司未收到工程款100万元。', '甲公司已收到工程款-100万元。'):
+            with self.subTest(quote=quote):
+                row = check(quote)
+                self.assertEqual(row['status'], 'inference')
+                self.assertNotIn('回执显示已收款', row['reason'])
+                self.assertEqual(row['evidence'][0]['quote'], quote)
+        self.assertEqual(check('甲公司已收到工程款1,000,000元。')['status'], 'supported')
+        self.assertEqual(check('乙公司已向甲公司支付工程款100万元。')['status'], 'supported')
+        from backend.evidence_semantics import support_gap
+        for fact, source in (('甲公司未收到工程款100万元。', claim),
+                             ('星河公司收到工程款100万元。', '回执显示星海公司已收到工程款100万元。'),
+                             ('甲方已经签收通知。', '乙方已经签收通知。')):
+            self.assertTrue(support_gap(fact, [(source, source)]))
+        self.assertFalse(support_gap('星河公司收到工程款100万元。', [('星河公司已收到工程款100万元。', '回执显示星河公司已收到工程款100万元。')]))
+        for flag in ('vision', 'ocr'):
+            scan = check(claim, **{flag:True})
+            self.assertEqual(scan['status'], 'inference')
+            self.assertFalse(scan['evidence'][0]['verified'])
+
+    def test_agent_citation_is_bound_to_read_page_and_frozen_version(self):
+        from backend.task_case_output import check_claim, checked_output, mark_page_read, native_record, source_bindings
+        from backend.task_case_scope import ACCESS, access, binding, prepare
+        from backend.workbuddy_tasks import Tasks
+        db = self.service.get_db
+        original = self.root / '回执.txt'
+        correct = '甲公司已收到工程款10万元。'
+        wrong = '甲公司已收到工程款100万元。'
+        original.write_text(correct)
+        def select(*names):
+            scope = prepare(db, 1, {'paths': list(names), 'access': ACCESS, 'binding': binding(db, 1)})
+            task = dict(id='source-check', case=dict(case_id=1), created_at='2026-01-01', scopes=[],
+                        workflow='fact_check', state='reading', names=[], pages=[], writing=False, originals={})
+            Tasks.attach_materials(task, scope, 0)
+            return task
+        def read(task, page=1):
+            data = access(task['materials'], dict(action='read', file_id=1, page=page), db, self.service.parse_file)
+            task['opened'][1] = data['filename']
+            mark_page_read(task, 'read', data)
+        def check(task, claim=correct, quote=correct, **fields):
+            ref = dict(file_id=1, page=1, quote=quote, verified=True, **fields)
+            return check_claim(task, db, claim, [ref])
+        task = select(original.name)
+        self.assertEqual(check(task)['status'], 'inference')
+        read(task)
+        self.assertEqual(check(task, wrong, wrong)['status'], 'inference')
+        self.assertEqual(check(task, wrong)['status'], 'inference')
+        for quote in (wrong, correct):
+            with self.subTest(quote=quote):
+                proposal = dict(claim=wrong, status='supported', reason='回执显示已收款。',
+                                evidence=[dict(file_id=1, page=1, quote=quote, verified=True)])
+                result = checked_output('fact_check', json.dumps(dict(results=[proposal])), task=task, get_db=db)
+                row = result['results'][0]
+                self.assertEqual(row['status'], 'inference')
+                self.assertEqual(row['evidence'][0]['verified'], quote == correct)
+                self.assertIn('金额' if quote == correct else '逐字', row['verification_note'])
+                self.assertEqual(row['agent_reason'], proposal['reason'])
+        # A matching number in a party's allegation is not confirmation.
+        original.write_text('原告诉称，' + wrong + '\n' + correct)
+        task = select(original.name)
+        read(task)
+        self.assertEqual(check(task, wrong, wrong)['status'], 'inference')
+        self.assertEqual(check(task, version='0'*64)['status'], 'inference')
+        self.assertEqual(check(task, path='错引的回执.txt')['status'], 'inference')
+        self.assertEqual(check(task, quote='凭空编造的收款记录')['status'], 'inference')
+        row = check(task)
+        self.assertEqual(row['status'], 'supported')
+        self.assertNotIn(str(self.root), repr(row))
+        self.assertNotIn('原告诉称', repr(row))
+        ref = row['evidence'][0]
+        self.assertTrue(ref['verified'])
+        self.assertEqual(ref['path'], original.name)
+        payload = json.dumps(dict(results=[dict(claim=correct, **row)]))
+        output = checked_output('fact_check', payload, task=task, get_db=db)
+        task.update(case_output=output)
+        source_bindings(task)
+        for agent in ('WorkBuddy', 'Codex', 'Kimi'):
+            saved = native_record(task, agent, self.service)['results'][0]
+            self.assertEqual(saved['status'], 'supported')
+            self.assertEqual(saved['review_status'], 'pending')
+            self.assertTrue(saved['evidence'][0]['bound'])
+        duplicate = self.root / '另一份' / original.name
+        duplicate.parent.mkdir()
+        duplicate.write_text(correct)
+        same = select(original.name, '另一份/' + original.name)
+        read(same)
+        self.assertIn('同名', check(same)['reason'])
+        original.write_text('新版已替换。')
+        self.assertEqual(check(task)['status'], 'inference')
+        changed = native_record(task, 'Codex', self.service)['results'][0]
+        self.assertEqual(changed['status'], 'inference')
+        self.assertFalse(changed['evidence'][0]['verified'])
+        self.assertTrue(output['results'][0]['evidence'][0]['verified'])
+        # A document's logical page one is not authority for unread text.
+        from backend.task_case_scope import TEXT_SIZE
+        original.write_text('附' * (TEXT_SIZE - 2) + correct)
+        task = select(original.name)
+        read(task)
+        self.assertEqual(check(task)['status'], 'inference')
+        continuation = access(task['materials'], dict(action='read', file_id=1, offset=TEXT_SIZE), db, self.service.parse_file)
+        mark_page_read(task, 'read', continuation)
+        self.assertEqual(check(task)['status'], 'supported')
+
+    def test_read_receipts_exclude_other_pages_scans_and_unverified_evidence(self):
+        from backend.task_case_output import check_claim, checked_output, mark_page_read
+        from backend.task_case_scope import ACCESS, access, binding, prepare
+        from backend.workbuddy_tasks import Tasks
+        db = self.service.get_db
+        path = self.root / '签收单.pdf'
+        with fitz.open() as doc:
+            doc.new_page().insert_text((60, 80), 'Payment received 1')
+            doc.new_page().insert_text((60, 80), 'Payment received 2')
+            scan = doc.new_page()
+            pix = fitz.Pixmap(fitz.csRGB, (0, 0, 200, 320), False)
+            pix.clear_with(255)
+            scan.insert_image(scan.rect, pixmap=pix)
+            scan.insert_text((60, 80), 'Payment received 3', render_mode=3)
+            doc.save(path)
+        scope = prepare(db, 1, dict(paths=[path.name], access=ACCESS, binding=binding(db, 1)))
+        task = dict(scopes=[], names=[])
+        Tasks.attach_materials(task, scope, 0)
+        def read(page):
+            data = access(scope, dict(action='read', file_id=1, page=page), db, self.service.parse_file)
+            task['opened'][1] = data['filename']
+            mark_page_read(task, 'read', data)
+        def check(page, n):
+            claim = f'Payment received {n}'
+            return check_claim(task, db, claim, [dict(file_id=1, page=page, quote=claim)])
+        read(1)
+        self.assertEqual(check(1, 1)['status'], 'supported')
+        self.assertIn('未调阅', check(2, 2)['reason'])
+        self.assertIn('未逐字', check(1, 2)['reason'])
+        read(3)
+        self.assertIn('扫描', check(3, 3)['reason'])
+        bad = dict(file_id=1, page=1, quote='Payment received 1', path=path.name)
+        claim = dict(claim='Payment received 100', status='supported', reason='已足额收到。', evidence=[bad])
+        entry = dict(title='回执', materials=[dict(path=path.name, pages='1')], claim_ids=['1'])
+        result = checked_output('evidence_book', json.dumps(dict(results=[claim], plan_entries=[entry])), task=task, get_db=db)
+        self.assertEqual(result['results'][0]['status'], 'inference')
+        self.assertTrue(result['gaps'])
+        event = dict(description=claim['claim'], evidence=[bad], requires_review=False)
+        result = checked_output('timeline', json.dumps(dict(timeline_events=[event])), task=task, get_db=db)
+        self.assertTrue(result['timeline_events'][0]['requires_review'])
+        self.assertFalse(result['timeline_events'][0]['numeric_supported'])
+        self.assertIn('数字', result['timeline_events'][0]['verification_note'])
+
     def test_fact_support_respects_qualified_sources_and_independent_evidence(self):
         def check(claim, passages, status='supported'):
             sources = [{'id': str(i), 'text': text, 'path': f'{i}.pdf', 'sha256': 'h',
@@ -1535,6 +1780,21 @@ class WorkflowTests(unittest.TestCase):
             sources = asyncio.run(self.service.read_sources(self.root, job))
         self.assertTrue(sources[0]['text'].startswith('示例旧页眉'))
         self.assertEqual(cache.read_bytes(), pinned)
+
+    def test_fact_draft_cannot_be_its_own_source(self):
+        (self.root / '文书').mkdir()
+        (self.root / '文书' / '合同.txt').write_bytes((self.root / '合同.txt').read_bytes())
+        draft = '文书/合同.txt'
+        for paths in ([draft], ['合同.txt', r'文书\合同.txt']):
+            with self.subTest(paths=paths):
+                response = self.create(dict(kind='fact_check', paths=paths, draft_path=draft))
+                self.assertEqual(response.status_code, 422)
+                self.assertIn('待核对文书不能同时作为对照材料', response.json()['detail'])
+                self.assertEqual(self.service.task_records(self.root), [])
+        # Same name and contents in a different folder are not a path collision.
+        response = self.create(dict(kind='fact_check', paths=['合同.txt'], draft_path=draft))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.done(response.json())['status'], 'completed')
 
     def test_draft_file_is_parsed(self):
         (self.root/'草稿.txt').write_text('价款10000元。')

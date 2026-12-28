@@ -14,9 +14,9 @@ from zipfile import ZipFile, ZIP_STORED
 
 from fastapi import HTTPException
 from starlette.background import BackgroundTask
-from starlette.responses import FileResponse
+from starlette.responses import FileResponse, Response
 
-from . import case_files, codex_modes, pleading_files as word, pleading_samples, task_case_scope
+from . import case_files, codex_modes, pleading_files as word, pleading_local, pleading_samples, task_case_scope
 from .case_automation import case_folder_lock, get_case_folder_names
 from .case_folder_materials import _copy
 from .pleading_tasks import context, key, text
@@ -231,7 +231,11 @@ def _documents(task, data, folder, product, db):
             word.make_list(path, title, product["evidence"], layout)
         elif row.get("text"):
             word.from_text(text(row["text"], 1000000),title,path,layout)
-            review.append(title + "由正文排版，未收到智能体制作的原格式文件。")
+            if settings["agent"] == "Harness":
+                if settings["native"]:
+                    review.append(title + "未收到 DeepSeek Harness 的原生 DOCX，已由 Stella 按正文排版，请复核版式。")
+            else:
+                review.append(title + "由正文排版，未收到智能体制作的原格式文件。")
         else:
             product["missing"].append(title)
             continue
@@ -239,7 +243,8 @@ def _documents(task, data, folder, product, db):
         combined = item.get("layout_policy")=="common" and len(item.get("samples",[]))>1
         formatting = checks.setdefault("版式",[])
         if basis and layout and not combined:
-            word.apply_layout(path,settings["originals"][basis],layout,title,formatting)
+            word.apply_layout(path,settings["originals"][basis],layout,title,formatting,
+                              from_text=not row.get("file"))
         if kind=="list":
             word.verify_list(path,product["evidence"])
             refs = []
@@ -267,6 +272,9 @@ def _documents(task, data, folder, product, db):
             review.append(title+"没有可联动的证据引用，请在调序时核对正文。")
         product["documents"][kind] = dict(title=title,file=path.name,sha=word.digest(path),
                                             skill=used,sources=sources,refs=refs)
+        if settings["agent"] == "Harness":
+            product["documents"][kind]["delivery"] = ("原生 DOCX" if row.get("file") else
+                "Stella 本机排版" if kind == "list" or not settings["native"] else "未收到原生 DOCX · Stella 正文排版")
     if not product["evidence"] and (product["folder"] or "list" in settings["items"]):
         product["missing"].append("可采纳的我方证据")
     _check(product["documents"] or product["evidence"] or review, "未交回所选成果，请核对交付目录和文件名。")
@@ -281,15 +289,111 @@ def _child(root, relative):
     return path
 
 
+def editor_copy(info, folder, kind, *, expected_sha256=None):
+    """Only the requested draft, never a user-supplied path or an exhibit."""
+    _check(isinstance(kind, str) and kind in info["documents"], "请选择本版本的文书。", 404)
+    path = _child(folder, info["documents"][kind]["file"])
+    _check(path.suffix.lower() == ".docx", "请先另存为 DOCX。")
+    with path.open("rb") as src:
+        data = src.read(16 * 1024**2 + 1)
+    digest = hashlib.sha256(data).hexdigest()
+    if expected_sha256 is not None:
+        _check(digest == expected_sha256, "文书已变化，请在 Stella 编辑器重新打开，核对后再续改。", 409)
+    _check(0 < len(data) <= 16 * 1024**2, "编辑器支持 16 MiB 以内的 DOCX，请下载原文件处理。", 413)
+    word.checked_package(data)
+    _check(word.digest(path) == digest, "文书在打开过程中发生变化，请重新打开。", 409)
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Cache-Control": "no-store", "X-Document-Hash": digest})
+
+
 def _files(info):
     return [*info["documents"].values(), *(row for row in info["evidence"] if row.get("file"))]
+
+
+_REFERENCE = re.compile(r"(?<![A-Za-z0-9_])([CASE][1-9][0-9]{0,7})"
+                        r"(?![A-Za-z0-9_]|\.[A-Za-z]|\s*(?:型|纸|尺寸|规格|驾驶证|驾照|栋|楼|号楼))")
+
+
+def _basename(value):
+    return value.replace("\\", "/").rsplit("/", 1)[-1].strip()
+
+
+def _reference_ids(info, previous=None):
+    # A supplement can start a fresh numbering scheme. Only its appended rows belong to it.
+    previous = previous or {}
+    lines = info["review"][len(previous.get("review", [])):]
+    lines.extend(change["reason"] for change in info["changes"][len(previous.get("changes", [])):])
+    lines.extend(row["purpose"] for row in info["evidence"][len(previous.get("evidence", [])):])
+    if not previous:
+        lines.extend(value for group in info.get("checks", {}).values() for value in group)
+        lines.extend(line.partition("　·　")[0] for doc in info["documents"].values() for line in doc["sources"])
+    return {ref for line in lines for ref in _REFERENCE.findall(line)}
+
+
+def _reference_names(info):
+    if "reference_names" in info:
+        return dict(info["reference_names"])
+    # Older deliveries kept names in read order, not file-id order. Only recover
+    # explicit source/name pairs, never zip that list to C1, C2, ... .
+    names = {}
+    read = set(info.get("read", []))
+    for doc in info["documents"].values():
+        for note in doc["sources"]:
+            line, _, labels = note.partition("　·　")
+            refs = set(_REFERENCE.findall(line))
+            for label in re.split(r"、(?=[CA][1-9][0-9]* )", labels):
+                ref, _, path = label.partition(" ")
+                if ref in refs and path and (ref.startswith("A") or not read or path in read):
+                    names.setdefault(ref, set()).add(path)
+            # When the agent already named the file, _source_notes appended no suffix.
+            for match in _REFERENCE.finditer(line):
+                ref = match[1]
+                if ref.startswith("C"):
+                    rest = line[match.end():].lstrip(" ：:《「【")
+                    rest = re.sub(r"^(?:物理)?第\s*\d+(?:\s*[-至、,，]\s*\d+)*\s*页", "", rest).lstrip(" ：:《「【")
+                    for end in re.finditer(r"[ 》」】第，,、。]|$", rest):
+                        path = rest[:end.start()]
+                        if path in read:
+                            names.setdefault(ref, set()).add(path)
+    resolved = {ref:_basename(next(iter(paths))) for ref, paths in names.items() if len(paths) == 1}
+    resolved.update({row["id"]:row["name"] for row in info["evidence"]})
+    return resolved
+
+
+def _record_reference_names(info, task, previous):
+    draft = task["pleading"]
+    current = {f"C{i}":_basename(path) for i,path in task.get("opened", {}).items()}
+    current.update({f"A{i}":_basename(path) for i,(path, _) in enumerate(draft["files"], 1)})
+    current.update(draft.get("sample_names", {}))
+    current.update({row["id"]:row["name"] for row in info["evidence"]})
+    names = _reference_names(previous) if previous else {}
+    earlier = _reference_ids(previous) if previous else set()
+    for ref in _reference_ids(info, previous):
+        if ref in earlier and current.get(ref) != names.get(ref):
+            # A single code now has multiple possible meanings. Preserve its number.
+            names.pop(ref, None)
+        elif current.get(ref):
+            names[ref] = current[ref]
+    info["reference_names"] = names
 
 
 def view(info):
     public = {k: info[k] for k in ("id","case_id","series","version","date","stage","identity","saved",
                                     "destination","evidence","review","changes","missing","folder")}
+    if info.get("local"):
+        public["local"] = True
+    if info.get("save_local"):
+        public["save_local"] = True
     public["documents"] = {k:{name:row[name] for name in ("title","file","skill","sources")}
                            for k,row in info["documents"].items()}
+    public["reference_names"] = _reference_names(info)
+    for kind, row in info["documents"].items():
+        if row.get("sha"):
+            public["documents"][kind]["sha256"] = row["sha"]
+        if row.get("delivery"):
+            public["documents"][kind]["delivery"] = row["delivery"]
+    if "review_version" in info:
+        public["review_version"] = info["review_version"]
     if "checks" in info:
         public["checks"] = {k:list(dict.fromkeys(v)) for k,v in info["checks"].items() if v}
         # Older clients render only the flat review list.
@@ -304,17 +408,35 @@ class Delivery:
         self.db = db
         self.store = runtime / "data" / "pleading-versions" / key(agent + ":" + owner)
 
-    def history(self, case_id):
+    def history(self, case_id, series=None, *, offset=0, limit=100):
+        _check(series is None or (isinstance(series, str) and 0 < len(series) <= 100), "请重新选择文稿。")
+        _check(type(offset) is int and 0 <= offset < 2**31, "请重新选择文稿页码。")
+        if type(case_id) is int and case_id == 0:
+            return pleading_local.history(self.store, series, offset=offset, limit=limit)
         _check(type(case_id) is int and case_id>0, "请先选择案件。")
         folder = self.store / str(case_id)
         records = []
         if folder.is_dir():
-            for f in sorted(folder.glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)[:100]:
+            entries = sorted(folder.glob("*.json"), key=lambda p:p.stat().st_mtime_ns, reverse=True)
+            if series is None:
+                entries, offset = entries[offset:offset+limit], 0
+            for f in entries:
                 info = json.loads(f.read_text(encoding="utf-8"))
-                records.append({k:info[k] for k in ("id","date","identity","stage","version","destination","series")})
+                if series is not None and info["series"] != series:
+                    continue
+                if offset:
+                    offset -= 1
+                    continue
+                row = {k:info[k] for k in ("id","date","identity","stage","version","destination","series")}
+                row["title"] = "、".join(doc["title"] for doc in info["documents"].values())
+                records.append(row)
+                if len(records) == limit:
+                    break
         return records
 
     def load(self, case_id, record_id):
+        if type(case_id) is int and case_id == 0:
+            return pleading_local.load(self.store, record_id)
         _check(type(case_id) is int and 0<case_id<2**63 and isinstance(record_id,str)
                and re.fullmatch("[a-f0-9]{32}",record_id), "请重新选择本案初稿。")
         file = self.store / str(case_id) / (record_id+".json")
@@ -350,7 +472,13 @@ class Delivery:
     def build(self, task, raw):
         data = parse_result(raw)
         draft = task["pleading"]
+        if draft["mode"] == "rewrite":
+            from .pleading_rewrite import build_rewrite
+            return build_rewrite(self, task, data)
         if draft["mode"]=="plan" or data.get("question"):
+            if draft["agent"] == "Harness" and draft["mode"] == "plan" and not data.get("question"):
+                from .pleading_plan import receive
+                return receive(data, draft["owner"]), None
             plan = text(data.get("question") or data.get("plan"), 120000)
             _check(plan, "请交回起草方案。")
             return dict(plan=plan,question=bool(data.get("question"))), None
@@ -360,6 +488,7 @@ class Delivery:
             issues = data.get("review", [])
             _check(isinstance(issues,list) and len(issues)<=1000,"请逐项列示待核事项。")
             issues = [text(s,3000) for s in issues]
+            original = None
             if draft.get("previous"):
                 original, src = self.load(draft["case_id"],draft["base"])
                 for name, doc in original["documents"].items():
@@ -382,6 +511,8 @@ class Delivery:
                 if info["folder"] or "list" in draft["items"]:
                     _evidence(task,data,folder,info,self.db)
                 _documents(task,data,folder,info,self.db)
+            if draft["agent"] == "Harness":
+                info.setdefault("review_version", info["version"])
             info["agent"] = draft["agent"]
             info["execution"] = task["id"]
             info["read"] = list(task.get("opened",{}).values())
@@ -392,14 +523,18 @@ class Delivery:
                             for i,r in enumerate(info["evidence"],1)}
                 pleading_samples.check_passages(draft,passages,"证据合集",info.setdefault("checks",{}).setdefault("旧案信息",[]))
             _suggestions(info,data)
+            _record_reference_names(info, task, original)
             return info,temp
         except BaseException:
             temp.cleanup()
             raise
 
-    def publish(self, info, source, verify):
+    def publish(self, info, source, verify, *, editor_source=None):
         _check(not info["missing"],"成果尚未齐全，请先补齐后保存。",409)
+        if info.get("local"):
+            return pleading_local.publish(self.store, info, source, verify, editor_source=editor_source)
         case_id = info["case_id"]
+        _check(case_id > 0, "请在编辑器中保存到本机文稿。", 409)
         with case_folder_lock:
             root = case_files._bound_root(self.db,case_id,writable=True)
             _check(task_case_scope.binding(self.db,case_id)==info["binding"], "案件目录绑定已变化，未写入。",409)
@@ -429,8 +564,17 @@ class Delivery:
                 directory = self.store / str(case_id)
                 directory.mkdir(parents=True,exist_ok=True,mode=0o700)
                 path = directory / (info["id"]+".json")
+                if editor_source is not None:
+                    version_id, kind, digest = editor_source
+                    parent, original = self.load(case_id,version_id)
+                    _check(word.digest(_child(original,parent["documents"][kind]["file"])) == digest,
+                           "另存期间原稿已被修改，请导出当前稿后核对。", 409)
                 if path.exists():
-                    return self.load(case_id,info["id"])[0]
+                    existing, published = self.load(case_id,info["id"])
+                    if editor_source is not None:
+                        _check(all(word.digest(_child(published,row["file"])) == row["sha"] for row in _files(info)),
+                               "上次另存的版本已被修改，请先导出当前文书并核对。", 409)
+                    return existing
                 tmp = path.with_suffix(".tmp")
                 tmp.write_text(json.dumps(record,ensure_ascii=False),encoding="utf-8")
                 staging.rename(target)
@@ -445,7 +589,7 @@ class Delivery:
         info = deepcopy(original)
         info.update(id=secrets.token_hex(16),parent=original["id"],version=info["version"]+1,saved=False,destination="",
                     date=datetime.now().isoformat(timespec="seconds"))
-        current = context(self.db,info["case_id"])
+        current = {} if info.get("local") else context(self.db,info["case_id"])
         info["output"] = current.get("output")
         by_id = {row["id"]:row for row in info["evidence"]}
         order = action.get("order",list(by_id))
@@ -485,6 +629,9 @@ class Delivery:
             path = dest / row["file"]
             baseline = word.digest(src)
             if action.get("replacement") == name:
+                if "editor_sha256" in action:
+                    _check(baseline == action["editor_sha256"],
+                           "底稿已被其他程序修改，未覆盖。请先导出当前改稿，再重新打开本案文稿。", 409)
                 content = action["blob"]
                 word.checked_package(content)
                 path.write_bytes(content)
@@ -492,13 +639,22 @@ class Delivery:
                 shutil.copyfile(src,path)
                 _check(word.digest(path)==baseline,"底稿在处理期间发生变化，请刷新后再试。",409)
                 word.checked_package(path.read_bytes())
-            if name=="list":
+            if name=="list" and "editor_sha256" in action:
+                # No evidence reordering for a direct edit. Verify without rewriting the table.
+                word.verify_list(path,info["evidence"])
+            elif name=="list":
                 word.reorder_list(path,original["evidence"],info["evidence"])
             else:
                 changes = [info["changes"][i] for i in accepted if info["changes"][i]["kind"]==name]
                 row["refs"] = word.references(path,info["evidence"],info["review"],before=original["evidence"],
                                               anchors=row["refs"],changes=changes)
             row["sha"] = word.digest(path)
+            if "delivery" in row and row["sha"] != original["documents"][name]["sha"]:
+                row["delivery"] = "手改稿" if action.get("replacement") == name else "Stella 修订稿"
+            if "editor_sha256" in action:
+                expected = hashlib.sha256(action["blob"]).hexdigest() if action["replacement"] == name else baseline
+                _check(row["sha"] == expected,
+                       "底稿中的证据引用需要联动调整，请先导出当前稿并核对引用。", 409)
             _check(word.digest(src)==baseline,"律师已手改底稿，请核对后重试。",409)
         info["changes"] = [x for i,x in enumerate(info["changes"]) if i not in accepted+declined]
         if action:

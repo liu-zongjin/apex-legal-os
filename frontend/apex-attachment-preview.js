@@ -1,10 +1,10 @@
-// A read-only viewer shared by mail and court delivery cards.
+// A read-only viewer shared by mail, court delivery cards and local storage.
 (function () {
   'use strict';
 
   let closeActive = null;
 
-  function open({ url, name, trigger, download, size }) {
+  function open({ url, name, trigger, download, reveal, size }) {
     closeActive?.();
     const mask = document.createElement('div');
     mask.className = 'apex-preview-mask';
@@ -87,6 +87,7 @@
       resize(delta ? visible + delta : 100);
     }
     function showStatus(message) {
+      if (reveal) message = message.replace(/请下载后.*$/, '请打开所在目录查看原件').replace('或下载原件', '或打开所在目录');
       status.textContent = message;
       status.hidden = !message;
     }
@@ -178,7 +179,10 @@
     closeActive = close;
     closeButton.onclick = close;
     mask.onclick = event => { if (event.target === mask) close(); };
-    find('[data-download]').onclick = () => { close(); download(); };
+    const fileButton = find('[data-download]');
+    if (reveal) fileButton.textContent = '打开所在目录';
+    fileButton.hidden = !reveal && !download;
+    fileButton.onclick = () => { close(); (reveal || download)(); };
     find('[data-prev]').onclick = () => load(current - 1);
     find('[data-next]').onclick = () => load(current + 1);
     pageField.onfocus = () => pageField.select();

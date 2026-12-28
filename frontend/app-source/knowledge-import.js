@@ -157,13 +157,7 @@ async function createBlankArticle() {
     loadStats();
     loadArticles().catch(() => { /* the open article remains usable if list refresh is temporarily unavailable */ });
     const tab = tabState.tabs.find(item => item.type === TAB_TYPES.ARTICLE && Number(item.data?.articleId) === Number(result.id));
-    const startEditing = () => {
-      if (!tab) return;
-      const article = tab.data?.article;
-      if (article) { state.currentArticle = article; openEditBodyModalInTab(tab.id); }
-      else window.setTimeout(startEditing, 80);
-    };
-    startEditing();
+    if (tab) await openEditBodyModalInTab(tab.id);
   } catch (error) {
     showToast(`创建空白知识失败：${error.message || '请稍后重试'}`, 'error');
   } finally {

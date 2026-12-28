@@ -1717,8 +1717,14 @@ class HandoffTests(unittest.TestCase):
             self.assertNotIn(private,str((history,steps)))
         self.post("details",status=404,id=second)
         self.post("details",status=422,id=second,past=True)
-        self.assertEqual(self.post("saved",id=archived["id"])["result"],"已存答复甲")
+        copy = self.post("saved",id=archived["id"])
+        self.assertEqual(copy["result"],"已存答复甲")
+        self.assertNotIn("steps",copy)
+        with_steps = self.post("saved",id=archived["id"],process=True)
+        self.assertEqual(with_steps["steps"],steps)
+        self.assertEqual(with_steps["result"],copy["result"])
         self.post("modify",id=archived["id"],op="delete")
+        self.post("saved",status=404,id=archived["id"],process=True)
         self.assertFalse(any(row.get("archived") for row in self.client.get(BASE,headers=headers).json()["past"]))
 
     def test_task_permissions_cancel_expiry_and_results(self):

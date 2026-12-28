@@ -1,6 +1,8 @@
 """Anonymous local task fixtures. Never connect to a real account, Word or case database."""
 import json
 import base64
+import hashlib
+import os
 import shutil
 import subprocess
 import unittest
@@ -60,6 +62,306 @@ class DraftTests(unittest.TestCase):
     def finish(self, key, **data):
         self.assertEqual(self.submit(key,result=json.dumps(data))["state"],"done")
         return self.post("details",id=key)["draft_result"]
+
+    def save_presets(self, options, templates=(), status=200):
+        response = self.client.post(handoff.BASE + "/pleading-presets",headers=self.headers,
+                                    data={"options":json.dumps(options)},files=[("sample",f) for f in templates])
+        self.assertEqual(response.status_code,status,response.text[:300])
+        if status==200:
+            self.assertEqual(response.headers["cache-control"],"no-store")
+            return response.json()["presets"]
+
+    def test_settings_presets_apply_to_all_preserve_skills_and_remove_independently(self):
+        with patch("backend.pleading_tasks.catalog",return_value={"trial":{"id":"trial","source":"Stella"}}):
+            documents = self.post("pleading-skills")["documents"]
+            presets = self.save_presets(dict(targets={"appeal":None},samples=[],skill="trial"))
+        targets = {name:presets.get(name,{}).get("stamp") for name in documents if name not in ("folder","custom")}
+        templates = [("甲.docx",sample("第一份示例。")),("乙.docx",sample("第二份示例。"))]
+        settings = dict(targets=targets,samples=[dict(sample=0),dict(sample=1)],reference="layout",
+                        auto_apply=True,layout_index=1)
+        presets = self.save_presets(settings,templates)
+        self.assertEqual(presets.keys(),targets.keys())
+        self.assertEqual(len(set(p["stamp"] for p in presets.values())),len(targets))
+        for name, preset in presets.items():
+            self.assertEqual(preset["names"],["甲.docx","乙.docx"])
+            self.assertEqual(preset["layout_index"],1)
+            self.assertTrue(preset["auto_apply"])
+            self.assertEqual(preset["skill"],"trial" if name=="appeal" else "")
+        copy = dict(source="brief",samples=[dict(preset=presets["brief"]["stamp"],index=1),dict(sample=0)],
+                    reference="writing",targets={k:presets[k]["stamp"] for k in ("defence","appeal")})
+        updated = self.save_presets(copy,[templates[0]])
+        self.assertEqual(updated["appeal"]["skill"],"trial")
+        self.assertFalse(updated["defence"]["auto_apply"])
+        self.assertEqual(updated["defence"]["names"],["乙.docx","甲.docx"])
+        self.assertEqual(updated["brief"],presets["brief"])
+        cleared = self.save_presets(dict(targets={k:updated[k]["stamp"] for k in ("brief","appeal")},samples=[]))
+        self.assertNotIn("brief",cleared)
+        self.assertEqual(cleared["appeal"]["skill"],"trial")
+        self.assertEqual(cleared["appeal"]["names"],[])
+        refs = [dict(preset=cleared["defence"]["stamp"],index=i) for i in range(2)]
+        key = self.start([dict(kind="defence",reference="writing",samples=refs)],mode="plan")
+        rule, = self.read(key)["pleadings"]["items"]
+        self.assertEqual([Path(s["sample_copy"]).read_bytes() for s in rule["samples"]],[t[1] for t in templates[::-1]])
+        self.post("cancel",id=key)
+        self.assertNotIn("appeal",self.save_presets(dict(targets={"appeal":cleared["appeal"]["stamp"]},samples=[],skill="")))
+
+    def test_settings_presets_recheck_authorization_stamps_and_rollback(self):
+        templates = [("示例.docx",sample())]
+        settings = dict(targets={"brief":None},samples=[dict(sample=0)],reference="layout",auto_apply=True)
+        self.save_presets(dict(settings,reference="both"),templates,422)
+        for invalid in ("custom","folder","../brief"):
+            self.save_presets(dict(settings,targets={invalid:None}),templates,422)
+        self.save_presets(settings,[("不可用.docx",b"not a document")],422)
+        self.save_presets(dict(settings,layout_index=1),templates,422)
+        self.save_presets(dict(settings,skill="unavailable"),templates,409)
+        previous = self.save_presets(settings,templates)
+        stamp = previous["brief"]["stamp"]
+        self.save_presets(dict(settings,targets={"appeal":None,"brief":None}),templates,409)
+        self.save_presets(dict(settings,source="brief",samples=[dict(preset="stale",index=0)]),(),409)
+        update = dict(settings,targets={"brief":stamp,"appeal":None})
+        replace = os.replace
+        def fail_second(src,dst):
+            if Path(dst).name=="appeal.json":
+                raise OSError("No space")
+            return replace(src,dst)
+        with patch("backend.pleading_samples.os.replace",side_effect=fail_second):
+            self.save_presets(update,templates,409)
+        self.assertEqual(self.post("pleading-skills")["presets"],previous)
+        root = next((self.root/"data"/"pleading-presets").iterdir())
+        self.assertEqual({path.name for path in root.iterdir()},{"brief.json",stamp+".docx"})
+        from backend.pleading_samples import fingerprint
+        grant = json.loads(self.app.pairing.read_bytes())
+        def switch_account(blob):
+            self.app.pairing.write_text(json.dumps(dict(grant,account="another-user")))
+            return fingerprint(blob)
+        with patch("backend.pleading_samples.fingerprint",side_effect=switch_account):
+            self.save_presets(update,templates,409)
+        self.assertEqual(self.post("pleading-skills")["presets"],{})
+        self.app.pairing.write_text(json.dumps(grant))
+        self.assertEqual(self.post("pleading-skills")["presets"],previous)
+        self.headers.pop("X-Stella-Tasks")
+        self.save_presets(update,templates,403)
+
+    def test_regular_draft_remember_keeps_layout_default_but_never_auto_sends_originals(self):
+        settings = dict(targets={"brief":None},samples=[dict(sample=0)],reference="layout",auto_apply=True)
+        preset = self.save_presets(settings,[("参考.docx",sample())])["brief"]
+        for reference in ("layout","both"):
+            item = dict(kind="brief",samples=[dict(preset=preset["stamp"],index=0)],remember=True,reference=reference)
+            job = self.start([item],mode="plan")
+            self.post("cancel",id=job)
+            preset = self.post("pleading-skills")["presets"]["brief"]
+            self.assertEqual(preset["auto_apply"],reference=="layout")
+
+    def test_shared_presets_seed_once_keep_individuals_and_check_draft_stamps(self):
+        templates = [("示例甲.docx",sample("甲")),("示例乙.docx",sample("乙"))]
+        options = dict(samples=[dict(sample=0),dict(sample=1)],reference="layout",layout_index=1,auto_apply=True)
+        skills = {"personal":{"id":"personal","source":"WorkBuddy"},"stella-demo":{"id":"stella-demo","source":"Stella"}}
+        with patch("backend.pleading_tasks.catalog",return_value=skills):
+            self.save_presets(dict(options,targets={"brief":None},skill="personal"),templates)
+            personal = self.save_presets(dict(options,targets={"defence":None},skill="stella-demo"),templates)
+        enable = dict(set_shared=True,shared=False,seed=True)
+        with patch("backend.pleading_samples._write_copy",side_effect=OSError("full")):
+            self.save_presets(enable,status=409)
+        state = self.post("pleading-skills")
+        self.assertFalse(state["shared_exists"])
+        self.assertEqual(state["personal_count"],2)
+        shared = self.save_presets(enable)
+        self.assertNotEqual(shared["brief"]["stamp"],personal["brief"]["stamp"])
+        self.assertEqual(shared["brief"]["skill"],"")
+        self.assertEqual(shared["defence"]["skill"],"stella-demo")
+        self.assertTrue(shared["brief"]["auto_apply"])
+        self.assertEqual(shared["brief"]["layout_index"],1)
+        self.save_presets(enable,status=409)
+        with patch("backend.pleading_tasks.catalog",return_value=skills):
+            self.save_presets(dict(samples=[],shared=True,targets={"appeal":None},skill="personal"),status=409)
+        self.start([dict(kind="brief",remember=True,skill="named:example")],shared=True,status=422)
+        item = dict(kind="brief",samples=[dict(preset=shared["brief"]["stamp"],index=1)],remember=True,
+                    preset_stamp=shared["brief"]["stamp"],reference="writing")
+        self.start([item],status=409)
+        job = self.start([item],shared=True,mode="plan")
+        rule, = self.read(job)["pleadings"]["items"]
+        self.assertEqual(Path(rule["sample_copy"]).read_bytes(),templates[1][1])
+        self.post("cancel",id=job)
+        self.start([dict(item,samples=[])],shared=True,status=409)
+        updated = self.post("pleading-skills")["presets"]
+        self.assertFalse(updated["brief"]["auto_apply"])
+        self.assertEqual(updated["brief"]["names"],["示例乙.docx"])
+        disabled = self.save_presets(dict(set_shared=False,shared=True,seed=False))
+        self.assertEqual(disabled,personal)
+        self.assertEqual(self.save_presets(enable),updated)
+
+    def test_shared_preset_switch_during_upload_cannot_write_to_previous_library(self):
+        from backend import pleading_samples
+        self.save_presets(dict(set_shared=True,shared=False,seed=False))
+        write = pleading_samples._write_copy
+        def switch(path,blob,copies,key):
+            write(path,blob,copies,key)
+            pleading_samples.switch_library(path.parent.parent/"local",True,False,False,lambda:None)
+        with patch("backend.pleading_samples._write_copy",side_effect=switch):
+            self.save_presets(dict(shared=True,targets={"brief":None},samples=[dict(sample=0)]),
+                              [("示例.docx",sample())],status=409)
+        self.assertFalse(self.post("pleading-skills")["shared"])
+        self.assertEqual(self.save_presets(dict(set_shared=True,shared=False,seed=False)),{})
+
+    def editor_copy(self, kind, **version):
+        response = self.client.post(handoff.BASE + "/pleading-editor", headers=self.headers,
+                                    json=dict(version, kind=kind))
+        self.assertEqual(response.status_code, 200, response.content[:120])
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.headers["content-type"],
+                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        self.assertEqual(response.headers["x-document-hash"], hashlib.sha256(response.content).hexdigest())
+        return response.content, response.headers["x-document-hash"]
+
+    def test_editor_snapshot_and_save_new_version_without_rewriting_other_files(self):
+        job = self.start(["defence", "list", "folder"])
+        self.read(job)
+        self.material(job, "workspace", file_id=1)
+        info = self.finish(job, documents=[dict(kind="defence", text="请核对合同及签收记录。")],
+                           evidence=[dict(name="合同", source="C1", pages="1", purpose="载明履行期限")])
+        version = dict(case_id=1, version_id=info["id"])
+        directory = self.root / info["destination"]
+        before = {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        source, digest = self.editor_copy("defence", **version)
+        filename = Path(info["documents"]["defence"]["file"])
+        self.assertEqual(source, before[filename])
+        changed = sample("请核实签收时间及履行期限。")
+        request = dict(version, replacement="defence", editor_sha256=digest,
+                       blob=base64.b64encode(changed).decode())
+        revised = self.post("pleading-revise", **request)
+        self.assertNotEqual(revised["destination"], info["destination"])
+        self.assertEqual(revised["version"], info["version"] + 1)
+        for relative, original in before.items():
+            self.assertEqual((directory / relative).read_bytes(), original)
+            self.assertEqual((self.root / revised["destination"] / relative).read_bytes(),
+                             changed if relative == filename else original)
+        self.assertEqual(self.editor_copy("defence", case_id=1, version_id=revised["id"])[0], changed)
+        self.assertEqual(self.post("pleading-revise", **request)["id"], revised["id"])
+        self.assertEqual(len(self.post("pleading-history", case_id=1)["items"]), 2)
+        # A retried identical save must not report success if someone changed the published version.
+        published = self.root / revised["destination"] / filename
+        external = sample("其他程序另行修改的文稿。")
+        published.write_bytes(external)
+        self.post("pleading-revise", status=409, **request)
+        self.assertEqual(published.read_bytes(), external)
+        self.assertEqual(len(self.post("pleading-history", case_id=1)["items"]), 2)
+
+    def test_editor_list_keeps_table_bytes_and_updates_proof_purpose(self):
+        job = self.start(["list"])
+        self.read(job)
+        self.material(job, "workspace", file_id=1)
+        info = self.finish(job, evidence=[dict(name="收据", source="C1", pages="1", purpose="收款事实")])
+        version = dict(case_id=1, version_id=info["id"])
+        source, digest = self.editor_copy("list", **version)
+        doc = Document(BytesIO(source))
+        purpose = "已收到首笔款项。"
+        doc.tables[0].rows[1].cells[2].text = purpose
+        buf = BytesIO()
+        doc.save(buf)
+        revised = self.post("pleading-revise", **version, replacement="list", editor_sha256=digest,
+                            blob=base64.b64encode(buf.getvalue()).decode())
+        self.assertEqual(revised["evidence"][0]["purpose"], purpose)
+        self.assertEqual(self.editor_copy("list", case_id=1, version_id=revised["id"])[0], buf.getvalue())
+        self.assertEqual(self.editor_copy("list", **version)[0], source)
+
+    def test_editor_rejects_conflict_invalid_kind_and_combined_revision(self):
+        job = self.start(["defence"])
+        self.read(job)
+        info = self.finish(job, documents=[dict(kind="defence", text="查验付款时间。")])
+        version = dict(case_id=1, version_id=info["id"])
+        _, digest = self.editor_copy("defence", **version)
+        request = dict(version, replacement="defence", editor_sha256=digest,
+                       blob=base64.b64encode(sample("新的文字")).decode())
+        for extra, code in (({"replacement": "folder"}, 422), ({"editor_sha256": 1}, 409),
+                            ({"editor_sha256": ""}, 409), ({"accept": []}, 409),
+                            ({"blob": "not a docx"}, 422), ({"blob": "YWJj"}, 422)):
+            with self.subTest(fields=list(extra)):
+                self.post("pleading-revise", status=code, **dict(request, **extra))
+        for action in ("order", "accept"):
+            with self.subTest(action=action):
+                self.post("pleading-revise", status=409, **version, editor_sha256=digest, **{action: []})
+        legacy = base64.b64encode(bytes.fromhex("d0cf11e0a1b11ae1")).decode()
+        with patch("backend.task_legacy_doc.convert_doc", return_value=sample("不应转换")) as convert:
+            self.post("pleading-revise", status=422, **dict(request, blob=legacy))
+            convert.assert_not_called()
+        path = self.root / info["destination"] / info["documents"]["defence"]["file"]
+        manual = sample("律师已经在别处改写。")
+        path.write_bytes(manual)
+        self.post("pleading-revise", status=409, **request)
+        self.assertEqual(path.read_bytes(), manual)
+        actual, fresh = self.editor_copy("defence", **version)
+        self.assertEqual(actual, manual)
+        self.assertNotEqual(fresh, digest)
+        self.assertEqual(len(self.post("pleading-history", case_id=1)["items"]), 1)
+
+    def test_editor_requires_local_task_headers_and_uses_only_registered_documents(self):
+        job = self.start(["defence", "folder"])
+        self.read(job)
+        self.material(job, "workspace", file_id=1)
+        info = self.finish(job, documents=[dict(kind="defence", text="请核对付款时间。")],
+                           evidence=[dict(name="收据", source="C1", pages="1", purpose="收款事实")])
+        version = dict(case_id=1, version_id=info["id"])
+        _, digest = self.editor_copy("defence", **version)
+        for headers in ({"Origin": self.app.origin}, dict(self.headers, Origin="https://example.invalid")):
+            for path, action in (("pleading-editor", dict(kind="defence")),
+                                 ("pleading-revise", dict(replacement="defence", editor_sha256=digest,
+                                                          blob=base64.b64encode(sample()).decode()))):
+                response = self.client.post(handoff.BASE + "/" + path, headers=headers, json=dict(version, **action))
+                self.assertEqual(response.status_code, 403)
+        for kind in (None, ["defence"], "folder", "../other.docx", info["evidence"][0]["file"]):
+            self.post("pleading-editor", **version, kind=kind, status=404)
+        self.post("pleading-editor", kind="defence", case_id=2, version_id=info["id"], status=404)
+        self.assertEqual(len(self.post("pleading-history", case_id=1)["items"]), 1)
+
+    def test_editor_temporary_draft_requires_task_and_cannot_revise_until_saved(self):
+        job = self.start(["defence"], autosave=False)
+        self.read(job)
+        info = self.finish(job, documents=[dict(kind="defence", text="未存入案件的临时答辩。")])
+        version = dict(case_id=1, version_id=info["id"])
+        self.assertFalse(info["saved"])
+        self.post("pleading-editor", kind="defence", **version, status=404)
+        self.post("pleading-editor", kind="defence", id=job, **dict(version, case_id=2), status=409)
+        source, digest = self.editor_copy("defence", id=job, **version)
+        self.assertIn("临时答辩", "".join(p.text for p in Document(BytesIO(source)).paragraphs))
+        request = dict(version, id=job, replacement="defence", editor_sha256=digest,
+                       blob=base64.b64encode(sample("试改")).decode())
+        self.post("pleading-revise", status=422, **request)
+        self.assertEqual(self.post("pleading-history", case_id=1)["items"], [])
+        self.assertEqual(self.editor_copy("defence", id=job, **version)[0], source)
+        saved = self.post("pleading-save", id=job, **version)
+        self.assertTrue(saved["saved"])
+        self.assertEqual(self.editor_copy("defence", **version)[0], source)
+        self.assertTrue(self.post("pleading-revise", **request)["saved"])
+
+    def test_editor_revocation_expires_temporary_task_without_hiding_saved_case_copy(self):
+        saved_job = self.start(["defence"])
+        self.read(saved_job)
+        saved = self.finish(saved_job, documents=[dict(kind="defence", text="存案稿。")])
+        source, _ = self.editor_copy("defence", case_id=1, version_id=saved["id"])
+        job = self.start(["defence"], autosave=False)
+        self.read(job)
+        draft = self.finish(job, documents=[dict(kind="defence", text="临时稿。")])
+        temporary = dict(id=job, case_id=1, version_id=draft["id"])
+        _, digest = self.editor_copy("defence", **temporary)
+        self.app.enable(case_materials=False)
+        self.post("pleading-editor", kind="defence", status=404, **temporary)
+        self.post("pleading-revise", status=404, replacement="defence", editor_sha256=digest,
+                  blob=base64.b64encode(sample()).decode(), **temporary)
+        self.assertEqual(self.editor_copy("defence", case_id=1, version_id=saved["id"])[0], source)
+
+    def test_editor_refuses_changed_during_read_damaged_and_oversized_drafts(self):
+        job = self.start(["defence"])
+        self.read(job)
+        info = self.finish(job, documents=[dict(kind="defence", text="待核对稿。")])
+        request = dict(case_id=1, version_id=info["id"], kind="defence")
+        path = self.root / info["destination"] / info["documents"]["defence"]["file"]
+        with patch("backend.pleading_delivery.word.digest", return_value="0" * 64):
+            self.post("pleading-editor", status=409, **request)
+        path.write_bytes(b"invalid")
+        self.post("pleading-editor", status=422, **request)
+        with path.open("wb") as stream:
+            stream.truncate(16 * 1024 ** 2 + 1)
+        self.post("pleading-editor", status=413, **request)
 
     def test_retained_plan_and_question_survive_temporary_task_expiry(self):
         self.headers["X-Stella-Retention"] = "always"
@@ -580,8 +882,7 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(result["evidence"][0]["purpose"],"给付价款")
         other=self.post("pleading-revise",version_id=result["id"],case_id=1,order=["E2"])
         text=Document(self.root/other["destination"]/"民事答辩状.docx").paragraphs[1].text
-        self.assertIn("已移除",text)
-        self.assertIn("和我方证据1。对方证据2",text)
+        self.assertEqual(text,"见我方证据1。对方证据2不完整。")
         self.assertIn("失去依据",str(other["review"]))
 
     def test_excluded_replaced_and_invalid_scope(self):

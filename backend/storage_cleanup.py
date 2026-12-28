@@ -36,6 +36,12 @@ async def execute_storage_cleanup(body, storage_inventory: StorageInventory, *, 
     cleanup_type = body.get("type")
     if not isinstance(cleanup_type, str):
         return {"ok": False, "message": "清理类型格式不正确"}
+    if cleanup_type == "manual_files":
+        from .storage_manual import delete_manual_files
+        return await run_in_threadpool(delete_manual_files, storage_inventory, body)
+    if cleanup_type == "rebuildable":
+        from .storage_rebuild import clean_rebuildable
+        return await run_in_threadpool(clean_rebuildable, storage_inventory, body)
     if cleanup_type == "cache_batch":
         selected = body.get("categories")
         if (set(body) != {"type", "categories"} or not isinstance(selected, list)
@@ -51,7 +57,7 @@ async def execute_storage_cleanup(body, storage_inventory: StorageInventory, *, 
     kb_dir = storage_inventory.base_dir.resolve()
 
     if cleanup_type == "export_files":
-        return _delete_selected_exports(kb_dir, body)
+        return _delete_selected_exports(storage_inventory, body)
 
     if cleanup_type == "review_artifact_files":
         return _delete_review_artifacts(kb_dir, file_paths)
@@ -96,10 +102,10 @@ async def execute_storage_cleanup(body, storage_inventory: StorageInventory, *, 
     raise HTTPException(status_code=400, detail="无效的清理类型")
 
 
-def _delete_selected_exports(kb_dir, body):
+def _delete_selected_exports(source, body):
     from backend.storage_exports import delete_exports
     try:
-        freed, errors = delete_exports(kb_dir / "outputs", body.get("files"))
+        freed, errors = delete_exports(source.base_dir / "outputs", body.get("files"), source=source)
     except (ValueError, OSError) as exc:
         return {"ok": False, "message": str(exc)}
     return {"ok": not errors, "bytes": freed, "bytes_fmt": _storage_format_size(freed),

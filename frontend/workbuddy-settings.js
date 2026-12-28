@@ -3,6 +3,8 @@
   const panel = document.getElementById('settings-workbuddy-panel');
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   const entry = document.getElementById('workbuddy-task-btn');
+  const center = window.StellaTaskCenter;
+  const validAgent = id => Object.hasOwn(center.agents,id);
   // Only the originating Stella window should follow a desktop handoff. This
   // one-use timestamp survives a page reload, without saving a task ID or draft.
   const handoffKey = 'stella.workbuddy.awaitingClaim';
@@ -23,7 +25,7 @@
   }
   if (local) window.StellaWorkBuddyHandoff = {rememberLaunch,takeClaim};
   if (entry && local) {
-    entry.hidden = false;
+    entry.hidden = !center.display.toolbar;
     entry.addEventListener('click', () => {
       if (window.toolsMenuOpen) closeToolsMenu();
       openWorkbuddyTaskCenter();
@@ -35,9 +37,12 @@
     const frame = () => document.querySelector('iframe.workbuddy-frame');
     // One in-memory slot survives initial iframe loading. Never persist draft data in tab state or URLs.
     window.StellaOpenWorkBuddyDraft = draft => {
+      if (draft.rewrite && !center.display.visible.includes(draft.rewrite.agentKey)) {
+        throw Error('原智能体已隐藏，请在设置中恢复后再续改。');
+      }
       openWorkbuddyTaskCenter();
       const el = frame();
-      if (!el) return;
+      if (!el) return false;
       delete el.dataset.recentTasks;
       delete el.dataset.wbCompose;
       el.workBuddyDraft = draft;
@@ -73,7 +78,8 @@
     if (typeof openTab === 'function') window.StellaOpenTaskProgress = (source, task) => {
       if (source !== frame() || !source?.closest('.tab-page.active') ||
           !['filing','create_case'].includes(task.kind) || !/^WB[a-f0-9]{16}$/.test(task.id)) return false;
-      const agent = task.agent === 'codex' ? 'codex' : 'workbuddy';
+      const agent = task.agent || 'workbuddy';
+      if (!validAgent(agent)) return false;
       const existing = tabState.tabs.find(tab => {
         const live = document.getElementById(tab.id)?.querySelector('iframe')?.stellaTask;
         return live?.id === task.id && live.agent === agent;
@@ -130,8 +136,9 @@
       if (!document.hidden && (pending.size || launched)) next = setTimeout(poll,delay);
     }
     window.StellaTrackWorkBuddy = task => {
+      if (!validAgent(task.agent || 'workbuddy')) return;
       if (pending.has(task.id)) {
-        if (!['等待审批','待核对草稿'].includes(task.phase)) pending.get(task.id).notified = false;
+        if (!['等待审批','待核对草稿','等待答复'].includes(task.phase)) pending.get(task.id).notified = false;
         return;
       }
       pending.set(task.id,{agent:task.agent || 'workbuddy', expires:Date.now() + task.remaining * 1000 + 5000});
@@ -162,24 +169,24 @@
           }
           for (const id of ids) {
             const task = items.find(t => t.id === id);
-            const awaiting = ['等待审批','待核对草稿'].includes(task?.phase);
+            const awaiting = ['等待审批','待核对草稿','等待答复'].includes(task?.phase);
             const item = pending.get(id);
             if (!item) continue; // The native page may have shown the result during this request.
-            if (task && (agent === 'codex' ? task.running : ['reading','waiting'].includes(task.state)) && !awaiting) {
+            if (task && (agent !== 'workbuddy' ? task.running : ['reading','waiting'].includes(task.state)) && !awaiting) {
               item.notified = false;
               continue;
             }
             if (!awaiting) pending.delete(id);
             if (!task || task.state === 'cancelled' || (awaiting && item.notified)) continue;
             item.notified = awaiting;
-            const title = (agent === 'codex' ? 'Codex ' : 'WorkBuddy ') +
+            const title = center.agents[agent].name + ' ' +
               (task.phase === '未收到草稿' ? '立案草稿未交回' : task.phase === '已拒绝保存' ? '未保存立案草稿' :
-               task.phase === '待核对草稿' ? '立案草稿待核对' : awaiting ? '任务等待审批' : task.phase === '等待回复' ? '任务等待回复' :
+               task.phase === '待核对草稿' ? '立案草稿待核对' : task.phase === '等待答复' ? '任务等待答复' : awaiting ? '任务等待审批' : task.phase === '等待回复' ? '任务等待回复' :
                task.state === 'review' ? '建案草稿待确认' : task.state === 'failed' ? '任务未完成' :
                task.receipt?.filing_id ? '立案材料待核对' : '任务已完成');
             const live = document.querySelector('.tab-page.active > iframe')?.stellaTask;
             if (!document.hidden && live?.id === id && live.agent === agent) continue;
-            if (!frame()?.closest('.tab-page.active') || frame()?.contentDocument?.body?.dataset.agent !== agent)
+            if (center.display.visible.includes(agent) && (!frame()?.closest('.tab-page.active') || frame()?.contentDocument?.body?.dataset.agent !== agent))
               entry.dataset.taskReady = agent;
             window.dispatchEvent(new CustomEvent('apex:workbuddy-notice',{detail:{title,agent}}));
             window.showToast?.(title + '，请在任务中心查看。');
@@ -200,7 +207,7 @@
     if (!local) card.remove();
     else {
       card.hidden = false;
-      card.addEventListener('click', () => openWorkbuddyFromSettings());
+      card.addEventListener('click', () => window.StellaTaskSettings.open());
       function openLinkedArticle() {
         const url = new URL(location.href);
         const articleId = Number(url.searchParams.get('open_article'));
@@ -218,47 +225,61 @@
     panel.textContent = 'AI 任务中心仅支持在本机打开和配置。';
     return;
   }
-  const center = window.StellaTaskCenter;
-  const switcher = document.querySelector('.ai-switch');
+  const switchTemplate = document.querySelector('.ai-switch');
+  const switchers = Object.keys(center.agents).slice(1).map((_,i) => i ? switchTemplate.cloneNode(true) : switchTemplate);
   let agent = 'workbuddy', welcome = false;
-  const isCodex = () => agent === 'codex';
+  const direct = () => window.StellaWorkBuddy.direct(agent);
+  const agentName = () => center.agents[agent].name;
   const heading = document.querySelector('.workbuddy-page-header h1');
   const title = heading.querySelector('.ai-name'), lead = heading.querySelector('.ai-marks');
-  const bubble = switcher.querySelector('.ai-marks');
   const logos = Object.fromEntries([...lead.children].map(img => [img.dataset.logo, img]));
-  const names = {workbuddy:'WorkBuddy 任务中心', codex:'Codex 任务中心'};
+
   const agentChoice = document.createElement('div');
   agentChoice.className = 'ai-agent-choice';
   agentChoice.setAttribute('role','group');
   agentChoice.setAttribute('aria-label','选择智能体');
   heading.before(agentChoice);
-  agentChoice.append(heading, switcher);
+  agentChoice.append(heading, ...switchers);
 
   function renderHeading() {
-    const other = isCodex() ? 'workbuddy' : 'codex';
-    const swap = !welcome && !switcher.hidden && switcher.dataset.agent === agent &&
-      lead.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const ids = center.display.visible;
+    for (const setup of document.querySelectorAll('[data-setup]')) setup.hidden = !ids.includes(setup.dataset.setup);
+    const previous = lead.firstElementChild?.dataset.logo;
+    const selected = switchers.find(button => !button.hidden && button.dataset.agent === agent);
+    const swap = !welcome && selected && previous && ids.includes(previous) && lead.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const middle = el => { const rect = el.getBoundingClientRect(); return rect.left + rect.width / 2; };
-    const from = swap && [middle(bubble), middle(lead)];
-    const name = welcome ? center.name : names[agent];
+    const from = swap && [middle(selected.querySelector('.ai-marks')), middle(lead)];
+    const name = welcome ? center.name : agentName() + ' 任务中心';
     if (title.textContent !== name) title.textContent = name;
     document.title = name;
     panel.setAttribute('aria-label', name);
-    switcher.hidden = welcome;
     agentChoice.classList.toggle('ai-connected', !welcome);
-    switcher.querySelector('.ai-alternate').textContent = isCodex() ? 'WorkBuddy' : 'Codex';
-    lead.classList.toggle('ai-dual', welcome);
-    if (welcome) {
-      lead.append(logos.workbuddy, logos.codex);
-      return;
+    lead.classList.toggle('ai-dual', welcome && ids.length > 1);
+    lead.classList.toggle('ai-triple', welcome && ids.length >= 3);
+    lead.classList.toggle('ai-four', welcome && ids.length === 4);
+    for (const button of switchers) {
+      button.hidden = true;
+      button.querySelector('.ai-marks').replaceChildren();
+      delete button.dataset.agent;
     }
-    lead.append(logos[agent]);
-    bubble.append(logos[other]);
-    switcher.dataset.agent = other;
-    switcher.dataset.connected = String(center[other]);
-    switcher.setAttribute('aria-label', '切换至 ' + names[other]);
-    switcher.title = '切换至 ' + names[other] + (center[other] ? '' : '（未配置）');
+    lead.hidden = false;
+    lead.replaceChildren(...(welcome ? ids : [agent]).map(id => logos[id]));
+    if (welcome) return;
+    const others = ids.filter(id => id !== agent);
+    switchers.forEach((button, i) => {
+      const other = others[i];
+      if (!other) return;
+      button.hidden = false;
+      const label = center.agents[other].name;
+      button.querySelector('.ai-alternate').textContent = label;
+      button.querySelector('.ai-marks').append(logos[other]);
+      button.dataset.agent = other;
+      button.dataset.connected = String(center[other]);
+      button.setAttribute('aria-label', '切换至 ' + label + ' 任务中心');
+      button.title = button.getAttribute('aria-label') + (center[other] ? '' : '（未配置）');
+    });
     if (!swap) return;
+    const bubble = logos[previous].parentElement;
 
     // Measure again after the name changes width. Keep the button hit area stationary.
     for (const el of [lead, bubble, title]) el.getAnimations().forEach(a => a.cancel());
@@ -283,7 +304,7 @@
   if (back && window.frameElement?.hasAttribute('data-task-entry')) back.hidden = true;
   const demo = document.getElementById('wb-demo');
   demo.addEventListener('click', () => {
-    if (loaded && !busy && !isCodex()) showPage('wb-trust');
+    if (loaded && !busy && !direct()) showPage('wb-trust');
   });
   const connect = document.getElementById('workbuddy-connect');
   const openApp = document.getElementById('workbuddy-open-app');
@@ -303,7 +324,8 @@
 
   async function request(method, url = base() + '/settings', permissions) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), isCodex() ? 40000 : 10000);
+    const timeout = url === '/api/harness/install' ? 600000 : url === '/api/kimi/install' ? 240000 : url.endsWith('/test-model') ? 80000 : direct() ? 40000 : 10000;
+    const timer = setTimeout(() => controller.abort(), timeout);
     const options = { method, cache: 'no-store', signal: controller.signal };
     if (permissions) {
       options.headers = { 'Content-Type': 'application/json' };
@@ -569,13 +591,13 @@
       field('返回明细', '这条旧记录只保存了数量，无法还原当时的清单。');
     }
     for (const [key, value] of Object.entries(item.details || {})) field(key, value);
-    if(item.file_event) {
+    if(item.file_event && !window.StellaWorkBuddy.harness.readOnly()) {
       const file=activityText('dd','','');
       file.append(locateFile(item.file_event,item.subject || item.label));
       details.append(activityText('dt','','原文件'),file);
     }
     const event=item.task_event;
-    if (!traceOnly && !inferred && event) {
+    if (!traceOnly && !inferred && event && !window.StellaWorkBuddy.harness.readOnly()) {
       const live = activityText('dd', 'wb-live-result', '');
       live.setAttribute('aria-live', 'polite');
       details.append(activityText('dt', '', '任务内容'), live);
@@ -648,7 +670,7 @@
   // Only remember a choice to use a limited set. Grants always come from Stella.
   let reviewedInSession = false;
   function reviewed(value) {
-    if (isCodex()) return true;
+    if (direct()) return true;
     if (value !== undefined) reviewedInSession = value;
     try {
       if (value === true) localStorage.setItem(reviewKey, '1');
@@ -661,7 +683,7 @@
 
   function home() {
     if (welcome) return quick;
-    if (isCodex()) return registered && enabled ? quick : 'cx-connect-title';
+    if (direct()) return registered && enabled ? quick : 'cx-connect-title';
     if (!registered) return connection;
     if (!enabled) return access;
     const tasks = shortcuts.filter(item => item.scopes.length);
@@ -683,9 +705,11 @@
       renderHeading();
       window.StellaWorkBuddy.leavePreview();
     }
-    if (isCodex() && [connection,'wb-phone-title','workbuddy-guide-title','wb-trust','wb-embedding-title'].includes(target)) target = 'cx-connect-title';
-    if (!isCodex() && target === 'cx-connect-title') target = connection;
-    if (isCodex() && target === quick && !registered) target = 'cx-connect-title';
+    if (['kimi-connect-title','harness-connect-title'].includes(target)) target = 'cx-connect-title';
+    if (direct() && [connection,'wb-phone-title','workbuddy-guide-title','wb-trust','wb-embedding-title'].includes(target)) target = 'cx-connect-title';
+    if (!direct() && target === 'cx-connect-title') target = connection;
+    if (direct() && target === quick && !registered) target = 'cx-connect-title';
+    if (['kimi','harness'].includes(agent) && target === access && get('cx-access').hidden) target = 'cx-connect-title';
     const element = get(target);
     const section = element?.closest('.wb-content > section');
     if (!section) return;
@@ -706,7 +730,7 @@
       get('wb-enable-tip').hidden = !onboarding || !enabled;
       get('wb-access-intro').hidden = !get('wb-enable-tip').hidden || !get('wb-access-block').hidden;
     }
-    if (isCodex()) {
+    if (direct()) {
       progress.hidden = get('wb-enable-tip').hidden = get('wb-access-block').hidden = true;
       get('wb-access-intro').hidden = false;
     }
@@ -765,16 +789,17 @@
     const dirty = switches.some(changed);
     const extra = extraScopes.filter(checked).length;
     extraCount.textContent = `${extra}/${extraScopes.length} 项已选`;
-    get('wb-selection').textContent = !count && isCodex() ? '未授权额外的 Stella 数据 · 原生工具按任务模式启用' : !count ? '请至少选择一项权限' :
+    get('wb-selection').textContent = !count && agent === 'kimi' ? '仅处理本次提供的资料，不额外授权 Stella 数据' :
+      !count && direct() ? '未授权额外的 Stella 数据 · 原生工具按任务模式启用' : !count ? '请至少选择一项权限' :
       `读取 ${count - writes} 项 · 新增 ${writes} 项` + (dirty ? ' · 尚未保存' : '');
     nav.querySelector('a[href="#workbuddy-access-title"]').classList.toggle('wb-dirty', dirty);
     discard.hidden = !dirty;
     save.textContent = !enabled ? '授权并连接' : dirty ? '保存权限' : '使用当前权限';
     const cannotSave = busy || !loaded || state === 'conflict' || state === 'unavailable';
-    save.disabled = cannotSave || (!isCodex() && !count);
+    save.disabled = cannotSave || (!direct() && !count);
     const full = enabled && switches.every(saved);
-    save.className = isCodex() || dirty || full ? 'btn-primary' : 'btn-secondary';
-    grantEverything.className = isCodex() || dirty || full ? 'btn-secondary' : 'btn-primary';
+    save.className = direct() || dirty || full ? 'btn-primary' : 'btn-secondary';
+    grantEverything.className = direct() || dirty || full ? 'btn-secondary' : 'btn-primary';
     grantEverything.disabled = cannotSave || full;
     grantEverything.textContent = full ? '已全部开启' : '一键开启全部权限';
     grantAll.disabled = cannotSave || (enabled && switches.every(el => writeSwitches.includes(el) || saved(el)));
@@ -795,24 +820,29 @@
     if (!enabled) reviewed(false);
     savedPermissions = data.permissions || {};
     if (Array.isArray(data.shortcuts)) shortcuts = data.shortcuts;
-    window.StellaWorkBuddy.configure({...data,welcome});
+    document.body.dataset.agent = agent;
+    window.StellaWorkBuddy.harness.configure(agent,data);
+    window.StellaWorkBuddy.configure({...data,agent,welcome});
     resetSelection(draft);
 
     const ready = registered && enabled;
-    const cx = isCodex();
-    document.body.dataset.agent = agent;
-    const flags = {workbuddy:center.workbuddy, codex:center.codex, [agent]:ready};
-    center.update(flags);
-    if (window.frameElement) window.parent.StellaTaskCenter?.update(flags);
+    const cx = direct();
+    // Only the current agent was checked. Other grants may have changed in another window.
+    const syncAgent = target => target.update({
+      workbuddy:target.workbuddy, codex:target.codex, kimi:target.kimi, harness:target.harness, [agent]:ready
+    });
+    syncAgent(center);
+    const workspace = window.frameElement && window.parent.StellaTaskCenter;
+    if (workspace && workspace[agent] !== ready) syncAgent(workspace);
     renderHeading();
     for (const link of nav.querySelectorAll('a[href="#wb-phone-title"],a[href="#workbuddy-guide-title"]')) link.hidden = cx;
     get('ai-welcome').hidden = !welcome;
     get('wb-quick').classList.toggle('ai-preview',welcome);
-    get('wb-note').hidden = welcome || !!(data.task_handoff && ready);
+    get('wb-note').hidden = cx || welcome || !!(data.task_handoff && ready);
     get('ai-all-note').textContent = cx
       ? '允许检索联系人、费用、记忆等资料。查询结果可能发送至云端。建案、入库、待办和归档均需核对确认。'
       : '允许读取联系人、费用、记忆等资料，查询结果可能交由 WorkBuddy 的模型处理。允许直接建案、收录文章、新增待办和归档材料。通过任务中心交接的建案草稿仍需你确认。';
-    get('ai-revoke-note').textContent = (cx ? '撤销将停止 Codex 并清除临时会话。未下载的临时文件会丢失。已保存资料、操作记录和 Codex 登录不受影响。' :
+    get('ai-revoke-note').textContent = (cx ? `撤销将停止 ${agentName()} 并清除临时会话。未下载的临时文件会丢失。已保存资料、操作记录和 ${agentName()} 登录不受影响。` :
       '撤销后，本机连接器将无法读写 Stella，未完成的交接可能中断。已有资料、操作记录和独立技能的登录不受影响。') + '取消则保留现有权限。';
     get(cx ? 'cx-revoke-slot' : 'wb-revoke-slot').append(panel.querySelector('.wb-revoke'));
     const blocked = state === 'conflict', firstRun = state === 'unavailable';
@@ -825,11 +855,31 @@
     openApp.hidden = firstRun || cx;
     demo.hidden = cx;
     get('cx-start').hidden = !cx || !ready;
+    get('kimi-model-test').hidden = !['kimi','harness'].includes(agent) || !ready || !!data.changed_account || data.signed_in === false;
+    get('kimi-test-result').textContent = '';
+    get('kimi-install').hidden = agent !== 'kimi' || data.installed !== false || !!data.changed_account;
+    if (agent !== 'kimi' || data.signed_in !== false || data.installed === false || !get('kimi-device-code').textContent) clearLogin();
+    get('cx-login').hidden = agent !== 'kimi' || !data.installed || enabled || !!data.changed_account;
+    get('cx-usage').textContent = '';
     if (cx) {
-      accessState.textContent = ready ? '本机已配置' : data.installed ? '尚未授权' : '未检测到 Codex';
-      get('cx-status').textContent = ready ? '本机已授权，可检查账号和可用模型。' :
-        data.installed ? '已检测到 Codex，检查登录后选择权限。' : '未检测到本机 Codex，安装后请重新检查。';
-      get('cx-access').hidden = !data.installed;
+      const kimi = agent === 'kimi';
+      const name = agentName(), product = kimi ? 'Kimi Code CLI' : name;
+      get('cx-steps').hidden = get('cx-intro').hidden = kimi || agent === 'harness';
+      get('kimi-steps').hidden = get('kimi-intro').hidden = !kimi;
+      get('cx-connect-title').textContent = '连接 ' + name;
+      panel.querySelector('.cx-heading img').src = center.agents[agent].icon;
+      get('cx-check').textContent = '检查 ' + name + ' 连接';
+      get('cx-check').className = ready || !get('kimi-install').hidden ? 'btn-secondary' : 'btn-primary';
+      get('cx-login').textContent = kimi ? (data.signed_in ? '重新登录 Kimi' : '登录 Kimi 账号') : '使用 ChatGPT 登录';
+      accessState.textContent = ready ? '本机已配置' : data.changed_account ? '账号已变更' : data.installed ? '尚未授权' : '未检测到 ' + product;
+      get('cx-status').textContent = data.changed_account ? '登录已变化，请先撤销原授权，再重新连接。' :
+        ready && kimi ? '本机已授权。检查连接可核对登录和模型列表，测试默认模型可验证实际调用。' :
+        ready ? '本机已授权，可检查账号和可用模型。' :
+        data.installed ? `已检测到 ${product}，检查登录后选择权限。` : `未检测到本机 ${product}，安装后请重新检查。`;
+      get('cx-access').hidden = !data.installed || (kimi && !ready);
+      get('cx-check').hidden = false;
+      get('cx-access').className = 'btn-secondary';
+      if (agent === 'harness') window.StellaWorkBuddy.harness.connection(data,ready);
     }
     panel.querySelector('.wb-revoke').hidden = !enabled;
     get('wb-access-block').hidden = !(blocked || firstRun);
@@ -837,8 +887,9 @@
     get('wb-download').hidden = ready || blocked || restore;
     check.hidden = !enabled && state === 'missing';
     check.className = blocked ? 'btn-primary' : 'btn-secondary';
-    get('wb-access-intro').textContent = cx
-      ? '只授权 Codex 使用所选资料。任务内容和查询结果可能发送至云端。修改已保存的权限将关闭当前 Codex 临时会话。' : restore
+    get('wb-access-intro').textContent = agent === 'kimi'
+      ? '以下权限仅授予 Kimi。任务内容、所选材料及授权查询结果将交由 Kimi 云端处理。修改权限将关闭当前 Kimi 临时会话。' : cx
+      ? '只授权 ' + agentName() + ' 使用所选资料。任务内容和查询结果可能发送至云端。修改已保存的权限将关闭当前临时会话。' : restore
       ? '找到了这台电脑之前的连接。重新选择允许 WorkBuddy 访问的资料，保存后恢复使用。'
       : !enabled ? '选择权限后将同时连接 WorkBuddy。独立技能的登录和权限另行管理。'
       : '按需选择 WorkBuddy 可读取或新增的资料。独立技能的权限另行管理。';
@@ -864,12 +915,13 @@
     if (!cx) window.StellaWorkBuddyGuide?.update(data);
   }
 
+  let composerPending=false;
   async function run(pending, operation) {
     if (busy) return;
     busy = true;
     message.textContent = pending;
     message.classList.remove('wb-error');
-    const controls = [switcher, ...document.querySelectorAll('[data-setup], .cx-connect button'), connect, check, openApp, revoke, get('wb-revoke-confirm'), discard, ...switches];
+    const controls = [...switchers, ...document.querySelectorAll('[data-setup], .cx-connect button:not(#harness-cancel), #harness-key'), connect, check, openApp, revoke, get('wb-revoke-confirm'), discard, ...switches];
     for (const el of controls) el.disabled = true;
     updateSelection();
     try {
@@ -892,6 +944,10 @@
       for (const el of controls) el.disabled = !loaded && el !== check && !el.dataset.agent;
       if (!loaded) renderHeading();
       updateSelection();
+      if(composerPending) {
+        composerPending=false;
+        openComposer();
+      }
     }
   }
 
@@ -911,7 +967,7 @@
     if (!directCase && !window.frameElement?.workBuddyDraft) previewAction = event.detail.workflow
       ? {kind:'case_workflow', workflow:event.detail.id, paths:[]} : {kind:event.detail.id};
     get('ai-welcome').querySelector('h2').textContent = '选择智能体 · ' + event.detail.title;
-    get('ai-welcome').querySelector('button').focus();
+    get('ai-welcome').querySelector('button:not([hidden])')?.focus();
     get('ai-welcome').scrollIntoView({block:'center'});
   });
   function pendingDraft() {
@@ -920,7 +976,7 @@
   }
   function takeDraft() {
     const draft = pendingDraft();
-    if (!draft) return;
+    if (!draft || (draft.rewrite && draft.rewrite.agentKey !== agent)) return;
     const frame = window.frameElement;
     directCase = false;
     previewAction = null;
@@ -932,6 +988,15 @@
   }
   function openComposer() {
     if (!loaded || !pendingDraft()) return;
+    const original = pendingDraft().rewrite?.agentKey;
+    if (original && original !== agent) {
+      if (busy) { composerPending=true; return; }
+      return switchAgent(original);
+    }
+    if (!center.display.visible.includes(agent)) {
+      message.textContent = '当前智能体已隐藏，请先切换至可见的智能体再继续。';
+      return;
+    }
     if (welcome && pendingDraft().workflow==='pleadings') get('ai-welcome').querySelector('h2').textContent='选择智能体 · 起草文书';
     showPage(welcome ? quick : !registered ? connection : enabled ? quick : access);
   }
@@ -954,24 +1019,36 @@
     return run('正在检查本机配置…', async () => {
       if (!loaded) {
         await center.refresh();
-        const linked = window.frameElement?.dataset.recentTasks;
-        agent = linked === 'codex' || linked === 'workbuddy' ? linked :
-          location.hash && location.hash !== '#cx-connect-title' ? 'workbuddy' : center.preferred();
+        const linked = window.frameElement?.dataset.configureAgent || pendingDraft()?.rewrite?.agentKey || window.frameElement?.dataset.recentTasks;
+        agent = validAgent(linked) ? linked : location.hash ? 'workbuddy' : center.preferred();
         if (location.hash === '#cx-connect-title') agent = 'codex';
+        if (location.hash === '#kimi-connect-title') agent = 'kimi';
+        if (location.hash === '#harness-connect-title') agent = 'harness';
+        if (!center.display.visible.includes(agent) && !linked) agent = center.preferred();
       }
       const data = await request('GET');
-      const target = !loaded && get(location.hash.slice(1))?.closest('.wb-content > section');
-      welcome = !loaded && !target && !data.enabled && !data.registered && data.task_handoff && !center.codex && !center.workbuddy;
+      const target = !loaded && (['#kimi-connect-title','#harness-connect-title'].includes(location.hash) || get(location.hash.slice(1))?.closest('.wb-content > section'));
+      welcome = !loaded && !target && !direct() && !data.enabled && !data.registered && data.task_handoff && !center.connected.length && center.display.visible.length > 1 && !center.display.start;
       render(data, loaded && enabled && data.enabled ? switches : []);
       const focus = loaded || !!target;
       loaded = true;
-      if (pendingDraft()) openComposer();
+      if (window.frameElement?.dataset.configureAgent) showConfiguration();
+      else if (pendingDraft()) openComposer();
       else showPage(target ? location.hash.slice(1) : home(), focus);
       recentTasks();
     });
   }
+  function showConfiguration() {
+    const frame=window.frameElement;
+    const id=frame?.dataset.configureAgent;
+    if (!id || !loaded) return;
+    if (id!==agent && !busy) return switchAgent(id);
+    delete frame.dataset.configureAgent;
+    if (id===agent) showPage(enabled && registered ? access : connection);
+  }
+  window.addEventListener('apex:configure-agent',showConfiguration);
   function switchAgent(next) {
-    if (busy || !['workbuddy','codex'].includes(next) ||
+    if (busy || !validAgent(next) ||
         window.StellaWorkBuddy.opening() || window.StellaWorkBuddy.tasks?.busy()) return;
     if (next === agent && loaded && !welcome) return showPage(home());
     return run('', async () => {
@@ -984,12 +1061,13 @@
       loaded = true;
       if (data.enabled && data.registered) center.choose(agent);
       render(data);
-      if (pendingDraft()) openComposer();
+      if (window.frameElement?.dataset.configureAgent) showConfiguration();
+      else if (pendingDraft()) openComposer();
       else showPage(currentPage===activity && enabled ? activity : home());
       recentTasks();
     });
   }
-  for (const button of [switcher, ...document.querySelectorAll('[data-setup]')]) {
+  for (const button of [...switchers, ...document.querySelectorAll('[data-setup]')]) {
     button.addEventListener('click', () => switchAgent(button.dataset.agent || button.dataset.setup));
   }
   Object.assign(window.StellaWorkBuddy, {switchAgent, showPage, updateWorkspaceNav, readActivity, activityRow, historyTime, expireResults});
@@ -998,25 +1076,78 @@
     try { localStorage.setItem('stella.taskState',String(Date.now())); } catch {}
     if (window.frameElement) void window.parent.StellaTaskCenter?.refresh();
   }
-  get('cx-check').onclick = () => run('正在检查 Codex…', async () => {
-    const data = await request('POST','/api/codex/check');
+  function clearLogin() {
+    get('cx-auth').hidden = get('kimi-device').hidden = true;
+    get('cx-auth').removeAttribute('href');
+    get('kimi-device-code').textContent = '';
+  }
+  window.StellaWorkBuddy.harness.setup({run,request,showPage,activity,message,
+    apply:data=>render(data), updated});
+  get('kimi-install').onclick = () => {
+    if (agent !== 'kimi' || get('kimi-install').hidden) return;
+    run('正在准备 Kimi 组件，下载可能需要几分钟…', async () => {
+      const data = await request('POST', '/api/kimi/install', {authorize_connection:true});
+      render(data, switches);
+      message.textContent = data.registered ? 'Kimi 组件已就绪。' : '组件已就绪。请登录 Kimi 账号，完成后检查连接并选择资料权限。';
+      get(data.registered ? 'cx-check' : 'cx-login').focus();
+    });
+  };
+  get('cx-check').onclick = () => run('正在检查 ' + agentName() + '…', async () => {
+    if (agent === 'kimi' && !enabled) get('cx-access').hidden = true;
+    const data = await request('POST',base() + '/check');
     render(data,switches);
-    get('cx-login').hidden = data.signed_in;
-    get('cx-auth').hidden = true;
+    if (agent === 'harness') {
+      window.StellaWorkBuddy.tasks.models(data.changed_account ? [] : data.model_options || []);
+      message.textContent = data.signed_in && !data.changed_account ? '连接检查通过。本次未调用模型。' : '';
+      return;
+    }
+    if (agent !== 'kimi') get('cx-login').hidden = data.signed_in || data.changed_account || data.installed === false;
     get('cx-access').hidden = !data.signed_in || data.changed_account;
+    get('cx-start').hidden = !data.signed_in || data.changed_account || !registered || !enabled;
     get('cx-status').textContent = data.changed_account ? '当前账号与授权账号不同，请先撤销旧授权。' :
-      data.signed_in ? '已通过 ' + data.method + ' 登录' : '尚未登录。请在桌面端登录，或使用下方登录入口。';
+      data.installed === false ? '未找到命令行工具，请安装后重新检查。' :
+      data.signed_in && agent === 'kimi' ? 'Kimi Code 本机已登录。本次检查未调用模型。' + (enabled ? '换账号前请先撤销授权。' : '授权后可测试默认模型。') :
+      data.signed_in ? '已通过 ' + data.method + ' 登录' :
+      agent === 'kimi' ? '请登录 Kimi 账号，完成官网授权后重新检查。' : '尚未登录。请在桌面端登录，或使用下方登录入口。';
     get('cx-usage').textContent = (data.usage || []).map(w =>
       (w.minutes ? w.minutes / 60 + ' 小时' : '本周期') + '已用 ' + w.percent + '%').join(' · ');
     window.StellaWorkBuddy.tasks.models(data.changed_account ? [] : data.model_options || []);
     message.textContent = '';
   });
+  get('kimi-test-model').onclick = () => {
+    if (!['kimi','harness'].includes(agent) || get('kimi-model-test').hidden) return;
+    run('', async () => {
+      const result = get('kimi-test-result');
+      get('cx-status').textContent = '本机已授权。更换账号前请先撤销授权。';
+      result.classList.remove('wb-error');
+      result.textContent = '正在测试 ' + agentName() + ' 默认模型…';
+      try {
+        const data = await request('POST', base() + '/test-model', {test_model:true});
+        if (!data.ok) throw new Error('未收到模型回复，请稍后重试。');
+        result.textContent = agentName() + ' 默认模型已回复，测试通过。';
+      } catch (error) {
+        result.classList.add('wb-error');
+        result.textContent = '测试未通过。' + error.message;
+      }
+    });
+  };
   get('cx-login').onclick = () => run('正在准备官方登录…', async () => {
-    const {url} = await request('POST','/api/codex/login');
+    if (agent === 'kimi') {
+      if (enabled) throw new Error('请先撤销 Kimi 授权，再重新登录。');
+      get('cx-access').hidden = true;
+      get('cx-status').textContent = '请在官网完成登录后重新检查 Kimi 连接。';
+    }
+    clearLogin();
+    const {url,code} = await request('POST',base() + '/login');
+    if (agent === 'kimi' && code) {
+      get('kimi-device-code').textContent = code;
+      get('kimi-device').hidden = false;
+    }
     get('cx-auth').href = url;
+    get('cx-auth').textContent = agent === 'kimi' ? '未自动打开？前往 Kimi 官网登录 ↗' : '前往官方登录，完成后请重新检查 ↗';
     get('cx-auth').hidden = false;
     get('cx-auth').focus();
-    message.textContent = '';
+    message.textContent = agent === 'kimi' ? '在 Kimi 官网输入设备码，完成授权后回到这里，点击「检查 Kimi 连接」。' : '';
   });
   get('cx-access').onclick = () => showPage(access);
   get('cx-start').onclick = () => showPage(quick);
@@ -1054,11 +1185,11 @@
     return run(mode === 'connect' ? '正在连接 WorkBuddy…' : '正在保存权限…', async () => {
       const data = await request('PUT', base() + '/settings', permissions);
       welcome = false;
-      updated();
       render(data, mode === 'reads' ? writeSwitches : mode === 'connect' ? switches : []);
-      if (isCodex()) {
+      updated();
+      if (direct()) {
         showPage(mode === 'reads' ? access : quick);
-        message.textContent = '已保存 Codex 权限。';
+        message.textContent = '已保存 ' + agentName() + ' 权限。';
         return;
       }
       if (!registered) {
@@ -1101,9 +1232,9 @@
   get('wb-cancel').addEventListener('click', () => { confirmRevoke(false); revoke.focus(); });
   get('wb-revoke-confirm').addEventListener('click', () => run('正在撤销授权…', async () => {
     const data = await request('DELETE');
+    render(direct() ? data : {enabled:false, registered, connection_state:state, permissions:{knowledge:true}});
     updated();
-    render(isCodex() ? data : {enabled:false, registered, connection_state:state, permissions:{knowledge:true}});
-    if (isCodex()) {
+    if (direct()) {
       get('cx-usage').textContent = '';
       window.StellaWorkBuddy.tasks.models([]);
     }
@@ -1147,6 +1278,7 @@
   panel.addEventListener('apex:workbuddy-access', event => {
     if (busy) return;
     const { data, scope } = event.detail;
+    if (data?.agent && data.agent !== agent) return;
     welcome = false;
     if (data) render(data, enabled && data.enabled ? switches : []);
     showPage(registered ? access : connection);
@@ -1157,6 +1289,20 @@
     if (extra) extra.open = true;
     field.focus({preventScroll:true});
     field.scrollIntoView({block:'center'});
+  });
+  // A hidden agent must never take over a new request. Leave an already edited draft
+  // with its recipient until the user explicitly switches, just like an open reply.
+  window.addEventListener('apex:task-display', () => {
+    if (!loaded) return;
+    renderHeading();
+    const wb = window.StellaWorkBuddy;
+    if (!center.display.visible.includes(agent) || welcome && center.display.visible.length === 1) {
+      if (busy || wb.opening() || wb.tasks.busy() || wb.tasks.hasDraft()) {
+        message.textContent = '此入口已隐藏。当前任务保留在原智能体，切换后生效。';
+        return;
+      }
+      void switchAgent(center.preferred());
+    }
   });
   void load();
 })();

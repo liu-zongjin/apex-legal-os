@@ -14,6 +14,7 @@ VOCAB_SHA256='45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c'
 MODEL_REPO='Xenova/bge-small-zh-v1.5'
 MODEL_REVISION='fcecc3c'
 _LOCK=threading.RLock()
+_INSTALL_LOCK=threading.Lock()
 _ENCODER=None
 
 
@@ -139,6 +140,11 @@ def model_files_present():
 
 def install_model():
     """Explicit setup only. No query, article text or account data is sent."""
+    with _INSTALL_LOCK:
+        return _install_model()
+
+
+def _install_model():
     import tempfile
     import httpx
 

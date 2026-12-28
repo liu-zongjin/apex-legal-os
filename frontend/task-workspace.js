@@ -5,7 +5,6 @@
   if (!wb || !get('journal')) return;
   const {node} = wb;
   const table = get('journal'), tabs = get('journal-tabs'), sheet = get('draft-panel');
-  const names = {workbuddy:'WorkBuddy',codex:'Codex'};
   const periods = {'':'临时使用','7':'本机 7 天','30':'本机 30 天',always:'长期保留'};
   const api = (...args) => wb.tasks.api(...args);
   const ctrl = () => node('div','','wb-compose-tools');
@@ -105,14 +104,14 @@
     return true;
   }
   const retentionNote='保存在这台电脑上的内容包括任务要求、回答、材料名称及可用的对话，不保存原件。保存拆分任务时也会记录输出目录的位置。修改偏好只影响新任务。';
-  const draftNote='仅保存起草要求、对话和材料名，不含文书文件或材料原件。文书文件可另选「保存到本案」或下载。';
+  const draftNote='对话保存不含文书文件和材料原件。存入案件或本机文稿的文件独立保留。';
   get('keep').onclick=()=>{
     if(!panel('retention','新任务如何保存？')) return;
     const row=ctrl();
     selectBar(row,['always','30','7',''].map(id=>[id,periods[id]]),read('keep','always'),value=>{
       if(write('keep',value)) {privateOnce.delete(agent()); paintRetention(); closeSheet(true);}
     });
-    const life=agent()==='codex'?'材料调阅最长 2 小时，服务重启后结束。':'材料调阅最长 30 分钟，交回后结束。';
+    const life=agent()!=='workbuddy'?'材料调阅最长 2 小时，服务重启后结束。':'材料调阅最长 30 分钟，交回后结束。';
     const once=button(privateOnce.has(agent())?'取消本次临时使用':'仅本次临时使用',()=>{
       if(privateOnce.has(agent())) privateOnce.delete(agent()); else privateOnce.add(agent());
       paintRetention(); closeSheet(true);
@@ -134,12 +133,19 @@
     for (const [i,item] of saved.entries()) {
       const row=ctrl();
       const title=button(item.name,()=>{
+        if(JSON.stringify(read('templates',[]))!==JSON.stringify(saved)) {
+          return window.showToast('常用指令已更新，请重新打开核对。','error');
+        }
         closeSheet();
         compose(item.draft);
       });
       title.title=item.draft.text;
       row.append(title,node('small',item.draft.text.slice(0,48)),button('移除',b=>
         reviewAction(b,'将从本机移除常用指令「'+item.name+'」，无法恢复。已发出的任务不受影响。取消会保留这条指令。','确认移除',()=>{
+          if(JSON.stringify(read('templates',[]))!==JSON.stringify(saved)) {
+            closeSheet();
+            return window.showToast('常用指令已更新，请重新打开核对。','error');
+          }
           const copy=saved.filter(entry=>entry!==item);
           if(write('templates',copy)) {closeSheet();get('templates').click();}
         }),'wb-link'));
@@ -159,15 +165,16 @@
     sheet.updateLayouts=value=>{draft.layout=value;fill(askWordCustomLayouts);};
     row.append(label,button('保存指令',()=>{
       if (!label.value.trim() || !contents.value.trim()) return window.showToast('请填写名称和任务要求。','error');
-      if (saved.some(t=>t.name===label.value.trim())) return window.showToast('已有同名指令，请更换名称。','error');
-      if (saved.length>=30) return window.showToast('最多保存 30 条指令，请先移除一条。','error');
+      const latest=read('templates',[]);
+      if (latest.some(t=>t.name===label.value.trim())) return window.showToast('已有同名指令，请更换名称。','error');
+      if (latest.length>=30) return window.showToast('最多保存 30 条指令，请先移除一条。','error');
       draft.text=contents.value.trim();
-      if(write('templates',[{name:label.value.trim(),draft},...saved])) {
+      if(write('templates',[{name:label.value.trim(),draft},...latest])) {
         wb.tasks.setLayout(draft.layout);
         closeSheet(); window.showToast('已保存到本机「我的指令」。','success');
       }
     }));
-    const scope= names[agent()] + ' · ' + (wb.action(draft.workflow || draft.kind)?.title || (draft.kind==='study'?'法律研究':'自定义任务'));
+    const scope= wb.agentName(agent()) + ' · ' + (wb.action(draft.workflow || draft.kind)?.title || (draft.kind==='study'?'法律研究':'自定义任务'));
     sheet.append(node('p',scope+'。保存下方文字、模型、思考强度、检索设置及 Word 版式。案件、指定文章和附件需重新选择，请先移除文字中的敏感信息。'),
       contents,node('small','Word 默认版式'),layouts,row);
     (sheet.querySelector('.wb-tool') || contents).focus();
@@ -277,12 +284,14 @@
   });
   function pendingAction(task) {
     if (task.state==='cancelled' || task.past || task.interrupted) return '';
+    if (task.question) return task.question.plan ? '审阅方案' : '补充答复';
+    if (task.goal?.paused) return '继续执行';
     if (task.state==='review') return '选择委托人并核对';
     if (!task.running && task.draft_status) {
       return ({待澄清:'补充信息',待审方案:'审核方案',尚有缺件:'核对缺件',保存失败:'检查保存'})[task.draft_status] || '';
     }
     return ({等待审批:'查看审批',待核对草稿:'核对立案草稿',未收到草稿:'查看并重试',等待回复:'补充答复'})[task.phase] ||
-      (task.state==='waiting' && task.agent!=='codex'?'查看发送状态':'');
+      (task.state==='waiting' && (task.agent || agent())==='workbuddy'?'查看发送状态':'');
   }
   function needsMe(task) {
     return !!pendingAction(task);
@@ -321,8 +330,26 @@
       sources:(item.sources || item.study?.sources || []).filter(k=>k!=='article'),
       modelChoice:item.modelChoice || (item.model ? {model:item.model,effort:item.effort} : null),settings:item.settings || item.study?.settings});
   }
+  function toolDetails(title,...content) {
+    const group=node('details','','wb-fold-tools');
+    const summary=node('summary',title);
+    summary.append(node('i','','wb-row-chevron'));
+    group.append(summary,...content);
+    group.ontoggle=()=>{
+      if(group.open) group.scrollIntoView({block:'nearest'});
+      group.closest('.cx-lines')?.onscroll?.();
+    };
+    group.onkeydown=event=>{
+      if(event.key==='Escape' && group.open && !event.isComposing) {
+        event.stopPropagation();
+        group.open=false;
+        summary.focus();
+      }
+    };
+    return group;
+  }
   function actions(out,task) {
-    if(task.running || task.approval || task.state==='cancelled') { out.replaceChildren(); return; }
+    if(task.running || task.approval || task.question || task.draft_result?.review_key || task.state==='cancelled') { out.replaceChildren(); return; }
     const bar=ctrl(), opts=node('div','','wb-sheet');
     if(task.interrupted) {
       continueSaved(bar,task,out);
@@ -353,7 +380,11 @@
     if(task.save_error) bar.append(node('small','未能保存，临时内容仍在，请重试。'));
     else if(task.saved_id) bar.append(node('small',(task.drafting?'对话已存本机':'已存本机')+' · '+periods[task.keep]));
     else if(task.state==='done') bar.append(node('small',(task.drafting?'临时对话':'临时结果')+' · 剩余约 '+Math.ceil(task.remaining/60)+' 分钟'));
-    out.replaceChildren(bar,opts);
+    if(task.state==='done' && !task.workflow && task.saved_id && !task.save_error) {
+      const group=toolDetails('对话管理',bar,opts);
+      group.open=!!out.querySelector('.wb-fold-tools[open]');
+      out.replaceChildren(group);
+    } else out.replaceChildren(bar,opts);
   }
 
   const bridge=document.getElementById('cx-bridge');
@@ -469,31 +500,53 @@
     else parent.append(trace);
   }
   function conversation(out,data) {
-    const lines=wb.tasks.chatLines(data);
-    const turns=node('div','','wb-history-turns');
-    if(data.request) turns.append(node('small','我'),node('p',data.request));
-    if(data.names?.length) turns.append(node('small','材料清单 · '+data.names.join('、')));
-    for(const {who,text,index,phase} of lines) {
-      if(!text) continue;
-      if(who==='user') turns.append(node('small','我'),node('p',text));
-      if(who==='codex') {
-        turns.append(node('small',names[agent()]),wb.tasks.resultBody(text,index===null?data:null,true));
-        if(index===null) turns.append(wb.tasks.resultActions(data,text,index));
-        else if(phase!=='commentary') {
-          const tools=node('details');
-          tools.append(node('summary','复制与导出'),wb.tasks.resultActions(data,text,index));
-          turns.append(tools);
-        }
-      }
-    }
-    out.append(turns);
+    out.append(wb.tasks.savedConversation(data));
     if(data.drafting) wb.tasks.draftDelivery(out,data);
   }
+  function continueHarness(bar,data,source) {
+    if (!(data.request || (!data.interrupted && data.result) || data.chat?.some(line =>
+      ['user','harness'].includes(line.who) && line.text && line.phase !== 'commentary'))) return;
+    const form = node('div','','harness-continue');
+    const input = node('textarea');
+    input.rows = 2;
+    input.placeholder = '输入续办要求…';
+    input.setAttribute('aria-label','续办要求');
+    const status = node('small');
+    status.setAttribute('role','status');
+    const send = button('在原窗口续办',async ()=>{
+      if (!input.value.trim() || wb.harness.readOnly()) return input.focus();
+      input.readOnly = true;
+      status.textContent = '正在接续对话…';
+      const version = screenVersion;
+      try {
+        const task = await api('continue',{id:data.id,revision:data.revision,text:input.value.trim()});
+        if (version !== screenVersion || !form.isConnected || agent() !== 'harness') return;
+        input.value = '';
+        status.textContent = '续办已提交。';
+        if (source === get('detail')) await wb.tasks.jump(task.id);
+        else await openConversation(task.id,source);
+      } catch(error) {
+        status.textContent = error.message;
+      } finally { input.readOnly = false; }
+    }, 'btn-primary');
+    input.onkeydown = event=>{
+      if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && !event.altKey && event.keyCode !== 229) {
+        event.preventDefault();
+        send.click();
+      }
+    };
+    form.append(node('small',(data.interrupted ? '中断的操作不会重做。' : '') + '仅沿用已保存问答，文字可能含有材料摘录。原件、工具记录及授权不再沿用。需要原件时请重新追加材料。'),
+      input,send,status);
+    bar.append(form);
+  }
   function continueSaved(bar,data,source) {
+    if (wb.harness.readOnly()) return;
+    const primary=data.drafting || bar.classList.contains('wb-history-actions')?'wb-tool wb-resume':'btn-primary';
     if(data.live_id && !data.interrupted) {
-      bar.append(button('继续原对话',()=>openConversation(data.live_id,source),'btn-primary'));
+      bar.append(button('继续原对话',()=>openConversation(data.live_id,source),primary));
       return;
     }
+    if (agent()==='harness') return continueHarness(bar,data,source);
     if(data.interrupted) bar.append(node('small','任务已中断。新任务需重新选材和授权。'));
     if((data.interrupted || data.drafting) && data.request) {
       const again=button(data.drafting?'复用起草要求':'复用要求新建',()=>reuse(data));
@@ -502,24 +555,24 @@
     }
     if(data.interrupted) return;
     const lines=wb.tasks.chatLines(data).filter(line=>line.text && line.phase!=='commentary' &&
-      ['user','codex'].includes(line.who) && !(line.index===null && data.workflow));
-    if(!lines.some(line=>line.who==='codex')) return;
+      ['user',agent()].includes(line.who) && !(line.index===null && data.workflow));
+    if(!lines.some(line=>line.who===agent())) return;
     const next=button('带上对话新建',()=>{
-      const turns=lines.map(line=>(line.who==='user'?'我':names[agent()])+'\n'+line.text);
+      const turns=lines.map(line=>(line.who==='user'?'我':wb.agentName(agent()))+'\n'+line.text);
       if(data.request) turns.unshift('我\n'+data.request);
       compose({kind:'custom',answer:turns.join('\n\n'),conversation:true,layout:data.layout,
         caseId:data.case?.case_id,caseTitle:data.case?.title});
-    },'btn-primary');
+    },primary);
     next.title='仅附上原要求和问答文字，核对后自行发送。原附件和权限不会带入。';
     bar.append(next);
   }
   function activityActions(out,item) {
-    if(!item.id) return;
+    if(!item.id || wb.harness.readOnly()) return;
     const bar=ctrl(), opts=node('div','','wb-sheet');
     opts.hidden=true;
     if (!item.archived) bar.append(button(item.can_continue?'继续原对话':'查看任务',b=>openConversation(item.id,b),'wb-link'));
     else bar.append(button('查看保存的对话',async b=>{
-      const data=await api('saved',{id:item.id});
+      const data=await api('saved',{id:item.id,process:true});
       if(!b.isConnected) return;
       out.replaceChildren(bar,opts);
       continueSaved(bar,data,out);
@@ -660,7 +713,9 @@
     if(option && option.value!==view) historyTab(option.value);
   };
   function historyTab(value) {
-    view=value;
+    const readOnly = wb.harness.readOnly();
+    tabs.querySelector('[value=all]').hidden = readOnly;
+    view=readOnly && value==='all' ? 'saved' : value;
     closeHistoryCase();showFilters(false);
     const isLog=view==='receipts';
     table.hidden=isLog;receipts.hidden=!isLog;
@@ -670,7 +725,7 @@
     pick(tabs,tab);
     search.placeholder=isLog?'搜索操作、案号或日期':'搜索对话、案名或材料';
     search.setAttribute('aria-label','搜索'+tab.textContent);
-    table.setAttribute('aria-label',names[agent()]+' · '+tab.textContent);
+    table.setAttribute('aria-label',wb.agentName(agent())+' · '+tab.textContent);
     const origin=restoring;
     restoring=null;
     void load(origin?.offset||0,false,false,origin);
@@ -776,15 +831,22 @@
         details.hidden=true;details.replaceChildren();label.textContent=action;
         b.setAttribute('aria-expanded','false');return;
       }
-      const data=await api('saved',{id:item.id});
+      const data=await api('saved',{id:item.id,process:true});
       if (!b.isConnected) return;
       details.hidden=false;label.textContent='收起';
       b.setAttribute('aria-expanded','true');
+      if (wb.harness.readOnly()) {
+        details.append(node('small','本机历史 · 只读。重新启用并授权后可续办。'),wb.tasks.savedConversation(data));
+        if (data.draft_result?.plan) details.append(node('strong','起草方案 · 只读'),node('p',data.draft_result.plan));
+        if (data.draft_version) details.append(node('small',data.draft_version.case_id?'已另存的文稿仍可在本案中查看。':'已另存的文稿仍可在本机文稿中查看。'));
+        return;
+      }
       const buttons=ctrl();
       async function change(op,value) {
         await api('modify',{id:data.id,revision:data.revision,op,value});
         if(b.isConnected) await load(offset);
       }
+      buttons.classList.add('wb-history-actions');
       continueSaved(buttons,data,b);
       traceTools(data,buttons,details);
       const extra=ctrl();
@@ -999,20 +1061,27 @@
     }
     bridge.hidden=true;bridge.replaceChildren();
     if(id===history) {
-      if(!enabled) view='receipts';
+      if(!enabled) view=wb.harness.readOnly() ? 'saved' : 'receipts';
       if(!types.childElementCount) fillTypes();
       historyTab(view);
     }
-    if(id==='cx-connect-title' && enabled) void connection();
+    if(id==='cx-connect-title' && current==='codex' && enabled) void connection();
     if(id!==quick || !enabled) return;
     paintRetention();
     const intro=get('first-use');
     intro.hidden=read('introduced',false);
-    intro.replaceChildren(node('span',current==='codex'?'发送后可继续追问，保存资料前由你核对。':
+    intro.replaceChildren(node('span',current!=='workbuddy'?'发送后可继续追问，保存资料前由你核对。':
       '先信任 stella-local，再到 WorkBuddy 点发送。'),
-      button(current==='codex'?'检查连接':'查看配置',()=>wb.showPage(current==='codex'?'cx-connect-title':'wb-trust'),'wb-link'),
+      button(current!=='workbuddy'?'检查连接':'查看配置',()=>wb.showPage(current!=='workbuddy'?'cx-connect-title':'wb-trust'),'wb-link'),
       button('保存偏好',()=>{get('keep').click();sheet.scrollIntoView({block:'nearest'});},'wb-link'),
       button('知道了',()=>{write('introduced',true);intro.hidden=true;},'wb-link'));
   }
-  wb.workspace={page,historyBack,moreTasks,refreshHistory,continueSaved,closeSheet,splitLinks,activityActions,retention,sent,hasPreference:()=>privateOnce.has(agent())||Object.hasOwn(periods,read('keep',null)),attention,actions,needsMe,preview,hidePreview,followup};
+  window.addEventListener('storage',event=>{
+    if (event.key===key('introduced')) get('first-use').hidden=read('introduced',false);
+    if (event.key===key('keep')) {
+      paintRetention();
+      if (sheet.dataset.name==='retention') closeSheet();
+    }
+  });
+  wb.workspace={read,page,historyBack,moreTasks,refreshHistory,continueSaved,closeSheet,splitLinks,activityActions,retention,sent,hasPreference:()=>privateOnce.has(agent())||Object.hasOwn(periods,read('keep',null)),attention,actions,needsMe,preview,hidePreview,followup,toolDetails};
 })();

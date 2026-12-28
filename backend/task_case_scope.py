@@ -6,12 +6,15 @@ is involved. Only local callers supply paths. The agent gets task-local IDs.
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
+from collections import OrderedDict
+from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field, replace
 import hashlib
 from pathlib import Path
 import re
+import sys
 import tempfile
+from threading import Lock
 import time
 from zipfile import ZipFile
 
@@ -29,8 +32,55 @@ TEXT_SIZE = 12000
 CHANGED = "材料目录或原件已变化，请在 Stella 重新选材。"
 GUIDE = (
     "原件限本次附件和 case_materials 中的授权文件，可用 stella_read_case_material 按编号调阅。"
+    "检索多个词时可用 search 的 queries 一次查 1 至 8 个词，按 next 续查。扫描件需另核原页。"
     "注明实际依据，区分目录、检索命中和已核实内容，不凭文件名推断事实。"
 )
+
+
+@dataclass(frozen=True)
+class _PageText:
+    text: str
+    pages: int
+    embedded_images: int
+
+
+class _TextCache:
+    """One scope, native text only. Bound both string storage and page metadata."""
+    MAX_BYTES = 4 * MiB
+    MAX_PAGES = 2048
+
+    def __init__(self):
+        self.pages = OrderedDict()
+        self.size = 0
+        self.lock = Lock()
+
+    def get(self, item, page):
+        key = (item, page)
+        with self.lock:
+            value = self.pages.get(key)
+            if value is not None:
+                self.pages.move_to_end(key)
+            return value
+
+    def put(self, item, page, value, *, search=False):
+        size = sys.getsizeof(value.text)
+        if size > self.MAX_BYTES:
+            return
+        with self.lock:
+            key = (item, page)
+            if key in self.pages:
+                return
+            while len(self.pages) >= self.MAX_PAGES or self.size + size > self.MAX_BYTES:
+                # A forward scan must not evict the very pages it is about to visit.
+                # Interactive reads still use ordinary LRU, even when jumping backwards.
+                if search:
+                    oldest, index = next(iter(self.pages))
+                    if (oldest.number, index) > (item.number, page):
+                        return
+                _, removed = self.pages.popitem(last=False)
+                self.size -= sys.getsizeof(removed.text)
+            self.pages[key] = value
+            self.size += size
 
 
 def _identity(case_id, root, identity):
@@ -56,6 +106,10 @@ class Scope:
     # overlap a selected case path and are never used as real directory names.
     folders: dict = field(default_factory=dict)
 
+    def __post_init__(self):
+        # Not a dataclass field: recovery serializes asdict(scope), never parsed text.
+        object.__setattr__(self, "_cache", _TextCache())
+
     @property
     def binding_id(self):
         return _identity(self.case_id,self.root,self.identity)
@@ -65,6 +119,14 @@ class Scope:
         if prefix in self.folders:
             return self.folders[prefix][0], replace(item, relative=relative)
         return self.root, item
+
+    def verify_item(self, item):
+        root, source = self.source(item)
+        path = root / source.relative
+        try:
+            _check(path.resolve(strict=True) == path and _stat_version(path.lstat()) == item.version, CHANGED, 409)
+        except (OSError, RuntimeError):
+            raise HTTPException(409, CHANGED) from None
 
     def verify(self, db, item=None):
         try:
@@ -91,9 +153,7 @@ class Scope:
                                   for part in entry.relative.split("/"))
                     _check(not overlap, "工作成果目录与已选材料重名，请在 Stella 重新选材。", 409)
             if item:
-                root, source = self.source(item)
-                path = root / source.relative
-                _check(path.resolve(strict=True) == path and _stat_version(path.lstat()) == item.version, CHANGED, 409)
+                self.verify_item(item)
         except (OSError, RuntimeError):
             raise HTTPException(409, CHANGED) from None
 
@@ -208,21 +268,48 @@ def _text(path, pdf, page, parse_file):
     return parsed.get("content") or ""
 
 
-def _read(scope, item, page, offset, image, parse_file):
-    with _original(scope, item, for_reading=True) as (path, pdf):
-        return _page(item, path, pdf, page, offset, image, parse_file)
+def _extract(scope, item, path, pdf, page, parse_file, *, search=False):
+    pages = len(pdf) if pdf is not None else 1
+    _check(page <= pages, "页码超出范围。")
+    embedded = len(_media(path)) if path.suffix.lower() in (".docx", ".xlsx") else 0
+    value = _PageText(_text(path, pdf, page, parse_file), pages, embedded)
+    scope._cache.put(item, page, value, search=search)
+    return value
 
 
-def _page(item, path, pdf, page, offset, image, parse_file):
-    visual = pdf is not None or item.suffix in cf.IMAGE_SUFFIXES
-    media = _media(path) if path.suffix.lower() in (".docx", ".xlsx") else []
-    pages = len(pdf) if pdf is not None else len(media) if image and not visual else 1
-    _check(page <= pages, "页码或内嵌图片序号超出范围。")
-    data = dict(file_id=item.number, filename=item.relative, source_page=page, page_count=pages,
-                embedded_images=len(media), next=None)
-    text = "" if image else _text(path, pdf, page, parse_file)
+def _part(item, page, offset, value):
+    text = value.text
     _check(offset == 0 or offset < len(text), "正文起点超出范围。")
-    data.update(text=text[offset:offset+TEXT_SIZE], offset=offset, total_chars=len(text))
+    data = dict(file_id=item.number, filename=item.relative, source_page=page, page_count=value.pages,
+                embedded_images=value.embedded_images, next=None,
+                text=text[offset:offset+TEXT_SIZE], offset=offset, total_chars=len(text))
+    if offset + TEXT_SIZE < len(text):
+        data["next"] = dict(file_id=item.number, page=page, offset=offset + TEXT_SIZE)
+    elif page < value.pages:
+        data["next"] = dict(file_id=item.number, page=page + 1)
+    return data
+
+
+def _read(scope, item, page, offset, image, parse_file):
+    if not image:
+        cached = scope._cache.get(item, page)
+        if cached and cached.text.strip():
+            return _part(item, page, offset, cached)
+    with _original(scope, item, for_reading=True) as (path, pdf):
+        return _page(scope, item, path, pdf, page, offset, image, parse_file)
+
+
+def _page(scope, item, path, pdf, page, offset, image, parse_file):
+    visual = pdf is not None or item.suffix in cf.IMAGE_SUFFIXES
+    if image:
+        media = _media(path) if path.suffix.lower() in (".docx", ".xlsx") else []
+        pages = len(pdf) if pdf is not None else 1 if visual else len(media)
+        _check(page <= pages, "页码或内嵌图片序号超出范围。")
+        value = _PageText("", pages, len(media))
+    else:
+        value = scope._cache.get(item, page) or _extract(scope, item, path, pdf, page, parse_file)
+    data = _part(item, page, offset, value)
+    text = value.text
     if visual and (image or not text.strip()):
         data["image_jpeg"] = _jpeg(base64.b64decode(render_page(path, page - 1).partition(",")[2]))
     elif image:
@@ -230,10 +317,6 @@ def _page(item, path, pdf, page, offset, image, parse_file):
             data["image_jpeg"] = _jpeg(archive.read(media[page - 1]))
     elif not text.strip():
         data["notice"] = "未解析到正文，请核对原件或按序号查看可用的内嵌图片。"
-    if offset + TEXT_SIZE < len(text):
-        data["next"] = dict(file_id=item.number, page=page, offset=offset + TEXT_SIZE)
-    elif page < pages:
-        data["next"] = dict(file_id=item.number, page=page + 1)
     return data
 
 
@@ -251,7 +334,7 @@ def document(scope, args, db, parse_file):
         office = path.suffix.lower() in (".docx", ".xlsx")
         while True:
             embedded = office and page > 1
-            piece = _page(item, path, pdf, page-1 if embedded else page, offset, embedded, parse_file)
+            piece = _page(scope, item, path, pdf, page-1 if embedded else page, offset, embedded, parse_file)
             if embedded:
                 piece["embedded_image"] = page-1
                 if piece["next"]:
@@ -273,49 +356,75 @@ def document(scope, args, db, parse_file):
     return dict(first, next=more, _document_parts=parts)
 
 
-def _search(scope, start, page, query, parse_file):
+def _search(scope, start, page, args, parse_file):
     """Literal native-text matches, no snippets or ranking. Every batch is resumable."""
-    pattern = re.compile(re.escape(query), re.IGNORECASE)
+    batch = "queries" in args
+    _check(batch != ("query" in args), "请用 query 传一个词，或用 queries 批量检索。")
+    words = args["queries"] if batch else [args["query"]]
+    _check(isinstance(words, list) and 1 <= len(words) <= 8
+           and all(isinstance(word, str) and word.strip() and len(word) <= 160 for word in words)
+           and len(set(words)) == len(words), "请提供 1 至 8 个不重复的检索词，每词不超过 160 字。")
+    patterns = [(word, re.compile(re.escape(word), re.IGNORECASE)) for word in words]
     matches, gaps = [], []
     result = dict(matches=matches, gaps=gaps, next=None,
-                  notice="仅查原生文字，每页返回首次命中位置，图片和扫描内容可能漏检。")
+                  notice="仅查原生文字，每页返回各词首次命中位置，图片和扫描内容可能漏检。")
+
+    def limit():
+        # Never split a page's matches across cursors or exceed the 80-row response limit.
+        return len(matches) + len(gaps) + len(patterns) > 80 or time.monotonic() >= deadline
+
     deadline = time.monotonic() + 3
     for number in range(start, len(scope.entries) + 1):
         item = scope.entries[number]
+        scope.verify_item(item)
         try:
-            with _original(scope, item, for_reading=True) as (path, pdf):
-                pages = len(pdf) if pdf is not None else 1
-                if page > pages:
-                    raise HTTPException(422, "页码超出范围。")
-                for index in range(page, pages + 1):
-                    body = _text(path, pdf, index, parse_file)
-                    if not body.strip():
+            with ExitStack() as stack:
+                original = None
+                index = page
+                while True:
+                    value = scope._cache.get(item, index)
+                    if value is None:
+                        if original is None:
+                            original = stack.enter_context(_original(scope, item, for_reading=True))
+                        value = _extract(scope, item, *original, index, parse_file, search=True)
+                    if not value.text.strip():
                         gaps.append(dict(file_id=number, page=index, reason="无原生文字"))
                     else:
-                        match = pattern.search(body)
-                        if match:
-                            matches.append(dict(file_id=number, page=index, match_offset=match.start(), offset=max(0, match.start()-300)))
-                    if index < pages and (len(matches)+len(gaps) >= 80 or time.monotonic() >= deadline):
+                        for word, pattern in patterns:
+                            match = pattern.search(value.text)
+                            if match:
+                                hit = dict(file_id=number, page=index, match_offset=match.start(), offset=max(0, match.start()-300))
+                                if batch:
+                                    hit["query"] = word
+                                matches.append(hit)
+                    if index == value.pages:
+                        break
+                    if limit():
                         result["next"] = dict(file_id=number, page=index+1)
-                        return result
+                        break
+                    index += 1
         except HTTPException as exc:
             if exc.status_code == 409:
                 raise
             gaps.append(dict(file_id=number, reason="无法检索正文，请单独打开核对"))
+        if result["next"]:
+            break
         page = 1
-        if number < len(scope.entries) and (len(matches)+len(gaps) >= 80 or number-start >= 99 or time.monotonic() >= deadline):
+        if number < len(scope.entries) and (number-start >= 99 or limit()):
             result["next"] = dict(file_id=number+1, page=1)
             break
+    # An early hit may change while a later file is decoded, including on a warm cache.
+    for checked in range(start, number + 1):
+        scope.verify_item(scope.entries[checked])
     return result
 
 
 def access(scope, args, db, parse_file):
     action = args.get("action")
     number, page, offset = args.get("file_id", 1), args.get("page", 1), args.get("offset", 0)
-    query = args.get("query")
     _check(type(number) is int and type(page) is int and page > 0 and type(offset) is int and offset >= 0,
            "请核对原件编号、页码和文字位置。")
-    fields = {"list": {"offset"}, "search": {"query", "file_id", "page"},
+    fields = {"list": {"offset"}, "search": {"query", "queries", "file_id", "page"},
               "read": {"file_id", "page", "offset"}, "image": {"file_id", "page"}}
     _check(isinstance(action, str) and action in fields and set(args)-{"task_id","action"} <= fields[action],
            "请核对原件操作和参数。")
@@ -325,8 +434,7 @@ def access(scope, args, db, parse_file):
     if action == "list":
         return scope.listing(offset)
     if action == "search":
-        _check(isinstance(query, str) and 0 < len(query.strip()) <= 160, "请提供 160 字以内的检索词。")
-        result = _search(scope, number, page, query, parse_file)
+        result = _search(scope, number, page, args, parse_file)
     else:
         _check("file_id" in args, "请传入清单中的 file_id。")
         result = _read(scope, item, page, offset, action == "image", parse_file)

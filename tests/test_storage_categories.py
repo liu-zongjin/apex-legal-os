@@ -40,7 +40,7 @@ class StorageCategoriesTests(unittest.TestCase):
         path.write_bytes(b"x" * size)
         return path
 
-    def test_business_records_get_distinct_protected_groups(self):
+    def test_business_records_separate_system_files_from_reviewable_files(self):
         files = {
             "data/backups/before-hearing-case-numbers-20260102-123456-12345678.sqlite3": "maintenance_backups",
             "data/judicial_downloads/notice.pdf": "judicial_downloads",
@@ -67,7 +67,10 @@ class StorageCategoriesTests(unittest.TestCase):
         report = inv.get_storage_info(compact=True)
         self.assertEqual(report["total"], report["listed_total"])
         self.assertEqual(report["total"], len(files) * 5)
-        self.assertTrue(all(item["kind"] == "system" for item in report["items"]))
+        manual = {"judicial_downloads", "contract_previews", "download_records", "maintenance_records", "maintenance_backups"}
+        for row in report["items"]:
+            self.assertEqual(row["kind"], "optional" if row["raw"] in manual else "system")
+            self.assertEqual(row.get("manual_files", False), row["raw"] in manual)
         self.assertTrue(all("files" not in item for item in report["items"]))
         items = {item["raw"]: item for item in report["items"]}
         self.assertEqual(items["agent_data"]["breakdown"], [
@@ -106,10 +109,12 @@ class StorageCategoriesTests(unittest.TestCase):
         result = inv.get_storage_info()
         self.assertEqual(result["total"], 35)
         self.assertEqual({row["raw"]: row["count"] for row in result["items"]},
-                         {"search_index": 1, "database_sidecars": 1, "search_models": 5})
-        self.assertTrue(all(row["kind"] == "system" for row in result["items"]))
+                         {"search_index": 1, "database_sidecars": 1, "search_models": 4, "search_dependencies": 1})
+        for row in result["items"]:
+            expected = "rebuildable" if row["raw"] in {"search_models", "search_index"} else "system"
+            self.assertEqual(row["kind"], expected)
         names = {inv.display_path(p) for p, _, key in inv.iter_classified_files() if key == "search_models"}
-        self.assertEqual(len(names), 5)
+        self.assertEqual(len(names), 4)
         self.assertIn("向量检索模型/model_quantized.onnx", names)
         self.assertIn("相关性排序模型/model_quantized.onnx", names)
         self.assertFalse(any(str(self.home) in name for name in names))
@@ -276,6 +281,7 @@ class StorageCategoriesTests(unittest.TestCase):
         report = self.inventory().get_storage_info(compact=True)
         item, = report["items"]
         self.assertEqual(item["raw"], "private_backups")
+        self.assertTrue(item["manual_files"])
         self.assertEqual({row["name"] for row in item["breakdown"]}, {
             "工作区迁移", "材料恢复", "源码同步", "法院服务维护", "自动化立案维护", "其他维护备份",
         })

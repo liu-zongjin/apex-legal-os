@@ -39,7 +39,7 @@ from .case_archive import _convert_word
 from .citation_locations import display_locator
 from .case_timeline_discovery import arbitration_party
 from .case_review import previous_correction, set_review_reminder
-from .evidence_semantics import evidence_gap, quote_context
+from .evidence_semantics import quote_context, support_gap
 from . import ai_context, ai_input
 from .legal_knowledge import parse_model_json
 
@@ -132,9 +132,9 @@ def _timeline_batch_messages(model, batch, sources):
 
 
 def timeline_conflict_ids(job):
-    from .case_timeline import numeric_claims_supported
+    from .case_timeline import event_numbers_supported
     valid = {row['id'] for row in job.get('timeline_events', []) if row.get('review_status') != 'excluded'
-             and row.get('evidence') and numeric_claims_supported(row.get('description', ''), row['evidence'][0].get('quote', ''))}
+             and row.get('evidence') and event_numbers_supported(row)}
     return {identity for issue in job.get('timeline_issues', []) if issue.get('type') == 'possible_conflict'
             and len(set(issue.get('event_ids', [])) & valid) >= 2 for identity in issue['event_ids'] if identity in valid}
 
@@ -240,13 +240,12 @@ def public_job(job):
     """Never expose absolute paths of manually linked external files in job APIs."""
     if not job or job.get('kind') != 'timeline':
         return job
-    from .case_timeline import conflict_event_ids, duplicate_groups, numeric_claims_supported, ordered
+    from .case_timeline import conflict_event_ids, duplicate_groups, event_numbers_supported, ordered
     result = dict(job)
     events = ordered(job.get('timeline_events', []))
     result['timeline_duplicate_groups'] = duplicate_groups(events, conflict_event_ids(job))
     result['timeline_events'] = [
-        {**row, 'numeric_supported': (True if row.get('manual_unverified') and not (row.get('evidence') or [{}])[0].get('quote')
-                                     else numeric_claims_supported(row.get('description', ''), (row.get('evidence') or [{}])[0].get('quote', ''))),
+        {**row, 'numeric_supported': event_numbers_supported(row),
          'evidence': [{k: v for k, v in ref.items() if k != 'external_path'}
                              for ref in row.get('evidence', [])]}
         for row in events
@@ -316,7 +315,13 @@ def validate_classification(claim, proposed, candidates):
         source = by_id.get(str(item.get('source_id', '')))
         quote = str(item.get('quote') or '').strip()
         if source and 4 <= len(quote) <= 800 and quote in source['text']:
-            refs.append({**{k: source[k] for k in ('id', 'path', 'sha256', 'locator', 'chunk_index')}, 'quote': quote})
+            ref = {**{k: source[k] for k in ('id', 'path', 'sha256', 'locator', 'chunk_index')}, 'quote': quote}
+            if source.get('vision') or source.get('ocr') or source.get('scan'):
+                ref.update(verified=False, vision=bool(source.get('vision')), ocr=bool(source.get('ocr')),
+                           verification_note='扫描或视觉识读结果，请对照原件复核。')
+            else:
+                ref['verified'] = True
+            refs.append(ref)
     status = proposed.get('status')
     reason = str(proposed.get('reason') or '')[:1800]
     if not isinstance(status,str) or status not in STATUSES or (status in {'supported', 'contradicted'} and not refs):
@@ -326,11 +331,13 @@ def validate_classification(claim, proposed, candidates):
         statement_type = 'fact'
     if statement_type in {'legal','request','opinion'}:
         status = 'inference'
+    elif status in ('supported', 'contradicted') and not any(ref['verified'] for ref in refs):
+        status, reason = 'inference', refs[0]['verification_note']
     elif status == 'supported' and claim['claim']:
         # Preserve the exact excerpts for review. Only the check sees any
         # surrounding qualifications the model left out of a literal quote.
-        context = [quote_context(ref['quote'], by_id[ref['id']]['text']) for ref in refs]
-        gap = evidence_gap(claim['claim'], context)
+        gap = support_gap(claim['claim'], [(ref['quote'], quote_context(ref['quote'], by_id[ref['id']]['text']))
+                                           for ref in refs if ref['verified']])
         if gap:
             status, reason = 'inference', gap
     return {**claim, 'statement_type': statement_type, 'status': status, 'reason': reason, 'evidence': refs,
@@ -847,8 +854,11 @@ class CaseWorkflowService:
         if parent_timeline and any(path in prior_paths for path in overrides):
             raise HTTPException(422, '已有时间轴材料不能在追加时更改来源方')
         snapshots = []
+        fact_source_paths = set()
         for path in paths:
             source, item = self.source(root, path)
+            if kind == 'fact_check':
+                fact_source_paths.add(source)
             if kind in {'fact_check', 'evidence_plan','timeline','knowledge_match', 'material_analysis'} and source.suffix.lower() == '.xls':
                 raise HTTPException(422, '旧版Excel请另存为xlsx，以保留单元格坐标和公式状态')
             if kind in {'fact_check', 'evidence_plan','timeline','knowledge_match', 'material_analysis'} and source.suffix.lower() not in SUPPORTED_AI_SUFFIXES:
@@ -912,6 +922,8 @@ class CaseWorkflowService:
         draft_source = None
         if kind in {'fact_check', 'evidence_plan','timeline'} and not draft and body.get('draft_path'):
             draft_path, draft_source = self.source(root, body['draft_path'])
+            if kind == 'fact_check' and draft_path in fact_source_paths:
+                raise HTTPException(422, '待核对文书不能同时作为对照材料。请从对照材料中移出这份文书，另选合同、凭证等原件。')
             if draft_path.suffix.lower() not in SUPPORTED_AI_SUFFIXES:
                 raise HTTPException(422, '草稿格式不支持')
         # Supplementary text is a source, not a separate fact-check job.
@@ -1066,7 +1078,7 @@ class CaseWorkflowService:
             if inspect.iscoroutinefunction(self.parse_file):
                 return await self.parse_file(target, consent)
             return await _run_in_thread(self.parse_file, target, consent)
-        from .file_vision import VISUAL_SUFFIXES, profile, read_visual_pages
+        from .file_vision import VISUAL_SUFFIXES, profile, profile_page, read_visual_pages
         from .ai_capabilities import resolve_image_input
         use_vision = bool(model and path.suffix.lower() in VISUAL_SUFFIXES and await resolve_image_input(model))
         if use_vision:
@@ -1077,6 +1089,7 @@ class CaseWorkflowService:
                     'relative_path':path.name, 'visual_pages':visual_pages}], model, self.call_ai,
                     prewarm_citations=prewarm_citations)
                 page_text = {row['chunk_index']:row['chunk_text'] for row in visual}
+                scan_pages = []
                 if path.suffix.lower() == '.pdf':
                     import fitz
                     with fitz.open(path) as document:
@@ -1084,9 +1097,11 @@ class CaseWorkflowService:
                             raise HTTPException(422, 'PDF有密码或超过1500页')
                         for index, page in enumerate(document):
                             if index not in page_text:
-                                page_text[index] = page.get_text(sort=True) or ''
+                                page_text[index], scan = profile_page(page, min_image_coverage=.5)
+                                if scan:
+                                    scan_pages.append(index + 1)
                 content = '\n\n'.join(f'【第 {index + 1} 页】\n{text}' for index, text in sorted(page_text.items()))
-                return {'content':content, 'visual_pages':[index + 1 for index in visual_pages]}
+                return {'content':content, 'visual_pages':[index + 1 for index in visual_pages], 'scan_pages':scan_pages}
         if path.suffix.lower() == '.xls':
             raise HTTPException(422, '旧版Excel请另存为xlsx后核对')
         if path.suffix.lower() == '.xlsx':
@@ -1148,6 +1163,7 @@ class CaseWorkflowService:
         import fitz
         # Assess each page, so a text-heavy PDF cannot hide scanned/failed pages.
         pages = []
+        ocr_pages, scan_pages = [], []
         with fitz.open(path) as document:
             if document.needs_pass or len(document) > 1500:
                 raise HTTPException(422, 'PDF有密码或超过1500页')
@@ -1167,7 +1183,10 @@ class CaseWorkflowService:
                     if not text:
                         raise HTTPException(422, f'第{index + 1}页未读到文字，请补充转写或清晰材料')
                     page_lines = [{'text': line} for line in text.splitlines() if line.strip()]
+                    ocr_pages.append(index + 1)
                 if page_lines is None:
+                    if page.get_images() and profile_page(page, min_image_coverage=.5)[1]:
+                        scan_pages.append(index + 1)
                     page_lines = []
                     for block in page.get_text('dict')['blocks']:
                         for line in block.get('lines', []):
@@ -1180,7 +1199,8 @@ class CaseWorkflowService:
         bodies, exclusions = clean_pages(pages)
         # Keep physical page markers and an exclusion audit, including empty pages.
         return {'content': '\n\n'.join(f'【第 {index + 1} 页】\n{text}' for index, text in enumerate(bodies)),
-                'layout_exclusions': exclusions, 'cacheable_native_pdf': not use_vision and not consent}
+                'layout_exclusions': exclusions, 'ocr_pages': ocr_pages, 'scan_pages': scan_pages,
+                'cacheable_native_pdf': not use_vision and not consent and not scan_pages}
 
     def timeline_native_sources(self, root, job, model):
         """Read verified native PDF chunks from one completed timeline in this case."""
@@ -1362,11 +1382,14 @@ class CaseWorkflowService:
             for chunk_index, (chunk, locator) in enumerate(pieces):
                 page_match = re.fullmatch(r'第\s*(\d+)\s*页', locator)
                 visual_page = bool(page_match and int(page_match.group(1)) in parsed.get('visual_pages', []))
+                ocr_page = bool(parsed.get('ocr_used') or page_match and int(page_match.group(1)) in parsed.get('ocr_pages', []))
+                scan_page = bool(page_match and int(page_match.group(1)) in parsed.get('scan_pages', []))
                 if parsed.get('location_basis')=='converted_pdf' and re.fullmatch(r'第\s*\d+\s*页',locator):
                     locator='转换后PDF '+locator
                 if visual_page: locator += '（模型视觉识读，待核对）'
                 sources.append({**item, 'id': str(len(sources) + 1), 'locator': locator,
-                                'chunk_index': chunk_index, 'text': chunk, 'vision':visual_page})
+                                'chunk_index': chunk_index, 'text': chunk, 'vision':visual_page,
+                                **({'ocr': True} if ocr_page else {}), **({'scan': True} if scan_page else {})})
         if cached is None and job.get('material_input_version') == 1 and job.get('draft'):
             draft = job['draft']
             total += len(draft)
@@ -1483,14 +1506,14 @@ class CaseWorkflowService:
 
     async def compare_timeline_sources(self, root, job, sources):
         """Compare distinct source accounts; AI conflicts are review candidates only."""
-        from .case_timeline import numeric_claims_supported, ordered
+        from .case_timeline import event_numbers_supported, ordered
         job.setdefault('timeline_conflicts', [])
         def comparable(row):
             if row.get('review_status') == 'excluded' or not row.get('evidence'):
                 return False
             ref = row['evidence'][0]
             quote = ref.get('quote', '')
-            if not quote or not numeric_claims_supported(row.get('description', ''), quote):
+            if not quote or not event_numbers_supported(row):
                 return False
             # A manual link is not an analyzed document. Do not let an absent
             # document suppress comparison of the other, fully read sources.
@@ -1674,24 +1697,29 @@ class CaseWorkflowService:
         wb = Workbook()
         ws = wb.active
         ws.title = '事实核对'
-        headers = ['编号', '草稿主张', 'AI初核', '理由', '人工复核', '人工意见', '来源文件', '页段位置', '逐字原文', '文书位置', '事项类型']
+        headers = ['编号', '草稿主张', 'AI初核', '理由', '人工复核', '人工意见', '来源文件', '页段位置', '材料引句', '文书位置', '事项类型', '引句核验']
         ws.append(headers)
         doc = Document()
         _readable_template_fonts(doc)
         doc.add_heading('事实核对报告', 0)
         if not job.get('agent_preview'):
-            doc.add_paragraph('AI分类为初步核对，原文引句已作存在性校验，语义、证据证明力及法律适用仍须律师复核。')
+            doc.add_paragraph('AI分类为初步核对。引句核验情况逐项标明，语义、证据证明力及法律适用仍须律师复核。')
         doc.add_paragraph(job.get('coverage', {}).get('method', ''))
         if not job.get('agent_preview'):
             doc.add_paragraph(f"已解析{job.get('coverage', {}).get('files', 0)}份材料；候选检索并不代表全部事实均已覆盖。")
         lines = ['# 事实核对报告', '', 'AI初核结果不等于人工确认；未找到出处不等于事实不存在。', '']
         if job.get('agent_preview'):
             lines[2] = job['coverage']['method']
+        def citation_check(ref):
+            if ref.get('verified') is True:
+                return '引句已逐字匹配'
+            return ref.get('verification_note') or '引句待核'
+
         for row in job['results']:
             refs = row['evidence']
             values = [row['id'], row['claim'], LABELS[row['status']], row['reason'], REVIEW_LABELS[row['review_status']], row['review_note'],
                       '\n'.join(p['path'] for p in refs), '\n'.join(display_locator(p['path'],p['locator']) for p in refs), '\n'.join(p['quote'] for p in refs), row.get('document_locator',''), STATEMENT_LABELS[row.get('statement_type','fact')]]
-            ws.append(values)
+            ws.append(values + ['\n'.join(citation_check(ref) for ref in refs)])
             # Strings from sources are text, never executable spreadsheet formulas.
             for cell in ws[ws.max_row]:
                 if isinstance(cell.value, str):
@@ -1702,16 +1730,16 @@ class CaseWorkflowService:
             if row['review_note']:
                 doc.add_paragraph('人工意见：' + row['review_note'])
             for ref in refs:
-                doc.add_paragraph(f'{ref["path"]} · {display_locator(ref["path"],ref["locator"])}\n{ref["quote"]}')
+                doc.add_paragraph(f'{ref["path"]} · {display_locator(ref["path"],ref["locator"])} · {citation_check(ref)}\n{ref["quote"]}')
             lines.extend([f'## {row["id"]}. {row["claim"]}', LABELS[row['status']] + '：' + row['reason'], '人工复核：' + REVIEW_LABELS[row['review_status']] + '；' + row['review_note'], ''])
             for ref in refs:
-                lines.extend([f"出处：{ref['path']} · {display_locator(ref['path'],ref['locator'])}", '原文：' + ref['quote'], ''])
+                lines.extend([f"出处：{ref['path']} · {display_locator(ref['path'],ref['locator'])} · {citation_check(ref)}", '引句：' + ref['quote'], ''])
         ws.freeze_panes = 'A2'
         ws.auto_filter.ref = ws.dimensions
         from openpyxl.styles import Alignment, Font
         for cell in ws[1]:
             cell.font = Font(bold=True)
-        for column, width in zip('ABCDEFGHI', [9, 45, 18, 50, 16, 32, 32, 20, 60]):
+        for column, width in zip('ABCDEFGHIJKL', [9, 45, 18, 50, 16, 32, 32, 20, 60, 20, 14, 32]):
             ws.column_dimensions[column].width = width
         for cells in ws.iter_rows(min_row=2):
             for cell in cells:
@@ -2434,8 +2462,8 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 sides = timeline_party_sides(service.parties(case_id))
                 selected = timeline_selected_events(job['timeline_events'], scope, party, category, sides)
                 if not selected:raise HTTPException(422,'当前筛选没有可导出的事件')
-                from .case_timeline import numeric_claims_supported
-                valid={row['id'] for row in job['timeline_events'] if row.get('review_status')!='excluded' and row.get('evidence') and numeric_claims_supported(row.get('description',''),row['evidence'][0].get('quote',''))}
+                from .case_timeline import event_numbers_supported
+                valid={row['id'] for row in job['timeline_events'] if row.get('review_status')!='excluded' and row.get('evidence') and event_numbers_supported(row)}
                 conflicts={identity for issue in job.get('timeline_issues',[]) if issue.get('type')=='possible_conflict' and len(set(issue.get('event_ids',[]))&valid)>=2 for identity in issue['event_ids'] if identity in valid}
                 output=service.product_directory(root,'时间轴成果',create=True)
                 fd,tmp=tempfile.mkstemp(prefix='.时间轴-',suffix='.pdf',dir=output);os.close(fd);target=None

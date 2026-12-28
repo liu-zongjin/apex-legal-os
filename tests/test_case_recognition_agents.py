@@ -35,6 +35,10 @@ class RecognitionTests(unittest.TestCase):
         self.enterContext(patch("backend.codex_tasks.AppServer", return_value=Server()))
         self.wb = self.enterContext(patch("backend.case_recognition_agents.workbuddy_recognize"))
         self.cx = self.enterContext(patch("backend.codex_tasks.CodexTasks.recognize"))
+        self.km = self.enterContext(patch("backend.kimi_tasks.KimiTasks.recognize"))
+        self.kimi_account = self.enterContext(patch("backend.kimi_profile.account_id", return_value="fixture-kimi"))
+        self.enterContext(patch("backend.kimi_profile.command", return_value=["fixture"]))
+        self.enterContext(patch("backend.kimi_tasks.KimiServer", return_value=Server()))
         self.enterContext(patch("backend.case_notice_recognition.call_ai_with_fallback", self.default))
         self.enterContext(patch("backend.judicial_messages.call_ai_with_fallback", self.default))
         self.addCleanup(self.default.assert_not_awaited)
@@ -53,18 +57,31 @@ class RecognitionTests(unittest.TestCase):
                                     json={"text": text, "confirmed": True, **options})
         return self.client.post(f"/api/case-manager/{kind}/recognize", headers=headers, data={"text": text}, **options)
 
-    def test_configuration_and_both_agents_all_six_forms(self):
+    def test_configuration_and_three_agents_all_six_forms(self):
         def flags():
             return self.client.get("/api/ai-task-center/recognition").json()
-        self.assertEqual(flags(), {"workbuddy": False, "codex": False})
+        self.assertEqual(flags(), {"workbuddy": False, "codex": False, "kimi": False, "harness": False})
         self.enable("codex")
-        self.assertEqual(flags(), {"workbuddy": False, "codex": True})
+        self.assertEqual(flags(), {"workbuddy": False, "codex": True, "kimi": False, "harness": False})
         self.enable("workbuddy")
-        self.assertEqual(flags(), {"workbuddy": True, "codex": True})
+        self.assertEqual(flags(), {"workbuddy": True, "codex": True, "kimi": False, "harness": False})
+        self.assertEqual(self.recognize("todos", "kimi").status_code, 403)
+        self.km.assert_not_called()
+        self.enable("kimi")
+        self.assertEqual(flags(), {"workbuddy": True, "codex": True, "kimi": True, "harness": False})
+        self.enterContext(patch("backend.harness_tasks.HarnessTasks.installed", return_value=True))
+        self.enterContext(patch("backend.harness_profile.stella_key", return_value="anonymous"))
+        self.enterContext(patch("backend.harness_client.HarnessServer", return_value=Server()))
+        harness = self.enterContext(patch("backend.harness_tasks.HarnessTasks.recognize"))
+        self.enable("harness")
+        self.assertTrue(flags()["harness"])
         contact = "示例法官 020-12345678"
         sms = "【测试法院】请于2099年2月2日9时开庭。"
-        for agent, model, other in (("workbuddy", self.wb, self.cx), ("codex", self.cx, self.wb)):
-            other.reset_mock()
+        models = {"workbuddy": self.wb, "codex": self.cx, "kimi": self.km, "harness": harness}
+        for agent, model in models.items():
+            model_name = "deepseek harness" if agent == "harness" else agent
+            for provider in models.values():
+                provider.reset_mock()
             for kind, fields in (
                 ("todos", {"todo_title": "整理资料", "remind_at": "2099-01-11 09:00"}),
                 ("appeals", {"appeal_type": "管辖权异议", "period_days": 10}),
@@ -78,7 +95,7 @@ class RecognitionTests(unittest.TestCase):
                 self.assertIn("匿名通知", model.call_args.args[-1])
                 self.assertNotIn("匿名通知", model.call_args.args[-2])
                 self.assertTrue(data["ai"]["used"])
-                self.assertEqual(data["ai"]["model"].lower(), agent)
+                self.assertEqual(data["ai"]["model"].lower(), model_name)
                 self.assertFalse(data["item"].get("case_id"))
                 if kind == "preservations":
                     self.assertEqual([row["asset_content"] for row in data["items"]], ["测试房屋", "测试车辆"])
@@ -93,7 +110,7 @@ class RecognitionTests(unittest.TestCase):
             self.assertIn(sms, model.call_args.args[-1])
             with self.db() as db:
                 row = db.execute("SELECT * FROM case_manager_judicial_messages WHERE id=?", (saved.json()["id"],)).fetchone()
-                self.assertEqual(row["ai_model"].lower(), agent)
+                self.assertEqual(row["ai_model"].lower(), model_name)
                 self.assertEqual(json.loads(row["extracted_json"])["summary"], "出席庭审")
                 self.assertEqual(row["raw_body"], sms)
                 self.assertIsNone(row["matched_case_id"])
@@ -101,7 +118,9 @@ class RecognitionTests(unittest.TestCase):
                 self.assertEqual(row["received_at"], "2099-01-01T08:05:00")
             self.assertTrue(self.recognize("sms", agent, sms, sender=agent, received_at="2099-01-01T08:05").json()["duplicate"])
             self.assertEqual(model.call_count, 6)
-            other.assert_not_called()
+            for name, other in models.items():
+                if name != agent:
+                    other.assert_not_called()
             path = f"/api/{agent}/activity"
             records = self.client.get(path + "?kind=read").json()["items"]
             self.assertCountEqual([row["label"] for row in records], [
@@ -120,8 +139,27 @@ class RecognitionTests(unittest.TestCase):
         with self.db() as db:
             for table in ("todos", "appeals", "hearings", "preservations", "message_links"):
                 self.assertEqual(db.execute("SELECT count(*) FROM case_manager_" + table).fetchone()[0], 0)
+        self.client.delete("/api/harness/settings", headers={"origin": self.origin})
         self.client.delete("/api/codex/settings", headers={"origin": self.origin})
-        self.assertEqual(flags(), {"workbuddy": True, "codex": False})
+        self.assertEqual(flags(), {"workbuddy": True, "codex": False, "kimi": True, "harness": False})
+        self.client.delete("/api/kimi/settings", headers={"origin": self.origin})
+        self.assertEqual(flags(), {"workbuddy": True, "codex": False, "kimi": False, "harness": False})
+
+    def test_kimi_account_change_during_recognition_discards_result_without_fallback(self):
+        self.enable("workbuddy")
+        self.enable("codex")
+        self.enable("kimi")
+        def switch_account(*args):
+            self.kimi_account.return_value = "different-kimi"
+            return '{"todo_title":"不能使用的结果"}'
+        self.km.side_effect = switch_account
+        self.assertEqual(self.recognize("todos", "kimi").status_code, 409)
+        self.assertEqual(self.recognize("todos", "kimi").status_code, 403)
+        self.assertEqual(self.client.get("/api/ai-task-center/recognition").json(),
+                         {"workbuddy": True, "codex": True, "kimi": False, "harness": False})
+        self.km.assert_called_once()
+        self.cx.assert_not_called()
+        self.wb.assert_not_called()
 
     def test_preservation_matching_requires_source_evidence_and_a_unique_case(self):
         self.enable("codex")
@@ -215,14 +253,16 @@ class RecognitionTests(unittest.TestCase):
             self.assertEqual(self.recognize("contacts", "workbuddy", extra=extra).status_code, 403)
         self.wb.assert_not_called()
         self.enable("codex")
+        self.enable("kimi")
         self.cx.side_effect = CodexError("Codex 连接已中断")
+        self.km.side_effect = CodexError("Kimi 连接已中断")
         self.wb.return_value = "invalid"
         for kind in ("todos", "appeals", "preservations", "hearings", "sms", "contacts"):
-            for agent in ("codex", "workbuddy"):
+            for agent in ("codex", "workbuddy", "kimi"):
                 response = self.recognize(kind, agent)
                 self.assertEqual(response.status_code, 502, response.text)
                 self.assertIn(agent, response.json()["detail"].lower())
-        for agent in ("codex", "workbuddy"):
+        for agent in ("codex", "workbuddy", "kimi"):
             response = self.client.post(f"/api/{agent}/activity/search", headers={"origin": self.origin},
                                         json={"query": "联系人", "status": "failed", "category": "recognition"})
             self.assertEqual([row["label"] for row in response.json()["items"]], ["案管识别 · 联系人"])
@@ -237,6 +277,19 @@ class RecognitionTests(unittest.TestCase):
 
 
 class WorkBuddyTransportTests(unittest.TestCase):
+    def test_empty_success_with_sign_in_prompt_without_exposing_diagnostics(self):
+        result = subprocess.CompletedProcess([], 0, b"", b"Authentication required. Please use /login. private-info")
+        with tempfile.TemporaryDirectory() as home, patch(
+                "backend.case_recognition_agents._workbuddy_command", return_value=["node", "fixture"]), patch(
+                "subprocess.run", return_value=result) as run:
+            with self.assertRaises(HTTPException) as caught:
+                workbuddy_recognize(Path(home), "只返回 JSON", "本次材料")
+            self.assertEqual(caught.exception.status_code, 403)
+            self.assertIn("登录", caught.exception.detail)
+            self.assertNotIn("private-info", caught.exception.detail)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs["stderr"], subprocess.PIPE)
+
     def test_only_bundled_cli_with_stdin_and_no_tools_or_stella_keys(self):
         with tempfile.TemporaryDirectory() as home, \
                 patch("backend.case_recognition_agents._workbuddy_command", side_effect=lambda _: ["node", "fixture"]), \

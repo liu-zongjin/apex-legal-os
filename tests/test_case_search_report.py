@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 from zipfile import ZipFile
 
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from fastapi import HTTPException
 from PIL import Image
 
@@ -107,7 +108,9 @@ class ReportTests(unittest.TestCase):
         payload["cases"]=[dict(payload["cases"][1],digest="用户补正后的要旨。",date="")]
         doc=Document(io.BytesIO(report.render_report(data,payload)))
         self.assertEqual(doc.tables[0].cell(0,1).text,judgment(2)["case_number"])
-        self.assertEqual(doc.tables[0].cell(2,1).text,"待核实")
+        self.assertEqual(doc.tables[0].cell(2,1).text,"")
+        self.assertIn("此项未填写", doc.part.part_related_by(RT.COMMENTS).blob.decode())
+        self.assertEqual(len(doc.tables[0].cell(2,1)._tc.xpath(".//w:commentReference")), 1)
         self.assertEqual(doc.tables[0].cell(5,1).text,"用户补正后的要旨。")
         self.assertTrue(any(p.text.startswith("案例1：") for p in doc.paragraphs))
         for change in ({"cases":[]},{"profile":"../other"},{"cases":[{"number":"虚假案号"}]},
@@ -121,7 +124,10 @@ class ReportTests(unittest.TestCase):
         payload = fields(data)
         payload["cases"][0] = dict(payload["cases"][0], indexed_copy=False)
         doc = Document(io.BytesIO(report.render_report(data,payload)))
-        self.assertIn("原站待核", doc.tables[0].cell(5,1).text)
+        self.assertNotIn("原站待核", doc.tables[0].cell(5,1).text)
+        self.assertIn("原站待核", doc.part.part_related_by(RT.COMMENTS).blob.decode())
+        self.assertEqual(len(doc.tables[0].cell(5,1)._tc.xpath(".//w:commentReference")), 1)
+        self.assertEqual(len(doc.tables[1].cell(5,1)._tc.xpath(".//w:commentReference")), 0)
         self.assertNotIn("原站待核", doc.tables[1].cell(5,1).text)
         self.assertFalse(any("原站待核" in p.text for p in doc.paragraphs))
 
@@ -147,6 +153,7 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(len(doc.sections[0].header._element.xpath(".//w:drawing")),int(bool(value)))
                 self.assertEqual(len(doc.sections[1].header._element.xpath(".//w:drawing")),0)
                 self.assertNotIn("答案不能当作原文",doc._element.xml)
+                self.assertTrue(any('交付有待核实。' in p.text for p in doc.paragraphs))
             with self.assertRaises(HTTPException):
                 main.export_case_report("a1", {"profile":"bad"})
             ai.assert_not_awaited()

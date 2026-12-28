@@ -41,6 +41,8 @@ function searchSettings(value) {
       document.getElementById('settings-search').value = '';
       searchSettings('');
       selectSettingsSection(group, false);
+      if (item.dataset.taskSection) return window.StellaTaskSettings.open(item.dataset.taskSection);
+      if (item.id === 'workbuddy-card') return item.click();
       window.SettingsAccordion?.open(section);
       requestAnimationFrame(() => { const target = item.isConnected ? item : section; target.scrollIntoView({block: 'center', behavior: 'auto'}); if (target.matches('button, input, select, textarea, [tabindex]')) target.focus({preventScroll: true}); });
     });
@@ -242,6 +244,7 @@ function setToolsMenuCloseDuration(seconds) {
 applyToolsMenuMotionSettings();
 
 function selectSettingsSection(sectionId, focusPanel = true) {
+  window.StellaTaskSettings?.close();
   const search = document.getElementById('settings-search');
   if (search?.value) { search.value = ''; searchSettings(''); }
   // 兼容既有直达入口：小项现在归入成熟设置页常见的一级分类中。

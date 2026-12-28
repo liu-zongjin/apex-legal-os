@@ -16,7 +16,9 @@ from backend.storage_routes import create_router
 
 class StorageDashboardTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        self.root = home / "Library/Application Support/Stella/PersonalRuntime"
         self.enterContext(patch.dict(os.environ, {
             "LEGAL_KB_BACKUP_DIR": str(self.root / "scheduled"),
             "LEGAL_KB_CONFIG_DIR": str(self.root),
@@ -36,7 +38,8 @@ class StorageDashboardTests(unittest.TestCase):
             return db
         self.app.include_router(create_router(get_db, inventory=inventory, require_remote_management_enabled=self.gate,
                                               runtime_state=self.app.state).router)
-        self.client = self.enterContext(TestClient(self.app))
+        self.client = self.enterContext(TestClient(self.app, base_url="http://127.0.0.1:19361",
+                                                   client=("127.0.0.1", 12345)))
         self.files = self.root / "data/download-center"
         for idx in range(55):
             self.write(f"data/download-center/File-{idx:03}.pdf", 100 + idx)
@@ -79,14 +82,34 @@ class StorageDashboardTests(unittest.TestCase):
         frontend = Path(__file__).resolve().parents[1] / "frontend"
         host = "127.0.0.1:19361"
         writes, errors = [], []
+        reveal = self.enterContext(patch("backend.storage_manual.run_desktop"))
+        import fitz
+        notice = self.root / "data/judicial_downloads/274-abcdef.pdf"
+        notice.parent.mkdir(exist_ok=True)
+        with fitz.open() as doc:
+            for text in ("NOTICE", "Page two"):
+                doc.new_page().insert_text((72, 72), text)
+            doc.save(notice)
+        for idx in range(14):
+            self.write(f"data/judicial_downloads/example-{idx}.pdf", 2048)
         def serve(route):
             request = route.request
             url = urlsplit(request.url)
+            # WebKit also intercepts the local image URL created by the viewer.
+            if url.scheme == "blob":
+                return route.continue_()
             if url.netloc != host:
                 return route.abort()
             if url.path == "/":
                 return route.fulfill(path=frontend / "index.html")
             if url.path.startswith("/api/storage"):
+                if url.path == "/api/storage/preview":
+                    reply = self.client.get(url.path + "?" + url.query)
+                    return route.fulfill(status=reply.status_code, headers=dict(reply.headers), body=reply.content)
+                if url.path == "/api/storage/reveal":
+                    reply = self.client.post(url.path, json=request.post_data_json,
+                                             headers={"origin": "http://" + host})
+                    return route.fulfill(status=reply.status_code, json=reply.json())
                 if request.method == "POST":
                     writes.append(request.post_data_json)
                     reply = self.client.post(url.path, json=writes[-1])
@@ -110,9 +133,23 @@ class StorageDashboardTests(unittest.TestCase):
             return route.fulfill(status=404)
 
         mb = 1024 ** 2
-        self.write("legal_kb.db", 236 * mb)
+        from backend.knowledge_search import CorpusIndex
+        from contextlib import closing
+        os.environ.pop("STELLA_SEARCH_CACHE_DIR", None)
+        os.environ["LOCALAPPDATA"] = str(self.root.parent)
+        index = CorpusIndex(self.write("legal_kb.db", 236 * mb))
+        with closing(index.connect()) as db:
+            db.execute("INSERT INTO documents VALUES('article',1,'abc',0)")
+            db.commit()
         self.write("data/download-center/order.pdf", 379 * mb)
         self.write("data/backups/manual.db", 142 * mb)
+        companion = self.write("data/backups/manual.db-wal", 256)
+        keep = self.write("data/backups/other.sqlite3", 1024)
+        archive = self.root.parent / "private-backups"
+        for i in range(54):
+            self.write(archive / "workspace-separation/first-attempt" / f"backup-{i:02}.db", 1024 + i)
+        later = self.write(archive / "court/keep.sqlite", 4096)
+        os.utime(keep, (1600000000, 1600000000))
         self.write("data/invoice_auto_collections/receipt.zip", 160 * mb)
         original = self.write("uploads/main.docx", 88 * mb)
         other = self.write("uploads/other.pdf", 412)
@@ -193,14 +230,57 @@ class StorageDashboardTests(unittest.TestCase):
         expect(query).to_be_focused()
         query.fill("")
         panel.locator("[data-filter=all]").click()
+        panel.get_by_role("button", name="选择清理 · 司法短信下载文书").click()
+        details = page.locator("#storage-file-details")
+        target = details.locator(".storage-detail-row").filter(has_text=notice.name)
+        target.get_by_role("checkbox").check()
+        for width in (1440, 390):
+            page.set_viewport_size({"width": width, "height": 810})
+            page.evaluate("setThemeMode('dark')")
+            layout("#storage-file-details section", "notice-" + str(width))
+        page.set_viewport_size({"width": 1440, "height": 900})
+        preview = page.locator(".apex-preview-mask")
+        button = target.locator("[data-inspect=preview]")
+        button.scroll_into_view_if_needed()
+        top = details.locator("[data-files]").evaluate("node => node.scrollTop")
+        button.click()
+        expect(preview.get_by_role("img")).to_have_attribute("alt", notice.name + " · 第 1 页")
+        expect(preview.get_by_text("下载原件")).to_have_count(0)
+        preview.get_by_role("button", name="下一页").click()
+        expect(preview.get_by_role("img")).to_have_attribute("alt", notice.name + " · 第 2 页")
+        layout(".apex-preview", "notice-preview")
+        page.keyboard.press("Escape")
+        expect(preview).to_have_count(0)
+        expect(button).to_be_focused()
+        expect(target.get_by_role("checkbox")).to_be_checked()
+        self.assertEqual(top, details.locator("[data-files]").evaluate("node => node.scrollTop"))
+        details.get_by_role("searchbox").fill("274-")
+        target.get_by_role("checkbox").check()
+        details.get_by_text("核对所选").click()
+        button.click()
+        expect(preview.get_by_role("img")).to_be_visible()
+        if os.sys.platform in ("darwin", "win32"):
+            with page.expect_response("**/api/storage/reveal") as located:
+                preview.get_by_role("button", name="打开所在目录").click()
+            self.assertTrue(located.value.ok)
+            self.assertEqual(reveal.call_args.args[0], ["open", "-R", str(notice)])
+        else:
+            page.keyboard.press("Escape")
+        details.get_by_text("返回修改").click()
+        expect(details.get_by_role("searchbox")).to_have_value("274-")
+        expect(target.get_by_role("checkbox")).to_be_checked()
+        page.keyboard.press("Escape")
+        self.assertEqual(writes, [])
+        self.assertTrue(notice.is_file())
+        page.evaluate("setThemeMode('light')")
         panel.locator(".storage-item").filter(has_text="下载中心").locator("button").first.click()
         details = page.locator("#storage-file-details")
-        expect(details.locator("label")).to_have_count(50)
+        expect(details.locator("[data-files] label")).to_have_count(50)
         details.get_by_text("下一页").click()
-        expect(details.locator("label")).to_have_count(7)
+        expect(details.locator("[data-files] label")).to_have_count(7)
         details.get_by_role("searchbox").fill("file-008")
         details.get_by_role("searchbox").press("Enter")
-        expect(details.locator("label")).to_have_count(1)
+        expect(details.locator("[data-files] label")).to_have_count(1)
         self.assertIn("File-008", details.inner_text())
         page.keyboard.press("Escape")
         batch.click()
@@ -247,16 +327,82 @@ class StorageDashboardTests(unittest.TestCase):
           return result;
         }"""), ["unrelated"])
 
+        panel.locator("[data-filter=optional]").click()
+        panel.get_by_role("button", name="选择清理 · 专项维护备份").click()
+        expect(details.locator("[data-files] label")).to_have_count(2)
+        details.get_by_text("全选筛选结果").click()
+        expect(details.locator("[data-summary]")).to_contain_text("已选 2 项")
+        expect(details.get_by_text("不限", exact=True).first).to_be_visible()
+        details.get_by_label("起始日期").click()
+        page.locator("#apexDatePicker .adp-today").click()
+        expect(details.get_by_text("不限", exact=True).first).to_be_hidden()
+        expect(details.locator("[data-summary]")).to_contain_text("已选 0 项")
+        details.get_by_role("checkbox").check()
+        details.get_by_text("核对所选").click()
+        expect(details.locator("[data-files]")).to_contain_text("manual.db")
+        self.assertTrue(companion.exists())
+        details.get_by_text("返回修改").click()
+        self.assertEqual(len(writes), 2)
+        details.get_by_text("核对所选").click()
+        details.get_by_text("确认永久删除").click()
+        expect(details).to_have_count(0)
+        self.assertFalse(companion.exists() or companion.with_name("manual.db").exists())
+        self.assertTrue(keep.exists())
+        self.assertEqual(writes[-1]["category"], "maintenance_backups")
+        if os.sys.platform == "darwin":
+            panel.get_by_role("button", name="选择清理 · 独立维护备份").click()
+            details.locator("[data-group]").filter(has_text="工作区迁移").click()
+            for width in (1440, 390, 320):
+                page.set_viewport_size({"width": width, "height": 810})
+                page.evaluate("setThemeMode('dark')")
+                layout("#storage-file-details section", "maintenance-" + str(width))
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.evaluate("setThemeMode('light')")
+            details.get_by_text("全选筛选结果").click()
+            expect(details.locator("[data-summary]")).to_contain_text("已选 54 项")
+            details.get_by_text("下一页").click()
+            details.get_by_role("checkbox").first.uncheck()
+            details.get_by_text("核对所选").click()
+            expect(details.locator("[data-summary]")).to_contain_text("已选 53 项")
+            layout("#storage-file-details section", "maintenance-confirm")
+            details.get_by_text("确认永久删除").click()
+            expect(details).to_have_count(0)
+            self.assertEqual(writes[-1]["category"], "private_backups")
+            self.assertEqual(len(writes[-1]["files"]), 53)
+            self.assertEqual(len(list(archive.rglob("*.db"))), 1)
+            self.assertTrue(later.exists())
+        panel.locator("[data-filter=rebuildable]").click()
+        panel.get_by_role("button", name="查看清理 · 知识库检索索引").click()
+        expect(details).to_contain_text("后台重建")
+        details.get_by_text("清理前核对").click()
+        with closing(sqlite3.connect(index.path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM documents").fetchone()[0], 1)
+        details.get_by_text("确认清理").click()
+        expect(details).to_have_count(0)
+        with closing(sqlite3.connect(index.path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM documents").fetchone()[0], 0)
+        panel.locator("[data-filter=optional]").click()
+        before_upload = len(writes)
         panel.locator(".storage-item").filter(has_text="文章上传原件").locator("button").click()
         uploads = page.locator("#upload-files-overlay")
         expect(uploads.locator(".file-checkbox")).to_have_count(2)
+        other_row = uploads.locator(".upload-file-item").filter(has_text="other.pdf")
+        other_row.locator("[data-inspect=preview]").click()
+        expect(preview.locator("[role=status]")).to_contain_text("暂不支持")
+        page.keyboard.press("Escape")
+        if os.sys.platform in ("darwin", "win32"):
+            with page.expect_response("**/api/storage/reveal") as located:
+                other_row.locator("[data-inspect=reveal]").click()
+            self.assertTrue(located.value.ok)
+            self.assertEqual(reveal.call_args.args[0], ["open", "-R", str(other)])
+        expect(other_row.locator("input")).not_to_be_checked()
         uploads.get_by_role("searchbox").fill("main.docx")
         expect(uploads.locator("#cleanAllUploadsBtn")).to_be_hidden()
         uploads.locator("#selectAllUploads").check()
         expect(uploads.locator(".file-checkbox:checked")).to_have_count(1)
         uploads.locator("#cleanSelectedBtn").click()
         page.locator('[data-confirm="cancel"]').click()
-        self.assertEqual(len(writes), 2)
+        self.assertEqual(len(writes), before_upload)
         original.write_bytes(b"replacement")
         uploads.locator("#cleanSelectedBtn").click()
         page.locator('[data-confirm="accept"]').click()

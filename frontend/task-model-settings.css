@@ -1,0 +1,10 @@
+.tcp-models { gap:var(--apex-space-3); }
+.tcp-models > .tcp-stack { gap:var(--apex-space-5); }
+.tcp-models .tcp-card > .tcp-row { padding-block:var(--apex-space-3); }
+.tcp-models .tcp-select { width:min(48%,300px); }
+.tcp-models .tcp-select:disabled { color:var(--settings-muted); cursor:default; }
+.tcp-models .tcp-doc-actions { justify-content:flex-start; }
+@container task-settings (max-width:510px) {
+  .tcp-models .tcp-select { width:100%; }
+  .tcp-models .tcp-link svg { display:none; }
+}

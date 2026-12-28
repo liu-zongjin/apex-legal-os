@@ -81,7 +81,7 @@ function closeStorageModal() {
 }
 
 function setStorageListFilter(filter) {
-  storageListFilter = ['all', 'cleanable', 'optional', 'system', 'tasks'].includes(filter) ? filter : 'all';
+  storageListFilter = ['all', ...Object.keys(STORAGE_GROUPS), 'tasks'].includes(filter) ? filter : 'all';
   renderStorageList();
 }
 
@@ -212,10 +212,10 @@ async function refreshOfflineCacheNow() {
 }
 
 const STORAGE_CACHE_TYPES = new Set(['browser_runtime_cache', 'safe_cache', 'swift_cache']);
-const STORAGE_GROUPS = {cleanable: '可清理', optional: '需确认', system: '受保护'};
+const STORAGE_GROUPS = {cleanable: '可清理', rebuildable: '可重建', optional: '手动管理', system: '系统保护'};
 
 function storageKind(item) {
-  if (item.kind === 'system' || item.kind === 'optional') return item.kind;
+  if (['system', 'optional', 'rebuildable'].includes(item.kind)) return item.kind;
   if (STORAGE_CACHE_TYPES.has(item.raw) && (!item.kind || item.kind === 'cleanable')) return 'cleanable';
   // Older services included build products in the cache subtotal.
   return ['dist', 'outputs', 'temp_files', 'node_aux', 'project_archives', 'runtime_logs',
@@ -341,9 +341,9 @@ function renderStorageList() {
     const kind = storageKind(item);
     const percent = item.size * 100 / total;
     const ratio = percent && percent < .1 ? '&lt;0.1%' : `${percent.toFixed(1)}%`;
-    const review = kind === 'optional' && ['uploads', 'runtime_logs', 'history_backups', 'temp_files',
+    const review = item.manual_files || kind === 'optional' && ['uploads', 'runtime_logs', 'history_backups', 'temp_files',
       'node_aux', 'project_archives', 'dist', 'review_artifacts', 'outputs'].includes(item.raw);
-    const label = kind === 'cleanable' ? '清理' : review ? '选择清理' :
+    const label = kind === 'cleanable' ? '清理' : kind === 'rebuildable' ? '查看清理' : review ? '选择清理' :
       item.raw === 'scheduled_backups' ? '管理备份' : '查看明细';
     return `<article class="storage-item st-${kind}" data-item="${index}">
       <div class="storage-item-main">

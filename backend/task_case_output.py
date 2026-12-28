@@ -12,8 +12,9 @@ from . import case_timeline
 from .case_workflows import CaseWorkflowService, LABELS, STATEMENT_LABELS, public_job
 from .citation_locations import display_locator
 from .evidence_planning import gaps, normalize_entries
+from .task_case_evidence import claim_gap, mark_page_read, verify_references
 
-NOTICE = "智能体整理，出处、引句和结论未经 Stella 原件核验，请对照原件复核。"
+NOTICE = "智能体整理。仅标明逐字匹配的引句已核对原文，事实和证明力仍需复核。"
 EVENTS = ('timeline_events:[{date_text:原日期或空串,actors:主体,description:事件及必要限定,'
           'category:事件类别,party:材料来自我方或对方或待确认,evidence:[出处]}]。'
           '同一事件按材料分别列示，日期不补全，单方主张写明主张人，矛盾及日期疑点写进事件。'
@@ -44,6 +45,8 @@ def instruction(kind):
     return ('由 Stella 按案件中台原生模板排版并生成文件。只在 stella_submit_task 的 result 字符串中交回一个 JSON 对象，'
             '键和文本均用双引号，不另制文件或附 Markdown。字段为 ' + GUIDES[kind] +
             ' 出处为 {path:材料文件名或文章标题,locator:页码或条款,quote:逐字短引}，不交本机路径。'
+            '对 case_materials 的原件须同时填写 file_id（本任务原件编号）和 page（PDF物理页，从1开始；其他正文填1），'
+            '按实际调阅的原页分别引用，保留主体、条件、数额和否定词。文章、附件不用原件编号。'
             '用户要求决定分析内容。无法完成时用 error 具体说明缺少的材料。')
 
 
@@ -78,10 +81,29 @@ def _name(row):
 def _refs(row, field='evidence'):
     refs = []
     for ref in _rows(row, field, 12):
-        name = _name(ref)
-        refs.append(dict(path=name, locator=display_locator(name, _text(ref, 'locator', 200)),
-                         quote=_text(ref, 'quote', 1200, True), verified=False))
+        name = '' if 'file_id' in ref and 'path' not in ref and field != 'article_evidence' else _name(ref)
+        clean = dict(path=name, locator=display_locator(name, _text(ref, 'locator', 200)),
+                     quote=_text(ref, 'quote', 1200, True), verified=False)
+        if field != 'article_evidence':
+            for key in ('file_id', 'page'):
+                if key in ref:
+                    value = ref[key]
+                    clean[key] = value if type(value) is int and 0 < value <= 999999 else 0
+            if 'version' in ref:
+                version = ref['version']
+                clean['version'] = version if isinstance(version, str) and re.fullmatch('[a-f0-9]{64}', version) else ''
+        refs.append(clean)
     return refs
+
+
+def check_claim(task, get_db, claim, evidence):
+    """On-demand, read-only preflight with the same evidence checks as submission."""
+    claim = _text({'claim': claim}, 'claim', 4000, True)
+    refs = _refs({'evidence': evidence})
+    contexts = verify_references(task, get_db, refs)
+    gap = claim_gap(claim, refs, contexts)
+    return dict(status='inference' if gap else 'supported', evidence=refs,
+                reason=gap or '引文逐字命中，未检出明确冲突。事实和证明力仍需复核。')
 
 
 def _ids(row, key, allowed, required=False):
@@ -109,7 +131,6 @@ def _events(data, required):
 
 
 def _facts(data):
-    from .evidence_semantics import evidence_gap
     results = []
     for i, row in enumerate(_rows(data, 'results', 500, True), 1):
         claim = _text(row, 'claim', 4000, True)
@@ -119,12 +140,6 @@ def _facts(data):
         refs, reason = _refs(row), _text(row, 'reason', 3000, True)
         if kind != 'fact':
             status = 'inference'
-        elif status in ('supported', 'contradicted') and not refs:
-            status, reason = 'inference', '未提供原文引句，结论待核。' + reason
-        elif status == 'supported':
-            gap = evidence_gap(claim, [r['quote'] for r in refs])
-            if gap:
-                status, reason = 'inference', gap + ' ' + reason
         results.append(dict(id=str(i), claim=claim, document_locator=_text(row, 'document_locator', 200),
                             statement_type=kind, status=status, reason=reason, evidence=refs,
                             review_status='pending', review_note=''))
@@ -148,7 +163,20 @@ def _knowledge(data, job):
                knowledge_coverage=dict(limitation=NOTICE))
 
 
-def checked_output(kind, text):
+def _flag_for_review(row, note):
+    """Keep the submitted opinion available without treating it as a verified finding."""
+    if row.get('status') in ('supported', 'contradicted'):
+        row.update(agent_status=row['status'], agent_reason=row['reason'], verification_note=note,
+                   status='inference', reason=f"{note}\n智能体原意见（待核）\n{row['reason']}")
+    elif row.get('type') == 'statement':
+        row.update(agent_title=row['title'], agent_analysis=row['analysis'], verification_note=note,
+                   type='gap', title='材料依据待核',
+                   analysis=f"{note}\n智能体原意见（待核）\n{row['title']}\n{row['analysis']}")
+    elif 'description' in row:
+        row.update(verification_note=note, requires_review=True)
+
+
+def checked_output(kind, text, *, task=None, get_db=None):
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
@@ -158,9 +186,7 @@ def checked_output(kind, text):
                sources=[], coverage=dict(method=NOTICE), claims=[], results=[])
     if kind in ('timeline', 'material_analysis'):
         job['timeline_events'] = _events(data, kind == 'timeline')
-        if kind == 'timeline':
-            job = public_job(job)
-        else:
+        if kind == 'material_analysis':
             items = []
             for row in _rows(data, 'analysis_items', 300, True):
                 category = _text(row, 'type', 20)
@@ -183,15 +209,36 @@ def checked_output(kind, text):
                 entries.append(entry)
             materials = [m for e in entries for m in e['materials']]
             job['plan_entries'] = normalize_entries(entries, materials, job['claims'])
-            job['gaps'] = gaps(job['results'], job['plan_entries'])
     elif kind == 'knowledge_match':
         _knowledge(data, job)
     else:
         raise HTTPException(422, '请检查案件任务类型。')
     rows = job['results'] + job.get('timeline_events', []) + job.get('analysis_items', [])
-    names = [ref['path'] for row in rows for ref in row['evidence']]
+    refs = [ref for row in rows for ref in row['evidence']]
+    refs.extend(r for item in job.get('knowledge_recommendations',[]) for r in item['case_evidence'])
+    contexts = verify_references(task or {}, get_db, refs)
+    for row in job['results']:
+        if row['status'] in ('supported', 'contradicted'):
+            gap = claim_gap(row['claim'], row['evidence'], contexts, check_support=row['status'] == 'supported')
+            if gap:
+                _flag_for_review(row, gap)
+    for row in job.get('timeline_events', []):
+        gap = claim_gap(row['description'], row['evidence'], contexts)
+        if not gap and row['date_text'] and not any(row['date_text'] in r['quote'] for r in row['evidence'] if r['verified']):
+            gap = '所列日期未见于已核对的引文，请核对原件。'
+        if gap:
+            _flag_for_review(row, gap)
+    for row in job.get('analysis_items', []):
+        if row['type'] == 'statement':
+            gap = claim_gap(row['title'] + '。' + row['analysis'], row['evidence'], contexts)
+            if gap:
+                _flag_for_review(row, gap)
+    if kind == 'timeline':
+        job = public_job(job)
+    if kind == 'evidence_book':
+        job['gaps'] = gaps(job['results'], job['plan_entries'])
+    names = [ref['path'] for ref in refs if ref['path']]
     names.extend(m['path'] for entry in job.get('plan_entries', []) for m in entry['materials'])
-    names.extend(r['path'] for item in job.get('knowledge_recommendations',[]) for r in item['case_evidence'])
     job['sources'] = [dict(path=name) for name in dict.fromkeys(names)]
     return job
 
@@ -202,7 +249,12 @@ def copy_text(job):
     for row in job.get('analysis_items', []) + job.get('timeline_events', []) + job['results']:
         lines.append(' · '.join(row[k] for k in ('date_text','actors','description','title','analysis','follow_up',
                                                   'document_locator','claim','reason') if row.get(k)))
-        lines.extend(' · '.join([ref['path'], ref['locator'], ref['quote']]) for ref in row['evidence'])
+        if 'description' in row and row.get('verification_note'):
+            lines.append(row['verification_note'])
+        for ref in row['evidence']:
+            note = ref.get('verification_note')
+            lines.append(' · '.join(filter(None, [ref['path'], ref['locator'], ref['quote'],
+                                                   note if note != row.get('verification_note') else ''])))
     for entry in job.get('plan_entries', []):
         lines.append(' · '.join([entry['title'], entry['summary'], entry['purpose']]))
         lines.extend(m['path'] + ' ' + m['pages'] for m in entry['materials'])
@@ -310,7 +362,7 @@ def source_bindings(task):
         name = Path(item.relative).name
         if name in names:
             # A local attachment must never open a same-named case file.
-            if name in links or item.relative.partition('/')[0] in folders:
+            if name in links or name in task.get('names', []) or item.relative.partition('/')[0] in folders:
                 links[name] = None
             else:
                 links[name] = dict(path=item.relative, version=_review_digest([item.relative,item.version]))
@@ -384,25 +436,39 @@ def native_record(task, agent, service=None, commit=False, diagram_id=None):
                 break
             try:
                 path, relative = service._source_path(root, item['path'])
+                stat = path.stat()
                 if (relative.parts[0] != service.output_name(root) and path.is_file()
-                        and _review_digest([relative.as_posix(),_stat_version(path.stat())]) == item['version']):
-                    links[name] = dict(path=relative.as_posix(), bound=True, modified_ns=str(path.stat().st_mtime_ns))
+                        and _review_digest([relative.as_posix(),_stat_version(stat)]) == item['version']):
+                    links[name] = dict(path=relative.as_posix(), bound=True, modified_ns=str(stat.st_mtime_ns),
+                                       version=item['version'])
             except (HTTPException, OSError):
                 continue
+    stale = '原件已变化或当前无法核对所引版本，请重新复核。'
     for ref in refs:
-        ref.update(links.get(ref['path'], {}))
+        link = links.get(ref['path'])
+        if ref.get('verified') and case_id and (not link or ref.get('version') != link['version']):
+            ref.update(verified=False, verification_note=stale)
+        if link:
+            ref.update(link)
     if diagrams:
         if commit:
             doc = next((d for d in docs if d['id'] == diagram_id), None)
             _require(doc, '请选择本次生成的图稿。')
             _save_diagram(service, case_id, doc)
         return dict(diagrams=docs, warnings=[item['reason'] for item in rows if 'reason' in item], **props)
+    for row in job['results'] + job.get('timeline_events', []) + job.get('analysis_items', []):
+        if any(ref.get('verification_note') == stale for ref in row['evidence']):
+            _flag_for_review(row, stale)
+        elif not row.get('verification_note') and not any(ref.get('verified') for ref in row['evidence']):
+            _flag_for_review(row, '旧版引句尚未核对原件，请复核。')
     if job['kind']=='knowledge_match' and service and task.get('can_match_articles'):
         from .case_knowledge import match_cited_articles
         match_cited_articles(service, job['knowledge_recommendations'])
     for entry in job.get('plan_entries', []):
         for item in entry['materials']:
             item.update(links.get(item['path'], {}))
+    if job['kind'] == 'evidence_plan':
+        job['gaps'] = gaps(job['results'], job['plan_entries'])
     job['source_count'] = len(job['sources'])
     job['sources'] = [links[item['path']] for item in job['sources'] if item['path'] in links]
     if commit:
@@ -461,7 +527,15 @@ def _save_job(service, job, refs):
             return public_job(service.load(job['case_id'],job['id'])[1])
         if directory.exists():
             raise HTTPException(409, '已有同名目录，请检查案件文件夹。')
-        job['sources'] = [service.source(root,item['path'])[1] for item in job['sources'] if item.get('bound')]
+        from .case_visualization import _review_digest, _stat_version
+        sources = []
+        for item in job['sources']:
+            if item.get('bound'):
+                path, source = service.source(root, item['path'])
+                if _review_digest([item['path'], _stat_version(path.stat())]) != item['version']:
+                    raise HTTPException(409, '原件已变化，请重新核对后保存。')
+                sources.append(source)
+        job['sources'] = sources
         hashes = {item['path']:item['sha256'] for item in job['sources']}
         for ref in refs:
             if ref.get('bound'):

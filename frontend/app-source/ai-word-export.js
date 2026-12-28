@@ -57,8 +57,21 @@ function askWordLineDescription(fmt) {
 
 function matchAskWordLayout(question,answer) {
   const normalized=value=>String(value||'').replace(/\s+/g,'').toLowerCase();
-  const first=String(answer||'').trim().split('\n',1)[0].slice(0,100);
-  for (const text of [first,question]) {
+  const lines=String(answer||'').slice(0,2000).split('\n').filter(s=>s.trim()).slice(0,6);
+  const cover=[];
+  let vertical='';
+  for (const line of lines) {
+    const value=normalized(line.replace(/^\s*(?:#{1,10}|[-*•>])\s+/, '').replace(/\*\*|__/g,''));
+    if (value.length===1) { vertical+=value; continue; }
+    if (vertical) cover.push(vertical);
+    vertical='';
+    if (value.length<=60 && !/[。！？；]/.test(value)) cover.push(value);
+  }
+  if (vertical) cover.push(vertical);
+  const titles=cover.flatMap(line=>askWordCustomLayouts.filter(l=>l.document_type &&
+    (line.endsWith(normalized(l.document_type)) || (l.document_type==='质证意见' && /质证意见.{0,24}[：:]$/.test(line))))
+    .map(l=>normalized(l.document_type)));
+  for (const text of [(lines[0]||'').slice(0,100),...titles.sort((a,b)=>b.length-a.length),question]) {
     const candidates=askWordCustomLayouts.filter(l=>l.document_type && normalized(text).includes(normalized(l.document_type)));
     if (candidates.length) return candidates.sort((a,b)=>b.document_type.length-a.document_type.length)[0].id;
   }
@@ -78,12 +91,20 @@ function wordSampleReport(form,layout,report) {
     return item;
   };
   const names={title:'主标题',party:'当事人',partyDetail:'身份信息',partyEnd:'当事人组末行',
-    heading1:'一级标题',heading2:'二级标题',request:'请求项',requestNote:'请求附注',basis:'依据段',
+    heading1:'一级标题',heading2:'二级标题',heading3:'三级标题',heading4:'四级标题',heading5:'五级标题',
+    heading6:'六级标题',heading7:'七级标题',heading8:'八级标题',heading9:'九级标题',
+    request:'请求项',requestNote:'请求附注',basis:'依据段',
     factsHeading:'事实与理由标题',body:'正文',conclusion:'结语',salutation:'致送语',addressee:'受文单位',
     signature:'落款',representative:'签署人',date:'日期',attachment:'附件说明'};
   const roles=Object.keys(names).filter(key=>sample[key]);
+  const pages=[sample.page,...(sample.sections||[]).map(s=>s.page)];
+  const parts=pages.map(p=>p?.furniture || {});
+  const slots=parts.flatMap(part=>Object.entries(part).filter(([,rows])=>Array.isArray(rows)));
   const stats=[report && (report.mode==='ai'?'AI 辅助识别':'本机识别'), report && report.paragraphs+' 个段落',
-    roles.length+' 种段落格式', sample.number && '请求自动编号', sample.table && sample.table.widths.length+' 列表格'];
+    roles.length+' 种段落格式',sample.headingNumbers && '标题自动编号',sample.toc && '目录至 '+sample.toc.levels+' 级',
+    pages.length>1 && pages.length+' 个分节',parts.some(p=>p.first) && '首页不同',parts.some(p=>p.even) && '奇偶页不同',
+    slots.some(([k])=>k.endsWith('header')) && '页眉',slots.some(([k])=>k.endsWith('footer')) && '页脚',
+    sample.number && '请求自动编号', sample.table && sample.table.widths.length+' 列表格'];
   line('strong',stats.filter(Boolean).join(' · '));
   const align={both:'两端对齐',center:'居中',right:'右对齐',end:'右对齐',distribute:'分散对齐',left:'左对齐'};
   const priority=['title','party','request','body','signature'];
@@ -117,21 +138,33 @@ function wordSampleReport(form,layout,report) {
       toggle.textContent=details.hidden?'展开其余版式':'收起其余版式';
     };
   }
+  const learned=layout.recognition_token || layout.template_revision;
   if (sample.page?.logoWidth || sample.page?.useLogo) {
     const label=line('label','');
     label.className='check';
     const logo=document.createElement('input');
     logo.type='checkbox';
     logo.name='sample_logo';
-    logo.checked=sample.page.useLogo;
-    label.append(logo,'页眉使用 Stella 设置中的律所标识，未设置时留空');
+    logo.checked=learned ? !!layout.use_stella_logo : sample.page.useLogo;
+    label.append(logo,learned?'改用 Stella 设置中的律所标识':'页眉使用 Stella 设置中的律所标识，未设置时留空');
   }
-  if (sample.version!==2) line('small','旧版范本未记录当事人、请求项和表格。返回版式列表，点「重新识别」并选择原范本即可补齐。');
-  line('small',[...(report?.warnings||[]),'仅保存格式。范本正文、页眉文字、印章和图片不会复制。'].join(' '));
+  for (const [kind,name] of [['header','页眉'],['footer','页脚']]) {
+    if (!slots.some(([key,rows])=>key.endsWith(kind) && rows.some(row=>row.runs.some(r=>r.label)))) continue;
+    const label=line('label',name+'固定文字（可选，随版式保存，各节共用）');
+    const input=line('input','',label);
+    input.name=kind+'_text';
+    input.maxLength=120;
+    input.placeholder=learned?'留空沿用适用的范本内容':'留空不显示固定文字';
+    input.value=layout[input.name] || '';
+  }
+  if (!learned) line('small','旧版式仍可使用。要补齐版头、图形等细节，请点「重新识别」并选择原范本。');
+  if (learned) line('small','版式图文保存在本机，删除版式时一并移除。新稿可沿用通用版头，原脚注及与原稿绑定的图文仅在正文一致时恢复。');
+  if (report?.warnings?.length) line('small',report.warnings.join(' '));
 }
 
 function editedWordSample(original,next) {
   if (!original?.sample) return;
+  if (original.recognition_token) next.recognition_token=original.recognition_token;
   const sample=next.sample=JSON.parse(JSON.stringify(original.sample));
   const changed=key=>next[key]!==original[key];
   for (const role of ['body','heading1','heading2','title']) {
@@ -194,9 +227,8 @@ function attachWordSampleImport(modal) {
         data.layout.id=existing.id;
         data.layout.name=existing.name;
         data.layout.document_type=existing.document_type||'';
-        if (existing.sample.page?.useLogo===false && data.layout.sample.page?.logoWidth) {
-          data.layout.sample.page.useLogo=false;
-        }
+        for (const key of ['header_text','footer_text']) data.layout[key]=existing[key] || '';
+        if (existing.use_stella_logo) data.layout.use_stella_logo=true;
       }
       fillAskWordLayoutEditor(modal,data.layout,data);
     } catch(e) {
@@ -207,7 +239,9 @@ function attachWordSampleImport(modal) {
 
 function askWordLayoutDescription(layout) {
   if(layout.sample) return [layout.document_type && '自动用于'+layout.document_type,
-    layout.body_font+' '+layout.body_size+' 磅',askWordLineDescription(layout.sample.body),layout.sample.version!==2 && '旧版范本，建议重新识别'].filter(Boolean).join(' · ');
+    layout.body_font+' '+layout.body_size+' 磅',askWordLineDescription(layout.sample.body),
+    layout.sample.toc && '自动目录',layout.sample.sections && '多分节',
+    !layout.template_revision && '旧版范本，建议重新识别'].filter(Boolean).join(' · ');
   const margins = layout.margins_cm || [];
   return `页面 ${Number(layout.page_size_cm?.[0] || 21)}×${Number(layout.page_size_cm?.[1] || 29.7)}cm；${layout.body_font || '仿宋'}；${Number(layout.line_spacing || 24)}磅行距；页边距 ${margins.map(Number).join('/')}cm`;
 }
@@ -259,7 +293,7 @@ function fillAskWordLayoutEditor(modal, layout = ASK_WORD_DEFAULT_CUSTOM_LAYOUT,
       if (field.name.startsWith('margin_')) {field.min=0;field.max=20;}
       else if (!field.name.startsWith('page_')) {
         field.min=field.name.endsWith('_size')?1:0;
-        field.max=field.name.endsWith('_size')?100:1584;
+        field.max=field.name.endsWith('_size')?200:1584;
       }
     }
   }
@@ -309,8 +343,12 @@ function readAskWordLayoutEditor(modal) {
   };
   if(!text('line_spacing')) next.line_spacing=form.originalLayout.line_spacing;
   editedWordSample(form.originalLayout,next);
+  for (const key of ['header_text','footer_text']) if (form.elements.namedItem(key)) next[key]=text(key);
   const logo=form.elements.namedItem('sample_logo');
-  if (logo && next.sample?.page) next.sample.page.useLogo=logo.checked;
+  if (logo && next.sample?.page) {
+    if (next.recognition_token || form.originalLayout.template_revision) next.use_stella_logo=logo.checked;
+    else next.sample.page.useLogo=logo.checked;
+  }
   return next;
 }
 
@@ -337,8 +375,8 @@ function ensureAskWordExportModal() {
         <input type="file" class="ask-word-sample-file" accept=".doc,.docx" hidden>
         <button type="button" class="ask-word-layout-create ask-word-sample-import">上传 Word 范本</button>
         <button type="button" class="ask-word-layout-create ask-word-new">手动新建</button>
-        <label><input type="checkbox" class="ask-word-sample-ai" checked> AI 辅助识别层级</label>
-        <small>支持 .doc 和 .docx，最多 16 MiB。范本在本机解析。开启 AI 辅助后仅将匿名排版特征发给 Stella 默认模型，可能产生费用。</small>
+        <label><input type="checkbox" class="ask-word-sample-ai"> AI 辅助识别层级</label>
+        <small>支持 .doc 和 .docx，最多 16 MiB。默认在本机识别并保存版式图文。开启 AI 辅助后仅将匿名排版特征发给 Stella 默认模型，可能产生费用。</small>
         <small class="ask-word-sample-status" role="status"></small>
       </div>
       <div class="ask-word-export-grid"></div>
@@ -371,7 +409,7 @@ function ensureAskWordExportModal() {
       </section>
       <fieldset class="ask-word-destination" hidden><legend>保存位置</legend><label><input type="radio" name="ask-word-destination" value="case"> <span data-case-label>绑定的案件文件夹</span></label><label><input type="radio" name="ask-word-destination" value="other"> 选择其他位置</label></fieldset>
       <div class="ask-word-export-footer">
-        <span>输出格式：.docx · 所选页面尺寸 · 自动页码</span>
+        <span>输出格式：.docx · 页面与页码按所选版式生成</span>
         <div><button type="button" class="ask-word-export-cancel">取消</button><button type="button" class="ask-word-export-confirm">生成 Word</button></div>
       </div>
     </div>`;
@@ -471,7 +509,7 @@ function ensureAskWordExportModal() {
         closeAskWordExportModal();
         await state.onExport(data.layout.id);
       } else modal.querySelector('[data-layout].selected')?.focus();
-      showToast('已保存常用版式，两个任务中心和 AI 增强均可使用', 'success');
+      showToast('已保存常用版式，任务中心和 AI 增强均可使用', 'success');
     } catch(error) {
       if (state===askWordExportState) showToast(error.message || '版式未保存，请重试。','error');
     } finally {submit.disabled=false;}
@@ -502,10 +540,11 @@ async function openAskWordExportModal(messageId, buttonEl, task = null) {
   const manage=!!task?.manage;
   askWordExportState = { kind: task ? 'task' : 'ask', manage, messageId, buttonEl, layout: task?.layout || 'auto', onExport: task?.onExport };
   modal.querySelector('#ask-word-export-title').textContent=manage?'常用文书版式':'选择 Word 排版格式';
-  modal.querySelector('.ask-word-export-tip').textContent=manage?'上传满意的样稿，核对后保存。以后生成同类文书时自动选用，也可下方指定本次版式。':'选择格式后生成新的 Word 文件。可上传范本，保存后供两个任务中心和 AI 增强共同使用。';
+  modal.querySelector('.ask-word-export-tip').textContent=manage?'上传满意的样稿，核对后保存。以后生成同类文书时自动选用，也可在下方指定本次版式。':'选择格式后生成新的 Word 文件。可上传范本，保存后供任务中心和 AI 增强共同使用。';
   modal.querySelector('.ask-word-export-confirm').textContent=manage?'用于本次任务':'生成 Word';
   modal.querySelector('.ask-word-sample-status').textContent='';
   const record = task ? {caseLink:task} : loadAskHistory().find(item => item.id === messageId && item.role === 'ai');
+  if (record?.wordLayout) askWordExportState.layout=record.wordLayout;
   const caseId = Number(record?.caseLink?.caseId || record?.askContext?.files?.caseId || record?.askContext?.caseId || record?.focus_case_id || record?.case_id || 0);
   const destination = modal.querySelector('.ask-word-destination');
   destination.hidden = manage;
@@ -575,7 +614,7 @@ function renderAskArtifacts(container, record) {
       word.type = 'button';
       word.className = 'btn-secondary';
       word.textContent = '下载 Word';
-      word.addEventListener('click', () => exportAskAnswer(record.id, 'docx', word, 'auto', artifact.index));
+      word.addEventListener('click', () => exportAskAnswer(record.id, 'docx', word, record.wordLayout || 'auto', artifact.index));
       header.appendChild(word);
     }
     card.appendChild(header);

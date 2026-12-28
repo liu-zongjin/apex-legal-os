@@ -103,3 +103,29 @@
 @media(max-width:560px) {
   .task-native .cx-field { grid-template-columns:minmax(0,1fr); gap:0; }
 }
+
+/* Questions use the same controls in the task, filing and intake views. */
+.task-question { display: grid; min-width: 0; gap: var(--apex-space-2); }
+.task-question p {
+  max-height: 30dvh; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--text); font: 400 14px/1.7 var(--apex-font-sans);
+  user-select: text; -webkit-user-select: text;
+}
+.task-question-options, .task-question-actions {
+  display: flex; flex-wrap: wrap; gap: var(--apex-space-2); align-items: center;
+}
+.task-question-actions { justify-content: flex-end; }
+.task-question-options button {
+  max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: left;
+  display: grid; gap: var(--apex-space-1); color: var(--text); padding: var(--apex-space-2) var(--apex-space-3);
+  border: 1px solid var(--extension-line); border-radius: var(--apex-radius-md); background: var(--extension-surface);
+}
+.task-question-options button[aria-pressed=true] { border-color: var(--kb-theme-ink); color: var(--kb-theme-ink); background: var(--kb-theme-soft); }
+.task-question-options small { color: var(--text-secondary); font-weight: 400; }
+.task-question textarea {
+  box-sizing: border-box; width: 100%; resize: vertical; color: var(--text); background: var(--extension-surface);
+  border: 1px solid var(--extension-line); border-radius: var(--apex-radius-md); padding: var(--apex-space-2);
+  font: 400 14px/1.6 var(--apex-font-sans);
+}
+.task-question :focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 1px; }
+.task-question [hidden] { display: none; }

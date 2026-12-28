@@ -333,6 +333,7 @@ class CodexTests(unittest.TestCase):
     def test_public_tool_activity_and_message_phases(self):
         self.grant()
         self.headers["X-Stella-Codex-Mode"] = "native"
+        self.headers["X-Stella-Retention"] = "always"
         self.start()
         first = self.post("details")
         read = first["chat"][-1]
@@ -365,6 +366,58 @@ class CodexTests(unittest.TestCase):
                                         outcome="failed", duration_ms=75))
         self.assertNotIn("outcome", chat[-2])  # No matching MCP completion.
         self.assertEqual(chat[-1], dict(who="codex", text="核对完成", phase="final_answer"))
+        self.key = first["snapshot_id"]
+        self.assertNotIn("process", self.post("saved"))
+        saved = self.post("saved", process=True)
+        self.assertEqual(saved["chat"], [chat[-5], chat[-1]])
+        self.assertEqual(saved["process"], [
+            dict(position=1, kind="commandExecution", text="执行终端命令", outcome="failed", duration_ms=75),
+            dict(position=1, kind="webSearch", text="检索网页", outcome="completed", duration_ms=200),
+            dict(position=1, kind="mcpToolCall", text="调用插件或 MCP"),
+        ])
+        self.assertNotIn("private-", str(saved))
+        self.assertFalse(self.post("history", query="commandExecution")["items"])
+
+    def test_local_process_snapshot_has_only_bounded_native_metadata(self):
+        from backend.task_results import snapshot
+
+        task = dict(kind="custom", title="", created_at="", request="", names=[], result="", case=None, agent="codex")
+        step = dict(who="status", text="private-command", kind="fileChange", arguments="private-arguments")
+        task["chat"] = [dict(step, outcome="completed", duration_ms=i) for i in range(64)] + [
+            dict(who="user", text="再查一次"), dict(step, outcome="running", duration_ms=True),
+            dict(step, outcome="interrupted", duration_ms=-1), dict(step, kind="stella", result_ready=True),
+            dict(step, outcome="declined", duration_ms=10**15), dict(step, kind="private-tool")]
+        saved = snapshot(task)
+        self.assertEqual(saved["result_position"], 1)
+        self.assertEqual(saved["chat"], [dict(who="user", text="再查一次")])
+        self.assertNotIn("private-", str(saved))
+        self.assertEqual(len(saved["process"]), 64)
+        self.assertEqual(saved["process"][0], dict(position=0, kind="fileChange", outcome="completed", duration_ms=3))
+        self.assertEqual(saved["process"][-3:], [
+            dict(position=1, kind="fileChange"), dict(position=1, kind="fileChange", outcome="interrupted"),
+            dict(position=1, kind="fileChange", outcome="declined", after_result=True)])
+        self.assertNotIn("process", snapshot(dict(task, agent="kimi")))
+
+    def test_command_summaries_use_action_types_without_paths_or_arguments(self):
+        self.grant()
+        self.headers.update({"X-Stella-Codex-Mode":"native","X-Stella-Retention":"always"})
+        self.start()
+        for i, types in enumerate([["read"], ["listFiles"], ["search", "search"], ["read", "unknown"]]):
+            actions = [dict(type=t, command="private-command", query="private-query", path="private-path") for t in types]
+            cmd = dict(type="commandExecution", id=str(i), commandActions=actions)
+            self.server.emit("item/started", item=cmd)
+            self.server.emit("item/completed", item=dict(cmd,status="completed"))
+        self.server.emit("item/completed", item=dict(type="agentMessage", id="answer", text="已核对"))
+        self.server.complete()
+        live = self.wait(lambda t:not t["running"])
+        self.key = live["snapshot_id"]
+        saved = self.post("saved", process=True)
+        for steps in (live["chat"][1:-1], saved["process"]):
+            self.assertEqual([s["text"] for s in steps], ["读取文件","列出目录","搜索文件","执行终端命令"])
+            self.assertNotIn("private-", str(steps))
+        for headers in ({"Origin":self.fixture.origin}, {**self.headers, "Sec-Fetch-Site":"cross-site"}):
+            response = self.client.post("/api/codex/tasks/saved",headers=headers,json={"id":self.key,"process":True})
+            self.assertEqual(response.status_code, 403)
 
     def test_result_position_survives_followups_and_progress_eviction(self):
         self.grant()
@@ -705,7 +758,10 @@ class CodexTests(unittest.TestCase):
         opened = self.enterContext(patch("backend.codex_history.launch"))
         self.grant()
         self.headers["X-Stella-Retention"] = "7"
+        self.headers["X-Stella-Codex-Mode"] = "native"
         self.start(case_id="1")
+        self.server.emit("item/started", item=dict(type="webSearch", id="query"))
+        self.server.emit("item/completed", item=dict(type="webSearch", id="query"))
         self.server.tool("stella_submit_task", task_id=self.key, result="匿名结论")
         self.tool_result()
         self.server.complete()
@@ -729,8 +785,11 @@ class CodexTests(unittest.TestCase):
         read("stella_read_result",404,id=saved)
         read("stella_submit_task",422,id=saved)
         revision = service("saved")["revision"]
+        self.assertEqual(service("saved", process=True)["process"][0]["kind"], "webSearch")
         service("modify",op="share",value=True,revision=revision)
         self.assertEqual(read("stella_search_results",query="示例合同")["items"][0]["id"],saved)
+        self.assertFalse(read("stella_search_results",query="webSearch")["items"])
+        self.assertNotIn("webSearch", str(read("stella_read_result",id=saved)))
         self.assertIn("匿名结论",read("stella_read_result",id=saved)["text"])
         self.server.email="someone_else@example.invalid"
         read("stella_read_result",403,id=saved)
@@ -1035,15 +1094,15 @@ class CodexTests(unittest.TestCase):
 
     def test_independent_grants_task_scope_and_revocation(self):
         flags = lambda: self.client.get("/api/ai-task-center").json()
-        self.assertEqual(flags(), {"workbuddy":False,"codex":False})
+        self.assertEqual(flags(), {"workbuddy":False,"codex":False,"kimi":False,"harness":False})
         self.assertEqual(self.client.put("/api/codex/settings",json={}).status_code,403)
         self.assertEqual(self.client.post("/api/codex/check",headers={"Origin":"https://other.invalid"}).status_code,403)
         self.assertEqual(self.client.get("/api/codex/tasks").status_code,403)
         self.grant(knowledge=True)
-        self.assertEqual(flags(), {"workbuddy":False,"codex":True})
+        self.assertEqual(flags(), {"workbuddy":False,"codex":True,"kimi":False,"harness":False})
         self.assertFalse(self.fixture.pairing.exists())
         self.fixture.enable(cases=True)
-        self.assertEqual(flags(), {"workbuddy":True,"codex":True})
+        self.assertEqual(flags(), {"workbuddy":True,"codex":True,"kimi":False,"harness":False})
         self.start()
         self.assertNotIn("stella_get_case",self.server.tool_names)
         self.assertEqual(self.fixture.call("stella_read_task",{"task_id":self.key}).status_code,404)
@@ -1055,7 +1114,7 @@ class CodexTests(unittest.TestCase):
         self.assertIn("实际命中",str(self.tool_result()))
         self.assertNotIn("虚构任务内容",self.client.get("/api/codex/activity").text)
         self.client.delete("/api/codex/settings",headers=self.headers)
-        self.assertEqual(flags(), {"workbuddy":True,"codex":False})
+        self.assertEqual(flags(), {"workbuddy":True,"codex":False,"kimi":False,"harness":False})
         self.assertTrue(self.server.closed)
         self.post("details",403)
         self.assertEqual(self.fixture.call("stella_get_case",{"case_id":1}).status_code,200)
@@ -1843,11 +1902,16 @@ class CodexTests(unittest.TestCase):
         user = next(i for i, line in enumerate(final["chat"]) if line["who"] == "user")
         self.post("export", 409, chat_index=user, revision=final["revision"])
         self.assertEqual(len(self.server.tools),2)
+        self.headers.update({"X-Stella-Codex-Mode":"native","X-Stella-Retention":"always"})
         self.start()
+        self.server.emit("item/started", item=dict(type="webSearch",id="search"))
+        saved = self.wait(lambda t:t["phase"]=="检索网页")["snapshot_id"]
         self.post("interrupt")
         self.assertIn("turn/interrupt",self.server.calls)
         self.assertEqual(self.post("details")["state"],"cancelled")
         self.post("reply",409,text="不能继续")
+        self.key = saved
+        self.assertEqual(self.post("saved", process=True)["process"][-1]["outcome"], "interrupted")
 
     def test_archive_approves_only_new_valid_writes(self):
         self.grant(add_material=True, cases=True)

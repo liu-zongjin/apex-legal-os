@@ -6,14 +6,17 @@ from typing import Callable, NamedTuple, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from . import storage_bridge_logs
+from .biometric_bridge import is_direct_local_request
 from .storage_cleanup import execute_storage_cleanup
-from .storage_inventory import _storage_format_size
+from .storage_inventory import MANUAL_CATEGORIES, _storage_format_size
+from .storage_manual import manual_preview, preview_storage_file, reveal_storage_file
 
 
 # Only expose file names for reviewable categories. Profiles, credentials,
-# account-specific task stores and private archives stay aggregate-only.
+# account-specific task stores and private archives stay out of ordinary pages.
 _FILE_CATEGORIES = frozenset({
     "article_images", "app_runtime_data", "database_sidecars", "download_records",
     "invoice_collections", "mail_invoice_data", "project_files", "deployment_files",
@@ -50,9 +53,16 @@ def create_router(get_db, *, inventory, require_remote_management_enabled, runti
 
     @router.get("/api/storage/files")
     def get_storage_files(request: Request, category: str, q: str = Query("", max_length=256),
-                          page: int = Query(1, ge=1)):
+                          page: int = Query(1, ge=1), manage: bool = False):
         """Read-only, largest first. Never interpret caller input as a path."""
         require_remote_management_enabled(request)
+        if manage:
+            if category in MANUAL_CATEGORIES:
+                return manual_preview(inventory(), category)
+            if category in {"search_index", "search_models"}:
+                from .storage_rebuild import rebuild_preview
+                return rebuild_preview(inventory(), category)
+            raise HTTPException(400, "该分类不支持手动清理")
         if category not in _FILE_CATEGORIES:
             raise HTTPException(400, "该分类不提供文件列表")
         source = inventory()
@@ -74,6 +84,33 @@ def create_router(get_db, *, inventory, require_remote_management_enabled, runti
             "size": sum(size for size, _ in matches),
         }
 
+
+    def require_local_inspection(request):
+        require_remote_management_enabled(request)
+        if not is_direct_local_request(request):
+            raise HTTPException(403, "请在本机 Stella 中预览或定位文件")
+
+    @router.get("/api/storage/preview")
+    async def storage_file_preview(request: Request, category: str = Query(min_length=1, max_length=64),
+                                   id: str = Query(pattern="^[a-f0-9]{64}$"),
+                                   revision: str = Query(min_length=1, max_length=256),
+                                   preview_id: str = Query("", max_length=128), page: int = Query(1, ge=1)):
+        require_local_inspection(request)
+        if set(request.query_params) - {"category", "id", "revision", "preview_id", "page"}:
+            raise HTTPException(400, "仅可预览储存列表中的项目")
+        return await preview_storage_file(inventory(), category, id, revision, preview_id, page)
+
+    @router.post("/api/storage/reveal")
+    async def storage_file_reveal(request: Request):
+        require_local_inspection(request)
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            raise HTTPException(400, "定位请求格式不正确") from exc
+        if (request.query_params or not isinstance(body, dict) or set(body) != {"category", "id", "revision"}
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 256 for value in body.values())):
+            raise HTTPException(400, "仅可定位储存列表中的项目")
+        return await run_in_threadpool(reveal_storage_file, inventory(), body["category"], body["id"], body["revision"])
 
     @router.get("/api/storage/uploads")
     def get_upload_files():
@@ -114,8 +151,7 @@ def create_router(get_db, *, inventory, require_remote_management_enabled, runti
         require_remote_management_enabled(request)
         from backend.storage_exports import export_inventory
         storage_inventory = inventory()
-        files = [item for item in export_inventory(storage_inventory.base_dir / "outputs")
-                 if storage_inventory.category_for_path(storage_inventory.base_dir / "outputs" / item["name"], storage_inventory.base_dir) == "outputs"]
+        files = export_inventory(storage_inventory.base_dir / "outputs", source=storage_inventory)
         for item in files:
             item["size_fmt"] = _storage_format_size(item["size"])
         return {"files": files, "count": len(files), "size": sum(f["size"] for f in files)}
@@ -126,7 +162,8 @@ def create_router(get_db, *, inventory, require_remote_management_enabled, runti
         require_remote_management_enabled(request)
         from backend.storage_exports import export_path
         try:
-            path = export_path(inventory().base_dir / "outputs", name)
+            source = inventory()
+            path = export_path(source.base_dir / "outputs", name, source=source)
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         return FileResponse(path, filename=path.name, media_type="application/octet-stream",

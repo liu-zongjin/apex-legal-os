@@ -43,7 +43,7 @@ from .case_calendar import (
     PRESERVATION_REMINDER_DAYS,
     CaseCalendar,
     calendar_item_label,
-    calendar_names_via_applescript,
+    list_icloud_calendars,
     normalize_todo_recurrence,
     parse_reminder_days,
     parse_reminder_time,
@@ -1761,16 +1761,16 @@ def register_case_manager_routes(
     @app.get("/api/case-manager/calendar/calendars")
     def get_calendars():
         try:
-            names = calendar_names_via_applescript()
+            details = list_icloud_calendars()
         except HTTPException as exc:
             return {"calendars": [], "settings": calendar.calendar_settings(), "source": ICLOUD_CALENDAR_SOURCE, "error": exc.detail}
         return {
-            "calendars": names,
-            "calendar_details": [{"title": name, "sourceTitle": "未知", "sourceType": "Calendar App"} for name in names],
+            "calendars": [entry["title"] for entry in details],
+            "calendar_details": details,
             "settings": calendar.calendar_settings(),
             "source": ICLOUD_CALENDAR_SOURCE,
-            "icloud_verified": False,
-            "warning": "已读取 macOS 日历 App 中的日历。请确认目标日历位于左侧 iCloud 分组下；若同名日历同时存在于 Mac 和 iCloud 分组，请使用一个不重复的名称。",
+            "icloud_verified": True,
+            "warning": "" if details else "未读取到 iCloud 日历，请检查 iCloud 日历设置和访问权限。",
         }
 
     @app.post("/api/case-manager/calendar/settings")

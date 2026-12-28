@@ -1,0 +1,84 @@
+/* The same list as the task sidebar editor, inset in the settings panel. */
+.tcp-pins {
+  --extension-line: var(--settings-border);
+  --extension-fill: var(--settings-panel);
+  --extension-surface: var(--bg-card);
+  min-width: 0;
+  padding:var(--tcp-inset);
+  container-type: inline-size;
+  color: var(--text);
+  font: 14px/1.45 var(--apex-font-sans);
+}
+.tcp-pins [hidden] { display: none !important; }
+.tcp-pins-toolbar, .tcp-pins-view {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--apex-space-2);
+}
+.tcp-pins-toolbar { justify-content:space-between; }
+.tcp-pins-view {
+  gap:0; padding:var(--apex-space-1); background:var(--settings-field); border-radius:var(--apex-radius-lg);
+}
+.tcp-pins-view .tcp-button { background:transparent; min-height:32px; color:var(--settings-muted); }
+.tcp-pins-view .tcp-button svg { width:15px; height:15px; }
+.tcp-pins .tcp-row { padding-block:var(--apex-space-4); }
+.tcp-pins-view .tcp-button[aria-pressed=true] {
+  box-shadow:var(--tcp-lift);
+  color:var(--text);
+  background:var(--bg-card);
+}
+.tcp-pins #wb-pins-reset { margin-right: 0; }
+.tcp-pins .wb-pins-body {
+  border: 1px solid var(--settings-border);
+  border-radius: var(--apex-radius-lg);
+  overflow: hidden;
+  height:clamp(240px, 33dvh, 314px);
+}
+.tcp-pins .wb-pins-body section + section { border-left:1px solid var(--settings-border); }
+.tcp-pins #wb-pin-search {
+  flex:none;
+  margin:0;
+  border-radius:var(--apex-radius-md);
+  background:var(--bg-card);
+  height:36px;
+  font-size:13px;
+}
+.tcp-pins .wb-pins-body h3 {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  gap: var(--apex-space-2);
+  margin: 0;
+  font: 600 14px/1.45 var(--apex-font-sans);
+}
+.tcp-pins .wb-pins-body svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tcp-pins .wb-pins-body p {
+  padding: var(--apex-space-3);
+  font-size: 13px;
+  color: var(--settings-muted);
+}
+#task-center-settings .tcp-pins #wb-pin-options button:disabled { background: transparent; color: var(--settings-muted); opacity: 1; }
+.tcp-pins #wb-pin-options button:disabled svg:last-child { color: var(--settings-muted); opacity: .55; }
+.tcp-pins #wb-pins-feedback { margin-top: var(--apex-space-2); color: var(--settings-danger); }
+.tcp-pins :is(#wb-pin-order,#wb-pin-options) button:focus-visible { outline-offset: -2px; }
+@container (max-width: 500px) {
+  .tcp-pins .wb-pins-body section + section { border-left:none; border-top:1px solid var(--settings-border); }
+  .tcp-pins .tcp-pins-view button { padding-inline:var(--apex-space-2); }
+  .tcp-pins .tcp-pins-toolbar svg { display:none; }
+  .tcp-pins .wb-pins-body {
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: 1fr 1.2fr;
+    height: clamp(370px, 56dvh, 500px);
+  }
+  .tcp-pins .wb-pins-body section { padding: var(--apex-space-2); }
+}

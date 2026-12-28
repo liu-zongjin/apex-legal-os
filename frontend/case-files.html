@@ -147,6 +147,7 @@
     .identity{flex:1 1 240px}.identity>.app-icon{flex:none}.identity>div:last-child{min-width:0}
     .identity h1{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.connection{flex:none}
     .toolbar{min-width:0}.toolbar>*{flex:0 0 auto}
+    #checkDocumentBtn[hidden]{display:none}
   </style>
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/styles/workspace/settings-choices.css?v=20261215settings">
@@ -154,8 +155,8 @@
   <script defer src="/static/automation-filing-menus.js?v=20261215settings"></script>
   <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
-<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=31e77b51d075fe59">
-  <script defer src="/static/workbuddy-entry.js?v=c423c2e03cbe0395"></script>
+<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=1ae5a31c86bdeea4">
+  <script defer src="/static/workbuddy-entry.js?v=c31fcd1f7db47004"></script>
   <script defer src="/static/mobile-layout.js?v=2026122701" data-page="case-files" data-sheet="tools"></script>
 </head>
 <body>
@@ -175,6 +176,7 @@
     <span class="divider"></span>
     <div class="file-search"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><input type="search" id="fileSearch" aria-label="搜索文件夹与文件名称" placeholder="搜索文件夹与文件名称" autocomplete="off"><label class="fuzzy-toggle" title="允许近似名称匹配"><input type="checkbox" id="fuzzySearch"><span>模糊</span></label></div>
     <span class="divider"></span>
+    <button class="btn" id="checkDocumentBtn" type="button" hidden title="打开这份文书，再选择用来核对的证据。不会自动发送。">核对文书事实</button>
     <button class="btn" id="openBtn" disabled>打开</button><button class="btn" id="renameBtn" disabled>重命名</button><button class="btn" id="moveBtn" disabled>移动到</button><button class="btn danger" id="trashBtn" disabled>移到废纸篓</button>
     <span class="divider"></span>
     <label class="source-toggle"><input type="checkbox" id="authoritative"><span>权威法律来源</span></label><label class="source-toggle"><input type="checkbox" id="publicWeb"><span>一般互联网</span></label>
@@ -248,8 +250,11 @@
   function restoreScrollPositions(){applyScrollPositions();requestAnimationFrame(applyScrollPositions)}
   async function loadColumn(path,index=0,focusPath=''){captureScrollPositions();const data=await api(`/api/case-manager/cases/${caseId}/local-files/list?path=${encodeURIComponent(path||'')}&show_hidden=${state.showHidden?'true':'false'}`);state.workOutputNames=data.work_output_names||[data.work_output_name||state.binding?.subdirs?.ai_answer].filter(Boolean); if(!path)$('appIcon').innerHTML=finderFolderIcon(data.folder_finder_tags);state.columns=state.columns.slice(0,index);state.columns.push({path:data.path,folderFinderTags:data.folder_finder_tags||[],items:data.items||[]});renderColumns();if(focusPath){const row=document.querySelector(`[data-path="${CSS.escape(focusPath)}"]`);row?.scrollIntoView({block:'nearest'})}requestAnimationFrame(()=>{const columns=$('columns');if(columns)columns.scrollLeft=columns.scrollWidth})}
   function renderColumns(){if(state.searchQuery)return renderSearchResults();captureScrollPositions();const host=$('workspace');host.innerHTML=`<div class="columns" id="columns">${state.columns.map((column,index)=>columnHtml(column,index)).join('')}</div>`;updateActions();restoreScrollPositions()}
+  function inWorkOutput(item){
+    return state.workOutputNames?.some(name=>item.path===name||item.path.startsWith(name+'/'));
+  }
   function isWorkflowOutput(item){
-    return workflowPicker&&!workflowFoldersOnly&&state.workOutputNames?.some(name=>item.path===name||item.path.startsWith(name+'/'));
+    return workflowPicker&&!workflowFoldersOnly&&inWorkOutput(item);
   }
   let timelineSelection = null;
   function archiveItemSelectable(item){
@@ -374,8 +379,19 @@
   function closePreview(){$('previewMask').classList.remove('show');$('previewMask').setAttribute('aria-hidden','true');$('previewBody').replaceChildren()}
   async function previewActive(){if($('previewMask').classList.contains('show'))return closePreview();const item=state.active||selectedItems()[0];if(!item)return notify('请先选择要预览的文件或文件夹');$('previewTitle').textContent=item.name;$('previewBody').innerHTML='<div class="preview-unsupported">正在生成预览…</div>';$('previewMask').classList.add('show');$('previewMask').setAttribute('aria-hidden','false');try{const result=await api(`/api/case-manager/cases/${caseId}/local-files/preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:item.path})});$('previewTitle').textContent=result.name||item.name;if(result.preview_kind==='pdf')$('previewBody').innerHTML=`<iframe src="${esc(result.url)}#toolbar=0" title="${esc(result.name)}"></iframe>`;else if(result.preview_kind==='html_url')$('previewBody').innerHTML=`<iframe src="${esc(result.url)}" title="${esc(result.name)}"></iframe>`;else if(result.preview_kind==='image')$('previewBody').innerHTML=`<img src="${esc(result.url)}" alt="${esc(result.name)}">`;else if(result.preview_kind==='thumbnail')$('previewBody').innerHTML=`<img src="${result.data_url}" alt="${esc(result.name)}">`;else if(result.preview_kind==='html'){const frame=document.createElement('iframe');frame.title=result.name||item.name;frame.sandbox='allow-same-origin';$('previewBody').replaceChildren(frame);frame.srcdoc=result.content||''}else if(result.preview_kind==='text')$('previewBody').innerHTML=`<pre class="preview-text">${esc(result.content)}${result.truncated?'\n\n— 预览已截取前 2 MB —':''}</pre>`;else if(result.preview_kind==='folder')$('previewBody').innerHTML=`<div class="preview-folder">${icons.folder}<strong>${esc(result.name)}</strong><span>文件夹 · ${Number(result.item_count||0)} 项</span><span>修改日期 ${esc(formatDate(result.modified_at))}</span></div>`;else $('previewBody').innerHTML='<div class="preview-unsupported"><strong>暂时无法生成此文件的页面内预览</strong><br>仍可使用“打开”按钮调用默认应用。</div>'}catch(e){closePreview();notify(e.message)}}
   function selectedItems(){const selected=[...state.selected.values()];return selected.length?selected:(state.active?[state.active]:[])}
+  function selectedFactDocument(){
+    if (archivePicker || !window.frameElement?.classList.contains('case-files-frame') ||
+        !['localhost','127.0.0.1','[::1]'].includes(location.hostname) || state.selected.size !== 1) return;
+    const [file] = state.selected.values();
+    if (file.ai_supported && !file.is_directory && !file.is_symlink && !inWorkOutput(file)) return file.path;
+  }
+  $('checkDocumentBtn').onclick = () => {
+    const path = selectedFactDocument();
+    if (path) parent.postMessage({type:'apex:check-case-document',version:1,caseId,path},location.origin);
+  };
   function itemFullPath(item){return item?.path?absolutePath(item.path):(state.binding?.real_path||'')}
   function updateActions(){const files=archivePicker?[...state.selected.values()].filter(archiveItemSelectable):selectedItems(),one=files.length===1,multiple=files.length>1,statusbar=document.querySelector('.statusbar'),selectionSummary=$('selectionSummary'),pathSummaryEl=$('pathSummary');
+    $('checkDocumentBtn').hidden = !selectedFactDocument();
     if (timelineSelection) {
       ApexFilePicker.sync($('workspace'));
       $('backBtn').disabled = !state.searchQuery && state.columns.length <= 1;

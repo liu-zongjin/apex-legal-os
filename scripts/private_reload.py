@@ -25,7 +25,7 @@ TRANSITION_SECONDS = 30.0
 SERVICE_FILES = ("restart.py", "scripts/private_server.py", "scripts/private_reload.py", "scripts/private_smoke.py")
 ASSETS = {
     "backend": {".py", ".swift", ".docx"},
-    "frontend": {".html", ".js", ".css", ".json", ".md", ".webmanifest", ".woff", ".woff2",
+    "frontend": {".html", ".js", ".css", ".json", ".md", ".webmanifest", ".woff", ".woff2", ".wasm",
                  ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".mp4"},
     "fada-wang": {".html", ".py"},
 }

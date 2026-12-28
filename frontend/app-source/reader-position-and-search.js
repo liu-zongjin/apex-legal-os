@@ -942,7 +942,7 @@ async function openEditBodyModalInTab(tabId) {
     try {
       article = await apiFetch(`/api/articles/${articleId}`);
     } catch (error) {
-      alert('正文加载失败：' + (error.message || '请稍后重试'));
+      showToast('正文加载失败：' + (error.message || '请稍后重试'), 'error');
       return;
     }
     const currentTab = tabState.tabs.find(item => item.id === tabId);
@@ -950,8 +950,9 @@ async function openEditBodyModalInTab(tabId) {
     currentTab.data = { ...(currentTab.data || {}), article };
   }
 
+  if (tabState.activeTabId !== tabId) return false;
   const returnContext = _createBodyEditorReturnContext('tab', tabId, articleId);
-  enableEditBody(article, returnContext);
+  return enableEditBody(article, returnContext);
 }
 
 // 搜索结果持有 DOM 节点，随正文销毁，避免关闭标签后仍引用整页。

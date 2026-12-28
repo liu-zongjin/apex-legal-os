@@ -188,6 +188,7 @@ const TAB_TYPES = {
   MCP_MANAGER: 'mcp_manager', // MCP 服务管理
   SKILL_MANAGER: 'skill_manager', // Skill 管理
   WORKBUDDY_MANAGER: 'workbuddy_manager', // AI 扩展任务中心
+  DOCUMENT_EDITOR: 'document_editor', // 仅在当前窗口保留的文稿
   RECORDING: 'recording',     // 会议录音 · 实时转写
   EMAIL: 'email',             // 统一电子邮箱入口
   QQ_MAIL: 'qq_mail',        // QQ 邮箱邮件管理
@@ -340,6 +341,7 @@ const CASE_SYSTEM_TAB_TYPES = new Set([
 // 后续新增效率工具页时只需在这里登记，即可同步进入标签组与总览分类。
 const TOOL_TAB_TYPES = new Set([
   TAB_TYPES.WORKBUDDY_MANAGER,
+  TAB_TYPES.DOCUMENT_EDITOR,
   TAB_TYPES.FADA_WANG,
   TAB_TYPES.INTEREST_CALC,
   TAB_TYPES.SUOHAN,
@@ -404,6 +406,7 @@ const TAB_ICONS = {
   [TAB_TYPES.AI_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.SEARCH_API_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4" stroke="currentColor" stroke-width="1.2"/><path d="m9 9 3 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   [TAB_TYPES.WORKBUDDY_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M5.5 8.5a2.5 2.5 0 0 0 3.5 0l1.7-1.7a2.5 2.5 0 0 0-3.5-3.5L6.2 4.4M8.5 5.5a2.5 2.5 0 0 0-3.5 0L3.3 7.2a2.5 2.5 0 0 0 3.5 3.5l1.1-1.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  [TAB_TYPES.DOCUMENT_EDITOR]: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M3 1.5h6.5L13 5v9.5H3zM9.5 1.5V5H13M5.5 8h5M5.5 11H9"/></svg>',
   [TAB_TYPES.OCR_SETTINGS]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M4 7h6M5.2 4.8v4.4M8.8 4.8v4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
   [TAB_TYPES.MCP_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><rect x="1.6" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="3.4" width="4" height="4" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="1.6" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/><rect x="8.4" y="8.6" width="4" height="3.6" rx="1" stroke="currentColor" stroke-width="1.2"/></svg>',
   [TAB_TYPES.SKILL_MANAGER]: '<svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 1.8h8v10.4H3z" stroke="currentColor" stroke-width="1.2"/><path d="M5 4.4h4M5 7h4M5 9.6h2.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>',
@@ -611,6 +614,66 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
   saveTabsState();
 }
 
+// Import in the shell so closing the task tab cannot destroy a live draft or
+// its save transport. Keep file handles, version identity and callbacks off disk.
+async function openDocumentEditorTab(source, options) {
+  const {openEditor} = await import('/static/document-editor-host.js');
+  const returnTabId = tabState.activeTabId;
+  if (!source || $(returnTabId)?.querySelector('iframe.workbuddy-frame') !== source) return;
+  const {args, base, kind, file, info, agentKey = options.agent} = options;
+  const versionKey = (caseId, versionId, taskId) =>
+    JSON.stringify([agentKey, base, caseId, taskId, versionId, kind]);
+  const key = file || versionKey(args.case_id, args.version_id, args.id);
+  const onSaved = saved => { if (source.isConnected) return options.onSaved?.(saved); };
+  const onContinue = async payload => {
+    // The original task tab may have closed, or its active AI may have changed.
+    // Reopen using the account that owns the displayed version.
+    if (window.StellaOpenWorkBuddyDraft) {
+      const {info, kind, sha256} = payload;
+      return window.StellaOpenWorkBuddyDraft({
+        kind: 'case_workflow', workflow: 'pleadings', paths: [],
+        rewrite: {
+          agentKey, case_id: info.case_id, base: info.id, kind, base_sha256: sha256,
+          version: info.version, name: info.documents[kind].file.split('/').pop()
+        }
+      });
+    }
+    if (!source.isConnected || !options.onContinue) return false;
+    return options.onContinue(payload);
+  };
+  const existing = tabState.tabs.find(tab =>
+    tab.type === TAB_TYPES.DOCUMENT_EDITOR && $(tab.id)?.documentEditor?.key === key);
+  if (existing) {
+    // The task list may have been refreshed or reopened while editing.
+    existing.data.returnTabId = returnTabId;
+    Object.assign($(existing.id).documentEditor, {onSaved, onContinue});
+    switchTab(existing.id);
+    return;
+  }
+  const title = (file?.name || info.documents[kind].file).split('/').pop();
+  const focus = source.contentDocument.activeElement;
+  openTab(TAB_TYPES.DOCUMENT_EDITOR, title, {returnTabId});
+  const mount = $(tabState.activeTabId);
+  const editor = openEditor({
+    ...options,
+    onSaved: saved => mount.documentEditor.onSaved(saved),
+    onVersion: row => {
+      if (row?.saved) mount.documentEditor.key = versionKey(row.case_id, row.id);
+    },
+    onContinue: !file && (options.onContinue || options.agentKey) ? async payload => {
+      const opened = await mount.documentEditor.onContinue(payload);
+      // A reopened task center has a new tab id. Return to its request form
+      // even after other workspaces have been opened since the handoff.
+      const editorTab = tabState.tabs.find(tab => tab.id === mount.id);
+      const taskTab = tabState.tabs.find(tab => $(tab.id)?.querySelector('iframe.workbuddy-frame'));
+      if (opened !== false && editorTab && taskTab) editorTab.data.returnTabId = taskTab.id;
+      return opened;
+    } : null,
+    onError: message => showToast(message, 'warning')
+  }, {mount, focus, close: () => closeTab(mount.id), onKeydown: handleEditorTabSwitch});
+  mount.documentEditor = {...editor, key, onSaved, onContinue};
+}
+
 function legalKnowledgeFrameSrc(tab) {
   if (!tab.data?.claimId) return '/legal-knowledge';
   const params = new URLSearchParams({ claim_id: tab.data.claimId });
@@ -796,6 +859,10 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
     case TAB_TYPES.WORKBUDDY_MANAGER:
       pageEl.innerHTML = '<iframe src="/workbuddy-manager" class="tab-iframe workbuddy-frame" data-task-entry frameborder="0" title="AI扩展任务中心"></iframe>';
       pageEl.firstElementChild.title = window.StellaTaskCenter?.name || tab.title;
+      break;
+
+    case TAB_TYPES.DOCUMENT_EDITOR:
+      // openDocumentEditorTab mounts the live iframe after activation.
       break;
 
     case TAB_TYPES.RECORDING:

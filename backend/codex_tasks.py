@@ -73,6 +73,8 @@ def tools_for(task, permissions):
         reads = tuple(name for name in reads if name != "stella_find_cases")
         records = [k for k in records if k in ("indexed_file_text", "article_text", "recent_articles")
                    or k in DATA_SOURCES and DATA_SOURCES[k].case_scoped]
+    if task.get("case_only"):
+        reads = ()
     for name in reads:
         if name == "stella_read_records":
             if not records or task.get("selected_articles"):
@@ -80,6 +82,8 @@ def tools_for(task, permissions):
         elif not permissions.get(READS[name]) and not (kind == "inventory" and name == "stella_find_cases"):
             continue
         names.append(name)
+    from .task_case_context import actions
+    legal = actions(task, permissions)
     specs = {}
     native = task.get("mode") in ("native", "full")
     if native and not task.get("workflow"):
@@ -99,12 +103,31 @@ def tools_for(task, permissions):
             if task.get("documents"):
                 choices.append("document")
             fields["action"] = dict(fields["action"], enum=choices)
-            description = "按授权清单中的 file_id 调阅。list 列目录，search 检索，read 或 image 单页复核。"
+            description = "按授权清单中的 file_id 调阅。list 列目录，search 用 query 或 queries（一次查找最多8词），read 或 image 单页复核。"
             if task.get("documents"):
                 description += "document 提供整份图文，过长时可按 next 续读。"
         if name == "stella_read_task" and not native and task.get("documents"):
             description = "按任务编号领取要求及材料，附件自动按文件批量提供。可用 overview 查看清单，按 next_page 继续或用 page、view 复核。"
 
+        if name in ("stella_read_task", "stella_read_case_material"):
+            options = fields.get("action", {}).get("enum", [])
+            if name == "stella_read_case_material" and not native:
+                options = options + ["check_claim", "reviewed"]
+            optional = {"search_laws": (), "check_claim": ("claim","evidence"), "reviewed": (),
+                        "verify_article": ("article_id","quote","case_number"), "preview_draft": ("text",)}
+            options = [opt for opt in options if opt not in optional or opt in legal]
+            for action, keys in optional.items():
+                if action not in options:
+                    for key in keys:
+                        fields.pop(key, None)
+            if options:
+                fields["action"] = dict(fields["action"], enum=options)
+            else:
+                fields.pop("action", None)
+            if "check_claim" in options and not native:
+                description += "check_claim 用 claim 和已调阅的 evidence 核对引文与事实。"
+            if "reviewed" in options and not native:
+                description += "reviewed 读取用户选定复核记录，offset 续读。"
         if name == "stella_add_material":
             fields = {k: fields[k] for k in required}
         if kind == "filing" and not task.get("whole") and name == "stella_read_task":
@@ -115,10 +138,10 @@ def tools_for(task, permissions):
         if name == "stella_submit_task":
             output = {"create_case": "case_draft", "filing": "filing_draft"}.get(kind, "result")
             outputs = ["task_id", output, "error"]
-            if kind == "custom" and not task.get("workflow") and not task.get("drafting") and permissions.get("create_case"):
+            if kind == "custom" and not task.get("workflow") and not task.get("drafting") and not task.get("case_only") and permissions.get("create_case"):
                 outputs.append("case_draft")
             fields = {k: fields[k] for k in outputs}
-        specs[name] = dict(type="function", name=name, description=description.replace("WorkBuddy", "Codex"),
+        specs[name] = dict(type="function", name=name, description=description.replace("WorkBuddy", {"kimi": "Kimi", "harness": "DeepSeek Harness"}.get(task.get("agent"), "Codex")),
                            inputSchema=dict(type="object", properties=fields, required=required, additionalProperties=False))
     return specs
 
@@ -137,10 +160,29 @@ def account(server):
 
 
 class CodexTasks:
+    agent = "Codex"
+    model_pattern = r"[a-zA-Z0-9._-]{1,100}"
+
+    @staticmethod
+    def identity(server):
+        return account(server)
+
+    @staticmethod
+    def installed():
+        return bool(executable())
+
+    @staticmethod
+    def new_server():
+        return AppServer()
+
+    @staticmethod
+    def turn_error(error):
+        return _error(error)
+
     def __init__(self, runtime, write):
-        self.path = runtime / "data" / "codex-connector" / "connection.json"
+        self.path = runtime / "data" / (self.agent.lower() + "-connector") / "connection.json"
         self.write = write
-        self.activity = Activity(runtime, "Codex")
+        self.activity = Activity(runtime, self.agent)
         self.lock = threading.RLock()
         self.tasks = Tasks(self.lock, release=self.stop)
         self.client_lock = threading.Lock()
@@ -160,7 +202,7 @@ class CodexTasks:
         return {}
 
     def configured(self, port):
-        return self.current().get("port") == port and bool(executable())
+        return self.current().get("port") == port and self.installed()
 
     def _catalog_preview(self, record):
         """Display only. Neither the CLI disk cache nor the browser grants access to a model."""
@@ -190,9 +232,9 @@ class CodexTasks:
 
     def settings(self, port, *, preview=False):
         record = self.current()
-        installed = bool(executable())
+        installed = self.installed()
         enabled = record.get("port") == port
-        return dict(agent="codex", enabled=enabled, registered=enabled and installed, installed=installed,
+        return dict(agent=self.agent.lower(), enabled=enabled, registered=enabled and installed, installed=installed,
                     connection_state="registered" if enabled and installed else "missing",
                     model_preview=self._catalog_preview(record) if preview and enabled and installed and record.get("account") else [],
                     permissions=record.get("permissions", {}), task_handoff=True,
@@ -202,19 +244,22 @@ class CodexTasks:
     def _server(self):
         with self.client_lock:
             if not self.client or self.client.closed:
-                self.client = AppServer()
+                self.client = self.new_server()
             self._schedule_idle()
             return self.client
 
     def recognize(self, grant, instructions, text):
+        return self._tool_free_turn(grant, instructions, text, purpose="识别", timeout=120)
+
+    def _tool_free_turn(self, grant, instructions, text, *, purpose, timeout):
         """One isolated, tool-free turn. Only fixed instructions precede the isolation check."""
         server = self._server()
 
         def verify():
-            if not grant.get("account") or account(server)[0] != grant["account"]:
-                raise CodexError("Codex 登录已变化，请到连接管理重新核对账号。")
+            if not grant.get("account") or self.identity(server)[0] != grant["account"]:
+                raise CodexError(f"{self.agent} 登录已变化，请到连接管理重新核对账号。")
             if not grant.get("token") or self.current().get("token") != grant["token"]:
-                raise CodexError("Codex 连接已变更，请重新识别。")
+                raise CodexError(f"{self.agent} 连接已变更，请重新{purpose}。")
 
         verify()
         thread, _ = server.open_thread([], developer_instructions=instructions)
@@ -224,7 +269,7 @@ class CodexTasks:
             verify()
             started = server.call("turn/start", {"threadId": thread, "input": [{"type": "text", "text": text}]})
             turn = started["turn"]["id"]
-            deadline = time.monotonic() + 120
+            deadline = time.monotonic() + timeout
             answer = ""
             while True:
                 remaining = deadline - time.monotonic()
@@ -232,7 +277,7 @@ class CodexTasks:
                     raise queue.Empty
                 event = stream.get(timeout=remaining)
                 if event is None:
-                    raise CodexError("Codex 已断开，请重新连接。")
+                    raise CodexError(f"{self.agent} 已断开，请重新连接。")
                 if "id" in event:
                     server.reject(event)
                     continue
@@ -246,13 +291,13 @@ class CodexTasks:
                 elif event["method"] == "turn/completed" and params["turn"]["id"] == turn:
                     turn = None
                     if params["turn"]["status"] != "completed":
-                        raise CodexError(_error(params["turn"].get("error")))
+                        raise CodexError(self.turn_error(params["turn"].get("error")))
                     if not isinstance(answer, str) or not answer.strip():
-                        raise CodexError("Codex 没有返回识别结果，请重试。")
+                        raise CodexError(f"{self.agent} 没有返回{purpose}结果，请重试。")
                     verify()
                     return answer
         except queue.Empty:
-            raise CodexError("Codex 识别超时，请重试。") from None
+            raise CodexError(f"{self.agent} {purpose}超时，请重试。") from None
         finally:
             if turn:
                 self._interrupt(server, thread, turn)
@@ -295,7 +340,7 @@ class CodexTasks:
             page = server.call("model/list", {"limit": 50, **({"cursor": cursor} if cursor else {})})
             for item in page.get("data", []):
                 model = item.get("model")
-                if item.get("hidden") or not model or not re.fullmatch(r"[a-zA-Z0-9._-]{1,100}", model):
+                if item.get("hidden") or not model or not re.fullmatch(CodexTasks.model_pattern, model):
                     continue
                 efforts = [level["reasoningEffort"] for level in item.get("supportedReasoningEfforts", [])
                            if re.fullmatch(r"[a-z]{1,24}", level.get("reasoningEffort", ""))]
@@ -335,25 +380,25 @@ class CodexTasks:
     def validate_selection(self, model, effort, *, require_listed=False):
         if model == effort == "":
             return
-        _check(isinstance(model, str) and model and isinstance(effort, str), "请先选择 Codex 模型。")
-        _check(re.fullmatch(r"[a-zA-Z0-9._-]{1,100}", model), "请重新选择 Codex 模型。")
-        if not effort and not require_listed:
+        _check(isinstance(model, str) and model and isinstance(effort, str), f"请先选择 {self.agent} 模型。")
+        _check(re.fullmatch(self.model_pattern, model), f"请重新选择 {self.agent} 模型。")
+        if not effort and not require_listed and self.agent == "Codex":
             return  # Older clients also accept configured models outside model/list.
         try:
             server = self._server()
-            identity, _ = account(server)
-            _check(identity and identity == self.current().get("account"), "Codex 登录已变化，请重新核对账号。", 409)
+            identity, _ = self.identity(server)
+            _check(identity and identity == self.current().get("account"), f"{self.agent} 登录已变化，请重新核对账号。", 409)
             option = self._models(server, identity, validating=True).get(model)
         except CodexError as exc:
             raise HTTPException(503, str(exc)) from None
-        _check(option, "该模型不可用，请重新检查 Codex 连接并选择模型。")
+        _check(option, f"该模型不可用，请重新检查 {self.agent} 连接并选择模型。")
         if effort:
             _check(effort in option["efforts"], "当前模型不支持所选思考强度。")
 
     def check(self, port, models_only=False):
         try:
             server = self._server()
-            identity, label = account(server)
+            identity, label = self.identity(server)
             result = self.settings(port)
             result.update(signed_in=bool(identity), method=label, models=[], model_options=[])
             if identity:
@@ -375,12 +420,12 @@ class CodexTasks:
     def login(self):
         try:
             server = self._server()
-            if account(server)[0]:
-                raise HTTPException(409, "Codex 已登录，请重新检查连接。")
+            if self.identity(server)[0]:
+                raise HTTPException(409, f"{self.agent} 已登录，请重新检查连接。")
             url = server.call("account/login/start", {"type": "chatgpt"}).get("authUrl", "")
             parsed = urlsplit(url)
             _check(parsed.scheme == "https" and parsed.hostname == "auth.openai.com",
-                   "未取得官方登录地址，请在 Codex 桌面端登录。", 503)
+                   f"未取得官方登录地址，请在 {self.agent} 桌面端登录。", 503)
             return {"url": url}
         except CodexError as exc:
             raise HTTPException(503, str(exc)) from None
@@ -388,17 +433,20 @@ class CodexTasks:
     def save(self, port, permissions):
         try:
             server = self._server()
-            identity, _ = account(server)
-            _check(identity, "请先登录 Codex，然后重新检查。", 409)
+            identity, _ = self.identity(server)
+            _check(identity, f"请先登录 {self.agent}，然后重新检查。", 409)
             # Check the server's actual response, including on older installations.
-            thread, _ = server.open_thread(list(tools_for({"kind": "custom"}, {}).values()))
+            thread, _ = server.open_thread(list(tools_for({"kind": "custom", "agent": self.agent.lower()}, {}).values()))
             server.drop(thread)
         except CodexError as exc:
             raise HTTPException(503, str(exc)) from None
         with self.lock:
+            if self.agent in ("Kimi", "Harness"):
+                _check(not server.closed and self.identity(server)[0] == identity,
+                       f"{self.agent} 登录或连接已变化，请重新检查。", 409)
             old = self.current()
             if old and old.get("account") != identity:
-                raise HTTPException(409, "Codex 账号已更换，请先撤销原授权，再连接当前账号。")
+                raise HTTPException(409, f"{self.agent} 账号已更换，请先撤销原授权，再连接当前账号。")
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             record = dict(permissions=permissions, port=port, account=identity, token=secrets.token_urlsafe(32))
             if old.get("permissions") == permissions and old.get("port") == port:
@@ -409,7 +457,7 @@ class CodexTasks:
             self.write(self.path, json.dumps(record).encode())
             self.tasks.prune(record)
             self.activity.article_sources.clear()
-            self.activity.log("Stella", "connection", "保存连接权限", "Codex 已获本次所选权限")
+            self.activity.log("Stella", "connection", "保存连接权限", f"{self.agent} 已获本次所选权限")
             return self.settings(port)
 
     def revoke(self, port):
@@ -422,7 +470,7 @@ class CodexTasks:
             self.path.unlink(missing_ok=True)
             self.close()
             self.activity.article_sources.clear()
-            self.activity.log("Stella", "connection", "撤销连接授权", "Codex 已断开")
+            self.activity.log("Stella", "connection", "撤销连接授权", f"{self.agent} 已断开")
             return self.settings(port)
 
     @staticmethod
@@ -439,22 +487,22 @@ class CodexTasks:
                 raise HTTPException(422, "材料页图暂时无法生成，请单独重读本段。") from None
         result.update(workspace_image=staged[page], image_instruction="请用 view_image 打开本次任务目录下这张页图，核对原文。")
 
-    @staticmethod
-    def adapt_instructions(result, task=None):
+    @classmethod
+    def adapt_instructions(cls, result, task=None):
         if task and task.get("mode") in ("native", "full"):
             if "instruction" in result:
-                result["instruction"] = result["instruction"].replace("WorkBuddy", "Codex").replace(
+                result["instruction"] = result["instruction"].replace("WorkBuddy", cls.agent).replace(
                     "仅在用户要求外部检索时联网。", "按用户要求和所选来源自主使用工具。")
             if result.get("study"):
                 study = result["study"]
-                study["rules"] = study["rules"].replace("WorkBuddy", "Codex")
-                study["sources"] = {k: v.replace("WorkBuddy", "Codex") for k, v in study["sources"].items()}
+                study["rules"] = study["rules"].replace("WorkBuddy", cls.agent)
+                study["sources"] = {k: v.replace("WorkBuddy", cls.agent) for k, v in study["sources"].items()}
             if result.get("page") == 1 and task.get("workspace_inputs"):
                 result["workspace_files"] = task["workspace_inputs"]
             return
         if "instruction" in result:
             result["instruction"] = result["instruction"].replace(EXTERNAL_SEARCH, "").replace(
-                "仅在用户要求外部检索时联网。", "不进行外部检索。").replace("WorkBuddy", "Codex")
+                "仅在用户要求外部检索时联网。", "不进行外部检索。").replace("WorkBuddy", cls.agent)
 
     @staticmethod
     def _active_phase(task):
@@ -475,13 +523,21 @@ class CodexTasks:
                         task["phase"] = self._active_phase(task)
         task["revision"] += 1
 
-    def _begin_tool(self, task, kind, label, item_id=None, started=None):
+    def _begin_tool(self, task, kind, label, item_id=None, started=None, actions=None):
         # Keep correlation IDs out of chat. Stella calls run synchronously on the turn reader.
         active = task.setdefault("active_tools", {})
         key = (kind, item_id)
         if key in active:
             return
-        self._line(task, "status", label, kind=kind, outcome="running")
+        fields = {}
+        if kind == "commandExecution" and isinstance(actions, list) and actions and isinstance(actions[0], dict):
+            # Only a single unambiguous action type can replace the generic command label.
+            action = actions[0].get("type")
+            if (isinstance(action, str) and action in modes.COMMAND_ACTIONS
+                    and all(isinstance(a, dict) and a.get("type") == action for a in actions)):
+                fields["action"] = action
+                label = modes.COMMAND_ACTIONS[action]
+        self._line(task, "status", label, kind=kind, outcome="running", **fields)
         task["phase"] = label
         active[key] = (task["chat"][-1], time.monotonic_ns() // 1_000_000 if kind == "stella" else started)
 
@@ -527,7 +583,8 @@ class CodexTasks:
             task["next_snapshot"] = now + 5
 
     def start(self, task, port, grant, model, effort):
-        task.update(codex=True, port=port, model=model, effort=effort, revision=1, running=True, phase="正在连接",
+        task["agent"] = self.agent.lower()
+        task.update(port=port, model=model, effort=effort, revision=1, running=True, phase="正在连接",
                     run_started=time.monotonic(),
                     chat=[], specs=tools_for(task, grant["permissions"]), account=grant["account"],
                     thread=None, turn=None, approval=None, stopped=threading.Event())
@@ -552,12 +609,12 @@ class CodexTasks:
             pass  # Always unsubscribe, even if the process has already exited.
 
     def stop(self, task):
-        if "codex" not in task:
+        if not task.get("agent"):
             return
-        if task.get("running"):
-            self._checkpoint(task)
         task["stopped"].set()
         self._close_tools(task, interrupted=True)
+        if task.get("running"):
+            self._checkpoint(task)
         if task.get("turn"):
             self._interrupt(task["server"], task["thread"], task["turn"])
         if task.get("decision"):
@@ -576,7 +633,7 @@ class CodexTasks:
             try:
                 work.cleanup()
             except OSError:
-                LOG.warning("Codex 临时目录尚有占用，清理未完成。")
+                LOG.warning(f"{self.agent} 临时目录尚有占用，清理未完成。")
         task["revision"] += 1
 
     def control(self, task, op, body, extra=None):
@@ -586,10 +643,10 @@ class CodexTasks:
             if task["kind"] == "filing" and not task["approval"]["native"]:
                 if body["allow"]:
                     try:
-                        identity, _ = account(self._server())
+                        identity, _ = self.identity(self._server())
                     except CodexError as exc:
                         raise HTTPException(503, str(exc)) from None
-                    _check(identity == task["account"], "Codex 登录已变化，请重新核对账号。", 409)
+                    _check(identity == task["account"], f"{self.agent} 登录已变化，请重新核对账号。", 409)
                     self.dispatch(task["token"], task["port"], "stella_submit_task",
                                   {"task_id":task["id"], **task["approval"]["fields"]})
                     task["phase"] = "已保存本地草稿"
@@ -647,7 +704,7 @@ class CodexTasks:
                 _check("model" not in body and "effort" not in body, "请在本轮结束后切换模型和思考强度。", 409)
                 _check(task["turn"], "正在准备会话，请稍后补充。", 409)
                 try:
-                    _check(account(task["server"])[0] == task["account"], "Codex 登录已变化，请重新授权。", 409)
+                    _check(self.identity(task["server"])[0] == task["account"], f"{self.agent} 登录已变化，请重新授权。", 409)
                     task["server"].call("turn/steer", {"threadId": task["thread"], "expectedTurnId": task["turn"],
                         "input": inputs})
                 except CodexError as exc:
@@ -675,21 +732,25 @@ class CodexTasks:
         task["revision"] += 1
         return self.tasks.view(task, True)
 
+    def open_session(self, task, server, specs, work):
+        if work:
+            return modes.open_native(server, specs, task["model"], task["mode"], work)
+        return server.open_thread(specs, task["model"])
+
     def _run(self, task, reply):
         try:
             server = task["server"] if reply else self._server()
-            if account(server)[0] != task["account"]:
-                raise CodexError("Codex 登录已变化，请到连接管理重新核对账号。")
+            if self.identity(server)[0] != task["account"]:
+                raise CodexError(f"{self.agent} 登录已变化，请到连接管理重新核对账号。")
             if not reply:
                 specs = list(task["specs"].values())
-                if task["mode"] == "isolated":
-                    thread, model = server.open_thread(specs, task["model"])
-                else:
+                work = None
+                if task["mode"] != "isolated":
                     with self.lock:
                         if task["stopped"].is_set():
                             return
                         work = task["work"] = modes.workspace()
-                    thread, model = modes.open_native(server, specs, task["model"], task["mode"], work)
+                thread, model = self.open_session(task, server, specs, work)
                 with self.lock:
                     if task["stopped"].is_set():
                         server.drop(thread)
@@ -733,11 +794,11 @@ class CodexTasks:
                 self._turn(task, server, reply)
         except Exception as exc:
             if not isinstance(exc, CodexError):
-                LOG.warning("Codex 通信失败 (%s)", type(exc).__name__)
+                LOG.warning(f"{self.agent} 通信失败 (%s)", type(exc).__name__)
             with self.lock:
                 if task["stopped"].is_set():
                     return
-                message = str(exc) if isinstance(exc, CodexError) else "任务中断，请检查 Codex 连接和操作记录。"
+                message = str(exc) if isinstance(exc, CodexError) else f"任务中断，请检查 {self.agent} 连接和操作记录。"
                 if task["kind"] == "filing" and task["approval"] and not task["approval"]["native"]:
                     # Transport loss after receiving the draft must not discard the preview.
                     self._close_tools(task, interrupted=True)
@@ -830,8 +891,8 @@ class CodexTasks:
                 parts.insert(0, context)
             if task["stopped"].is_set():
                 return
-            if account(server)[0] != task["account"]:
-                raise CodexError("Codex 登录已变化，已停止提供材料。")
+            if self.identity(server)[0] != task["account"]:
+                raise CodexError(f"{self.agent} 登录已变化，已停止提供材料。")
             self._turn(task, server, [{"type":"text", "text":prompt}, *parts], delivery=(start, end, total))
             start = end + 1
 
@@ -854,7 +915,7 @@ class CodexTasks:
                     raise CodexError("任务状态已变更，已停止提供材料。")
             thread = task["thread"]
             stream = server.subscribe(thread)
-            prompt = task["prompt"] + " 本机时间 " + datetime.now().isoformat(timespec="minutes")
+            prompt = task.pop("continuation_prompt", task["prompt"]) + " 本机时间 " + datetime.now().isoformat(timespec="minutes")
             if initial:
                 prompt = ("已通过 stella_read_task 领取建案首批正文，任务 " + task["id"] +
                           "。下一条为任务要求和已提供的材料，无需重复领取。"
@@ -877,6 +938,8 @@ class CodexTasks:
                 params["model"] = task["model"]
             if task["effort"]:
                 params["effort"] = task["effort"]
+        if self.agent in ("Kimi", "Harness") and self.current().get("token") != task["token"]:
+            raise CodexError(f"{self.agent} 登录或授权已变化，已停止本次会话。")
         started = server.call("turn/start", params)
         turn = started["turn"]["id"]
         with self.lock:
@@ -908,27 +971,31 @@ class CodexTasks:
                 event = stream.get(timeout=30)
             except queue.Empty:
                 if server.closed:
-                    raise CodexError("Codex 已断开。")
+                    raise CodexError(f"{self.agent} 已断开。")
                 continue
             if event is None:
-                raise CodexError("Codex 已断开，请重新连接。")
+                raise CodexError(f"{self.agent} 已断开，请重新连接。")
             method, params = event["method"], event.get("params", {})
             elicitation = method == "mcpServer/elicitation/request" and params.get("turnId") is None
             if params.get("threadId") != thread or (not elicitation and params.get("turnId", turn) != turn):
                 if "id" in event:
                     server.reject(event)
                 continue
-            if filing_received and method != "turn/completed":
+            if (filing_received or (self.agent == "Harness" and
+                    (task.get("draft_result") or {}).get("review_key"))) and method != "turn/completed":
                 # The local preview owns the decision now. Late tool calls cannot replace it.
                 if "id" in event:
                     server.reject(event)
+                continue
+            if self.agent == "Harness" and method.startswith("harness/"):
+                self.handle_event(task, server, event)
                 continue
             if "id" in event:
                 if (task.get("work") and method in modes.APPROVALS and (elicitation or params.get("turnId") == turn)):
                     def confirm(title, fields):
                         self._approval(task, title, fields, native=True)
-                        if account(server)[0] != task["account"]:
-                            raise CodexError("Codex 登录已变化，已停止授权。")
+                        if self.identity(server)[0] != task["account"]:
+                            raise CodexError(f"{self.agent} 登录已变化，已停止授权。")
                     def unsupported(message):
                         with self.lock:
                             if not task["stopped"].is_set():
@@ -975,19 +1042,22 @@ class CodexTasks:
                 else:
                     server.reject(event)
                 continue
+            if method == "turn/completed" and self.agent == "Kimi":
+                server.get(thread).pause()
             with self.lock:
                 if task["stopped"].is_set():
                     return
                 item = params.get("item", {})
                 if task["kind"] == "filing" and method == "error" and params.get("willRetry"):
                     task["phase"] = "正在重连"
-                    self._line(task, "status", "Codex 连接中断，正在重试。")
+                    self._line(task, "status", f"{self.agent} 连接中断，正在重试。")
                 elif task.get("work") and method in ("item/started", "item/completed") and item.get("type") in modes.STATUS:
                     kind = item["type"]
                     if method == "item/started":
                         if kind == "fileChange":
                             changes[item["id"]] = item.get("changes")
-                        self._begin_tool(task, kind, modes.STATUS[kind], item["id"], params.get("startedAtMs"))
+                        self._begin_tool(task, kind, modes.STATUS[kind], item["id"], params.get("startedAtMs"),
+                                         item.get("commandActions"))
                     else:
                         outcome = item.get("status", "completed" if kind == "webSearch" else None)
                         self._end_tool(task, kind, outcome, item["id"], item.get("durationMs"), params.get("completedAtMs"))
@@ -996,7 +1066,7 @@ class CodexTasks:
                 elif method == "item/agentMessage/delta" or (method == "item/completed" and item.get("type") == "agentMessage"):
                     key = params.get("itemId") or item.get("id") or "answer"
                     if key not in messages:
-                        self._line(task, "codex", "")
+                        self._line(task, self.agent.lower(), "")
                         messages[key] = task["chat"][-1]
                     message_id = key
                     line = messages[key]
@@ -1016,7 +1086,7 @@ class CodexTasks:
                 elif method == "turn/completed" and params["turn"]["id"] == turn:
                     end = params["turn"]
                     if not filing_received and end["status"] != "completed":
-                        raise CodexError(_error(end.get("error")))
+                        raise CodexError(self.turn_error(end.get("error")))
                     self._close_tools(task)
                     if delivery and task["feeding"]:
                         task.update(turn=None, phase="正在准备下一批" + {"filing":"立案材料","pdf_split":"扫描合集"}.get(task["kind"], "建案材料"))
@@ -1030,7 +1100,13 @@ class CodexTasks:
                         elif message_id:
                             task["phase"] = "等待回复"
                         else:
-                            raise CodexError("Codex 没有交回结果，请重新发起任务。")
+                            raise CodexError(f"{self.agent} 没有交回结果，请重新发起任务。")
+                    if self.agent == "Harness":
+                        task["queued"] = False
+                        if task.get("history_key") and message_id:
+                            task["state"] = "done"
+                        if task.get("goal") and not task.get("approval"):
+                            task["goal"]["paused"] = False
                     task.update(running=False, turn=None)
                     task["revision"] += 1
                     self._checkpoint(task)
@@ -1069,6 +1145,8 @@ class CodexTasks:
                 schema = task["specs"][name]["inputSchema"]
                 fields = schema["properties"]
                 _check(set(schema["required"]) <= set(args) <= fields.keys(), "请检查工具字段。")
+                if "action" in args and name in ("stella_read_task", "stella_read_case_material"):
+                    _check(args["action"] in fields["action"]["enum"], "本任务未授权此操作。", 403)
                 if name in TASK_TOOLS or name in ("stella_return_files", "stella_preview_document"):
                     _check(args.get("task_id") == task["id"], "仅可操作当前任务。", 403)
                 if task.get("feeding"):
@@ -1109,6 +1187,9 @@ class CodexTasks:
                     "stella_read_case_material": "检索原件" if args.get("action") == "search" else "调阅案件材料",
                     "stella_preview_document": "检查文书排版", "stella_return_files": "交回成果文件",
                     "stella_submit_task": "交回处理结果"}.get(name, "查询授权资料")
+                if name in ("stella_read_task", "stella_read_case_material") and "action" in args:
+                    from .task_case_context import TOOL_LABELS
+                    label = TOOL_LABELS.get(args["action"], label)
                 if name == "stella_read_records":
                     label = "查看最近收录" if args["type"] == "recent_articles" else "读取" + RECORD_KINDS[args["type"]][1]
                 if article_page:
@@ -1129,8 +1210,8 @@ class CodexTasks:
                 self._approval(task, label, args)
             with self.lock:
                 _check(not task["stopped"].is_set(), "任务已停止。", 409)
-            if account(task["server"])[0] != task["account"]:
-                raise CodexError("Codex 登录已变化，请重新核对账号。")
+            if self.identity(task["server"])[0] != task["account"]:
+                raise CodexError(f"{self.agent} 登录已变化，请重新核对账号。")
             if "filing_draft" in args:
                 # A model tool call cannot wait for a human. Keep the checked payload in
                 # this expiring task only. The approval endpoint revalidates it before saving.
@@ -1169,7 +1250,7 @@ class CodexTasks:
                     items.append({"type": "inputImage", "imageUrl": "data:image/jpeg;base64," + image})
             return dict(success=True, contentItems=items)
         except HTTPException as exc:
-            reason = str(exc.detail).replace("WorkBuddy", "Codex")
+            reason = str(exc.detail).replace("WorkBuddy", self.agent)
             if task["kind"] == "filing" and name == "stella_submit_task" and exc.status_code == 422:
                 with self.lock:
                     if not task["stopped"].is_set():

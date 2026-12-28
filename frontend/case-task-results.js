@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   if (!['localhost','127.0.0.1','[::1]'].includes(location.hostname)) return;
-  const names = {workbuddy:'WorkBuddy', codex:'Codex'};
+  const names = {workbuddy:'WorkBuddy', codex:'Codex', kimi:'Kimi', harness:'DeepSeek Harness'};
   const modes = {timeline:'',case_visualization:'visualization',material_analysis:'tasks',
     knowledge_match:'knowledge',fact_check:'fact',evidence_book:'evidence',case_research:'research'};
   const active = () => window.ApexLifecycle?.active !== false && document.visibilityState === 'visible';

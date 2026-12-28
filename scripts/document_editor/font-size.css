@@ -1,0 +1,82 @@
+.stella-size-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.stella-size .docx-toolbar__font-size-input {
+  box-sizing: border-box;
+  width: 58px;
+  height: 30px;
+  border-radius: var(--apex-radius-sm);
+  padding-inline: 2px 13px;
+  font: 500 13px/1.4 var(--apex-font-sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.stella-size .docx-toolbar__font-size-input:focus { padding-inline: 2px; }
+.stella-size-field:not(:focus-within)::after {
+  position: absolute;
+  right: 7px;
+  width: 4px;
+  height: 4px;
+  margin-top: -2px;
+  content: "";
+  border: solid var(--doc-text-muted);
+  border-width: 0 1.3px 1.3px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.stella-size .stella-size-menu {
+  position: fixed;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(166px, 100vw - 16px);
+  padding: var(--apex-space-1);
+  border-radius: var(--apex-radius-lg);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.stella-size-menu .docx-toolbar__menu-label {
+  padding: var(--apex-space-2);
+  font-size: 12px;
+}
+.stella-size-menu [role=presentation] {
+  border-top: 1px solid var(--doc-border);
+  margin-top: var(--apex-space-1);
+}
+.stella-size .stella-size-menu [role=option] {
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 6px var(--apex-space-2);
+  font-family: var(--apex-font-sans);
+  line-height: 18px;
+}
+.stella-size-menu [role=option] small {
+  margin-inline-start: auto;
+  color: var(--doc-text-muted);
+  font-size: 12px;
+}
+.stella-size .stella-size-menu [role=option]::after {
+  content: '';
+  width: 9px;
+  height: 5px;
+  box-sizing: border-box;
+  margin: -2px 2px 0 auto;
+}
+.stella-size .stella-size-menu [data-size-name]::after { margin-inline-start: 0; }
+.stella-size-menu [aria-selected=true]::after {
+  border: solid currentColor;
+  border-width: 0 0 1.6px 1.6px;
+  transform: rotate(-45deg);
+}
+.stella-size .stella-size-menu [aria-selected=true] {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  font-weight: 600;
+}
+.stella-size-menu [aria-selected=true] small { color: inherit; }
+.stella-size .stella-size-menu [data-highlight] {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -2px;
+}

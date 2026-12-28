@@ -2748,6 +2748,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/codex/tasks/pleading-presets",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/codex/tasks/{operation}",
       "source": "backend/workbuddy_connector.py"
     },
@@ -2910,6 +2915,41 @@
       "method": "POST",
       "path": "/api/document-bundle/generate",
       "source": "backend/document_authorization_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/document-editor/fonts",
+      "source": "backend/document_editor.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/document-editor/fonts/{i}",
+      "source": "backend/document_editor.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/document-editor/page/{number}",
+      "source": "backend/document_editor.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/document-editor/preview",
+      "source": "backend/document_editor.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/document-editor/rewrite",
+      "source": "backend/document_revision.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/document-editor/word",
+      "source": "backend/document_editor.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/document-editor/wps",
+      "source": "backend/document_editor.py"
     },
     {
       "method": "GET",
@@ -3193,6 +3233,91 @@
     },
     {
       "method": "GET",
+      "path": "/api/harness/activity",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/activity/search",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/auth",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/check",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/install",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/install-cancel",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/login",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/logout",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/harness/settings",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/harness/settings",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/harness/settings",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/harness/tasks",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/tasks",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/tasks/pleading-presets",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/tasks/{operation}",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/test-model",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/harness/uninstall",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/home-backgrounds",
       "source": "backend/page_routes.py"
     },
@@ -3215,6 +3340,71 @@
       "method": "GET",
       "path": "/api/kb-stats",
       "source": "backend/article_catalog.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kimi/activity",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/kimi/activity/search",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/kimi/check",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/kimi/install",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/kimi/login",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/kimi/settings",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kimi/settings",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/kimi/settings",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/kimi/tasks",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/kimi/tasks",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/kimi/tasks/pleading-presets",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/kimi/tasks/{operation}",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/kimi/test-model",
+      "source": "backend/workbuddy_connector.py"
     },
     {
       "method": "POST",
@@ -4628,6 +4818,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/storage/preview",
+      "source": "backend/storage_routes.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/storage/reveal",
+      "source": "backend/storage_routes.py"
+    },
+    {
+      "method": "GET",
       "path": "/api/storage/uploads",
       "source": "backend/storage_routes.py"
     },
@@ -4854,6 +5054,11 @@
     {
       "method": "POST",
       "path": "/api/workbuddy/tasks",
+      "source": "backend/workbuddy_connector.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workbuddy/tasks/pleading-presets",
       "source": "backend/workbuddy_connector.py"
     },
     {

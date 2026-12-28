@@ -1,5 +1,6 @@
 // Local task details only. Native case intake supplies its own editable review.
 window.StellaTaskProgress = (() => {
+  const agentNames = {workbuddy:'WorkBuddy', codex:'Codex', kimi:'Kimi', harness:'DeepSeek Harness'};
   function node(tag, text='', cls='') {
     const el = document.createElement(tag);
     if (tag === 'button') el.type = 'button';
@@ -11,6 +12,44 @@ window.StellaTaskProgress = (() => {
     const b = node('button', label, cls);
     b.onclick = click;
     return b;
+  }
+  // A stable key keeps an unfinished answer intact through progress updates.
+  function questionCard(question, answer) {
+    const card = node('div','','task-question');
+    const options = node('div','','task-question-options');
+    const actions = node('div','','task-question-actions');
+    const input = node('textarea');
+    input.rows = 2;
+    input.placeholder = question.plan ? '补充修改意见' : '输入答复';
+    input.setAttribute('aria-label',input.placeholder);
+    input.hidden = question.allow_text === false;
+    const choices = new Set();
+    const send = button(question.plan ? '确认方案' : '提交答复', () =>
+      answer({key:question.key,choices:[...choices],text:input.value.trim()}),'btn-primary');
+    const update = () => {
+      send.disabled = !choices.size && !input.value.trim() && !(question.plan && !options.childElementCount);
+      Array.from(options.children,(b,i)=>b.setAttribute('aria-pressed',String(choices.has(i))));
+    };
+    for (const [i,item] of (question.options || []).entries()) {
+      const option = button(item.label || String(item),()=>{
+        const remove = choices.has(i);
+        if (!question.multiple) choices.clear();
+        if (remove) choices.delete(i);
+        else choices.add(i);
+        update();
+      },'btn-secondary');
+      if (item.description) option.append(node('small',item.description));
+      options.append(option);
+    }
+    input.oninput = update;
+    const reject = button(question.plan ? '拒绝方案' : '拒绝回答',()=>{
+      answer({key:question.key,choices:[],text:'',allow:false});
+    },'btn-secondary');
+    actions.append(reject,send);
+    card.append(node('strong',question.plan ? '请审阅方案' : question.multiple ? '请回答（可多选）' : '请回答'),
+      node('p',question.title),options,input,actions);
+    update();
+    return card;
   }
   const fieldLabels = {
     case_no:'案号', court:'法院', number_type:'性质', handler_contact:'承办人', party_type:'类型',
@@ -69,6 +108,11 @@ window.StellaTaskProgress = (() => {
   }
   function approvalInfo(item) {
     const {native,fields,title} = item.approval;
+    if (native && item.agent === 'harness') return {
+      title, action:fields['操作'] || '执行本机操作', reason:fields['原因'], command:fields['内容'],
+      risk:'请核对本次操作的目标、路径和命令。允许后可能读写本机文件或向外部发送数据。',
+      refusal:'仅拒绝本次操作，已完成的操作不会撤销。', button:'仅允许这一次'
+    };
     if (native) return fields['说明'] || {
       title:'是否允许这次操作？', action:title, risk:'无法核实完整影响。如不清楚用途，请拒绝。',
       refusal:'不会授予这项权限，依赖它的步骤可能无法完成。', button:'确认授权'
@@ -115,7 +159,7 @@ window.StellaTaskProgress = (() => {
       panel.append(list);
     }
     if (info.plugin) row('插件原话',info.plugin);
-    if (info.reason) row('Codex 的说明',info.reason);
+    if (info.reason) row((agentNames[item.agent] || 'Codex')+' 的说明',info.reason);
     row('可能的风险',info.risk);
     row('如果拒绝',info.refusal);
     if (item.approval.native) {
@@ -126,9 +170,12 @@ window.StellaTaskProgress = (() => {
         panel.append(command);
       }
       const more = node('details','','cx-request-details');
-      more.append(node('summary','查看技术详情'),node('pre',item.approval.fields['操作详情']));
       panel.classList.add('cx-preview');
-      panel.append(more);
+      const details = item.approval.fields['操作详情'];
+      if (details) {
+        more.append(node('summary','查看技术详情'),node('pre',details));
+        panel.append(more);
+      }
       return panel;
     }
     const filing = window.StellaFilingReview;
@@ -217,21 +264,22 @@ window.StellaTaskProgress = (() => {
     if (task.state === 'cancelled') return stage('任务已取消','已停止本次任务，已保存的记录保留。');
     if (task.state === 'done') return stage(filing ? '正在打开本地立案草稿' : '案件已创建', '正在读取已保存的记录。');
     if (task.approval) return stage(approvalInfo(task).title,'请核对下方内容后再决定。');
+    if (task.question) return stage(task.question.plan ? '请审阅方案' : '等待答复','请在下方作出选择。');
     if (task.state === 'review') return stage('请核对建案草稿','请核对我方委托人，选错会影响案件关联。不确认就不会创建案件。');
     if (filing && task.phase === '未收到草稿') return stage('未收到可核对的立案草稿',
       '本轮已结束。点「重新交回草稿」沿用本次材料。如需补充信息，可返回本次任务回复。');
     if (filing && task.phase === '已拒绝保存') return stage('未保存立案草稿','你已拒绝保存。本次没有写入一张网。');
-    if (filing && task.phase === '正在重新交回草稿') return stage(task.phase,'Codex 正在原会话中处理，无需重新选择材料。',true);
-    if (filing && task.phase === '正在重连') return stage('Codex 正在重连','本轮尚未结束，恢复连接后将自动继续。',true);
+    if (filing && task.phase === '正在重新交回草稿') return stage(task.phase,agent+' 正在原会话中处理，无需重新选择材料。',true);
+    if (filing && task.phase === '正在重连') return stage(agent+' 正在重连','本轮尚未结束，恢复连接后将自动继续。',true);
     if (task.phase === '等待回复') return stage('等待你的回复','请返回本次对话补充信息，回复后可继续在这里查看。');
     if (task.state === 'waiting') return agent === 'WorkBuddy'
       ? stage('等待 WorkBuddy 领取','请在 WorkBuddy 点击发送。已发送时请稍候，领取后这里会自动更新。')
-      : stage(task.phase || '正在连接 Codex',counts,true);
+      : stage(task.phase || '正在连接 '+agent,counts,true);
     const subject = filing ? '立案材料' : '建案材料';
     if (task.phase?.startsWith('正在整理' + subject)) return stage(task.phase,
       '正在合并正文和页图，送达后更新进度。',true);
     if (task.phase?.startsWith('正在核对' + subject)) return stage(task.phase,
-      read < total ? counts + '，下一批将自动提供。' : '待识别材料已全部提供，等待 Codex 交回草稿。',true);
+      read < total ? counts + '，下一批将自动提供。' : '待识别材料已全部提供，等待 '+agent+' 交回草稿。',true);
     if (task.phase === '正在准备下一批' + subject) return stage(task.phase,counts,true);
     if (task.phase === '交回处理结果') return stage('正在交回识别结果','Stella 正在核对草稿内容。',true);
     if (task.whole && total && read === total) return stage('已提供整份材料',counts+'，等待 '+agent+' 核对原文并交回草稿。',true);
@@ -243,7 +291,8 @@ window.StellaTaskProgress = (() => {
   function watch(host, {update, complete, dispose, reviewCase}) {
     const frame = window.frameElement;
     const ref = frame.stellaTask;
-    const agent = ref.agent === 'codex' ? 'Codex' : 'WorkBuddy';
+    if (!Object.hasOwn(agentNames,ref.agent)) throw new Error('请返回任务中心核对本次任务。');
+    const agent = agentNames[ref.agent];
     const back = button(ref.id ? '返回本次任务' : '返回任务中心', () => parent.StellaReturnToTask(ref));
     const actions = node('div','','task-controls');
     const message = node('p','','task-feedback');
@@ -328,6 +377,8 @@ window.StellaTaskProgress = (() => {
         review.append(approvalPreview(task,info));
         const decide = allow => act('approve',{key:task.approval.key, allow});
         actions.append(button('拒绝',()=>decide(false)), button(info.button,()=>decide(true),'primary'));
+      } else if (task.question) {
+        review.append(questionCard(task.question,fields=>act('answer',fields)));
       } else if (task.state === 'review' && task.draft) {
         reviewCase(task.draft,review,fields=>act('confirm',fields));
       } else if (task.kind === 'filing' && task.phase === '未收到草稿') {
@@ -360,7 +411,7 @@ window.StellaTaskProgress = (() => {
       whole=!!task.whole;
       const info = describe(task,agent);
       if (task.state === 'waiting' && ref.launchError) {
-        info.title='打开 WorkBuddy 失败';
+        info.title='打开 '+agent+' 失败';
         info.text=ref.launchError+' 请返回本次任务重试。';
       }
       const model = task.requested_model ? '预选 ' + task.requested_model : task.model;
@@ -376,13 +427,13 @@ window.StellaTaskProgress = (() => {
         else renderFiles();
       }
       if (task.state==='review') list.hidden=true;
-      const lines = (task.updates || task.chat || []).filter(x=>x.who==='codex' && x.text.trim()).slice(-2);
+      const lines = (task.updates || task.chat || []).filter(x=>x.who===ref.agent && x.text.trim()).slice(-2);
       updates.replaceChildren(...lines.map(x=>node('p',x.text)));
       updates.hidden=!lines.length || task.state==='review' || (task.kind==='filing' && task.phase!=='未收到草稿');
       const retry = task.kind === 'filing' && task.phase === '未收到草稿';
-      const next = task.approval_key || task.approval?.key || (retry ? 'retry-'+task.revision : task.state);
+      const next = task.approval_key || task.approval?.key || task.question?.key || (retry ? 'retry-'+task.revision : task.state);
       if (known !== next) {
-        if (next === 'review' || task.approval || retry) list.open=false;
+        if (next === 'review' || task.approval || task.question || retry) list.open=false;
         showControls(task,next);
       }
       update(info,task,agent);
@@ -420,7 +471,7 @@ window.StellaTaskProgress = (() => {
         }
         if (task.approval_key && !task.approval && pending?.key === task.approval_key) task.approval=pending;
         pending=task.approval || null;
-        const signature = JSON.stringify([ref.launchError,task.state,task.phase,task.file_version,task.last_file,task.search_count,task.directory_read,task.model,task.revision,task.approval?.key]);
+        const signature = JSON.stringify([ref.launchError,task.state,task.phase,task.file_version,task.last_file,task.search_count,task.directory_read,task.model,task.revision,task.approval?.key,task.question?.key]);
         if (message.dataset.retry) { message.textContent=''; delete message.dataset.retry; }
         if (signature !== previous) {
           paint(task);
@@ -432,7 +483,7 @@ window.StellaTaskProgress = (() => {
           return stop();
         }
         if (['failed','cancelled'].includes(task.state)) return stop();
-        delay = task.state === 'review' || task.approval || task.phase === '等待回复' ? 3000 : 950;
+        delay = task.state === 'review' || task.approval || task.question || task.phase === '等待回复' ? 3000 : 950;
       } catch (err) {
         if (!current() || expected !== version) return;
         if ([401,403,404,409,422].includes(err.status)) {
@@ -467,5 +518,5 @@ window.StellaTaskProgress = (() => {
     if (info.files.length) rows.push('已选择 '+info.files.length+' 份材料');
     return rows.filter((text,i) => text!==rows[i-1]);
   }
-  return {watch,renderReview,approvalInfo,approvalPreview,entries,retryFiling};
+  return {agentNames,watch,questionCard,renderReview,approvalInfo,approvalPreview,entries,retryFiling};
 })();

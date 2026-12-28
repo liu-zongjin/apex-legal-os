@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from backend import main
 from backend.ai_artifacts import extract_artifacts
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#1E6FD9"/></svg>'
 HTML = '<!DOCTYPE html><html lang="zh-CN"><meta charset="UTF-8"><title>蓝色正方形</title><div style="width:200px;height:200px;background:#1E6FD9"></div></html>'
@@ -108,7 +109,9 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual(table.rows[3].cells[0].text, '甲|乙\n待核')
         self.assertTrue(table.rows[1].cells[0].paragraphs[0].runs[0].bold)
         text = '\n'.join(p.text for p in doc.paragraphs)
-        self.assertIn('〔依据1〕合同 · 原文位置待核\n应按期付款。', text)
+        self.assertIn('〔依据1〕合同\n应按期付款。', text)
+        self.assertNotIn('原文位置待核', text)
+        self.assertIn('原文位置待核', doc.part.part_related_by(RT.COMMENTS).blob.decode())
         self.assertIn('〔依据2〕答辩状 · 第2页\n被告辩称已支付。', text)
         self.assertNotIn('另一份材料', text)
         self.assertNotIn('已核验', text)
@@ -124,6 +127,20 @@ class ArtifactTests(unittest.TestCase):
             response = main.export_ai_ask_message('anonymous', 'docx', layout='legal_standard', artifact_index=0)
         doc = Document(io.BytesIO(response.body))
         self.assertIn('这是经过整理的真实正文', '\n'.join(p.text for p in doc.paragraphs))
+
+    def test_generated_guard_text_in_artifact_uses_only_the_matching_review_comment(self):
+        guard = '待核实。引文只见约定或义务，实际履行情况待核。'
+        answer = ('~~~md filename="意见.md"\n# 意见\n' + guard + '[FILE:2]\n~~~\n'
+                  '~~~md filename="附件.md"\n# 其他\n另一份材料。\n~~~\n\n'
+                  '> 来源提示：已撤回所引文件片段不足以证实的归纳，请按保留的引用核对原件。')
+        with patch.object(main, '_load_ai_ask_export', return_value={'answer':answer}):
+            one, two = [Document(io.BytesIO(main.export_ai_ask_message(
+                'anonymous', 'docx', layout='legal_standard', artifact_index=i).body)) for i in (0,1)]
+        self.assertEqual(one.paragraphs[-1].text, '[FILE:2]')
+        self.assertIn(guard, one.part.part_related_by(RT.COMMENTS).blob.decode())
+        self.assertEqual(two.paragraphs[-1].text, '另一份材料。')
+        with self.assertRaises(KeyError):
+            two.part.part_related_by(RT.COMMENTS)
 
     def test_descriptive_document_request_keeps_body_once(self):
         from backend.ai_artifacts import ensure_requested_document

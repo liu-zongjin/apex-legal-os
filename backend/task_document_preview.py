@@ -144,6 +144,20 @@ def _page(pdf, number, renderer):
         raise ValueError("cannot render page") from exc
 
 
+def _office_pdf(root, office):
+    """Render draft.docx with an isolated LibreOffice profile and no external updates."""
+    profile = root / "profile"
+    (profile / "user").mkdir(parents=True)
+    (profile / "user/registrymodifications.xcu").write_text(
+        '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+        '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+        '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>'
+        '<item oor:path="/org.openoffice.Office.Writer/Content/Update">'
+        '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item></oor:items>', encoding="utf8")
+    return _run(root, [office, "-env:UserInstallation=" + profile.as_uri(), "--headless", "--norestore",
+                       "--convert-to", "pdf", "--outdir", root, root / "draft.docx"], root / "draft.pdf")
+
+
 def _render(root, number):
     source = root / "draft.docx"
     quick = sys.platform == "darwin" and _QUICK_LOOK.is_file()
@@ -156,16 +170,7 @@ def _render(root, number):
     office = _office()
     if office:
         try:
-            profile = root / "profile"
-            (profile / "user").mkdir(parents=True)
-            (profile / "user/registrymodifications.xcu").write_text(
-                '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
-                '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
-                '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>'
-                '<item oor:path="/org.openoffice.Office.Writer/Content/Update">'
-                '<prop oor:name="Link" oor:op="fuse"><value>0</value></prop></item></oor:items>', encoding="utf8")
-            pdf = _run(root, [office, "-env:UserInstallation=" + profile.as_uri(), "--headless", "--norestore",
-                              "--convert-to", "pdf", "--outdir", root, source], root / "draft.pdf")
+            pdf = _office_pdf(root, office)
             return _page(pdf, number, "LibreOffice")
         except _RENDER_ERRORS:
             pass

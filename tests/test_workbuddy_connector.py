@@ -916,6 +916,8 @@ class WorkBuddyConnectorTests(unittest.TestCase):
     def test_bridge_traffic_is_attributed_only_for_direct_skill_and_never_grants_access(self):
         from backend import main
         from backend.workbuddy_activity import Activity
+        # This client skips application startup. Refresh its sample as startup would.
+        main._SOURCE_MONITOR.refresh()
         client = TestClient(main.app, base_url=self.origin, client=("127.0.0.1", 49200))
         self.addCleanup(client.close)
         headers = {"User-Agent": "WorkBuddy-StellaBridge/1.0", "Authorization": "Basic fixture"}

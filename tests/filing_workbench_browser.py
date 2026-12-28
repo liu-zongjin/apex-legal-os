@@ -288,6 +288,12 @@ def run():
         check_list(2)
         page.locator("#jobList .job-row").locator("button").first.click()
         page.locator("#execAmount").wait_for()
+        page.evaluate("""() => {
+          job.facts.execution_reason_source={document:'示例执行申请书.pdf',read_method:'kimi'};
+          render();
+        }""")
+        assert "Kimi 转录" in page.locator("#execReasonSource").inner_text()
+        page.evaluate("delete job.facts.execution_reason_source; render()")
         if not page.locator("#filingHistory").evaluate("el=>el.open"):
             page.locator("#filingHistory summary").click()
         check_viewport(page, 1410, 850, preview="execution")
@@ -330,6 +336,11 @@ def run():
         assert page.locator("#agentDocumentNumber").input_value()=="990000199001010050"
         assert page.locator("#agentDocumentType").input_value()=="居民身份证"
         assert "律师档案" in page.locator("#localFilingSources").inner_text()
+        page.evaluate("job.ai.model='Kimi'; render()")
+        assert "Kimi 回填" in page.locator("#reviewSubtitle").inner_text()
+        assert page.locator("#scanBtn").is_hidden()
+        assert "律师档案" in page.locator("#localFilingSources").inner_text()
+        page.evaluate("job.ai.model='Codex'; render()")
         page.evaluate("job.ai.defaulted_case_name=true; render()")
         assert "当事人全称和案由生成" in page.locator("#localFilingSources").inner_text()
         rep_number = page.locator('[data-party-role="plaintiffs"] [data-party-key="legal_representative.document_number"]')

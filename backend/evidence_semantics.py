@@ -101,8 +101,9 @@ _TRANSACTION = re.compile(r'(?:流水|回单|收据|收条|转账凭证|付款�
                           r'(?:载明|显示|记载|注明|[：:])')
 _INDEPENDENT_CLAUSE = re.compile(r'[^，,][，,](?:(?:故|据此|因此)?可(?:以)?(?:认定|确认|证明)|'
                                  rf'(?:银行)?{_TRANSACTION.pattern})[^”]*$')
-_PARTY = r'(?:[甲乙丙丁]方?|原告|被告|[买卖]方)'
-_PARTY_GROUPS = (set('甲乙丙丁'), {'原告', '被告'}, {'买', '卖'})
+_PARTY = r'(?:[甲乙丙丁](?:公司|方)?|[A-Z]公司|原告|被告|被?申请人|被?上诉人|[买卖]方)'
+_PARTY_GROUPS = (set('甲乙丙丁'), {'原告', '被告'}, {'买', '卖'}, {'申请人', '被申请人'},
+                 {'上诉人', '被上诉人'}, {p+'公司' for p in '甲乙丙丁ABCDEFGHIJKLMNOPQRSTUVWXYZ'})
 # Count a transfer described from the recipient's perspective as one action.
 _INCOMING = rf'收到{_PARTY}汇入(?=的?(?:人民币)?[\d.,，]{{1,22}}[亿万千]?元)'
 _COMPLETED = re.compile(_INCOMING + r'|已(?!经?(?:约定|承诺))|实际|完成|履行了|付清|支付了|交付了|收讫|到账|签收了|送达了')
@@ -111,7 +112,7 @@ _PERFORMED = re.compile(r'(?:已经?|实际|完成)(?:实际|按期|足额|全�
 _NEGATIVE = re.compile(r'(?:没有|未曾|未能|未|并非|不曾|拒绝)(?:实际|按期|如期|按约|依约|足额|全部)?$')
 _DEEMED = re.compile(r'视为|视同|拟制')
 _PAYMENT = re.compile(_INCOMING + r'|支付|给付|付清|偿还|还款|缴纳|缴付|(?:付款|转账|汇款|收款(?!账户|账号|方式))(?!凭证|记录)|汇入|汇出|收讫|到账|'
-                      r'收[到取](?=货款|价款|款项|保证金|(?:人民币)?[\d.,，]{1,22}[亿万千]?元)')
+                      r'收[到取](?=货款|价款|款项|保证金|工程款|借款|执行款|租金|[^\d，。；]{0,12}款(?:人民币)?[\d.,，]{1,22}[亿万千]?元|(?:人民币)?[\d.,，]{1,22}[亿万千]?元)')
 _PAYMENT_ROLE = re.compile(rf'(?<![向给代及和与、])({_PARTY})(?:已经?|实际)?'
                            rf'(?:于[\d年月日./-]{{2,14}}(?:已经?|实际)?)?(?:向({_PARTY}))?'
                            rf'(支付|付款|给付|汇款|汇入|转账|收款|收讫|收到(?:({_PARTY})汇入)?|收取)')
@@ -409,3 +410,60 @@ def evidence_gap(claim: str, quotes: Iterable[str]) -> str:
     if len(gaps) > 1:
         return '所引材料的陈述来源或履行条件不足以确认该事实，请核对原文。'
     return next(iter(gaps), '')
+
+
+_DIRECT_ACT = re.compile(
+    rf'(?:^|[，,：:。；;])({_PARTY}|(?:(?!公司)[\w（）()]){{2,40}}?公司)'
+    r'(尚未|未曾|未|没有|已经|已|实际)?(收到|收取|支付|付款|给付|签收|交付|签订|订立|收款|收讫|归还|偿还)')
+
+
+def _direct_act_gap(claim, contexts):
+    """Compare explicit subjects of the same verb; never infer a party alias."""
+    def direct_acts(text):
+        text = re.sub(r'载明|记载|显示|查明|认定', '，', ''.join(text.split()))
+        return [(name.rstrip('方'), state, verb) for name, state, verb in _DIRECT_ACT.findall(text)]
+    acts = direct_acts(claim)
+    if len(acts) != 1:
+        return ''
+    actor, marker, verb = acts[0]
+    if re.search(r'主张|诉称|辩称|约定|是否', actor):
+        return ''
+    matches = [(name, state) for text in contexts for name, state, act in direct_acts(text) if act == verb]
+    if not matches:
+        return ''
+    same = [state for name, state in matches if actor == name]
+    if not same and all(actor.endswith('公司') and name.endswith('公司') or
+                        any(actor in group and name in group for group in _PARTY_GROUPS) for name, _ in matches):
+        return '引文中实施该行为的主体不同，请核对当事人及原件。'
+    negative = {'尚未', '未曾', '未', '没有'}
+    if same and all((marker in negative) != (state in negative) for state in same):
+        return '所述行为与引文中的肯定或否定表述不符，请核对。'
+    return ''
+
+
+# A PDF font can put a single ASCII space between every digit. Only join
+# complete integer amounts in explicit prose, never unlabelled runs or cells.
+_SPACED_PRICE = re.compile(
+    r'(?:款|金额|总额|总价|单价|费用|本金|押金|租金|保证金)[为是](?:人民币)?[-−－负+＋]?'
+    r'[0-9](?: [0-9]){2,14}(?= ?[亿万千]?元)')
+
+
+def _numeric_text(text):
+    return _SPACED_PRICE.sub(lambda match: match[0].replace(' ', ''), text)
+
+
+def support_gap(claim, citations):
+    """Check one proposed fact against literal quotes and their original context.
+
+    Numbers cannot come from a different exhibit than the qualifying event.
+    A passing check is not a finding that the event actually happened.
+    """
+    from .case_timeline import numeric_claims_supported
+    numbers = _numeric_text(claim)
+    contexts = [context for quote, context in citations
+                if numeric_claims_supported(numbers, _numeric_text(quote), check_amounts=True)
+                and (quote == context or numeric_claims_supported(numbers, _numeric_text(context), check_amounts=True))]
+    if not contexts:
+        return '引句未同时载明对应的金额、数字或日期，请核对原件及单位。'
+    return (evidence_gap(claim, contexts) or untraced_performance([claim], contexts)
+            or _direct_act_gap(claim, contexts))

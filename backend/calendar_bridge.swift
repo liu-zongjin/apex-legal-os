@@ -106,6 +106,16 @@ func parseDate(_ value: String) -> Date? {
     return nil
 }
 
+// Older Calendar.app records store the external iCalendar UID.
+func existingEvent(_ identifier: String) -> EKEvent? {
+    if let event = store.event(withIdentifier: identifier) { return event }
+    let matches = store.calendarItems(withExternalIdentifier: identifier).compactMap { $0 as? EKEvent }
+    guard matches.count <= 1 else {
+        emit(BridgeResult(ok: false, calendars: nil, identifier: nil, error: "多个日程使用相同的旧标识，已暂停操作以免误改"))
+    }
+    return matches.first
+}
+
 let args = CommandLine.arguments
 guard args.count >= 2 else {
     emit(BridgeResult(ok: false, calendars: nil, identifier: nil, error: "缺少日历桥接命令"))
@@ -130,7 +140,7 @@ if command == "delete" {
         emit(BridgeResult(ok: false, calendars: nil, identifier: nil, error: "缺少要删除的日历事件标识"))
     }
     let identifier = args[2]
-    if let event = store.event(withIdentifier: identifier) {
+    if let event = existingEvent(identifier) {
         do {
             try store.remove(event, span: .futureEvents, commit: true)
             emit(BridgeResult(ok: true, calendars: nil, identifier: identifier, error: nil))
@@ -148,17 +158,27 @@ if command == "upsert" {
     do {
         let data = try Data(contentsOf: URL(fileURLWithPath: args[2]))
         let spec = try JSONDecoder().decode(EventSpec.self, from: data)
-        guard let calendar = iCloudCalendars.first(where: { $0.title == spec.calendarName }) else {
+        let targets = iCloudCalendars.filter { $0.title == spec.calendarName }
+        guard targets.count <= 1 else {
+            emit(BridgeResult(ok: false, calendars: nil, identifier: nil, error: "存在同名 iCloud 日历，请先改为不同名称"))
+        }
+        guard let calendar = targets.first else {
             let available = iCloudCalendars.map { $0.title }.joined(separator: "、")
             emit(BridgeResult(ok: false, calendars: nil, identifier: nil, error: "未在 iCloud 分组下找到名为“\(spec.calendarName)”的日历。当前可用 iCloud 日历：\(available.isEmpty ? "无" : available)"))
         }
         guard let startDate = parseDate(spec.start), let endDate = parseDate(spec.end) else {
             emit(BridgeResult(ok: false, calendars: nil, identifier: nil, error: "日历事件时间格式无法识别"))
         }
-        if let oldIdentifier = spec.existingIdentifier, !oldIdentifier.isEmpty, let oldEvent = store.event(withIdentifier: oldIdentifier) {
-            try? store.remove(oldEvent, span: .futureEvents, commit: true)
+        let previous = spec.existingIdentifier.flatMap { $0.isEmpty ? nil : existingEvent($0) }
+        // Replace a recurring series in one EventKit commit. Editing a single
+        // occurrence would otherwise leave the old future alarms in place.
+        let event: EKEvent
+        if let previous = previous, previous.hasRecurrenceRules {
+            try store.remove(previous, span: .futureEvents, commit: false)
+            event = EKEvent(eventStore: store)
+        } else {
+            event = previous ?? EKEvent(eventStore: store)
         }
-        let event = EKEvent(eventStore: store)
         event.calendar = calendar
         event.title = spec.title
         event.startDate = startDate
