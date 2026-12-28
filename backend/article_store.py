@@ -14,7 +14,7 @@ from .legal_knowledge import create_extraction_job, is_knowledge_article
 
 def save_article(title, content, summary, domains, source_type, source_url=None, source_filename=None,
                  source_localpath=None, tags=None, check_duplicate=True, auto_author=None,
-                 import_knowledge=None, connector_index=False, *, get_db, notify, rebuild_article_paragraphs) -> int:
+                 import_knowledge=None, connector_index=False, *, word_source=None, get_db, notify, rebuild_article_paragraphs) -> int:
     """
     保存文章到数据库。
 
@@ -60,6 +60,10 @@ def save_article(title, content, summary, domains, source_type, source_url=None,
              source_type, source_url, source_filename, source_localpath, source_hash, now, tags_json)
         )
         article_id = cur.lastrowid
+        if word_source:
+            from . import article_word
+            data, reading = word_source
+            article_word.store(conn, article_id, data, content, reading, True)
         if auto_author:
             article_authors.remember_fallback(conn, article_id, auto_author)
         if import_knowledge is not None:

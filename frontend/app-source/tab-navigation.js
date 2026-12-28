@@ -29,6 +29,7 @@ function renderTabs() {
   `;
   
   const articleTabs = sortTabsByRecentView(tabState.tabs.filter(tab => tab.type === TAB_TYPES.ARTICLE));
+  document.body.classList.toggle('article-tab-active', articleTabs.some(tab => tab.id === tabState.activeTabId));
   const caseSystemTabs = sortTabsByRecentView(tabState.tabs.filter(tab => CASE_SYSTEM_TAB_TYPES.has(tab.type)));
   const courtOnlineTabs = sortTabsByRecentView(tabState.tabs.filter(tab => COURT_ONLINE_TAB_TYPES.has(tab.type)));
   const researchTabs = sortTabsByRecentView(tabState.tabs.filter(tab => tab.type === TAB_TYPES.RESEARCH_PROJECTS));
@@ -98,7 +99,11 @@ function renderTabs() {
         <span>案件管理系统</span>
       </button>`;
   }
-  tabsContainer.innerHTML = tabsHtml;
+  const stripChanged = tabsContainer.tabMarkup !== tabsHtml;
+  if (stripChanged) {
+    tabsContainer.innerHTML = tabsHtml;
+    tabsContainer.tabMarkup = tabsHtml;
+  }
   syncWorkspaceTabFloatingMenu('case-manager', caseSystemTabs, {
     label: CASE_SYSTEM_LABEL,
     itemLabel: tab => tab.type === TAB_TYPES.CASE_MANAGER
@@ -144,6 +149,7 @@ function renderTabs() {
     addable: false
   });
   syncArticleTabFloatingMenu(articleTabs);
+  if (!stripChanged) return;
   bindWorkspaceTabGroupHover('case-manager');
   bindWorkspaceTabGroupHover('court-online');
   bindWorkspaceTabGroupHover('research');
@@ -191,13 +197,42 @@ function ensureWorkspaceTabMenuHoverGuard(kind) {
   document.body.appendChild(guard);
 }
 
+// Switching tabs usually changes only the selection and recent order. Keep
+// existing buttons and icons when the labels, membership and metadata match.
+function reuseTabMenuRows(menu, tabs, config) {
+  const list = menu.querySelector('.article-tab-menu-list');
+  if (!list || list.childElementCount !== tabs.length) return false;
+  const rows = new Map(Array.from(list.children, row => [
+    row.dataset.workspaceTabId || row.dataset.articleTabId, row
+  ]));
+  for (const tab of tabs) {
+    const row = rows.get(tab.id);
+    if (!row || row.querySelector('.article-tab-menu-title').title !== (config ? config.itemLabel(tab) : tab.title)
+        || (config && row.querySelector('.workspace-tab-menu-meta').textContent !== config.itemMeta(tab))) return false;
+  }
+  let next = list.firstElementChild;
+  for (const tab of tabs) {
+    const row = rows.get(tab.id);
+    if (tab.id === tabState.activeTabId) row.setAttribute('aria-current', 'page');
+    else row.removeAttribute('aria-current');
+    if (next !== row) list.insertBefore(row, next);
+    next = row.nextElementSibling;
+  }
+  return true;
+}
+
 function syncWorkspaceTabFloatingMenu(kind, tabs, config) {
   const menuId = `${kind}-tab-floating-menu`;
   let menu = document.getElementById(menuId);
   const wasOpen = menu?.classList.contains('open') || false;
   if (!tabs.length) {
+    if (!menu) return;
     hideWorkspaceTabMenu(kind);
     menu?.remove();
+    return;
+  }
+  if (menu && reuseTabMenuRows(menu, tabs, config)) {
+    if (wasOpen) showWorkspaceTabMenu(kind);
     return;
   }
   if (!menu) {
@@ -211,11 +246,11 @@ function syncWorkspaceTabFloatingMenu(kind, tabs, config) {
   }
 
   const items = tabs.map(tab => {
-    const active = tab.id === tabState.activeTabId ? 'active' : '';
+    const active = tab.id === tabState.activeTabId ? 'aria-current="page"' : '';
     const label = config.itemLabel(tab);
     const meta = config.itemMeta(tab);
     return `
-      <div class="article-tab-menu-item workspace-tab-menu-item ${active}" role="menuitem" data-workspace-tab-id="${tab.id}" tabindex="-1">
+      <div class="article-tab-menu-item workspace-tab-menu-item" ${active} role="menuitem" data-workspace-tab-id="${tab.id}" tabindex="-1">
         <span class="article-tab-menu-icon">${TAB_ICONS[tab.type] || TAB_ICONS[TAB_TYPES.MAIN]}</span>
         <span class="workspace-tab-menu-copy">
           <span class="article-tab-menu-title" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
@@ -353,6 +388,10 @@ function syncArticleTabFloatingMenu(articleTabs) {
     return;
   }
 
+  if (menu && reuseTabMenuRows(menu, articleTabs)) {
+    if (wasOpen) showArticleTabMenu();
+    return;
+  }
   if (!menu) {
     menu = document.createElement('div');
     menu.id = 'article-tab-floating-menu';
@@ -363,9 +402,9 @@ function syncArticleTabFloatingMenu(articleTabs) {
   }
 
   const menuItems = articleTabs.map(tab => {
-    const itemActive = tab.id === tabState.activeTabId ? 'active' : '';
+    const itemActive = tab.id === tabState.activeTabId ? 'aria-current="page"' : '';
     return `
-      <div class="article-tab-menu-item ${itemActive}" role="menuitem" data-article-tab-id="${tab.id}" tabindex="-1">
+      <div class="article-tab-menu-item" ${itemActive} role="menuitem" data-article-tab-id="${tab.id}" tabindex="-1">
         <span class="article-tab-menu-icon">${TAB_ICONS[TAB_TYPES.ARTICLE]}</span>
         <span class="article-tab-menu-title" title="${escapeHtml(tab.title)}">${escapeHtml(tab.title)}</span>
         <button class="article-tab-menu-close" type="button" data-close-tab="${tab.id}" aria-label="关闭文章：${escapeHtml(tab.title)}" title="关闭文章"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>
@@ -446,8 +485,8 @@ function handleEditorTabSwitch(event) {
 }
 
 function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearchMatch = null, fromHistory = false } = {}) {
+  if (_suspendBodyEditorForTabSwitch(tabId) === false) return false;
   requestAnimationFrame(() => syncAskAccountBalance());
-  if (_suspendBodyEditorForTabSwitch(tabId) === false) return;
   const contentArea = $('tab-content-area');
   const previousActiveTabId = tabState.activeTabId;
   if (tabState.activeTabId === 'main' && tabId !== 'main' && contentArea) {
@@ -470,13 +509,11 @@ function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearc
     if (mailbox) mailbox.caseInboxTabId = null;
     if (leavingPage?.dataset?.articleId) {
       flushArticleReadPositionForTab(previousActiveTabId);
+      rememberReaderLayout(previousActiveTabId);
     }
   }
 
   const switchingTab = tabState.tabs.find(tab => tab.id === tabId);
-  if (previousActiveTabId !== tabId && isAskWorkspaceTab(switchingTab)) {
-    void loadAskSearchProviders().catch(() => {});
-  }
   if (switchingTab?.type === TAB_TYPES.RESEARCH_PROJECTS) {
     activateResearchStateForTab(tabId);
   }
@@ -507,19 +544,19 @@ function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearc
   // 但不沿用另一标签的文章对象。
   if (tabId !== 'main') syncArticleContextFromTab(switchingTab);
   
-  // 隐藏所有标签页，移除 active 类
-  const allPages = document.querySelectorAll('.tab-page');
-  allPages.forEach(page => {
-    page.classList.remove('active');
-    page.style.display = 'none';
-  });
-  
-  // 特殊处理 'main' 标签，映射到 'tab-page-main'
-  const targetId = tabId === 'main' ? 'tab-page-main' : tabId;
-  
-  // 显示目标标签页，添加 active 类
-  const targetPage = $(targetId);
-  if (targetPage) {
+  // During restoration the main page can still be visible even though the
+  // saved activeTabId already points at the destination.
+  const targetPage = $(tabId === 'main' ? 'tab-page-main' : tabId);
+  const visiblePage = contentArea?.querySelector(':scope > .tab-page.active');
+  // All readers share one header. Keep the document-wide :has() rules for
+  // embedded workspaces independent of the active class on individual readers.
+  if (visiblePage && visiblePage !== targetPage) {
+    visiblePage.removeAttribute('data-workspace-header');
+    visiblePage.classList.remove('active');
+    visiblePage.style.display = 'none';
+  }
+  if (targetPage && targetPage !== visiblePage) {
+    if (switchingTab && switchingTab.type !== TAB_TYPES.ARTICLE) targetPage.setAttribute('data-workspace-header', '');
     targetPage.classList.add('active');
     targetPage.style.display = 'flex';
     targetPage.style.flexDirection = 'column';
@@ -533,16 +570,19 @@ function switchTab(tabId, { sidebarState = null, notesOptions = {}, articleSearc
   
   // 切回已加载的文章阅读页时恢复上次阅读位置（display 切换会把 scrollTop 压回 0）
   if (switchingTab?.type === TAB_TYPES.ARTICLE && previousActiveTabId !== tabId) {
+    // Verify the paper before reading scroll bounds or locating a note.
+    checkReaderLayout($(`tab-detail-body-${tabId}`));
     const articleId = Number(switchingTab.data?.articleId || 0);
     if (articleId) {
       resumeArticleKnowledgePolling();
       if (!articleSearchMatch) requestAnimationFrame(() => {
         if (tabState.activeTabId !== tabId) return;
+        const saved = getSavedArticleReadPosition(articleId);
+        if (!saved) return;
         const scroller = document.getElementById(tabId)?.querySelector('.tab-article-body');
         if (!scroller) return;
         const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-        const saved = getSavedArticleReadPosition(articleId);
-        if (saved && max) scroller.scrollTop = Math.min(saved, max);
+        if (max) scroller.scrollTop = Math.min(saved, max);
       });
     }
   }
@@ -640,7 +680,10 @@ function hasPendingNoteWrite(tabs) {
 
 // 单个关闭、整组关闭和全部关闭都释放同一份阅读状态。
 function removeClosedTabPage(tab) {
+  hibernatedTabState.delete(tab.id);
+  askCitationReturnByTabId.delete(tab.id);
   if (tab.type === TAB_TYPES.ARTICLE) {
+    forgetReaderLayout($(`tab-detail-body-${tab.id}`));
     const context = _articleWordContext(tab);
     if (context) {
       context.word?.dispose();
@@ -687,7 +730,6 @@ function closeTab(tabId, _legacyEditorDecision = false, preserveGroupMenu = fals
     : null);
   if (isAskWorkspaceTab(closingTab) && document.getElementById(closingTab.id)?.contains(document.getElementById('ask-panel'))) detachAskPanelFromTab();
   const askReturnState = askCitationReturnByTabId.get(tabId) || null;
-  askCitationReturnByTabId.delete(tabId);
   
   // 关闭前落盘阅读位置，再次打开该文章时恢复
   if (closingTab.type === TAB_TYPES.ARTICLE) {
@@ -696,8 +738,6 @@ function closeTab(tabId, _legacyEditorDecision = false, preserveGroupMenu = fals
   
   // 移除标签
   tabState.tabs.splice(tabIndex, 1);
-  hibernatedTabState.delete(tabId);
-  
   removeClosedTabPage(closingTab);
 
   // 从设置页进入的 AI API / MCP 管理页被关闭时，回到设置页的管理分类

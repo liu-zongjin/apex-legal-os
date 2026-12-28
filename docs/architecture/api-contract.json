@@ -2928,6 +2928,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/document-editor/layout-check",
+      "source": "backend/document_editor.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/document-editor/page/{number}",
       "source": "backend/document_editor.py"
     },

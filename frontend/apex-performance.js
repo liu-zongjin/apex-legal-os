@@ -24,16 +24,18 @@
     return document.visibilityState === 'visible' && pageId === activeTabId;
   }
 
+  const lastActivity = new WeakMap();
+  function notifyFrame(frame, activeTabId, ready = false) {
+    const active = frameIsActive(frame, activeTabId);
+    if (!ready && lastActivity.get(frame) === active) return;
+    try {
+      frame.contentWindow.postMessage({type: 'apex:page-visibility', version: 1, active}, '*');
+      lastActivity.set(frame, active);
+    } catch (_) { /* A frame may be navigating or closing. */ }
+  }
+
   function publishPageActivity(activeTabId) {
-    document.querySelectorAll('iframe').forEach(frame => {
-      try {
-        frame.contentWindow.postMessage({
-          type: 'apex:page-visibility',
-          version: 1,
-          active: frameIsActive(frame, activeTabId),
-        }, '*');
-      } catch (_) { /* Cross-origin pages receive the same postMessage when allowed. */ }
-    });
+    for (const frame of document.getElementsByTagName('iframe')) notifyFrame(frame, activeTabId);
   }
 
   function aggregateDomNodes(doc, depth = 0) {
@@ -82,10 +84,10 @@
     if (document.visibilityState === 'visible') report();
   });
   window.addEventListener('message', event => {
-    if (event.data?.type === 'apex:page-ready') {
-      const activeId = typeof tabState === 'object' ? tabState.activeTabId : 'main';
-      publishPageActivity(activeId);
-    }
+    if (event.data?.type !== 'apex:page-ready' || event.origin !== location.origin) return;
+    // A new document needs its initial state even when the iframe was reused.
+    const frame = Array.from(document.getElementsByTagName('iframe')).find(item => item.contentWindow === event.source);
+    if (frame) notifyFrame(frame, typeof tabState === 'object' ? tabState.activeTabId : 'main', true);
   });
   setTimeout(report, 5000);
   setInterval(report, 60000);

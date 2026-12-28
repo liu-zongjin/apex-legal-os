@@ -1,4 +1,4 @@
-// Article HTML remains authoritative. Only local previews are embedded in the
+// Article HTML remains authoritative. Only raster previews are embedded in the
 // temporary DOCX. The original URLs and element attributes never enter its XML.
 const localImage = /^\/api\/article-images\/article-\d+-[0-9a-f]{32}\.(?:png|jpg|webp|gif)$/;
 const maxBytes = 12 * 1024 ** 2;
@@ -22,73 +22,82 @@ async function localRequest(path, options, timeout) {
   }
 }
 
-async function readImage(src) {
+async function readImage(src, source, deadline) {
   if (/^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(src)) {
     if (src.length > maxBytes * 4 / 3 + 32) return;
     const decoded = atob(src.slice(src.indexOf(',') + 1));
+    if (decoded.length > maxBytes) return;
     const bytes = new Uint8Array(decoded.length);
     for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
-    return new Blob([bytes], {type:src.slice(5, src.indexOf(';'))});
+    return createImageBitmap(new Blob([bytes], {type:src.slice(5, src.indexOf(';'))}));
   }
-  const url = new URL(src, location.origin);
-  if (url.origin === location.origin && localImage.test(url.pathname)) {
-    // Never fetch a proxy URL, even when it has the same origin.
-    return localRequest(url.pathname, {}, 5000);
-  }
+  const url = new URL(source?.url || src, location.origin);
+  if (!localHost() || url.origin !== location.origin || url.username || url.password) return;
+  // Only Stella's article upload and bounded image proxy are image sources.
+  // Never request a remote URL or an arbitrary same-origin article link.
+  const proxy = url.pathname === '/proxy/image' && /^https?:\/\//i.test(url.searchParams.get('url'));
+  if (!proxy && !localImage.test(url.pathname)) return;
+  const image = source?.img;
+  if (image?.naturalWidth && image.currentSrc === url.href) return createImageBitmap(image);
+  const timeout = deadline - Date.now();
+  if (timeout <= 0) return;
+  const blob = await localRequest(url.pathname + (proxy ? url.search : ''), {cache:'force-cache'}, Math.min(timeout, 5000));
+  if (blob.size <= maxBytes && /^image\/(?:png|jpe?g|webp|gif|avif)$/i.test(blob.type)) return createImageBitmap(blob);
 }
 
-async function makePreview(img, number, canLoad, bounds) {
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  let placeholder = true, width = 150, height = 32;
-  try {
-    const blob = canLoad && await readImage(img.getAttribute('src') || '');
-    if (blob && blob.size <= maxBytes && /^image\/(?:png|jpe?g|webp|gif)$/i.test(blob.type)) {
-      const bitmap = await createImageBitmap(blob);
-      try {
-        const w = bitmap.width, h = bitmap.height;
-        // Keep an explicit Word display size independent of bitmap resolution.
-        // Imported images without an explicit size still use the paper fit.
-        const px = value => value.endsWith('px') ? parseFloat(value) : 0;
-        const displayWidth = px(img.style.width) || Number(img.getAttribute('width'));
-        const displayHeight = px(img.style.height);
-        if (Number.isFinite(displayWidth) && displayWidth > 0 && displayHeight > 0) {
-          // Fixed CSS sizes from imported web pages can exceed the paper.
-          // Fit the preview only; leave the source intact unless resized.
-          const scale = Math.min(1, bounds.width / displayWidth, bounds.height / displayHeight);
-          width = Math.max(1, displayWidth * scale);
-          height = Math.max(1, displayHeight * scale);
-        } else {
-          const scale = Math.min(1, 530 / w, 680 / h, displayWidth > 0 ? displayWidth / w : 1);
-          width = Math.max(1, Math.round(w * scale));
-          height = Math.max(1, Math.round(h * scale));
-        }
-        canvas.width = Math.min(w, 1060, Math.ceil(width * 2));
-        canvas.height = Math.min(h, 1360, Math.ceil(height * 2));
-        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        placeholder = false;
-      } finally {
-        bitmap.close();
-      }
-    }
-  } catch {
-    // Missing, unsupported and offline images can still round-trip unchanged.
-  }
-  if (placeholder) {
-    width = 150;
-    height = 32;
-    canvas.width = 300;
-    canvas.height = 64;
-    ctx.fillStyle = '#f0f2f5';
-    ctx.fillRect(0, 0, 300, 64);
-    ctx.fillStyle = '#555b66';
-    ctx.font = '26px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`原图 ${number} · 阅读时查看`, 150, 41);
-  }
+async function encodePreview(canvas, width, height, placeholder = false) {
   const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
   if (!png) throw Error('图片预览生成失败，请关闭编辑器后重试。');
   return {bytes:new Uint8Array(await png.arrayBuffer()), width, height, placeholder};
+}
+
+async function makePreview(img, bounds, imageSources, deadline) {
+  const src = img.getAttribute('src') || '';
+  const bitmap = await readImage(src, imageSources?.get(src), deadline);
+  if (!bitmap) return;
+  try {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    let width, height;
+    const w = bitmap.width, h = bitmap.height;
+    // Keep an explicit Word display size independent of bitmap resolution.
+    // Imported images without an explicit size still use the paper fit.
+    const px = value => value.endsWith('px') ? parseFloat(value) : 0;
+    const displayWidth = px(img.style.width) || Number(img.getAttribute('width'));
+    const displayHeight = px(img.style.height);
+    if (Number.isFinite(displayWidth) && displayWidth > 0 && displayHeight > 0) {
+      // Fixed CSS sizes from imported web pages can exceed the paper.
+      // Fit the preview only; leave the source intact unless resized.
+      const scale = Math.min(1, bounds.width / displayWidth, bounds.height / displayHeight);
+      width = Math.max(1, displayWidth * scale);
+      height = Math.max(1, displayHeight * scale);
+    } else {
+      const scale = Math.min(1, Math.min(530, bounds.width) / w, Math.min(680, bounds.height) / h,
+        displayWidth > 0 ? displayWidth / w : 1);
+      width = Math.max(1, Math.round(w * scale));
+      height = Math.max(1, Math.round(h * scale));
+    }
+    canvas.width = Math.min(w, 1060, Math.ceil(width * 2));
+    canvas.height = Math.min(h, 1360, Math.ceil(height * 2));
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return encodePreview(canvas, width, height);
+  } finally {
+    bitmap.close();
+  }
+}
+
+function placeholderPreview(number) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  canvas.width = 300;
+  canvas.height = 64;
+  ctx.fillStyle = '#f0f2f5';
+  ctx.fillRect(0, 0, 300, 64);
+  ctx.fillStyle = '#555b66';
+  ctx.font = '26px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`原图 ${number} · 阅读时查看`, 150, 41);
+  return encodePreview(canvas, 150, 32, true);
 }
 
 function imageRun(number, id, name, {width, height}) {
@@ -105,9 +114,9 @@ function imageRun(number, id, name, {width, height}) {
 
 const equal = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
-export async function articleImages(root, parts, addRelation, bounds) {
+export async function articleImages(root, parts, addRelation, bounds, imageSources) {
   const inert = document.implementation.createHTMLDocument('');
-  const images = root.querySelectorAll('img');
+  const images = Array.from(root.querySelectorAll('img'));
   const runs = new WeakMap(), originals = new Map(), pending = new WeakMap(), uploaded = new Map();
   // Bound preview work for scans and avoid a timeout per image when disconnected.
   const deadline = Date.now() + 10000;
@@ -120,15 +129,23 @@ export async function articleImages(root, parts, addRelation, bounds) {
       parts[key] = new TextEncoder().encode(types.replace('</Types>', '<Default Extension="png" ContentType="image/png"/></Types>'));
     }
   }
-  for (const img of images) {
-    const number = originals.size + 1, name = 'stella-article-' + number;
-    const preview = await makePreview(img, number, remaining > 0 && Date.now() < deadline, bounds);
-    const target = 'media/' + name + '.png';
-    if (preview.placeholder) placeholders++;
-    remaining -= preview.bytes.length;
-    parts['word/' + target] = preview.bytes;
-    originals.set(name, {img:inert.importNode(img, true), ...preview});
-    runs.set(img, imageRun(number, addRelation('image', target), name, preview));
+  // Limit simultaneous decodes and keep relation IDs in document order.
+  for (let start = 0; start < images.length; start += 3) {
+    const group = images.slice(start, start + 3);
+    // A failed fetch or decode must not prevent the other images from loading.
+    const previews = remaining > 0 && Date.now() < deadline
+      ? await Promise.allSettled(group.map(img => makePreview(img, bounds, imageSources, deadline))) : [];
+    for (const [i, img] of group.entries()) {
+      const number = start + i + 1, name = 'stella-article-' + number;
+      const picture = previews[i]?.value;
+      const preview = picture && picture.bytes.length <= remaining ? picture : await placeholderPreview(number);
+      const target = 'media/' + name + '.png';
+      if (preview.placeholder) placeholders++;
+      remaining -= preview.bytes.length;
+      parts['word/' + target] = preview.bytes;
+      originals.set(name, {img:inert.importNode(img, true), ...preview});
+      runs.set(img, imageRun(number, addRelation('image', target), name, preview));
+    }
   }
 
   function drawing(img) {

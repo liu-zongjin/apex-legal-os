@@ -401,6 +401,22 @@ class MingsiChapterServiceTests(unittest.TestCase):
         self.assertEqual(selected["file_item"], {"commondataid": "3790", "commondataname": "所函"})
         self.assertTrue(selected["file_item_fallback"])
 
+    def test_quick_project_optional_only_for_non_business(self):
+        client = FakeMingsiClient()
+        submit = self._service(client).routes["/api/mingsi-chapters/quick-submit"]
+        fields = dict(project_id="", project_name="", department_id="", copies=1, remark="",
+                      files=[UploadFile(file=io.BytesIO(b"test"), filename="材料.pdf")])
+        with self.assertRaises(HTTPException) as error:
+            asyncio.run(submit(category_id="BIG-OTHER", subtype_id="SMALL-SUOHAN", **fields))
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertIsNone(client.uploaded)
+        result = asyncio.run(submit(category_id="BIG-NON-BUSINESS", subtype_id="SMALL-SUOHAN-NON-BUSINESS", **fields))
+        self.assertEqual(result["status"], "approved")
+        entity = next(data["epmsChapterEntity"] for path, data, *_ in client.calls if path == "/case/chapter/saveChapter")
+        self.assertEqual(entity["caseid"], "")
+        self.assertEqual(entity["departmentid"], "dept-1")
+        self.assertNotIn("/case/chapter/getChapterListPage", [call[0] for call in client.calls])
+
     def test_quick_submit_uploads_selected_type_and_approves(self):
         client = FakeMingsiClient()
         app = self._service(client)

@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <script src="/static/native-overlay-stability.js?v=2026121401"></script>
-  <script defer src="/static/apex-platform.js?v=2026102001"></script>
+  <script src="/static/native-overlay-stability.js?v=99cb66cf8ca755e7"></script>
+  <script defer src="/static/apex-platform.js?v=cf640bb11fbc130f"></script>
   <script defer src="/static/apex-windows-updates.js?v=20261130source"></script>
   <script defer src="/static/apex-windows-statistics.js?v=2026112102"></script>
   <meta charset="UTF-8" />
@@ -24,10 +24,10 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=f54510b2f4123784" />
+  <link rel="stylesheet" href="/static/style.min.css?v=327ec7920a35be5b" />
   <link rel="stylesheet" href="/static/apex-attachment-preview.css?v=9441b49f41a850a3" />
   <script defer src="/static/apex-attachment-preview.js?v=8c066ba92bb345b4"></script>
-  <link rel="stylesheet" href="/static/work-sidebar.css?v=20261217nav1" />
+  <link rel="stylesheet" href="/static/work-sidebar.css?v=e617003a5e90e9c2" />
   <link rel="stylesheet" href="/static/home-workbench.css?v=d9eadd78575223b4" />
   <link rel="stylesheet" href="/static/article-tables.css?v=2026102801" />
   <link rel="stylesheet" href="/static/user-memory.css?v=2026121801" />
@@ -252,8 +252,8 @@
   <link rel="stylesheet" href="/static/workbuddy-entry.css?v=1ae5a31c86bdeea4">
   <script defer src="/static/workbuddy-entry.js?v=c31fcd1f7db47004"></script>
   <script defer src="/static/mobile-layout.js?v=2026122703" data-page="index" data-sheet="workspace"></script>
-  <link rel="stylesheet" href="/static/mobile-install.css?v=b413c31402083ec7">
-  <script defer src="/static/mobile-install.js?v=5b87a87cc5da36c4"></script>
+  <link rel="stylesheet" href="/static/mobile-install.css?v=a7f2c2774e70c8f1">
+  <script defer src="/static/mobile-install.js?v=0d9739995e40ca77"></script>
 </head>
 <body class="main-tab-active">
   <!-- 阅读页和详情浮窗共用同一套图标，选中态继承按钮颜色。 -->
@@ -2965,6 +2965,17 @@
                 <span class="settings-switch-thumb" aria-hidden="true"></span>
               </button>
             </div>
+            <div class="phone-sync-card phone-sync-duration" data-settings-search="手机同步 · 设备授权期限 永久 360 天 90 天">
+              <div>
+                <strong>设备授权期限</strong>
+                <p id="phone-sync-duration-note">适用于所有设备。限期授权从修改或新绑定时起算。</p>
+              </div>
+              <div class="backup-choice" id="phone-sync-duration" role="group" aria-label="设备授权期限" aria-describedby="phone-sync-duration-note">
+                <button type="button" data-days="0" disabled>永久</button>
+                <button type="button" data-days="360" disabled>360 天</button>
+                <button type="button" data-days="90" disabled>90 天</button>
+              </div>
+            </div>
             <div id="phone-sync-authorized" hidden>
               <h3>已绑定设备 <span id="phone-sync-count"></span></h3>
               <div class="phone-sync-card">
@@ -3752,7 +3763,7 @@
   <script defer src="/static/case-folder-settings.js?v=1"></script>
   <script defer src="/static/task-result-storage.js?v=2ca07403d779c1a2"></script>
   <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
-  <script defer src="/static/home-workbench.js?v=572eb40404c2aec3"></script>
+  <script defer src="/static/home-workbench.js?v=2b30b9d266455cee"></script>
   <script defer src="/static/mail-cache.js?v=1"></script>
   <script src="/static/apex-feature-loader.js?v=dc8ea47c0f303b73"></script>
   <script src="/static/ask-reasoning-slider.js?v=20261217depth1"></script>
@@ -3770,13 +3781,13 @@
   <script defer src="/static/task-center-settings.js?v=1f61159f3f6bd3a9"></script>
   <script defer src="/static/workbuddy-settings.js?v=c613fd9ec46a5d25"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=8d5f7a9ce279bdfb"></script>
+  <script src="/static/app-bootstrap.js?v=23919b05e46894be"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=770bee2d6eac7d66"></script>
   <script src="/static/sidebar-directory.js?v=71207cd5fb2a5a5d"></script>
   <script defer src="/static/vendor/gsap-3.12.7.min.js"></script>
-  <script defer src="/static/work-sidebar.js?v=2026122702"></script>
-  <script src="/static/apex-performance.js?v=20261212articlereader"></script>
+  <script defer src="/static/work-sidebar.js?v=a0987d176c03d162"></script>
+  <script src="/static/apex-performance.js?v=080313742de866ec"></script>
   <script>
     // A link opened outside the embedded manual needs a ready workspace.
     if (new URLSearchParams(location.search).has('manual')) {
@@ -3792,7 +3803,7 @@
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell && document.documentElement.dataset.phoneSync !== 'lan') {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=652', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=658', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

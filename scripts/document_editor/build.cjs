@@ -11,7 +11,7 @@ const outdir = path.resolve(__dirname, '../../frontend/document-editor');
 const wordIndent = {
   name: 'word-character-indents',
   setup(builder) {
-    let patched = false;
+    let patched = false, indentWriter = false;
     builder.onLoad({filter:/[/\\]@docx-editor\.dev[/\\]core[/\\]dist[/\\]chunk-SJMBL5PZ\.js$/}, ({path:file}) => {
       const src = fs.readFileSync(file, 'utf8');
       const before = 'p=rg(u),g=0,h=0;if(r)g=r.indent.hanging,h=r.indent.firstLine;else for(let F of u)';
@@ -21,16 +21,39 @@ const wordIndent = {
         return Je(run?Ti(run,f,(base,direct)=>On(base,direct,n)):[...f,...m]).fontSizePt;
       }),p=rg(lengths),g=0,h=0;if(r)g=r.indent.hanging,h=r.indent.firstLine;else for(let F of lengths)`;
       const helper = JSON.stringify(path.join(__dirname,'character-indents.js'));
+      const linePolicy = 'return {props:u,indent:y,available:';
+      if (src.split(linePolicy).length !== 2) throw Error('Review paragraph end punctuation defaults.');
       patched = true;
-      return {contents:'import {characterIndents} from '+helper+';\n'+src.replace(before, after), loader:'js'};
+      const bold = 'function NUe(e,t){return e.bold===\ntrue&&!CC(t)}';
+      const settings = 'let u=t?.eastAsianSpacing===false;';
+      const gap = 'let s=n.settings?.balancedWidths===true?(UC(e.style,r)??NaN)/2:';
+      if ([bold,settings,gap].some(anchor=>src.split(anchor).length!==2)) throw Error('Review font advances and Chinese line breaks.');
+      const withPolicy = src.replace(linePolicy, 'return {props:chineseLineEnd(u,e),indent:y,available:')
+        .replace(bold, 'function NUe(e,t){return e.bold===true&&!fixedAdvance(e.fontFamily)&&!CC(t)}')
+        // Mirror the quarter-em gap before Latin text at its trailing edge.
+        // A localized font alias may have no entry in the average-width table.
+        .replace(gap, 'if(!n.settings?.balancedWidths&&fixedAdvance(e.style.fontFamily))return e.style.fontSizePt/4;'+gap)
+        .replace(settings, 'if(strictLineEnd(e,t))a=false;'+settings);
+      return {contents:'import {characterIndents,chineseLineEnd,fixedAdvance,strictLineEnd} from '+helper+';\n'+withPolicy.replace(before, after), loader:'js'};
+    });
+    // A nonzero first-line indent paired with hanging="0" renders
+    // flush left in the desktop proof. They are mutually exclusive. Change
+    // only the authoring command, never rewrite untouched imported XML.
+    builder.onLoad({filter:/[/\\]@docx-editor\.dev[/\\]core[/\\]dist[/\\]chunk-IPZ5QBLV\.js$/}, ({path:file}) => {
+      const src = fs.readFileSync(file, 'utf8');
+      const before = 't>=0?(n.firstLine=String(t),n.hanging="0"):(n.hanging=String(-t),n.firstLine="0")';
+      if (src.split(before).length !== 2) throw Error('Review the DOCX special indent command.');
+      indentWriter = true;
+      return {contents:src.replace(before,
+        't>=0?(n.firstLine=String(t),t===0?n.hanging="0":delete n.hanging):(n.hanging=String(-t),delete n.firstLine)'),loader:'js'};
     });
     builder.onEnd(() => {
-      if (!patched) throw Error('The DOCX layout integration was not applied.');
+      if (!patched || !indentWriter) throw Error('The DOCX layout integration was not applied.');
     });
   },
 };
-// The 2.46.0 packaged shell mounts its public Toolbar without forwarding
-// children. Expose just that prop so the host can use Toolbar.Slot in place.
+// The packaged shell has no toolbar renderer. Keep the vendor fallback while
+// the document loads, then compose its public Toolbar within the editor context.
 const toolbarSlots = {
   name: 'word-toolbar-slots',
   setup(builder) {
@@ -42,7 +65,7 @@ const toolbarSlots = {
         throw Error('Check the DOCX toolbar integration after dependency changes.');
       }
       patched = true;
-      return {contents:src.replace(before,'jsx(Wc,{t:ve,writeLockStatus:Be===false,children:t.toolbarChildren})'),loader:'js'};
+      return {contents:src.replace(before,'t.toolbarChildren??'+before),loader:'js'};
     });
     builder.onEnd(() => {
       if (!patched) throw Error('The DOCX toolbar integration was not applied.');

@@ -251,14 +251,25 @@ def create_router(
             raise HTTPException(status_code=400, detail="笔记内容不能为空")
         stored_anchor = _encode_note_selection_anchor(selection_anchor)
         conn = get_db()
-        now = datetime.datetime.now().isoformat()
-        cursor = conn.execute(
-            "INSERT INTO notes (article_id, content, selected_text, selection_anchor, created_at) VALUES (?, ?, ?, ?, ?)",
-            (article_id, content, selected_text, stored_anchor, now)
-        )
-        conn.commit()
-        note_id = cursor.lastrowid
-        conn.close()
+        try:
+            source = (_decode_note_selection_anchor(stored_anchor) or {}).get("word_comment")
+            if isinstance(source, str) and source:
+                # Serialize collection from two open tabs. Do not conflate
+                # identically worded comments on different ranges.
+                conn.execute("BEGIN IMMEDIATE")
+                for row in conn.execute("SELECT id,selection_anchor FROM notes WHERE article_id=?", (article_id,)):
+                    anchor = _decode_note_selection_anchor(row["selection_anchor"]) or {}
+                    if anchor.get("word_comment") == source:
+                        return {"id": row["id"], "already_collected": True}
+            now = datetime.datetime.now().isoformat()
+            cursor = conn.execute(
+                "INSERT INTO notes (article_id, content, selected_text, selection_anchor, created_at) VALUES (?, ?, ?, ?, ?)",
+                (article_id, content, selected_text, stored_anchor, now)
+            )
+            conn.commit()
+            note_id = cursor.lastrowid
+        finally:
+            conn.close()
         return {
             "id": note_id,
             "content": content,

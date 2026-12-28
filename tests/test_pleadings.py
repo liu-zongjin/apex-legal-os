@@ -917,6 +917,91 @@ class DraftTests(unittest.TestCase):
         self.assertEqual([Path(row["sample_copy"]).read_bytes() for row in data["items"]],[first,second])
         self.finish(job,plan="分别起草上诉状和答辩状")
 
+    def _remounted_draft(self, *, legacy=False):
+        from backend import case_folder_native, task_case_scope
+        # Supply a verified locator even on hosts without native bookmarks.
+        with self.app.get_db() as conn:
+            conn.execute("UPDATE case_manager_folder_bindings SET native_locator='volume-a', "
+                         "updated_at='2001-01-01 00:00:00' WHERE case_id=1")
+        match = patch.object(case_folder_native, "matches", return_value=True)
+        match.start()
+        self.addCleanup(match.stop)
+        job = self.start(["defence"])
+        self.read(job)
+        info = self.finish(job, documents=[dict(kind="defence", text="请核对合同。")])
+        self.assertTrue(info["saved"], info.get("save_error"))
+        path, = (self.root / "data/pleading-versions").glob("*/1/" + info["id"] + ".json")
+        if legacy:
+            record = json.loads(path.read_bytes())
+            record.pop("folder_identity", None)
+            path.write_text(json.dumps(record), encoding="utf-8")
+        stat_version = task_case_scope._stat_version
+        def remounted(stat):
+            return (stat.st_dev + 3, *stat_version(stat)[1:])
+        change = patch.object(task_case_scope, "_stat_version", remounted)
+        change.start()
+        self.addCleanup(change.stop)
+        self.assertNotEqual(task_case_scope.binding(self.app.get_db, 1), self.ctx["binding"])
+        return info, path, self.root / info["destination"] / info["documents"]["defence"]["file"]
+
+    def test_legacy_draft_after_remount_loads_latest_and_keeps_originals(self):
+        info, record, doc = self._remounted_draft(legacy=True)
+        before = record.read_bytes(), doc.read_bytes()
+        request = dict(case_id=1, version_id=info["id"])
+        self.assertEqual(self.post("pleading-load", latest=True, **request)["id"], info["id"])
+        original, digest = self.editor_copy("defence", **request)
+        self.assertEqual(original, before[1])
+        edited = sample("律师核定的版本。")
+        saved = self.post("pleading-revise", replacement="defence", editor_sha256=digest,
+                          blob=base64.b64encode(edited).decode(), **request)
+        self.assertEqual(self.post("pleading-load", latest=True, **request)["id"], saved["id"])
+        self.assertEqual(self.editor_copy("defence", case_id=1, version_id=saved["id"])[0], edited)
+        self.assertEqual((record.read_bytes(), doc.read_bytes()), before)
+
+    def test_legacy_remount_requires_original_files_and_no_later_rebind(self):
+        from backend.case_automation import bind_case_folder
+        from backend import pleading_files
+        info, _, doc = self._remounted_draft(legacy=True)
+        request = dict(case_id=1, version_id=info["id"])
+        original = doc.read_bytes()
+        doc.write_bytes(sample("改动过的旧稿。"))
+        self.post("pleading-load", status=409, **request)
+        doc.write_bytes(original)
+        with patch.object(pleading_files, "digest", side_effect=PermissionError):
+            self.post("pleading-load", status=409, **request)
+        other = self.root / "另一案件"
+        shutil.copytree(doc.parent, other / info["destination"])
+        digest = pleading_files.digest
+
+        def rebind_during_read(path):
+            bind_case_folder(self.app.get_db, 1, str(other), other, other.stat())
+            return digest(path)
+
+        with patch.object(pleading_files, "digest", side_effect=rebind_during_read) as checking:
+            self.post("pleading-load", status=409, **request)
+            checking.assert_called_once_with(doc)
+        # The same bytes and relative names copied to a newly bound root are insufficient.
+        self.post("pleading-load", status=409, **request)
+
+    def test_legacy_remount_without_native_identity_stays_closed(self):
+        info, _, _ = self._remounted_draft(legacy=True)
+        with self.app.get_db() as conn:
+            conn.execute("UPDATE case_manager_folder_bindings SET native_locator=NULL WHERE case_id=1")
+        with patch("backend.case_folder_native.capture", return_value=None):
+            self.post("pleading-load", case_id=1, version_id=info["id"], status=409)
+
+    def test_saved_draft_after_remount_keeps_manual_edits_and_rejects_other_binding(self):
+        info, record, doc = self._remounted_draft()
+        request = dict(case_id=1, version_id=info["id"])
+        edited = sample("外部程序手改。")
+        doc.write_bytes(edited)
+        self.assertEqual(self.editor_copy("defence", **request)[0], edited)
+        self.assertNotIn("folder_identity", self.post("pleading-load", **request))
+        self.assertNotIn("volume-a", record.read_text(encoding="utf-8"))
+        with self.app.get_db() as conn:
+            conn.execute("UPDATE case_manager_folder_bindings SET native_locator='volume-b' WHERE case_id=1")
+        self.post("pleading-load", status=409, **request)
+
     def test_output_rename_during_drafting_keeps_sources_and_saves_to_current_folder(self):
         from backend.case_automation import save_case_folder_names
         self.pdf = self.root / "合同.txt"

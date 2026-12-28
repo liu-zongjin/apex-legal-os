@@ -501,6 +501,57 @@ body.dark-mode .body-web-import.body-web-palette {
   padding: var(--apex-space-3);
 }
 
+/* Reflow only on confirmed or previewed text paths. Source tables, images,
+   links, highlights and native lists keep their own formatting. */
+div.body-ai-flow:is(.body-web-import,.body-web-block) {
+  display: block !important; width: auto !important; max-width: 100% !important;
+  height: auto !important; max-height: none !important; margin: 0 !important; padding: 0 !important;
+  border: 0 !important; background: transparent !important; color: inherit !important;
+  font: inherit !important; letter-spacing: inherit !important; text-indent: 0 !important;
+  text-align: start !important; white-space: normal !important;
+}
+.body-ai-layout { overflow-wrap: anywhere; }
+.body-ai-layout :is(span, font, b, strong, i, em, a, mark) {
+  font-size: inherit !important; line-height: inherit !important; letter-spacing: inherit !important;
+  font-family: inherit !important; white-space: normal !important;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) .body-ai-layout:is(h2,h3) {
+  margin: 1.55em 0 .65em; font-weight: 700; line-height: 1.55; color: inherit;
+  text-align: start; text-indent: 0; text-wrap: pretty; font-size: 1.2em;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) h3.body-ai-layout {
+  margin-top: 1.2em; font-size: 1.065em; color: var(--kb-theme-ink);
+}
+.body-ai-layout:is(h2,h3) :is(span, font, b, strong):not([style*="background"]) {
+  color: inherit !important; font-weight: inherit !important;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) h2.body-ai-layout:first-child:has(+ .body-ai-caption) {
+  text-align: center; margin-top: 0; font-size: 1.4em;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-layout:is(.body-ai-caption,.body-ai-meta) {
+  font-size: .875em; color: var(--apex-text-secondary); text-indent: 0; text-align: center; line-height: 1.6;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-layout.body-ai-meta { text-align: end; }
+:is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-layout {
+  margin: 0 0 .9em; text-indent: 0; line-height: 1.9; text-align: justify;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-layout.body-list-item {
+  padding-inline-start: 1.5em; text-indent: -1.5em; margin-bottom: .45em;
+}
+.body-ai-flow .body-web-table :is(td,th) p:last-child { margin: 0; }
+body.dark-mode .body-ai-flow.body-web-palette .body-web-table :is(table,thead,tbody,tr,td,th,p,span):not([style*="background"]) {
+  color: inherit !important;
+  border-color: var(--border) !important;
+}
+body.dark-mode .body-ai-flow.body-web-palette .body-web-table :is(td,th):not([style*="background"]) {
+  background-color: var(--apex-surface-muted);
+}
+body.dark-mode .body-ai-layout:is(.body-ai-caption,.body-ai-meta) span:not([style*="background"]),
+body.dark-mode .body-ai-layout :is(span,font):is([style*="color:rgba(0, 0, 0"],[style*="color:rgb(0, 0, 0)"],[style*="color: rgb(0, 0, 0)"]):not([style*="background"]) {
+  color: inherit !important;
+}
+body.dark-mode .body-ai-layout :is(span,font)[style*="background-color"] { color: #1e293b; }
+
 .article-law-info{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
 .article-law-badge{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border:1px solid var(--border);border-radius:6px;background:var(--bg-secondary);color:var(--text-secondary);font-size:11px;font-weight:600;white-space:nowrap}
 .article-law-kind{background:var(--accent);border-color:var(--accent);color:#fff}

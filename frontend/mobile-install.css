@@ -1,5 +1,5 @@
 /* Only the mobile browser entry creates these controls. */
-#mobile-install-banner, #mobile-install-sheet {
+#mobile-install-banner, #mobile-install-sheet, #mi-approval {
   box-sizing: border-box;
   background: var(--apex-surface-solid);
   color: var(--apex-text);
@@ -61,7 +61,53 @@
   border-radius: 26px;
   box-shadow: var(--apex-shadow-float);
 }
-#mobile-install-sheet::backdrop { background: rgb(10 15 25 / 32%); }
+#mobile-install-sheet::backdrop, #mi-approval::backdrop { background: rgb(10 15 25 / 32%); }
+#mi-approval {
+  margin: auto;
+  width: min(372px, calc(100% - 32px));
+  padding: var(--apex-space-5);
+  border-radius: var(--apex-radius-xl);
+  box-shadow: var(--apex-shadow-float);
+}
+#mi-approval h2 { margin: 0; font-size: 18px; }
+#mi-approval p { margin: var(--apex-space-3) 0; font-size: 14px; color: var(--apex-text-secondary); }
+#mi-approval strong {
+  display: block;
+  padding: var(--apex-space-3);
+  border-radius: var(--apex-radius-lg);
+  text-align: center;
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .16em;
+}
+#mi-approval div { display: flex; gap: var(--apex-space-3); margin-top: var(--apex-space-4); }
+#mi-approval button {
+  flex: 1;
+  min-height: 46px;
+  border-radius: var(--apex-radius-lg);
+  border: 0;
+  font: 600 15px var(--apex-font-sans);
+  background: var(--kb-theme-primary);
+  color: white;
+}
+#mi-approval button:first-child:not(:only-child), #mi-approval strong {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+}
+#mi-approval button:disabled { opacity: .55; }
+#mobile-install-sheet .mi-example {
+  display: flex;
+  gap: var(--apex-space-2);
+  align-items: center;
+  padding: var(--apex-space-2) var(--apex-space-3);
+  margin-block: var(--apex-space-1);
+  border-radius: var(--apex-radius-md);
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  font-size: 14px;
+}
+#mobile-install-sheet .mi-example svg { flex: none; margin-left: auto; }
+#mobile-install-sheet .mi-example span { margin-left: auto; font-weight: 650; }
 #mobile-install-sheet .mi-heading { display: flex; align-items: center; gap: var(--apex-space-3); }
 #mobile-install-sheet h2 { font: 680 clamp(16px,4.6vw,20px)/1.4 var(--apex-font-sans); margin: 0; }
 #mobile-install-sheet h2[tabindex="-1"]:focus { outline: none; }

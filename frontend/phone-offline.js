@@ -12,6 +12,7 @@
   const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('stella-phone') : null;
   let workspace = page.workspace, db, stopped = false, syncing = false, nextSync, expiryTimer, refreshIndex = true;
+  let reading, resumePending = false;
   const storeName = 'records';
   const expired = () => new Error('授权已到期，请连接电脑重新扫码。');
   function openDb() {
@@ -38,10 +39,11 @@
         if (init && !standalone) {
           if (active?.workspace !== workspace) active = { workspace, savedAt: 0, cases: [] };
           active.until = Number(page.until);
+          active.phoneName = page.phoneName;
           store.put(active, 'active');
         }
         if (init && standalone) workspace = active?.workspace;
-        if (!active || active.workspace !== workspace || !(active.until > Date.now() / 1000)) {
+        if (!active || active.workspace !== workspace || !(active.until === 0 || active.until > Date.now() / 1000)) {
           failed = expired();
           tx.abort();
           return;
@@ -69,6 +71,7 @@
           watchExpiry();
         }
         model.savedAt = active.savedAt;
+        model.phoneName = active.phoneName;
         model.pending = outbox.pending;
         model.hasDetails = active.cases.every(item => item.details);
         const items = new Map(active.cases.map(item => [item.id, item]));
@@ -111,11 +114,21 @@
     clearTimeout(nextSync);
     if (!stopped && !document.hidden) nextSync = setTimeout(sync, delay);
   }
-  // Authorization can expire before the next sync or during an in-flight
-  // request. A 90-day grant exceeds the browser's signed 32-bit timer range.
+  function resume() {
+    if (stopped || document.hidden || !model.ready) return;
+    watchExpiry();
+    refreshIndex = true;
+    if (syncing) {
+      // A suspended GET can block the new network for its entire timeout.
+      // Let a submitted write finish and process its receipt exactly once.
+      resumePending = true;
+      reading?.abort();
+    } else schedule();
+  }
+  // Zero means permanent. Timed grants exceed the browser's 32-bit timer range.
   function watchExpiry() {
     clearTimeout(expiryTimer);
-    if (stopped || !model.ready) return;
+    if (stopped || !model.ready || model.until === 0) return;
     const remaining = model.until * 1000 - Date.now();
     if (remaining <= 0) {
       // Another window may have renewed this workspace in the meantime.
@@ -131,14 +144,18 @@
       if (doc?.activeElement?.matches('input,textarea,select,[contenteditable=true]') ||
           doc?.querySelector('dialog[open],.modal-overlay.open,.modal-overlay.show,.drawer.show')) return;
     }
-    view.open('cases');
+    view.open('cases', true);
   }
   function disconnected() {
     const transition = model.connected;
     model.connected = false;
     if (!model.ready || stopped) return;
     draw();
-    if (transition) showOfflineCases();
+    if (transition) {
+      showOfflineCases();
+      // Cellular data can stay up during a Wi-Fi change, with no online event.
+      schedule(2000);
+    }
   }
   async function revoke() {
     if (stopped) return;
@@ -162,16 +179,25 @@
   }
 
   async function request(path, item) {
-    const response = await fetch('/api/phone-sync/' + path, {
-      cache: 'no-store', credentials: 'same-origin', method: item ? 'POST' : 'GET',
-      headers: {'X-Stella-Workspace': workspace, 'Content-Type': 'application/json'},
-      body: item && JSON.stringify({ id: item.id, kind: item.kind, data: item.data }),
-      signal: AbortSignal.timeout(item ? 95000 : path === 'index' ? 30000 : 5000),
-    });
-    if (response.status === 401) { await revoke(); throw expired(); }
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(result.detail || '电脑暂未确认，稍后自动重试。'), {status: response.status});
-    return result;
+    const controller = new AbortController();
+    if (!item) reading = controller;
+    const timeout = setTimeout(() => controller.abort(), item ? 95000 : path === 'index' ? 30000 : 5000);
+    try {
+      const response = await fetch('/api/phone-sync/' + path, {
+        cache: 'no-store', credentials: 'same-origin', method: item ? 'POST' : 'GET',
+        headers: {'X-Stella-Workspace': workspace, 'Content-Type': 'application/json'},
+        body: item && JSON.stringify({ id: item.id, kind: item.kind, data: item.data }),
+        signal: controller.signal,
+      });
+      if (response.status === 401) { await revoke(); throw expired(); }
+      const result = await response.json().catch(() => ({}));
+      if (controller.signal.aborted) throw controller.signal.reason;
+      if (!response.ok) throw Object.assign(new Error(result.detail || '电脑暂未确认，稍后自动重试。'), {status: response.status});
+      return result;
+    } finally {
+      clearTimeout(timeout);
+      reading = null;
+    }
   }
 
   async function send(op) {
@@ -210,10 +236,20 @@
     return true;
   }
 
+  async function updateGrant(status) {
+    if (!model.ready || !status || status.workspace !== workspace ||
+        !Number.isSafeInteger(status.until) || status.until < 0 || status.until === model.until) return;
+    await transaction((_, active) => {
+      active.until = status.until;
+      return 'index';
+    });
+  }
+
   async function sync() {
     if (!model.ready || stopped || syncing || document.hidden) return;
-    if (model.until <= Date.now() / 1000) return watchExpiry();
+    if (model.until !== 0 && model.until <= Date.now() / 1000) return watchExpiry();
     syncing = true;
+    resumePending = false;
     let completed = 0;
     try {
       const status = await request('changes');
@@ -222,6 +258,7 @@
         model.error = '当前地址对应另一台电脑。请连接原电脑，待同步资料已保留。';
         return disconnected();
       }
+      await updateGrant(status);
       if (!model.connected) refreshIndex = true;
       model.connected = true;
       model.error = '';
@@ -230,7 +267,7 @@
       // Defer web fetches until local records are safe. A failed case gates
       // only its own children. No unrelated records wait for conflict review.
       const attempted = new Set();
-      while (!document.hidden && !stopped) {
+      while (!document.hidden && !stopped && !resumePending) {
         const ready = model.pending.filter(op => !op.blocked && !(op.retryAt > Date.now()) &&
           !attempted.has(op.id) && typeof op.data.case_id !== 'string');
         const op = ready.find(item => item.kind !== 'link') || ready[0];
@@ -238,6 +275,7 @@
         attempted.add(op.id);
         if (await send(op)) completed++;
       }
+      if (resumePending) return;
       if (refreshIndex || Date.now() - model.savedAt > 300000) {
         refreshIndex = false;
         const { cases } = await request('index');
@@ -248,8 +286,9 @@
           return 'index';
         });
       }
+      if (!stopped && !resumePending) view.reconnected();
     } catch (error) {
-      if (stopped) return;
+      if (stopped || resumePending) return;
       refreshIndex = true;
       if (error.name === 'QuotaExceededError') model.error = '手机储存空间不足，未更新离线资料。';
       else if (error.status) model.error = error.message;
@@ -264,7 +303,7 @@
         draw();
         const immediate = model.connected && !model.error && (refreshIndex ||
           model.pending.some(op => !op.blocked && !(op.retryAt > Date.now()) && typeof op.data.case_id !== 'string'));
-        schedule(immediate ? 200 : !model.connected ? 5000 : standalone || model.pending.length ? 15000 : 300000);
+        schedule(resumePending ? 0 : immediate ? 200 : !model.connected ? 5000 : standalone || model.pending.length ? 15000 : 300000);
       }
     }
   }
@@ -317,7 +356,8 @@
   window.StellaOffline = {
     add, retry, remove, rename, revoke, disconnected,
     get offline() { return !model.connected; },
-    changed(areas) {
+    changed(areas, status) {
+      void updateGrant(status).catch(() => schedule());
       if (areas.includes('cases')) refreshIndex = true;
       if (refreshIndex || !model.connected) schedule(400);
     },
@@ -347,11 +387,11 @@
     if (event.data.action === 'revoked') void revoke();
     else transaction().catch(() => revoke());
   };
-  window.addEventListener('online', () => schedule());
+  window.addEventListener('online', resume);
+  navigator.connection?.addEventListener('change', resume);
+  window.addEventListener('focus', () => { if (!model.connected) resume(); });
   window.addEventListener('offline', disconnected);
-  window.addEventListener('pageshow', e => { if (e.persisted) schedule(); });
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) { watchExpiry(); refreshIndex = true; schedule(); }
-  });
+  window.addEventListener('pageshow', e => { if (e.persisted) resume(); });
+  document.addEventListener('visibilitychange', resume);
   void prepare();
 })();

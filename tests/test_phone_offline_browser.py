@@ -28,9 +28,11 @@ class PhoneOfflineBrowser(unittest.TestCase):
         path = url.path
         if path in ("/", "/phone-offline") or (path == "/case-manager" and not self.peer):
             html = (FRONTEND / "phone-offline.html").read_text(encoding="utf-8")
-            if path == "/":
+            if path == "/" and not getattr(self, "cached_root", False):
                 until = getattr(self, "until", int(time.time()) + 3600)
                 html = html.replace("data-offline-shell", f'data-workspace="{WORKSPACE}" data-until="{until}"')
+                if hasattr(self, "phone_name"):
+                    html = html.replace('data-phone-sync="lan"', f'data-phone-sync="lan" data-phone-name="{self.phone_name}"')
             return route.fulfill(body=html, content_type="text/html")
         if path.startswith("/static/") and Path(path).name in {
             "phone-offline.css", "phone-offline-ui.js", "phone-offline.js", "phone-sync-refresh.js",
@@ -94,6 +96,29 @@ class PhoneOfflineBrowser(unittest.TestCase):
         if disconnect:
             self.peer = None
         return page
+
+    def test_authorization_changes_reach_the_offline_snapshot_without_reloading(self):
+        from playwright.sync_api import expect
+
+        self.until = int(time.time()) + 60
+        page = self.cached_phone()
+        page.route("**/phone-pair", lambda r: r.fulfill(content_type="text/html", body="<p>Pair</p>"))
+        update = """status => window.StellaOffline.changed([], status)"""
+        check = """async until => new Promise(resolve => {
+          const db = indexedDB.open('stella-phone-offline');
+          db.onsuccess = () => {
+            const active = db.result.transaction('records').objectStore('records').get('active');
+            active.onsuccess = () => { db.result.close(); resolve(active.result?.until === until); };
+          };
+        })"""
+        page.evaluate(update, {"workspace": WORKSPACE, "until": 0})
+        page.wait_for_function(check, arg=0)
+        page.clock.fast_forward(61000)
+        expect(page.locator("#po-cases [data-case-id]")).to_have_count(2)
+        page.evaluate(update, {"workspace": WORKSPACE, "until": self.until + 20})
+        page.wait_for_function(check, arg=self.until + 20)
+        page.clock.fast_forward(21000)
+        expect(page).to_have_url(ORIGIN + "/phone-pair")
 
     def test_open_case_list_expires_even_when_the_next_sync_is_minutes_away(self):
         from playwright.sync_api import expect
@@ -205,6 +230,79 @@ class PhoneOfflineBrowser(unittest.TestCase):
         page.route("**/api/phone-sync/index", index)
         page.evaluate("window.dispatchEvent(new Event('online'))")
         expect(page.locator("#po-cases")).to_contain_text("电脑新修改的案件")
+
+    def test_reconnect_without_online_event_or_long_poll_reply(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone(disconnect=False)
+        view = page.locator("#phone-offline-view")
+        view.locator("[data-action=close]").click()
+        # A Wi-Fi handover may leave the previous long poll hanging. Safari
+        # need not send an online event when cellular data remains available.
+        held = []
+        page.route("**/api/phone-sync/changes?*", lambda route: held.append(route))
+        page.evaluate("window.dispatchEvent(new Event('offline'))")
+        expect(view).to_be_visible()
+        expect(page.locator("#phone-offline-entry")).to_have_attribute("data-offline", "false", timeout=4500)
+        expect(view).to_be_hidden()
+        self.assertTrue(held)
+        for route in held:
+            route.abort()
+
+    def test_cached_ip_entry_offers_only_the_named_homepage_without_pending_work(self):
+        from playwright.sync_api import expect
+
+        self.phone_name = "work-mac.local"
+        page = self.cached_phone()
+        page.goto(ORIGIN + "/phone-offline?case_id=0")
+        hint = page.locator("#po-address")
+        expect(hint.locator("a")).to_have_attribute("href", "https://work-mac.local/")
+        expect(hint.locator("a")).to_have_attribute("rel", "noreferrer noopener")
+        self.assertTrue(hint.evaluate("el => el.scrollWidth <= el.clientWidth"))
+        page.evaluate("StellaOffline.add('todo', {title:'现场补记', case_id:7})")
+        expect(hint.locator("a")).to_have_count(0)
+        expect(hint).to_contain_text("先在原网络完成待同步")
+        self.assertFalse(self.posts)
+
+    def test_reconnect_restores_idle_home_screen_only_after_sync(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone()
+        self.cached_root = True
+        page.goto(ORIGIN)
+        expect(page.locator("#po-status")).to_contain_text("电脑离线")
+        page.evaluate("StellaOffline.add('todo', {title:'待同步任务', case_id:7})")
+        expect(page.locator("#po-count")).to_have_text("1")
+        self.peer, self.cached_root = WORKSPACE, False
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        expect(page.locator("#phone-offline-entry")).to_be_visible()
+        expect(page.locator("#phone-offline-view")).to_be_hidden()
+        self.assertEqual([op["kind"] for op in self.posts], ["todo"])
+
+    def test_foreground_replaces_stalled_index_and_keeps_open_draft(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone(disconnect=False)
+        view = page.locator("#phone-offline-view")
+        view.locator("[data-action=new-case]").click()
+        field = view.locator("form[data-kind=case] [name=title]")
+        field.fill("未提交的内容")
+        held = []
+        page.route("**/api/phone-sync/index", lambda route: held.append(route), times=1)
+        with page.expect_request("**/api/phone-sync/index"):
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.evaluate("window.dispatchEvent(new Event('offline'))")
+        self.peer = None
+        page.evaluate("StellaOffline.add('todo', {title:'换网时保存', case_id:7})")
+        expect(view.locator("#po-count")).to_have_text("1")
+        self.peer = WORKSPACE
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(view.locator("#po-status")).to_contain_text("已连接电脑", timeout=3000)
+        expect(view.locator("#po-count")).to_be_empty()
+        expect(field).to_have_value("未提交的内容")
+        self.assertEqual([op["kind"] for op in self.posts], ["todo"])
+        for route in held:
+            route.abort()
 
     def test_filter_discards_rows_from_the_previous_page(self):
         from playwright.sync_api import expect, sync_playwright

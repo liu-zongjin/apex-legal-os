@@ -329,7 +329,7 @@
     revealActiveTab();
   }
 
-  function animateToggle(collapsing) {
+  function animateToggle(collapsing, source = "") {
     if (mobile.matches || !document.body.classList.contains("work-sidebar-enabled") ||
         document.hidden || reducedMotion.matches) return;
     if (motion.length) {
@@ -337,17 +337,34 @@
       const panel = motion[0];
       if (panel.playState === "finished") {
         finishMotion();
-        return animateToggle(collapsing);
+        return animateToggle(collapsing, source);
       }
       if (!panel.currentTime && panel.playbackRate > 0) return finishMotion();
+      sidebar.setAttribute("data-sidebar-motion", source);
       for (const animation of motion) animation.reverse();
       return;
     }
     closeDirectory();
     tooltip.hide(true);
     sidebar.classList.remove("sidebar-wave-in");
-    sidebar.setAttribute("data-sidebar-motion", "");
+    sidebar.setAttribute("data-sidebar-motion", source);
     for (const part of [...expandedParts, rail]) part.inert = true;
+
+    // Apply the starting width before measuring icons. Otherwise WebKit lays
+    // out the whole list at the destination and back again on the first frame.
+    const style = getComputedStyle(document.documentElement);
+    const duration = parseFloat(style.getPropertyValue("--apex-duration-normal")) +
+      parseFloat(style.getPropertyValue("--apex-duration-fast"));
+    const easing = "ease-in-out";
+    const play = (element, frames, curve = "linear") => {
+      motion.push(element.animate(frames, {
+        duration, easing: curve, fill: "both", direction: collapsing ? "normal" : "reverse"
+      }));
+    };
+    const widths = ["var(--sidebar-width)", "var(--work-rail-size)"];
+    play(sidebar, { width: widths, minWidth: widths }, easing);
+    play(tabBar, { left: widths }, easing);
+    play(document.getElementById("tab-content-area"), { left: widths }, easing);
 
     // Measure once with both sets of real controls laid out. Directory order,
     // scroll offsets, the greeting and the bottom action layout can all vary.
@@ -365,20 +382,6 @@
       const dy = target.top + target.height / 2 - y;
       return { row, dx, dy, y };
     });
-
-    const style = getComputedStyle(sidebar);
-    const duration = parseFloat(style.getPropertyValue("--apex-duration-normal")) +
-      parseFloat(style.getPropertyValue("--apex-duration-fast"));
-    const easing = "ease-in-out";
-    const play = (element, frames, curve = "linear") => {
-      motion.push(element.animate(frames, {
-        duration, easing: curve, fill: "both", direction: collapsing ? "normal" : "reverse"
-      }));
-    };
-    const widths = ["var(--sidebar-width)", "var(--work-rail-size)"];
-    play(sidebar, { width: widths, minWidth: widths }, easing);
-    play(tabBar, { left: widths }, easing);
-    play(document.getElementById("tab-content-area"), { left: widths }, easing);
 
     // Labels fade before the shell can crop them. On the way back they appear
     // only as the icons settle. Different glyphs crossfade at the same center.
@@ -583,7 +586,8 @@
     syncCurrent,
     animateToggle,
     sync(tabType) {
-      document.body.classList.remove("work-sidebar-expanded");
+      // A no-op remove still notifies the Mac backdrop observer on every switch.
+      document.body.classList.toggle("work-sidebar-expanded", false);
       requestAnimationFrame(revealActiveTab);
       closeDirectory();
       tooltip.hide(true);

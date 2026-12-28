@@ -583,6 +583,6 @@ function collapseSidebar() {
   if (sidebar && !sidebar.classList.contains('collapsed')) {
     sidebar.classList.add('collapsed');
     document.body.classList.add('sidebar-collapsed');
-    window.StellaWorkSidebar?.animateToggle(true);
+    window.StellaWorkSidebar?.animateToggle(true, 'switch-tab');
   }
 }

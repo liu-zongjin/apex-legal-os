@@ -20,6 +20,10 @@
     p { margin:12px 0 0; color:var(--detail); font-size:15px }
     button { width:100%; margin-top:22px; padding:13px; border:0; border-radius:16px; color:var(--paper); background:var(--accent); line-height:1.4; font-family:inherit; font-size:17px; font-weight:600 }
     button:disabled { opacity:.65 }
+    #home-code { margin-top:18px; padding:10px; font-size:30px; font-weight:650; font-variant-numeric:tabular-nums;
+      letter-spacing:.16em; color:var(--accent); background:var(--tint); border-radius:14px }
+    #other { color:var(--accent); background:transparent; font-size:15px; margin-top:6px }
+    [hidden] { display:none!important }
     #reconnect { text-align:left; margin-top:18px; color:var(--detail); font-size:15px }
     #reconnect ol { padding-left:1.4em; margin:0 0 14px }
     #reconnect li + li { margin-top:6px }
@@ -43,6 +47,9 @@
     <h1 id="heading">连接电脑上的 Stella</h1>
     <p id="message">确认后可查看和编辑案件、日程和知识笔记。手机会保存案件摘要和待同步内容，供离线使用。</p>
     <div id="host"></div>
+    <div id="home-code" hidden></div>
+    <button id="use-browser" type="button" hidden>用已连接的浏览器确认</button>
+    <button id="other" type="button" hidden>改用电脑二维码</button>
     <div id="reconnect" hidden>
       <ol>
         <li>在电脑的「设置 → 手机同步」中点「扫码连接手机」。</li>
@@ -66,6 +73,80 @@
     const link = document.getElementById('pair-link');
     const status = document.getElementById('paste-status');
     const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    const useBrowser = document.getElementById('use-browser');
+    const other = document.getElementById('other');
+    const code = document.getElementById('home-code');
+    const browserName = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? 'Safari' : '浏览器';
+    const iphoneScreen = /iPhone/.test(navigator.userAgent)
+      ? [window.screen.width, window.screen.height].sort((a, b) => a - b).join('x') + '@' + window.devicePixelRatio
+      : undefined;
+    let claim, timer, checking = false, deadline;
+
+    async function home(action, extra) {
+      const response = await fetch('/phone-pair/home', {
+        method:'POST', headers:{'Content-Type':'application/json'}, cache:'no-store',
+        body:JSON.stringify({action, claim, ...extra}), signal:AbortSignal.timeout(6000)
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || '请重新发起连接。');
+      return data;
+    }
+
+    function offerBrowser(detail) {
+      clearTimeout(timer);
+      claim = null;
+      code.hidden = true;
+      heading.textContent = '沿用手机上的连接';
+      message.textContent = detail || (/iPhone/.test(navigator.userAgent)
+        ? '请在这部手机的 Safari 中刷新已连接的 Stella 首页。等首页加载后，直接切回这里即可自动重试。仍未连接时可使用下方按钮。'
+        : '如果这部手机的浏览器已连接电脑，可以沿用原绑定，无需再扫码。');
+      document.getElementById('host').textContent = location.host;
+      useBrowser.textContent = '用 ' + browserName + ' 确认';
+      useBrowser.disabled = useBrowser.hidden = other.hidden = false;
+    }
+
+    async function checkApproval() {
+      clearTimeout(timer);
+      if (!claim || checking || document.hidden) return;
+      if (Date.now() >= deadline) return offerBrowser('确认已超时，请重试。');
+      checking = true;
+      try {
+        const result = await home('claim');
+        if (!claim) return;
+        if (result.ready) return location.replace('/');
+        timer = setTimeout(checkApproval, 2200);
+      } catch (error) {
+        if (!claim) return;
+        if (error.name === 'Error') offerBrowser(error.message);
+        else timer = setTimeout(checkApproval, 3000);
+      } finally { checking = false; }
+    }
+
+    useBrowser.onclick = async () => {
+      useBrowser.disabled = other.disabled = true;
+      try {
+        const result = await home('start');
+        if (result.ready) return location.replace('/');
+        claim = result.claim;
+        deadline = Date.now() + 120000;
+        heading.textContent = '核对以下数字';
+        message.textContent = '切回 ' + browserName + ' 中的 Stella，核对数字一致后点「确认连接」，再回到这里。两分钟内有效。';
+        code.textContent = result.code;
+        useBrowser.hidden = true;
+        code.hidden = false;
+        timer = setTimeout(checkApproval, 2200);
+      } catch (error) {
+        offerBrowser(error.name === 'Error' ? error.message : '未能连接电脑，请检查网络后重试。');
+      } finally { other.disabled = false; }
+    };
+    other.onclick = () => {
+      claim = null;
+      clearTimeout(timer);
+      code.hidden = useBrowser.hidden = other.hidden = true;
+      offerPaste();
+    };
+    document.addEventListener('visibilitychange', checkApproval);
+    window.addEventListener('pageshow', checkApproval);
 
     function offerPaste() {
       heading.textContent = '连接主屏幕上的 Stella';
@@ -90,11 +171,10 @@
       message.textContent = standalone ? '请保持电脑运行 Stella。' : '打开电脑端的「设置 → 手机同步」，用手机相机扫描新二维码。';
       // Direct navigation after a revoked/expired cookie bypasses the open
       // page's change poll. Retire the snapshot, preserving unsent drafts.
-      fetch('/api/phone-sync/changes', {cache:'no-store', signal: AbortSignal.timeout(12000)}).then(response => {
-        if (response.ok) return location.replace('/');
-        if (response.status !== 401) throw new Error();
-        // Offer pairing only if this browser has no current grant.
-        if (standalone) offerPaste();
+      let probing = false, retired = false;
+      function retireSnapshot() {
+        if (retired) return;
+        retired = true;
         if (!('indexedDB' in window)) return;
         const db = indexedDB.open('stella-phone-offline');
         db.onupgradeneeded = () => db.transaction.abort();
@@ -102,14 +182,45 @@
           db.result.transaction('records','readwrite').objectStore('records').delete('active');
           db.result.close();
         };
-      }).catch(() => {
-        if (!standalone || !reconnect.hidden) return;
-        heading.textContent = '未能检查连接';
-        message.textContent = '请检查两台设备的网络连接，再重新打开 Stella。';
-      });
+      }
+      async function resumeConnection() {
+        if (probing || claim || !reconnect.hidden || useBrowser.disabled || document.hidden) return;
+        probing = true;
+        try {
+          const response = await fetch('/api/phone-sync/changes', {cache:'no-store', signal:AbortSignal.timeout(12000)});
+          if (response.ok) return location.replace('/');
+          if (response.status !== 401) throw new Error();
+          if (standalone && iphoneScreen && !document.hidden) {
+            const result = await home('install', {screen:iphoneScreen}).catch(() => null);
+            if (result?.ready) return location.replace('/');
+          }
+          if (standalone && !claim && reconnect.hidden && !useBrowser.disabled) offerBrowser();
+          retireSnapshot();
+        } catch {
+          if (!standalone || !reconnect.hidden) return;
+          heading.textContent = '未能检查连接';
+          message.textContent = '请检查两台设备的网络连接，恢复后会自动重试。';
+        } finally { probing = false; }
+      }
+      document.addEventListener('visibilitychange', resumeConnection);
+      window.addEventListener('online', resumeConnection);
+      resumeConnection();
     } else {
       document.getElementById('host').textContent = location.hostname;
       button.hidden = false;
+    }
+    function browserMarker() {
+      // This identifies a repeat scan in the same browser storage only.
+      // Authentication still requires the ticket and the HttpOnly cookie.
+      try {
+        const key = 'stella.phone.browser';
+        const saved = localStorage.getItem(key);
+        if (saved && /^[a-f0-9]{32}$/.test(saved)) return saved;
+        const value = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+          byte => byte.toString(16).padStart(2, '0')).join('');
+        localStorage.setItem(key, value);
+        return value;
+      } catch { return undefined; }
     }
     button.onclick = async () => {
       if (!ticket || button.disabled) return;
@@ -119,7 +230,7 @@
       button.textContent = '连接中…';
       try {
         const response = await fetch('/phone-pair/confirm', {
-          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ token }),
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ token, browser: browserMarker(), reuse:true, screen:iphoneScreen }),
           cache:'no-store', credentials:'same-origin', signal: AbortSignal.timeout(12000)
         });
         const data = await response.json();

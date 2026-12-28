@@ -105,7 +105,7 @@ function filterArticleListTag(event, button) {
 
 // Share the same one-line disclosure in list cards and both article readers.
 function renderArticleTagRow(tags) {
-  return `<div class="article-tag-row"><div class="article-tag-viewport"><div class="article-tag-items">${tags}</div></div><button type="button" class="article-tag-toggle" hidden aria-expanded="false" onclick="toggleArticleTags(event, this)" onpointerdown="event.stopPropagation()" ondragstart="event.preventDefault(); event.stopPropagation()">展开标签</button></div>`;
+  return `<div class="article-tag-row"><div class="article-tag-viewport"><div class="article-tag-items">${tags}</div></div><button type="button" class="article-tag-toggle" aria-expanded="false" onclick="toggleArticleTags(event, this)" onpointerdown="event.stopPropagation()" ondragstart="event.preventDefault(); event.stopPropagation()">展开标签</button></div>`;
 }
 
 // Keep provenance outside the collapsible classification labels in both readers.
@@ -124,7 +124,11 @@ function updateArticleTagOverflow(rows) {
     const button = row.querySelector('.article-tag-toggle');
     if (items && button) visible.push({row, width, items, button});
   }
-  for (const {button} of visible) button.hidden = true;
+  // Measure with the full row available. Toggling [hidden] on every button
+  // makes WebKit re-evaluate page-wide :has() rules and can drop focus.
+  for (const {row, button} of visible) {
+    if (row.classList.contains('has-overflow')) button.style.position = 'absolute';
+  }
   for (const entry of visible) {
     const {items} = entry;
     entry.lineHeight = Math.ceil(Math.max(0, ...Array.from(items.children || [], label => {
@@ -135,12 +139,14 @@ function updateArticleTagOverflow(rows) {
     entry.overflow = items.scrollHeight > entry.lineHeight + 1;
   }
   // A visible disclosure takes space away from the labels and can add a line.
-  for (const {button, overflow} of visible) button.hidden = !overflow;
+  for (const {row, button, overflow} of visible) {
+    if (button.style.position) button.style.position = '';
+    row.classList.toggle('has-overflow', overflow);
+  }
   for (const entry of visible) entry.expandedHeight = entry.items.scrollHeight;
-  for (const {row, width, lineHeight, expandedHeight, overflow} of visible) {
+  for (const {row, width, lineHeight, expandedHeight} of visible) {
     row.style.setProperty('--article-tags-line-height', `${lineHeight}px`);
     row.style.setProperty('--article-tags-expanded-height', `${expandedHeight}px`);
-    row.classList.toggle('has-overflow', overflow);
     row.dataset.measuredWidth = String(width);
     syncArticleTagExpansion(row);
   }
@@ -148,10 +154,30 @@ function updateArticleTagOverflow(rows) {
 
 function setupArticleTagRows(root) {
   if (!articleTagResizeObserver && typeof ResizeObserver !== 'undefined') {
+    const sidebar = document.getElementById('sidebar');
+    const grid = document.getElementById('article-grid');
+    let pending = false;
+    // A reversal or the final resize can occur before the motion marker
+    // clears. Read the current list once at rest, even if it was replaced.
+    function settleList() {
+      if (sidebar.hasAttribute('data-sidebar-motion')) {
+        requestAnimationFrame(settleList);
+        return;
+      }
+      pending = false;
+      const rows = [...grid.querySelectorAll('.article-tag-row')].filter(row =>
+        row.clientWidth && row.clientWidth !== Number(row.dataset.measuredWidth));
+      if (rows.length) updateArticleTagOverflow(rows);
+    }
     articleTagResizeObserver = new ResizeObserver(entries => {
       const changed = [];
+      const moving = sidebar?.hasAttribute('data-sidebar-motion');
       entries.forEach(entry => {
         if (!entry.target.isConnected) articleTagResizeObserver.unobserve(entry.target);
+        else if ((moving || pending) && grid?.contains(entry.target)) {
+          if (!pending) requestAnimationFrame(settleList);
+          pending = true;
+        }
         else if (Number(entry.target.dataset.measuredWidth) !== entry.target.clientWidth) changed.push(entry.target);
       });
       if (changed.length) updateArticleTagOverflow(changed);
@@ -202,7 +228,8 @@ function syncArticleTagExpansion(row) {
   row.classList.toggle('is-expanded', expanded);
   const button = row.querySelector('.article-tag-toggle');
   button.setAttribute('aria-expanded', String(Boolean(expanded)));
-  button.textContent = row.dataset.pinned === 'true' ? '收起标签' : '展开标签';
+  const label = row.dataset.pinned === 'true' ? '收起标签' : '展开标签';
+  if (button.textContent !== label) button.textContent = label;
 }
 
 function toggleArticleTags(event, button) {
@@ -515,6 +542,12 @@ async function renderArticleDetailInTab(tabId, a, restorePosition = false) {
   const body = $(`tab-detail-body-${tabId}`);
   if (isWorkbook) body.textContent = a.content || '';
   else body.replaceChildren(renderedBody.fragment);
+  if (document.documentElement.classList.contains('native-shell') &&
+      a.content?.length >= 24000 && body.childElementCount >= 16 &&
+      CSS.supports('content-visibility', 'auto') && CSS.supports('contain-intrinsic-block-size', 'auto none') &&
+      !body.querySelector('img, video, audio, iframe, canvas, table, .pdf-page-gallery')) {
+    body.classList.add('reader-long-text');
+  }
   const searchInput = $(`tab-detail-search-input-${tabId}`);
   searchInput.addEventListener('input', event => {
     if (!event.isComposing) onTabDetailSearchInput(tabId);

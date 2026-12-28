@@ -836,6 +836,15 @@ class CaseHomeBrowser(unittest.TestCase):
         bucket.evaluate("""el=>{
           const active=Array.from({length:430},(_,i)=>({id:i+100,title:'示例工程合同纠纷第'+(i+1)+'件'}));
           caseHomeReceiveSnapshot({cases:{active}},{cached:false});
+        }""")
+        self.assertTrue(bucket.evaluate("""el=>{
+          const first = el.querySelector('.cardrow'), detail = $('dataView').firstElementChild;
+          const event = $('nextDates').firstElementChild;
+          first.focus({preventScroll:true});
+          caseHomeRefreshFeeds();
+          return document.activeElement === first && first.isConnected && event.isConnected && detail.isConnected;
+        }"""))
+        bucket.evaluate("""el=>{
           el.scrollTop=el.scrollHeight;
         }""")
         loc('[data-stella-case-id="529"] .cardrow').click()

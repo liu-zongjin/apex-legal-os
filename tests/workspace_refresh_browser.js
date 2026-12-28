@@ -631,6 +631,155 @@ async function checkLaunchWorkspace(page) {
   await cold.close();
 }
 
+async function checkReaderTabReuse(page) {
+  const content = '<p>匿名长文，保留阅读位置。</p>'.repeat(350);
+  await page.route('**/api/articles/43', route => route.fulfill({json:{...article, id:43, title:'长文', content}}));
+  await page.route('**/api/notes/43', route => route.fulfill({json:[]}));
+  await page.goto(origin + '/?native-shell=1');
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  await page.evaluate(() => openArticleInTab(43, '长文'));
+  const reader = page.locator('.tab-page.active[data-article-id="43"] .tab-article-body');
+  await reader.waitFor();
+  await reader.evaluate(el => {
+    el.scrollTop = 360;
+    handleArticleScroll(tabState.activeTabId, el);
+    tabState.tabs[0].data.caseReadingReturn = {tabId:'source',caseId:901};
+    openArticleInTab(42, '合同审查要点');
+  });
+  await page.locator('.tab-page.active[data-article-id="42"] .tab-article-body').waitFor();
+  const result = await page.evaluate(async () => {
+    const [first, second] = tabState.tabs;
+    const menu = document.querySelector('#article-tab-floating-menu .article-tab-menu-list');
+    const row = menu.lastElementChild;
+    const note = document.getElementById('tab-note-input-' + first.id);
+    note.value = '未提交笔记';
+    const body = first.data.article;
+    switchTab(first.id);
+    await new Promise(requestAnimationFrame);
+    const selected = menu.querySelector('[aria-current="page"]');
+    const saved = JSON.parse(sessionStorage.getItem(WORKSPACE_RELOAD_KEY));
+    const compact = !saved.tabs.some(tab => 'article' in tab.data)
+      && !JSON.parse(readWorkspaceValue(WORKSPACE_RELOAD_KEY)).tabs.some(tab => 'article' in tab.data);
+    const same = selected === row && selected === menu.firstElementChild &&
+      selected.dataset.articleTabId === first.id && state.currentArticle === body &&
+      first.data.article === body && note.value === '未提交笔记' && note.isConnected;
+    switchTab(second.id);
+    flushAllArticleReadPositions();
+    return {compact, same, position:getSavedArticleReadPosition(43), source:saved.tabs[0].data.caseReadingReturn};
+  });
+  assert.deepEqual(result, {compact:true, same:true, position:360, source:{tabId:'source',caseId:901}});
+  await page.reload();
+  await page.locator('.tab-page.active[data-article-id="42"] .tab-article-body').waitFor();
+  await page.evaluate(() => switchTab(tabState.tabs[0].id));
+  await reader.waitFor();
+  await page.waitForFunction(() => document.querySelector('.tab-page.active .tab-article-body')?.scrollTop === 360);
+  assert.equal(await page.evaluate(() => state.currentArticle.content), content);
+}
+
+async function checkNativeLongReader(page) {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const content = Array.from({length:140}, (_, i) =>
+    '<p>位置' + i + '号，' + '核对交付与付款记录。'.repeat(2 + (i * 17) % 54) + '</p>').join('');
+  await page.route('**/api/articles/44', route => route.fulfill({json:{...article, id:44, content}}));
+  await page.route('**/api/notes/44', route => route.fulfill({json:[]}));
+  await page.goto(origin + '/?native-shell=1');
+  await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
+  await page.evaluate(() => openArticleInTab(42, '短文'));
+  await page.locator('[data-article-id="42"] .tab-article-body').waitFor();
+  await page.evaluate(() => openArticleInTab(44, '长文'));
+  await page.locator('[data-article-id="44"] .tab-article-body').waitFor();
+  await page.waitForFunction(() => !document.getElementById('tab-content-area').getAnimations().length);
+  // Simulate leaving in the middle of a sidebar animation deterministically,
+  // including on systems that prefer reduced motion.
+  assert.equal(await page.evaluate(() => {
+    const [small, large] = tabState.tabs;
+    const body = $('tab-detail-body-' + large.id);
+    $('sidebar').setAttribute('data-sidebar-motion', '');
+    switchTab(small.id);
+    $('sidebar').removeAttribute('data-sidebar-motion');
+    const measured = !!body.readerLayout;
+    switchTab(large.id);
+    return measured;
+  }), false);
+  const initial = await page.evaluate(async () => {
+    const [small, large] = tabState.tabs;
+    const body = $('tab-detail-body-' + large.id);
+    const scroller = body.closest('.tab-article-body');
+    const frame = () => new Promise(requestAnimationFrame);
+    const inspect = () => {
+      const r = scroller.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + 96, r.top + 180);
+      return [scroller.scrollHeight, scroller.scrollTop, at?.textContent.slice(0,10)];
+    };
+    const visible = node => {
+      const rect = node.getBoundingClientRect(), pane = scroller.getBoundingClientRect();
+      return rect.bottom > pane.top && rect.top < pane.bottom;
+    };
+    window.readerCheck = {small, large, body, scroller, inspect, frame, visible, html:body.innerHTML};
+    scroller.scrollTop = 10000;
+    await frame();
+    return inspect();
+  });
+  assert.equal(initial[1], 10000);
+  const returned = await page.evaluate(async () => {
+    const {small, large, body, frame, inspect, html} = readerCheck;
+    for (let n=0; n<4; n++) {
+      switchTab(small.id);
+      await frame();
+      switchTab(large.id);
+      await frame();
+    }
+    return [inspect(), body.innerHTML === html, getComputedStyle(body.firstElementChild).contentVisibility];
+  });
+  assert.deepEqual(returned, [initial, true, 'auto']);
+  // Reflow on resize must match an unoptimized, full layout down to the same paragraph.
+  await page.evaluate(() => switchTab(readerCheck.small.id));
+  await page.setViewportSize({width:1160,height:850});
+  await page.evaluate(async () => {
+    const {large, frame} = readerCheck;
+    await frame();
+    switchTab(large.id);
+    await frame();
+  });
+  const after = await page.evaluate(async () => {
+    const {large, small, frame, body, inspect, visible} = readerCheck;
+    const normal = inspect();
+    switchTab(small.id);
+    await frame();
+    switchTab(large.id);
+    await frame();
+    const resumed = inspect();
+    applyTabDetailSearch(large.id, '位置138号');
+    await frame();
+    const found = body.querySelector('mark.detail-search-mark');
+    const result = found && visible(found);
+    clearTabDetailSearch(large.id);
+    applyArticleNoteAnchors(body, [{id:81, selected_text:'位置80号'}]);
+    await frame();
+    scrollToBodyNoteAnchorInTab(large.id, 81);
+    await frame();
+    const anchor = body.querySelector('.note-anchor[data-note-id="81"]');
+    const note = anchor && visible(anchor);
+    const range = document.createRange();
+    range.selectNodeContents(anchor.firstChild);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const quote = selection.toString();
+    selection.removeAllRanges();
+    switchTab(small.id);
+    closeTab(large.id);
+    return {normal, resumed, result, note, quote, closed:!body.isConnected && !body.readerLayout};
+  });
+  assert.deepEqual(after.normal, after.resumed);
+  assert.equal(after.result, true);
+  assert.equal(after.note, true);
+  assert.equal(after.quote, '位置80号');
+  assert.equal(after.closed, true);
+  assert.deepEqual(errors, []);
+}
+
 async function checkNavigationShortcuts(page) {
   await page.goto(origin + '/?native-shell=1');
   await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
@@ -712,6 +861,9 @@ async function checkHubReturn(page) {
 }
 
 async function checkCaseHomeNavigation(page) {
+  await page.addInitScript(() => {
+    if (window === top) localStorage.setItem('stella.homeWorkbench.v1', JSON.stringify({mode: 'case'}));
+  });
   await page.goto(origin + '/?native-shell=1');
   await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
   const frame = page.frameLocator('.tab-page.active > iframe.tab-iframe');
@@ -749,6 +901,29 @@ async function checkCaseHomeNavigation(page) {
   await page.keyboard.press('Meta+1');
   await home();
   const listId = await current();
+  const enter = page.locator('.home-case-copy').getByRole('button', {name: '进入案件管理', exact: true});
+  await page.evaluate(() => switchTab('main'));
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  await enter.waitFor();
+  const sizes = await enter.evaluate(async button => {
+    button.click();
+    const sidebar = document.getElementById('sidebar');
+    const frame = document.querySelector('.case-home-page.active > iframe');
+    const widths = new Set();
+    const deadline = performance.now() + 3000;
+    if (!sidebar.hasAttribute('data-sidebar-motion')) throw new Error('Expected the sidebar to collapse on entry');
+    do {
+      if (performance.now() > deadline) throw new Error('Case entry motion did not finish');
+      widths.add(frame.getBoundingClientRect().width);
+      await new Promise(requestAnimationFrame);
+    } while (sidebar.hasAttribute('data-sidebar-motion'));
+    return {widths: [...widths], final: frame.getBoundingClientRect().width, right: frame.getBoundingClientRect().right};
+  });
+  assert.deepEqual(sizes.widths, [sizes.final], 'Keep the incoming case viewport stable throughout the reveal');
+  assert.equal(sizes.right, page.viewportSize().width);
+  assert.equal(await current(), listId);
+  assert.equal(await count(), 1);
+  await page.emulateMedia({reducedMotion: 'reduce'});
   await frame.locator('#tabs [data-tab="cases"]').click();
   const search = frame.locator('.jm-search-field [data-apex-page-search]');
   await search.fill('匿名');
@@ -794,8 +969,9 @@ async function checkCaseHomeNavigation(page) {
   await frame.locator('#caseHome').evaluate(() => openEditor('todos'));
   const draft = frame.locator('#drawer.show [name="todo_title"]');
   await draft.fill('未保存的待办');
-  await page.evaluate(() => {
-    for (let i = 0; i < 3; i++) activateCaseHome();
+  await page.evaluate(() => switchTab('main'));
+  await enter.evaluate(button => {
+    for (let i = 0; i < 3; i++) button.click();
   });
   await home();
   const nextHome = await current();
@@ -1204,7 +1380,17 @@ async function checkLaunchStorage(browser) {
   for (const [name, engine, options] of browsers) {
     const browser = await engine.launch(options);
     try {
-      for (const check of process.env.STELLA_COURT_ACCOUNTS_ONLY ? [checkCourtAccounts] : [checkCourtAccounts, checkHomeStartup, checkCaseStartup, checkSharedTabBar, checkTabGroupOverviews, checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkMobileWorkspaceLayout, checkLaunchWorkspace]) {
+      if (engine === webkit && !process.env.STELLA_COURT_ACCOUNTS_ONLY) {
+        const native = await browser.newContext({viewport:{width:1440,height:900}, serviceWorkers:'block',
+          userAgent:'Mozilla/5.0 AppleWebKit/605.1.15 LegalKB-NativeShell', reducedMotion:'reduce'});
+        await native.addInitScript(() => {
+          if (window === window.top) localStorage.setItem('stella.welcome.dismissed.v1', '1');
+        });
+        await native.route('**/*', serve);
+        await checkNativeLongReader(await native.newPage());
+        await native.close();
+      }
+      for (const check of process.env.STELLA_COURT_ACCOUNTS_ONLY ? [checkCourtAccounts] : [checkReaderTabReuse, checkCourtAccounts, checkHomeStartup, checkCaseStartup, checkSharedTabBar, checkTabGroupOverviews, checkNavigationShortcuts, checkHubReturn, checkCaseHomeNavigation, checkCaseHomeTouch, checkMobileWorkspaceLayout, checkLaunchWorkspace]) {
         const hasTouch = check === checkCaseHomeTouch || check === checkMobileWorkspaceLayout;
         const viewport = hasTouch ? { width: 390, height: 844 } : { width: 1280, height: 800 };
         const startup = await browser.newContext({ viewport, hasTouch, serviceWorkers: 'block', reducedMotion: 'reduce',

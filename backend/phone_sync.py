@@ -13,6 +13,7 @@ from functools import lru_cache
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -38,7 +39,9 @@ from .phone_sync_routes import allowed_request, change_areas
 PORT = 18867
 PREFIX = '/api/phone-sync/'
 DEVICE = '__Host-stella-phone'
-LIFETIME = 90 * 86400
+GRANT_DAYS = (0, 360, 90)  # Zero is a revocable grant with no deadline.
+_PHONE_LOG = logging.getLogger(__name__)
+COOKIE_WINDOW = 400 * 86400
 NETWORK_INTERVAL = 3
 HOME_ICON_VERSION = 'stella-phone-2'
 PRIVATE = tuple(ipaddress.ip_network(r) for r in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
@@ -136,6 +139,28 @@ def _digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _phone_neighbor(address):
+    """Read only this connected peer's existing IPv4 neighbor cache entry."""
+    try:
+        ip = str(ipaddress.IPv4Address(address))
+        if sys.platform == 'darwin':
+            command = ['/usr/sbin/arp', '-n', ip]
+        elif os.name == 'nt':
+            command = [str(Path(os.environ['SystemRoot']) / 'System32' / 'arp.exe'), '-a', ip]
+        else:
+            return None
+        text = subprocess.check_output(command, timeout=1, stderr=subprocess.DEVNULL).decode('ascii', 'replace')
+        matches = re.findall(r'(?m)^\s*(?:\S+\s+\()?' + re.escape(ip) +
+                             r'(?:\) at)?\s+((?:[a-fA-F0-9]{1,2}[:-]){5}[a-fA-F0-9]{1,2})(?=\s|$)', text)
+        if len(matches) == 1:
+            octets = bytes(int(part, 16) for part in re.split('[:-]', matches[0]))
+            if any(octets) and not octets[0] & 1:
+                return octets.hex()
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def _json(data, status=200):
     return JSONResponse(data, status, headers={'Cache-Control': 'no-store'})
 
@@ -191,7 +216,11 @@ class PhoneSync:
         self.networks = {}
         self.interfaces = {}
         self.devices = {}
+        self.grant_days = self.grant_since = 0
         self.pairing = None
+        self.home_requests = {}
+        self.browser_sessions = {}
+        self.neighbor_checks = asyncio.Semaphore(4)
         self.server = self.task = None
         self.watcher = None
         self.lock = asyncio.Lock()
@@ -209,9 +238,27 @@ class PhoneSync:
     def url(self):
         return f'https://{self.hostname or self.ip}:{PORT}' if self.running else ''
 
+    def deadline(self, device):
+        if not self.grant_days:
+            return 0
+        return max(device['created_at'], self.grant_since) + self.grant_days * 86400
+
+    def valid(self, device, now):
+        until = self.deadline(device)
+        return not until or until > now
+
+    def grant_cookie(self, response, secret, device):
+        until = self.deadline(device)
+        # Browsers cap persistent cookies. Refresh the same secret on use,
+        # without moving the server's fixed deadline for a timed grant.
+        age = max(0, until - int(time.time())) if until else COOKIE_WINDOW
+        response.set_cookie(DEVICE, secret, max_age=age, secure=True, httponly=True, samesite='strict')
+        return response
+
     def save(self):
         # Only digests go to disk. The pairing ticket never survives a restart.
-        state = dict(ip=self.ip, enabled=self.enabled, devices=self.devices, workspace=self.workspace)
+        state = dict(ip=self.ip, enabled=self.enabled, devices=self.devices, workspace=self.workspace,
+                     grant_days=self.grant_days, grant_since=self.grant_since)
         tmp = self.path.with_suffix('.tmp')
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
             json.dump(state, f, ensure_ascii=False)
@@ -225,9 +272,20 @@ class PhoneSync:
             self.ip = state['ip']
             if re.fullmatch('[a-f0-9]{32}', str(state.get('workspace', ''))):
                 self.workspace = state['workspace']
-            self.devices = {k: d for k, d in state['devices'].items() if d['created_at'] + LIFETIME > time.time()}
+            # Legacy entries had a 90-day lifetime. Discard expired entries
+            # before switching active ones to the new permanent default.
+            legacy = 'grant_days' not in state
+            days, since = state.get('grant_days', 90), state.get('grant_since', 0)
+            if type(days) is not int or days not in GRANT_DAYS or type(since) is not int or since < 0:
+                raise ValueError('invalid phone authorization duration')
+            self.grant_days, self.grant_since = days, since
+            now = time.time()
+            self.devices = {k: d for k, d in state['devices'].items() if self.valid(d, now)}
+            self.enabled = state['enabled'] is True
+            if legacy:
+                self.grant_days = self.grant_since = 0
+                self.save()
             if state['enabled'] is True:
-                self.enabled = True
                 await self.follow_network()
                 self.start_watching()
         except (OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError) as exc:
@@ -361,6 +419,8 @@ class PhoneSync:
 
     async def stop(self):
         self.pairing = None
+        self.home_requests.clear()
+        self.browser_sessions.clear()
         server, task = self.server, self.task
         self.server = self.task = None
         self.signal()
@@ -381,13 +441,17 @@ class PhoneSync:
         digest = _digest(request.cookies.get(DEVICE, ''))
         now = int(time.time())
         for device in self.devices.values():
-            if secrets.compare_digest(device['digest'], digest) and device['created_at'] + LIFETIME > now:
+            if (self.valid(device, now) and
+                    (secrets.compare_digest(device['digest'], digest) or
+                     secrets.compare_digest(device.get('home_digest', ''), digest))):
                 device['last_seen'] = now
+                device['host'] = request.url.hostname
                 return device['id']
         return None
 
     async def changes(self, request, device=None):
         since = request.query_params.get('since', '')
+        policy = (self.grant_days, self.grant_since)
         # A desktop long poll must survive a temporary loss of Wi-Fi.
         if ((self.running or (self.enabled and not device)) and since == f'{self.epoch}:{self.sequence}'
                 and request.query_params.get('immediate') != '1'):
@@ -396,7 +460,7 @@ class PhoneSync:
             except TimeoutError:
                 pass
         if device and self.device(request) != device:
-            return self.expired()
+            return self.invalidated(device)
         areas = set()
         update_index = False
         if since:
@@ -415,25 +479,36 @@ class PhoneSync:
         output = dict(enabled=self.running if device else self.enabled, revision=f'{self.epoch}:{self.sequence}', areas=sorted(areas))
         if device:
             output['workspace'] = self.workspace
+            output['until'] = self.deadline(self.devices[device])
             output['update_index'] = update_index
+            handoff = self.home_requests.get((request.client.host, request.headers['host'].lower()))
+            if (handoff and handoff['until'] > time.time() and 'owner' not in handoff
+                    and self.primary_browser(request, device)):
+                output['home_request'] = {key: handoff[key] for key in ('code', 'id', 'until')}
+            if not since or request.query_params.get('immediate') == '1' or policy != (self.grant_days, self.grant_since):
+                return self.grant_cookie(_json(output), request.cookies[DEVICE], self.devices[device])
         return _json(output)
 
     def expire(self):
         now = time.time()
+        for key in [k for k, d in self.devices.items() if not self.valid(d, now)]:
+            del self.devices[key]
+            self.browser_sessions.pop(key, None)
         if self.pairing and self.pairing['expires_at'] <= now:
             self.pairing = None
 
     def status(self):
         self.expire()
         def public(entry):
-            return {k: v for k, v in entry.items() if k != 'digest'}
+            return {k: v for k, v in entry.items() if not k.endswith('digest')}
         url = self.pairing['url'] if self.pairing else self.url
         return _json(dict(enabled=self.enabled, running=self.running, url=url,
                           addresses=list(self.networks if self.running else lan_addresses()),
                           ip=self.ip, hostname=self.hostname, error=self.error,
                           fingerprint=self.fingerprint if url == self.url else self.ip_fingerprint,
                           pairing=public(self.pairing) if self.pairing else None,
-                          devices=[public(d) for d in self.devices.values()]))
+                          grant_days=self.grant_days,
+                          devices=[dict(public(d), expires_at=self.deadline(d)) for d in self.devices.values()]))
 
     async def desktop(self, request: Request):
         if (not is_direct_local_request(request)
@@ -485,6 +560,20 @@ class PhoneSync:
                         self.pairing = dict(qr=qr, url=url, digest=_digest(token), expires_at=int(time.time()) + 120)
                     self.start_watching()
                     self.signal()
+                elif action == 'duration':
+                    days = data.get('days')
+                    if type(days) is not int or days not in GRANT_DAYS:
+                        return _error('请选择永久、360 天或 90 天。')
+                    if days != self.grant_days:
+                        previous = self.grant_days, self.grant_since
+                        self.grant_days, self.grant_since = days, int(time.time()) if days else 0
+                        try:
+                            self.folder.mkdir(parents=True, exist_ok=True)
+                            self.save()
+                        except OSError:
+                            self.grant_days, self.grant_since = previous
+                            raise
+                        self.signal()
                 elif action == 'disable':
                     self.enabled = False
                     await self.stop_watching()
@@ -504,6 +593,7 @@ class PhoneSync:
                     except OSError:
                         self.devices[identity] = device
                         raise
+                    self.browser_sessions.pop(identity, None)
                     self.signal()
                 else:
                     return _error('未知操作', 404)
@@ -512,6 +602,172 @@ class PhoneSync:
                 return _error(self.error, 503)
             self.error = ''
             return self.status()
+
+    def primary_browser(self, request, device):
+        return device and secrets.compare_digest(self.devices[device]['digest'], _digest(request.cookies.get(DEVICE, '')))
+
+    async def iphone_marker(self, request, peer, screen):
+        # The browser and standalone WebKit can have separate cookie jars.
+        # Only an authenticated primary browser may remember a direct peer.
+        # These LAN hints can be imitated, so never accept IP or UA alone.
+        ua = request.headers.get('user-agent', '')
+        if ('iPhone' not in ua or 'AppleWebKit/' not in ua or
+                not isinstance(screen, str) or not re.fullmatch(r'[0-9]{3,4}x[0-9]{3,4}@[1-4]', screen)
+                or any(h in request.headers for h in ('forwarded', 'x-forwarded-for', 'via'))):
+            _PHONE_LOG.info('phone home: unsupported browser, screen or proxy')
+            return None
+        listener = self.server
+        if self.neighbor_checks.locked():
+            return None
+        async with self.neighbor_checks:
+            neighbor = await asyncio.to_thread(_phone_neighbor, peer[0])
+        if listener is not self.server or not self.running:
+            return None
+        if not neighbor:
+            # Some Macs have a direct, connected route but expose no ARP
+            # entry. Empty means an eligible request with no stored proof.
+            return ''
+        # Don't log or persist the MAC, address or screen dimensions.
+        return _digest('|'.join((self.workspace, *peer, neighbor, screen)))
+
+    def browser_key(self, request, screen):
+        # Scope the fallback to this listener and both ends of the direct
+        # connection. Keep no raw network or display identifiers.
+        endpoint = _digest('|'.join((self.workspace, request.client.host,
+                                     request.headers['host'].lower(), request.scope['server'][0])))
+        return endpoint, _digest(screen)
+
+    def register_browser(self, owner, request, screen):
+        # iOS may close Safari connections as soon as the icon is tapped.
+        # Register on authenticated prepare or consumed QR, never on install.
+        key = self.browser_key(request, screen)
+        if self.browser_sessions.get(owner['id']) != key:
+            self.browser_sessions[owner['id']] = key
+            _PHONE_LOG.info('phone home: Safari registered on listener without neighbor')
+
+    async def iphone_install(self, request, peer, data):
+        unavailable = _json({'ready': False})
+        prepare = data['action'] == 'prepare'
+        device = self.device(request)
+        if prepare and not self.primary_browser(request, device):
+            return self.expired()
+        if not prepare and device:
+            return _json({'ready': True})
+        marker = await self.iphone_marker(request, peer, data.get('screen'))
+        if marker is None:
+            return unavailable
+        if prepare:
+            if self.device(request) != device or not self.primary_browser(request, device):
+                return self.expired()
+            owner = self.devices[device]
+            if not marker:
+                self.register_browser(owner, request, data['screen'])
+                return _json({'ready': True})
+            self.browser_sessions.pop(device, None)
+            previous = owner.get('iphone_digest')
+            if marker != previous:
+                owner['iphone_digest'] = marker
+                try:
+                    self.save()
+                    _PHONE_LOG.info('phone home: registered from browser')
+                except OSError:
+                    if previous:
+                        owner['iphone_digest'] = previous
+                    else:
+                        owner.pop('iphone_digest', None)
+                    return _error('电脑未能保存连接，请重试。', 503)
+            return _json({'ready': True})
+        now = int(time.time())
+        if marker:
+            matches = [owner for owner in self.devices.values()
+                       if self.valid(owner, now) and
+                       secrets.compare_digest(owner.get('iphone_digest', ''), marker)]
+        else:
+            key = self.browser_key(request, data['screen'])
+            matches = [owner for identity, owner in self.devices.items()
+                       if self.valid(owner, now) and self.browser_sessions.get(identity) == key]
+            if not matches:
+                if not self.browser_sessions:
+                    reason = 'Safari not registered on listener'
+                elif not any(k[0] == key[0] for k in self.browser_sessions.values()):
+                    reason = 'different address or origin'
+                else:
+                    reason = 'different display or expired grant'
+                _PHONE_LOG.info('phone home: %s', reason)
+                return unavailable
+        if len(matches) != 1 or peer in self.home_requests:
+            _PHONE_LOG.info('phone home: %s', 'manual request pending' if peer in self.home_requests
+                            else 'multiple grants' if matches else 'no matching neighbor')
+            return unavailable
+        result = self.link_home(matches[0], now)
+        if result.status_code == 200:
+            _PHONE_LOG.info('phone home: linked via %s', 'neighbor' if marker else 'Safari registration')
+        return result
+
+    async def home_screen(self, request):
+        """Link isolated storage during installation or by explicit approval."""
+        if request.method != 'POST':
+            return _error('请从主屏幕打开 Stella。', 405)
+        data = await _body(request)
+        if not data or not self.running or self.networks.get(request.scope['server'][0]) is None:
+            return _error('连接请求无效。')
+        peer = (request.client.host, request.headers['host'].lower())
+        now = int(time.time())
+        for key in [k for k, v in self.home_requests.items() if v['until'] <= now]:
+            del self.home_requests[key]
+        entry = self.home_requests.get(peer)
+        action = data.get('action')
+        if action in ('prepare', 'install'):
+            return await self.iphone_install(request, peer, data)
+        if action == 'start':
+            if self.device(request):
+                return _json({'ready': True})
+            if len(self.home_requests) >= 32 or (entry and ('owner' in entry or entry['until'] > now + 115)):
+                return _error('已有连接正在确认，请稍后重试。', 429)
+            claim = secrets.token_urlsafe(32)
+            entry = dict(id=secrets.token_hex(16), digest=_digest(claim),
+                         code=f'{secrets.randbelow(1000000):06d}', until=now + 120)
+            self.home_requests[peer] = entry
+            self.signal()
+            return _json(dict(claim=claim, code=entry['code']))
+        if not entry:
+            return _error('请求已过期，请重新发起。', 410)
+        if action in ('approve', 'deny'):
+            device = self.device(request)
+            if not self.primary_browser(request, device):
+                return self.expired()
+            if data.get('id') != entry['id'] or 'owner' in entry:
+                return _error('请求已变化，请重新核对。', 409)
+            if action == 'deny':
+                del self.home_requests[peer]
+            else:
+                entry['owner'] = self.devices[device]
+            self.signal()
+            return _json({'approved': action == 'approve'})
+        if (action != 'claim' or not isinstance(data.get('claim'), str)
+                or not secrets.compare_digest(entry['digest'], _digest(data['claim']))):
+            return _error('请求无效。', 403)
+        owner = entry.get('owner')
+        if not owner:
+            return _json({'ready': False})
+        response = self.link_home(owner, now)
+        if response.status_code != 503:
+            del self.home_requests[peer]
+        return response
+
+    def link_home(self, owner, now):
+        if self.devices.get(owner['id']) is not owner or not self.valid(owner, now):
+            return self.expired()
+        # Share the existing row, expiry and revocation. Never expose the
+        # Safari credential or extend its lifetime through the home app.
+        secret = secrets.token_urlsafe(32)
+        self.devices[owner['id']] = dict(owner, home_digest=_digest(secret))
+        try:
+            self.save()
+        except OSError:
+            self.devices[owner['id']] = owner
+            return _error('电脑未能保存连接，请重试。', 503)
+        return self.grant_cookie(_json({'ready': True}), secret, owner)
 
     async def pair(self, request):
         self.expire()
@@ -535,6 +791,16 @@ class PhoneSync:
                 or not secrets.compare_digest(self.pairing['digest'], _digest(token))):
             return _error('二维码已失效。请在电脑上重新生成二维码。', 401)
         self.pairing = None
+        # iOS may have copied the cookie into the installed app. Opening a
+        # fresh invitation in the already authorized browser must not break it.
+        existing = self.device(request)
+        if data.get('reuse') is True and existing:
+            if data.get('screen') and self.primary_browser(request, existing):
+                await self.iphone_install(request, (request.client.host, request.headers['host'].lower()),
+                                          {'action':'prepare', 'screen':data['screen']})
+                if self.device(request) != existing:
+                    return self.expired()
+            return _json({'ready': True})
         ua = request.headers.get('user-agent', '')
         name = next((s for s in ('iPhone', 'iPad', 'Android', 'Macintosh', 'Windows') if s in ua), '手机浏览器')
         browser = next((label for marker, label in (('EdgiOS/', 'Edge'), ('EdgA/', 'Edge'), ('CriOS/', 'Chrome'),
@@ -542,11 +808,37 @@ class PhoneSync:
                                                     ('Safari/', 'Safari')) if marker in ua), '')
         if browser:
             name += ' · ' + browser
+        # Capture the identity as part of the confirmed pairing itself. The
+        # user can install and leave Safari before deferred page scripts run.
+        iphone = None
+        if name.startswith('iPhone') and data.get('screen'):
+            server = self.server
+            iphone = await self.iphone_marker(request, (request.client.host, request.headers['host'].lower()),
+                                              data['screen'])
+            if server is not self.server or not self.running:
+                return self.expired()
         secret = secrets.token_urlsafe(32)
         now = int(time.time())
-        device = dict(id=secrets.token_hex(12), name=name, digest=_digest(secret), created_at=now, last_seen=now)
+        # Only a consumed, origin-bound invitation may renew a browser whose
+        # cookie was lost. The browser marker alone never authorizes a request.
+        marker = data.get('browser')
+        host = request.url.hostname
+        browser_digest = (_digest(host + '/' + marker) if isinstance(marker, str)
+                          and re.fullmatch('[a-f0-9]{32}', marker) else '')
         old = self.device(request)
+        if not old and browser_digest:
+            old = next((d['id'] for d in self.devices.values()
+                        if self.valid(d, now) and
+                        secrets.compare_digest(d.get('browser_digest', ''), browser_digest)), None)
         previous = self.devices.pop(old, None)
+        device = dict(id=old or secrets.token_hex(12), name=name, digest=_digest(secret),
+                      created_at=now, last_seen=now, host=host)
+        if previous:
+            device['bound_at'] = previous.get('bound_at', previous['created_at'])
+        if browser_digest:
+            device['browser_digest'] = browser_digest
+        if iphone:
+            device['iphone_digest'] = iphone
         self.devices[device['id']] = device
         try:
             self.save()
@@ -555,16 +847,25 @@ class PhoneSync:
             if previous:
                 self.devices[old] = previous
             return _error('电脑无法保存本次配对，请检查资料目录权限。', 503)
+        self.browser_sessions.pop(device['id'], None)
+        if iphone == '':
+            self.register_browser(device, request, data['screen'])
         self.signal()
-        response = _json({'ready': True})
-        response.set_cookie(DEVICE, secret, max_age=LIFETIME, secure=True, httponly=True, samesite='strict')
-        return response
+        return self.grant_cookie(_json({'ready': True}), secret, device)
 
     @staticmethod
     def expired():
         # A long poll for the previous grant may finish after a replacement
-        # cookie has already arrived. Only pairing may write this cookie.
+        # cookie has already arrived. Never clear or refresh a stale cookie.
         return _error('尚未获得访问授权，请在电脑端重新配对。', 401)
+
+    def invalidated(self, device):
+        # An already authorized request can outlive a QR renewal in another
+        # tab. Retry with the current cookie before retiring the shared index.
+        current = self.devices.get(device)
+        if current and self.valid(current, time.time()):
+            return _error('连接已更新，请重试。', 503)
+        return self.expired()
 
     async def offline(self, request, device):
         from . import phone_offline
@@ -585,7 +886,7 @@ class PhoneSync:
         if path == PREFIX + 'index' and request.method == 'GET':
             cases = await asyncio.to_thread(phone_offline.case_index)
             if self.device(request) != device:
-                return self.expired()
+                return self.invalidated(device)
             return _json({'cases': cases})
         if path != PREFIX + 'inbox' or request.method != 'POST':
             return _error('不支持此操作。', 405)
@@ -593,7 +894,7 @@ class PhoneSync:
         if item is None:
             return _error('无法读取手机记录，请检查格式或缩短内容。', 422)
         if self.device(request) != device or not self.running:
-            return self.expired()
+            return self.invalidated(device)
         try:
             result, areas = await phone_offline.accept(self.workspace, item)
         except HTTPException as exc:
@@ -619,6 +920,8 @@ class PhoneSync:
                 or network is None or ipaddress.ip_address(client) not in network
                 or not _same_site(request, hosts, 'https', public_icon=public_icon)):
             response = _error('仅允许当前局域网内的同源连接。', 403)
+        elif path == '/phone-pair/home':
+            response = await self.home_screen(request)
         elif path in ('/phone-pair', '/phone-pair/confirm'):
             response = await self.pair(request)
         # System installers fetch these without browser cookies. Serve only
@@ -660,7 +963,8 @@ class PhoneSync:
         else:
             scope['stella.phone'] = device
             scope['stella.workspace'] = self.workspace
-            scope['stella.until'] = self.devices[device]['created_at'] + LIFETIME
+            scope['stella.phone_name'] = self.hostname
+            scope['stella.until'] = self.deadline(self.devices[device])
             async def private_send(message):
                 if message['type'] == 'http.response.start':
                     headers = MutableHeaders(scope=message)
@@ -709,17 +1013,19 @@ def render_page(content, request, *, workspace=False):
         content = content.replace('查看和管理本机离线文章。', '查看本机离线案件和待同步内容。')
         workspace_id = request.scope['stella.workspace']
         until = request.scope['stella.until']
+        name = request.scope.get('stella.phone_name', '')
+        named = f' data-phone-name="{name}"' if is_local_hostname(name) and name != request.url.hostname else ''
         content = content.replace('<html lang="zh-CN">',
-            f'<html lang="zh-CN" data-phone-sync="lan" data-workspace="{workspace_id}" data-until="{until}">', 1)
+            f'<html lang="zh-CN" data-phone-sync="lan" data-workspace="{workspace_id}" data-until="{until}"{named}>', 1)
         content = content.replace('</head>', (
             '<link rel="stylesheet" href="/static/phone-offline.css?v=2">\n'
-            '  <script defer src="/static/phone-offline-ui.js?v=4"></script>\n'
-            '  <script defer src="/static/phone-offline.js?v=4"></script>\n</head>'), 1)
+            '  <script defer src="/static/phone-offline-ui.js?v=6"></script>\n'
+            '  <script defer src="/static/phone-offline.js?v=7"></script>\n</head>'), 1)
         content = content.replace('</head>', '<style>#caseIntakePanel,#workbuddy-task-btn{display:none!important}</style></head>', 1)
     elif not is_direct_local_request(request):
         return content
     elif workspace:
-        settings = ('<link rel="stylesheet" href="/static/phone-sync-settings.css?v=3">\n'
-                    '  <script defer src="/static/phone-sync-settings.js?v=4"></script>\n  ')
+        settings = ('<link rel="stylesheet" href="/static/phone-sync-settings.css?v=4">\n'
+                    '  <script defer src="/static/phone-sync-settings.js?v=6"></script>\n  ')
         content = content.replace('<script defer src="/static/settings-accordion.js', settings + '<script defer src="/static/settings-accordion.js', 1)
-    return content.replace('</head>', '  <script defer src="/static/phone-sync-refresh.js?v=3"></script>\n</head>', 1)
+    return content.replace('</head>', '  <script defer src="/static/phone-sync-refresh.js?v=5"></script>\n</head>', 1)

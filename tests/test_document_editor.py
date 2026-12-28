@@ -66,7 +66,7 @@ class DocumentEditorTests(unittest.TestCase):
                         {**self.headers, "X-Forwarded-For": "127.0.0.1"}):
             for path in ("fonts", "fonts/0"):
                 self.check(self.client.get(self.base + path, headers=headers), 403)
-            for path in ("preview", "wps", "word", "page/1"):
+            for path in ("preview", "wps", "word", "page/1", "layout-check"):
                 self.check(self.client.post(self.base + path, content=self.blob, headers=headers), 403)
         self.check(self.client.post(self.base + "wps", content=self.blob, headers={"X-Stella-Tasks": "1"}), 403)
         with TestClient(self.app, base_url=self.origin, client=("192.0.2.1", 50123)) as remote:
@@ -282,6 +282,25 @@ class DocumentEditorTests(unittest.TestCase):
         return result.content, {**self.headers, "Content-Type": "application/pdf",
                                 "X-Preview-Ticket": result.headers["x-preview-ticket"]}
 
+    def test_layout_checks_use_the_same_proof_and_do_not_open_a_window(self):
+        with fitz.open() as doc:
+            doc.new_page(width=180, height=240).insert_text((16, 40), "test line")
+            doc[0].insert_text((16, 72), "测试段落", fontname="china-s")
+            doc.new_page(width=240, height=180)
+            pdf, headers = self.preview_page_request(doc.tobytes())
+        result = self.client.post(self.base + "layout-check", content=pdf, headers=headers)
+        self.check(result, 200)
+        self.assertEqual(result.json()["total"], 2)
+        pages = result.json()["pages"]
+        self.assertEqual(pages[0]["rows"][0][:2], ["test line", 16])
+        self.assertEqual(pages[0]["rows"][0][5], [])
+        self.assertEqual(pages[0]["rows"][1][0], "测试段落")
+        self.assertTrue(pages[0]["rows"][1][5])
+        self.assertEqual(pages[1], {"width": 240, "height": 180, "rows": []})
+        self.pdf.assert_called_once_with(self.blob)
+        self.open.assert_not_called()
+        self.word.assert_not_called()
+
     def test_preview_ticket_allows_turning_pages_without_reconversion(self):
         pdf, headers = self.preview_page_request()
         for page in (2, 1):
@@ -304,8 +323,9 @@ class DocumentEditorTests(unittest.TestCase):
             (pdf, {**headers, "Origin": "https://example.invalid"}, 403),
             (pdf, {**headers, "Content-Length": str(len(pdf) + 1)}, 400),
         ):
-            result = self.client.post(self.base + "page/1", content=content, headers=request_headers)
-            self.check(result, status)
+            for path in ("page/1", "layout-check"):
+                result = self.client.post(self.base + path, content=content, headers=request_headers)
+                self.check(result, status)
         self.mock(editor, "_PREVIEW_KEY", new=b"new process")
         self.check(self.client.post(self.base + "page/1", content=pdf, headers=headers), 403)
         self.mock(editor, "MAX_PDF", new=8)

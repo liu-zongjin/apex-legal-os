@@ -56,3 +56,34 @@ assert.equal(nested.window.ApexLifecycle.active, false, 'host recovery must not 
 nested.window.ApexLifecycle.setLocalActive(true);
 assert.equal(nested.window.ApexLifecycle.active, true);
 console.log('Page lifecycle recovery: foreground, initial background, iframe selection and polling passed');
+
+// A document ready notification must re-send only that frame's current state,
+// even across reloads which keep the same iframe and WindowProxy.
+{
+  const host = {}, doc = {}, received = [];
+  const frames = ['a', 'b', 'c'].map(id => ({
+    closest: () => ({id}),
+    contentWindow: {postMessage: message => received.push([id, message.active])}
+  }));
+  const document = {visibilityState:'visible', getElementsByTagName: () => frames,
+    addEventListener: (type, listener) => { doc[type] = listener; }};
+  const window = {addEventListener: (type, listener) => { host[type] = listener; }};
+  const location = {origin:'http://localhost'}, tabState = {activeTabId:'a'};
+  vm.runInNewContext(fs.readFileSync('frontend/apex-performance.js', 'utf8'),
+    {window, document, location, tabState, setInterval() {}, setTimeout() {}});
+  const publish = window.ApexPerformance.publishPageActivity;
+  publish('a');
+  publish('a');
+  publish(tabState.activeTabId = 'b');
+  assert.deepEqual(received.splice(0), [['a',true],['b',false],['c',false],['a',false],['b',true]]);
+  const ready = {data:{type:'apex:page-ready',version:1}, source:frames[2].contentWindow, origin:location.origin};
+  host.message({...ready, origin:'https://other.test'});
+  host.message({...ready, source:{}});
+  host.message(ready);
+  document.visibilityState = 'hidden';
+  doc.visibilitychange();
+  host.message({...ready, source:frames[1].contentWindow});
+  document.visibilityState = 'visible';
+  doc.visibilitychange();
+  assert.deepEqual(received, [['c',false],['b',false],['b',false],['b',true]]);
+}

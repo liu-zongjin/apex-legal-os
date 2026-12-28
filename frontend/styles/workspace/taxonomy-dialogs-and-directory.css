@@ -1120,7 +1120,7 @@ html.native-shell #settings-modal-overlay .settings-section.active {
   font:inherit; font-size:11px; line-height:18px; color:var(--kb-theme-ink);
   background:transparent; cursor:pointer; white-space:nowrap;
 }
-.article-tag-toggle[hidden] { display:none !important; }
+.article-tag-row:not(.has-overflow) > .article-tag-toggle { display:none !important; }
 .article-tag-toggle:hover { background:var(--accent-bg); }
 .article-tag-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 /* 阅读页标签只读，作者和来源保留各自的操作。 */

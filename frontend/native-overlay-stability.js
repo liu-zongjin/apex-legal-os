@@ -141,14 +141,26 @@
     }
 
     function installFrame(frame) {
-      embeddedFrames.add(frame);
+      if (bridge) embeddedFrames.add(frame);
       const embedded = accessibleFrameDocument(frame);
       if (embedded) install(embedded);
     }
 
-    function refreshTree() {
+    function refreshFrame(frame) {
+      const child = attached.get(accessibleFrameDocument(frame));
+      if (child) child(frame.getClientRects().length > 0);
+    }
+
+    function refreshTree(visible = true) {
+      if (!visible) {
+        // A hidden workspace has no capture region. Drop any old images,
+        // including nested previews, without laying out all its masks.
+        shown.forEach((_, el) => release(el));
+        embeddedFrames.forEach(frame => attached.get(accessibleFrameDocument(frame))?.(false));
+        return;
+      }
       candidates.forEach(refresh);
-      embeddedFrames.forEach(frame => attached.get(accessibleFrameDocument(frame))?.());
+      embeddedFrames.forEach(refreshFrame);
     }
     attached.set(doc, bridge ? refreshTree : null);
     doc.addEventListener('load', event => {
@@ -164,14 +176,14 @@
     };
     doc.querySelectorAll(masks).forEach(el => refresh(register(el)));
     new MutationObserver(records => {
-      const dirty = new Set(), frames = new Set();
+      const dirty = new Set(), changed = new Set();
       let removed = false;
       for (const record of records) {
         if (record.type === 'attributes') {
           const el = record.target;
+          if (changed.has(el)) continue;
           if (el.matches(masks)) register(el);
-          candidates.forEach(candidate => { if (el.contains(candidate)) dirty.add(candidate); });
-          embeddedFrames.forEach(frame => { if (el.contains(frame)) frames.add(frame); });
+          if (el.childElementCount || candidates.has(el) || el.tagName === 'IFRAME') changed.add(el);
           continue;
         }
         for (const node of record.addedNodes) {
@@ -179,7 +191,7 @@
           if (node.matches(masks)) dirty.add(register(node));
           if (node.childElementCount) node.querySelectorAll(masks).forEach(el => dirty.add(register(el)));
         }
-        removed ||= record.removedNodes.length > 0;
+        removed ||= Array.from(record.removedNodes).some(node => node.nodeType === 1);
       }
       if (removed) {
         candidates.forEach(el => {
@@ -189,8 +201,15 @@
         });
         embeddedFrames.forEach(frame => { if (!frame.isConnected) embeddedFrames.delete(frame); });
       }
+      // A switch or resize writes several classes and styles on the same
+      // ancestors. Each mask and iframe needs at most one check per batch.
+      const affected = el => {
+        for (let node = el; node; node = node.parentElement) if (changed.has(node)) return true;
+        return false;
+      };
+      if (changed.size) candidates.forEach(el => { if (affected(el)) dirty.add(el); });
       dirty.forEach(refresh);
-      frames.forEach(frame => attached.get(accessibleFrameDocument(frame))?.());
+      if (changed.size) embeddedFrames.forEach(frame => { if (affected(frame)) refreshFrame(frame); });
     }).observe(doc.documentElement, {subtree: true, childList: true, attributes: true,
       attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']});
     doc.addEventListener('transitionend', event => {

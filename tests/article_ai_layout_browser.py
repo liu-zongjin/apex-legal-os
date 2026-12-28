@@ -1,4 +1,6 @@
 """Run with python -m tests.article_ai_layout_browser on a machine with Playwright."""
+import base64
+import json
 import mimetypes
 from pathlib import Path
 
@@ -11,13 +13,14 @@ FRONTEND = Path(__file__).resolve().parents[1] / 'frontend'
 ORIGIN = 'http://127.0.0.1:17880'
 
 
-def run(browser):
+def run(browser, screens=None):
     with layout_fixture() as (client, connect, model, _):
         initial = [[1, 'h2'], [2, 'p'], [4, 'p'], [6, 'p']]
         retry = [[1, 'h2'], [2, 'p'], [4, 'item'], [5, 'item'], [6, 'p']]
         saved_layout = [[1, 'h2'], [2, 'p'], [3, 'item'], [4, 'item'], [5, 'p']]
         model.side_effect = [choice(initial), choice(retry), choice(saved_layout), choice(saved_layout)]
         context = browser.new_context(viewport={'width': 1440, 'height': 900}, service_workers='block')
+        context.add_init_script("if (window === top) localStorage.setItem('stella.welcome.dismissed.v1', '1')")
         page = context.new_page()
 
         def route_request(route):
@@ -39,6 +42,7 @@ def run(browser):
         verify_word_statute(page)
         verify_source_toc(page)
         verify_numbered_layout(page)
+        verify_layout_boundaries(page)
         # A short announcement heading must not suppress an otherwise valid statute outline.
         outline = page.evaluate("""() => enhanceArticleTocHtml(
           '<h2>公告</h2><p>发布说明。</p>' +
@@ -102,7 +106,368 @@ def run(browser):
         assert confirm.is_disabled()
         assert client.get('/api/articles/1').json()['content'] == concurrent
         assert client.get('/api/notes/1').json() == original_notes
+        dialog.locator('[data-cancel]').click()
+        verify_web_layout(page, client, connect, model, screens)
+        verify_layout_media(page, client, connect, model, screens)
+        verify_long_layout(page, client, connect, model)
         context.close()
+
+
+RICH_ARTICLE = """
+<div class="body-web-import body-web-palette">
+  <p style="line-height:40px"><span><br></span></p>
+  <h2 style="font-size:23px;color:#17375e;text-align:center">合同管理实务问答</h2>
+  <p style="text-align:center;font-size:12px">从材料交接到归档</p>
+  <div class="body-web-block" style="display:flex;margin-bottom:42px">
+    <div class="body-web-block" style="display:inline-block;background:#4460ce;padding:7px">
+      <h2 data-web-anchor="web-source-1" style="margin:0"><span style="color:white;font-size:12px">一、材料交接</span></h2>
+    </div>
+  </div>
+  <div class="body-web-block" style="display:flex"><div class="body-web-block" style="background:#4460ce;width:680px">
+    <p style="margin:0"><span style="color:white;font-weight:bold">问题1：交接时要核对哪些材料？如果清单和实物不一致，如何记录？</span></p>
+  </div></div>
+  <p style="font-size:11px;line-height:3;margin-bottom:36px">答疑意见：收到材料后，先核对每份材料的名称、日期和份数。<strong>当面确认差异</strong>，在
+交接清单上<mark>标注缺件</mark>，并保留<a href="https://example.org/file">签收凭证</a>。</p>
+  <div class="body-web-block body-web-table"><table><tbody>
+    <tr><td><p>咨询人</p></td><td><p>资料管理员</p></td></tr>
+    <tr><td><p>答疑专家</p></td><td><p>项目负责人</p></td></tr>
+  </tbody></table></div>
+  <div class="body-web-block"><p style="margin:0">问题2：怎样保存交接记录？</p></div>
+  <p style="text-indent:2em">答：可以分两步处理：<br>（一）核对原件；（二）保存电子副本。</p>
+  <p><img alt="交接图" src="/static/anonymous-test.png"></p>
+  <ol start="3" class="body-web-native-list"><li>附件清单</li></ol>
+  <p style="text-align:right">编辑 | 资料组</p>
+</div>""".strip()
+
+
+def verify_web_layout(page, client, connect, model, screens=None):
+    with connect() as db:
+        db.execute("ALTER TABLE articles ADD COLUMN source_type TEXT DEFAULT 'url'")
+        db.execute("UPDATE articles SET content=? WHERE id=1", (RICH_ARTICLE,))
+        db.execute("DELETE FROM notes")
+        db.execute("INSERT INTO notes VALUES(1,1,'核对','标注缺件',NULL,'2026-01-01')")
+    model.reset_mock()
+    requests = []
+
+    def excessive_headings(_, messages, **options):
+        runs = json.loads(messages[1]['content'])
+        requests.append(runs)
+        return choice([[unit[0], 'h2'] for run in runs for unit in run])
+
+    model.side_effect = excessive_headings
+    page.reload()
+    page.evaluate("openArticleInTab(1, '匿名排版示例')")
+    button = page.get_by_role('button', name='AI 排版', exact=True)
+    button.click()
+    dialog = page.get_by_role('dialog', name='AI 排版预览')
+    confirm = dialog.locator('[data-apply]')
+    preview = dialog.get_by_label('排版后的正文')
+    dialog.locator('[data-view="ai"][aria-pressed="true"]').wait_for(timeout=6000)
+    assert len(requests) == 1
+    units = [unit for run in requests[0] for unit in run]
+    assert [u[2] for u in units if u[1].startswith('问题')] == ['question', 'question']
+    assert all(not any(x in unit[1] for x in ['资料管理员', '附件清单', 'https:', '<span', '交接图']) for unit in units)
+    assert preview.locator('h2').all_text_contents() == ['合同管理实务问答', '一、材料交接']
+    assert preview.locator('h3').all_text_contents() == [
+        '问题1：交接时要核对哪些材料？如果清单和实物不一致，如何记录？', '问题2：怎样保存交接记录？']
+    assert preview.locator('mark .note-anchor').count() == 1
+    assert preview.locator('.body-list-item').all_text_contents() == ['（一）核对原件；', '（二）保存电子副本。']
+    assert preview.locator('table td').count() == 4 and preview.locator('ol[start="3"] li').count() == 1
+    assert preview.locator('a[href]').count() == 0
+    assert preview.locator('img[alt="交接图"]').count() == 1
+    assert preview.locator('h3 span').first.evaluate('(e)=>getComputedStyle(e).color!== "rgb(255, 255, 255)"')
+    for width, height, dark in [(1440, 900, False), (420, 760, True)]:
+        page.set_viewport_size({'width': width, 'height': height})
+        page.evaluate("""dark => [document.body, document.documentElement].forEach(
+            el => el.classList.toggle('dark-mode', dark))""", dark)
+        assert dialog.evaluate("""el => {
+            const b=el.querySelector('.case-timeline-modal-body'), r=el.getBoundingClientRect();
+            return b.scrollWidth <= b.clientWidth+1 && r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight;
+        }""")
+        if screens:
+            dialog.screenshot(path=screens / f'layout-{width}.png')
+    page.evaluate("[document.body,document.documentElement].forEach(el=>el.classList.remove('dark-mode'))")
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    dialog.locator('[data-view="original"]').click()
+    assert confirm.is_disabled() and dialog.locator('.body-ai-layout').count() == 0
+    dialog.locator('[data-view="local"]').click()
+    assert confirm.is_enabled() and preview.locator('h3').count() == 2
+    assert client.get('/api/articles/1').json()['content'] == RICH_ARTICLE
+    # An unusable proposal still leaves a checked, explicitly local candidate.
+    model.side_effect = [choice([[1, 'p']])]
+    dialog.locator('[data-retry]').click()
+    dialog.get_by_text('可选用本地排版', exact=False).wait_for(timeout=6000)
+    assert dialog.locator('[data-view="ai"]').is_disabled()
+    assert preview.locator('h3').count() == 2
+    confirm.click()
+    dialog.wait_for(state='hidden')
+    saved = client.get('/api/articles/1').json()['content']
+    for preserved in ('https://example.org/file', 'web-source-1', 'anonymous-test.png', '标注缺件', '当面确认差异'):
+        assert preserved in saved
+    assert 'note-anchor' not in saved and 'data-layout-' not in saved
+    page.reload()
+    page.evaluate("openArticleInTab(1, '匿名排版示例')")
+    reader = page.locator('.tab-article-body-text').first
+    reader.locator('mark .note-anchor').wait_for()
+    assert reader.locator('h3').count() == 2 and reader.locator('table').count() == 1
+    assert reader.locator('a[href="https://example.org/file"]').count() == 1
+    page.locator('.sidebar-toc-link').last.click()
+    assert reader.locator('h3.body-toc-target-flash').text_content().startswith('问题2')
+
+
+def verify_layout_boundaries(page):
+    result = page.evaluate("""() => {
+        const source=document.createElement('div');
+        source.innerHTML='<p style="line-height:3">【裁判要旨】一方因故未能提交<br>材料，须说明理由。<br>举证期限<br>第一条 原文。第二条 记录如下：（一）甲；（二）乙。</p>' +
+            '<p>金额为 1.25 万元，日期为 2026.01.02。</p><p>1. 核对份数；2. 核对金额。</p>' +
+            '<p>本段引文：“' + '中'.repeat(120) + '。' + '文'.repeat(140) + '。”</p>' +
+            '<p style="background-color:#fff2a8"><u>甲方</u>交接后，</p><p>乙方签收。</p>' +
+            '<p>问题一：能否归档？答复：先核对。问题二：如何归档？答：按顺序装订。</p>' +
+            '<p>图前说明。<br><a href="https://example.org"><img src="/static/figure.png"></a><br>图后说明。</p>';
+        const text = normalizeNoteLocatorText(source.textContent);
+        prepareArticleLayoutSource(source,false,[[0,2,2]]);
+        const units=collectArticleLayoutRuns(source).flat();
+        const html=sanitizeBodyHtml(applyArticleLayout(source,[[1,'p']]));
+        const root=document.createElement('div');
+        root.innerHTML=html;
+        const image = root.querySelector('a img').closest('p');
+        return {intact:normalizeNoteLocatorText(root.textContent)===text,
+            image:[image.previousElementSibling.textContent,image.nextElementSibling.textContent],
+            headings:[...root.querySelectorAll('h3')].map(n=>n.textContent.trim()),
+            paragraphs:[...root.querySelectorAll('p')].map(n=>n.textContent.trim()),
+            items:[...root.querySelectorAll('.body-list-item')].map(n=>n.textContent.trim()),
+            highlight:root.querySelector('span[style*="background-color"] u')?.textContent,
+            quote:units.some(u=>u.text.startsWith('本段引文') && u.text.endsWith('。”'))};
+    }""")
+    assert result['intact'] and result['quote'] and result['highlight'] == '甲方', result
+    assert result['image'] == ['图前说明。', '图后说明。']
+    assert result['headings'] == ['【裁判要旨】', '举证期限', '问题一：能否归档？', '问题二：如何归档？'], result
+    assert result['items'] == ['（一）甲；', '（二）乙。', '1. 核对份数；', '2. 核对金额。'], result
+    assert all(text in result['paragraphs'] for text in [
+        '一方因故未能提交材料，须说明理由。', '第一条 原文。', '第二条 记录如下：', '金额为 1.25 万元，日期为 2026.01.02。',
+        '甲方交接后，乙方签收。', '答复：先核对。', '答：按顺序装订。']), result
+
+
+def layout_media_samples(page):
+    # Deterministic local raster fixtures, with both continuous-tone regions
+    # and a nearly blank diagram where a one-pixel line carries information.
+    return page.evaluate("""() => {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 320;
+      const g = c.getContext('2d');
+      g.fillStyle = '#17627a'; g.fillRect(0,0,512,320);
+      const solid = c.toDataURL();
+      g.fillStyle = '#18627a'; g.fillRect(0,155,512,1);
+      const fine = c.toDataURL();
+      g.fillStyle = '#0e2534'; g.fillRect(0,0,512,320);
+      g.strokeStyle = '#98e7cd'; g.lineWidth = 3;
+      g.fillStyle = 'white'; g.font = '20px sans-serif';
+      [50,202,354].forEach((x,i) => {
+        g.strokeRect(x,125,110,56); g.fillText(['归档','核对','移交'][i],x+34,159);
+        if(i) {g.beginPath();g.moveTo(x-42,153);g.lineTo(x,153);g.stroke();}
+      });
+      const chart = c.toDataURL();
+      const pixels = g.createImageData(512,320);
+      let seed = 31;
+      for(let y=0; y<320; y++) for(let x=0; x<512; x++) {
+        seed = (1664525 * seed + 1013904223) >>> 0;
+        const noise = (seed/4294967296-.5)*44;
+        const sky = y < 172+30*Math.sin(x/52)+20*Math.sin(x/27);
+        const sun = Math.max(0, 1-Math.hypot(x-338,y-90)/215);
+        const rgb = sky ? [72+y*.7+sun*100,126+y*.33+sun*55,187-y*.04-sun*58]
+                        : [26+x*.14+sun*86,36+y*.25+sun*63,96-y*.13+sun*26];
+        pixels.data.set([...rgb.map(v=>v+noise),255],4*(x+512*y));
+      }
+      g.putImageData(pixels,0,0);
+      const photo=c.toDataURL('image/jpeg',.89);
+      g.lineWidth=5; g.strokeStyle='white';
+      g.beginPath(); g.moveTo(45,35); g.lineTo(45,285); g.lineTo(465,285); g.stroke();
+      return {solid,fine,chart,photo,axes:c.toDataURL()};
+    }""")
+
+
+def verify_layout_media(page, client, connect, model, screens=None):
+    from unittest.mock import patch
+    from backend import article_editor
+
+    samples = layout_media_samples(page)
+
+    def fixture_image(route):
+        key = Path(route.request.url).stem.split('-')[-1]
+        if key not in samples:
+            return route.fulfill(status=404, body='')
+        src = samples[key]
+        return route.fulfill(content_type=src.split(';')[0][5:], body=base64.b64decode(src.split(',')[1]))
+
+    page.route(ORIGIN + '/static/layout-*.jpg', fixture_image)
+    cover = '<img alt="图片" src="/static/layout-photo.jpg">'
+    diagram = '<img alt="图片" src="/static/layout-chart.jpg">'
+    statement = ('<p>受理时核对材料名称和数量，记录原件及复印件的交接情况。'
+                 '登记时间以实际收到材料的日期为准，交接双方各自保存一份清单。</p>')
+    html = (f'''<div class="body-web-import body-web-palette"><p>材料交接实务</p>
+      <div class="body-web-block body-web-table"><table><caption><p><br></p></caption><tbody><tr>
+        <td style="border-style:none;background-color:#246d82"><div class="body-web-block" style="height:110px"><p><br></p></div></td>
+        <td style="border-style:none;background-color:rgba(255,0,0,0)"><p>{cover}</p></td>
+      </tr></tbody></table></div>
+      <div class="body-web-block"><div class="body-web-block" style="background-color:teal;width:20px;height:5px"></div></div>
+      <h2>一、接收材料</h2>{statement*3}
+      <p>{cover}</p>{statement*3}
+      <p>下图为交接流程。</p><p>{cover}</p><p>图1　交接记录</p>
+      <figure>{cover}<figcaption>材料原件</figcaption></figure>
+      <table><tbody><tr><td style="background-color:#216d82"></td><td>交接清单</td></tr></tbody></table>
+      <p>二、复核</p>{statement*3}
+      <p>声明：仅供交流。</p><div class="body-web-block" style="width:670px"><p>{cover}</p></div>
+      <p>文章编辑：资料组</p><p>图片素材均来源于网络</p></div>''')
+    with connect() as db:
+        db.execute("UPDATE articles SET content=? WHERE id=1", (html,))
+        db.execute("DELETE FROM notes")
+        db.execute("INSERT INTO notes VALUES(1,1,'批注','图1　交接记录',NULL,'2026-01-01')")
+    model.reset_mock()
+
+    def decide(_, messages, **opts):
+        payload = messages[1]['content']
+        if isinstance(payload, str):
+            assert 'data:image' not in payload and 'layout-photo' not in payload
+            return choice([[row[0][0], 'p'] for row in json.loads(payload)])
+        assert len(payload) == 2 and payload[-1]['type'] == 'image_url'
+        return ({'choices': [{'message': {'content': '{"role":"decorative"}'}, 'finish_reason':'stop'}]}, 'test')
+
+    model.side_effect = decide
+    page.reload()
+    page.evaluate("openArticleInTab(1,'匿名排版示例')")
+    button = page.get_by_role('button',name='AI 排版',exact=True)
+    button.click()
+    dialog = page.get_by_role('dialog',name='AI 排版预览')
+    preview = dialog.get_by_label('排版后的正文')
+    dialog.locator('[data-view="ai"][aria-pressed="true"]').wait_for(timeout=8000)
+    assert preview.locator('img').count() == 3, dialog.inner_text()[:280]
+    assert model.await_count == 1
+    assert preview.locator('table').count() == 1 and preview.locator('table td').count() == 2
+    assert not preview.locator('[style*="height:5px"]').count()
+    assert preview.locator('figure img').count() == 1 and preview.locator('.note-anchor').count() == 1
+    dialog.locator('[data-view="original"]').click()
+    original = dialog.get_by_label('文章原文')
+    assert original.locator('img').count() == 5 and original.locator('table').count() == 2
+    assert dialog.locator('[data-apply]').is_disabled() and dialog.locator('.layout-media').is_hidden()
+    dialog.locator('[data-view="local"]').click()
+    assert dialog.locator('[data-media-review] img').count() == 2
+    if screens:
+        dialog.screenshot(path=screens / 'media-closed.png')
+    dialog.locator('[data-media-review]').click()
+    cards = dialog.locator('.layout-photo')
+    assert cards.count() == 3 and dialog.locator('.will-remove').count() == 2
+    for width,height,dark in [(1440,900,False),(420,760,True)]:
+        page.set_viewport_size({'width':width,'height':height})
+        page.evaluate("""dark => [document.body,document.documentElement].forEach(el=>el.classList.toggle('dark-mode',dark))""",dark)
+        assert dialog.evaluate("""el => {
+          const rect=el.getBoundingClientRect(), footer=el.querySelector('footer').getBoundingClientRect();
+          return rect.left>=0 && rect.right<=innerWidth && rect.top>=0 && footer.bottom<=innerHeight
+            && [...el.querySelectorAll('.layout-media,[data-media-list],.case-timeline-modal-body')].every(n=>n.scrollWidth<=n.clientWidth+1);
+        }""")
+        if screens:
+            dialog.screenshot(path=screens / f'media-{width}.png')
+    page.evaluate("[document.body,document.documentElement].forEach(el=>el.classList.remove('dark-mode'))")
+    page.set_viewport_size({'width':1440,'height':900})
+    cards.first.locator('[data-photo-toggle]').click()
+    assert preview.locator('img').count() == 4 and preview.locator('table').count() == 1
+    dialog.locator('[data-view="ai"]').click()
+    assert preview.locator('img').count() == 4
+    dialog.locator('[data-retry]').click()
+    dialog.locator('[data-view="ai"][aria-pressed="true"]').wait_for(timeout=8000)
+    assert preview.locator('img').count() == 4, dialog.inner_text()[:320]
+    dialog.locator('[data-keep-images]').click()
+    assert preview.locator('img').count() == 5
+    dialog.locator('[data-media-paint]').click()
+    assert preview.locator('table').count() == 2
+    dialog.locator('[data-media-paint]').click()
+    dialog.locator('[data-media-review]').click()
+    with patch.object(article_editor.ai_config_module, 'effective_purpose_model', return_value='test-model'), \
+            patch.object(article_editor.ai_capabilities, 'resolve_image_input', return_value=True):
+        cards.nth(1).locator('[data-photo-check]').click()
+        cards.nth(1).get_by_text('拟移除').wait_for(timeout=6000)
+    assert model.await_count == 3 and preview.locator('img').count() == 4
+    assert client.get('/api/articles/1').json()['content'] == html
+    cards.first.locator('[data-photo-toggle]').click()
+    dialog.locator('[data-apply]').click()
+    dialog.wait_for(state='hidden',timeout=6000)
+    saved = client.get('/api/articles/1').json()['content']
+    assert saved.count('<img') == 3 and saved.count('<table') == 1
+    assert 'data:image/jpeg' not in saved and 'layout-photo.jpg' in saved
+    assert '交接清单' in saved and '文章编辑' in saved and 'note-anchor' not in saved
+    page.reload()
+    page.evaluate("openArticleInTab(1,'匿名排版示例')")
+    body = page.locator('.tab-article-body-text').first
+    body.locator('.note-anchor').wait_for()
+    displayed = body.evaluate("""root=>Object.fromEntries(['img','figure img','table td','h2.body-ai-layout']
+       .map(selector=>[selector,root.querySelectorAll(selector).length]))""")
+    assert displayed['img'] == 3 and displayed['figure img'] == 1 and displayed['table td'] == 2, displayed
+
+    # Put graphs and uncaptioned screenshots in exactly the same locations.
+    # Data-bearing pixels, placement within a group and reference text win.
+    result = page.evaluate("""async ({html, cover, diagram}) => {
+      const root=document.createElement('div');
+      const image=key=>cover.replace('layout-photo','layout-'+key);
+      const inspect=async raw=>{
+        root.replaceChildren(articleBodyTemplate(raw,true).content);
+        prepareArticleLayoutSource(root,true);
+        const media=await prepareArticleLayoutMedia(root,'测试样稿',()=>false);
+        return media.photos.map(it=>[it.index,it.remove]);
+      };
+      const charts=await inspect(html.replaceAll(cover,diagram));
+      const axes=await inspect(html.replaceAll(cover,image('axes')));
+      const fine=await inspect(html.replaceAll(cover,image('fine')));
+      const solid=await inspect(html.replaceAll(cover,image('solid')));
+      const gallery=await inspect(html.replaceAll(cover,cover+cover));
+      const marked=await inspect(html.replaceAll(cover,cover.replace('图片','持股关系图')));
+      const broken=await inspect(html.replaceAll(cover,image('missing')));
+      const captions=await inspect(html.replaceAll(cover,'<p>图 2　资金流向</p><p>'+cover+'</p>'));
+      return {charts, axes, fine, solid, gallery, marked, broken, captions};
+    }""",dict(html=html,cover=cover,diagram=diagram))
+    assert result.pop('solid') == [[0,True],[1,True],[4,True]], result
+    assert not any(result.values()), result
+    assert page.evaluate("""async () => {
+      const root=document.createElement('div');
+      root.innerHTML='<div class="body-web-import"><div class="body-web-block" style="width:45%;height:5px;background:blue"></div>'+
+        '<p><span style="background:#248877"></span>已办数量</p>'+
+        '<div class="body-web-block" style="background:red"></div><div class="body-web-block" style="background:blue"></div>'+
+        '<div class="body-web-block" data-web-anchor="web-source-5" style="height:6px;background:orange"></div></div>';
+      const media=await prepareArticleLayoutMedia(root,'示例',()=>false);
+      cleanArticleLayoutMedia(root,media);
+      return root.querySelectorAll('[style]').length===5 && !media.decorations;
+    }""")
+
+
+def verify_long_layout(page, client, connect, model):
+    # Both old limits are exceeded. One failed part may not truncate the
+    # preview, shift later paragraph IDs or cause repeated model calls.
+    lines = [f'第{i}份材料应逐页核对，检查归档日期和收件单位，发现缺漏时记录对应材料的名称及所缺页码。'
+             for i in range(1, 902)]
+    html = ''.join(f'<p style="margin:0">{text}</p>' for text in lines)
+    assert sum(map(len, lines)) > 36000
+    with connect() as db:
+        db.execute("UPDATE articles SET content=? WHERE id=1", (html,))
+    model.reset_mock()
+    model.side_effect = [choice([[1, 'p'], [2, 'item']]), choice([[1, 'p'], [2, 'item']]), RuntimeError('offline')]
+    page.get_by_role('button', name='AI 排版', exact=True).click()
+    dialog = page.get_by_role('dialog', name='AI 排版预览')
+    dialog.get_by_text('其余使用本地排版', exact=False).wait_for(timeout=10000)
+    preview = dialog.get_by_label('排版后的正文')
+    assert preview.locator('p').all_text_contents() == lines
+    batches = [json.loads(call.args[1][1]['content']) for call in model.await_args_list]
+    assert len(batches) == 3
+    assert all(len(batch[0]) <= 800 and sum(len(row[1]) for row in batch[0]) <= 36000 for batch in batches)
+    assert preview.locator('.body-list-item').all_text_contents() == [lines[1], lines[len(batches[0][0]) + 1]]
+    dialog.locator('[data-view="local"]').click()
+    assert preview.locator('.body-list-item').count() == 0
+    dialog.locator('[data-cancel]').click()
+    assert client.get('/api/articles/1').json()['content'] == html
+    with connect() as db:
+        db.execute("UPDATE articles SET content='<p><img src=\"/static/image.png\"></p>' WHERE id=1")
+    page.get_by_role('button', name='AI 排版', exact=True).click()
+    dialog.get_by_text('未找到可调整的正文段落', exact=False).wait_for(timeout=6000)
+    assert dialog.locator('[data-apply]').is_disabled() and model.await_count == 3
+    page.keyboard.press('Escape')
+    dialog.wait_for(state='hidden', timeout=3000)
 
 
 def assert_highlights(root):

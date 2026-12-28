@@ -879,7 +879,7 @@ def run(browser, screenshots, baseline, baseline_frontend):
     page.reload()
     page.wait_for_function("appStartupComplete")
     page.evaluate("openArticleInTab(1, '匿名公司回购实务笔记')")
-    assert web.locator(".body-web-toc-entry").count() == 6
+    expect(web.locator(".body-web-toc-entry")).to_have_count(6)
     assert web.locator(".body-web-toc").is_hidden()
     assert web.locator("tr").count() == 2
 

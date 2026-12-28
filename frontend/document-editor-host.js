@@ -189,6 +189,10 @@ export function openEditor(options, tab) {
     }
   };
   frame.src='/static/document-editor/index.html';
+  if(tab || options.article){
+    page.body.classList.remove('work-sidebar-expanded');
+    page.defaultView.collapseSidebar?.();
+  }
   mount.append(frame);
   visible(true);
   if(!tab)window.addEventListener('pagehide',dispose,{once:true});

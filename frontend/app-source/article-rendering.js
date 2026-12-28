@@ -2,9 +2,6 @@
 /* ─────────────────────────────────────────────
    「PDF 不解析为文本」：页面图片平铺 + 可选中文字层
 ───────────────────────────────────────────── */
-const _pdfLayerCache = new Map();
-let _pdfOverlayResizeBound = false;
-
 const _PDF_TITLE_ABBR = new Set([
   'ppt', 'pptx', 'pdf', 'ai', 'app', 'api', 'web', 'vip', 'okr', 'kpi', 'faq',
   'hr', 'pr', 'ceo', 'cfo', 'cto', 'cio', 'coo', 'cmo', 'gdp', 'ip', 'pc', 'tv',
@@ -57,11 +54,31 @@ function pdfTitleIsNoise(title) {
 /** 为正文中的 PDF 页面图构建透明可选中文字层（文字仅供拖动选中作笔记）。 */
 async function enhancePdfPageGalleries(rootEl) {
   if (!rootEl) return;
-  const pages = Array.from(rootEl.querySelectorAll('figure.pdf-page'));
-  if (!pages.length) return;
-  ensurePdfOverlayResizeHandler();
-  // 同一次打开文章时，正文与批注共用尚未完成的文字层加载。
-  const pending = Promise.all(pages.map(figure => enhancePdfPage(figure)));
+  const images = [];
+  for (const figure of rootEl.querySelectorAll('figure.pdf-page')) {
+    const img = figure.querySelector('img.pdf-page-image');
+    const src = img?.getAttribute('src') || '';
+    if (!/\/api\/article-pdf\//.test(src) || figure.querySelector('.pdf-page-text-layer')) continue;
+    const pageNo = Number(src.match(/page-(\d+)\.(?:png|jpe?g)$/)?.[1]) || 0;
+    if (pageNo > 0) figure.dataset.pdfPage = String(pageNo);
+    appendPdfPageNoteButton(figure, pageNo);
+    appendPdfPageNumber(figure, pageNo);
+    images.push(img);
+  }
+  if (!images.length) return;
+
+  // 页码、笔记入口立即可用。全文检索和笔记仍然共用完整文字层，关闭后不再取后续页。
+  const observer = createPdfPageObserver(rootEl);
+  const initialWidth = images[0].clientWidth;
+  let next = 0;
+  async function loadPages() {
+    while (next < images.length) {
+      const img = images[next++];
+      if (!img.isConnected) continue;
+      await enhancePdfPage(img, initialWidth, observer);
+    }
+  }
+  const pending = Promise.all(Array.from({length: Math.min(6, images.length)}, loadPages));
   rootEl.pdfLayersReady = pending;
   try {
     await pending;
@@ -70,32 +87,28 @@ async function enhancePdfPageGalleries(rootEl) {
   }
 }
 
-async function enhancePdfPage(figure) {
-  const img = figure.querySelector('img.pdf-page-image');
-  if (!img || figure.querySelector('.pdf-page-text-layer')) return;
-  const src = img.getAttribute('src') || '';
-  if (!/\/api\/article-pdf\//.test(src)) return;
-  const pageMatch = src.match(/page-(\d+)\.(?:png|jpe?g)$/);
-  const pageNo = pageMatch ? Number(pageMatch[1]) : 0;
-  if (pageNo > 0) figure.dataset.pdfPage = String(pageNo);
-  appendPdfPageNoteButton(figure, pageNo);
-  appendPdfPageNumber(figure, pageNo);
-  const wordsUrl = src.replace(/\.(?:png|jpe?g)$/, '.words.json');
-  let layer = _pdfLayerCache.get(wordsUrl);
-  if (!layer) {
-    try {
-      const res = await fetch(wordsUrl, { headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      layer = await res.json();
-      _pdfLayerCache.set(wordsUrl, layer);
-    } catch (e) {
-      console.warn('PDF 文字层加载失败:', wordsUrl, e);
-      return;
-    }
+async function enhancePdfPage(img, initialWidth, observer) {
+  // 复用本地服务的 HTTP 缓存，阅读器不再永久保留每个词的原始 JSON。
+  const wordsUrl = img.getAttribute('src').replace(/\.(?:png|jpe?g)$/, '.words.json');
+  let layer;
+  try {
+    const res = await fetch(wordsUrl, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    layer = await res.json();
+  } catch (e) {
+    console.warn('PDF 文字层加载失败:', wordsUrl, e);
+    return;
   }
+  if (!img.isConnected) return;
+  const figure = img.closest('figure.pdf-page');
+  if (!figure || figure.querySelector('.pdf-page-text-layer')) return;
   const words = Array.isArray(layer?.words) ? layer.words : [];
+  const width = img.naturalWidth || Number(layer?.width);
+  const height = img.naturalHeight || Number(layer?.height);
   const overlay = document.createElement('span');
   overlay.className = 'pdf-page-text-layer';
+  overlay.style.cssText = 'width:100%;height:100%;content-visibility:auto';
+  if (initialWidth && width) overlay.style.fontSize = `${initialWidth * 100 / width}px`;
   words.forEach((item, index) => {
     const text = String(item[4] ?? item?.['text'] ?? '');
     if (!text) return;
@@ -104,16 +117,17 @@ async function enhancePdfPage(figure) {
     const needSpace = /[A-Za-z0-9)]$/.test(text) && /^[A-Za-z0-9(]/.test(nextText);
     const span = document.createElement('span');
     span.textContent = text + (needSpace ? ' ' : '');
-    span.dataset.pdfWord = JSON.stringify([Number(item[0]), Number(item[1]), Number(item[2]), Number(item[3])]);
+    span.dataset.pdfWord = '';
+    // 词框按原图比例定位，保留 3px 拖选热区和最小字号。缩放时只调整整页的字号。
+    const x = Number(item[0]), y = Number(item[1]);
+    const w = Number(item[2]) - x, h = Number(item[3]) - y;
+    span.style.cssText = `left:calc(${x * 100 / width}% - 3px);top:calc(${y * 100 / height}% - 3px);
+      width:max(1px,${w * 100 / width}%);height:max(1px,${h * 100 / height}%);
+      font-size:max(4px,${h / 100}em);padding:3px;overflow:hidden`;
     overlay.appendChild(span);
   });
   figure.appendChild(overlay);
-  observePdfPageLayout(figure);
-  if (img.complete && img.naturalWidth > 0) {
-    layoutPdfPageOverlay(figure);
-  } else {
-    img.addEventListener('load', () => layoutPdfPageOverlay(figure), { once: true });
-  }
+  observer.observe(img);
 }
 
 /** 每页右上角悬浮「在此页添加笔记」按钮（悬停页面时出现）。 */
@@ -197,68 +211,26 @@ function scrollToPdfPageFigure(bodyEl, pageNo) {
   return figure;
 }
 
-/** 监听每个页面图的尺寸变化（标签页切换显示、侧栏开合、窗口缩放都会触发重新定位）。 */
-function observePdfPageLayout(figure) {
-  if (typeof ResizeObserver === 'undefined') return;
-  try {
-    const observer = new ResizeObserver(() => layoutPdfPageOverlay(figure));
-    observer.observe(figure);
-    figure._pdfResizeObserver = observer;
-  } catch (_) { /* 忽略 */ }
-}
-
-/** 按图片当前显示尺寸缩放定位文字层（词坐标为全分辨率渲染图像素坐标）。 */
-function layoutPdfPageOverlay(figure, attempts = 0) {
-  const img = figure.querySelector('img.pdf-page-image');
-  const overlay = figure.querySelector('.pdf-page-text-layer');
-  if (!img || !overlay) return;
-  const naturalWidth = img.naturalWidth || 1;
-  const naturalHeight = img.naturalHeight || 1;
-  const displayWidth = img.clientWidth || img.getBoundingClientRect().width;
-  if (!naturalWidth || !displayWidth) {
-    // 标签页尚未显示（display:none 时宽度为 0）：等待布局完成后重试
-    if (attempts < 240) {
-      requestAnimationFrame(() => layoutPdfPageOverlay(figure, attempts + 1));
+// 仅在阅读区及相邻页监听尺寸。切回标签、展开侧栏或图片加载都会收到实际宽度，
+// 隐藏或已关闭的页面不需要逐帧重试。先更新所有字号，再测量笔记角标。
+function createPdfPageObserver(rootEl) {
+  const sizes = new ResizeObserver(entries => {
+    const overlays = [];
+    for (const {target: img, contentRect} of entries) {
+      if (!img.isConnected || !img.naturalWidth || !contentRect.width) continue;
+      const layer = img.closest('figure.pdf-page')?.querySelector('.pdf-page-text-layer');
+      if (!layer) continue;
+      layer.style.fontSize = `${contentRect.width * 100 / img.naturalWidth}px`;
+      overlays.push(layer);
     }
-    return;
-  }
-  const scale = displayWidth / naturalWidth;
-  const displayHeight = displayWidth * naturalHeight / naturalWidth;
-  overlay.style.left = `${img.offsetLeft}px`;
-  overlay.style.top = `${img.offsetTop}px`;
-  overlay.style.width = `${displayWidth}px`;
-  overlay.style.height = `${displayHeight}px`;
-  overlay.querySelectorAll('span[data-pdf-word]').forEach(span => {
-    let box;
-    try { box = JSON.parse(span.dataset.pdfWord); } catch (_) { return; }
-    const x0 = Number(box[0]), y0 = Number(box[1]), x1 = Number(box[2]), y1 = Number(box[3]);
-    if (!Number.isFinite(x0) || !Number.isFinite(y0)) return;
-    // 文字层框与图像墨迹框一一对应：行高框高度即词框高度，保证选中高亮与原文完全重合。
-    // 外扩 padding 仅扩大可拖选热区，文字位置用负偏移补偿，不改变视觉对齐。
-    const pad = 3;
-    const fontSize = Math.max(4, (y1 - y0) * scale);
-    span.style.left = `${(x0 * scale - pad).toFixed(1)}px`;
-    span.style.top = `${(y0 * scale - pad).toFixed(1)}px`;
-    span.style.fontSize = `${fontSize.toFixed(1)}px`;
-    span.style.lineHeight = '1';
-    span.style.padding = `${pad}px`;
-    // 关键对齐：把 span 命中区与选中高亮严格限制在词框内。系统字体宽度与
-    // PDF 实际字形不一致时，长句若不限制宽度会溢出词框，选中高亮盖到相邻
-    // 文字甚至空白区域，造成“文字层与页面错位”。
-    span.style.width = `${Math.max(1, (x1 - x0) * scale).toFixed(1)}px`;
-    span.style.height = `${Math.max(1, (y1 - y0) * scale).toFixed(1)}px`;
-    span.style.overflow = 'hidden';
+    overlays.forEach(positionPdfTextLayerBadges);
   });
-  // 词框重新定位后，同步重定位挂在本页文字层上的笔记角标。
-  positionPdfTextLayerBadges(overlay);
-}
-
-function ensurePdfOverlayResizeHandler() {
-  if (_pdfOverlayResizeBound) return;
-  _pdfOverlayResizeBound = true;
-  window.addEventListener('resize', () => {
-    document.querySelectorAll('figure.pdf-page').forEach(layoutPdfPageOverlay);
-  });
+  return new IntersectionObserver(entries => {
+    for (const {target: img, isIntersecting} of entries) {
+      if (isIntersecting) sizes.observe(img);
+      else sizes.unobserve(img);
+    }
+  }, {root: rootEl.closest('.tab-article-body, .detail-body'), rootMargin: '100% 0px'});
 }
 
 /** 保守识别 Markdown，避免改变历史纯文本文章的既有排版。 */

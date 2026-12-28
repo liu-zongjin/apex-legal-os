@@ -293,19 +293,34 @@ A new launch reads `legal_kb_launch_workspace` locally (knowledge by default,
 or case), reuses an idle case home or opens a separate one, and keeps existing
 tabs. Explicit navigation and reloads retain their own targets.
 The existing `return_home` action resolves the current launch preference at
-invocation time. The empty tab strip opens case home. An open drawer or
-dialog prevents reuse. Activating a tab group by click, Enter or Space
+invocation time. The empty tab strip and the online knowledge workbench
+reuse the most recently viewed available case home. Case details, open
+drawers and dialogs prevent reuse. Explicit new workspaces stay independent.
+Activating a tab group by click, Enter or Space
 selects its only open page directly. With two or more pages it opens the
 group overview. Hover, the chevron, the narrow-screen count and ArrowDown
 still open the page list.
 The global shortcut still shows all categories.
 The host uses the existing `data-tab-type="case_manager"`
-attribute for navigation styles shared across views. `case-home-page` still identifies home for reminders.
+attribute for navigation styles shared across views. `case-home-page` identifies
+home for reminders and keeps its iframe at the final width during automatic
+desktop sidebar collapse on entry.
 Before restoration the host reads the optional IndexedDB overrides in
 `stella-local-workspace/workspace`. Launch target, delay, ready switch, keyboard shortcuts and
 the tab snapshot normally use localStorage. Once a key overflows, its
 IndexedDB copy takes priority on subsequent launches. The current window
 still checks sessionStorage first for its own tab snapshot.
+Article tabs persist the article ID, return links and tab metadata. The live
+article object stays out of both snapshot copies. Legacy snapshots pass through
+the same projection on restore. Readers reload by ID using the existing online
+and offline adapter. Reading position is flushed before the reader is hidden.
+The Mac reader lays out long articles normally on first view. On return, WebKit
+can skip offscreen plain paragraphs using their measured block sizes. A change
+in paper bounds, viewport or contents invalidates this optimization. The reader
+keeps the entire document in place and stores no layout hints inside the HTML
+used for formatting, undo or note anchors. Media and tables use normal layout.
+The host sends visibility changes to affected frames and replies to each new
+same-origin document's ready message even when its frame was reused.
 
 The case home projects the existing offline snapshot and calendar events.
 Boot owns the initial session check. A fresh page does not start a second
@@ -1209,15 +1224,22 @@ views, and merges old calculator tabs on session restore.
 - 单份或已指定排版的文书在交回副本上按首节及段落角色应用可识别样式，正文和证据引用保持原位。复杂页眉、旧案签章不整段复制。仅仿行文不套版。交付前以最终 DOCX 核对版式及各份旧案特征。`pleading_review.py` 只比对该文书引用的 A 附件和已实际调阅且重新验证的 C 原件。优先使用原生文字，指定扫描页可限量本机识别，不调用云端。没有原文的摘要不作为核实依据。结果的 `checks` 按类别返回交回当时需复核的差异，兼容旧客户端的扁平 `review`。核对不会修改事实、金额、引文或法律结论。
 - `task_case_scope.py` 按发送时确认的案卷清单调阅和复核原件。工作成果目录改名不会扩大清单。若新名称与已选案卷路径冲突、案件改绑或所读文件版本变化，停止相应调阅。
 - `pleading_actions.py` 复核任务授权，`pleading_delivery.py` 接收原格式文书并按原件编号和页段从本机整理证据。临时成果支持下载或重试保存。保存时先在案件根目录的隐藏临时目录内复制并核验文件，再持有案件目录锁复核绑定，按本案已生效的工作成果目录名整体移入文书起草子目录。对应关系存放在本机运行目录，常用搭配需主动保存。历史查看与续改重新校验绑定。编辑仅在副本上进行，`pleading_files.py` 依稳定证据标识和原段落定位我方引用，无法唯一定位时交律师核实。修改主张须逐项采纳，禁止全局替换裸数字。
+- 已存案件文稿在本机版本记录中保留案件、根路径、目录编号、原生定位信息和原绑定值的联合摘要。系统重新挂载后，若设备号变化，先由案件目录服务验证原生身份，再核对摘要。缺少该字段的旧记录还须确认绑定早于文稿，逐份核对文稿及证据副本内容，并再次检查绑定。只在读取副本中使用当前绑定，不回写旧记录。任务选材和发布前后的绑定检查保持不变。
 - 起草文书页的「打开 DOCX」读取本机文件，文书结果的「在 Stella 编辑」读取该版本的文书副本。`pleading-composer.js` 按需导入 `document-editor-host.js`，由同源 iframe 加载 `frontend/document-editor/`。EigenPal 和 HarfBuzz 由 `scripts/document_editor/build.cjs` 独立构建，关闭时移除编辑器。本功能暂限私有开发。
 - 交回时记录提醒引用的编号与名称，旧版仅从明确、唯一的来源记录还原。界面按类别逐条展示，不改原始引文。单份下载在原有 `pleading-download` 上显式传 `save_to_case` 和文书种类，复核绑定并沿用已有文件或发布该份临时文稿。原任务未绑定时走普通下载，已有外部改动不覆盖。
 - 交付卡片按已保存、临时或保存失败区分操作，文件和核对事项排在管理工具之前。历史对话只保留文稿引用时，通过本案文稿重新读取授权版本。复制、导出回答与下载交付文件分开。
 - 有工作区时由 `openDocumentEditorTab` 挂载独立文稿标签。文件对象、回调和版本标识仅在内存中保留，切换标签不卸载编辑器。单关、整组关闭和全部关闭都检查未保存的修改、未导出的暂存版本和待处理建议。编辑器跟随工作区明暗和主题色，纸面保持文稿原色。
 - 本机验证副本同时包含 `harfbuzz.wasm`。字体目录的 `hasHan` 支持英文名中文字体选择，`fallbackAliases` 区分实际替代与同一字体的别名。构建时在锁定的排版引擎内接入 `character-indents.js`，按段落样式和字号将字符缩进换算为布局长度，保留原 DOCX 的字符属性。升级依赖时须核对接入点并复测缩进和另存。
-- 知识库「新建文章」与「编辑正文」直接打开 Word 编辑器。阅读页选区操作、表格型工作簿与案件记录保留原入口。文章模式用 `article-document.js` 在窗口内临时生成 DOCX，以段落标识对应原 HTML，选区浮条支持加粗、高亮、标红、下划线和斜体。外链图片显示占位，保存时由 `article-images.js` 还原原图。仅对新增或已缩放的图片写回显示宽高，修改占位图尺寸时阻止保存并提示撤销。表题与原表格保持相邻，嵌套列表按原结构回存。修改嵌套列表会阻止保存，扫描页或嵌套表格等无法可靠还原时提示原因并禁止写回。
-- Word 窗口挂在原编辑区内，保留 Stella 标签栏和侧栏。切换标签时隐藏并保留对应的编辑器，关闭标签前检查未保存的修改。`document-editor-host.js` 同步窗口外观，`editor-chrome.jsx` 随主题更新纸张显示，`article.css` 负责文章工具栏和大纲。源 HTML 在隐藏区按白纸排版取样，字体、颜色、对齐、段距、缩进等与原文分开传递，避免把夜间配色或额外缩进写入文章及 DOCX。
+- 知识库「新建文章」与「编辑正文」直接打开 Word 编辑器。阅读页选区操作、表格型工作簿与案件记录保留原入口。没有已存 Word 文件的文章用 `article-document.js` 在窗口内生成 DOCX，以段落标识对应原 HTML，选区浮条支持加粗、高亮、标红、下划线和斜体。空表题只保留在原表格中，多段表题按原结构回存，须与原表格保持相邻。修改嵌套列表会阻止保存，扫描页或嵌套表格等无法可靠还原时提示原因并禁止写回。
+- `article-images.js` 优先复用当前文章已加载的同源图片。网页图片沿用阅读页的 `getProxyImageUrl` 和 `/proxy/image`，本机上传图与内嵌图继续按原方式读取。临时 DOCX 内嵌位图，含图段落使用最小行高。加载失败或超限时显示占位，保存时还原原图，仅对新增或已缩放的图片写回显示宽高。修改占位图尺寸时阻止保存并提示撤销。
+- `word-ribbon.jsx`、`ribbon.css` 共用开始、插入、页面、引用、审阅、视图、工具与表格及图片上下文操作。两个入口共用选区、字号、快捷键、撤销和缩放。文章保存与文稿另存仍分别交给宿主。
+- `page-setup.jsx` 的快捷预设仅调整本节。详细设置按选择的范围提交改动，单改方向时交由引擎逐节旋转原尺寸。预览按纸张、边距和装订线计算正文区域。`insert-menus.jsx` 共用表格网格、符号、分隔符、页码和文字水印。右键与功能区复用当前编辑实例的对话框和批注窗格。
+- `article_word.py` 为支持的 DOCX 在入库或保存事务内按文章保存原生包、正文摘要、版本和有待审文本时的阅读稿。首次变更前保留导入原件。原件与当前包通过外键跟随回收站。普通详情不读取二进制。阅读正文优先用 `word_reading_html`，索引、摘要与 AI 仍取 `content`。保存时同时核对原标题、正文、Word 版本。含原生 Word 或待审文字修订时拒绝用旧正文接口覆盖。
+- `word-package.js` 处理选段文字修订、编号与批注副本，`word-review.jsx` 共用审阅窗格。知识库新批注沿用阅读笔记接口，导入批注保留于文件，明确收录才按文章和批注 ID 去重入库。默认导出合并笔记，无批注副本剔除批注及相关引用，保留修订。复杂修订仍需在原生软件核对。
+- Word 窗口挂在原编辑区内，保留 Stella 标签栏和侧栏，进入时收窄左栏。切换标签时隐藏并保留对应的编辑器，关闭标签前检查未保存的修改。`document-editor-host.js` 同步窗口外观，`editor-chrome.jsx` 随主题更新纸张显示，`article.css` 负责文章工具栏和大纲。源 HTML 在隐藏区按白纸排版取样，字体、颜色、对齐、段距、缩进等与原文分开传递，避免把夜间配色或额外缩进写入文章及 DOCX。
 - 文章标题识别结果写入对应级别的 Word 段落样式，大纲由编辑器跟随当前内容更新，点击跳到正文。文章模式不查询智能体状态、不加载选段修改面板，保存和错误状态独立显示。起草文书保留双智能体修改。
 - 文章的标题栏合并保存状态、图片占位说明、缩放和文件操作，窄窗口将预览、核对和导出收进「更多」。`article-zoom.js` 在文档滚动区分别处理 WebKit 累计手势比例和组合键滚轮增量，每帧合成纸张和横标尺，结束时提交显示比例并校正滚动位置。普通滚动沿用原行为，缩放不写入文章或 DOCX。
+- `word-home.jsx` 在文书和文章的同一编辑器上下文中渲染桌面「开始」功能区。窄窗口保留紧凑工具栏。`word-selection.js` 根据原生选区绘制可见行，不修改选区和 DOCX。WPS 后台转换可使用不同于桌面窗口的字体，后台核对结果只对应当次生成的 PDF。
 - `font-sizes.js` 为工具栏、状态栏及 HTML 转换提供统一的字号范围和中文名称，按半磅写入 DOCX。`build.cjs` 为锁定版编辑器接通工具栏插槽。文章和文书 iframe 的原生右键转发和浏览器事件均绕过通用事项识别菜单，由 `article-context-menu.jsx` 调用编辑器的选区、剪贴板和段落命令。
 - 文书正文的 `word-shortcuts.js` 用编辑器命令复制和粘贴格式，格式刷仅保存在本次打开的版本中。Mac 窗口的 ⌘R 在正文内转给右对齐命令，其他页面沿用原快捷键。
 - 保存快捷键先提交字号输入。编辑器从生成 DOCX 快照到完成写回均保护当前标签，用文档修订号检查保存期间的新修改。明确保存才通过 `saveBody` 走原 `PUT /api/articles/{id}/editor`，核对绑定文章、原标题及正文。仅改标题沿用原正文，冲突时保留 Word 窗口，正文更新后仍由知识库刷新索引和笔记。文章不写案件文稿历史，完整 Word 版式可单独导出 DOCX。
@@ -1225,7 +1247,7 @@ views, and merges old calculator tabs on session restore.
 - `pleading_local.py` 通过 `pleading-versions` 下同一智能体及账号的 0 号目录存放本机文稿。无案件目录时可勾选单独保存文书。打开临时稿后用 `pleading-revise` 的 `local` 主动保存当前文书，复核授权及摘要，不带同批其他文件或证据原件。对话只记录持久版本引用。历史 `pleading-load` 可按 `latest` 读取同系列最新版本，指定版本仍可单独打开。
 - 交回卡片或独立编辑器通过内存中的 `workBuddyDraft.rewrite` 预填原智能体的修改要求页。只在用户发送后提交 `custom` 任务，`options.pleadings.mode=rewrite` 携带版本、文书种类、摘要和要求，不附带对话、附件、原任务及案件授权。`pleading_rewrite.py` 在本机解出正文及表格片段，按原文和片段编号验证改动。存档前复核底稿和归属，在原系列另存新版。此操作不影响独立的选段改写。
 - 可直接手改，或在同一段内选中文字，指定 Codex、WorkBuddy 或 DeepSeek Harness 并填写要求。`document_revision.py` 的 `POST /api/document-editor/rewrite` 沿用本机连接授权，只向所选智能体提供选段和要求，禁用工具。用户对照原文后决定是否采纳。授权失效或调用失败时保留原文，不自动换用其他智能体。
-- `document_editor.py` 仅在本机提供可用字体和快照核对入口。字体目录由 `document_fonts.py` 读取系统、用户和 WPS 字库的字体名称、别名、字重及集合索引，不接受前端路径。只在需要排版时按编号读取字体，超过 24 MiB 的集合仅供本机按名称使用。`document_preview_local.py` 复用 `task_document_preview.py` 的 DOCX 检查，用户请求预览时优先用 Mac WPS 转 PDF，也可用本机 LibreOffice，明确显示实际转换程序。预览按页核对当前 PDF 的本机凭据并生成页图，关闭后释放，不在服务端留存文档。macOS 和 Windows 通过字体目录响应中的 `office_apps` 获取可用应用标识。用户选择后，`POST /api/document-editor/word` 或 `/wps` 复查本机安装位置并校验文档，用指定应用打开独立只读副本，30 分钟后尝试清理。文件被占用时保持只读，每分钟重试一次，最多重试 30 次。编辑器分页与办公软件可能有差异，正式交付前应核对导出的 DOCX。
+- `document_editor.py` 仅在本机提供可用字体和快照核对入口。字体目录由 `document_fonts.py` 读取系统、用户和 WPS 字库的字体名称、别名、字重及集合索引，不接受前端路径。只在需要排版时按编号读取字体，超过 24 MiB 的集合仅供本机按名称使用。`document_preview_local.py` 复用 `task_document_preview.py` 的 DOCX 检查，检测到本机 WPS 后，打开文档或编辑停顿时可后台生成核对副本。`layout-check.js` 通过带预览凭据的 `POST /api/document-editor/layout-check` 比较同一版本已加载正文行、位置及页数，更新文档立即废弃旧结果。对能识别的单一中文字体，比较编辑器的请求字体和 PDF 对应汉字使用的字体族。若发现替换则显示首处差异，不回写字体。未加载的页面、图形、复杂混排和未知字体不作为一致性结论。主动请求预览时优先用 Mac WPS 转 PDF，也可用本机 LibreOffice，明确显示实际转换程序。预览按页核对当前 PDF 的本机凭据并生成页图，关闭后释放，不在服务端留存文档。macOS 和 Windows 通过字体目录响应中的 `office_apps` 获取可用应用标识。用户选择后，`POST /api/document-editor/word` 或 `/wps` 复查本机安装位置并校验文档，用指定应用打开独立只读副本，30 分钟后尝试清理。文件被占用时保持只读，每分钟重试一次，最多重试 30 次。编辑器分页与办公软件可能有差异，正式交付前应核对导出的 DOCX。
 
 - 一审外部任务在 `checked_draft` 归一案由、当事人后调用 `_civil_case_name` 补空，旧的未确认核对稿在 `_job_dict` 只读补空并标注来源。纯数字案名和居民身份证栏内的手机号由核对页和后端分别检查。标的额不从事实段推算，单位电话和负责人证件不使用代理人电话。
 - 立案选材由 `_filing_folder_files` 遍历所选目录，跳过隐藏项，目录读取失败时中止并提示。三个智能体共用 `inventory` 返回的相对路径、原件版本键和未纳入原因。`filingScope` 按所在目录列出文件数，重新扫描只保留版本一致的勾选项。路径及排除原因仅在本机核对。
@@ -1683,7 +1705,9 @@ On desktop, the host uses the selected tab to switch between the home directory
 and the shared compact navigation. The desktop collapse preference also applies
 when the home sidebar is manually collapsed. The rail delegates clicks to the existing
 sidebar entries, opens the same directory in a floating panel, and uses one
-tooltip viewport for all trigger labels. The mobile drawer and tab restoration
+tooltip viewport for all trigger labels. During desktop sidebar motion the
+article grid defers tag overflow measurements until the final width, including
+when the user reverses the animation. The mobile drawer and tab restoration
 keep their existing state model. Offline shell 384 caches the current rail and case-workspace assets.
 
 ## Court Online Service window activation (2026-12-14)
@@ -1895,7 +1919,14 @@ are rewritten by this change.
 
 The article reader sends numbered text fragments to the configured summary model.
 `POST /api/articles/{article_id}/layout/preview` validates a layout made of group
-starts and roles. The browser assembles those groups from the original HTML and
+starts and roles. An optional `hints` list pairs 1-based fragment IDs with
+allowlisted source roles and line boundaries. Legacy requests remain valid.
+`article-ai-layout.js` collects text separately within nested web wrappers and
+retains source anchors, content images, data tables and native lists. It prepares a local
+preview, then requests one bounded batch at a time with independent numbering.
+If a request fails, the preview identifies the unplanned portion using local
+rules. Choosing a view manually prevents a late response from changing it.
+The browser assembles the selected groups from the original HTML and
 checks text order and existing note locations. The existing content save route
 accepts an optional `base_content` for an atomic version check. Committed layout
 blocks bypass automatic reclassification. Inline formatting stays in the body,
@@ -1904,6 +1935,19 @@ After model planning, the reader enforces a consistent level for consecutive
 provisions, starts numbered subitems separately, and retains in-paragraph
 semicolon continuations. Multiple footer cues identify web boilerplate, which
 stays in its original text order with separate visual labels and no model reflow.
+
+`article-layout-media.js` checks web decoration locally. Context, caption,
+table, gallery and raster checks restrict which individual occurrences are
+eligible. The layout preview can remove empty decorative branches and unpack
+a one-row borderless cover with a blank color panel. Image choices are shared
+between local and model previews. Both paths verify the retained image sequence
+before confirmation. Regular text plans contain no image bytes. Only a per-photo
+user action sends a `photo` request to the preview endpoint with a bounded JPEG
+and neighboring text. The configured summary model must support vision. It sees
+the article title and those inputs, with no OCR or model fallback. The only
+response is a `photo_role` of `content`, `decorative` or `uncertain`. Errors and
+uncertainty keep the image. Saving updates the article HTML only and leaves
+image files and other occurrences intact.
 
 ## Public case source expansion (2026-11-10)
 
@@ -2492,7 +2536,12 @@ same change cursor to refresh its local case index after reconnecting.
 The gateway checks Host, Origin,
 cookie grants and the method/path allowlist in `phone_sync_routes.py`.
 The QR fragment expires after 120 seconds and is consumed on a phone tap.
-Device secrets are stored as digests and expire in 90 days. A visible window
+Device secrets are stored as digests. Desktop-only duration changes apply
+to all active grants. Zero means permanent (the default), 360 or 90 days
+run from binding or the latest policy change, whichever is later. Expired
+legacy grants are discarded before migration. The server refreshes the
+browser cookie without extending a fixed deadline and publishes the same
+deadline to the offline snapshot on reconnection. A visible window
 polls for invalidations, deferring refresh during editing. No cloud relay,
 port mapping or change to standalone private deployments is required.
 
@@ -2510,8 +2559,30 @@ artwork and never query custom branding or clear device cookies. The phone,
 case, pairing and offline pages include the 180 px PNG in their initial HTML
 alongside a conventional touch icon URL. Only fixed installation resources
 permit cookie-free HEAD requests and an opaque Origin. The launch
-URL is always `/`. If an installed app has a separate cookie store, it can
-accept a fresh, same-origin QR link and use the existing confirmation flow.
+URL is always `/`. On iPhone the paired, top-level browser can register
+a digest scoped to the workspace, HTTPS host, direct peer IPv4 address,
+the existing link-layer neighbor entry and screen dimensions. The platform
+lookup reads only the connected peer, without a network scan. Neither the
+raw neighbor address nor the screen dimensions are stored. A standalone
+launch checks the original cookie first. Without it, exactly one matching
+active browser grant permits automatic linking without another expiry or
+use counter. This convenience assumes a trusted local network. Cloned
+network identities and shared proxies can defeat device recognition.
+When no neighbor is available, the confirmed QR or an authenticated
+primary browser can register digests for the direct IPv4 peer, receiving
+address, HTTPS host and screen in memory on the current listener.
+Safari can then be suspended. Registration is cleared on listener stop,
+grant replacement, expiry or revocation. No additional timer or use count
+applies. Reassigned IPs and shared gateways can cause false matches. Only
+use on a trusted LAN. Forwarded requests and conflicting registrations
+cannot use automatic linking. The manual fallback starts a
+two-minute request scoped to the source address and HTTPS origin. Only the
+paired browser can approve the matching request ID after comparing digits.
+The digits never grant access. The app redeems a separate single-use secret
+in a same-origin POST. One home cookie shares its parent's ID, expiry and
+revocation. Replacing it invalidates the prior linked home cookie. Requests
+are bounded and cleared on listener changes. The original QR flow remains
+available. Neither the manifest nor the launch URL carries a credential.
 
 The phone entry uses a separate origin and service worker. Only a data-free
 shell and its static assets are cached. The browser reports actual offline
@@ -2522,6 +2593,14 @@ same origin can recover unsent work. Revocation rejects further access and
 retires the cached index when observed. Remote deletion while disconnected
 is impossible. Switching between IP literals or from IP to a local name
 creates a distinct browser storage origin. Unsent items stay at the old one.
+An IP entry remembers the computer's own local name in the workspace index
+and offers a link without credentials when the outbox is empty. It never
+forwards a ticket, cookie or draft across origins. A repeat scan can reuse a
+valid cookie without invalidating a copy in an installed app. QR renewal
+rotates the grant while retaining the binding ID and original binding time
+for the same browser. A random per-origin storage marker can match a repeat
+scan after cookie loss only after ticket validation. Its digest is private
+and cannot authorize requests. Browser names and client IPs are not identity.
 
 Each authorized index entry retains its summary and adds a `details` object.
 The phone reads explicit columns for active and archived cases, including

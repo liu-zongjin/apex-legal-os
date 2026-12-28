@@ -48,7 +48,7 @@ async function serve(route, pairedPhone = false) {
 }
 
 async function checkFirstVisit(browser, mode) {
-  const paired = mode === 'paired';
+  const paired = mode === 'paired' || mode === 'nativeInstall';
   const page = await browser.newPage({
     viewport: paired ? {width: 1060, height: 700} : {width: 390, height: 844},
     ...(mode === 'phone' ? {userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'} : {}),
@@ -58,10 +58,14 @@ async function checkFirstVisit(browser, mode) {
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(7500);
   await page.route('**/*', route => serve(route, paired));
-  await page.addInitScript(standalone => {
+  await page.addInitScript(mode => {
     delete Navigator.prototype.serviceWorker;
-    if (standalone) Object.defineProperty(navigator, 'standalone', {value: true});
-  }, mode === 'standalone');
+    Object.defineProperty(navigator, 'install', { value: mode === 'nativeInstall' ? async () => {
+      window.installCalls = (window.installCalls || 0) + 1;
+      if (window.installCalls === 1) throw new DOMException('Cancelled', 'AbortError');
+    } : undefined });
+    if (mode === 'standalone') Object.defineProperty(navigator, 'standalone', {value: true});
+  }, mode);
   await page.goto(origin + (paired ? '/?manual=guide' : '/'));
   await page.waitForFunction(() => typeof appStartupComplete !== 'undefined' && appStartupComplete);
   if (mode === 'narrowDesktop') {
@@ -74,7 +78,18 @@ async function checkFirstVisit(browser, mode) {
     const banner = page.locator('#mobile-install-banner');
     const sheet = page.locator('#mobile-install-sheet');
     const shortcut = page.locator('#mobile-install-settings');
-    if (mode === 'standalone') {
+    if (mode === 'nativeInstall') {
+      assert.equal(await page.evaluate(() => window.installCalls), undefined);
+      assert.equal(await banner.locator('b').innerText(), '安装');
+      await banner.locator('.mi-action').click();
+      assert.equal(await page.evaluate(() => window.installCalls), 1);
+      assert.equal(await sheet.count(), 0);
+      await banner.locator('.mi-action').click();
+      await banner.waitFor({state:'detached'});
+      assert.equal(await page.evaluate(() => window.installCalls), 2);
+      assert.deepEqual(errors, []);
+      return page.close();
+    } else if (mode === 'standalone') {
       assert.equal(await banner.count() + await shortcut.count(), 0);
     } else {
       await banner.locator('.mi-action').click();
@@ -367,7 +382,7 @@ async function check(page) {
   if (!web && executablePath) assert.match(path.basename(fs.realpathSync(executablePath)), /^chrome-headless-shell(?:\.exe)?$/);
   const browser = await (web ? webkit : chromium).launch({ headless: true, executablePath });
   try {
-    for (const mode of ['paired', 'phone', 'standalone', 'narrowDesktop']) await checkFirstVisit(browser, mode);
+    for (const mode of ['paired', 'phone', 'nativeInstall', 'standalone', 'narrowDesktop']) await checkFirstVisit(browser, mode);
     const context = await browser.newContext({ viewport: {width:1440, height:900}, reducedMotion: 'reduce' });
     await context.route('**/*', route => serve(route));
     await context.addInitScript(() => {

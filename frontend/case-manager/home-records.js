@@ -232,7 +232,7 @@ function caseHomeDisplayContacts(c, n) {
   return [...pins, ...contacts];
 }
 
-function caseHomeRecords(snapshot = state.offlineSnapshot) {
+function caseHomeRecords(snapshot = state.offlineSnapshot, previous = null) {
   const now = Date.now();
   const visits = new Map();
   for (const row of caseHomeActivity(now)) {
@@ -241,6 +241,30 @@ function caseHomeRecords(snapshot = state.offlineSnapshot) {
     visits.get(id).push(row);
   }
   const deliveries = caseHomeDeliverySignals(snapshot);
+  // Reuse only this page's current projection. Offline edits replace the raw
+  // record, even when its ID is unchanged. Visit and delivery scores stay live.
+  const existing = previous && new Map(previous.map(c => [c.raw, c]));
+  function project(item, id, name) {
+    const parties = (item.parties || []).filter(p => p.name?.trim()).map(p => ({
+      name: p.name.trim(), role: p.role?.trim() || (p.party_group === 'client' ? '委托人' : '其他当事人'),
+      client: p.party_group === 'client',
+    }));
+    const { numbers, pinnedContacts } = caseHomeNumbers(item, parties);
+    const search = [name, name !== item.title && item.title, item.series_code, item.case_type, ...parties.map(p => p.name)].filter(Boolean).map(caseHomeNorm);
+    for (const pin of pinnedContacts) {
+      if (!pin.stageLabel) search.push(...[pin.name, pin.phone].filter(Boolean).map(caseHomeNorm));
+    }
+    for (const n of numbers) {
+      n.search = [n.stage, n.no, n.court, ...n.contacts.flatMap(c => [c.name, c.phone])].filter(Boolean).map(caseHomeNorm);
+    }
+    // A series-level stage can contain a full progress note. It is not a child's procedure.
+    let seriesSummary;
+    if (item.case_kind === 'series' && !numbers.some(n => n.no || n.court)) {
+      const children = (item.series_children || []).filter(child => child.source_status !== 'deleted');
+      seriesSummary = {total:children.length, active:children.filter(child => !child.source_status || child.source_status === 'active').length};
+    }
+    return { id, raw: item, name, numbers, pinnedContacts, search, seriesSummary };
+  }
   const result = [];
   function add(item, parent) {
     if (item.source_status && item.source_status !== 'active') return;
@@ -248,26 +272,10 @@ function caseHomeRecords(snapshot = state.offlineSnapshot) {
     const name = parent
       ? [parent.title, item.series_display_name || item.series_code || item.title].filter(Boolean).join(' · ')
       : item.title || '未命名案件';
-    const parties = (item.parties || []).filter(p => p.name?.trim()).map(p => ({
-      name: p.name.trim(), role: p.role?.trim() || (p.party_group === 'client' ? '委托人' : '其他当事人'),
-      client: p.party_group === 'client',
-    }));
-    const { numbers, pinnedContacts } = caseHomeNumbers(item, parties);
-    const search = [name, item.title, item.series_code, item.case_type, ...parties.map(p => p.name)].filter(Boolean).map(caseHomeNorm);
-    for (const pin of pinnedContacts) {
-      if (!pin.stageLabel) search.push(...[pin.name, pin.phone].filter(Boolean).map(caseHomeNorm));
-    }
-    for (const n of numbers) {
-      n.search = [n.stage, n.no, n.court, ...n.contacts.flatMap(c => [c.name, c.phone])].filter(Boolean).map(caseHomeNorm);
-    }
+    const old = existing?.get(item);
+    const record = old?.name === name ? old : project(item, id, name);
     const rank = caseHomeRank(item, visits.get(id) || [], deliveries.get(id) || [], now);
-    // A series-level stage can contain a full progress note. It is not a child's procedure.
-    let seriesSummary;
-    if (item.case_kind === 'series' && !numbers.some(n => n.no || n.court)) {
-      const children = (item.series_children || []).filter(child => child.source_status !== 'deleted');
-      seriesSummary = {total:children.length, active:children.filter(child => !child.source_status || child.source_status === 'active').length};
-    }
-    result.push({ id, raw: item, name, numbers, pinnedContacts, search, seriesSummary, ...rank });
+    result.push({ ...record, ...rank });
     for (const child of item.series_children || []) add(child, item);
   }
   for (const item of snapshot?.cases?.active || []) add(item);

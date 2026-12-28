@@ -215,7 +215,8 @@ def exercise(engine, fixture, origin, launcher):
     file = draft["documents"]["defence"]["file"]
     original = fixture.app.runtime / draft["destination"] / file
     before = original.read_bytes()
-    with sync_playwright() as p, patch("backend.document_preview_local.render_pdf",
+    with sync_playwright() as p, patch("backend.document_preview_local.background_wps_available", return_value=False), \
+            patch("backend.document_preview_local.render_pdf",
                                       return_value=(preview_pdf(), "WPS")) as render:
         assert engine in ("chromium", "webkit")
         executable = os.getenv("STELLA_TEST_BROWSER_PATH") if engine == "webkit" else None

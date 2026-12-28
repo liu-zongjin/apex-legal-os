@@ -510,8 +510,9 @@ function sanitizeBodyTemplate(inert, asTemplate) {
           if (src.includes('mmbiz.qpic.cn')) {
             const proxyUrl = getProxyImageUrl(src);
             child.setAttribute('src', proxyUrl);
-            // 保存原始URL用于预览
-            child.setAttribute('data-original', src);
+            // 二次净化时保留首次导入的原图地址，避免用代理地址覆盖它。
+            const original = child.getAttribute('data-original');
+            if (!original || getProxyImageUrl(original) !== proxyUrl) child.setAttribute('data-original', src);
             if (!child.hasAttribute('referrerPolicy')) {
               child.setAttribute('referrerPolicy', 'no-referrer');
             }

@@ -1,7 +1,9 @@
 import React from 'react';
-import {articleDocument,articleProof} from './article-document.js';
+import {attachProofing} from './layout-check.js';
+import {exportDocument} from './word-package.js';
+import {articleDocument,articleProof,encodeDocx} from './article-document.js';
 import {attachQuickFormat} from './quick-format.js';
-import {articleContextMenu,documentContextMenu} from './article-context-menu.jsx';
+import {wordContextMenu} from './article-context-menu.jsx';
 import {attachWordShortcuts,wordLabels} from './word-shortcuts.js';
 import {attachArticleZoom} from './article-zoom.js';
 import {createRoot} from 'react-dom/client';
@@ -26,7 +28,7 @@ if(STELLA_EMBEDDED&&!host){
 
 function start(){
 const article=host?.article;
-let codec,releaseQuick,releaseFonts,releaseZoom,releasePaper,releaseShortcuts;
+let proofing,automatic=false,openedBytes,openedRevision,codec,releaseQuick,releaseFonts,releaseZoom,releasePaper,releaseShortcuts;
 const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const prefix = '/api/document-editor';
 const root = createRoot($('mount'));
@@ -90,6 +92,7 @@ if(article){
   brand.replaceChildren(brand.querySelector('svg'));
   brand.title='知识库文章';
   $('ver').hidden=true;
+  $('paper-tools').hidden=false;
   const title=$('article-title');
   title.hidden=false;
   title.value=title.title=article.title;
@@ -168,12 +171,14 @@ function sync(){
     $(id).disabled=!!busy||(!ready&&id!=='pick');
   }
   $('close').disabled=!!busy&&busy!=='load';
+  $('word-ribbon').inert=!!proof||!!busy||!ready;
   $('mount').inert=!!proof||!!busy&&busy!=='ai';
   $('article-zoom').inert=!!busy||!ready||!!proof;
   if(article){
     const state=busy==='save'?'保存中':dirty?'未保存':ready?'已保存':'';
     if($('dirty').textContent!==state)$('dirty').textContent=state;
     $('dirty').classList.toggle('unsaved',dirty);
+    $('rulers').disabled=$('pagination').disabled=!!busy||!ready;
     $('article-title').disabled=!!busy||!ready;
     return;
   }
@@ -272,9 +277,11 @@ async function openDoc(d,version){
   }
   const {bytes,...meta}=data;
   validatePackage(bytes);
+  openedBytes=bytes;
   const catalog=localFonts(fonts,i=>api((STELLA_EMBEDDED?prefix+'/fonts/':'/font/')+i),digest,!!article);
   if(serial!==start) throw Error('读取时文书出现新修改，已停止切换。');
   const id=++epoch;
+  proofing?.close();
   releaseQuick?.();
   releaseFonts?.();
   releaseZoom?.();
@@ -283,14 +290,18 @@ async function openDoc(d,version){
   ready=false;ed=null;item=d;current=meta;baseline=d.versions?.[0];
   host?.onVersion?.(current.info);
   selectionHint='';pending=choice=null;dirty=!!article?.dirty;serial=0;if(!article)$('request').value='';tell('正在排版…');sync();
+  const labels=wordLabels(zhCN);
+  const actions=React.createRef();
   root.render(<EditorView key={id} article={!!article} document={bytes} fonts={catalog.resolve} fontShaping={{maxFontBytes:24*1024**2}} mode="edit" title={d.title}
+    ribbon={{article,tell,fail,exportCopy,proof:()=>$('preview').click(),exportPDF,layoutCheck,actions}}
     navigation={{defaultOpen:!!article && codec.hasOutline && window.innerWidth>900, paneWidth:230}}
-    contextMenu={article?articleContextMenu:documentContextMenu}
-    i18n={article?{...zhCN,contextMenu:{...zhCN.contextMenu,ariaLabel:'正文编辑菜单'},navigation:{...zhCN.navigation,title:'文档大纲',ariaLabel:'文档大纲',
-      openTitle:'文档大纲',openAriaLabel:'打开文档大纲',closeAriaLabel:'收起文档大纲',closeTitle:'收起文档大纲'}}:wordLabels(zhCN)} locale="zh-CN" menu={false} onSave={save} onOpen={pick}
+    contextMenu={wordContextMenu(!!article,actions)}
+    i18n={article?{...labels,contextMenu:{...labels.contextMenu,ariaLabel:'正文编辑菜单'},navigation:{...labels.navigation,title:'文档大纲',ariaLabel:'文档大纲',
+      openTitle:'文档大纲',openAriaLabel:'打开文档大纲',closeAriaLabel:'收起文档大纲',closeTitle:'收起文档大纲'}}:labels} locale="zh-CN" menu={false} onSave={save} onOpen={pick}
     onReady={editor=>{
       if(id!==epoch)return;
-      ed=editor;savedRevision=editor.getDocumentHandle().revision;ready=true;
+      ed=editor;openedRevision=savedRevision=editor.getDocumentHandle().revision;ready=true;
+      proofing=attachProofing(ed,{api,json,prefix,mime,source:proofBytes,automatic,button:$('word-layout'),show:()=>$('preview').click()});
       releaseFonts=catalog.attach(ed,$('mount'),fail);
       releaseZoom=attachArticleZoom(ed,$('mount'),$('article-zoom'));
       releaseQuick=attachQuickFormat(ed, article?null:()=>{showAssistant(true);$('request').focus()});
@@ -298,9 +309,9 @@ async function openDoc(d,version){
         $('image-note').hidden=!codec.placeholders;
         ed.focus();
       }
+      releasePaper=attachPaperTools(ed);
+      releaseShortcuts=attachWordShortcuts(ed,$('mount'),host);
       if(!article){
-        releasePaper=attachPaperTools(ed);
-        releaseShortcuts=attachWordShortcuts(ed,$('mount'),host);
         ed.on('selectionChange',()=>{
           if(id===epoch)selection();
         });
@@ -436,11 +447,12 @@ async function saveCurrent(){
   // Capture the revision after that flush, before yielding to other edits.
   const snapshot=host?.taskDraft&&!hasEdits()?null:ed.save();
   const stamp=ed.getDocumentHandle().revision;
-  const bytes=snapshot?new Uint8Array(await snapshot):null;
+  const serialized=snapshot?new Uint8Array(await snapshot):null;
+  const bytes=serialized&&stamp===openedRevision?openedBytes:serialized;
   if(article){
     const data=await codec.read(bytes);
     const title=$('article-title').value.trim()||'未命名知识';
-    const saved=await article.save({...data,title});
+    const saved=await article.save({...data,title,package:encodeDocx(bytes)});
     $('article-title').value=$('article-title').title=saved;
     savedRevision=stamp;
     dirty=stamp!==ed.getDocumentHandle().revision;
@@ -470,10 +482,20 @@ function download(blob,ext){
   document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 }
-$('download').onclick=()=>locked('export',async()=>{
-  download(new Blob([await ed.save()],{type:mime}),'docx');
-  tell('已请求导出 DOCX，请核对下载结果。');
-});
+async function documentBytes(){
+  const snapshot=ed.save(),stamp=ed.getDocumentHandle().revision;
+  const bytes=new Uint8Array(await snapshot);
+  return stamp===openedRevision?openedBytes:bytes;
+}
+function exportCopy(include=true){
+  return locked('export',async()=>{
+    const notes=include&&article?await article.notes():[];
+    const {bytes,detached}=exportDocument(await documentBytes(),notes,include);
+    download(new Blob([bytes],{type:mime}),'docx');
+    tell(detached?detached+' 条笔记未定位，已保留引文附在文首。':include?'已请求导出 DOCX，请核对下载结果。':'已请求导出无批注副本，保留修订和原稿。');
+  });
+}
+$('download').onclick=()=>exportCopy(true);
 
 
 if(!article)bindRevisionPanel();
@@ -536,8 +558,25 @@ function bindRevisionPanel(){
   };
 }
 async function proofBytes(){
-  const doc=await ed.save();
+  const doc=await documentBytes();
   return article?articleProof(new Uint8Array(doc)):doc;
+}
+function exportPDF(){
+  return locked('export', async()=>{
+    tell('正在生成 PDF…');
+    const result=await proofing.request();
+    download(result.pdf,'pdf');
+    tell('已请求导出 '+result.engine+' 排版的 PDF。'+(result.fontWarning||''),!!result.fontWarning);
+  });
+}
+function layoutCheck(){
+  return locked('check',async()=>{
+    tell('正在核对当前版本…');
+    const result=await proofing.request();
+    const status=$('word-layout');
+    if(!result.layout)return tell('仅生成了 '+result.engine+' 预览，未完成逐行核对。',true);
+    tell(status.textContent,status.hasAttribute('data-warning'));
+  });
 }
 async function showPage(number){
   const state=proof;
@@ -551,7 +590,7 @@ async function showPage(number){
   $('sheet').hidden=true;
   $('progress').textContent='正在排版第 '+number+' 页…';
   try{
-    const row=state.cache.get(number)||await json(prefix+'/page/'+number,state.pdf,{
+    const row=state.cache.get(number)||await json(prefix+'/page/'+number,await state.pdf.arrayBuffer(),{
       'Content-Type':'application/pdf','X-Preview-Ticket':state.ticket
     });
     if(state!==proof)return;
@@ -582,11 +621,12 @@ async function showPage(number){
 }
 $('preview').onclick=()=>locked('preview',async()=>{
   tell(article?'正在用本机排版软件生成 PDF…':'正在用本机排版软件生成 PDF，未采纳的建议不会写入。');
-  const res=await api(prefix+'/preview',await proofBytes(),{'Content-Type':mime});
-  proof={pdf:await res.blob(),ticket:res.headers.get('X-Preview-Ticket'),page:1,pages:1,cache:new Map()};
-  $('engine').textContent=res.headers.get('X-Preview-Engine')+' 本机预览 · 分页可能与桌面版不同';
+  const result=await proofing.request();
+  proof={...result,page:1,pages:1,cache:new Map()};
+  $('engine').textContent=result.engine+' 后台预览 · '+(result.fontWarning?result.fontWarning+'，请用桌面版复核':'分页可能与桌面版不同');
   $('proof').hidden=false;
   $('paper-tools').inert=true;
+  $('word-ribbon').inert=true;
   document.querySelector('.studio').inert=true;
   document.querySelector('header').inert=true;
   $('back').focus();tell();
@@ -639,10 +679,12 @@ function setupOffice(available){
 }
 function exit(){
   window.onbeforeunload=null;
+  proofing?.close();
   releaseQuick?.();
   releaseFonts?.();
   releaseZoom?.();
   releasePaper?.();
+  releaseShortcuts?.();
   ++epoch;ready=false;ed=null;root.unmount();host.close();
 }
 $('close').onclick=()=>guard(()=>exit(),true);
@@ -650,7 +692,10 @@ window.onbeforeunload=e=>{if(hasEdits()||pending||transient||busy){e.preventDefa
 locked('load',async()=>{
   if(STELLA_EMBEDDED){
     const [faces,agents]=await Promise.all([
-      json(prefix+'/fonts').catch(()=>({fonts:[]})),
+      api(prefix+'/fonts').then(res=>{
+        automatic=res.headers.get('X-Stella-Layout')==='wps';
+        return res.json();
+      }).catch(()=>({fonts:[]})),
       article?{}:json('/api/ai-task-center/recognition').catch(()=>({}))
     ]);
     fonts=faces.fonts;available=agents;

@@ -1,6 +1,7 @@
 """Exercise the ASGI controller. The optional TLS test binds only ephemeral loopback."""
 import asyncio
 import ipaddress
+import json
 import os
 import ssl
 from pathlib import Path
@@ -25,9 +26,24 @@ PHONE = f'https://{IP}:{sync.PORT}'
 CASES = '/api/case-manager/cases'
 CHANGES = sync.PREFIX + 'changes'
 CONFIRM = '/phone-pair/confirm'
+HOME = '/phone-pair/home'
 
 
 class PhoneNetworkTests(unittest.TestCase):
+    def test_only_the_connected_peer_is_used_from_the_neighbor_cache(self):
+        with patch.object(sync.sys, 'platform', 'darwin'), patch.object(sync.subprocess, 'check_output') as arp:
+            for row in (b'? (192.168.23.22) at 2:0:11:22:33:44 on en0 ifscope [ethernet]',
+                        b'  192.168.23.22   02-00-11-22-33-44    dynamic'):
+                arp.return_value = row
+                self.assertEqual(sync._phone_neighbor('192.168.23.22'), '020011223344')
+                self.assertEqual(arp.call_args.args[0], ['/usr/sbin/arp', '-n', '192.168.23.22'])
+                self.assertIsNone(sync._phone_neighbor('192.168.23.23'))
+            for invalid in (b'? (192.168.23.22) at (incomplete)', b'192.168.23.22 ff-ff-ff-ff-ff-ff'):
+                arp.return_value = invalid
+                self.assertIsNone(sync._phone_neighbor('192.168.23.22'))
+            arp.side_effect = OSError()
+            self.assertIsNone(sync._phone_neighbor('192.168.23.22'))
+
     def test_only_use_os_local_name_or_resolved_windows_name(self):
         with patch.object(sync.sys, 'platform', 'darwin'), patch.object(sync.subprocess, 'check_output') as name:
             name.return_value = b'Work-Mac\n'
@@ -79,6 +95,23 @@ class PhoneNetworkTests(unittest.TestCase):
                              ('POST', '/api/restart-server'), ('GET', sync.PREFIX + 'status'),
                              ('GET', '/api/unregistered'), ('GET', '/static/phone-key.pem')]:
             self.assertFalse(allowed_request(method, path), (method, path))
+
+
+class PhoneSyncLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_restore_and_shutdown_without_app_add_event_handler(self):
+        app = FastAPI()
+        # Upgrades can retain Starlette 1.x, which removed the app shortcut.
+        with tempfile.TemporaryDirectory() as folder, patch.object(app, 'add_event_handler', None, create=True):
+            manager = sync.install_phone_sync(app, folder, 19865)
+            manager.folder.mkdir()
+            manager.workspace = 'a' * 32
+            manager.save()
+            manager.workspace = ''
+            async with app.router.lifespan_context(app):
+                self.assertEqual(manager.workspace, 'a' * 32)
+                self.assertFalse(manager.running)
+                manager.pairing = object()
+            self.assertIsNone(manager.pairing)
 
 
 class PhoneSyncTests(unittest.IsolatedAsyncioTestCase):
@@ -396,7 +429,75 @@ class PhoneSyncTests(unittest.IsolatedAsyncioTestCase):
         await self.action('disable')
         self.assertEqual((await self.phone.get(CASES)).status_code, 403)
 
+    async def test_permanent_default_and_duration_changes_do_not_revive_expired_devices(self):
+        identity = await self.pair(self.phone)
+        self.now += 1000 * 86400
+        status = (await self.desktop.get(sync.PREFIX + 'status')).json()
+        self.assertEqual(status['grant_days'], 0)
+        self.assertEqual(status['devices'][0]['expires_at'], 0)
+        response = await self.phone.get(CHANGES)
+        self.assertEqual(response.json()['until'], 0)
+        self.assertIn(f'Max-Age={sync.COOKIE_WINDOW}', response.headers['set-cookie'])
+        async with asyncio.timeout(2):
+            pending = asyncio.create_task(self.phone.get(CHANGES, params={'since':response.json()['revision']}))
+            await asyncio.sleep(0)
+            self.assertFalse(pending.done())
+            status = await self.action('duration', days=360)
+            deadline = self.now + 360 * 86400
+            self.assertEqual(status['devices'][0]['expires_at'], deadline)
+            result = await pending
+            self.assertEqual(result.json()['until'], deadline)
+            self.assertIn(f'Max-Age={360 * 86400}', result.headers['set-cookie'])
+        self.now += 30 * 86400
+        status = await self.action('duration', days=360)
+        self.assertEqual(status['devices'][0]['expires_at'], deadline)
+        restored = sync.PhoneSync(self.app, self.runtime, 19865)
+        await restored.restore()
+        self.assertEqual(restored.grant_days, 360)
+        self.assertEqual(restored.deadline(restored.devices[identity]), deadline)
+        other = self.client(self.manager.gateway, PHONE, '192.168.23.12')
+        second = await self.pair(other)
+        self.assertEqual((await other.get(CHANGES)).json()['until'], self.now + 360 * 86400)
+        self.now = deadline
+        self.assertEqual((await self.phone.get(CASES)).status_code, 401)
+        status = await self.action('duration', days=0)
+        self.assertEqual([item['id'] for item in status['devices']], [second])
+        self.assertEqual((await self.phone.get(CASES)).status_code, 401)
+        self.assertEqual((await other.get(CHANGES)).json()['until'], 0)
+
+    async def test_legacy_migration_is_persistent_and_ignores_expired_grants(self):
+        identity = await self.pair(self.phone)
+        state = json.loads(self.manager.path.read_text())
+        state.pop('grant_days')
+        state.pop('grant_since')
+        state['devices']['expired'] = dict(state['devices'][identity], id='expired',
+                                           created_at=self.now - 90 * 86400)
+        self.manager.path.write_text(json.dumps(state))
+        for _ in range(2):
+            manager = sync.PhoneSync(self.app, self.runtime, 19865)
+            await manager.restore()
+            self.assertEqual(list(manager.devices), [identity])
+            self.assertEqual(manager.deadline(manager.devices[identity]), 0)
+            self.now += 400 * 86400
+
+    async def test_duration_can_be_set_before_enabling_and_rolls_back_on_save_failure(self):
+        result = await self.action('duration', days=90)
+        self.assertFalse(result['enabled'])
+        self.assertFalse(self.manager.running)
+        for invalid in (False, None, 365, '90', -1, 0.0):
+            response = await self.desktop.post(sync.PREFIX + 'duration', json={'days':invalid})
+            self.assertEqual(response.status_code, 400)
+        with patch.object(self.manager, 'save', side_effect=OSError()):
+            result = await self.desktop.post(sync.PREFIX + 'duration', json={'days':0})
+        self.assertEqual(result.status_code, 503)
+        self.assertEqual(self.manager.grant_days, 90)
+        self.now += 86400
+        await self.pair(self.phone)
+        self.assertEqual((await self.phone.get(CHANGES)).json()['until'], self.now + 90 * 86400)
+        self.assertEqual((await self.phone.post(sync.PREFIX + 'duration', json={'days':0})).status_code, 403)
+
     async def test_revocation_persists_without_affecting_a_second_device(self):
+        await self.action('duration', days=90)
         first = await self.pair(self.phone)
         other = self.client(self.manager.gateway, PHONE, '192.168.23.12')
         second = await self.pair(other)
@@ -408,7 +509,7 @@ class PhoneSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(restored.devices), [second])
         self.assertEqual((await self.phone.get(CASES)).status_code, 401)
         self.assertEqual((await other.get(CASES)).status_code, 200)
-        self.now += sync.LIFETIME + 1
+        self.now += 90 * 86400 + 1
         self.assertEqual((await other.get(CASES)).status_code, 401)
 
     async def test_revocation_wakes_an_open_poll_and_withholds_the_next_change(self):
@@ -423,8 +524,210 @@ class PhoneSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, 401)
         self.assertNotIn('areas', result.json())
 
+    async def test_missing_neighbor_requires_matching_registered_primary_on_current_listener(self):
+        ua = {'User-Agent': 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile Safari/604.1'}
+        self.phone.headers.update(ua)
+        identity = await self.pair(self.phone)
+        self.enterContext(patch.object(sync, '_phone_neighbor', return_value=None))
+        app = self.client(self.manager.gateway, PHONE, '192.168.23.22', **ua)
+        other = self.client(self.manager.gateway, PHONE, '192.168.23.23', **ua)
+        prepare = dict(action='prepare', screen='393x852@3')
+        install = dict(action='install', screen=prepare['screen'])
+        self.assertEqual((await app.post(HOME, json=prepare)).status_code, 401)
+        self.assertFalse((await app.post(HOME, json=install)).json()['ready'])
+        self.assertTrue((await self.phone.post(HOME, json=prepare)).json()['ready'])
+        self.assertFalse((await other.post(HOME, json=install)).json()['ready'])
+        self.assertFalse((await app.post(HOME, json=dict(install, screen='320x568@2'))).json()['ready'])
+        self.assertFalse((await app.post(HOME, headers={'Via':'proxy'}, json=install)).json()['ready'])
+        self.assertEqual((await app.get(CASES)).status_code, 401)
+        await self.action('disable')
+        self.assertFalse(self.manager.browser_sessions)
+        await self.action('enable')
+        self.assertFalse((await app.post(HOME, json=install)).json()['ready'])
+        self.assertTrue((await self.phone.post(HOME, json=prepare)).json()['ready'])
+        second = self.client(self.manager.gateway, PHONE, '192.168.23.22', **ua)
+        second_id = await self.pair(second)
+        self.assertTrue((await second.post(HOME, json=prepare)).json()['ready'])
+        self.assertFalse((await app.post(HOME, json=install)).json()['ready'])
+        await self.action('revoke', id=second_id)
+        self.assertTrue((await app.post(HOME, json=install)).json()['ready'])
+        self.assertEqual(list(self.manager.devices), [identity])
+        self.assertNotIn('iphone_digest', self.manager.path.read_text())
+        self.assertEqual((await app.get(CASES)).status_code, 200)
+        self.assertEqual((await app.post(HOME, json=prepare)).status_code, 401)
+        app.cookies.clear()
+        self.now += 86400
+        self.assertTrue((await app.post(HOME, json=install)).json()['ready'])
+        await self.action('revoke', id=identity)
+        self.assertFalse((await app.post(HOME, json=install)).json()['ready'])
+        self.assertEqual((await app.get(CASES)).status_code, 401)
+        self.assertFalse(self.manager.browser_sessions)
+
+    async def test_missing_neighbor_qr_registers_before_safari_can_be_suspended(self):
+        ua = {'User-Agent': 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile Safari/604.1'}
+        self.phone.headers.update(ua)
+        app = self.client(self.manager.gateway, PHONE, '192.168.23.22', **ua)
+        self.enterContext(patch.object(sync, '_phone_neighbor', return_value=None))
+        data = dict(await self.invite(), screen='393x852@3', reuse=True)
+        self.assertTrue((await self.phone.post(CONFIRM, json=data)).json()['ready'])
+        install = dict(action='install', screen=data['screen'])
+        self.assertTrue((await app.post(HOME, json=install)).json()['ready'])
+        self.assertEqual(len(self.manager.devices), 1)
+        self.assertNotIn('393x852', self.manager.path.read_text())
+        self.assertNotIn('192.168.23.22', self.manager.path.read_text())
+
+    async def test_iphone_captures_identity_at_qr_confirmation_before_homepage_scripts(self):
+        ua = {'User-Agent': 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile Safari/604.1'}
+        self.phone.headers.update(ua)
+        app = self.client(self.manager.gateway, PHONE, '192.168.23.22', **ua)
+        with patch.object(sync, '_phone_neighbor', return_value='020011223344'):
+            data = dict(await self.invite(), screen='393x852@3', reuse=True)
+            self.assertTrue((await self.phone.post(CONFIRM, json=data)).json()['ready'])
+            link = await app.post(HOME, json=dict(action='install', screen=data['screen']))
+            self.assertTrue(link.json()['ready'])
+            self.assertEqual(len(self.manager.devices), 1)
+            original = self.phone.cookies[sync.DEVICE]
+            next(iter(self.manager.devices.values())).pop('iphone_digest')
+            repeat = dict(await self.invite(), screen=data['screen'], reuse=True)
+            self.assertTrue((await self.phone.post(CONFIRM, json=repeat)).json()['ready'])
+            self.assertIn('iphone_digest', next(iter(self.manager.devices.values())))
+            self.assertEqual(self.phone.cookies[sync.DEVICE], original)
+            self.assertEqual((await app.get(CASES)).status_code, 200)
+
+    async def test_iphone_auto_install_can_reopen_without_install_deadline_or_use_count(self):
+        ua = {'User-Agent': 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile'}
+        self.phone.headers.update(ua)
+        identity = await self.pair(self.phone)
+        app = self.client(self.manager.gateway, PHONE, '192.168.23.22', **ua)
+        other = self.client(self.manager.gateway, PHONE, '192.168.23.23', **ua)
+        prepare = dict(action='prepare', screen='390x844@3')
+        install = dict(prepare, action='install')
+        neighbor = self.enterContext(patch.object(sync, '_phone_neighbor', return_value='020011223344'))
+        self.assertEqual((await app.post(HOME, json=prepare)).status_code, 401)
+        self.assertFalse((await app.post(HOME, json=install)).json()['ready'])
+        self.assertEqual((await self.phone.post(HOME, headers={'Origin':'null'}, json=prepare)).status_code, 403)
+        self.assertTrue((await self.phone.post(HOME, json=prepare)).json()['ready'])
+        self.assertFalse((await app.post(HOME, json=dict(install, screen='320x568@2'))).json()['ready'])
+        self.assertFalse((await other.post(HOME, json=install)).json()['ready'])
+        self.assertFalse((await app.post(HOME, headers={'Via':'proxy'}, json=install)).json()['ready'])
+        self.manager.hostname = 'fixture.local'
+        alt = self.client(self.manager.gateway, f'https://fixture.local:{sync.PORT}', '192.168.23.22', **ua)
+        self.assertFalse((await alt.post(HOME, json=install)).json()['ready'])
+        for missing in (None, '020011223355'):
+            neighbor.return_value = missing
+            self.assertFalse((await app.post(HOME, json=install)).json()['ready'])
+            self.assertEqual((await app.get(CASES)).status_code, 401)
+        neighbor.return_value = '020011223344'
+        self.assertNotIn('home_request', (await self.phone.get(CHANGES)).json())
+        self.assertNotIn('iphone_digest', (await self.desktop.get(sync.PREFIX + 'status')).text)
+        for day in (1, 2, 30):
+            elapsed = day * 86400
+            self.now = self.manager.devices[identity]['created_at'] + elapsed
+            app.cookies.clear()
+            result = await app.post(HOME, json=install)
+            self.assertTrue(result.json()['ready'])
+            self.assertIn(f'Max-Age={sync.COOKIE_WINDOW}', result.headers['set-cookie'])
+            self.assertEqual(list(self.manager.devices), [identity])
+            self.assertNotEqual(self.phone.cookies[sync.DEVICE], app.cookies[sync.DEVICE])
+            self.assertEqual((await app.post(HOME, json=prepare)).status_code, 401)
+            for client in (app, self.phone):
+                self.assertEqual((await client.get(CASES)).status_code, 200)
+        for raw in ('390x844', '020011223344', '192.168.23.22'):
+            self.assertNotIn(raw, self.manager.path.read_text())
+        await self.action('revoke', id=identity)
+        self.assertFalse((await app.post(HOME, json=install)).json()['ready'])
+        for client in (app, self.phone):
+            self.assertEqual((await client.get(CASES)).status_code, 401)
+
+    async def test_iphone_install_rejects_ambiguous_or_expired_browser(self):
+        await self.action('duration', days=90)
+        ua = {'User-Agent': 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile'}
+        self.phone.headers.update(ua)
+        await self.pair(self.phone)
+        app = self.client(self.manager.gateway, PHONE, '192.168.23.22', **ua)
+        second = self.client(self.manager.gateway, PHONE, '192.168.23.22', **ua)
+        identity = await self.pair(second)
+        prepare = dict(action='prepare', screen='390x844@3')
+        with patch.object(sync, '_phone_neighbor', return_value='020011223344'):
+            for client in (self.phone, second):
+                self.assertTrue((await client.post(HOME, json=prepare)).json()['ready'])
+            self.assertFalse((await app.post(HOME, json=dict(prepare, action='install'))).json()['ready'])
+            await self.action('revoke', id=identity)
+            self.now += 90 * 86400
+            self.assertFalse((await app.post(HOME, json=dict(prepare, action='install'))).json()['ready'])
+            self.assertEqual((await app.get(CASES)).status_code, 401)
+
+    async def test_home_screen_shares_one_revocable_binding_only_after_matching_browser_approval(self):
+        await self.action('duration', days=360)
+        identity = await self.pair(self.phone)
+        installed = self.client(self.manager.gateway, PHONE, '192.168.23.22')
+        other = self.client(self.manager.gateway, PHONE, '192.168.23.23')
+        other.cookies.update(self.phone.cookies)
+        self.now += 45
+        request = (await installed.post(HOME, json={'action': 'start'})).json()
+        claim = {'action': 'claim', 'claim': request['claim']}
+        self.assertEqual((await installed.get(CASES)).status_code, 401)
+        self.assertFalse((await installed.post(HOME, json=claim)).json()['ready'])
+        self.assertNotIn('home_request', (await other.get(CHANGES)).json())
+        info = (await self.phone.get(CHANGES)).json()['home_request']
+        self.assertEqual(info['code'], request['code'])
+        self.assertNotIn('claim', info)
+        approve = {'action': 'approve', 'id': info['id']}
+        self.assertEqual((await installed.post(HOME, json=approve)).status_code, 401)
+        self.assertEqual((await other.post(HOME, json=approve)).status_code, 410)
+        self.assertEqual((await self.phone.post(HOME, json=dict(approve, id='wrong'))).status_code, 409)
+        self.assertEqual((await self.phone.post(HOME, json=approve)).status_code, 200)
+        self.assertEqual((await installed.post(HOME, json=dict(claim, claim=info['code']))).status_code, 403)
+        with patch.object(self.manager, 'save', side_effect=OSError):
+            self.assertEqual((await installed.post(HOME, json=claim)).status_code, 503)
+        self.assertEqual((await self.phone.get(CASES)).status_code, 200)
+        result = await installed.post(HOME, json=claim)
+        self.assertTrue(result.json()['ready'])
+        self.assertIn(f'Max-Age={360 * 86400 - 45}', result.headers['set-cookie'])
+        self.assertNotEqual(self.phone.cookies[sync.DEVICE], installed.cookies[sync.DEVICE])
+        self.assertNotIn(installed.cookies[sync.DEVICE], self.manager.path.read_text())
+        self.assertNotIn(request['claim'], self.manager.path.read_text())
+        self.assertNotIn('digest', (await self.desktop.get(sync.PREFIX + 'status')).text)
+        self.assertEqual((await installed.post(HOME, json=claim)).status_code, 410)
+        self.assertEqual(list(self.manager.devices), [identity])
+        # Rescanning in Safari should leave both the copied and linked grants usable.
+        result = await self.phone.post(CONFIRM, json=dict(await self.invite(), reuse=True))
+        self.assertTrue(result.json()['ready'])
+        self.assertNotIn('set-cookie', result.headers)
+        for client in (self.phone, installed, other):
+            self.assertEqual((await client.get(CASES)).status_code, 200)
+        await self.action('revoke', id=identity)
+        for client in (self.phone, installed, other):
+            self.assertEqual((await client.get(CASES)).status_code, 401)
+
+    async def test_home_screen_cannot_claim_after_denial_expiry_network_change_or_revocation(self):
+        identity = await self.pair(self.phone)
+        installed = self.client(self.manager.gateway, PHONE, '192.168.23.22')
+        self.assertEqual((await installed.post(HOME, json={'action':'start'},
+                         headers={'Origin':'https://other.invalid'})).status_code, 403)
+        for reason in ('deny', 'expiry', 'network', 'revoke'):
+            request = (await installed.post(HOME, json={'action': 'start'})).json()
+            info = (await self.phone.get(CHANGES)).json()['home_request']
+            action = 'deny' if reason == 'deny' else 'approve'
+            self.assertEqual((await self.phone.post(HOME, json={'action':action, 'id':info['id']})).status_code, 200)
+            if reason == 'expiry':
+                self.now += 121
+            elif reason == 'network':
+                await self.action('disable')
+                await self.action('enable')
+            elif reason == 'revoke':
+                await self.action('revoke', id=identity)
+            result = await installed.post(HOME, json={'action':'claim', 'claim':request['claim']})
+            self.assertIn(result.status_code, (401, 410))
+            self.assertNotIn('set-cookie', result.headers)
+            self.assertEqual((await installed.get(CASES)).status_code, 401)
+
     async def test_late_poll_cannot_clear_the_new_grant_after_pairing_again(self):
         old = await self.pair(self.phone)
+        other_tab = self.client(self.manager.gateway, PHONE, '192.168.23.22')
+        other_tab.cookies.update(self.phone.cookies)
+        bound = self.manager.devices[old]['created_at']
+        self.now += 10
         qr = await self.invite()
         revision = (await self.phone.get(CHANGES)).json()['revision']
         async with asyncio.timeout(2):
@@ -433,10 +736,40 @@ class PhoneSyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(waiting.done())
             self.assertEqual((await self.phone.post(CONFIRM, json=qr)).status_code, 200)
             result = await waiting
-        self.assertNotIn(old, self.manager.devices)
-        self.assertEqual(result.status_code, 401)
+        self.assertEqual(list(self.manager.devices), [old])
+        self.assertEqual(self.manager.devices[old]['bound_at'], bound)
+        self.assertEqual(result.status_code, 503)
+        self.assertNotIn('areas', result.json())
+        self.assertEqual((await other_tab.get(CHANGES)).status_code, 401)
         self.assertNotIn('set-cookie', result.headers)
         self.assertEqual((await self.phone.get(CHANGES)).status_code, 200)
+
+    async def test_browser_marker_requires_a_fresh_ticket_and_cannot_merge_other_origins(self):
+        marker = 'a' * 32
+        first = await self.invite()
+        self.assertEqual((await self.phone.post(CONFIRM, json=dict(first, browser=marker))).status_code, 200)
+        identity, = self.manager.devices
+        fresh = self.client(self.manager.gateway, PHONE, '192.168.23.23')
+        self.assertEqual((await fresh.post(CONFIRM, json=dict(first, browser=marker))).status_code, 401)
+        self.assertEqual((await fresh.get(CHANGES)).status_code, 401)
+        self.assertEqual((await self.phone.get(CHANGES)).status_code, 200)
+        self.assertEqual((await fresh.post(CONFIRM, json=dict(await self.invite(), browser=marker))).status_code, 200)
+        self.assertEqual(list(self.manager.devices), [identity])
+        self.assertEqual((await self.phone.get(CHANGES)).status_code, 401)
+        self.assertEqual((await fresh.get(CHANGES)).status_code, 200)
+        status = await self.desktop.get(sync.PREFIX + 'status')
+        self.assertNotIn('digest', status.text)
+        self.assertNotIn(marker, self.manager.path.read_text())
+        self.assertEqual(status.json()['devices'][0]['host'], IP)
+        self.name = 'work-mac.local'
+        await self.manager.stop()
+        invitation = await self.action('pair')
+        named = self.client(self.manager.gateway, invitation['url'], '192.168.23.23')
+        result = await named.post(CONFIRM, json={'token': urlsplit(invitation['pairing']['qr']).fragment,
+                                                 'browser': marker})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(len(self.manager.devices), 2)
+        self.assertEqual((await fresh.get(CHANGES)).status_code, 200)
 
     async def test_bidirectional_notifications_only_follow_success_without_sender_echo(self):
         await self.pair(self.phone)

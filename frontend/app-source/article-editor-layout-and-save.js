@@ -729,7 +729,9 @@ async function saveBody(options = {}) {
 
     const saved = await apiFetch(`/api/articles/${articleId}/editor`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: editedTitle, content: cleanHtml, margins: savedMargins, base_content: baseContent, base_title: baseTitle }),
+      body: JSON.stringify({ title: editedTitle, content: cleanHtml, margins: savedMargins, base_content: baseContent, base_title: baseTitle,
+        word_reading_html: options.word?.readingHtml ? sanitizeBodyHtml(options.word.readingHtml) : undefined,
+        word_package: options.word?.package, word_native: options.word?.native, base_word_revision: options.word?.baseWordRevision }),
       timeoutMs: 45000,
     });
     committed = true;
@@ -743,6 +745,8 @@ async function saveBody(options = {}) {
       if (state.view === 'laws') loadArticles();
     }
     const savedContent = saved.content;
+    const readerContent = saved.word_reading_html ?? savedContent;
+    if (options.word) options.word.savedWordRevision = saved.word_revision;
 
     // 清除缓存（内容已更新）
     state.bodyCache.delete(articleId);
@@ -771,6 +775,7 @@ async function saveBody(options = {}) {
     // 更新状态
     if (state.currentArticle && Number(state.currentArticle.id) === articleId) {
       state.currentArticle.content = savedContent;
+      state.currentArticle.word_reading_html = saved.word_reading_html;
       state.currentArticle.title = savedTitle;
     }
 
@@ -778,7 +783,7 @@ async function saveBody(options = {}) {
     const detailBody = $('detail-body');
     if (detailBody && returnContext?.type === 'detail' && Number(currentArticleId) === articleId) {
       // 弹窗模式
-      const renderedBody = renderBodyContentWithToc(savedContent, _bodyEditorIsWebArticle);
+      const renderedBody = renderBodyContentWithToc(readerContent, _bodyEditorIsWebArticle);
       detailBody.innerHTML = renderedBody.html;
       if ($('detail-title')) $('detail-title').textContent = savedTitle;
       $('detail-modal-content')?.setAttribute('data-title', savedTitle);
@@ -792,7 +797,7 @@ async function saveBody(options = {}) {
       const owningTab = tabState.tabs.find(tab => tab.type === TAB_TYPES.ARTICLE && Number(tab.data?.articleId) === Number(articleId));
       const tabBody = owningTab ? document.querySelector(`#${CSS.escape(owningTab.id)} .tab-article-body-text`) : null;
       if (tabBody) {
-        const renderedBody = renderBodyContentWithToc(savedContent, _bodyEditorIsWebArticle);
+        const renderedBody = renderBodyContentWithToc(readerContent, _bodyEditorIsWebArticle);
         tabBody.innerHTML = renderedBody.html;
         refreshTabSidebarToc(owningTab.id, renderedBody.toc);
         enhancePdfPageGalleries(tabBody);
@@ -812,6 +817,7 @@ async function saveBody(options = {}) {
       if (title) title.textContent = title.title = savedTitle;
       if (articleTab.data?.article) {
         articleTab.data.article.content = savedContent;
+        articleTab.data.article.word_reading_html = saved.word_reading_html;
         articleTab.data.article.title = savedTitle;
       }
     }

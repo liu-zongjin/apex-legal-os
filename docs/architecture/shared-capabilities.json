@@ -70,7 +70,7 @@
         "tests/test_phone_offline_browser.py",
         "tests/phone_sync_refresh.js"
       ],
-      "compatibility": "Opt-in on direct source desktop windows only. Pairing grants apply only on the separate mobile gateway. While enabled, phone sync follows eligible LAN addresses and checks each peer against the receiving socket’s subnet, including a phone providing its own hotspot. Its exact local name can retain a stable browser origin across Wi-Fi changes. IP bookmarks remain supported. Single-use invitations are origin-bound and device grants remain revocable per browser. A standalone phone shell caches only its assets. Workspace-scoped IndexedDB stores case summaries and allowlisted text details for active and archived cases. Legacy summaries remain readable. Reconnect submits add-only operations with transactional receipts scoped to the original installation. Desktop UI and private server PWA paths retain their existing storage."
+      "compatibility": "Opt-in on direct source desktop windows only. Pairing grants apply only on the separate mobile gateway. While enabled, phone sync follows eligible LAN addresses and checks each peer against the receiving socket’s subnet, including a phone providing its own hotspot. Its exact local name can retain a stable browser origin across Wi-Fi changes. IP bookmarks remain supported. Single-use invitations are origin-bound and device grants remain revocable per browser. Repeat scans can reuse a binding after a fresh invitation, never by device name or IP alone. On trusted LANs an iPhone can reuse a unique active browser grant via its registered host, peer, neighbor and screen digest, with no additional timer or use counter. Without a neighbor entry, the approved QR or authenticated browser registers the direct peer, listener address, host and screen in memory for the current listener. Address reuse can misidentify phones. An unmatched installation can request explicit approval and a one-time claim. The desktop duration setting defaults to permanent and supports 360 or 90 days. A zero deadline means permanent. Expiry and revocation apply to both cookies and propagate to offline storage on contact. A standalone phone shell caches only its assets. Workspace-scoped IndexedDB stores case summaries and allowlisted text details for active and archived cases. Legacy summaries remain readable. Reconnect submits add-only operations with transactional receipts scoped to the original installation. Desktop UI and private server PWA paths retain their existing storage."
     },
     {
       "id": "manual-list-order",
@@ -1407,6 +1407,7 @@
         "frontend/case-files.html",
         "frontend/automation-filing.html",
         "frontend/agent-tasks.js",
+        "frontend/home-workbench.js",
         "frontend/case-manager/home.js"
       ],
       "tests": [
@@ -1419,7 +1420,7 @@
         "tests/search_shortcut_browser.js",
         "tests/test_case_home_browser.py"
       ],
-      "compatibility": "The host derives its desktop rail from the active tab, manual collapse and the default-on local preference. A work tab can expand the rail until the next page switch. Modified arrow bindings use the existing same-origin shortcut bridge outside text editors. Back and forward visit open workspace tabs in session order. The rail renders its own SVG glyphs and delegates each action to the existing workspace handler. The mobile drawer and reload snapshot retain their existing state model. Clicking a tab group or pressing Enter or Space activates its only open page directly. Groups with two or more pages open their own overview. Hover, the chevron, the narrow-screen count and ArrowDown show the list. The empty tab strip opens case home. The global overview retains all categories. The return_home shortcut follows the local launch preference without rewriting key bindings. The workspace routes search keys to the topmost dialog or the active same-origin tab, using the same resolver as standalone pages. Repeated activation blurs the field and preserves the query. The apex:page-visibility message is version 1; host tab selection is independent from document visibility, so foreground recovery resumes only selected pages; setLocalActive adds an independent local selection gate, while hostVisible and onHostChange expose the outer host visibility for nested retained pages; overview cards remain visible without CSS entry animations; inactive pages may pause work but must preserve drafts. Low-risk read-only pages may be hibernated after their state is captured; editors, recordings, uploads, CAPTCHA flows and other unsafe pages remain mounted until they implement an explicit snapshot contract. File pages close subscriptions while inactive and share backend directory watchers; automation screenshots and polling pause while inactive. Interval callbacks serialize Promise-returning work. Visibility messages validate parent and same origin."
+      "compatibility": "The host derives its desktop rail from the active tab, manual collapse and the default-on local preference. A work tab can expand the rail until the next page switch. Modified arrow bindings use the existing same-origin shortcut bridge outside text editors. Back and forward visit open workspace tabs in session order. The rail renders its own SVG glyphs and delegates each action to the existing workspace handler. The mobile drawer and reload snapshot retain their existing state model. Clicking a tab group or pressing Enter or Space activates its only open page directly. Groups with two or more pages open their own overview. Hover, the chevron, the narrow-screen count and ArrowDown show the list. The empty tab strip and the online knowledge workbench reuse the most recent available case home without disturbing details or open drawers and dialogs. The incoming case home keeps its final width while the desktop rail collapses. The global overview retains all categories. The return_home shortcut follows the local launch preference without rewriting key bindings. The workspace routes search keys to the topmost dialog or the active same-origin tab, using the same resolver as standalone pages. Repeated activation blurs the field and preserves the query. The apex:page-visibility message is version 1; host tab selection is independent from document visibility, so foreground recovery resumes only selected pages; setLocalActive adds an independent local selection gate, while hostVisible and onHostChange expose the outer host visibility for nested retained pages; overview cards remain visible without CSS entry animations; inactive pages may pause work but must preserve drafts. Low-risk read-only pages may be hibernated after their state is captured; editors, recordings, uploads, CAPTCHA flows and other unsafe pages remain mounted until they implement an explicit snapshot contract. File pages close subscriptions while inactive and share backend directory watchers; automation screenshots and polling pause while inactive. Interval callbacks serialize Promise-returning work. Visibility messages validate parent and same origin. The host sends changes only and always responds to a same-origin page-ready message from a current frame, including after navigation."
     },
     {
       "id": "mobile-offline-shell",
@@ -2897,6 +2898,13 @@
       "id": "pleading-document-editor",
       "kind": "service",
       "source": [
+        "backend/article_word.py", "backend/article_editor.py", "backend/article_store.py", "backend/article_notes.py",
+        "backend/article_document_import.py", "backend/article_import_routes.py", "backend/article_catalog.py",
+        "frontend/app-source/statistics-navigation-and-shared-ui.js", "frontend/document-editor/ribbon.css",
+        "scripts/document_editor/word-ribbon.jsx", "scripts/document_editor/ribbon-icons.jsx",
+        "scripts/document_editor/page-setup.jsx", "scripts/document_editor/insert-menus.jsx",
+        "scripts/document_editor/word-home.jsx", "scripts/document_editor/word-home.css", "scripts/document_editor/word-selection.js", "scripts/document_editor/word-package.js",
+        "scripts/document_editor/word-review.jsx", "scripts/document_editor/layout-check.js",
         "backend/pleading_local.py", "backend/pleading_rewrite.py", "backend/pleading_tasks.py",
         "backend/document_editor.py", "backend/document_fonts.py", "backend/document_revision.py", "backend/document_preview_local.py",
         "backend/task_document_preview.py", "backend/pleading_actions.py", "backend/pleading_delivery.py",
@@ -2920,6 +2928,7 @@
         "backend/main.py", "frontend/pleading-composer.js", "frontend/workbuddy-manager.html", "frontend/case-manager-sw.js"
       ],
       "tests": [
+        "tests/test_article_word.py", "tests/document_editor_layout_ui.py",
         "tests/test_pleading_local.py", "tests/test_pleading_rewrite.py", "tests/pleadings_ui.py",
         "tests/test_pleading_references.py", "tests/test_pleading_download.py", "tests/document_editor_font_size_ui.py",
         "tests/test_pleadings.py", "tests/test_document_editor.py", "tests/test_document_revision.py",
@@ -2927,7 +2936,7 @@
         "tests/test_document_preview_local.py", "tests/document_editor_ui.py", "tests/article_word_editor_ui.py", "tests/test_article_editor_save.py",
         "tests/web_article_fidelity_browser.py"
       ],
-      "compatibility": "The on-demand editor frame opens a local DOCX or a draft from the existing pleading workflow. Standalone DOCX files keep revisions in memory until export or close. Task documents support owner-scoped local versions and explicit handoff of a saved version to the original agent. Temporary outputs require a manual save. Saved case drafts use the existing revision workflow with a snapshot digest and create a new version. Manual edits and explicit acceptance of selected-text suggestions remain separate. Local PDF preview identifies the renderer. On macOS and Windows, the font response lists available Word and WPS targets for temporary read-only comparison. Both editors use the same Chinese font size picker. Both Word surfaces handle their own context menus. In document mode, formatting shortcuts use the current editor selection. Verified source names are display-only. Single-document download may opt into saving to the originally bound case folder, preserving existing versions and external edits. Knowledge articles use the owning article tab and an in-memory DOCX view with selection formatting. Switching tabs preserves the live draft and undo history. The DOCX uses computed article typography and heading levels for the outline, while unchanged paragraphs retain their source HTML. Only the pleading workflow offers AI rewrites. The local font picker uses the existing loopback endpoints with font IDs, without exposing filesystem paths. New and existing articles enter Word directly. The editor follows Stella appearance without changing source or exported ink. Saving checks the bound article and uses the existing HTML editor endpoint with the acknowledged title and content. Unsupported structures block editing or saving without replacing the original.",
+      "compatibility": "The on-demand editor frame opens a local DOCX or a draft from the existing pleading workflow. Standalone DOCX files keep revisions in memory until export or close. Task documents support owner-scoped local versions and explicit handoff of a saved version to the original agent. Temporary outputs require a manual save. Saved case drafts use the existing revision workflow with a snapshot digest and create a new version. Manual edits and explicit acceptance of selected-text suggestions remain separate. Local PDF preview identifies the renderer. On macOS and Windows, the font response lists available Word and WPS targets for temporary read-only comparison. Both editors use the same Chinese font size picker. Both Word surfaces handle their own context menus. In document mode, formatting shortcuts use the current editor selection. Verified source names are display-only. Single-document download may opt into saving to the originally bound case folder, preserving existing versions and external edits. Articles and task drafts share the same ribbon, page setup and review commands. Local WPS checks compare loaded lines against a ticketed PDF for one document revision. Only an explicit action opens an office window. Articles retain the Word package on import and save, with the original preserved on first edit. Reader HTML reflects pending text edits while indexing and AI use confirmed content. Imported comments become notes only upon request. Export includes comments by default and can omit them independently of revisions. Switching tabs preserves the live draft and undo history. The DOCX uses computed article typography and heading levels for the outline, while unchanged paragraphs retain their source HTML. Only the pleading workflow offers AI rewrites. The local font picker uses the existing loopback endpoints with font IDs, without exposing filesystem paths. New and existing articles enter Word directly. The editor follows Stella appearance without changing source or exported ink. Saving checks the bound article and checks the acknowledged title, content and Word revision in one transaction. Unsupported structures block editing or saving without replacing the original.",
       "rules": [
         {
           "id": "pleading-document-download",
@@ -3233,6 +3242,8 @@
         "backend/library_law_review.py",
         "backend/national_law_workflow.py",
         "backend/national_law_documents.py",
+        "frontend/app-source/article-ai-layout.js",
+        "frontend/app-source/article-layout-media.js",
         "frontend/app.js",
         "frontend/style.css",
         "frontend/summary-generation-glow.js",
@@ -3260,9 +3271,10 @@
         "tests/national_law_scan_ui.js",
         "tests/test_court_minutes_review.py",
         "tests/test_national_law_scan_lifecycle.py",
+        "tests/workspace_refresh_browser.js",
         "tests/web_article_fidelity_browser.py"
       ],
-      "compatibility": "Read-only model layout plan contains numbered boundaries and roles. The reader corrects clear numbering, subitem and punctuation boundaries after planning. Web tails identified by multiple footer cues remain visible in place and are excluded from model reflow. Preview reuses source inline HTML, checks text and note positions, and only saves on confirmation using the optional atomic base_content guard on the existing content endpoint. Explicit layout bypasses automatic structure inference. Legacy saves, notes, and original media/table blocks remain compatible. No schema migration. Web imports use sanitized DOM fragments with source TOC roles and anchor references. Reader navigation is derived from body headings, and editor saves preserve native lists and visual source blocks. Legacy web TOC recovery, case compilation navigation and responsive sizing of full-article web wrappers are display-only. Search snippet and title clicks use the same reader; exact hits select the nearest rendered occurrence to the stored offset. The link inbox reuses the summary animation and receives optional NDJSON progress on the existing URL submit route. JSON clients keep the original response contract. Empty uploaded PDF bodies can display the original pages through an article-scoped preview. Legal scan results distinguish a verified newer publication from uncertain local text differences. Case material intake and timeline progress also reuse the same glow, with their own task text and page lifecycle handling. Shell 429 caches it for the case drawer."
+      "compatibility": "Read-only model layout plan contains numbered boundaries and roles. Optional validated source hints accompany text in sequential batches. The reader respects nested web blocks, questions and answers, numbering, subitems and punctuation. Unplanned portions use a labeled local preview. Web tails identified by multiple footer cues remain visible in place and are excluded from model reflow. Preview reuses source inline HTML, checks text and note positions, and only saves on confirmation using the optional atomic base_content guard on the existing content endpoint. Explicit layout bypasses automatic structure inference. Web previews locally remove decorative blocks and show reversible image selections. Table data, figures, captions, references, grouped images and ambiguous content are protected. Image order is verified by occurrence. Only an explicit single-photo action sends the summary model a JPEG thumbnail with title and adjacent text. Failed or uncertain reviews retain the image. Legacy saves and notes remain compatible. No schema migration. Web imports use sanitized DOM fragments with source TOC roles and anchor references. Reader navigation is derived from body headings, and editor saves preserve native lists and visual source blocks. Legacy web TOC recovery, case compilation navigation and responsive sizing of full-article web wrappers are display-only. Search snippet and title clicks use the same reader; exact hits select the nearest rendered occurrence to the stored offset. The link inbox reuses the summary animation and receives optional NDJSON progress on the existing URL submit route. JSON clients keep the original response contract. Empty uploaded PDF bodies can display the original pages through an article-scoped preview. Legal scan results distinguish a verified newer publication from uncertain local text differences. Case material intake and timeline progress also reuse the same glow, with their own task text and page lifecycle handling. Shell 429 caches it for the case drawer."
     },
     {
       "id": "article-spreadsheets",
@@ -3653,6 +3665,19 @@
             "tests/test_task_case_output.py::NativeOutput::test_files_use_native_templates_without_trusting_agent_fields",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_native_workbench_result_and_export",
             "tests/test_case_workflows.py::WorkflowTests::test_delivered_records_use_native_review_and_save"
+          ]
+        },
+        {
+          "id": "pleading-saved-folder-identity",
+          "when": "从任务历史查看、下载或续改已存入案件的文稿",
+          "requirement": "重新挂载导致设备号变化时，原生身份与保存的目录摘要须一致。旧记录要求绑定早于文稿，所有已存文件内容一致，读取后再次核对绑定。",
+          "pitfall": "临时设备号会在重启后改变。新目录即使含同名同内容的副本也不能继承旧稿，当前任务的选材和写入仍须严格校验。",
+          "anchors": ["backend/pleading_delivery.py#_folder_identity", "backend/pleading_delivery.py#Delivery"],
+          "tests": [
+            "tests/test_pleadings.py::DraftTests::test_legacy_draft_after_remount_loads_latest_and_keeps_originals",
+            "tests/test_pleadings.py::DraftTests::test_legacy_remount_requires_original_files_and_no_later_rebind",
+            "tests/test_pleadings.py::DraftTests::test_legacy_remount_without_native_identity_stays_closed",
+            "tests/test_pleadings.py::DraftTests::test_saved_draft_after_remount_keeps_manual_edits_and_rejects_other_binding"
           ]
         },
         {

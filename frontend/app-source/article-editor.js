@@ -1485,7 +1485,8 @@ async function openArticleWordEditor() {
       _bodyEditorInitialMargins = { ...layout.margins };
       if (!_bodyEditorDirty) _bodyEditorMargins = { ...layout.margins };
     }
-    const {html, styles} = _articleWordSource();
+    if (!layout) throw Error('无法读取文档版式，请稍后重新打开，原文未变更。');
+    const {html, styles, imageSources} = _articleWordSource();
     const title = $('body-editor-document-title').value;
     const margins = { ..._bodyEditorMargins };
     let revision = _bodyEditorEditRevision;
@@ -1493,19 +1494,43 @@ async function openArticleWordEditor() {
     let lastBody = !_bodyEditorDirty && _bodyEditorServerContent?.trim() ? html : null;
     context.word = openEditor({
       article: {
-        id, title, html, styles, margins, dirty: _bodyEditorDirty,
+        id, title, html, styles, imageSources, margins, dirty: _bodyEditorDirty,
+        package: !_bodyEditorDirty && layout.word_package, native: layout.word_native,
+        revision: layout.word_revision,
+        notes: () => apiFetch('/api/notes/' + id),
+        async createNote(note) {
+          const form = new FormData();
+          form.append('article_id', id);
+          form.append('content', note.content);
+          form.append('selected_text', note.selected_text || '');
+          form.append('selection_anchor', JSON.stringify(note.selection_anchor || {}));
+          await apiFetch('/api/notes', {method:'POST', body:form});
+          context.notesChanged = true;
+        },
+        async editNote(noteId, content) {
+          await apiFetch('/api/notes/' + noteId, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({content})});
+          context.notesChanged = true;
+        },
         async save(word) {
           if (!current() || revision !== _bodyEditorEditRevision) {
             throw Error('文章编辑状态已变化，请先导出 DOCX 保留修改。');
           }
+          word.baseWordRevision = this.revision;
           if (!await saveBody({closeAfter: false, word, keepBody: word.html === lastBody})) throw Error('正文未保存，请稍后重试。');
           if (!current()) throw Error('文章已关闭，请重新打开检查保存结果。');
           revision = _bodyEditorEditRevision;
+          this.revision = word.savedWordRevision;
           lastBody = word.html;
           return _bodyEditorInitialTitle;
         },
         onKeydown: context.type === 'tab' ? handleEditorTabSwitch : null,
-        disposed() { delete context.word; },
+        disposed() {
+          delete context.word;
+          if (context.notesChanged) {
+            if (context.type === 'tab') loadNotesForTab(context.tabId, id);
+            else if (Number(currentArticleId) === id) loadNotes(id);
+          }
+        },
         close() { if (current()) closeEditBodyModal(true); },
       },
       onError: failed,
@@ -1531,6 +1556,8 @@ function _articleWordSource() {
   clone.querySelectorAll('.body-editor-page-break-spacer').forEach(node => node.remove());
   while (clone.firstChild) copy.content.appendChild(clone.firstChild);
   sanitizeBodyTemplate(copy, true);
+  // The reader restores its click-to-zoom handler when rendering saved HTML.
+  copy.content.querySelectorAll('img[onclick]').forEach(img => img.removeAttribute('onclick'));
 
   const levels = new Map(_bodyEditorHeadings(editor).map(({node, level}) => [node, level]));
   const base = getComputedStyle(editor);
@@ -1554,5 +1581,16 @@ function _articleWordSource() {
     return style;
   };
   const nodes = Array.from(copy.content.querySelectorAll('*'), node => measure(source.get(node)));
-  return {html: copy.innerHTML.trim() || '<p><br></p>', styles: {base: measure(editor), nodes}};
+  // Keep decoded pictures from this article available even when its web
+  // connection has dropped. The hidden editor also covers restored drafts.
+  const imageSources = new Map();
+  const {root} = _resolveBodyEditorReadingSurface(_bodyEditorReturnContext);
+  for (const view of [editor, root]) {
+    for (const img of view?.querySelectorAll('img[src]') || []) {
+      const src = img.getAttribute('src');
+      if (!src || src.startsWith('data:')) continue;
+      if (!imageSources.has(src) || img.naturalWidth) imageSources.set(src, {url: getProxyImageUrl(src), img});
+    }
+  }
+  return {html: copy.innerHTML.trim() || '<p><br></p>', styles: {base: measure(editor), nodes}, imageSources};
 }

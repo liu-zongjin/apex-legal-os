@@ -56,7 +56,10 @@
   function openStats() { openCaseStatsTab(); }
   document.querySelectorAll('[data-case-stats]').forEach(b => b.onclick = openStats);
   function caseView(view, create = false) {
-    if (!view && !create) return openCaseManagerTab({ initialTab: 'home' });
+    if (!view && !create) {
+      if (globalThis.StellaOffline?.offline) return openCaseManagerTab({ initialTab: 'home' });
+      return activateCaseHome();
+    }
     openCaseManagerTab();
     const tab = tabState.tabs.find(t => t.id === tabState.activeTabId);
     const frame = tab && document.getElementById(tab.id)?.querySelector('iframe');

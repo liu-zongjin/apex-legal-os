@@ -1,9 +1,11 @@
+import base64
 import json
 import sqlite3
 import sys
 import tempfile
 import unittest
 from contextlib import ExitStack, contextmanager
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +15,7 @@ if __name__ == "__main__" and not __package__:
     import tests
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from backend import article_catalog, article_editor, main
 
@@ -63,6 +66,66 @@ def layout_fixture():
 
 
 class ArticleLayoutTest(unittest.TestCase):
+    def test_one_photo_review_is_bounded_and_never_writes_or_falls_back(self):
+        def thumbnail(width):
+            stream = BytesIO()
+            Image.new('RGB', (width, 160), 'teal').save(stream, 'JPEG')
+            return 'data:image/jpeg;base64,' + base64.b64encode(stream.getvalue()).decode('ascii')
+
+        with layout_fixture() as (client, _, model, rebuild), \
+                patch.object(article_editor.ai_config_module, 'effective_purpose_model', return_value='test-model'), \
+                patch.object(article_editor.ai_capabilities, 'resolve_image_input', return_value=False) as vision:
+            url = '/api/articles/1/layout/preview'
+            photo = dict(thumbnail=thumbnail(240), before='案例分析。', after='一、摘要')
+            for invalid in (None, dict(photo, thumbnail='https://example.org/photo.jpg'),
+                            dict(photo, thumbnail=thumbnail(513)), dict(photo, before='字' * 121),
+                            dict(photo, thumbnail='data:image/jpeg;base64,AAAA'), dict(photo, src='extra')):
+                self.assertEqual(client.post(url, json={'photo': invalid}).status_code, 400)
+            vision.assert_not_awaited()
+            self.assertEqual(client.post(url, json={'photo': photo}).status_code, 422)
+            model.assert_not_awaited()
+            vision.return_value = True
+            for role in ('content', 'uncertain', 'decorative'):
+                model.return_value = ({'choices': [{'message': {'content': json.dumps({'role': role})},
+                                                     'finish_reason': 'stop'}]}, 'test-model')
+                self.assertEqual(client.post(url, json={'photo': photo}).json(), {'photo_role': role})
+            messages = model.call_args.args[1]
+            self.assertTrue(model.call_args.kwargs['single_attempt'])
+            parts = messages[1]['content']
+            self.assertEqual(len(parts), 2)
+            self.assertEqual(json.loads(parts[0]['text']), {'title':'匿名排版示例', 'before':'案例分析。', 'after':'一、摘要'})
+            self.assertTrue(parts[1]['image_url']['url'].startswith('data:image/jpeg;base64,'))
+            for result, finish in (({'role':'decorative'}, 'length'), ({'role':'decorative'}, ''),
+                                   ({'role':'delete'}, 'stop'),
+                                   ({'role':'decorative', 'html':'<img>'}, 'stop')):
+                model.return_value = ({'choices': [{'message': {'content': json.dumps(result)},
+                                                     'finish_reason': finish}]}, 'test-model')
+                self.assertEqual(client.post(url, json={'photo': photo}).status_code, 502)
+            model.side_effect = TimeoutError()
+            self.assertEqual(client.post(url, json={'photo': photo}).status_code, 502)
+            self.assertEqual(model.await_count, 8)
+            rebuild.assert_not_called()
+            self.assertEqual(client.get('/api/articles/1').json()['content'], ARTICLE)
+
+    def test_layout_hints_are_bounded_and_never_replace_source_text(self):
+        with layout_fixture() as (client, _, model, rebuild):
+            path = '/api/articles/1/layout/preview'
+            runs = [['问题一：何时送达？', '答：核对记录。', '保存凭证。'], ['附录']]
+            groups = [[1, 'h3'], [2, 'p'], [4, 'h2']]
+            hints = [[1, 'question'], [2, 'answer'], [4, 'h2']]
+            model.return_value = choice(groups)
+            self.assertEqual(client.post(path, json=dict(runs=runs, hints=hints)).json(), {'groups': groups})
+            payload = json.loads(model.call_args.args[1][1]['content'])
+            self.assertEqual(payload, [[[1, runs[0][0], 'question'], [2, runs[0][1], 'answer'],
+                                       [3, runs[0][2]]], [[4, '附录', 'h2']]])
+            for invalid in (True, [[0, 'item']], [[5, 'block']], [[1, 'p'], [1, 'line']],
+                            [[1, 'line'], [1, 'block']], [[1, '<img>']], [[True, 'block']], [[1]]):
+                self.assertEqual(client.post(path, json=dict(runs=runs, hints=invalid)).status_code, 400)
+            self.assertEqual(client.post(path, json={'runs': [['字' * 36001]]}).status_code, 413)
+            self.assertEqual(client.post(path, json={'runs': [['句。'] * 801]}).status_code, 413)
+            self.assertEqual(model.await_count, 1)
+            rebuild.assert_not_called()
+
     def test_preview_validates_boundaries_and_is_read_only(self):
         with layout_fixture() as (client, _, model, rebuild):
             url = '/api/articles/1/layout/preview'

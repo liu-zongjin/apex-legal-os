@@ -58,10 +58,12 @@
 #mount:has(.article-context-menu, .word-context-menu, .stella-size-menu) + .doc-quick-format { display: none; }
 .work .docx-editor :is(.article-context-menu, .word-context-menu) {
   box-sizing: border-box;
-  width: min(296px, 100vw - 16px);
-  padding: var(--apex-space-2);
+  width: min(276px, 100vw - 16px);
+  max-height: var(--context-room, calc(100dvh - 16px)) !important;
+  overflow: auto;
+  padding: 5px;
   border: 1px solid var(--apex-border-subtle);
-  border-radius: var(--apex-radius-xl);
+  border-radius: var(--apex-radius-md);
   background: var(--apex-surface-solid);
   box-shadow: var(--apex-shadow-float);
   font: 13px/1.4 var(--apex-font-sans);
@@ -70,11 +72,22 @@
 }
 .work :is(.article-context-menu, .word-context-menu) .docx-menubar__item {
   gap: var(--apex-space-3);
-  min-height: 32px;
-  padding: 6px var(--apex-space-3);
+  min-height: 29px;
+  padding: 4px 9px;
   border-radius: var(--apex-radius-md);
   font-family: inherit;
   transition-duration: var(--apex-duration-fast);
+}
+.work :is(.article-context-menu, .word-context-menu) .docx-menubar__item-shortcut {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.work :is(.article-context-menu, .word-context-menu) .docx-menubar__item:enabled:not([aria-disabled=true]):hover {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
 }
 .work :is(.article-context-menu, .word-context-menu) .docx-menubar__item:focus-visible {
   outline: 2px solid var(--kb-theme-ink);
@@ -123,3 +136,13 @@
   font-size: 13px;
   pointer-events: none;
 }
+
+/* Keep the browser's selection intact. The paint layer never participates in
+   hit testing or the document's layout. */
+#mount[data-text-selection] .docx-pages::selection,
+#mount[data-text-selection] .docx-pages *::selection { background: transparent !important; }
+#mount[data-text-selection] .docx-selection-mark-rect { visibility: hidden; }
+.word-selection { position:fixed; inset:0; pointer-events:none; z-index:5; opacity:.22; }
+.word-selection:empty { display:none }
+.word-selection i { position:absolute; background:#000; }
+.dark-mode .word-selection i { background:#b5ceff; }

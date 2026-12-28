@@ -93,6 +93,8 @@
     "app-source/article-reader.js",
     "app-source/article-relations.js",
     "app-source/reader-position-and-search.js",
+    "app-source/article-layout-media.js",
+    "app-source/article-ai-layout.js",
     "app-source/reader-format-and-notes.js",
     "app-source/article-questions.js",
     "app-source/tab-navigation.js",

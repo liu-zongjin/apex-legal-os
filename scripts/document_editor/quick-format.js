@@ -1,3 +1,4 @@
+import {selectionLayer} from './word-selection.js';
 // Use the same five actions as the article reader. The document owns selection,
 // formatting and undo history, including ranges spanning multiple paragraphs.
 const tools = [
@@ -47,6 +48,7 @@ export function attachQuickFormat(editor, rewrite) {
     button.textContent = 'AI 改写';
     bar.append(button);
   }
+  const overlay = selectionLayer(mount);
   let frame = 0, displayed = null, dismissed = null, pin = null;
   function hide() {
     bar.hidden = true;
@@ -54,6 +56,7 @@ export function attachQuickFormat(editor, rewrite) {
   }
   function refresh() {
     frame = 0;
+    overlay.paint();
     if (mount.closest('[inert]') || (!mount.contains(document.activeElement) && !bar.contains(document.activeElement))) {
       return hide();
     }
@@ -140,6 +143,7 @@ export function attachQuickFormat(editor, rewrite) {
   const offChange = editor.on('change', schedule);
   const events = new AbortController();
   const options = {capture:true, signal:events.signal};
+  document.addEventListener('selectionchange', schedule, options);
   document.addEventListener('focusin', schedule, options);
   document.addEventListener('pointerdown', onPointer, options);
   document.addEventListener('keydown', onKey, options);
@@ -153,5 +157,6 @@ export function attachQuickFormat(editor, rewrite) {
     release();
     cancelAnimationFrame(frame);
     bar.remove();
+    overlay.remove();
   };
 }

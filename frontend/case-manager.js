@@ -708,7 +708,7 @@ async function initOfflineSupport() {
   if (phoneLan) return;
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=652', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=658', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -20665,7 +20665,7 @@ function caseHomeDisplayContacts(c, n) {
   return [...pins, ...contacts];
 }
 
-function caseHomeRecords(snapshot = state.offlineSnapshot) {
+function caseHomeRecords(snapshot = state.offlineSnapshot, previous = null) {
   const now = Date.now();
   const visits = new Map();
   for (const row of caseHomeActivity(now)) {
@@ -20674,6 +20674,30 @@ function caseHomeRecords(snapshot = state.offlineSnapshot) {
     visits.get(id).push(row);
   }
   const deliveries = caseHomeDeliverySignals(snapshot);
+  // Reuse only this page's current projection. Offline edits replace the raw
+  // record, even when its ID is unchanged. Visit and delivery scores stay live.
+  const existing = previous && new Map(previous.map(c => [c.raw, c]));
+  function project(item, id, name) {
+    const parties = (item.parties || []).filter(p => p.name?.trim()).map(p => ({
+      name: p.name.trim(), role: p.role?.trim() || (p.party_group === 'client' ? '委托人' : '其他当事人'),
+      client: p.party_group === 'client',
+    }));
+    const { numbers, pinnedContacts } = caseHomeNumbers(item, parties);
+    const search = [name, name !== item.title && item.title, item.series_code, item.case_type, ...parties.map(p => p.name)].filter(Boolean).map(caseHomeNorm);
+    for (const pin of pinnedContacts) {
+      if (!pin.stageLabel) search.push(...[pin.name, pin.phone].filter(Boolean).map(caseHomeNorm));
+    }
+    for (const n of numbers) {
+      n.search = [n.stage, n.no, n.court, ...n.contacts.flatMap(c => [c.name, c.phone])].filter(Boolean).map(caseHomeNorm);
+    }
+    // A series-level stage can contain a full progress note. It is not a child's procedure.
+    let seriesSummary;
+    if (item.case_kind === 'series' && !numbers.some(n => n.no || n.court)) {
+      const children = (item.series_children || []).filter(child => child.source_status !== 'deleted');
+      seriesSummary = {total:children.length, active:children.filter(child => !child.source_status || child.source_status === 'active').length};
+    }
+    return { id, raw: item, name, numbers, pinnedContacts, search, seriesSummary };
+  }
   const result = [];
   function add(item, parent) {
     if (item.source_status && item.source_status !== 'active') return;
@@ -20681,26 +20705,10 @@ function caseHomeRecords(snapshot = state.offlineSnapshot) {
     const name = parent
       ? [parent.title, item.series_display_name || item.series_code || item.title].filter(Boolean).join(' · ')
       : item.title || '未命名案件';
-    const parties = (item.parties || []).filter(p => p.name?.trim()).map(p => ({
-      name: p.name.trim(), role: p.role?.trim() || (p.party_group === 'client' ? '委托人' : '其他当事人'),
-      client: p.party_group === 'client',
-    }));
-    const { numbers, pinnedContacts } = caseHomeNumbers(item, parties);
-    const search = [name, item.title, item.series_code, item.case_type, ...parties.map(p => p.name)].filter(Boolean).map(caseHomeNorm);
-    for (const pin of pinnedContacts) {
-      if (!pin.stageLabel) search.push(...[pin.name, pin.phone].filter(Boolean).map(caseHomeNorm));
-    }
-    for (const n of numbers) {
-      n.search = [n.stage, n.no, n.court, ...n.contacts.flatMap(c => [c.name, c.phone])].filter(Boolean).map(caseHomeNorm);
-    }
+    const old = existing?.get(item);
+    const record = old?.name === name ? old : project(item, id, name);
     const rank = caseHomeRank(item, visits.get(id) || [], deliveries.get(id) || [], now);
-    // A series-level stage can contain a full progress note. It is not a child's procedure.
-    let seriesSummary;
-    if (item.case_kind === 'series' && !numbers.some(n => n.no || n.court)) {
-      const children = (item.series_children || []).filter(child => child.source_status !== 'deleted');
-      seriesSummary = {total:children.length, active:children.filter(child => !child.source_status || child.source_status === 'active').length};
-    }
-    result.push({ id, raw: item, name, numbers, pinnedContacts, search, seriesSummary, ...rank });
+    result.push({ ...record, ...rank });
     for (const child of item.series_children || []) add(child, item);
   }
   for (const item of snapshot?.cases?.active || []) add(item);
@@ -21841,6 +21849,12 @@ function caseHomeDismissPanel() {
   if (back) return caseHomeAllDeliveries(back);
   caseHomeClosePanel();
 }
+function caseHomeSelection() {
+  const c = caseHome.found[caseHome.index]?.c;
+  if (!c) return null;
+  const {no, label, court} = c.numbers[caseHome.proc];
+  return {id:c.id, no, label, court};
+}
 function leaveCaseHome() {
   caseHome.bucketObserver?.disconnect();
   caseHome.bucketObserver = null;
@@ -21852,6 +21866,14 @@ function leaveCaseHome() {
   caseHome.mailReturn = null;
   caseHome.lookup = null;
   caseHome.focusOnRender = false;
+  // Retain the lookup and exact procedure, without pinning every old case
+  // (or the old snapshot) in a tab that now displays a different view.
+  caseHome.restoreSelection = caseHomeSelection();
+  caseHome.records = [];
+  caseHome.found = [];
+  caseHome.widgetSnapshot = null;
+  caseHome.ready = false;
+  caseHome.copy = '';
 }
 function renderCaseHome() {
   if (!$('caseHome')) {
@@ -21941,10 +21963,21 @@ function caseHomeRenderRecords(snapshot = state.offlineSnapshot) {
     snapshot = h.onlineSnapshot;
   }
   h.ready = !!snapshot?.cases?.active;
-  h.records = h.ready ? caseHomeRecords(snapshot) : [];
+  // A fresh response replaces the snapshot. Local writes clear the validator.
+  const same = h.widgetSnapshot === snapshot && (snapshot?.serverEtag || snapshot === h.onlineSnapshot);
+  const previous = same ? h.records : null;
+  h.records = h.ready ? caseHomeRecords(snapshot, previous) : [];
   h.total = snapshot?.cases?.active?.length;
   h.widgetSnapshot = snapshot;
-  caseHomeRows(true);
+  // A scrolled list can have its own ordering. Reconcile it when returning to
+  // the top even if the latest ranking itself has not changed.
+  const unchanged = previous && !h.keptOrder && $('bucket').homeWindow?.error === h.error &&
+    previous.length === h.records.length && previous.every((old, i) => {
+      const c = h.records[i];
+      return c.numbers === old.numbers && c.reason === old.reason && c.last === old.last;
+    });
+  if (unchanged) caseHomeCaseAgenda();
+  else caseHomeRows(true);
   h.layout?.refreshWidgets();
 }
 function caseHomeReceiveSnapshot(snapshot, { cached = true } = {}) {
@@ -21962,8 +21995,13 @@ function caseHomeRefreshFeeds() {
   const root = $('homeFeeds');
   if (!root || activeTab !== 'home') return;
   const inbox = root.querySelector('.inbox .home-card-body'), net = root.querySelector('.net .home-card-body');
-  if (inbox) inbox.innerHTML = caseHomeDeliveryHtml();
-  if (net) net.innerHTML = caseHomeOnlineHtml();
+  for (const [body, render] of [[inbox, caseHomeDeliveryHtml], [net, caseHomeOnlineHtml]]) {
+    if (!body) continue;
+    const html = render();
+    if (body.feedHtml === html && !body.querySelector('[data-act="retryFeeds"]:disabled')) continue;
+    body.innerHTML = html;
+    body.feedHtml = html;
+  }
   caseHomeRenderRecords();
   caseHomeAgenda();
 }
@@ -22053,8 +22091,8 @@ function caseHomeSearchInput() {
 }
 function caseHomeRows(keep) {
   const h = caseHome, bucket = $('bucket'), typed = !!h.query.trim();
-  const previous = keep && h.found[h.index]?.c;
-  const current = previous && previous.numbers[h.proc];
+  const previous = keep && (h.restoreSelection || caseHomeSelection());
+  h.restoreSelection = null;
   const top = keep ? bucket.scrollTop : 0;
   // 从收件直达的案名可能含“执行”等阶段词。输入新查询前始终按原案件 ID 定位。
   const {f, found} = h.direct
@@ -22066,7 +22104,8 @@ function caseHomeRows(keep) {
     if (row.inds.length !== 1) found.length = 0;
   }
   // 用户正在向下浏览时，送达刷新或刚记下的访问不应把手边的案件调到顶部。
-  if (top > 0) {
+  h.keptOrder = top > 0;
+  if (h.keptOrder) {
     const positions = new Map(h.found.map(({c}, i) => [c.id, i]));
     found.sort((a, b) => (positions.get(a.c.id) ?? positions.size) - (positions.get(b.c.id) ?? positions.size));
   }
@@ -22076,7 +22115,7 @@ function caseHomeRows(keep) {
   h.index = Math.max(0, index);
   const match = found[h.index];
   const proc = index < 0 ? -1 : match.c.numbers.findIndex((n, i) =>
-    match.inds.includes(i) && n.no === current?.no && n.label === current?.label && n.court === current?.court);
+    match.inds.includes(i) && n.no === previous.no && n.label === previous.label && n.court === previous.court);
   if (index < 0) h.confirmed = false;
   if (proc < 0) h.confirmedNumber = false;
   h.proc = proc < 0 ? match?.inds[0] || 0 : proc;
@@ -22114,7 +22153,18 @@ function caseHomeWindowStart(index) {
 function caseHomeDrawRows(first) {
   const h = caseHome, {found} = h, bucket = $('bucket'), typed = !!h.query.trim();
   h.firstRow = first;
-  const rows = found.slice(first, first + CASE_HOME_WINDOW).map(({c,inds},offset) => {
+  const visible = found.slice(first, first + CASE_HOME_WINDOW);
+  const prior = bucket.homeWindow;
+  // Consecutive searches and background refreshes often keep all 60 rows.
+  // Keep the nodes, including keyboard focus, when their inputs match.
+  if (visible.length && prior?.first === first && prior.total === found.length &&
+      prior.typed === typed && prior.error === h.error && visible.every(({c,inds}, i) => {
+        const old = prior.visible[i];
+        return c.numbers === old.c.numbers && inds[0] === old.inds[0] &&
+          (typed || (c.reason === old.c.reason && c.last === old.c.last));
+      })) return;
+  bucket.homeWindow = {first, total:found.length, typed, error:h.error, visible};
+  const rows = visible.map(({c,inds},offset) => {
     const i = first + offset;
     const n = c.numbers[inds[0]], series = c.raw.case_kind === 'series';
     const reason = typed ? esc(c.seriesSummary ? `${c.seriesSummary.total} 个子案` : n.no || n.court || '')
@@ -22371,8 +22421,9 @@ function caseHomeMarkRows() {
   const h = caseHome;
   $('bucket').querySelectorAll('.liner').forEach((r, offset) => {
     const i = h.firstRow + offset;
-    r.classList.toggle('chosen', i === h.index);
     const row = r.querySelector('.cardrow');
+    if (i !== h.index && row.getAttribute('aria-pressed') === 'false') return;
+    r.classList.toggle('chosen', i === h.index);
     row.classList.toggle('act', i === h.index);
     row.setAttribute('aria-pressed', String(i === h.index));
     const { c, inds } = h.found[i];
@@ -22589,8 +22640,12 @@ function caseHomeAgenda(expanded = false, item = null) {
     });
     return;
   }
-  const host = $('nextDates'), scroll = host.scrollTop;
+  const host = $('nextDates');
+  if (host.agendaHtml === html && host.agendaRange === range) return;
+  const scroll = host.scrollTop;
   host.innerHTML = html;
+  host.agendaHtml = html;
+  host.agendaRange = range;
   host.scrollTop = scroll;
   const heading = $('caseHome').querySelector('[data-act="plan"]');
   heading.innerHTML = '近期安排'+(count>4 ? `<span class="rangeCount">${count}</span>` : '') + caseHomeIcon('right',14);

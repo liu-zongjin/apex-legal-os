@@ -122,6 +122,16 @@
 }
 
 .tab-article-body-text p { margin: 0 0 1.08em; }
+/* WebKit records the real block size during a normal read. Only plain text
+   can be skipped on return. Headings, annotations and rich content stay live. */
+.reader-long-text > p:not([style], [class], [hidden], :empty, :has(*)) {
+  contain-intrinsic-block-size: auto none;
+}
+@media screen {
+  .reader-long-text.reader-measured > p:not([style], [class], [hidden], :empty, :has(*)) {
+    content-visibility: auto;
+  }
+}
 .tab-article-body-text p.body-heading {
   margin: 2em 0 .8em;
   padding-bottom: .42em;

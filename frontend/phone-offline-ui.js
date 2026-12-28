@@ -32,6 +32,7 @@
   const update = (el, value) => { if (el.textContent !== value) el.textContent = value; };
   const date = ms => ms ? new Date(ms).toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
   let model, view, entry, current = 'cases', limit = 40, selected, saving = false, listTop = 0;
+  let autoOpened = false;
   const $ = selector => view.querySelector(selector);
   const findCase = id => model.cases.find(c => String(c.id) === String(id) || (c.localId != null && String(c.localId) === String(id)));
 
@@ -70,6 +71,7 @@
         <div id="po-message" role="status"></div>
         <p id="po-warning" hidden>请保留此页面，当前浏览器尚不能断网重开。</p>
         <section data-page="cases">
+          <p id="po-address" class="po-help" hidden></p>
           <div class="po-tools">
             <label class="po-search">${icon('search')}<input type="search" autocomplete="off" placeholder="案名、案号、联系人" aria-label="查找案件" /></label>
             <button class="po-primary" data-action="new-case">${icon('plus')}新建案件</button>
@@ -99,6 +101,9 @@
     $('[data-action=online]').hidden = !model.standalone;
     view.addEventListener('cancel', event => { event.preventDefault(); back(); });
     view.addEventListener('click', handleClick);
+    for (const type of ['pointerdown', 'keydown', 'input', 'click']) {
+      view.addEventListener(type, () => { autoOpened = false; });
+    }
     view.addEventListener('submit', save);
     view.addEventListener('keydown', event => event.stopPropagation());
     $('.po-search input').oninput = () => { limit = 40; listCases(); };
@@ -106,8 +111,9 @@
     collect('link');
   }
 
-  function open(tab) {
+  function open(tab, automatic = false) {
     if (!view) return;
+    autoOpened = automatic;
     const wasOpen = view.open;
     if (!wasOpen) view.showModal();
     if (tab && current !== 'edit') {
@@ -167,6 +173,23 @@
     update($('#po-count'), num ? String(num) : '');
     $('#po-warning').hidden = !model.ready || model.installed;
     $('#po-install').hidden = !model.installed;
+    const address = $('#po-address');
+    const name = model.phoneName;
+    address.hidden = !/^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) ||
+      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/i.test(name);
+    if (!address.hidden) {
+      const url = new URL(location.origin);
+      url.hostname = name;
+      address.textContent = num ? '当前使用临时 IP 地址。请先在原网络完成待同步内容，再换入口。'
+        : '当前使用临时 IP 地址，换网后可能失效。请用电脑名称连接并添加到主屏幕。';
+      if (!num) {
+        const link = node('a', url.host);
+        link.href = url.href;
+        link.rel = 'noreferrer noopener';
+        link.target = '_blank';
+        address.append(' ', link);
+      }
+    }
     update($('#po-message'), model.error || model.notice || '');
     $('#po-message').classList.toggle('po-error', !!model.error);
     $('[data-action=new-case]').disabled = !model.ready;
@@ -189,9 +212,24 @@
     update(entry.lastElementChild, n ? n > 99 ? '99+' : String(n) : '离线');
     if (next.standalone && !view.open) {
       const params = new URLSearchParams(location.search);
-      if (!openCase(params.get('case_id') || params.get('restore_case_id'))) open();
+      if (!openCase(params.get('case_id') || params.get('restore_case_id'))) open(null, location.pathname === '/');
     }
     else if (view.open) paint();
+  }
+
+  function reconnected() {
+    if (!autoOpened || !view.open || document.hidden || current !== 'cases' || saving ||
+        !model.connected || model.pending.length || model.error) return;
+    autoOpened = false;
+    if (!model.standalone) return close();
+    // A slow home document can fall back to this shell again. Try only once
+    // per outage, leaving the manual return button available if it does.
+    try {
+      const key = 'stella.phone.homeRetry';
+      if (Date.now() - Number(sessionStorage.getItem(key)) < 60000) return;
+      sessionStorage.setItem(key, String(Date.now()));
+    } catch { return; }
+    location.reload();
   }
 
   const searchable = text => String(text || '').normalize('NFKC').toLowerCase().replace(/\s/g, '');
@@ -592,5 +630,5 @@
       }
     }
   }
-  window.StellaOfflineView = {render, open, openCase, openOfflineCase, close, isOpen: () => !!view?.open};
+  window.StellaOfflineView = {render, open, openCase, openOfflineCase, close, reconnected, isOpen: () => !!view?.open};
 })();

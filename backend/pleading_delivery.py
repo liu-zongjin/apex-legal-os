@@ -403,6 +403,27 @@ def view(info):
     return public
 
 
+def _folder_identity(db, root, info):
+    """Called under case_folder_lock after _bound_root verified the native reference.
+
+    Keep the bookmark in SQLite. Its digest binds a saved version to this case,
+    path and directory independently of the mount's temporary device number.
+    """
+    with db() as conn:
+        row = conn.execute(
+            "SELECT inode,native_locator,datetime(updated_at) < datetime(?) "
+            "FROM case_manager_folder_bindings WHERE case_id=? AND real_path=? AND status='active'",
+            (info["date"], info["case_id"], str(root)),
+        ).fetchone()
+    if not row:
+        return None, False
+    inode, locator, predates_version = row
+    if not inode or not locator:
+        return None, False
+    identity = key(repr((info["case_id"], str(root), inode, locator, info["binding"])))
+    return identity, bool(predates_version)
+
+
 class Delivery:
     def __init__(self, runtime, db, agent, owner):
         self.db = db
@@ -445,10 +466,29 @@ class Delivery:
         _check(info["case_id"] == case_id and info["id"]==record_id, "案件归属已变化。",409)
         with case_folder_lock:
             root = case_files._bound_root(self.db, case_id)
-            _check(task_case_scope.binding(self.db, case_id)==info["binding"], "案件目录绑定已变化，请重新关联。",409)
+            current = task_case_scope.binding(self.db, case_id)
+            legacy = False
+            if current != info["binding"]:
+                identity, predates = _folder_identity(self.db, root, info)
+                legacy = "folder_identity" not in info
+                _check(info.get("saved") and identity and (predates if legacy else identity == info["folder_identity"]),
+                       "无法确认文稿属于当前案件目录，请核对原案件文件夹。", 409)
             output = get_case_folder_names(self.db,root)["ai_answer"]
             folder = root / output / CATEGORY / info["series"] / ("初稿 %02d"%info["version"])
             _check(folder.resolve()==folder and folder.is_dir() and root in folder.parents, "未找到原版本文件夹。",409)
+        if legacy:
+            # Older versions have no durable identity. Verify every original outside
+            # the folder lock, then recheck the binding before using this version.
+            files = _files(info)
+            try:
+                _check(files and all(word.digest(_child(folder, row["file"])) == row.get("sha") for row in files),
+                       "旧版文稿或证据与保存记录不符，请核对原版本文件。", 409)
+            except OSError:
+                raise HTTPException(409, "无法核对原版本文件，请检查文件是否完整和可读。") from None
+            _check(task_case_scope.binding(self.db, case_id) == current, "案件目录正在变化，请重试。", 409)
+        # Only the in-memory copy follows the current mount. Publication still
+        # verifies the live task binding both before and after staging.
+        info["binding"] = current
         info["output"] = output
         info["destination"] = folder.relative_to(root).as_posix()
         return info,folder
@@ -560,6 +600,7 @@ class Delivery:
                     version += 1
                     target = series / ("初稿 %02d" % version)
                 record = dict(info,output=output,version=version,destination=target.relative_to(root).as_posix(),saved=True)
+                record["folder_identity"], _ = _folder_identity(self.db, root, record)
                 record.pop("save_error",None)
                 directory = self.store / str(case_id)
                 directory.mkdir(parents=True,exist_ok=True,mode=0o700)

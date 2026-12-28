@@ -601,6 +601,10 @@ def create_router(
             conn.close()
             raise HTTPException(status_code=404, detail="文章不存在")
         a = dict(row)
+        from . import article_word
+        word = article_word.current(conn, article_id, a.get("content"))
+        if word and word["reading_html"] is not None:
+            a["word_reading_html"] = word["reading_html"]
         _attach_outline(a, _article_outlines(conn, [article_id]))
         a["domains"] = visible_domains(row)
         a["tags"] = json.loads(a["tags"] or "[]")

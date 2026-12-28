@@ -102,7 +102,7 @@
   }
 
   /* 文章的第二行是标签，渐变在标题行内淡完。 */
-  body:has(.tab-page.active[data-tab-type="article"]) {
+  body.article-tab-active {
     --workspace-header-depth: calc(2 * var(--workspace-tab-height));
   }
 
@@ -115,31 +115,31 @@
   }
 
   /* 独立内嵌页自带底色。让蓝色在顶栏内先变淡，只在上方留白处过渡到页面本色。 */
-  body:has(.tab-page.active > .tab-iframe) {
+  body:has(.tab-page[data-workspace-header] > .tab-iframe) {
     --workspace-header-base: color-mix(in srgb, var(--bg) 70%, var(--apex-surface-solid));
     --workspace-header-depth: calc(var(--workspace-tab-height) + var(--apex-space-4));
   }
 
   /* 有独立工具栏的内嵌页使用面板底色。 */
-  body:has(.tab-page.active > :is(.qq-mail-frame, .invoice-center-frame, .recording-frame,
+  body:has(.tab-page[data-workspace-header] > :is(.qq-mail-frame, .invoice-center-frame, .recording-frame,
       .ocr-settings-frame, .user-manual-frame),
-      .tab-page.active:is([data-tab-type="court_downloads"], [data-tab-type="automated_filing"],
+      .tab-page[data-workspace-header]:is([data-tab-type="court_downloads"], [data-tab-type="automated_filing"],
       [data-tab-type="interest_calc"], [data-tab-type="case_workflows"])) {
     --workspace-header-base: var(--apex-surface-solid);
   }
 
   /* 归档、文件和中台的深色画布左上方有一层高光。 */
-  body.dark-mode:has(.tab-page.active:is([data-tab-type="case_archive"], [data-tab-type="case_files"],
+  body.dark-mode:has(.tab-page[data-workspace-header]:is([data-tab-type="case_archive"], [data-tab-type="case_files"],
       [data-tab-type="case_workflows"])) #tab-bar {
     background: linear-gradient(90deg, var(--apex-glass-border), transparent 75%), var(--workspace-header);
   }
 
   /* 个人中心的验证页有大面积渐变，预留更长的衔接区域。 */
-  body:has(.tab-page.active > .personal-center-frame) {
+  body:has(.tab-page[data-workspace-header] > .personal-center-frame) {
     --workspace-header-depth: calc(var(--workspace-tab-height) + var(--apex-space-6));
   }
 
-  body:has(.tab-page.active:not([data-tab-type="case_manager"]) > .tab-iframe) #tab-bar::before {
+  body:has(.tab-page[data-workspace-header]:not([data-tab-type="case_manager"]) > .tab-iframe) #tab-bar::before {
     content: "";
     position: absolute;
     inset: 100% 0 auto;

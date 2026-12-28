@@ -8,7 +8,7 @@ import socket
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from contextlib import redirect_stdout
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +19,43 @@ SPEC.loader.exec_module(update)
 
 def git(*args, cwd=None):
     return subprocess.check_output(['/usr/bin/git', *args], cwd=cwd, stderr=subprocess.DEVNULL, text=True).strip()
+
+
+class SmokeTestFailureTests(unittest.TestCase):
+    def test_timeout_does_not_follow_a_link_outside_the_temporary_profile(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            runtime = base / 'smoke'
+            runtime.mkdir()
+            other = base / 'server.log'
+            other.write_text('  File "/other/private.py", line 5\nRuntimeError: detail\n', encoding='utf-8')
+            (runtime / 'server.log').symlink_to(other)
+            log = io.StringIO()
+            update.log_smoke_failure(runtime, None, log)
+            self.assertIn('等待首页超时', log.getvalue())
+            self.assertNotIn('private.py', log.getvalue())
+
+    def test_reports_backend_failure_without_copying_paths_or_exception_text(self):
+        def failed_client(*args, env, **kwargs):
+            runtime = Path(env['STELLA_SOURCE_RUNTIME'])
+            (runtime / 'server.log').write_text(
+                'Traceback (most recent call last):\n'
+                '  File "/private/example/backend/phone_sync.py", line 698, in install_phone_sync\n'
+                '    app.add_event_handler("startup", manager.restore)\n'
+                'AttributeError: sensitive-detail\n', encoding='utf-8')
+            return Mock(poll=lambda: 1)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(update, 'free_port', return_value=53321), \
+                patch.object(update.subprocess, 'Popen', side_effect=failed_client):
+            base = Path(folder)
+            log = io.StringIO()
+            with self.assertRaises(update.UpdateError):
+                update.smoke_test(base / 'Candidate.app', base, log)
+            self.assertIn('AttributeError', log.getvalue())
+            self.assertIn('phone_sync.py:698', log.getvalue())
+            self.assertNotIn('sensitive-detail', log.getvalue())
+            self.assertNotIn('/private/example', log.getvalue())
+            self.assertEqual(list(base.iterdir()), [])
 
 
 class UpdateFixture(unittest.TestCase):

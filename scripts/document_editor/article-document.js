@@ -1,6 +1,5 @@
-// A DOCX is a disposable editing view. Only article HTML and margins cross the
-// existing knowledge editor save boundary. Keep web wrappers and untouched
-// source blocks in this frame, never in the exported Word package.
+// Retain native DOCX bytes independently from the reader projection. Web
+// articles keep their source wrappers and image mappings in the HTML codec.
 import {blankDocumentBytes} from '@docx-editor.dev/core';
 import {formatNumFmt} from '@docx-editor.dev/core/layout';
 import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
@@ -87,7 +86,9 @@ function unsupportedSource(reason){
 // The renderer accepts self-contained snapshots only. Flatten links to their
 // visible runs for proofing. Keep live links in the article and DOCX export.
 export function articleProof(bytes){
-  const parts=unzipSync(bytes),rels=parse(parts[relFile]);
+  const parts=unzipSync(bytes);
+  if(!parts[relFile])return bytes;
+  const rels=parse(parts[relFile]);
   const links=new Set();
   for(const rel of Array.from(rels.documentElement.children)){
     if(rel.getAttribute('Type')!==R+'/hyperlink')continue;
@@ -105,14 +106,25 @@ export function articleProof(bytes){
   return zipSync(parts,{level:3});
 }
 
-export async function articleDocument({html,id,margins,styles}){
+export function encodeDocx(bytes){
+  let raw='';
+  for(let start=0;start<bytes.length;start+=16384)raw+=String.fromCharCode(...bytes.subarray(start,start+16384));
+  return btoa(raw);
+}
+
+export async function articleDocument({html,id,margins,styles,imageSources,native,package:encoded}){
+  const original=encoded?Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)):null;
+  if(original && native){
+    // Reading HTML intentionally omits page furniture. It must never be used
+    // to regenerate an imported Word file on the next load.
+    return {bytes:original,placeholders:0,hasOutline:false,read:()=>({html,margins,native:true})};
+  }
   const input=document.createElement('template');
   input.innerHTML=html;
   const root=input.content, dom=root.ownerDocument;
   if(root.querySelector('.pdf-page-gallery,.article-pdf-recovery'))unsupportedSource('扫描页');
   if(root.querySelector('input'))unsupportedSource('表单控件');
   if(root.querySelector('table table'))unsupportedSource('嵌套表格');
-  if(root.querySelector('caption :is('+blocks+')'))unsupportedSource('多段表题');
   // Sanitized HTML and its computed typography travel separately.
   const computed=new WeakMap();
   const elements=root.querySelectorAll('*');
@@ -131,7 +143,8 @@ export async function articleDocument({html,id,margins,styles}){
   const images=await articleImages(root,parts,relation,{
     width:(pageWidth-margin('left')-margin('right'))/15,
     height:(pageHeight-margin('top')-margin('bottom'))/15,
-  });
+  },imageSources);
+  imageSources?.clear();
   function relation(type,target){
     const key='rId'+(relations.length+2);
     relations.push('<Relationship Id="'+key+'" Type="'+R+'/'+type+'" Target="'+escape(target)+'"'+
@@ -194,7 +207,9 @@ export async function articleDocument({html,id,margins,styles}){
     for(const [field,length] of [['before',s.marginTop],['after',s.marginBottom]]){
       if(length)spacing.push('w:'+field+'="'+Math.max(0,Math.round(20*points(length)))+'"');
     }
-    if(points(s.lineHeight)>0)spacing.push('w:line="'+Math.round(20*points(s.lineHeight))+'" w:lineRule="exact"');
+    // A fixed line box clips a tall inline drawing in Word and in the editor.
+    const lineRule=node.querySelector('img')?'atLeast':'exact';
+    if(points(s.lineHeight)>0)spacing.push('w:line="'+Math.round(20*points(s.lineHeight))+'" w:lineRule="'+lineRule+'"');
     else if(Number(s.lineHeight)>0)spacing.push('w:line="'+Math.round(240*Number(s.lineHeight))+'" w:lineRule="auto"');
     if(spacing.length)props+='<w:spacing '+spacing.join(' ')+'/>';
     const left=Math.round(20*(points(s.marginLeft)+points(s.paddingLeft)));
@@ -246,8 +261,16 @@ export async function articleDocument({html,id,margins,styles}){
   function table(node,path,style){
     const rows=Array.from(node.rows), spanning=[];
     // Keep the original cells, including cells containing bare text without a paragraph.
-    const origin={node:node.cloneNode(true),path,caption:node.caption};
-    const title=node.caption?paragraph(node.caption,path,marks(node.caption,style)):'';
+    // Imported layout tables may have a caption containing only <div><p><br>.
+    // Keep that markup on the table without adding a blank Word paragraph.
+    const cap=node.caption;
+    const caption=cap&&(cap.textContent.trim()||cap.querySelector('img,hr'))?cap:null;
+    const origin={node:node.cloneNode(true),path,caption};
+    let title='';
+    if(caption){
+      const text=marks(caption,style);
+      title=caption.querySelector(blocks)?flow(caption,[caption],text):paragraph(caption,[],text);
+    }
     const start=sources.size;
     let cols=1;
     const data=rows.map(row=>{
@@ -274,8 +297,10 @@ export async function articleDocument({html,id,margins,styles}){
     }).join('');
     if(title&&start===sources.size)unsupportedSource('带表题的空表格');
     for(let i=start;i<sources.size;i++)tables.set((0x4a000001+i).toString(16).toUpperCase(),origin);
-    const borders=['top','left','bottom','right','insideH','insideV'].map(side=>
-      '<w:'+side+' w:val="single" w:sz="4" w:color="B5B5B5"/>').join('');
+    // Web pages also use borderless tables to position illustrations.
+    const border=rows.length&&rows.every(row=>Array.from(row.cells).every(td=>td.style.borderStyle==='none'))
+      ?'w:val="nil"':'w:val="single" w:sz="4" w:color="B5B5B5"';
+    const borders=['top','left','bottom','right','insideH','insideV'].map(side=>'<w:'+side+' '+border+'/>').join('');
     return title+'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>'+borders+
       '</w:tblBorders></w:tblPr><w:tblGrid>'+('<w:gridCol w:w="'+Math.round(9000/cols)+'"/>').repeat(cols)+'</w:tblGrid>'+data+'</w:tbl>';
   }
@@ -303,7 +328,7 @@ export async function articleDocument({html,id,margins,styles}){
   parts[main]=strToU8(xmlHeader+'<w:document xmlns:w="'+W+'" xmlns:r="'+R+'" xmlns:w14="'+W14+'"><w:body>'+body+
     '<w:sectPr><w:pgSz w:w="'+pageWidth+'" w:h="'+pageHeight+'"/><w:pgMar '+page+' w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>');
 
-  function render(saved,baseline){
+  function render(saved,baseline,latest=false){
     const tree=parse(saved[main]);
     const rels=new Map(Array.from(parse(saved[relFile]).documentElement.children,
       n=>[n.getAttribute('Id'),n.getAttribute('Target')]));
@@ -361,13 +386,13 @@ export async function articleDocument({html,id,margins,styles}){
       }
       for(const n of node.children){
         switch(n.localName){
-          case 't':target.append(n.textContent);break;
+          case 't':case 'delText':target.append(n.textContent);break;
           case 'br':case 'cr':target.append(dom.createElement('br'));break;
           case 'tab':target.append('\t');break;
           case 'noBreakHyphen':target.append('\u2011');break;
           case 'softHyphen':target.append('\u00ad');break;
           case 'drawing':target.append(images.restore(n,saved,rels));break;
-          case 'rPr':case 'lastRenderedPageBreak':break;
+          case 'rPr':case 'fldChar':case 'instrText':case 'commentReference':case 'footnoteReference':case 'endnoteReference':case 'lastRenderedPageBreak':break;
           default:unsupported();
         }
       }
@@ -375,6 +400,9 @@ export async function articleDocument({html,id,margins,styles}){
     function readInline(node,parent,base){
       for(const n of node.children){
         if(n.localName==='r')readRun(n,parent,base);
+        else if(['ins','del','moveTo','moveFrom'].includes(n.localName)){
+          if(latest===['ins','moveTo'].includes(n.localName))readInline(n,parent,base);
+        }else if(n.localName==='fldSimple')readInline(n,parent,base);
         else if(n.localName==='hyperlink'){
           const href=rels.get(n.getAttributeNS(R,'id'))||('#'+(attr(n,'anchor')||''));
           if(!allowedLink(href))unsupported();
@@ -382,7 +410,7 @@ export async function articleDocument({html,id,margins,styles}){
           a.setAttribute('href',href);
           a.target='_blank';a.rel='noopener noreferrer';
           readInline(n,a,base);parent.append(a);
-        }else if(!['pPr','proofErr','bookmarkStart','bookmarkEnd'].includes(n.localName))unsupported();
+        }else if(!['pPr','proofErr','bookmarkStart','bookmarkEnd','commentRangeStart','commentRangeEnd'].includes(n.localName))unsupported();
       }
     }
     const keyFor=p=>p.getAttributeNS(W14,'paraId')?.toUpperCase();
@@ -402,7 +430,7 @@ export async function articleDocument({html,id,margins,styles}){
       const align=val(pr,'jc');
       if(align)out.style.textAlign=align==='both'?'justify':align;
       const spacing=child(pr,'spacing'),line=Number(attr(spacing,'line'));
-      if(line>0)out.style.lineHeight=attr(spacing,'lineRule')==='exact'?line/20+'pt':String(line/240);
+      if(line>0)out.style.lineHeight=['exact','atLeast'].includes(attr(spacing,'lineRule'))?line/20+'pt':String(line/240);
       for(const [field,prop] of [['before','marginTop'],['after','marginBottom']]){
         const value=attr(spacing,field);
         if(value!=null)out.style[prop]=Number(value)/20+'pt';
@@ -481,6 +509,10 @@ export async function articleDocument({html,id,margins,styles}){
         }
         above=occupied;
       }
+      if(caption){
+        if(baseline)origin.projectedCaption=caption.out.outerHTML;
+        if(caption.out.outerHTML===origin.projectedCaption)caption.out=source.caption.cloneNode(true);
+      }
       if(origin){
         if(baseline)origin.projected=out.outerHTML;
         if(origin.projected===out.outerHTML){
@@ -489,30 +521,40 @@ export async function articleDocument({html,id,margins,styles}){
           return {out:copy,path:origin.path};
         }
       }
-      if(caption)out.prepend(caption.out);
+      if(source?.caption)out.prepend(caption?.out||source.caption.cloneNode(true));
       return {out,path:origin?.path||[]};
     }
     function readFlow(container,parent){
-      let stack=[],caption;
+      const body={out:parent,stack:[]};
+      let caption;
       for(const block of container.children){
         if(['sectPr','tcPr'].includes(block.localName))continue;
         const {out,path}=block.localName==='p'?readParagraph(block):block.localName==='tbl'?readTable(block,caption):unsupported();
-        caption=null;
+        if(block.localName==='tbl')caption=null;
+        // Rebuild a block caption in its own flow. Its paragraphs must remain
+        // together immediately before the table that supplied them.
+        if(path[0]?.localName==='caption'){
+          const owner=path.shift();
+          if(!caption)caption={node:owner,out:owner.cloneNode(false),stack:[]};
+          if(caption.node!==owner)captionMoved();
+        }else if(caption)captionMoved();
         const node=sources.get(keyFor(block))?.node;
         if(node?.localName==='caption'){
           if(block.nextElementSibling?.localName!=='tbl'||out.localName!=='caption')captionMoved();
           caption={node,out};
           continue;
         }
-        let target=parent;
-        stack=path.map((wrapper,i)=>{
-          const prior=stack[i];
+        const scope=caption||body;
+        let target=scope.out;
+        scope.stack=path.map((wrapper,i)=>{
+          const prior=scope.stack[i];
           if(prior?.wrapper===wrapper&&prior.node.parentNode===target)target=prior.node;
           else{const node=wrapper.cloneNode(false);target.append(node);target=node}
           return {wrapper,node:target};
         });
         target.append(out);
       }
+      if(caption)captionMoved();
     }
     const out=dom.createElement('div');
     readFlow(body,out);
@@ -521,15 +563,21 @@ export async function articleDocument({html,id,margins,styles}){
   }
   const projected=render(parts,true).out.innerHTML;
   return {
-    bytes:zipSync(parts,{level:3}),placeholders:images.placeholders,
+    bytes:original||zipSync(parts,{level:3}),placeholders:images.placeholders,
     hasOutline:body.includes('<w:pStyle w:val="Heading'),
     async read(bytes){
       const saved=unzipSync(bytes);
-      if(Object.keys(saved).some(key=>/^word\/(?:footnotes|endnotes|comments|header\d+|footer\d+)\.xml$/.test(key)))unsupported();
-      const {out,margins}=render(saved,false);
-      if(out.innerHTML===projected)return {html,margins};
-      await images.upload(out,id);
-      return {html:out.innerHTML||'<p><br></p>',margins};
+      const xml=strFromU8(saved[main]);
+      if(/<(?:\w+:)?sdt\b/.test(xml))return {html,margins,native:true};
+      async function project(latest){
+        const {out,margins:layout}=render(saved,false,latest);
+        if(out.innerHTML===projected)return {html,margins:layout};
+        await images.upload(out,id);
+        return {html:out.innerHTML||'<p><br></p>',margins:layout};
+      }
+      const confirmed=await project(false);
+      if(/<(?:\w+:)?(?:ins|del|moveFrom|moveTo)\b/.test(xml))confirmed.readingHtml=(await project(true)).html;
+      return confirmed;
     }
   };
 }

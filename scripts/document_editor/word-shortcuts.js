@@ -11,6 +11,8 @@ export function wordLabels(zh) {
     ...zh,
     contextMenu: {
       ...zh.contextMenu, ariaLabel:'文书编辑菜单',
+      ...(mac?{cutShortcut:'⌘X',copyShortcut:'⌘C',pasteShortcut:'⌘V',selectAllShortcut:'⌘A',
+        insertLinkShortcut:'⌘K',insertPageBreakShortcut:'⌘↩',deleteShortcut:'⌫'}:{}),
       copyFormatting:'格式刷', pasteFormatting:'粘贴格式',
       copyFormattingShortcut:brush, pasteFormattingShortcut:paste,
       pasteWithoutFormatting:'只粘贴文本',

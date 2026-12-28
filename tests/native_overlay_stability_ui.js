@@ -3,7 +3,7 @@ const {chromium,webkit}=require(process.env.STELLA_PLAYWRIGHT_MODULE||'playwrigh
 const script=fs.readFileSync(path.join(__dirname,'../frontend/native-overlay-stability.js'),'utf8');
 async function check(engine,name){
  let browser;
- try { browser=await engine.launch(name==='chromium'?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,headless:true}:{headless:true}); }
+ try { browser=await engine.launch({headless:true,executablePath:name==='webkit'?process.env.STELLA_TEST_WEBKIT_PATH:undefined}); }
  catch(e){if(name==='webkit' && /Executable doesn't exist/.test(e.message)){console.log('WebKit runtime unavailable');return;} throw e;}
  try {
   for (const native of [true,false]) {
@@ -88,6 +88,11 @@ async function check(engine,name){
     await inner.locator('xpath=self::*[@data-stella-overlay-snapshot]').waitFor({state:'attached'});
     await page.locator('iframe').evaluate(close);
     assert.equal(await inner.getAttribute('data-stella-overlay-snapshot'), null);
+    await page.locator('iframe').evaluate(open);
+    await page.waitForFunction(() => snapshotReplies.length === 1);
+    await page.evaluate(value => snapshotReplies.shift()(value), image);
+    await inner.locator('xpath=self::*[@data-stella-overlay-snapshot]').waitFor({state:'attached'});
+    await inner.evaluate(close);
 
     const overview = page.locator('.open-pages-overview');
     const before = await page.evaluate(() => snapshots.length);

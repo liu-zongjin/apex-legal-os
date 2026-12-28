@@ -417,9 +417,10 @@ async function initApp() {
         delete nextData.caseId;
         delete nextData.caseTitle;
       }
-      caseTab.data = {
-        ...nextData
-      };
+      // Repeated dashboard updates often report the same selection.
+      if (['pageKey', 'contextLabel', 'pageLabel', 'detailLabel', 'caseId', 'caseTitle', 'viewState']
+          .every(key => nextData[key] === caseTab.data?.[key])) return;
+      caseTab.data = nextData;
       renderTabs();
       saveTabsState();
     } else if (e.origin === location.origin && e.data?.type === 'caseManagerViewState') {
@@ -633,13 +634,21 @@ function initMobileZoomLock() {
 
 const WORKSPACE_RELOAD_KEY = 'legal_kb_tabs';
 
+// The reader reloads by ID through the online/offline article adapter. Keep
+// the full object on the live tab only, including when reading older snapshots.
+function workspaceTabSnapshot(tab) {
+  if (tab.type !== TAB_TYPES.ARTICLE || !tab.data?.article) return tab;
+  const {article, ...data} = tab.data;
+  return {...tab, data};
+}
+
 function saveTabsState() {
   let snapshot;
   try {
     // A document cannot be restored without its in-memory editing session.
     const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
     snapshot = JSON.stringify({
-      tabs: tabState.tabs.filter(tab => tab.type !== TAB_TYPES.DOCUMENT_EDITOR),
+      tabs: tabState.tabs.filter(tab => tab.type !== TAB_TYPES.DOCUMENT_EDITOR).map(workspaceTabSnapshot),
       activeTabId: active && active.type === TAB_TYPES.DOCUMENT_EDITOR ? active.data.returnTabId : tabState.activeTabId,
       tabCounter: tabState.tabCounter,
       sidebarState: {
@@ -678,7 +687,8 @@ function restoreTabsState(launchWorkspace = '') {
     const state = readSavedTabsState();
     if (!state) return false;
     const activeLegacyResearch = state.tabs.find(tab => tab?.id === state.activeTabId && tab.type === TAB_TYPES.RESEARCH_PROJECTS);
-    let restoredTabs = state.tabs.filter(tab => tab && tab.type !== 'oa_system' && tab.type !== TAB_TYPES.RESEARCH_PROJECTS);
+    let restoredTabs = state.tabs.filter(tab => tab && tab.type !== 'oa_system' && tab.type !== TAB_TYPES.RESEARCH_PROJECTS)
+      .map(workspaceTabSnapshot);
 
     // 合并旧会话中的案件计算记录与普通计算工具标签。
     const calculatorTabs = restoredTabs.filter(tab => tab.type === TAB_TYPES.INTEREST_CALC);
@@ -718,8 +728,6 @@ function restoreTabsState(launchWorkspace = '') {
     tabState.tabCounter = state.tabCounter || 0;
     normalizeCaseManagerTabs();
     
-    // 重新渲染标签栏
-    renderTabs();
     restoredTabs
       .filter(tab => tab.type === TAB_TYPES.LEGAL_KNOWLEDGE && Number(tab.data?.claimId || 0) > 0)
       .forEach(tab => updateLegalKnowledgeTabTitle(tab.id, tab.data.claimId));

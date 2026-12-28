@@ -115,6 +115,12 @@ def _wps_available() -> bool:
     return sys.platform == "darwin" and _WPS_APP.is_dir() and _WPS_APP.resolve() == _WPS_APP
 
 
+def background_wps_available() -> bool:
+    cli = _WPS_APP / "Contents/MacOS/wpscli"
+    return (_wps_available() and cli.is_file() and cli.resolve() == cli
+            and _WPS_TMP.is_dir() and _WPS_TMP.resolve() == _WPS_TMP)
+
+
 def _office_candidates(app):
     if sys.platform == "darwin":
         bundle = _WORD_APP if app == "word" else _WPS_APP

@@ -4,6 +4,78 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 
+async function checkHomeSidebarMotion(page) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({width: 1600, height: 870});
+  await page.evaluate(() => {
+    renderArticles(Array.from({length: 50}, (_, i) => ({
+      id: 500 + i, title: '测试文章 ' + i, summary: '示例内容', created_at: '2026-01-01',
+      domains: ['示例分类', '专题', '资料归档'],
+      tags: Array.from({length: i % 16}, (_, j) => '示例专题 · 审查要点' + (j + 1))
+    })));
+    const grid = document.getElementById('article-grid');
+    grid.querySelectorAll('.article-tag-toggle')[15].click();
+    document.getElementById('tab-page-main').scrollTop = 420;
+  });
+  const inspect = () => page.evaluate(() => {
+    const grid = document.getElementById('article-grid');
+    const rows = [...grid.querySelectorAll('.article-tag-row')];
+    const pinned = rows[15];
+    return {
+      scroll: document.getElementById('tab-page-main').scrollTop, rows: rows.length,
+      measured: rows.every(row => Number(row.dataset.measuredWidth) === row.clientWidth),
+      buttons: rows.filter(row => row.querySelector('.article-tag-toggle').offsetWidth).length,
+      pinned: pinned.querySelector('.article-tag-toggle').getAttribute('aria-expanded'),
+      fullHeight: parseFloat(pinned.style.getPropertyValue('--article-tags-expanded-height')) ===
+        pinned.querySelector('.article-tag-items').scrollHeight,
+      editor: getComputedStyle(document.getElementById('edit-body-modal')).left
+    };
+  });
+  const before = await inspect();
+  assert.equal(before.rows, 50);
+  assert.equal(before.scroll, 420);
+  assert.equal(before.pinned, 'true');
+  assert.equal(before.editor, '240px');
+  for (const collapsed of [true, false]) {
+    const writes = await page.evaluate(async () => {
+      const grid = document.getElementById('article-grid');
+      const sidebar = document.getElementById('sidebar');
+      let widths = 0, hidden = 0;
+      const observer = new MutationObserver(records => {
+        for (const record of records) {
+          if (record.attributeName === 'data-measured-width') widths++;
+          if (record.attributeName === 'hidden' && record.target.matches('.article-tag-toggle')) hidden++;
+        }
+      });
+      observer.observe(grid, {subtree: true, attributeFilter: ['data-measured-width', 'hidden']});
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      document.querySelector('#tab-page-main .sidebar-toggle').click();
+      const deadline = performance.now() + 3000;
+      while (sidebar.hasAttribute('data-sidebar-motion')) {
+        if (performance.now() > deadline) throw new Error('Home sidebar motion did not finish');
+        await frame();
+      }
+      await frame();
+      await frame();
+      observer.disconnect();
+      return {widths, hidden};
+    });
+    assert.deepEqual(writes, {widths: 50, hidden: 0}, 'Measure each home row once per toggle');
+    const current = await inspect();
+    assert(current.measured && current.fullHeight);
+    assert.equal(current.scroll, before.scroll);
+    assert.equal(current.pinned, 'true');
+    assert.equal(current.editor, collapsed ? '60px' : '240px');
+    if (collapsed) assert(current.buttons < before.buttons, 'Wider rows fit more labels');
+    else assert.deepEqual(current, before);
+  }
+  await page.evaluate(() => {
+    document.getElementById('tab-page-main').scrollTop = 0;
+    renderArticles(state.articles);
+  });
+  await page.setViewportSize(viewport);
+}
+
 async function checkDomainReview(page, output) {
   const evidence = [
     '行政机关未履行法定职责时行政复议申请期限的起算与举证责任分配',
@@ -570,6 +642,7 @@ async function checkDomainReview(page, output) {
   });
   assert(Math.abs(beforeReverse - afterReverse) < 12, 'Reversing continues from the current icon position');
   await settled(240);
+  await checkHomeSidebarMotion(page);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await sidebarToggle.click();
   assert.equal(await page.locator('#sidebar').evaluate(el => el.offsetWidth), 60, 'Reduced motion switches immediately');

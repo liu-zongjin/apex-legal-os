@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="./design.css">
   <link rel="stylesheet" href="./quick-format.css">
   <link rel="stylesheet" href="./article.css">
+  <link rel="stylesheet" href="./ribbon.css">
 </head>
 <body>
 <div class="work">
@@ -58,6 +59,7 @@
       <button id="close" hidden title="关闭" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
   </header>
+  <div id="word-ribbon"></div>
   <div id="shelf" hidden></div><input hidden type="file" accept=".docx" id="file">
   <main class="studio">
     <div id="mount"></div>
@@ -86,7 +88,7 @@
     <button id="pagination" title="点击跳转到指定页"></button>
     <input id="go-page" inputmode="numeric" aria-label="输入页码后按回车" hidden>
     <span id="text-size"></span>
-    <span id="font-notice"></span>
+    <span id="font-notice"></span><span id="word-stats"></span><button id="word-layout" hidden></button>
     <span id="retention"></span>
     <button id="switch-mode" hidden>
       <svg class="moon" width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M17 12A7.5 7.5 0 0 1 8 3a7.5 7.5 0 1 0 9 9Z"/></svg>

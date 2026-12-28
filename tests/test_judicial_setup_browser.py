@@ -74,6 +74,33 @@ class JudicialSetupBrowser(unittest.TestCase):
             page.locator("#jmSetup").wait_for()
         return page
 
+    def test_windows_manual_import_after_late_platform_reply_and_rerender(self):
+        self.settings = {"enabled": True, "poll_interval_seconds": 300, "backfill_days": 90}
+        page = self.browser.new_page(locale="zh-CN", service_workers="block", reduced_motion="reduce")
+        self.addCleanup(page.close)
+        page.set_default_timeout(6000)
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.route("**/*", self.serve)
+        pending = []
+        page.route("**/api/platform-capabilities", lambda route: pending.append(route))
+        page.goto("http://localhost:9876/case-manager?tab=judicialMessages", wait_until="domcontentloaded")
+        page.locator("#jmStartSetup").wait_for()
+        page.evaluate("openJudicialSettings()")
+        page.locator("#jmInterval").fill("")
+        page.locator("#jmAiEnabled").evaluate("el => el.click()")
+        pending[0].fulfill(json={"platform":"windows", "judicial_message_input":"manual"})
+        page.locator("#jmEnabled").wait_for(state="detached")
+        self.assertTrue(page.locator("#jmAiEnabled").is_checked())
+        page.evaluate("saveJudicialSettings()")
+        self.assertFalse(self.saved_settings[0]["enabled"])
+        self.assertEqual(self.saved_settings[0]["poll_interval_seconds"], 300)
+        self.assertTrue(self.saved_settings[0]["ai_enabled"])
+        page.get_by_role("button", name="导入短信", exact=True).wait_for()
+        page.evaluate("renderJudicialMessages(true)")
+        page.get_by_role("button", name="导入短信", exact=True).click()
+        page.locator("#jmImportText").wait_for()
+        self.assertEqual(self.writes, [])
+
     def test_watch_setup_lesson_and_resume_without_opening_system_settings(self):
         from playwright.sync_api import expect
 

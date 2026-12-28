@@ -589,7 +589,7 @@ body.dark-mode .article-tab-menu-item:focus {
   background: rgba(255, 255, 255, .07);
 }
 
-body.dark-mode .article-tab-menu-item.active {
+body.dark-mode .article-tab-menu-item[aria-current="page"] {
   color: var(--kb-theme-ink);
   background: rgba(var(--kb-theme-rgb), .1);
 }

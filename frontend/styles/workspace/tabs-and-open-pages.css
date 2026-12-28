@@ -294,11 +294,11 @@ body .tab-case-home-entry:active { background: var(--kb-theme-surface); }
 
 .article-tab-menu-item:hover,
 .article-tab-menu-item:focus,
-.article-tab-menu-item.active {
+.article-tab-menu-item[aria-current="page"] {
   background: rgba(15, 23, 42, .05);
 }
 
-.article-tab-menu-item.active {
+.article-tab-menu-item[aria-current="page"] {
   color: var(--kb-theme-ink);
   font-weight: 600;
   background: rgba(var(--kb-theme-rgb), .07);

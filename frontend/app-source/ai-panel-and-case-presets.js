@@ -469,7 +469,6 @@ function openAskPanel(opts) {
       freshStart: isFreshOpen ? true : (existingAskTab.data?.freshStart || false),
     };
     switchTab(existingAskTab.id);
-    mountAskPanelInTab(existingAskTab, document.getElementById(existingAskTab.id));
   } else {
     // 默认以全屏（标签页）模式打开
     const returnTabId = tabState.activeTabId;
@@ -482,25 +481,7 @@ function openAskPanel(opts) {
       freshStart: isFreshOpen ? true : undefined,
     });
   }
-  updateAskPanelAccessibility();
-  initAskModelSelect();
-  void loadAskSearchProviders().catch(() => {});
-  _updateAskContextBar();
-  updateAskSourceModeUI();
-  updateAskSkillUI();
-  applyAskSkillMcpLinkage(false);
-  renderAskSelectedFiles();
-  ensureAskHistoryLoaded().then(() => {
-    renderAskHistory();
-    renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
-    recoverPendingAskTask();
-  }).catch(error => {
-    console.warn('统一数据库问答历史加载失败', error);
-    showToast('AI增强历史加载失败，请稍后重试', 'error');
-  });
-  // Only the wide layout reserves a history column. On narrow tablets history
-  // overlays the composer, so start closed and let the user open it explicitly.
-  toggleAskHistorySidebar(currentAskWorkspaceTab()?.data?.historyOpen ?? (window.innerWidth > 1100));
+  // Both paths mount the panel through switchTab. Keep focus specific to opening it.
   setTimeout(() => {
     const panel = document.getElementById('ask-panel');
     if (panel?.classList.contains('open') && !panel.contains(document.activeElement)) {
@@ -525,6 +506,7 @@ function closeAskPanel() {
   // 退出全屏模式
   panel.classList.remove('fullscreen');
   panel.classList.remove('history-open');
+  releaseAskHistoryRows();
   const fsBtn = document.getElementById('askFsBtn');
   if (fsBtn) {
     fsBtn.classList.remove('active');
@@ -558,7 +540,7 @@ function mountAskPanelInTab(tab, pageEl) {
     restoreAskQuarkScope(savedHistoryKey, tab.data?.quarkScope);
   }
   activateAskQuarkChat(savedHistoryKey);
-  mount.appendChild(panel);
+  if (panel.parentElement !== mount) mount.appendChild(panel);
   panel.classList.add('open', 'fullscreen', 'ask-tabbed');
   updateAskPanelAccessibility();
   document.getElementById('ask-panel-overlay')?.classList.remove('open');
@@ -574,6 +556,8 @@ function mountAskPanelInTab(tab, pageEl) {
   updateAskSkillUI();
   applyAskSkillMcpLinkage(false);
   renderAskSelectedFiles();
+  // Restore the sidebar now, then draw its list once with the final conversation.
+  toggleAskHistorySidebar(tab.data?.historyOpen ?? (window.innerWidth > 1100), {render:false});
   ensureAskHistoryLoaded().then(() => {
     if (currentAskWorkspaceTab() !== tab || askContext !== context) return;
     if (tab.data?.freshStart) {
@@ -594,10 +578,13 @@ function mountAskPanelInTab(tab, pageEl) {
       renderAskSelectedFiles();
     }
     renderAskHistory();
+    // Recovery also refreshes the list and live task state.
+    if (askConversationTasks.size || loadPendingAskTasks().length) return recoverPendingAskTask();
     renderAskHistoryIndex();
-    recoverPendingAskTask();
-  }).catch(error => console.warn('统一数据库问答历史加载失败', error));
-  toggleAskHistorySidebar(tab.data?.historyOpen ?? (window.innerWidth > 1100));
+  }).catch(error => {
+    console.warn('统一数据库问答历史加载失败', error);
+    if (currentAskWorkspaceTab() === tab && askContext === context) showToast('AI增强历史加载失败，请稍后重试', 'error');
+  });
 }
 
 function detachAskPanelFromTab() {
@@ -605,6 +592,7 @@ function detachAskPanelFromTab() {
   if (!panel?.classList.contains('ask-tabbed')) return;
   closeAskQuarkSuggestions();
   closeAskSkillMenu();
+  releaseAskHistoryRows();
   document.body.appendChild(panel);
   panel.classList.remove('open', 'fullscreen', 'ask-tabbed', 'history-open');
   document.getElementById('ask-panel-overlay')?.classList.remove('open');

@@ -606,12 +606,12 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
   createTabPage(tab, articleSearchMatch);
   if (liveTask) $(tab.id).querySelector('iframe').stellaTask = liveTask;
   
-  // 渲染标签
-  renderTabs();
-  
-  // 切换到新标签
-  switchTab(tab.id, switchOptions);
-  saveTabsState();
+  // switchTab normally renders and saves once. A pending editor save can
+  // prevent activation, but the newly opened background tab still exists.
+  if (switchTab(tab.id, switchOptions) === false) {
+    renderTabs();
+    saveTabsState();
+  }
 }
 
 // Import in the shell so closing the task tab cannot destroy a live draft or
@@ -945,10 +945,6 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
   // 先将元素添加到 DOM，确保 loadArticleInTab 能找到它
   contentArea.appendChild(pageEl);
 
-  if (isAskWorkspaceTab(tab)) {
-    mountAskPanelInTab(tab, pageEl);
-  }
-  
   // 文章详情需要异步加载内容
   if (tab.type === TAB_TYPES.ARTICLE) {
     loadArticleInTab(tab.id, tab.data.articleId, articleSearchMatch);

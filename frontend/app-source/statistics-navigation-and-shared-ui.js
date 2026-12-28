@@ -319,7 +319,7 @@ function renderBodyContentWithToc(raw, isWebArticle = false) {
 // 标签页和弹窗都直接挂载净化后的片段，避免在文章、目录和纸面之间
 // 反复将整篇正文转回字符串并重新解析。仅在需要导出时生成 HTML。
 function renderStoredArticleBody(article) {
-  const template = articleBodyTemplate(article.content);
+  const template = articleBodyTemplate(article.word_reading_html ?? article.content);
   const fragment = template.content;
   const toc = prepareArticleTocDom(fragment, article.source_type === 'url', article.toc_positions);
   if (!/\.pdf$/i.test(article.source_filename || '') || !Number(article.id)) return {fragment, toc};

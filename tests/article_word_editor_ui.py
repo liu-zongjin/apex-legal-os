@@ -11,7 +11,7 @@ from zipfile import ZipFile
 from xml.etree import ElementTree
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
@@ -44,6 +44,9 @@ def prepare_library(connect):
 
 def serve(route, client, connect):
     request = route.request
+    # WebKit routes local blob images through the interceptor as well.
+    if request.url.startswith("blob:" + ORIGIN + "/"):
+        return route.continue_()
     if not request.url.startswith(ORIGIN + "/"):
         return route.abort()
     path = urlsplit(request.url).path
@@ -64,7 +67,7 @@ def serve(route, client, connect):
                 VALUES (?,?,'manual','[]','[]','[]','2026-01-01')
             """, (title, '<p style="--manual-article-seed:0123456789abcdef0123456789abcdef"><br></p>')).lastrowid
         return route.fulfill(json=dict(success=True, id=article_id, title=title))
-    if re.fullmatch(r"/api/(notes/[1234]|articles/[1234](/(editor-layout|editor|content))?)", path):
+    if re.fullmatch(r"/api/(notes(?:/\d+)?|articles/[1-7](/(editor-layout|editor|content))?)", path):
         response = client.request(request.method, path, content=request.post_data_buffer,
                                   headers={"Content-Type": request.headers.get("content-type", "application/json")})
         return route.fulfill(status=response.status_code, body=response.content,
@@ -373,7 +376,15 @@ def check_article_view(page, ed):
     width = doc.bounding_box()["width"]
     origin = bar.bounding_box()
     ruler = ed(".docx-ruler-frame").first.bounding_box()
-    assert ruler["y"] - origin["y"] < 108
+    # Expanded Word ribbon occupies two rows. Collapsing it must reclaim the
+    # original writing space without switching documents or losing the ruler.
+    assert ruler["y"] - origin["y"] < 178
+    ed('[aria-label="折叠功能区"]').click()
+    expect(ed(".wr-panel")).to_have_count(0)
+    assert ed(".docx-ruler-frame").first.bounding_box()["y"] - origin["y"] < 108
+    ed('[aria-label="展开功能区"]').click()
+    expect(ed(".wr-panel")).to_be_visible()
+    ruler = ed(".docx-ruler-frame").first.bounding_box()
     expect(ed(".docx-toolbar__zoom:visible")).to_have_count(0)
     ed("#image-note").click()
     expect(ed("#retention")).to_be_visible()
@@ -596,6 +607,7 @@ def check_statute_and_tabs(page, client, connect):
     saved = client.get("/api/articles/4").json()["content"]
     assert 'body-document-title' in saved and 'background-color' in saved and 'body-document-meta' in saved
     assert '<p class="body-heading">修订第二章　附则</p>' in saved
+    assert 'https://example.invalid/original.png' in saved and 'data:image' not in saved
     assert 'font-family' not in saved and 'margin-left' not in saved
 
     # Starting the converter in night mode must also produce print colours.
@@ -613,6 +625,218 @@ def check_statute_and_tabs(page, client, connect):
     reopened("#close").click()
     expect(page.locator(FRAME)).to_have_count(0)
     page.evaluate("setThemeMode('light')")
+
+
+def check_web_images(page, client, connect):
+    title = "网页图文"
+    original = "https://mmbiz.qpic.cn/example/0?wx_fmt=png&wxfrom=1"
+    direct = "https://static.example.invalid/diagram.jpg"
+    proxy = ORIGIN + "/proxy/image?url="
+    path = "/proxy/image?url=" + quote(original, safe="")
+    html = ('<div class="body-web-import"><p>图片之前</p><p style="text-align:center;line-height:2em">'
+            f'<img src="{path}" data-original="{original}" style="width:100%" alt="通报"></p>'
+            '<p>图片之后</p><table><caption><div class="body-web-block"><p><span><br></span></p></div></caption>'
+            '<tbody><tr><td style="border-style:none">附图</td><td style="border-style:none">'
+            f'<p><img src="{direct}" alt="图示"></p></td></tr></tbody></table>'
+            '<table><caption><div class="body-web-block"><p><strong>表一</strong></p><p>统计说明</p></div></caption>'
+            '<tbody><tr><td>统计内容</td></tr></tbody></table></div>')
+    with connect() as conn:
+        conn.execute("""
+            INSERT INTO articles (id,title,content,source_type,domains,excluded_auto_domains,tags,created_at)
+            VALUES (5,?,?,'url','[]','[]','[]','2026-01-01')
+        """, (title, html))
+
+    def respond(route):
+        source = route.request.url
+        if source == ORIGIN + path:
+            # The reader can still display this picture after going offline.
+            if route.request.frame != page.main_frame:
+                return route.abort()
+            size, color, fmt = (864, 648), "red", "PNG"
+        elif source == proxy + quote(direct, safe=""):
+            size, color, fmt = (128, 40), "blue", "JPEG"
+        else:
+            return route.abort()
+        stream = BytesIO()
+        Image.new("RGB", size, color).save(stream, format=fmt)
+        route.fulfill(body=stream.getvalue(), content_type="image/" + fmt.lower())
+
+    page.route("**/proxy/image?*", respond)
+    page.evaluate("title => openArticleInTab(5, title)", title)
+    tab = page.locator('.tab-page.active[data-article-id="5"]')
+    tab.locator('.tab-article-body-text img[alt="通报"]').evaluate("img => img.decode()")
+    for attempt in range(2):
+        tab.locator(".article-edit-action").click()
+        ed = word_editor(page, title)
+        expect(ed("#image-note")).to_be_hidden()
+        pics = ed(".docx-page .docx-drawing-image")
+        expect(pics).to_have_count(2)
+        assert pics.evaluate_all("""els=>Promise.all(els.map(async el=>{
+            await el.decode();return [el.naturalWidth, el.naturalHeight];
+        }))""") == [[864, 648], [128, 40]]
+        rect = pics.first.bounding_box()
+        assert 400 < rect["width"] < 600 and abs(rect["height"] / rect["width"] - .75) < .01, rect
+        before = ed(".docx-page .docx-line").filter(has_text="图片之前").first.bounding_box()
+        after = ed(".docx-page .docx-line").filter(has_text="图片之后").first
+        assert before["y"] + before["height"] <= rect["y"] + 1, (before, rect)
+        assert rect["y"] + rect["height"] <= after.bounding_box()["y"] + 1, (rect, after.bounding_box())
+        expect(pics.last).to_have_css("width", "128px")
+        lines = ed(".docx-page .docx-line")
+        expect(lines.filter(has_text="表一").first).to_be_visible()
+        explanation = lines.filter(has_text="统计说明").first
+        expect(explanation).to_be_visible()
+        if attempt:
+            expect(explanation).to_contain_text("修订")
+            ed("#close").click()
+            expect(page.locator(FRAME)).to_have_count(0)
+            break
+        with page.expect_response("**/api/document-editor/preview") as proof:
+            ed("#preview").click()
+        data = proof.value.request.post_data_buffer
+        _check_snapshot(data)
+        with ZipFile(BytesIO(data)) as archive:
+            w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            tables = ElementTree.fromstring(archive.read("word/document.xml")).findall(f".//{w}tbl")
+            assert [t.find(f"{w}tblPr/{w}tblBorders/{w}top").get(w + "val") for t in tables] == ["nil", "single"]
+            media = [Image.open(BytesIO(archive.read(n))) for n in archive.namelist() if n.startswith("word/media/")]
+            blue, red = sorted(im.getpixel((5, 5))[:3] for im in media)
+            assert blue[2] > 245 and red[0] > 245 and max(*blue[:2], *red[1:]) < 10
+        explanation.click()
+        page.keyboard.press("Enter")
+        ed("#save").click()
+        expect(ed("#status")).to_contain_text("表题须与原表格相邻")
+        assert client.get("/api/articles/5").json()["content"] == html
+        ed('.docx-pages[contenteditable="true"]').press("Control+z")
+        explanation.click()
+        page.keyboard.press("End")
+        page.keyboard.insert_text("修订")
+        after.click()
+        page.keyboard.press("End")
+        page.keyboard.insert_text("补充")
+        body = save_and_close(page, ed, 5, title)
+        expect(body).to_contain_text("补充")
+        expect(body.locator('img[alt="通报"]')).to_have_attribute("src", path)
+        expect(body.locator('img[alt="通报"]')).to_have_attribute("data-original", original)
+        expect(body.locator('img[alt="图示"]')).to_have_attribute("src", direct)
+        expect(body.locator("table").first.locator("caption div p span br")).to_have_count(1)
+        expect(body.locator("table").first.locator('td img[alt="图示"]')).to_have_count(1)
+        expect(body.locator("table").last.locator("caption div p")).to_have_count(2)
+        expect(body.locator("table").last.locator("caption p strong")).to_have_text("表一")
+        expect(body.locator("table").last.locator("caption p").last).to_contain_text("修订")
+        assert "data:image" not in client.get("/api/articles/5").json()["content"]
+    page.unroute("**/proxy/image?*", respond)
+
+
+def check_word_comments(page, client, connect):
+    from backend import article_word
+    from tests.test_article_word import comments
+
+    original = comments()
+    confirmed, _, _ = article_word.projections(article_word.checked(original))
+    with connect() as conn:
+        conn.execute("""INSERT INTO articles (id,title,content,source_type,domains,excluded_auto_domains,tags,created_at)
+                     VALUES (6,'示例清单',?,'file','[]','[]','[]','2026-01-01')""", (confirmed,))
+        article_word.store(conn, 6, original, confirmed, None, True)
+
+    page.evaluate("openArticleInTab(6, '示例清单')")
+    tab = page.locator('.tab-page.active[data-article-id="6"]')
+    tab.locator(".article-edit-action").click()
+    ed = word_editor(page, "示例清单")
+    ed(".wr-pages").get_by_text("审阅", exact=True).click()
+    ed(".wr-panel [title=批注]").click()
+    expect(ed(".wr-rail article")).to_have_count(8)
+    assert client.get("/api/notes/6").json() == []
+    ed(".wr-rail article").first.get_by_text("收录到我的笔记").click()
+    expect(ed(".wr-rail").get_by_text("已收录", exact=True)).to_have_count(1)
+    assert len(client.get("/api/notes/6").json()) == 1
+    ed(".wr-rail").get_by_text("全部收录到我的笔记").click()
+    expect(ed(".wr-rail").get_by_text("已收录", exact=True)).to_have_count(8)
+    assert len(client.get("/api/notes/6").json()) == 8
+    ed(".wr-heading button").click()
+    ed(".docx-page-content").get_by_text("材料第1项", exact=True).first.click()
+    page.keyboard.press("Home")
+    for _ in range(2):
+        page.keyboard.press("Shift+ArrowRight")
+    ed(".wr-panel [title=新建批注]").click()
+    ed(".wr-rail textarea").fill("阅读页也应显示")
+    ed(".wr-rail .wr-primary").click()
+    expect(ed(".wr-rail article")).to_have_count(9)
+    assert len(client.get("/api/notes/6").json()) == 9
+    for selector, expected in [("#download", 9), (".wr-panel [title=无批注导出]", 0)]:
+        with page.expect_download() as copy:
+            ed(selector).click()
+        with ZipFile(copy.value.path()) as z:
+            if expected:
+                entries = ElementTree.fromstring(z.read("word/comments.xml"))
+                assert len(entries) == expected
+                assert "阅读页也应显示" in "".join(entries.itertext())
+            else:
+                assert not any("comment" in n.lower() for n in z.namelist())
+                assert b"commentRange" not in z.read("word/document.xml")
+                assert b"relationships/comments" not in z.read("word/_rels/document.xml.rels")
+    # A later edit of a collected note must not replace the original author's words.
+    item = next(n for n in client.get("/api/notes/6").json() if n["content"] == "请核查材料第1项")
+    assert client.put("/api/notes/" + str(item["id"]), json={"content": "我的核对记录"}).is_success
+    ed(".wr-rail").get_by_text("刷新列表", exact=True).click()
+    expect(ed(".wr-rail article")).to_have_count(10)
+    personal = ed(".wr-rail article").filter(has_text="我的核对记录")
+    personal.get_by_text("编辑笔记").click()
+    ed(".wr-rail textarea").fill("我的核对记录已更新")
+    ed(".wr-rail").get_by_text("保存", exact=True).click()
+    expect(personal).to_contain_text("我的核对记录已更新")
+    with page.expect_download() as copy:
+        ed("#download").click()
+    with ZipFile(copy.value.path()) as z:
+        entries = ElementTree.fromstring(z.read("word/comments.xml"))
+        assert len(entries) == 10
+        for text in ("请核查材料第1项", "我的核对记录已更新"):
+            assert text in "".join(entries.itertext())
+    ed("#close").click()
+    expect(page.locator(FRAME)).to_have_count(0)
+    expect(tab).to_contain_text("阅读页也应显示")
+    expect(tab).to_contain_text("我的核对记录已更新")
+    assert len(client.get("/api/notes/6").json()) == 9
+
+
+def check_reader_revisions(page, client, connect):
+    title = "匿名合同条款"
+    old = "原有的付款期限"
+    content = f'<p>{old}须核对。</p><p><a href="{LINK}">来源地址</a><img src="{IMAGE}" alt="示意图"></p>'
+    with connect() as conn:
+        conn.execute("""INSERT INTO articles (id,title,content,source_type,domains,excluded_auto_domains,tags,created_at)
+                     VALUES (7,?,?,'url','[]','[]','[]','2026-01-01')""", (title, content))
+    page.evaluate("openArticleInTab(7, '匿名合同条款')")
+    tab = page.locator('.tab-page.active[data-article-id="7"]')
+    tab.locator(".article-edit-action").click()
+    ed = word_editor(page, title)
+    ed(".docx-page-content .docx-line").filter(has_text=old).first.click()
+    page.keyboard.press("Home")
+    for _ in range(2):
+        page.keyboard.press("Shift+ArrowRight")
+    ed(".wr-pages").get_by_text("审阅", exact=True).click()
+    ed(".wr-panel [title=修订选段]").click()
+    ed(".wr-rail textarea").fill("变更后")
+    ed(".wr-rail .wr-primary").click()
+    expect(ed(".wr-rail article")).to_have_count(2)
+    body = save_and_close(page, ed, 7, title)
+    expect(body).to_contain_text("变更后的付款期限")
+    expect(body.locator("img")).to_have_attribute("src", IMAGE)
+    expect(body.locator("a").filter(has_text="来源地址")).to_have_attribute("href", LINK)
+    data = client.get("/api/articles/7").json()
+    assert old in data["content"] and "变更后" not in data["content"]
+    assert "变更后的付款期限" in data["word_reading_html"]
+    tab.locator(".article-edit-action").click()
+    ed = word_editor(page, title)
+    ed(".wr-pages").get_by_text("审阅", exact=True).click()
+    ed(".wr-panel [title=查看修订]").click()
+    expect(ed(".wr-rail article")).to_have_count(2)
+    ed(".wr-rail").get_by_text("全部接受").click()
+    expect(ed(".wr-rail article")).to_have_count(0)
+    body = save_and_close(page, ed, 7, title)
+    expect(body).to_contain_text("变更后的付款期限")
+    data = client.get("/api/articles/7").json()
+    assert "word_reading_html" not in data and "变更后的付款期限" in data["content"]
+    assert IMAGE in data["content"] and LINK in data["content"]
 
 
 def check_reopen_conflict(page, client, connect, original):
@@ -643,7 +867,7 @@ def check_reopen_conflict(page, client, connect, original):
 
 
 def run(browser):
-    labels = patch("backend.article_catalog.article_subcategory_labels", return_value={1: [], 2: [], 3: [], 4: []})
+    labels = patch("backend.article_catalog.article_subcategory_labels", return_value={1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: []})
     with layout_fixture() as (client, connect, model, rebuild), labels:
         prepare_library(connect)
         page = browser.new_page(viewport=dict(width=1440, height=900), service_workers="block", reduced_motion="reduce")
@@ -654,6 +878,9 @@ def run(browser):
         downloads = []
         page.on("download", lambda download: downloads.append(download.suggested_filename))
         def check_requests(request):
+            if request.frame != page.main_frame and (request.url.startswith("https://")
+                    or urlsplit(request.url).path.endswith("/images")):
+                errors.append("Unexpected external editor request or image upload")
             if request.frame != page.main_frame and urlsplit(request.url).path in (
                 "/api/document-editor/rewrite", "/api/ai-task-center/recognition"
             ):
@@ -668,12 +895,16 @@ def run(browser):
         check_unsupported(page, client, connect)
         check_detail_editor(page)
         check_statute_and_tabs(page, client, connect)
+        check_web_images(page, client, connect)
         assert client.get("/api/articles/1").json()["content"] == original
+        check_word_comments(page, client, connect)
+        assert rebuild.call_count == 6
+        check_reader_revisions(page, client, connect)
         check_reopen_conflict(page, client, connect, original)
         assert not errors, errors
-        assert downloads == ["匿名示例管理办法-编辑副本.docx"], downloads
+        assert downloads == ["匿名示例管理办法-编辑副本.docx"] + ["示例清单-编辑副本.docx"]*3, downloads
         model.assert_not_called()
-        assert rebuild.call_count == 5
+        assert rebuild.call_count == 7
 
 
 if __name__ == "__main__":

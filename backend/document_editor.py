@@ -4,6 +4,7 @@ from __future__ import annotations
 import hmac
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -134,6 +135,47 @@ def _render_page(pdf, ticket, number):
     return JSONResponse(result, headers=PRIVATE)
 
 
+def _preview_ticket(request):
+    if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/pdf":
+        raise HTTPException(415, "请提交本次预览生成的 PDF。", headers=PRIVATE)
+    ticket = request.headers.get("x-preview-ticket", "")
+    if len(ticket) != 64 or not ticket.isascii():
+        raise HTTPException(403, "预览凭证无效，请重新生成预览。", headers=PRIVATE)
+    return ticket
+
+
+def _line_layout(pdf, ticket):
+    """Only inspect the PDF produced by this process. Do not retain its text."""
+    if not hmac.compare_digest(ticket, _ticket(pdf)):
+        raise HTTPException(403, "请重新生成预览", headers=PRIVATE)
+    import fitz
+    from .task_document_preview import _PDF_LOCK
+    pages = []
+    remaining = 500_000
+    with _PDF_LOCK, fitz.open(stream=pdf, filetype="pdf") as doc:
+        total = doc.page_count
+        for page in doc:
+            if len(pages) >= 100 or remaining < 1:
+                break
+            rows = []
+            for block in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT).get("blocks", []):
+                for line in block.get("lines", []):
+                    value = "".join(span["text"] for span in line["spans"]).strip()
+                    if not value:
+                        continue
+                    remaining -= len(value)
+                    if remaining < 0:
+                        break
+                    # A PDF can have the same line breaks but a substituted
+                    # Chinese face. Return only names used for Han characters.
+                    han_fonts = sorted({span["font"][:96] for span in line["spans"]
+                                        if span.get("font") and re.search(r"[\u3400-\u9fff]", span["text"])})
+                    rows.append([value, *(round(x, 2) for x in line["bbox"]), han_fonts[:8]])
+            if remaining >= 0:
+                pages.append({"width": page.rect.width, "height": page.rect.height, "rows": rows})
+    return JSONResponse({"total": total, "pages": pages}, headers=PRIVATE)
+
+
 def _process(blob, *, app=None):
     # Both helpers run the same strict package checks before invoking local tools.
     from . import document_preview_local
@@ -158,7 +200,7 @@ def create_router() -> APIRouter:
     @router.get("/api/document-editor/fonts")
     def document_editor_fonts(request: Request):
         _guard(request)
-        from .document_preview_local import office_apps
+        from .document_preview_local import office_apps, background_wps_available
 
         fonts = []
         for i, face in _font_sources().items():
@@ -174,7 +216,8 @@ def create_router() -> APIRouter:
             if face.local_only:
                 row["localOnly"] = True
             fonts.append(row)
-        return JSONResponse({"fonts": fonts, "office_apps": office_apps()}, headers=PRIVATE)
+        headers = {**PRIVATE, "X-Stella-Layout": "wps" if background_wps_available() else "manual"}
+        return JSONResponse({"fonts": fonts, "office_apps": office_apps()}, headers=headers)
 
     @router.get("/api/document-editor/fonts/{i}")
     def document_editor_font(i: str, request: Request):
@@ -191,17 +234,19 @@ def create_router() -> APIRouter:
         _guard(request)
         return await run_in_threadpool(_process, await _read_document(request, MAX_DOCX))
 
+    @router.post("/api/document-editor/layout-check")
+    async def document_editor_layout_check(request: Request):
+        _guard(request)
+        ticket = _preview_ticket(request)
+        return await run_in_threadpool(_line_layout, await _read_document(request, MAX_PDF), ticket)
+
     @router.post("/api/document-editor/page/{number}")
     async def document_editor_page(number: str, request: Request):
         _guard(request)
         if (len(number) > 4 or not number.isascii() or not number.isdigit()
                 or number.startswith("0") or int(number) > 2000):
             raise HTTPException(422, "请指定从 1 到 2000 的页码。", headers=PRIVATE)
-        if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/pdf":
-            raise HTTPException(415, "请提交本次预览生成的 PDF。", headers=PRIVATE)
-        ticket = request.headers.get("x-preview-ticket", "")
-        if len(ticket) != 64 or not ticket.isascii():
-            raise HTTPException(403, "预览凭证无效，请重新生成预览。", headers=PRIVATE)
+        ticket = _preview_ticket(request)
         return await run_in_threadpool(_render_page, await _read_document(request, MAX_PDF), ticket, int(number))
 
     @router.post("/api/document-editor/wps")

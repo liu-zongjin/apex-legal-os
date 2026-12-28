@@ -373,6 +373,7 @@ def create_routers(
                 article_id = save_article(
                     title=title, content=content, summary=summary,
                     domains=domains, source_type="file", source_filename=stored_filename,
+                    **({"word_source": data["word_source"]} if data.get("word_source") else {}),
                     auto_author=article_authors.identify_author(title, plain_text),
                 )
                 background_tasks.add_task(
@@ -595,6 +596,7 @@ def _create_local_file_router(
                     domains=domains,
                     source_type="file",
                     source_localpath=str(local_path),
+                    **({"word_source": data["word_source"]} if data.get("word_source") else {}),
                     auto_author=article_authors.identify_author(title, plain_text),
                 )
                 background_tasks.add_task(

@@ -277,14 +277,6 @@ function getAskScopeLabel(ctx) {
   return '知识库范围';
 }
 
-function formatAskHistoryTime(ts) {
-  if (!ts) return '';
-  const date = new Date(ts);
-  const now = new Date();
-  if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  return date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
-}
-
 const askHistoryTabs = ['temporary', 'cases'];
 const askHistorySelections = { enhance: 'temporary', caseAI: 'temporary' };
 const askHistoryCaseOpen = { enhance: new Map(), caseAI: new Map() };
@@ -540,11 +532,53 @@ function settleAskHistoryMotion(panel, list, before, motion) {
   }
 }
 
+// A collapsed sidebar only needs its scroll position and filter state.
+const collapsedAskHistoryTop = { enhance: 0, caseAI: 0 };
+function releaseAskHistoryRows() {
+  const list = document.getElementById('ask-history-list');
+  if (!list?.querySelector('[role="tabpanel"]:not(:empty)')) return;
+  collapsedAskHistoryTop[list.historyWorkspace] = list.scrollTop;
+  for (const panel of list.children) panel.replaceChildren();
+}
+
+// A new draft or a finished answer usually changes just one or two rows.
+// Reuse the other buttons in their requested order and parse new rows in batches.
+function updateTemporaryAskRows(panel, items, renderItem) {
+  const previous = new Map(Array.from(panel.children, row => [row.firstElementChild?.dataset.historyFocus, row]));
+  const rows = items.map(item => renderItem(item, null, previous));
+  if (previous.size === panel.childElementCount) {
+    panel.innerHTML = rows.join('');
+    return;
+  }
+  for (const row of previous.values()) row.remove();
+  let next = panel.firstElementChild, html = '';
+  for (const row of rows) {
+    if (typeof row === 'string') {
+      html += row;
+      continue;
+    }
+    if (row !== next) panel.insertBefore(row, next);
+    if (html) {
+      row.insertAdjacentHTML('beforebegin', html);
+      html = '';
+    }
+    next = row.nextElementSibling;
+  }
+  if (html) panel.insertAdjacentHTML('beforeend', html);
+}
+
 function renderAskHistoryIndex(filterText = document.getElementById('ask-history-search-input')?.value || '', motion = '') {
   const list = document.getElementById('ask-history-list');
   if (!list) return;
   const workspace = getAskHistoryWorkspace();
   const selected = askHistorySelections[workspace];
+  for (const key of askHistoryTabs) {
+    const tab = document.getElementById(`ask-history-tab-${key}`);
+    tab.setAttribute('aria-selected', String(key === selected));
+    tab.tabIndex = key === selected ? 0 : -1;
+    document.getElementById(`ask-history-${key}`).hidden = key !== selected;
+  }
+  if (!list.closest('.ask-panel.history-open') || list.closest('.tab-page:not(.active)')) return;
   const items = getAskHistoryIndexes(filterText).filter(renderAskHistoryFilters(workspace));
   const searching = !!filterText.trim();
   const filters = askHistoryFilters[workspace];
@@ -554,20 +588,38 @@ function renderAskHistoryIndex(filterText = document.getElementById('ask-history
   const focused = document.activeElement;
   const focusKey = list.contains(focused) ? focused.dataset.historyFocus : null;
 
-  const renderItem = (item, caseId) => {
+  const today = new Date().toDateString();
+  const time = new Intl.DateTimeFormat('zh-CN', {hour:'2-digit', minute:'2-digit'});
+  const day = new Intl.DateTimeFormat('zh-CN', {month:'2-digit', day:'2-digit'});
+  const formatAskHistoryTime = ts => {
+    if (!ts) return '';
+    const date = new Date(ts);
+    if (!Number.isFinite(date.getTime())) return '';
+    return date.toDateString() === today ? time.format(date) : day.format(date);
+  };
+  const renderItem = (item, caseId, previous) => {
     const encodedKey = encodeURIComponent(item.key).replace(/'/g, '%27');
     const active = item.key === currentKey;
     const count = item.records.filter(record => record.role === 'user').length;
     const focusId = `${caseId || 'temporary'}:${encodedKey}`;
-    const title = escapeHtml(item.firstQuestion);
-    const scope = escapeHtml(getAskScopeLabel(item.context));
     const canFile = !caseId && item.records.length > 0;
+    const when = formatAskHistoryTime(item.lastTs);
+    const label = getAskScopeLabel(item.context);
+    const meta = `${label} · ${count} 问${askConversationTasks.has(item.key) ? ' · 生成中' : ''}`;
+    const row = previous?.get(`${focusId}:open`);
+    if (row && row.firstElementChild.title === item.firstQuestion &&
+        row.classList.contains('active') === active && row.classList.contains('can-file') === canFile &&
+        row.querySelector('time').textContent === when && row.querySelector('.ask-history-item-meta').textContent === meta) {
+      previous.delete(`${focusId}:open`);
+      return row;
+    }
+    const title = escapeHtml(item.firstQuestion);
     return `<article class="ask-history-item ${caseId ? 'ask-history-case-child' : ''} ${active ? 'active' : ''}${canFile ? ' can-file' : ''}">
       <button type="button" class="ask-history-entry" data-history-focus="${focusId}:open" ${active ? 'aria-current="true"' : ''} title="${title}" onclick="openAskHistoryEntry('${encodedKey}')">
         <svg class="ask-history-chat-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 2.5H3a1.5 1.5 0 0 0-1.5 1.5v6A1.5 1.5 0 0 0 3 11.5h1v2l3-2h6a1.5 1.5 0 0 0 1.5-1.5V4A1.5 1.5 0 0 0 13 2.5ZM5 7h.01M8 7h.01M11 7h.01" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <strong>${title}</strong>
-        <time>${formatAskHistoryTime(item.lastTs)}</time>
-        <span class="ask-history-item-meta" title="${scope}">${scope} · ${count} 问${askConversationTasks.has(item.key) ? ' · 生成中' : ''}</span>
+        <time>${when}</time>
+        <span class="ask-history-item-meta" title="${escapeHtml(label)}">${escapeHtml(meta)}</span>
       </button>
       ${canFile ? `<button type="button" class="ask-history-file" data-history-focus="${focusId}:file" title="归入案件" aria-label="归入案件：${title}" onclick="openAskHistoryCasePicker('${encodedKey}', this)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M2.5 5V4a1 1 0 0 1 1-1h3l1.5 2h4.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V5Zm5.5 2v4m-2-2h4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ''}
       <button type="button" class="ask-history-delete" data-history-focus="${focusId}:delete" title="删除对话" aria-label="删除对话：${title}" onclick="deleteAskHistoryEntry(event,'${encodedKey}')">
@@ -589,18 +641,17 @@ function renderAskHistoryIndex(filterText = document.getElementById('ask-history
     const tab = document.getElementById(`ask-history-tab-${key}`);
     const panel = document.getElementById(`ask-history-${key}`);
     const isSelected = key === selected;
-    tab.setAttribute('aria-selected', String(isSelected));
-    tab.tabIndex = isSelected ? 0 : -1;
     tab.querySelector('span').textContent = key === 'cases' ? caseItems.length : temporaryItems.length;
     const before = motion && isSelected ? captureAskHistoryRows(panel, list) : null;
-    panel.hidden = !isSelected;
     if (!isSelected) {
       panel.replaceChildren();
       continue;
     }
 
-    const content = key === 'temporary' ? temporaryItems.map(item => renderItem(item)).join('') :
-      Array.from(cases, ([id, group]) => {
+    if (key === 'temporary' && temporaryItems.length) {
+      updateTemporaryAskRows(panel, temporaryItems, renderItem);
+    } else if (key === 'cases' && cases.size) {
+      panel.innerHTML = Array.from(cases, ([id, group]) => {
         const title = escapeHtml(group.link.caseTitle || '未命名案件');
         const open = searching || (askHistoryCaseOpen[workspace].get(id) ??
           group.items.some(item => item.key === currentKey));
@@ -611,7 +662,14 @@ function renderAskHistoryIndex(filterText = document.getElementById('ask-history
           <div class="ask-history-case-conversations">${group.items.map(item => renderItem(item, id)).join('')}</div>
         </details>`;
       }).join('');
-    panel.innerHTML = content || `<div class="ask-history-group-empty" role="status">${filtering ? '此分类暂无匹配对话' : key === 'cases' ? '暂无已归入案件的对话' : '暂无临时对话'}</div>`;
+    } else {
+      panel.innerHTML = `<div class="ask-history-group-empty" role="status">${filtering ? '此分类暂无匹配对话' : key === 'cases' ? '暂无已归入案件的对话' : '暂无临时对话'}</div>`;
+    }
+    if (list.historyWorkspace !== workspace || collapsedAskHistoryTop[workspace]) {
+      list.historyWorkspace = workspace;
+      list.scrollTop = collapsedAskHistoryTop[workspace];
+      collapsedAskHistoryTop[workspace] = 0;
+    }
     settleAskHistoryMotion(panel, list, before, motion);
     if (focusKey) {
       const target = panel.querySelector(`[data-history-focus="${CSS.escape(focusKey)}"]`);
@@ -626,7 +684,7 @@ function rememberAskHistoryCase(id, details) {
   }
 }
 
-function toggleAskHistorySidebar(force) {
+function toggleAskHistorySidebar(force, {render = true} = {}) {
   const panel = document.getElementById('ask-panel');
   if (!panel) return;
   closeAskSkillMenu();
@@ -645,8 +703,9 @@ function toggleAskHistorySidebar(force) {
   if (!shouldOpen) {
     closeAskHistoryFilters();
     if (document.getElementById('ask-history-sidebar')?.contains(document.activeElement)) historyButton?.focus();
+    releaseAskHistoryRows();
   }
-  if (shouldOpen) renderAskHistoryIndex(document.getElementById('ask-history-search-input')?.value || '');
+  if (shouldOpen && render) renderAskHistoryIndex();
 }
 
 // Reuse the normal conversation, answer controls and artifact renderer. Opening a

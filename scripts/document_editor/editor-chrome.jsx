@@ -1,12 +1,12 @@
 import React from 'react';
 import {createPortal} from 'react-dom';
 import {DocxEditor} from '@docx-editor.dev/react';
-import {FontSize} from './font-size.jsx';
+import {Ribbon} from './word-ribbon.jsx';
 import {sizes} from './font-sizes.js';
 
 const $ = id=>document.getElementById(id);
 const paperFit = {type:'fit',fit:'pageWidth',minZoom:.25,maxZoom:1};
-const sizeSlot = <DocxEditor.Toolbar.Slot slotId="font.size"><FontSize/></DocxEditor.Toolbar.Slot>;
+
 
 export function attachPaperTools(editor){
   const viewport=$('mount').querySelector('.docx-editor__scroll-container');
@@ -109,7 +109,9 @@ function FontNotice({fonts,dismiss}){
   </div>,$('font-notice'));
 }
 
-export function EditorView({article,...props}){
+export function EditorView({article,ribbon,onReady,...props}){
+  const [editor,attach]=React.useState(null);
+  const ready=React.useCallback(ed=>{onReady(ed);attach(ed)},[onReady]);
   const colorMode=React.useSyncExternalStore(observeAppearance,mode);
   React.useEffect(()=>{
     if(article)return;
@@ -119,8 +121,8 @@ export function EditorView({article,...props}){
   },[article,colorMode]);
   const [rulers,setRulers]=React.useState(()=>article||$('rulers').getAttribute('aria-pressed')==='true');
   React.useEffect(()=>{
-    if(article)return;
     const button=$('rulers');
+    button.setAttribute('aria-pressed',String(rulers));
     button.onclick=()=>{
       button.setAttribute('aria-pressed',String(!rulers));
       setRulers(!rulers);
@@ -128,6 +130,6 @@ export function EditorView({article,...props}){
     return ()=>{button.onclick=null};
   },[rulers,article]);
   return <DocxEditor {...props} colorMode={colorMode} rulers={rulers} zoomMode={article?'auto':paperFit}
-    toolbarChildren={sizeSlot}
+    onReady={ready} toolbarChildren={editor&&<Ribbon ed={editor} {...ribbon}/>}
     renderFontNotice={article?undefined:notice=><FontNotice {...notice}/>}/>;
 }

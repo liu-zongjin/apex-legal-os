@@ -262,7 +262,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert(ctx.renderArticleDomainTags({domains: ['建设工程'], subcategory_ids: [7, 999]}, true).includes('建设工程 · 工程价款'));
   assert(!ctx.renderArticleDomainTags({subcategory_ids: [999]}).includes('article-subcategory-tag'));
   const tagClasses = new Set();
-  const disclosureButton = {hidden: true, textContent: '展开标签', setAttribute(key, value) { this[key] = value; }};
+  const disclosureButton = {style: {}, textContent: '展开标签', setAttribute(key, value) { this[key] = value; }};
   const tagItems = {scrollWidth: 300, scrollHeight: 78};
   const tagRow = {clientWidth: 300, dataset: {}, style: {setProperty() {}}, classList: {
     contains: value => tagClasses.has(value),
@@ -270,7 +270,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   }, querySelector: selector => selector === '.article-tag-items' ? tagItems : disclosureButton};
   disclosureButton.closest = () => tagRow;
   ctx.updateArticleTagOverflow([tagRow]);
-  assert.equal(disclosureButton.hidden, false, 'Overflow offers disclosure');
+  assert(tagClasses.has('has-overflow'), 'Overflow offers disclosure');
   let canceled = 0;
   const disclosureEvent = {preventDefault() { canceled++; }, stopPropagation() { canceled++; }};
   ctx.toggleArticleTags(disclosureEvent, disclosureButton);
@@ -278,12 +278,13 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(disclosureButton.textContent, '收起标签');
   tagItems.scrollHeight = 78; // Expanded labels remain available to collapse.
   ctx.updateArticleTagOverflow([tagRow]);
-  assert.equal(disclosureButton.hidden, false);
+  assert(tagClasses.has('has-overflow'));
+  assert.equal(disclosureButton.style.position, '', 'Disclosure returns to normal flow');
   ctx.toggleArticleTags(disclosureEvent, disclosureButton);
   assert.equal(disclosureButton['aria-expanded'], 'false');
   tagItems.scrollHeight = 26;
   ctx.updateArticleTagOverflow([tagRow]);
-  assert.equal(disclosureButton.hidden, true, 'Wide rows need no disclosure');
+  assert(!tagClasses.has('has-overflow'), 'Wide rows need no disclosure');
   assert.equal(canceled, 4, 'Disclosure cannot trigger the card click');
 
   ctx._domainsEditorCache = catalog;

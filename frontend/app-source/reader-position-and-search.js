@@ -62,24 +62,58 @@ function scheduleArticleReadPositionSave(articleId, scroller) {
   }
   articleReadPositionSaveTimers.set(key, setTimeout(() => {
     articleReadPositionSaveTimers.delete(key);
-    if (scroller.isConnected) setSavedArticleReadPosition(id, scroller.scrollTop || 0);
+    if (scroller.isConnected && scroller.closest('.tab-page.active')) setSavedArticleReadPosition(id, scroller.scrollTop || 0);
   }, 350));
 }
 
 function flushArticleReadPositionForTab(tabId) {
   const page = document.getElementById(tabId);
   const articleId = Number(page?.dataset?.articleId || 0);
+  if (!articleId || !page.classList.contains('active')) return;
+  const key = String(articleId);
+  clearTimeout(articleReadPositionSaveTimers.get(key));
+  articleReadPositionSaveTimers.delete(key);
   const scroller = page?.querySelector('.tab-article-body');
-  if (articleId && scroller) setSavedArticleReadPosition(articleId, scroller.scrollTop || 0);
+  if (scroller) setSavedArticleReadPosition(articleId, scroller.scrollTop || 0);
 }
 
 function flushAllArticleReadPositions() {
-  document.querySelectorAll('.tab-page[data-article-id]').forEach(page => {
-    const articleId = Number(page.dataset.articleId || 0);
-    if (!articleId) return;
-    const scroller = page.querySelector('.tab-article-body');
-    if (scroller) setSavedArticleReadPosition(articleId, scroller.scrollTop || 0);
-  });
+  // Other readers already flushed before being hidden. Reading their scrollTop
+  // after display:none can replace a saved position with zero.
+  flushArticleReadPositionForTab(tabState.activeTabId);
+}
+
+// Keep only dimensions on the live reader. The browser owns the measured
+// paragraph sizes. Never add markers to the HTML used by selection and undo.
+function forgetReaderLayout(body) {
+  if (!body?.readerLayout) return;
+  body.readerLayout.resize.disconnect();
+  body.readerLayout.changes.disconnect();
+  body.readerLayout = null;
+  body.classList.remove('reader-measured');
+}
+
+function checkReaderLayout(body) {
+  const last = body?.readerLayout;
+  if (!last) return;
+  const {width, height} = body.getBoundingClientRect();
+  if (width && (width !== last.width || height !== last.height)) forgetReaderLayout(body);
+}
+
+function rememberReaderLayout(tabId) {
+  const body = $(`tab-detail-body-${tabId}`);
+  if (!body?.classList.contains('reader-long-text') || body.readerLayout) return;
+  // The sidebar animates the paper width. Measuring now forces layout and
+  // leaves an intermediate size that would be discarded on the next visit.
+  if ($('sidebar')?.hasAttribute('data-sidebar-motion')) return;
+  const {width, height} = body.getBoundingClientRect();
+  if (!width || !height) return;
+  const resize = new ResizeObserver(() => checkReaderLayout(body));
+  const changes = new MutationObserver(() => forgetReaderLayout(body));
+  body.readerLayout = {width, height, resize, changes};
+  resize.observe(body);
+  changes.observe(body, {subtree:true, childList:true, characterData:true});
+  body.classList.add('reader-measured');
 }
 
 function restoreArticleReadPositionInTab(tabId, articleId) {
@@ -196,6 +230,7 @@ function scheduleTabNoteSync(tabId) {
 
 window.addEventListener('resize', () => {
   const id = tabState.activeTabId;
+  document.querySelectorAll('.reader-measured').forEach(forgetReaderLayout);
   if (!tabReaderSync(id)) return;
   syncReaderPanelButtons(id);
   scheduleTabNoteSync(id);
@@ -585,348 +620,6 @@ async function regenerateArticleSummary(articleId, tabId, button) {
       button.innerHTML = originalHtml;
     }
   }
-}
-
-// AI 排版只重组现有文字和行内样式。
-function prepareArticleLayoutSource(root, isWebArticle) {
-  // A pasted formatting span may wrap whole paragraphs. Move the wrapper
-  // inside each paragraph so those paragraphs can join the same outline.
-  for (const wrapper of [...root.children]) {
-    if (!wrapper.matches('span,font') || !wrapper.children.length
-        || ![...wrapper.childNodes].every(node => node.nodeType === Node.TEXT_NODE
-          ? !node.textContent.trim() : node.nodeType === Node.ELEMENT_NODE && node.matches('p,h1,h2,h3,h4,h5,h6'))) continue;
-    for (const block of [...wrapper.children]) {
-      const inline = wrapper.cloneNode(false);
-      inline.append(...block.childNodes);
-      block.appendChild(inline);
-      wrapper.before(block);
-    }
-    wrapper.remove();
-  }
-  for (const block of [...root.children]) {
-    if (block.matches('p:not([style])') && !block.textContent.trim()
-        && [...block.querySelectorAll('*')].every(node => node.matches('br,span,font')
-          && !/background|border/i.test(node.getAttribute('style') || ''))) block.remove();
-  }
-  if (!isWebArticle) return false;
-
-  // Only mark the tail if several independent site-footer cues agree. The
-  // original nodes and all annotations stay in the same visible text flow.
-  const blocks = [...root.children];
-  const texts = blocks.map(block => block.textContent.trim());
-  const footerCue = /^(?:分享\s*相关报道(?=.*(?:<div|友情链接))|(?:法院相关链接|友情链接(?:开始|结束)))/;
-  const start = texts.findIndex((text, i) => i > 0 && footerCue.test(text));
-  if (start < 0) return false;
-  const footer = texts.slice(start, start + 10).join('\n');
-  const signals = [/友情链接(?:开始|结束)|法院相关链接/, /版权所有|版权(?:开始|结束)/,
-    /ICP备|公网安备/, /^End Code$/im];
-  if (signals.filter(pattern => pattern.test(footer)).length < 2) return false;
-  const end = texts.findIndex((text, i) => i >= start && /^End Code$/i.test(text));
-  blocks.slice(start).forEach(block => block.classList.add('body-ai-extra'));
-  blocks[start].classList.add('body-ai-extra-start');
-  if (end >= start && blocks[end + 1]) blocks[end + 1].classList.add('body-ai-extra-tail');
-  return true;
-}
-
-function collectArticleLayoutRuns(root) {
-  const runs = [];
-  let run = [];
-  const blocks = [...root.childNodes].flatMap(node => node.nodeType === Node.ELEMENT_NODE
-    && node.matches('.body-web-import') ? [node, ...node.childNodes, node] : [node]);
-  for (const block of blocks) {
-    if (block.nodeType === Node.TEXT_NODE && !block.textContent.trim()) continue;
-    if (block.nodeType !== Node.ELEMENT_NODE || !block.matches('p,h1,h2,h3,h4,h5,h6')
-        || block.matches('[style], [data-web-anchor], [class*="body-toc"], .body-web-toc-entry, .body-web-toc-label, .body-centered, .body-document-meta, .body-meta-line, .body-ai-extra')
-        || block.querySelector('img,input,table,figure,code,pre,mark') || !block.textContent.trim()) {
-      run = [];
-      continue;
-    }
-    if (!run.length) runs.push(run);
-
-    // Each point is a boundary in the original HTML. BRs become candidate
-    // line breaks, while the model only sees the text and numbered positions.
-    const points = [[block, 0]];
-    let text = '';
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        text += node.data;
-        for (let offset = 1; offset <= node.length; offset++) points.push([node, offset]);
-      } else if (node.tagName === 'BR') {
-        text += '\n';
-        points.push([node.parentNode, Array.prototype.indexOf.call(node.parentNode.childNodes, node) + 1]);
-      }
-    }
-    points[text.length] = [block, block.childNodes.length];
-    let start = 0;
-    for (const match of text.matchAll(/[。！？；：!?;]+[”’」』）】]*|\.(?=\s)|\n+|\s+(?=[（(][一二三四五六七八九十百零〇\d]{1,3}[）)])/gu)) {
-      const end = match.index + match[0].length;
-      const point = points[end][0];
-      const element = point.nodeType === Node.TEXT_NODE ? point.parentElement : point;
-      if (element.closest('a') || !text.slice(start, end).trim() || !text.slice(end).trim()) continue;
-      run.push({ block, from: points[start], to: points[end], text: text.slice(start, end).trim() });
-      start = end;
-    }
-    run.push({ block, from: points[start], to: points[text.length], text: text.slice(start).trim() });
-  }
-  return runs;
-}
-
-function articleLayoutOrdinal(text) {
-  const number = '[一二三四五六七八九十百千零〇两\\d]{1,6}';
-  const major = text.match(new RegExp(`^(${number})、`));
-  if (major) return { kind: 'major', number: cnArticleNumberToInt(major[1]) };
-  const statute = text.match(new RegExp(`^第(${number})条(?!之)`));
-  if (statute) return { kind: 'statute', number: cnArticleNumberToInt(statute[1]) };
-  const item = text.match(new RegExp(`^[（(](${number})[）)]`));
-  if (item && item[1].length <= 3) return { kind: 'item', number: cnArticleNumberToInt(item[1]) };
-  return null;
-}
-
-function refineArticleLayout(runs, groups) {
-  const roles = new Map(groups);
-  const units = runs.flat();
-  const ordered = units.map(unit => articleLayoutOrdinal(unit.text));
-  // A numbered list of operative sentences should use one level even if the
-  // model calls one of the shorter introductory clauses a heading.
-  const numberedClauses = new Set();
-  for (const kind of ['major', 'statute']) {
-    const entries = ordered.flatMap((entry, index) => entry?.kind === kind ? [{ ...entry, index }] : []);
-    for (let i = 0; i < entries.length;) {
-      let end = i + 1;
-      while (end < entries.length && entries[end].number === entries[end - 1].number + 1) end++;
-      if (end - i >= 2) {
-        const sequence = entries.slice(i, end);
-        const operative = kind === 'statute' || sequence.some(({ index }) =>
-          /[。；，！？]/.test(units[index].text) || units[index].text.length > 34);
-        sequence.forEach(({ index }) => {
-          numberedClauses.add(index + 1);
-          roles.set(index + 1, operative ? 'clause' : 'h2');
-        });
-      }
-      i = end;
-    }
-  }
-  let id = 0;
-  for (const run of runs) {
-    for (const [index, unit] of run.entries()) {
-      id++;
-      const ordinal = ordered[id - 1];
-      const previous = run[index - 1];
-      if (ordinal?.kind === 'item') {
-        roles.set(id, 'item');
-      } else if (previous && !numberedClauses.has(id) && !ordinal && (
-        /^[，、；。！？：”’」』）】]/.test(unit.text)
-        || (previous.block === unit.block && /[；;]$/.test(previous.text))
-      )) {
-        roles.delete(id);
-      }
-    }
-    // Check the last fragment of each proposed heading after fixing boundaries.
-    for (let current = id, last = id; current > id - run.length; current--) {
-      if (!roles.has(current)) continue;
-      if (/^h[23]$/.test(roles.get(current)) && /[。；！？][”’」』）】]?$/.test(units[last - 1].text)) {
-        roles.set(current, 'p');
-      }
-      last = current - 1;
-    }
-  }
-  return roles;
-}
-
-function applyArticleLayout(source, groups) {
-  const root = source.cloneNode(true);
-  const runs = collectArticleLayoutRuns(root);
-  const roles = refineArticleLayout(runs, groups);
-  let id = 0;
-  for (const run of runs) {
-    const output = document.createDocumentFragment();
-    let paragraph;
-    let previousBlock;
-    for (const { block, from, to } of run) {
-      const role = roles.get(++id);
-      if (role) {
-        paragraph = document.createElement(role === 'item' || role === 'clause' ? 'p' : role);
-        paragraph.classList.add('body-ai-layout');
-        if (role === 'item') paragraph.classList.add('body-list-item');
-        if (role === 'clause') paragraph.classList.add('body-ai-clause');
-        output.appendChild(paragraph);
-      } else if (block !== previousBlock && /[\x21-\x7e]$/.test(paragraph.textContent.trimEnd())
-          && /^[\x21-\x7e]/.test(block.textContent.trimStart())) {
-        paragraph.append(' ');
-      }
-      const range = document.createRange();
-      range.setStart(...from);
-      range.setEnd(...to);
-      let fragment = range.cloneContents();
-      fragment.querySelectorAll('br').forEach(node => node.replaceWith(' '));
-      // cloneContents does not include common ancestors. Restore inline
-      // formatting even when both boundaries fall inside the same highlight.
-      let inline = range.commonAncestorContainer;
-      if (inline.nodeType === Node.TEXT_NODE) inline = inline.parentNode;
-      for (; inline !== block; inline = inline.parentNode) {
-        const wrapper = inline.cloneNode(false);
-        wrapper.appendChild(fragment);
-        fragment = wrapper;
-      }
-      paragraph.appendChild(fragment);
-      previousBlock = block;
-    }
-    run[0].block.before(output);
-    for (const block of new Set(run.map(unit => unit.block))) block.remove();
-  }
-  return root.innerHTML;
-}
-
-function articleLayoutNoteLocations(root, notes) {
-  const positions = new Map();
-  for (const {note, match} of locateArticleNotes(root, notes).entries) {
-    if (match) positions.set(note.id, match.startIndex);
-  }
-  return positions;
-}
-
-function openArticleLayoutPreview(tabId, trigger) {
-  const tab = tabState.tabs.find(item => item.id === tabId && item.type === TAB_TYPES.ARTICLE);
-  const articleId = Number(tab?.data?.articleId);
-  if (!articleId || document.querySelector('#article-layout-preview') || _readerFormatSaving) return;
-  _hideReaderSelectionMenu();
-
-  const dialog = document.createElement('dialog');
-  dialog.id = 'article-layout-preview';
-  dialog.className = 'case-timeline-modal article-layout-preview';
-  dialog.setAttribute('aria-labelledby', 'article-layout-title');
-  dialog.innerHTML = `
-    <header class="case-timeline-modal-header">
-      <div><h2 id="article-layout-title">AI 排版预览</h2><p></p></div>
-    </header>
-    <div class="case-timeline-modal-body">
-      <p role="status" aria-live="polite"></p>
-      <div class="tab-article-body-text" tabindex="0" aria-label="排版后的正文" hidden></div>
-    </div>
-    <footer class="case-timeline-modal-footer">
-      <button class="btn-secondary" type="button" data-cancel>取消</button>
-      <button class="btn-secondary" type="button" data-retry disabled>重新排版</button>
-      <button class="btn-primary" type="button" data-apply disabled>确认替换正文格式</button>
-    </footer>`;
-  document.body.appendChild(dialog);
-  const status = dialog.querySelector('[role="status"]');
-  const preview = dialog.querySelector('[aria-label="排版后的正文"]');
-  const cancel = dialog.querySelector('[data-cancel]');
-  const retry = dialog.querySelector('[data-retry]');
-  const apply = dialog.querySelector('[data-apply]');
-  let candidate;
-  let saving = false;
-
-  function checkNotes(original, rendered, notes) {
-    const before = articleLayoutNoteLocations(original, notes);
-    const after = articleLayoutNoteLocations(rendered, notes);
-    if ([...before].some(([id, position]) => after.get(id) !== position)) {
-      throw new Error('这份排版会改变已有笔记的位置，请重新排版');
-    }
-  }
-
-  async function generate(isRetry) {
-    candidate = null;
-    retry.disabled = apply.disabled = true;
-    preview.hidden = true;
-    preview.replaceChildren();
-    status.textContent = 'AI 正在分析正文结构…';
-    try {
-      const article = await apiFetch(`/api/articles/${articleId}`);
-      if (!dialog.open) return;
-      dialog.querySelector('header p').textContent = article.title || '';
-      const base = article.content || '';
-      const source = document.createElement('div');
-      source.innerHTML = sanitizeBodyHtml(articleBodyBaseHtml(base, true));
-      const separatedExtras = prepareArticleLayoutSource(source, article.source_type === 'url');
-      const runs = collectArticleLayoutRuns(source).map(run => run.map(unit => unit.text));
-      if (!runs.length) throw new Error('这篇文章没有可重新排版的文字段落');
-      const { groups } = await apiFetch(`/api/articles/${articleId}/layout/preview`, {
-        ...relationApiOptions({ runs, retry: isRetry }), timeoutMs: 120000,
-      });
-      if (!dialog.open) return;
-      const content = sanitizeBodyHtml(applyArticleLayout(source, groups));
-      const original = document.createElement('div');
-      original.innerHTML = renderBodyContent(base, article.source_type === 'url');
-      const rendered = document.createElement('div');
-      rendered.innerHTML = renderBodyContent(content);
-      if (normalizeNoteLocatorText(original.textContent) !== normalizeNoteLocatorText(rendered.textContent)
-          || normalizeNoteLocatorText(source.textContent) !== normalizeNoteLocatorText(rendered.textContent)) {
-        throw new Error('无法确认这份排版完整保留了原文');
-      }
-      const notes = await apiFetch(`/api/notes/${articleId}`);
-      if (!dialog.open) return;
-      checkNotes(original, rendered, notes);
-      candidate = { base, content, original };
-      applyArticleNoteAnchors(rendered, notes);
-      preview.innerHTML = rendered.innerHTML;
-      // Preview marks are visual only. The live reader rebinds them on save.
-      preview.querySelectorAll('[data-note-id]').forEach(node => {
-        node.removeAttribute('role');
-        node.removeAttribute('tabindex');
-      });
-      preview.querySelectorAll('a').forEach(link => link.removeAttribute('href'));
-      preview.hidden = false;
-      status.textContent = separatedExtras
-        ? '已单独标出网页附带内容。请核对后确认，原文字、笔记和高亮均保留。'
-        : '请核对段落和标题。确认后应用此格式，保留原文字、笔记和高亮。';
-      apply.disabled = false;
-    } catch (error) {
-      status.textContent = error.name === 'AbortError' ? '排版超时，请重试' : error.message || '排版失败，请重试';
-    } finally {
-      retry.disabled = false;
-    }
-  }
-
-  apply.onclick = async () => {
-    if (!candidate || saving || _readerFormatSaving) return;
-    saving = true;
-    _readerFormatSaving = true;
-    cancel.disabled = retry.disabled = apply.disabled = true;
-    status.textContent = '正在保存排版…';
-    let saved;
-    try {
-      const notes = await apiFetch(`/api/notes/${articleId}`);
-      const cleanPreview = document.createElement('div');
-      cleanPreview.innerHTML = renderBodyContent(candidate.content);
-      checkNotes(candidate.original, cleanPreview, notes);
-      saved = await apiFetch(`/api/articles/${articleId}/content`, {
-        ...relationApiOptions({ content: candidate.content, base_content: candidate.base }), method: 'PUT', timeoutMs: 45000,
-      });
-      _syncReaderArticleContent(articleId, saved.content);
-      _readerSelectionContext = null;
-      const root = $(`tab-detail-body-${tabId}`);
-      if (root) {
-        _readerFormatHistory.delete(root);
-        const result = renderBodyContentWithToc(saved.content);
-        root.innerHTML = result.html;
-        refreshTabSidebarToc(tabId, result.toc);
-        await loadNotesForTab(tabId, articleId);
-        if ($(`tab-detail-search-input-${tabId}`)?.value) onTabDetailSearchInput(tabId);
-      }
-      dialog.close();
-      showToast('已替换正文格式');
-    } catch (error) {
-      if (saved) {
-        dialog.close();
-        showToast('排版已保存，请重新打开文章查看', 'warning');
-      } else {
-        status.textContent = error.message || '保存失败，请重试';
-        apply.disabled = error.status === 409;
-      }
-    } finally {
-      saving = false;
-      _readerFormatSaving = false;
-      cancel.disabled = retry.disabled = false;
-    }
-  };
-  retry.onclick = () => generate(true);
-  cancel.onclick = () => dialog.close();
-  dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
-  dialog.addEventListener('close', () => { dialog.remove(); trigger?.focus(); }, { once: true });
-  dialog.showModal();
-  generate(false);
 }
 
 // 标签页正文编辑

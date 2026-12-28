@@ -462,6 +462,9 @@ async def _find_recent_chapter_id(
     project, live type/category, date, copies and applicant, and the newest
     matching row wins by preserving MingSi's response order.
     """
+    # Without a project we cannot reliably identify a previous application.
+    if not project_id:
+        return ""
     filtered_query = {
         "page": 1,
         "limit": 20,
@@ -810,7 +813,7 @@ def register_mingsi_chapter_routes(app: Any, get_db: Callable[[], Any], client_f
     async def quick_submit(
         category_id: str = Form(...),
         subtype_id: str = Form(...),
-        project_id: str = Form(...),
+        project_id: str = Form(""),
         project_name: str = Form(""),
         department_id: str = Form(""),
         copies: int = Form(1),
@@ -820,8 +823,6 @@ def register_mingsi_chapter_routes(app: Any, get_db: Callable[[], Any], client_f
         category_id, subtype_id, project_id = _text(category_id), _text(subtype_id), _text(project_id)
         if not category_id or not subtype_id:
             raise HTTPException(status_code=422, detail="请选择完整的文件类型")
-        if not project_id:
-            raise HTTPException(status_code=422, detail="请选择相关项目")
         if not files or len(files) > QUICK_MAX_FILES:
             raise HTTPException(status_code=422, detail=f"请上传 1-{QUICK_MAX_FILES} 个文件")
         try:
@@ -833,6 +834,8 @@ def register_mingsi_chapter_routes(app: Any, get_db: Callable[[], Any], client_f
 
         metadata = await _quick_metadata(client)
         file_type = _quick_selected_type(metadata, category_id, subtype_id)
+        if not project_id and _normal_label(file_type["category_label"]) != "非业务用章":
+            raise HTTPException(status_code=422, detail="请选择相关项目")
         profile = metadata["profile"]
         auditor_result = await client.authenticated(
             "/case/chapter/getAuditor",

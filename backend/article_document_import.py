@@ -166,11 +166,22 @@ def parse_docx(file_path: str, preserve_source_format: bool = False) -> dict:
     都优先保留原生结构为安全 HTML；参数仅为旧调用兼容保留。
     """
     from docx import Document
-    doc = Document(file_path)
+    from . import article_word
+    from io import BytesIO
+    path = Path(file_path)
+    raw = path.read_bytes() if path.suffix.lower() == ".docx" and path.stat().st_size <= article_word.LIMIT else None
+    doc = Document(BytesIO(raw) if raw else file_path)
     title, content = _docx_to_article_html(doc)
+    word_source = None
+    source = article_word.editable_import(raw) if raw else None
+    if source:
+        confirmed, reading, pending = article_word.projections(source[1])
+        if pending or doc.tables:
+            content = confirmed
+        word_source = (raw, reading if pending else content)
     if not title:
         title = Path(file_path).stem
-    return {"title": title, "content": content, "format_preserved": True}
+    return {"title": title, "content": content, "format_preserved": True, "word_source": word_source}
 
 
 def parse_txt(file_path: str) -> dict:

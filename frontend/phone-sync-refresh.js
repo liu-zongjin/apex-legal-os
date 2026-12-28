@@ -170,7 +170,8 @@
       if (controller !== request) return;
       if (!result.enabled && phone && window.StellaOffline) throw new Error('paused');
       if (!result.enabled) { revision = ''; return revoked(); }
-      if (phone) window.StellaOffline?.changed(result.update_index ? ['cases'] : result.areas || []);
+      if (phone) window.stellaHomeRequest?.(result.home_request);
+      if (phone) window.StellaOffline?.changed(result.update_index ? ['cases'] : result.areas || [], result);
       const next = String(result.revision);
       if (next === revision) delay = 500;
       revision = next;

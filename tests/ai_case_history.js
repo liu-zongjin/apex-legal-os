@@ -15,6 +15,7 @@ const functions = ['getAskContextCaseLink', 'getAskHistoryIndexes', 'getAskHisto
 const sandbox = {
   askContext: null,
   askHistoryCache: new Map(),
+  temporaryTaskAnswers: new WeakSet(),
   askHistoryFiledCases: new Map(),
   askEmptyConversationCreatedAt: new Map(),
   getAskHistoryKey: () => 'current',
@@ -30,7 +31,11 @@ for (const [key, context] of Object.entries({folder, selected, local, inactive})
 }
 // Simulate both the saved-context reload and the live list, including a manual filing.
 sandbox.askHistoryFiledCases.set('folder', {caseId:7, caseTitle:'匿名甲案'});
+const taskPreview = [{role:'user', content:'未转为对话的预览', ts:2}];
+sandbox.askHistoryCache.set('preview', taskPreview);
+sandbox.temporaryTaskAnswers.add(taskPreview);
 const indexed = Object.fromEntries(sandbox.getAskHistoryIndexes().map(item => [item.key, item]));
+assert.equal(indexed.preview, undefined);
 assert.deepEqual(Array.from(indexed.folder.caseLinks, item => item.caseId), [7]);
 assert.deepEqual(Array.from(indexed.selected.caseLinks, item => item.caseId), [8]);
 assert.equal(indexed.local.caseLinks.length, 0);
