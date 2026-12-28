@@ -695,8 +695,9 @@ def install_phone_sync(app, runtime, port):
     app.state.phone_sync = manager
     app.add_api_route(PREFIX + '{action}', manager.desktop, methods=['GET','POST'], include_in_schema=False)
     app.add_middleware(_ObserveWrites, manager=manager)
-    app.add_event_handler('startup', manager.restore)
-    app.add_event_handler('shutdown', manager.shutdown)
+    # Both the release lock and upgrades retaining Starlette 1.x expose these on the router.
+    app.router.add_event_handler('startup', manager.restore)
+    app.router.add_event_handler('shutdown', manager.shutdown)
     return manager
 
 

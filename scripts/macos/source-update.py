@@ -287,6 +287,28 @@ def free_port():
         return listener.getsockname()[1]
 
 
+def log_smoke_failure(runtime, exit_code, log):
+    # The disposable backend writes to its own log, which is removed on exit.
+    # Keep just the exception class and code location, never the raw traceback.
+    reason = '等待首页超时' if exit_code is None else f'客户端提前退出，退出码 {exit_code}'
+    print(f'空白资料验证失败：{reason}', file=log, flush=True)
+    path = runtime / 'server.log'
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return
+            stream.seek(max(0, info.st_size - 16384))
+            tail = stream.read(16384).decode('utf-8', errors='replace')
+    except OSError:
+        return  # The client can exit before opening the backend log.
+    frames = re.findall(r'^  File "[^"\n]*/([\w.-]+\.py)", line (\d+)', tail, re.MULTILINE)
+    errors = re.findall(r'^(?:\w+\.)*(\w+(?:Error|Exception))(?::|$)', tail, re.MULTILINE)
+    if frames and errors:
+        name, line = frames[-1]
+        print(f'后台启动异常：{errors[-1]} ({name}:{line})', file=log, flush=True)
+
+
 def smoke_test(candidate_app, base, log):
     port = free_port()
     with tempfile.TemporaryDirectory(prefix='smoke-', dir=base) as folder:
@@ -307,7 +329,8 @@ def smoke_test(candidate_app, base, log):
                 except (OSError, urllib.error.URLError):
                     time.sleep(.5)
             if not ready:
-                raise UpdateError('候选客户端未能在空白资料中正常启动。')
+                log_smoke_failure(Path(folder), child.poll(), log)
+                raise UpdateError('候选客户端未能在空白资料中正常启动。旧版本未更改，请查看更新日志。')
             if child.wait(timeout=150) != 0:
                 raise UpdateError('候选客户端未能正常退出。')
         except subprocess.TimeoutExpired as exc:

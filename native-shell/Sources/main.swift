@@ -1817,7 +1817,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 #elseif STELLA_SOURCE
         SourceDistribution.shared.start { [weak self] success in
             if success { self?.finishLaunching() }
-            else {
+            else if sourceIsSmokeTest() {
+                // The updater owns failure reporting and uses a temporary port.
+                sourceRequestUpdateTermination()
+            } else {
                 let alert = NSAlert()
                 alert.messageText = "Stella 源码版启动未完成"
                 alert.informativeText = "请检查端口 18866 和本地源码版日志。现有资料不会被覆盖。"
