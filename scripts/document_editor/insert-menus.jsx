@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {Menu,Choice,edgeSample,shadingItems} from './word-home.jsx';
+import {formatNumFmt} from '@docx-editor.dev/core/layout';
 import {Icon} from './ribbon-icons.jsx';
 
 function Grid({choose,custom}){
@@ -8,12 +9,22 @@ function Grid({choose,custom}){
     <div className="wi-caption"><b>插入表格</b>
       <output>{size.cols?size.cols+' 列 × '+size.rows+' 行':'选择行列'}</output>
     </div>
-    <div className="wi-grid" data-columns="10" onMouseLeave={()=>hover({cols:0,rows:0})}>
+    <div className="wi-grid" data-columns="10" onMouseLeave={e=>{
+      if(!e.currentTarget.contains(document.activeElement))hover({cols:0,rows:0});
+    }}>
       {Array.from({length:80},(_,i)=>{
         const cols=i%10+1,rows=Math.floor(i/10)+1;
         const point=()=>hover({cols,rows});
         return <button key={i} role="menuitem" tabIndex={-1} type="button" aria-label={cols+' 列 × '+rows+' 行'}
-          data-fill={cols<=size.cols&&rows<=size.rows||undefined} onMouseEnter={point} onFocus={point}
+          data-fill={cols<=size.cols&&rows<=size.rows||undefined} onFocus={point}
+          onMouseMove={e=>{
+            // WebKit may synthesize a hover under the stationary pointer when
+            // reopening by keyboard. Keep the preview and Enter target together.
+            const cell=e.currentTarget;
+            if(cell.parentElement.contains(document.activeElement)){
+              if(e.movementX||e.movementY)cell.focus({preventScroll:true});
+            }else if(size.cols!==cols||size.rows!==rows)point();
+          }}
           onClick={()=>choose({cols,rows})}/>;
       })}
     </div>
@@ -38,15 +49,15 @@ function CustomTable(){
       </span></label>)}</div>
   </>;
 }
+export function tableDialog(dialog,apply){
+  dialog('插入表格',<CustomTable/>,d=>{
+    if(!validTable(d))throw Error('请填写 1 至 32 列、1 至 100 行的整数。');
+    apply('insertTable',{cols:+d.cols,rows:+d.rows});
+  },'插入');
+}
 export function TableMenu({exec,dialog,apply}){
-  function custom(){
-    dialog('插入表格',<CustomTable/>,d=>{
-      if(!validTable(d))throw Error('请填写 1 至 32 列、1 至 100 行的整数。');
-      apply('insertTable',{cols:+d.cols,rows:+d.rows});
-    },'插入');
-  }
   return <Menu ribbon icon="table" title="表格" menuClass="wi-menu" render={close=>
-    <Grid choose={size=>{close();exec('insertTable',size)()}} custom={()=>{close();custom()}}/>}/>;
+    <Grid choose={size=>{close();exec('insertTable',size)()}} custom={()=>{close();tableDialog(dialog,apply)}}/>}/>;
 }
 
 export function TableFormatting({exec}){
@@ -99,9 +110,10 @@ export function BreakMenu({exec,kind,title}){
   ]}/>;
 }
 export function PageNumberMenu({pageField,numbering}){
-  return <Menu ribbon title="页码" icon="№" menuClass="wp-menu" items={[
+  return <Menu ribbon title="页码" icon="pageNum" menuClass="wp-menu" items={[
+    ['样式与位置…',pageField('styled')],null,
     ...[['PAGE','当前页码','1'],['NUMPAGES','文档总页数','12'],['SECTIONPAGES','本节总页数','3'],
-      ['PAGE_X_OF_Y','当前页 / 总页数','1 of 12']].map(([field,label,sample])=>
+      ['PAGE_X_OF_Y','当前页 / 总页数','第1页，共12页']].map(([field,label,sample])=>
       [<><i className="wi-number">{sample}</i>{label}</>,pageField(field)]),
     null,['页码格式…',numbering],
   ]}/>;
@@ -109,16 +121,22 @@ export function PageNumberMenu({pageField,numbering}){
 
 export function PageNumberFields({box}){
   const [start,setStart]=useState('');
+  const [format,select]=useState('');
+  const [first,setFirst]=useState(String(box.pageNumberStart??1));
+  const from=start==='restart'?Number(first):start==='link'?1:box.pageNumberStart??1;
+  const example=Number.isInteger(from)&&from>=0&&from<=9999?
+    [0,1,2].map(i=>formatNumFmt(format||box.pageNumberFormat||'decimal',from+i)).join('　'):'—';
   return <>
-    <Choice name="format" label="编号格式" options={{'':'保持原值',decimal:'1, 2, 3',lowerRoman:'i, ii, iii',
+    <Choice name="format" onChange={select} label="编号格式" options={{'':'保持原值',decimal:'1, 2, 3',lowerRoman:'i, ii, iii',
       upperRoman:'I, II, III',upperLetter:'A, B, C',lowerLetter:'a, b, c'}}/>
     <fieldset><legend>页码编排</legend>
       {Object.entries({'':'保持原值',link:'续前节',restart:'重新编号'}).map(([key,label])=>
         <button key={key} type="button" aria-pressed={key===start} onClick={()=>setStart(key)}>{label}</button>)}
       <input type="hidden" name="startMode" value={start}/>
     </fieldset>
-    {start==='restart'?<label>起始页码<input name="start" type="number" min="0" max="9999" step="1" required defaultValue={box.pageNumberStart??1}/></label>:
+    {start==='restart'?<label>起始页码<input name="start" type="number" min="0" max="9999" step="1" required value={first} onChange={e=>setFirst(e.target.value)}/></label>:
       <p>{start==='link'?'续接上一节的页码。':box.pageNumberStart==null?'本节沿用连续页码。':'本节起始页码为 '+box.pageNumberStart+'。'}</p>}
+    <div className="pn-sample">编号示例<output>{example}</output></div>
     {start==='restart'&&<p>应用于整篇文档时，每节都从指定页码重新开始。</p>}
   </>;
 }

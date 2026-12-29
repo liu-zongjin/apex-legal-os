@@ -1,0 +1,71 @@
+/* Keep the paper, including drawings above the first line, visible. */
+#mount .docx-pages .docx-hf:not([data-docx-hf-active]):hover,
+#mount .docx-pages .docx-hf-hover:hover{background:transparent;border-radius:0}
+#mount .docx-pages .docx-hf-edit-hint{justify-content:flex-start;transform:translateX(-100%);width:fit-content!important}
+#mount .docx-pages .docx-hf-edit-hint:after{background:var(--apex-surface-solid);color:var(--apex-text-secondary);border:1px solid var(--wh-edge);border-radius:4px;padding:0 5px}
+#mount .docx-hf-chrome,#mount .docx-hf[data-docx-hf-active]:before{display:none!important}
+#mount .docx-pages--hf-editing .docx-page-content{opacity:.48}
+.hf-guide{--muted:var(--apex-text-secondary);--surface:var(--apex-surface-solid);--soft:var(--apex-surface-muted);--accent:var(--kb-theme-primary);
+  position:absolute;z-index:10;pointer-events:none;box-sizing:border-box;display:flex;justify-content:center;align-items:center;
+  border-top:1px dashed color-mix(in srgb,var(--muted) 42%,transparent);height:0;container-type:inline-size;
+  font:12px/1.3 var(--apex-font-sans,-apple-system,"PingFang SC",sans-serif);color:var(--ink)}
+.hf-guide:before{content:"";position:absolute;left:var(--hf-left);width:var(--hf-width);height:var(--hf-height);
+  border:1px dashed color-mix(in srgb,var(--muted) 28%,transparent);box-sizing:border-box}
+.hf-header:before{bottom:0;border-bottom:0}
+.hf-footer:before{top:0;border-top:0}
+.hf-guide .hf-badge,.hf-guide .hf-more,.hf-guide .hf-actions{position:absolute;pointer-events:auto;display:flex;gap:2px;align-items:center;white-space:nowrap}
+.hf-guide .hf-badge{left:6px;font-size:11px;line-height:17px;padding:0 5px;pointer-events:none;border:1px dashed var(--wh-divider);color:var(--muted);background:var(--soft)}
+.hf-guide .hf-more{right:6px}
+.hf-guide button{display:inline-flex;gap:3px;align-items:center;font:inherit;color:inherit;cursor:pointer;background:var(--surface);
+  border:1px solid var(--wh-divider);border-radius:4px;height:23px;padding:2px 6px;box-sizing:border-box}
+.hf-guide button:is(:hover,:focus-visible,[aria-expanded=true]){color:var(--kb-theme-ink);background:var(--kb-theme-surface,var(--surface));border-color:var(--accent)}
+.hf-guide>*{bottom:4px}
+.hf-header[data-tight] .hf-actions{top:4px;bottom:auto}
+.hf-guide .hf-actions{left:50%;transform:translateX(-50%)}
+.hf-guide .hf-more{gap:6px}
+#word-ribbon .hf-distance{display:grid;gap:5px;white-space:nowrap}
+#word-ribbon .hf-distance label{display:flex;align-items:center;gap:7px}
+#word-ribbon .hf-distance span{position:relative}
+#word-ribbon .hf-distance input{width:86px;background:var(--surface);border-color:var(--wh-edge);padding:3px 31px 3px 7px;font-variant-numeric:tabular-nums}
+.hf-distance small{position:absolute;right:6px;top:50%;transform:translateY(-50%);font-size:11px;color:var(--muted);pointer-events:none}
+.hf-options{display:grid;gap:10px}
+.hf-line{width:68px;border-top:1px solid currentColor;margin-right:6px}
+.hf-thick{border-width:2px}
+.hf-double{border-top:3px double currentColor}
+.hf-dashed{border-style:dashed}
+.hf-caption{padding:5px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+.work[data-word-tab="页眉页脚"] .wr-panel{padding-inline:4px;justify-content:safe center}
+.work[data-word-tab="页眉页脚"] .wr-group{gap:4px;padding-inline:clamp(5px,calc(6vw - 76px),16px)}
+.work[data-word-tab="页眉页脚"] .wr-stack{gap:3px;padding-inline:3px}
+.work[data-word-tab="页眉页脚"] #word-ribbon .wr-action{padding-inline:5px;gap:7px;min-width:40px}
+.work[data-word-tab="页眉页脚"] #word-ribbon .wr-action>svg{stroke-width:1.2}
+.work[data-word-tab="页眉页脚"] #word-ribbon .wr-action[title="关闭"] svg{--wh-accent:var(--apex-danger)}
+.work[data-word-tab="页眉页脚"] .ps-tick{white-space:nowrap}
+@media(max-width:1370px){
+  .work[data-word-tab="页眉页脚"] #word-ribbon .wr-panel{font-size:12px}
+  .work[data-word-tab="页眉页脚"] #word-ribbon .wr-group{gap:2px;padding-inline:4px}
+  .work[data-word-tab="页眉页脚"] #word-ribbon .wr-action{padding-inline:3px}
+}
+@media(max-width:1230px){
+  .work[data-word-tab="页眉页脚"] #word-ribbon .wr-small{padding-inline:1px}
+  .work[data-word-tab="页眉页脚"] .wr-small svg:not(:last-child){display:none}
+  .work[data-word-tab="页眉页脚"] .wr-stack{padding-inline:0}
+  .work[data-word-tab="页眉页脚"] #word-ribbon .wr-action{padding-inline:2px;min-width:35px}
+  .work[data-word-tab="页眉页脚"] #word-ribbon .hf-distance input{width:75px}
+  .work[data-word-tab="页眉页脚"] #word-ribbon>.wr-panel{scroll-padding-right:70px}
+  .work[data-word-tab="页眉页脚"] .wr-group:last-child{position:sticky;right:0;background:var(--surface)}
+  .work[data-word-tab="页眉页脚"] .wr-panel:has(~.wr-forward) .wr-group:last-child{right:18px}
+}
+@media(max-width:1150px){
+  .work[data-word-tab="页眉页脚"] .wr-group:nth-child(2){display:grid;grid-template-rows:auto auto;grid-auto-flow:column;align-content:center}
+  .work[data-word-tab="页眉页脚"] #word-ribbon .wr-group:nth-child(2) .wr-action{flex-direction:row;gap:3px;padding-block:2px}
+  .work[data-word-tab="页眉页脚"] .wr-group:nth-child(2) .wr-action>svg{width:16px;height:16px}
+  .work[data-word-tab="页眉页脚"] .wr-small[title="插入对齐制表位"]>svg:first-child{display:none}
+  .work[data-word-tab="页眉页脚"] #word-ribbon .wr-group{padding-inline:3px}
+}
+@container(max-width:560px){
+  .hf-guide .hf-badge{max-width:16%;display:block;overflow:hidden;text-overflow:ellipsis}
+  .hf-guide .hf-actions svg{display:none}
+}
+@container(max-width:380px){.hf-guide .hf-actions{display:none}}
+@media print{.hf-guide{display:none!important}}

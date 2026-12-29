@@ -615,16 +615,32 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
 }
 
 // Import in the shell so closing the task tab cannot destroy a live draft or
-// its save transport. Keep file handles, version identity and callbacks off disk.
+// its save transport. Keep file handles and callbacks in the live window.
 async function openDocumentEditorTab(source, options) {
   const {openEditor} = await import('/static/document-editor-host.js');
   const returnTabId = tabState.activeTabId;
   if (!source || $(returnTabId)?.querySelector('iframe.workbuddy-frame') !== source) return;
+  return mountDocumentEditorTab(openEditor, options, source);
+}
+
+async function restoreDocumentEditorTab({tabId, task, position}) {
+  try {
+    const {openEditor, reopenDraft} = await import('/static/document-editor-host.js');
+    const options = await reopenDraft(task);
+    if (tabState.activeTabId !== tabId || $('edit-body-modal')?.classList.contains('open')) return;
+    mountDocumentEditorTab(openEditor, {...options, reloadPosition: position});
+  } catch (error) {
+    showToast('未能恢复文稿编辑。' + error.message, 'warning');
+  }
+}
+
+function mountDocumentEditorTab(openEditor, options, source) {
+  const returnTabId = tabState.activeTabId;
   const {args, base, kind, file, info, agentKey = options.agent} = options;
   const versionKey = (caseId, versionId, taskId) =>
     JSON.stringify([agentKey, base, caseId, taskId, versionId, kind]);
   const key = file || versionKey(args.case_id, args.version_id, args.id);
-  const onSaved = saved => { if (source.isConnected) return options.onSaved?.(saved); };
+  const onSaved = saved => { if (source?.isConnected) return options.onSaved?.(saved); };
   const onContinue = async payload => {
     // The original task tab may have closed, or its active AI may have changed.
     // Reopen using the account that owns the displayed version.
@@ -638,7 +654,7 @@ async function openDocumentEditorTab(source, options) {
         }
       });
     }
-    if (!source.isConnected || !options.onContinue) return false;
+    if (!source?.isConnected || !options.onContinue) return false;
     return options.onContinue(payload);
   };
   const existing = tabState.tabs.find(tab =>
@@ -651,7 +667,7 @@ async function openDocumentEditorTab(source, options) {
     return;
   }
   const title = (file?.name || info.documents[kind].file).split('/').pop();
-  const focus = source.contentDocument.activeElement;
+  const focus = source?.contentDocument?.activeElement;
   openTab(TAB_TYPES.DOCUMENT_EDITOR, title, {returnTabId});
   const mount = $(tabState.activeTabId);
   const editor = openEditor({
@@ -714,7 +730,7 @@ function caseManagerFrameSrc(tab) {
 /**
  * 创建标签页内容区域
  */
-function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}) {
+function createTabPage(tab, articleSearchMatch = null, { restored = false, editorReload = null } = {}) {
   const contentArea = $('tab-content-area');
   if (!contentArea) {
     console.error('tab-content-area not found');
@@ -947,7 +963,13 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
 
   // 文章详情需要异步加载内容
   if (tab.type === TAB_TYPES.ARTICLE) {
-    loadArticleInTab(tab.id, tab.data.articleId, articleSearchMatch);
+    const loading = loadArticleInTab(tab.id, tab.data.articleId, articleSearchMatch);
+    if (!editorReload?.detail && editorReload?.articleId === Number(tab.data.articleId)) {
+      loading.then(() => {
+        if (tabState.activeTabId !== tab.id || !pageEl.isConnected || !tab.data.article) return;
+        return openEditBodyModalInTab(tab.id, editorReload.position);
+      }).catch(error => showToast('未能恢复文章编辑。' + error.message, 'warning'));
+    }
   }
 }
 

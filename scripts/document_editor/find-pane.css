@@ -1,0 +1,49 @@
+.wr-rail:has(.wf-pane){padding:12px 14px 0;overflow:hidden;gap:10px}
+.wr-rail:has(.wf-pane) .wr-heading{padding:0}
+.wr-rail .wf-pane{display:flex;flex-direction:column;min-height:0;flex:1;gap:9px;overflow:auto;overscroll-behavior:contain}
+.wf-pane>*{flex:none}
+.wf-scopes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;padding:3px;font-size:12px;border-radius:var(--apex-radius-md);background:var(--soft)}
+.wr-rail .wf-scopes button{justify-content:center;color:var(--muted);border-radius:var(--apex-radius-sm)}
+.wr-rail .wf-scopes [aria-pressed=true]{background:var(--surface);color:var(--kb-theme-ink);font-weight:600;box-shadow:var(--apex-shadow-sm)}
+.wf-search,.wf-row,.wf-summary{display:flex;align-items:center;gap:8px}
+.wf-search{border:1px solid var(--line);border-radius:var(--apex-radius-md);padding:3px 5px 3px 9px;margin:2px;gap:1px;color:var(--muted)}
+.wf-search>svg{flex:none}
+.wr-rail .wf-pane #wr-replacement{border-radius:var(--apex-radius-md);padding:8px 10px;width:calc(100% - 4px);margin-inline:2px}
+.wf-search:focus-within,.wr-rail .wf-pane #wr-replacement:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px var(--kb-theme-soft)}
+.wr-rail .wf-search input:not([type=checkbox]){flex:1;padding:4px 6px;border:none;background:transparent;color:var(--ink);outline:none}
+.wr-rail .wf-search button{padding:4px;justify-content:center;height:26px;min-width:24px;font-size:16px}
+.wf-row{flex-wrap:wrap;font-size:12px;gap:5px 10px}
+.wr-rail .wf-row .ps-tick{font-size:inherit;min-height:23px;gap:5px}
+.wr-rail .wf-row .wf-expand{margin-left:auto;padding:2px 1px;color:var(--kb-theme-ink)}
+.wf-actions,.wf-confirm .wf-row{justify-content:flex-end}
+.wr-rail .wf-actions button{border-color:var(--line);padding-inline:9px}
+.wf-confirm{display:grid;gap:6px;background:var(--soft);padding:10px;border-radius:var(--apex-radius-md);overflow-wrap:anywhere}
+.wf-confirm span{max-height:72px;overflow:auto;white-space:pre-wrap}
+.wf-confirm small{color:var(--muted);font-size:12px}
+.wf-summary{flex-wrap:wrap;font-size:12px;font-variant-numeric:tabular-nums;line-height:1.5;color:var(--muted);padding-bottom:8px;border-bottom:1px solid var(--line)}
+.wf-summary span+span{color:var(--kb-theme-ink)}
+.wf-results{flex:1 0 86px;overflow:auto;overscroll-behavior:contain;padding:0 0 14px}
+.wr-rail .wf-results button{width:100%;display:grid;grid-template-columns:minmax(0,1fr);gap:3px;white-space:normal;text-align:left;line-height:1.65;padding:9px 11px;border-radius:8px;margin-bottom:3px}
+.wf-results small{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.wf-results small b{display:inline-grid;place-items:center;padding:0 4px;min-width:12px;border-radius:var(--apex-radius-sm);background:var(--soft);font-weight:600}
+.wf-results [aria-current=true] small b{color:var(--kb-theme-ink);background:var(--surface)}
+.wf-results span{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.wf-results mark{color:var(--kb-theme-ink);background:var(--kb-theme-soft);font-weight:600}
+.wr-rail .wf-results [aria-current=true]{background:var(--kb-theme-soft);border-color:var(--kb-theme-line)}
+.wf-results [aria-current=true] mark{color:white;background:var(--accent);border-radius:3px}
+#mount .wr-found{scroll-margin-block:85px}
+@media(max-height:620px){
+  .wr-rail .wf-pane{gap:6px}
+  .wf-results{flex:none;overflow:visible}
+}
+@media print{#mount .wr-found{display:none!important}}
+.wr-rail .wf-actions .wf-pick{margin-right:auto;border-color:transparent;padding-inline:5px;color:var(--kb-theme-ink)}
+.wr-rail .wf-actions .wf-pick[aria-pressed=true]{background:var(--kb-theme-soft)}
+.wf-actions{gap:4px}
+.wf-hit{display:flex;align-items:stretch;min-width:0}
+.wf-hit button{min-width:0;flex:1}
+.wf-hit .ps-tick{padding:0 4px;position:relative}
+.wf-hit .ps-tick .wf-hidden{position:absolute;inline-size:1px;block-size:1px;clip-path:inset(50%);white-space:nowrap}
+.wf-hit em{font-style:normal}
+.wf-hit .wf-preview{font-size:12px;white-space:pre-wrap;color:var(--kb-theme-ink)}
+.wf-hit:has(:checked) button{background:var(--kb-theme-surface)}

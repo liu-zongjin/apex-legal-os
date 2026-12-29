@@ -193,6 +193,7 @@ async function openEditor(tab, item = null) {
     return;
   }
   if (tab === 'appeals' && item?.reminder_status) return;
+  state.editing?.cancelNotice?.();
   const editor = state.editing = { tab, item, returnToDetail: false, noticeFiles: [] };
   if (tab === 'hearings' || tab === 'appeals') {
     await loadCourts();
@@ -262,7 +263,7 @@ function closeEditor(discardIntake = false) {
   hideCaseFolderMenu(false, true);
   state.editing?.taskProgress?.stop();
   state.closeRecognitionMenu?.();
-  state.editing?.hearingRecognitionGlow?.finish();
+  state.editing?.cancelNotice?.();
   state.editing?.renewalMaterials?.folderDialog?.close();
   if (state.editing?.renewalPoll) clearInterval(state.editing.renewalPoll);
   ApexCasePicker.closeAll();
@@ -541,8 +542,8 @@ async function refreshRecognitionAgents() {
   state.closeRecognitionMenu?.();
   let flags;
   try {
-    const response = await fetchWithTimeout('/api/ai-task-center/recognition', {cache: 'no-store'}, 5000);
-    if (response.ok) flags = await response.json();
+    flags = await fetchWithTimeout('/api/ai-task-center/recognition', {cache: 'no-store'}, 5000,
+      response => response.ok ? response.json() : null);
   } catch { /* Original controls stay available while offline. */ }
   if (revision !== recognitionRevision) return false;
   recognitionAgents = Object.keys(recognitionAgentNames).filter(key => flags?.[key] === true);
@@ -700,8 +701,7 @@ function removeNoticeFile(index) {
 }
 function clearNoticeInput() {
   const editor = state.editing;
-  editor.hearingRecognitionGlow?.finish();
-  editor.hearingRecognitionGlow = null;
+  editor.cancelNotice?.();
   editor.noticeFiles = [];
   renderNoticeFiles();
   const panel = $('drawerBody').querySelector('.reminder-notice');
@@ -710,17 +710,6 @@ function clearNoticeInput() {
   result.replaceChildren();
   panel.querySelector('textarea').value = '';
   panel.querySelector('textarea').focus();
-}
-function noticeFormData(textId) {
-  const form = new FormData();
-  form.append('text', $(textId).value);
-  state.editing.noticeFiles.forEach(file => form.append('files', file));
-  return form;
-}
-function recognizeNotice(kind, agent = '') {
-  if (kind === 'hearings') return recognizeHearingNotice(agent);
-  if (kind === 'preservations') return recognizePreservationNotice(agent);
-  return recognizeReminderNotice(kind, agent);
 }
 function currentNoticeDraft(owner, result) {
   const files = owner.noticeFiles.slice();
@@ -734,36 +723,114 @@ function currentNoticeDraft(owner, result) {
     return false;
   };
 }
-async function recognizeReminderNotice(kind, agent = '') {
-  if (!requireOnlineAction() || !reminderRecognitionLabels[kind]) return;
+async function recognizeNotice(kind, agent = '') {
   const owner = state.editing;
-  const button = $('recognizeReminderBtn'), result = $('reminderNoticeResult');
-  if (!owner || owner.tab !== kind || button.disabled) return;
-  const form = noticeFormData('reminderNoticeText');
-  setRecognitionBusy(button, true);
+  const panel = $('drawerBody').querySelector('.reminder-notice');
+  if (!panel || owner?.tab !== kind || owner.cancelNotice || !requireOnlineAction()) return;
+  const button = panel.querySelector('.notice-run');
+  const result = panel.querySelector('.notice-ai-result');
+  const source = panel.querySelector('textarea');
+  const form = new FormData();
+  form.append('text', source.value);
+  owner.noticeFiles.forEach(file => form.append('files', file));
   const isCurrent = currentNoticeDraft(owner, result);
+  const controller = new AbortController();
+  const controls = button.closest('.recognition-actions') || button;
+  const stop = document.createElement('button');
+  stop.className = 'btn notice-file notice-stop';
+  stop.type = 'button';
+  stop.textContent = '停止等待';
+  let glow;
+  function finish() {
+    if (owner.cancelNotice !== cancel) return;
+    delete owner.cancelNotice;
+    const focused = document.activeElement === stop;
+    stop.remove();
+    controls.style.display = '';
+    setRecognitionBusy(button, false);
+    if (focused) button.focus({preventScroll: true});
+  }
+  function cancel() {
+    controller.abort();
+    glow?.finish();
+    finish();
+  }
+  owner.cancelNotice = cancel;
+  stop.onclick = () => {
+    cancel();
+    result.textContent = '已停止等待，填写内容已保留。可重新识别或手动填写。';
+  };
+  const focused = controls.contains(document.activeElement);
+  setRecognitionBusy(button, true);
+  controls.style.display = 'none';
+  controls.after(stop);
+  if (focused) stop.focus({preventScroll: true});
   result.classList.add('show');
-  result.textContent = agent ? `正在使用 ${recognitionAgentNames[agent]} 识别…` : '正在识别，请稍候…';
+  result.replaceChildren();
   try {
-    const data = await api(`/api/case-manager/${kind}/recognize`, {method: 'POST', headers: recognitionHeaders(agent), body: form});
-    if (!isCurrent()) return;
-    const item = data.item || {};
-    if (item.case_id) setNamedValue('case_id', item.case_id);
-    if (item.title && (kind !== 'todos' || item.case_id)) setNamedValue('title', item.title);
-    const names = kind === 'todos' ? ['todo_title','remind_at','recurrence','notes']
-      : ['appeal_type','start_at','period_days','deadline_at','case_no','court','court_contact','party_contact','notes'];
-    names.forEach(name => {
-      if (item[name] !== undefined && item[name] !== null) setNamedValue(name, name === 'remind_at' ? toInputDateTime(item[name]) : String(item[name]));
+    const label = agent ? `正在使用 ${recognitionAgentNames[agent]} 识别…`
+      : owner.noticeFiles.length ? '正在读取附件并识别…' : '正在识别…';
+    if (kind === 'hearings') glow = startSummaryGenerationGlow(result, label, '正在提取开庭信息，请稍候…');
+    else result.textContent = label;
+    const data = await api(`/api/case-manager/${kind}/recognize`, {
+      method: 'POST', headers: recognitionHeaders(agent), body: form, signal: controller.signal,
     });
-    $('caseLookupResults')?.classList.remove('show');
-    result.textContent = `识别完成。${data.ai?.used ? (recognitionAgentNames[agent] || 'AI') + ' 已提取字段。' : 'AI 暂不可用，已使用本机规则识别。' + (data.ai?.error || '')} ${data.matched_case ? '已匹配案件：' + (data.matched_case.title || '') : (kind === 'todos' ? '未关联案件，将作为普通待办保存；也可选择关联案件。' : '未能唯一匹配案件，请选择或核对关联案件。')} 请核对日期、期限及其他字段后保存。`;
-    if (data.default_time) result.textContent += ' 原文未明确时刻，暂设为当天 09:00，请核对。';
-    const errors = (data.files || []).filter(file => file.error).map(file => `${file.filename}：${file.error}`);
-    if (errors.length) result.textContent += '\n文件读取提示：' + errors.join('；');
-    toast(`已识别并填入${reminderRecognitionLabels[kind]}，请核对后保存`);
+    await glow?.finish();
+    if (controller.signal.aborted || !isCurrent()) return;
+    if (!data?.item) throw new Error('未收到完整的识别结果，请重试。');
+    if (kind === 'hearings') {
+      applyHearingRecognition(data, owner);
+      result.innerHTML = hearingRecognitionSummary(data);
+      toast('已识别并填入开庭信息，请核对后保存');
+    } else if (kind === 'preservations') {
+      applyPreservationRecognition(data);
+      result.innerHTML = preservationRecognitionSummary(data);
+      toast('已识别并填入财产保全信息，请核对后保存');
+    } else {
+      applyReminderRecognition(kind, agent, data, result);
+    }
   } catch (error) {
-    if (isCurrent()) result.textContent = `识别失败：${error.message}`;
-  } finally { setRecognitionBusy(button, false); }
+    await glow?.finish();
+    if (!controller.signal.aborted && isCurrent()) result.textContent = `识别失败：${error.message}`;
+  } finally {
+    finish();
+  }
+}
+
+function applyReminderRecognition(kind, agent, data, result) {
+  const item = data.item || {};
+  let association = data.matched_case ? '已匹配案件：' + (data.matched_case.title || '') + '。'
+    : kind === 'todos' ? '未能唯一匹配案件，可手动关联或保存为普通待办。' : '请核对关联案件。';
+  if (kind === 'todos') {
+    const hidden = $('drawerBody').querySelector('.case-picker [name=case_id]');
+    const input = $('drawerBody').querySelector('.case-picker [name=title]');
+    const automatic = hidden.hasAttribute('data-recognized');
+    if (hidden.value && !automatic) {
+      association = '已保留原有关联案件。';
+    } else if (item.case_id || automatic) {
+      // A second recognition may replace or clear only our own previous match.
+      setNamedValue('case_id', item.case_id || '');
+      setNamedValue('title', item.case_id ? item.title : '');
+      ApexCasePicker.get(input)?.setValue(item.case_id || null);
+      hidden.toggleAttribute('data-recognized', !!item.case_id);
+    }
+  } else {
+    if (item.case_id) setNamedValue('case_id', item.case_id);
+    if (item.title) setNamedValue('title', item.title);
+  }
+  const names = kind === 'todos' ? ['todo_title','remind_at','recurrence','notes']
+    : ['appeal_type','start_at','period_days','deadline_at','case_no','court','court_contact','party_contact','notes'];
+  names.forEach(name => {
+    if (item[name] !== undefined && item[name] !== null) setNamedValue(name, name === 'remind_at' ? toInputDateTime(item[name]) : String(item[name]));
+  });
+  $('caseLookupResults')?.classList.remove('show');
+  const method = data.ai?.used ? (recognitionAgentNames[agent] || 'AI') + ' 已提取字段。'
+    : (data.ai?.error || 'AI 暂不可用') + '，已使用本机规则识别。';
+  result.textContent = '识别完成。' + method + association + '请核对后保存。';
+  if (data.default_time) result.textContent += ' 原文未明确时刻，暂设为当天 09:00，请核对。';
+  const errors = (data.files || []).filter(file => file.error).map(file => `${file.filename}：${file.error}`);
+  if (errors.length) result.textContent += '\n文件读取提示：' + errors.join('；');
+  toast(`已识别并填入${reminderRecognitionLabels[kind]}，请核对后保存`);
 }
 
 // Parent calls only after this frame's load event. Source text is transient:
@@ -782,35 +849,6 @@ window.openSelectedTextRecognition = async function(kind, text) {
   await recognizeNotice(kind);
 };
 
-async function recognizeHearingNotice(agent = '') {
-  if (!requireOnlineAction()) return;
-  const owner = state.editing;
-  const button = $('recognizeHearingBtn');
-  const result = $('hearingNoticeResult');
-  if (owner?.tab !== 'hearings' || !button || button.disabled || !result) return;
-  const form = noticeFormData('hearingNoticeText');
-  setRecognitionBusy(button, true);
-  result.replaceChildren();
-  result.classList.add('show');
-  const isCurrent = currentNoticeDraft(owner, result);
-  const label = agent ? `正在使用 ${recognitionAgentNames[agent]} 识别开庭通知…` : '正在识别开庭通知…';
-  const glow = startSummaryGenerationGlow(result, label, '正在提取开庭信息，请稍候…');
-  owner.hearingRecognitionGlow = glow;
-  try {
-    const data = await api('/api/case-manager/hearings/recognize', { method: 'POST', headers: recognitionHeaders(agent), body: form });
-    await glow.finish();
-    if (!isCurrent()) return;
-    applyHearingRecognition(data, owner);
-    result.innerHTML = hearingRecognitionSummary(data);
-    toast('已识别并填入开庭信息，请核对后保存');
-  } catch (e) {
-    await glow.finish();
-    if (isCurrent()) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
-  } finally {
-    if (owner.hearingRecognitionGlow === glow) owner.hearingRecognitionGlow = null;
-    setRecognitionBusy(button, false);
-  }
-}
 function applyHearingRecognition(data, owner) {
   const item = data.item || {};
   const previous = owner.hearingRecognitionMatch;
@@ -854,35 +892,12 @@ function hearingRecognitionSummary(data) {
     <br>机构：${esc(item.court || '-')}
     ${files ? `<br>文件：${files}` : ''}`;
 }
-async function recognizePreservationNotice(agent = '') {
-  if (!requireOnlineAction()) return;
-  const owner = state.editing;
-  const button = $('recognizePreservationBtn');
-  const result = $('preservationNoticeResult');
-  if (owner?.tab !== 'preservations' || !button || button.disabled || !result) return;
-  const form = noticeFormData('preservationNoticeText');
-  setRecognitionBusy(button, true);
-  const isCurrent = currentNoticeDraft(owner, result);
-  result.classList.add('show');
-  result.textContent = `正在使用 ${recognitionAgentNames[agent] || 'DeepSeek V4.1 Flash'} 识别财产保全告知信息…`;
-  try {
-    const data = await api('/api/case-manager/preservations/recognize', { method: 'POST', headers: recognitionHeaders(agent), body: form });
-    if (!isCurrent()) return;
-    for (const draft of [data.item, ...(data.items || [])]) {
-      if (!draft) continue;
-      draft.asset_content = formatPreservationText(draft.asset_content);
-      draft.notes = formatPreservationText(draft.notes);
-    }
-    applyPreservationRecognition(data);
-    result.innerHTML = preservationRecognitionSummary(data);
-    toast('已识别并填入财产保全信息，请核对后保存');
-  } catch (e) {
-    if (isCurrent()) result.innerHTML = `<strong>识别失败</strong><br>${esc(e.message)}`;
-  } finally {
-    setRecognitionBusy(button, false);
-  }
-}
 function applyPreservationRecognition(data) {
+  for (const draft of [data.item, ...(data.items || [])]) {
+    if (!draft) continue;
+    draft.asset_content = formatPreservationText(draft.asset_content);
+    draft.notes = formatPreservationText(draft.notes);
+  }
   const item = data.item || {};
   if (item.case_id) {
     setNamedValue('case_id', item.case_id);
@@ -1160,8 +1175,11 @@ function attachRelatedCasePicker() {
   if (!input) return;
   const hidden = input.closest('.case-picker').querySelector('[name=case_id]');
   ApexCasePicker.attach({ input, menu: $('caseLookupResults'), request: api, value: hidden.value,
-    onInput: () => { hidden.value = ''; syncPreservationRenewalCase(0); },
-    onSelect: item => selectExistingCase(Number(item.id)).catch(error => toast(error.message)) });
+    onInput: () => { hidden.removeAttribute('data-recognized'); hidden.value = ''; syncPreservationRenewalCase(0); },
+    onSelect: item => {
+      hidden.removeAttribute('data-recognized');
+      return selectExistingCase(Number(item.id)).catch(error => toast(error.message));
+    } });
 }
 function setNamedValue(name, value, overwrite = true) {
   const el = $('drawerBody').querySelector(`[name="${name}"]`);

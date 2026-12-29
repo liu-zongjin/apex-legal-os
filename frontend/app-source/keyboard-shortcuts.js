@@ -523,6 +523,7 @@ function handleKeydown(e) {
   if (e.code === 'KeyR' && (e.metaKey || e.ctrlKey) && e.altKey) {
     e.preventDefault();
     e.stopPropagation();
+    if (window.stellaPrepareEditorReload?.() === false) return;
     saveTabsState();
     flushAllArticleReadPositions();
     const url = new URL(location.href);

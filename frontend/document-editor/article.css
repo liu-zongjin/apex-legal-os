@@ -14,106 +14,6 @@
   --well: color-mix(in srgb, var(--apex-text-secondary) 10%, var(--apex-surface-solid));
   --paper-shadow: 0 0 0 1px var(--apex-border-subtle), 0 4px 24px rgb(0 0 0 / .24);
 }
-.article-mode header.bar {
-  padding: var(--apex-space-2) var(--apex-space-4);
-  gap: var(--apex-space-2);
-  background: var(--surface);
-}
-.article-mode header .brand {
-  width: 32px;
-  height: 32px;
-  justify-content: center;
-  background: var(--kb-theme-soft);
-  border-radius: var(--apex-radius-md);
-}
-.article-mode #article-title {
-  flex: 1;
-  min-width: 0;
-  height: 32px;
-  padding-inline: var(--apex-space-2);
-  box-sizing: border-box;
-  color: var(--ink);
-  background: transparent;
-  font: 600 15px/1.4 var(--apex-font-sans);
-  text-overflow: ellipsis;
-  border: 1px solid transparent;
-  border-radius: var(--apex-radius-md);
-  caret-color: var(--kb-theme-ink);
-}
-.article-mode #article-title:hover { background: var(--well); }
-.article-mode #article-title:focus {
-  background: var(--surface);
-  border-color: var(--kb-theme-line);
-  outline: 2px solid var(--kb-theme-line);
-}
-.article-mode #dirty {
-  display: flex;
-  align-items: center;
-  gap: var(--apex-space-1);
-  font-variant-numeric: tabular-nums;
-}
-.article-mode #dirty:not(:empty)::before {
-  content: '';
-  width: 14px;
-  height: 14px;
-  background: currentColor;
-  --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='black' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='9' r='7.2'/%3E%3Cpath d='m5.8 9 2.2 2.3 4.4-4.6'/%3E%3C/svg%3E");
-  -webkit-mask: var(--check) center / contain no-repeat;
-  mask: var(--check) center / contain no-repeat;
-}
-.article-mode #dirty.unsaved::before {
-  width: 7px;
-  height: 7px;
-  margin-inline: 3.5px;
-  border-radius: 50%;
-  -webkit-mask: none;
-  mask: none;
-}
-.article-mode header.bar button {
-  flex: none;
-  color: var(--tool-ink);
-  border-radius: var(--apex-radius-md);
-  gap: 6px;
-  transition: background-color var(--apex-duration-fast), color var(--apex-duration-fast);
-}
-.article-mode header.bar button:hover,
-.article-mode header.bar button[aria-expanded=true] {
-  background: var(--tool-hover);
-  color: var(--ink);
-}
-.article-mode header #image-note {
-  color: var(--tool-ink);
-  font-size: 12px;
-  background: transparent;
-  padding-inline: 6px;
-}
-.article-mode header #image-note:is(:hover,[aria-expanded=true]) {
-  color: var(--kb-theme-ink);
-  background: var(--kb-theme-soft);
-}
-.article-mode #article-zoom {
-  padding: 2px;
-  background: var(--well);
-  border-radius: var(--apex-radius-lg);
-  margin-inline: var(--apex-space-1) var(--apex-space-2);
-}
-.article-mode #article-zoom button { height: 28px; color: var(--tool-ink); }
-.article-mode #article-zoom button:is(:hover,[aria-pressed=true]) {
-  color: var(--kb-theme-ink);
-  background: var(--surface);
-  box-shadow: var(--apex-shadow-sm);
-}
-.article-mode #article-zoom #zoom-value { font-size: 13px; font-weight: 550; }
-.article-mode header #save {
-  padding-inline: var(--apex-space-4);
-  background: var(--kb-theme-gradient);
-  border-radius: var(--apex-radius-xl);
-  color: white;
-  box-shadow: inset 0 1px rgb(255 255 255 / .14), var(--apex-shadow-sm);
-}
-.article-mode header #save:hover { background: var(--kb-theme-hover); }
-.article-mode header #save:active { box-shadow: inset 0 2px 5px rgb(0 0 0 / .18); }
-.article-mode header #close { border-radius: 50%; margin-left: var(--apex-space-1); }
 .article-mode :is(#retention,#shelf,.doc-quick-format,#local-fonts) {
   box-sizing: border-box;
   background: var(--apex-surface);
@@ -126,7 +26,7 @@
 .article-mode #retention {
   position: absolute;
   top: 100%;
-  left: clamp(12px, var(--note-x) - 150px, 100% - 312px);
+  left: clamp(12px, var(--trigger-x) - 150px, 100% - 312px);
   width: min(300px, calc(100% - 24px));
   padding: var(--apex-space-3);
   white-space: normal;
@@ -319,28 +219,11 @@
   background: var(--kb-theme-soft);
   font-weight: 600;
 }
-@media (max-width: 1030px) {
-  .article-mode #article-actions { padding: var(--apex-space-1); border-radius: var(--apex-radius-lg); }
-  .article-mode #article-actions button { padding-inline: var(--apex-space-3); height: 36px; }
-}
-@media (max-width: 805px) {
-  .article-mode header #image-note span,.article-mode header .brand { display: none; }
-  .article-mode header.bar { gap: var(--apex-space-1); padding-inline: var(--apex-space-2); }
-  .article-mode header #save { padding-inline: var(--apex-space-3); }
-  .article-mode #article-title { font-size: 14px; }
-}
 @media (max-width: 660px) {
-  .article-mode header.bar { flex-wrap: wrap; }
-  .article-mode header .tools { flex-basis: 100%; }
-  .article-mode #article-more span { display: none; }
-  .article-mode #article-zoom { margin: 0 auto 0 0; }
   .article-mode .docx-editor > div > div:has(> .docx-toolbar) {
     padding-inline: var(--apex-space-2) !important;
   }
   .article-mode .docx-toolbar__separator { margin-inline: var(--apex-space-1); }
-}
-@media (max-width: 380px) {
-  .article-mode header .tools { gap: 0; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .article-mode :is(#shelf,#retention,.doc-quick-format,#local-fonts) { background: var(--surface); }

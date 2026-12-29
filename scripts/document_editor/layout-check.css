@@ -1,0 +1,32 @@
+/* Only an explicit request expands this strip. Keep the paper visible and
+   scroll long page lists independently of the editing surface. */
+#layout-report{
+  flex:none;box-sizing:border-box;max-height:min(200px,26dvh);overflow:auto;
+  overscroll-behavior:contain;background:var(--surface);color:var(--ink);
+  border-top:1px solid var(--line);padding:0 18px 8px;
+  font:13px/1.5 var(--apex-font-sans);font-variant-numeric:tabular-nums
+}
+#layout-report .lc-header,#layout-report .lc-row{
+  display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:8px;padding:4px 0
+}
+#layout-report .lc-header{position:sticky;top:0;background:var(--surface);padding-top:8px}
+#layout-report .lc-row{border-top:1px solid var(--line)}
+#layout-report b{font-weight:550;min-width:60px}
+#layout-report p{color:var(--muted);font-size:12px;margin:0 0 6px}
+#layout-report button{
+  font:inherit;color:var(--kb-theme-ink,var(--accent));background:var(--soft);
+  border:none;border-radius:7px;padding:4px 9px;cursor:pointer
+}
+#layout-report button:hover{background:var(--kb-theme-soft)}
+#layout-report button:focus-visible{outline:2px solid var(--accent)}
+#paper-tools #word-layout[data-warning],#paper-tools #word-layout[aria-expanded=true]{
+  color:var(--kb-theme-ink,var(--accent));background:var(--kb-theme-soft)
+}
+#paper-tools #word-layout::after{content:'⌃';margin-inline-start:5px}
+#paper-tools #word-layout[aria-expanded=true]::after{content:'⌄'}
+@media(max-width:680px){
+  #layout-report{padding-inline:10px}
+  #layout-report .lc-header,#layout-report .lc-row{grid-template-columns:1fr auto auto;gap:4px}
+  #layout-report span{grid-area:2/1/3/-1}
+  #layout-report .lc-header{position:static}
+}

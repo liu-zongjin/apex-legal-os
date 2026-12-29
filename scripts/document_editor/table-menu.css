@@ -1,0 +1,33 @@
+/* The editor supplies keyboard and hover state. Override its viewport-only
+   inline placement to keep flyouts inside the usable document height. */
+.docx-contextmenu .wr-table-submenu > .docx-menubar__submenu-panel {
+  box-sizing: border-box;
+  position: fixed;
+  inset: auto;
+  left: var(--flyout-x) !important;
+  top: var(--flyout-y) !important;
+  margin: 0;
+  width: min(218px, 100vw - 12px);
+  min-width: 0;
+  max-height: var(--context-room, calc(100dvh - 12px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  font: inherit;
+  color: inherit;
+  background: var(--apex-surface-solid);
+  border: 1px solid var(--apex-border-subtle);
+  border-radius: var(--apex-radius-md);
+  box-shadow: var(--apex-shadow-float);
+}
+.docx-contextmenu .wr-table-submenu [data-offscreen] {
+  visibility: hidden;
+}
+.docx-contextmenu .wr-table-submenu > .docx-menubar__item[data-open] {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+}
+.docx-contextmenu .wr-table-submenu [data-opens-left] .docx-menubar__item-caret {
+  transform: rotate(180deg);
+}

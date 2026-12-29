@@ -138,14 +138,14 @@ class NoticeCaseMatcher:
         winner.pop("_match_score", None)
         return winner
 
-    def by_source_text(self, text: str) -> Optional[Dict[str, Any]]:
+    def by_source_text(self, text: str, *, reference: str = "") -> Optional[Dict[str, Any]]:
         from .case_text_matching import match_case_text
         with self.get_db() as conn:
             rows = conn.execute("""SELECT c.id AS case_id, c.title, c.case_type,
                 c.court_contact, c.party_contact, p.name AS party_name
                 FROM case_manager_cases c LEFT JOIN case_manager_parties p ON p.case_id=c.id
                 WHERE COALESCE(c.source_status, 'active')='active'""").fetchall()
-        matched = match_case_text(text, [row_dict(row) for row in rows])
+        matched = match_case_text(text, [row_dict(row) for row in rows], reference=reference)
         return {key: matched.get(key) for key in
                 ('case_id', 'title', 'case_type', 'court_contact', 'party_contact')} if matched else None
 

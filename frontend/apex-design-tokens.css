@@ -32,6 +32,17 @@
   --apex-ease: cubic-bezier(.2, .8, .2, 1);
 }
 
+/* A restored heading or reading pane is a location, not an active control.
+   Leave focus, scroll keys, validation and every keyboard focus rule intact. */
+:root[data-apex-focus="passive"] :is(
+  main, section, article, aside, nav, header, footer, dialog, div, ol, ul, h1, h2, h3, h4, h5, h6
+)[tabindex]:focus:is(
+  [role="region"], [role="document"], [role="status"], [role="dialog"], [role="heading"],
+  [tabindex="-1"]:not([role]), .mn-scroll, .apex-preview-stage, .tab-article-body-text
+):not([contenteditable], [aria-invalid="true"], [aria-haspopup], [aria-expanded], [aria-pressed]) {
+  outline-style: none;
+}
+
 /* Solid actions carry white labels. Text, focus and tints use a lighter
    foreground in dark mode. Palette choices never set the page surface. */
 :root,

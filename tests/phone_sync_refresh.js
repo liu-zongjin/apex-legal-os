@@ -5,6 +5,26 @@ const vm = require('node:vm');
 const script = fs.readFileSync('frontend/phone-sync-refresh.js', 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+async function checkOfflineNavigation() {
+  const origin = 'https://computer.local:18867';
+  let handle;
+  vm.runInNewContext(fs.readFileSync('frontend/phone-offline-sw.js', 'utf8'), {
+    self: { location: { origin }, addEventListener(name, fn) { if (name === 'fetch') handle = fn; } },
+    URL, AbortController, setTimeout, clearTimeout,
+    fetch: async () => { throw new TypeError('unreachable'); },
+    caches: { open: async () => ({ match: path => path }) },
+  });
+  function navigate(path) {
+    let response;
+    handle({ request: { method: 'GET', mode: 'navigate', destination: 'document', url: origin + path },
+      respondWith(value) { response = value; } });
+    return response;
+  }
+  assert.equal(await navigate('/'), '/phone-offline');
+  assert.equal(await navigate('/case-manager?case_id=7'), '/phone-offline');
+  assert.equal(navigate('/?phone-check=1'), undefined, 'a manual check goes directly to the network');
+}
+
 function fixture({ host = '127.0.0.1', phone = false, embedded = false } = {}) {
   const requests = [], events = [], timers = new Map();
   const window = new EventTarget();
@@ -51,6 +71,7 @@ function fixture({ host = '127.0.0.1', phone = false, embedded = false } = {}) {
 }
 
 async function run() {
+  await checkOfflineNavigation();
   assert.equal(fixture({ host: 'private.example.test' }).requests.length, 0);
   const desktop = fixture();
   assert.equal(desktop.requests[0].headers['X-Stella-Desktop'], '1');
@@ -117,14 +138,14 @@ async function run() {
   const current = () => mobile.requests.at(-1);
   const cursor = '/api/phone-sync/changes?since=test%3A8';
   assert.equal(current().url, cursor);
-  for (const [target, type] of [[mobile.window, 'online'], [mobile.window.navigator.connection, 'change'],
+  for (const [target, type] of [[mobile.window, 'offline'], [mobile.window, 'online'], [mobile.window.navigator.connection, 'change'],
                                  [mobile.document, 'visibilitychange']]) {
     const held = current();
     target.dispatchEvent(new Event(type));
     await settle();
     assert.ok(held.signal.aborted, 'replace the stale request on a network change or foreground return');
     assert.equal(current().url, cursor + '&immediate=1');
-    assert.deepEqual([...mobile.timers.values()], [5000], 'only the new connection check is active');
+    assert.deepEqual([...mobile.timers.values()], [15000], 'only the new connection check is active');
     assert.deepEqual(sync, [''], 'aborted polls do not mark the phone offline');
   }
   mobile.document.hidden = true;
@@ -143,6 +164,7 @@ async function run() {
     assert.equal(mobile.timers.size, 1);
     assert.ok([...mobile.timers.values()][0] <= 4000, 'phone reconnection stays responsive');
     await mobile.tick();
+    assert.deepEqual([...mobile.timers.values()], [15000], 'a retry keeps the full connection timeout');
   }
   current().answer({ enabled: true, revision: 'test:9', areas: ['cases'] });
   await settle();

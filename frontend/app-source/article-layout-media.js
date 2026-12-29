@@ -1,8 +1,9 @@
-// Web layout only. Match occurrences, not URLs: one picture may also be
-// embedded in a figure or data table where it must remain untouched.
-const layoutProtectedMedia = 'figure,figcaption,caption,a,li,blockquote,pre,code,mark,dl,[data-web-anchor],'
+// Automatic suggestions are limited to web imports. Manual choices refer to
+// an occurrence, since a second copy can be part of a figure or data table.
+const layoutProtectedContent = 'figure,figcaption,caption,li,blockquote,pre,code,mark,dl,[data-web-anchor],'
   + '.body-web-toc,.body-web-toc-entry,.body-toc-entry,.pdf-page,.pdf-page-gallery,'
   + '[class*="chart" i],[class*="diagram" i],[class*="legend" i],[class*="caption" i],[class*="graph-" i]';
+const layoutProtectedMedia = 'a,' + layoutProtectedContent;
 
 function articleLayoutPainted(node) {
   const color = node.style.backgroundColor;
@@ -39,10 +40,12 @@ function articleLayoutPhotoContext(images, text, title, item) {
   const row = image.closest('p,h1,h2,h3,h4,h5,h6,td,.body-web-block');
   const label = image.alt.trim();
   const source = image.dataset.original || image.getAttribute('src') || '';
-  if (image.closest(layoutProtectedMedia) || (table && !articleLayoutCoverTable(table))
-      || (row && (row.textContent.trim() || row.querySelectorAll('img').length !== 1 || row.querySelector('[data-web-anchor],a,input')))
-      || image.title || !/^(?:图片|图像|image|photo|配图|封面(?:图)?|题图|装饰图|背景图)?$/i.test(label)
-      || /(?:\/api\/article-images\/|\/pdf-preview|chart|diagram|figure|screenshot|示意图|图表|截图|[.=/](?:gif|svg)\b)/i.test(source)
+  const link = image.closest('a');
+  if (image.closest(layoutProtectedContent) || (table && !articleLayoutCoverTable(table))
+      || (row && (row.textContent.trim() || row.querySelectorAll('img').length !== 1 || row.querySelector('[data-web-anchor],input')
+        || [...row.querySelectorAll('a')].some(a => a !== link)))
+      || image.title || !/^(?:图片|图像|image|photo|配图|封面(?:图)?|题图|装饰图|背景图|动图|装饰动图|分[隔割]线)?$/i.test(label)
+      || /(?:\/api\/article-images\/|\/pdf-preview|chart|diagram|figure|screenshot|示意图|图表|截图|[.=/]svg\b)/i.test(source)
       || images[index-1]?.offset === offset || images[index+1]?.offset === offset) return null;
 
   const before = text.slice(Math.max(0, offset - 120), offset);
@@ -53,6 +56,26 @@ function articleLayoutPhotoContext(images, text, title, item) {
   if (reference.test(before) || reference.test(after) || /(?:如下|请看|详见)[：:]?$/.test(before)
       || /(?:摄影|图集|图解|图说|图示|示意图|现场勘查|照片|画册|图片证据)/.test(title)) return null;
 
+  const animation = /(?:[.=/]|mmbiz_)gif\b/i.test(source);
+  const interaction = index === images.length - 1 && offset > 240 && !after
+    && /(?:全文完|欢迎分享到朋友圈|欢迎转发).{0,48}(?:点赞.{0,12}在看|在看.{0,12}点赞).{0,12}$/.test(before);
+  if (link) {
+    // The only eligible link is a stand-alone WeChat banner after both
+    // the closing line and the engagement prompt, never a source link.
+    if (table || !row || !row.contains(link) || !interaction || animation || link.textContent.trim()
+        || !/^https?:\/\/mp\.weixin\.qq\.com\/s[/?]/i.test(link.href)
+        || !/^https?:\/\/mmbiz\.qpic\.cn\//i.test(source)) return null;
+    return {before, after, position:'文末推广横幅', banner:true};
+  }
+  if (animation) {
+    const intro = index === 0 && offset < 140 && text.length > 260
+      && (/(?:来源[：:]|作者[：:]|仅供(?:学习|交流|参考)|侵立删)/.test(before)
+        || (!offset && /^(?:【?(?:裁判要旨|基本案情|关键词|摘要|引言|前言)|一[、.．]|第一(?:章|节|部分))/.test(after)));
+    const labelled = /^(?:装饰动?图|分[隔割]线)$/.test(label);
+    if (table
+        || /(?:动图|动画|演示|图解|示意|证据材料|证据[一二三四五六七八九十0-9：:]|视频)/.test(before + after + title)) return null;
+    return {before, after, position:intro || interaction || labelled ? '装饰动图' : '', animation:true};
+  }
   const cover = index === 0 && text.length > 260 && (
     (offset < 140 && (table || /(?:^|[。！？】/])一[、.．]|第一(?:章|节|部分)|引言|前言/.test(after)
       || (after.length >= 12 && title.replace(/\s/g, '').includes(after.slice(0,12)))))
@@ -86,8 +109,24 @@ function articleLayoutHasAxes(pixels, width, height) {
   return false;
 }
 
-// Flat palettes, pale documents, line art and transparency stay put.
-function articleLayoutPhotoSample(image) {
+// A separator can have a motif in the center and a hairline on either
+// side. GIF canvas reads can also return an entirely transparent first
+// frame. Only accept that case for especially narrow strips at a known
+// boundary. Keep the original animation available for visual review.
+function articleLayoutDivider(pixels, ratio) {
+  let ink = 0, outside = 0;
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 256; x++) {
+      const i = (y * 256 + x) * 4;
+      if (pixels[i+3] < 20 || Math.min(pixels[i], pixels[i+1], pixels[i+2]) > 240) continue;
+      ink++;
+      if ((x < 100 || x >= 156) && (y < 13 || y >= 19)) outside++;
+    }
+  }
+  return ink ? ink < pixels.length / 24 && outside < 8 : ratio >= 8;
+}
+
+function articleLayoutPhotoSample(image, animation, banner) {
   const width = image.naturalWidth, height = image.naturalHeight;
   if (!image.complete || !width || !height) return null;
   const canvas = document.createElement('canvas');
@@ -100,6 +139,10 @@ function articleLayoutPhotoSample(image) {
     return ctx.getImageData(0, 0, w, h).data;
   }
   try {
+    if (animation) {
+      if (width < 200 || width / height < 5 || !articleLayoutDivider(draw(256, 32), width / height)) return null;
+      return {animation:true, thumbnail:image.getAttribute('src')};
+    }
     // Use two passes. A single large reduction aliases dense cityscapes
     // into high-contrast edges, with different results in WebKit and Chromium.
     const detail = draw(256, 192);
@@ -127,7 +170,9 @@ function articleLayoutPhotoSample(image) {
     // alone can erase hairlines and small differences in a diagram.
     const solid = colors === 1 && width * height <= 1500000 && Math.max(width,height) <= 4096
       && draw(width,height).every((value, i, all) => value === all[i % 4]);
-    if (!solid && (Math.min(width,height) < 180 || Math.max(width/height,height/width) > 2.4
+    if (banner) {
+      if (width < 480 || height < 96 || width / height < 2.5 || white > count * .16 || colors < 32) return null;
+    } else if (!solid && (Math.min(width,height) < 180 || Math.max(width/height,height/width) > 2.4
         || colors < 115 || peak > count * .38 || flat > count * .56
         || white > count * .16 || sharp > count * .055)) return null;
     const scale = Math.min(1, 512 / Math.max(width,height));
@@ -144,12 +189,13 @@ function articleLayoutPhotoSample(image) {
   }
 }
 
-async function prepareArticleLayoutMedia(root, title, stopped, previous) {
+async function prepareArticleLayoutMedia(root, title, stopped, previous, automatic = true) {
   const {text, images} = articleLayoutMediaPositions(root);
   const photos = [];
-  const media = {sources:images.map(({image}) => image.getAttribute('src')), photos, decorations:0, trim:previous?.trim ?? true};
+  const media = {sources:images.map(({image}) => image.getAttribute('src')), photos, automatic,
+    decorations:0, trim:previous?.trim ?? true};
   const possible = [];
-  for (const item of images) {
+  if (automatic) for (const item of images) {
     const context = articleLayoutPhotoContext(images, text, title, item);
     if (context && (possible.length < 23 || item.index === images.length - 1)) possible.push({...item, ...context});
   }
@@ -163,14 +209,29 @@ async function prepareArticleLayoutMedia(root, title, stopped, previous) {
     ]);
     clearTimeout(timer);
   }
-  for (const {image, index, before, after, position} of possible) {
+  for (const {image, index, before, after, position, animation, banner} of possible) {
     if (stopped()) break;
-    const sample = articleLayoutPhotoSample(image);
+    // An ambiguous, stand-alone GIF remains in the text. Offer a manual
+    // choice even when a static first frame cannot establish its purpose.
+    const sample = animation && !position ? null : articleLayoutPhotoSample(image, animation, banner);
+    if (animation && !sample && image.naturalWidth) {
+      const choice = previous?.photos.find(item => item.index === index);
+      photos.push({index, animation:true, thumbnail:image.getAttribute('src'), reason:'动图', remove:choice?.remove ?? false});
+      continue;
+    }
     if (!sample) continue;
     const reason = sample.solid ? '纯色图片' : position;
     const choice = previous?.photos.find(item => item.index === index);
     photos.push({index, before, after, ...sample, cover:!!image.closest('table'),
       reason:choice?.reason || reason || '正文配图', remove:choice?.remove ?? !!reason});
+  }
+  // A retry can encounter a missing or slow image. Preserve the user's
+  // decision on the same source, including images outside the sample limit.
+  for (const item of previous?.photos || []) {
+    if (!item.manual) continue;
+    const photo = photos.find(photo => photo.index === item.index);
+    if (photo) photo.manual = true;
+    else photos.push({...item});
   }
   return media;
 }
@@ -201,8 +262,18 @@ function cleanArticleLayoutMedia(root, media) {
         } else table.replaceWith(paragraph);
       }
     }
-    if (remove.has(index)) image.remove();
+    if (remove.has(index)) {
+      // Remove empty emphasis and link wrappers with this occurrence only.
+      let node = image;
+      while (node.parentElement.matches('a,span,strong,b,em,i,u,p,h1,h2,h3,h4,h5,h6,figure')
+          && node.parentElement.childElementCount === 1 && !node.parentElement.textContent.trim()
+          && !node.parentElement.hasAttribute('data-web-anchor')) node = node.parentElement;
+      node.remove();
+    }
   }
+  media.retained = images.flatMap((image, i) => remove.has(i) ? [] : [i]);
+  media.expected = media.retained.map(index => media.sources[index]);
+  if (!media.automatic) return;
   // Empty color stripes often sit several levels below a wrapper with fixed
   // height or a border. Collapse only whitespace-only branches, inside out.
   const protect = 'table,' + layoutProtectedMedia;
@@ -221,7 +292,82 @@ function cleanArticleLayoutMedia(root, media) {
     if (media.trim || !painted) node.remove();
   }
   media.decorations = decorations;
-  media.expected = media.sources.filter((src, i) => !remove.has(i));
+}
+
+// The image action lives outside the document. Only the disposable preview
+// receives keyboard and pointer targets; no event handlers go into HTML.
+function markArticleLayoutImages(view, media) {
+  view.querySelectorAll('img').forEach((image, i) => {
+    const index = media.retained[i];
+    image.dataset.layoutImage = index;
+    image.tabIndex = 0;
+    image.setAttribute('role', 'button');
+    image.setAttribute('aria-label', '选择第 ' + (index + 1) + ' 张图片' + (image.alt ? '，' + image.alt : ''));
+    image.setAttribute('aria-expanded', 'false');
+    image.title = '点选可移除图片';
+  });
+}
+
+function bindArticleLayoutImagePicker(dialog, preview, remove) {
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.dataset.removeImage = '';
+  action.textContent = '移除图片';
+  action.hidden = true;
+  dialog.append(action);
+  let selected;
+  let position;
+  function dismiss(restoreFocus = false) {
+    if (!selected) return false;
+    const image = selected;
+    selected.setAttribute('aria-expanded', 'false');
+    selected = null;
+    action.hidden = true;
+    if (restoreFocus === true) image.focus({preventScroll:true});
+    return true;
+  }
+  function choose(event) {
+    const image = event.target.closest('img[data-layout-image]');
+    if (!image || dialog.querySelector('[data-cancel]').disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dismiss();
+    selected = image;
+    selected.setAttribute('aria-expanded', 'true');
+    action.hidden = false;
+    const frame = dialog.getBoundingClientRect();
+    position = image.getBoundingClientRect();
+    const viewport = preview.parentElement.getBoundingClientRect();
+    const x = event.clientX || Math.min(position.right, viewport.right) - action.offsetWidth;
+    const y = event.clientY || Math.max(position.top, viewport.top);
+    action.style.left = Math.max(8, Math.min(x - frame.left + 8, frame.width - action.offsetWidth - 8)) + 'px';
+    action.style.top = Math.max(viewport.top, Math.min(y + 8, viewport.bottom - action.offsetHeight - 8)) - frame.top + 'px';
+    action.focus({preventScroll:true});
+  }
+  preview.addEventListener('click', choose);
+  preview.addEventListener('contextmenu', choose);
+  preview.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'ContextMenu') choose(event);
+  });
+  dialog.addEventListener('pointerdown', event => { if (event.target !== action) dismiss(); });
+  // WebKit can refocus the dialog itself between a button press and click.
+  dialog.addEventListener('focusin', event => {
+    if (event.target !== action && event.target !== dialog) dismiss();
+  });
+  preview.parentElement.addEventListener('scroll', () => {
+    // Keyboard focus can deliver a queued scroll that has already happened.
+    if (!selected) return;
+    const box = selected.getBoundingClientRect();
+    if (box.top !== position.top || box.left !== position.left) dismiss();
+  }, true);
+  action.onclick = () => {
+    if (!selected || !preview.contains(selected)) return;
+    const index = Number(selected.dataset.layoutImage);
+    dismiss();
+    remove(index);
+    preview.focus({preventScroll:true});
+  };
+  return dismiss;
 }
 
 // Keep choices in the dialog, never on article nodes. Both layout versions
@@ -245,18 +391,21 @@ function bindArticleLayoutMedia(dialog, media, articleId, changed, stopped) {
     update();
   };
   toggle.textContent = '核对配图';
-  toggle.hidden = !media.photos.length;
-  paint.hidden = !media.decorations;
   function update() {
     const removed = media.photos.filter(item => item.remove);
     const count = removed.length;
+    const animations = removed.filter(item => item.animation).length;
+    toggle.hidden = !media.photos.length;
     summary.textContent = [media.decorations && (media.trim ? '已清理装饰色块' : '已保留装饰色块'),
-      media.photos.length && (count ? '拟移除 ' + count + ' 张配图' : '配图全部保留')].filter(Boolean).join(' · ');
+      media.sources.length && (count ? '拟移除 ' + count + ' 张配图' : '点选正文图片可移除'),
+      animations && '含 ' + animations + ' 张动图'].filter(Boolean).join(' · ');
+    paint.hidden = !media.decorations;
     paint.textContent = media.trim ? '保留色块' : '清理色块';
-    keepAll.hidden = !count || media.photos.length < 2;
+    keepAll.hidden = !count;
+    keepAll.textContent = count === 1 ? '恢复图片' : '保留全部配图';
     toggle.replaceChildren();
     if (list.hidden) {
-      for (const item of removed.slice(0,3)) {
+      for (const item of removed.filter(item => !item.animation && !item.localOnly).slice(0,3)) {
         const thumbnail = document.createElement('img');
         thumbnail.src = item.thumbnail;
         thumbnail.alt = '';
@@ -283,20 +432,22 @@ function bindArticleLayoutMedia(dialog, media, articleId, changed, stopped) {
   };
   const hint = document.createElement('p');
   hint.textContent = '图表和有图注的图片优先保留。点「AI 判断」会将该图的缩略图、标题及相邻文字发送给摘要模型。';
-  hint.hidden = media.photos.every(item => item.solid);
+  hint.hidden = media.photos.every(item => item.solid || item.animation || item.localOnly);
   list.appendChild(hint);
-  for (const item of media.photos) {
+  function addCard(item) {
     const card = document.createElement('div');
     card.className = 'layout-photo';
     card.innerHTML = '<img><div><strong></strong><small></small></div><button type="button" data-photo-check>AI 判断</button><button type="button" data-photo-toggle></button>';
     const thumb = card.querySelector('img');
-    thumb.src = item.thumbnail;
+    thumb.referrerPolicy = 'no-referrer';
+    if (item.thumbnail) thumb.src = item.thumbnail;
     thumb.alt = '原文第 ' + (item.index + 1) + ' 张图';
     const label = card.querySelector('strong');
     const button = card.querySelector('[data-photo-toggle]');
     const check = card.querySelector('[data-photo-check]');
     checks.push(check);
-    check.hidden = item.solid;
+    // Only thumbnails from the photo sampler can be sent for AI review.
+    check.hidden = item.solid || item.animation || item.localOnly;
     check.setAttribute('aria-label', 'AI 判断第 ' + (item.index + 1) + ' 张图');
     items.push({item, card, label, button});
     button.onclick = () => {
@@ -305,7 +456,7 @@ function bindArticleLayoutMedia(dialog, media, articleId, changed, stopped) {
       change();
     };
     check.onclick = async () => {
-      if (media.busy) return;
+      if (media.busy || check.hidden) return;
       media.busy = true;
       dialog.querySelector('[data-apply]').disabled = true;
       checks.forEach(b => b.disabled = true);
@@ -338,5 +489,18 @@ function bindArticleLayoutMedia(dialog, media, articleId, changed, stopped) {
     };
     list.appendChild(card);
   }
+  for (const item of media.photos) addCard(item);
+  media.removeImage = index => {
+    if (stopped()) return;
+    let item = media.photos.find(photo => photo.index === index);
+    if (!item) {
+      // Do not preload every image in a long article into the review list.
+      item = {index, localOnly:true, thumbnail:media.sources[index], reason:'手动选择'};
+      media.photos.push(item);
+      addCard(item);
+    }
+    item.remove = item.manual = true;
+    change();
+  };
   update();
 }

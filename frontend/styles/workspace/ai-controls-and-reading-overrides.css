@@ -516,22 +516,52 @@ div.body-ai-flow:is(.body-web-import,.body-web-block) {
   font-family: inherit !important; white-space: normal !important;
 }
 :is(.article-layout-preview,.tab-article-detail,.detail-body) .body-ai-layout:is(h2,h3) {
-  margin: 1.55em 0 .65em; font-weight: 700; line-height: 1.55; color: inherit;
-  text-align: start; text-indent: 0; text-wrap: pretty; font-size: 1.2em;
+  margin: 1.55em 0 .65em; font-weight: 700; line-height: 1.5; color: inherit;
+  text-align: start; text-indent: 0; text-wrap: balance; font-size: 1.25em;
 }
 :is(.article-layout-preview,.tab-article-detail,.detail-body) h3.body-ai-layout {
-  margin-top: 1.2em; font-size: 1.065em; color: var(--kb-theme-ink);
+  margin-top: 1.35em; font-size: 1.125em; color: var(--kb-theme-ink);
 }
-.body-ai-layout:is(h2,h3) :is(span, font, b, strong):not([style*="background"]) {
+.body-ai-layout:is(h2,h3) :is(span, font, b, strong):not([style*="background"]),
+.body-ai-layout:is(.body-ai-caption,.body-ai-source,.body-ai-closing) :is(span,b,strong,i,em):not(.note-anchor) {
   color: inherit !important; font-weight: inherit !important;
 }
-:is(.article-layout-preview,.tab-article-detail,.detail-body) h2.body-ai-layout:first-child:has(+ .body-ai-caption) {
-  text-align: center; margin-top: 0; font-size: 1.4em;
+.body-ai-layout .body-ai-label {
+  color: var(--kb-theme-ink) !important; background: transparent !important; font-weight: 700 !important;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) h2.body-ai-layout:has(+ .body-ai-caption) {
+  text-align: center; margin-block: 1.2em .45em; font-size: 1.4em;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) h2.body-ai-layout:first-child {
+  margin-top: 0;
 }
 :is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-layout:is(.body-ai-caption,.body-ai-meta) {
   font-size: .875em; color: var(--apex-text-secondary); text-indent: 0; text-align: center; line-height: 1.6;
 }
 :is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-layout.body-ai-meta { text-align: end; }
+:is(.article-layout-preview,.tab-article-detail,.detail-body) h2.body-ai-layout + p.body-ai-caption {
+  text-wrap: balance; font-size: .97em; line-height: 1.65; color: var(--kb-theme-ink);
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-meta:is(.body-ai-source,.body-ai-case-info,.body-ai-reference) {
+  text-align: start; text-wrap: pretty;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-meta.body-ai-case-info {
+  margin-block: 1.2em 0; padding-block: .8em; border-block: 1px solid var(--border);
+  word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-meta.body-ai-reference {
+  margin-block: .55em; line-height: 1.75;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-meta.body-ai-keywords {
+  margin-block: 1em 1.5em; text-align: center; word-spacing: .25em;
+}
+:is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-meta.body-ai-closing {
+  margin: 0; text-align: center; line-height: 1.65;
+}
+.body-ai-closing :is(span,b,strong):not(.note-anchor) {
+  text-decoration: none !important; background: transparent !important; display: inline !important;
+}
+.body-ai-source :is(span,strong,i,em) { font-style: normal !important; }
 :is(.article-layout-preview,.tab-article-detail,.detail-body) p.body-ai-layout {
   margin: 0 0 .9em; text-indent: 0; line-height: 1.9; text-align: justify;
 }

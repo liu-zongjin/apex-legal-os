@@ -1,4 +1,5 @@
-import {isComposingKeyEvent} from '@docx-editor.dev/core/editor';
+import {chordLetter,isComposingKeyEvent} from '@docx-editor.dev/core/editor';
+import {tableContextAt} from '@docx-editor.dev/core/layout';
 import {maxFontSizePt} from './font-sizes.js';
 
 const mac = /Mac/.test(navigator.platform);
@@ -27,19 +28,61 @@ export function wordLabels(zh) {
 
 // Use editor commands rather than the clipboard. A capture stays with this
 // document, even across multiple applications. Loading another version resets it.
-export function attachWordShortcuts(editor, mount, host) {
+export function attachWordShortcuts(editor, mount, host, actions) {
   const feedback=document.createElement('div');
   feedback.className='word-format-notice';
   feedback.setAttribute('role','status');
   mount.parentElement.append(feedback);
-  let timer;
+  let timer,frame;
   function hint(message) {
     clearTimeout(timer);
     feedback.textContent=message;
     timer=setTimeout(()=>{feedback.textContent=''}, 2600);
   }
   function inPaper() {
-    return !mount.inert && !!document.activeElement?.closest('#mount .docx-pages');
+    return !mount.closest('[inert]') && !!document.activeElement?.closest('#mount .docx-pages');
+  }
+  function currentTableId(){
+    return editor.getTableCellSelection()?.tableId??editor.getSelectedTable()?.blockId;
+  }
+  function hoveredTable(){
+    // Resolve hover only when the shortcut fires. A cached pointer target can
+    // belong to another page after scrolling, zooming or repagination.
+    const hovered=mount.querySelectorAll('.docx-pages .docx-table-fragment[data-table-id]:hover');
+    if(hovered.length)return hovered[hovered.length-1];
+    // Resize handles paint in a separate layer. Hit-test the visible part of
+    // the divider, just inside the table for the right/bottom outer edges.
+    const handle=mount.querySelector('.docx-table-furniture > :is(.docx-table-divider-handle,.docx-table-edge-handle-right,.docx-table-row-divider-handle):hover');
+    if(!handle)return;
+    const rect=handle.getBoundingClientRect();
+    const clip=(handle.closest('.docx-editor__scroll-container')??mount).getBoundingClientRect();
+    const x=(Math.max(rect.left,clip.left)+Math.min(rect.right,clip.right))/2;
+    const y=(Math.max(rect.top,clip.top)+Math.min(rect.bottom,clip.bottom))/2;
+    return document.elementsFromPoint(x-1,y-1).find(el=>el.matches('.docx-table-fragment[data-table-id]'));
+  }
+  function selectTable(e,take){
+    const fragment=hoveredTable();
+    const target=fragment&&!fragment.closest('.docx-hf:not([data-docx-hf-active]),.docx-page-content[contenteditable="false"]')
+      ?fragment.dataset.tableId:null;
+    const current=currentTableId();
+    if(!current&&!target)return;
+    take();
+    if(e.repeat)return;
+    const retry='请在表格中单击后再全选。';
+    if(target&&target!==current){
+      // The command operates on the caret's table. Anchor it in the hovered
+      // fragment, checking the live layout before changing the selection.
+      const paragraph=fragment.querySelector(':scope > .docx-table-row > .docx-table-cell > .docx-paragraph-fragment[data-paragraph-id]')
+        ??fragment.querySelector('.docx-paragraph-fragment[data-paragraph-id]');
+      const paragraphId=paragraph?.dataset.paragraphId;
+      const surface=editor.surface;
+      if(!surface||!paragraphId||tableContextAt(surface.publishedLayout(),paragraphId)?.tableId!==target)return hint(retry);
+      const pos={paragraphId,offset:0};
+      surface.setSelection({anchor:pos,head:pos},{preventScroll:true,flushPendingInput:true});
+      if(currentTableId()!==target)return hint(retry);
+    }
+    // Select the logical table, including merged cells and rows on other pages.
+    if(!editor.exec({type:'selectTableRegion',region:'table'}).ok)hint(retry);
   }
   function run(command, message) {
     if(!editor.can(command).ok || !editor.exec(command).ok) {
@@ -52,11 +95,31 @@ export function attachWordShortcuts(editor, mount, host) {
     return true;
   }
   if(host)host.alignRight=alignRight;
+  function focusFont(size){
+    const selector=size?'.stella-size input':'.docx-toolbar__font-family-trigger';
+    function open(){
+      const field=Array.from(mount.querySelectorAll(selector)).find(el=>el.offsetWidth&&!el.disabled);
+      if(!field)return false;
+      field.scrollIntoView({block:'nearest',inline:'nearest'});
+      if(size)field.focus({preventScroll:true});
+      else field.click();
+      return true;
+    }
+    if(open())return;
+    // The full font controls mount only when Home is expanded. Keep the
+    // current selection in the paper while React switches ribbon panels.
+    actions.current?.home();
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(()=>{
+      if(inPaper()&&!open())actions.current?.font();
+    });
+  }
   function shortcut(e) {
-    if(e.defaultPrevented || isComposingKeyEvent(e) || e.metaKey===e.ctrlKey || !inPaper() ||
+    if(e.defaultPrevented || e.keyCode===229 || isComposingKeyEvent(e) || e.metaKey===e.ctrlKey || !inPaper() ||
        (!e.metaKey && e.getModifierState?.('AltGraph') && !/^[cv]$/i.test(e.key)) ||
-       e.target.closest?.('input,textarea,[role="menu"]'))return;
-    const key=e.code || 'Key'+e.key.toUpperCase();
+       e.target.closest?.('input,textarea,select,[role="menu"],[role="dialog"]'))return;
+    const letter=chordLetter(e);
+    const key=letter?'Key'+letter.toUpperCase():e.code;
     function take() {
       e.preventDefault();
       e.stopPropagation();
@@ -78,16 +141,19 @@ export function attachWordShortcuts(editor, mount, host) {
     if(e.altKey)return;
     if(e.shiftKey) {
       if(key==='KeyP'||key==='KeyF'){
-        const selector=key==='KeyP'?'.stella-size input':'.docx-toolbar__font-family-trigger';
-        const field=Array.from(mount.querySelectorAll(selector)).find(el=>el.offsetWidth&&!el.disabled);
-        if(!field)return;
         take();
-        if(key==='KeyP')field.focus();
-        else field.click();
+        if(!e.repeat)focusFont(key==='KeyP');
       }
       return;
     }
-    if(key==='KeyR'){
+    if(key==='KeyA'){
+      selectTable(e,take);
+    }else if(key==='KeyD'){
+      // In editable WebKit content Ctrl+D can delete the current selection.
+      // Both desktop modifiers should reach the same non-destructive dialog.
+      take();
+      if(!e.repeat)actions.current?.font();
+    }else if(key==='KeyR'){
       take();
       alignRight();
     }else if(key==='Backslash'){
@@ -107,6 +173,7 @@ export function attachWordShortcuts(editor, mount, host) {
     if(host)delete host.alignRight;
     document.removeEventListener('keydown',shortcut,true);
     clearTimeout(timer);
+    cancelAnimationFrame(frame);
     feedback.remove();
   };
 }

@@ -51,10 +51,10 @@ def check(page):
         if len(parts) != 4 or parts[2] not in grants:
             return route.fulfill(json={"items":[]})
         agent, op = parts[2:]
-        if req.method != "GET":
+        if req.method != "GET" and op!="tasks/history":
             posts.append((agent, op, req.post_data_json if op != "tasks" else None))
         if op in ("settings","check","install","auth","logout","uninstall"):
-            if req.method != "GET":
+            if req.method != "GET" and op!="tasks/history":
                 assert agent == "harness"
                 if op == "install":
                     profile["installed"] = True
@@ -93,6 +93,9 @@ def check(page):
             return route.fulfill(json=saved)
         if op == "tasks/details":
             return route.fulfill(json=next(item for item in tasks if item["id"] == req.post_data_json["id"]))
+        if op == "tasks/download":
+            payload=req.post_data_json
+            return route.fulfill(body=str((payload["turn"],payload["file_version"])).encode(),content_type="application/octet-stream")
         if op == "tasks/continue":
             continued["chat"].append(dict(who="user",text=req.post_data_json["text"]))
             tasks.insert(0,continued)
@@ -106,6 +109,7 @@ def check(page):
             task["goal"].update(paused=False, reason="", round=2)
         elif op == "tasks/reply":
             task["chat"].append(dict(who="user",text=req.post_data_json["text"]))
+            task.update(file_versions=[dict(turn=i,filename="核对表.xlsx",file_version=v) for i,v in ((0,1),(1,1),(1,2))])
             task.update(queued=True,question=dict(key="q1",title="核对哪些项目？",multiple=True,
                         options=[dict(label="金额"),dict(label="日期")]))
         elif op == "tasks/answer":
@@ -197,6 +201,14 @@ def check(page):
     el(".cx-reply textarea").fill("请核对")
     el(".cx-reply textarea").press("Enter")
     expect(goal).to_contain_text("已排队")
+    expect(el("#wb-detail .cx-turn-output + .cx-user")).to_have_text("请核对")
+    for turn,version in ((0,1),(1,1),(1,2)):
+        label="下载 核对表.xlsx"+(f" · 版本 {version}" if turn else "")
+        with page.expect_download() as download:
+            el(f'#wb-detail .cx-turn-output[data-turn="{turn}"]').get_by_text(label,exact=True).click()
+        assert download.value.path().read_bytes()==str((turn,version)).encode()
+        assert next(data for _,op,data in reversed(posts) if op=="tasks/download")==dict(
+            id=task["id"],turn=turn,filename="核对表.xlsx",file_version=version)
     el(".task-question-options button").nth(0).click()
     el(".task-question-options button").nth(1).click()
     el(".task-question textarea").fill("全部")
@@ -210,12 +222,12 @@ def check(page):
     el(".cx-stop").click()
     expect(el("#wb-detail")).to_contain_text("已取消")
     el('.wb-nav a[href="#workbuddy-activity-title"]').click()
-    el('#wb-journal-tabs button[value="saved"]').click()
+    expect(el('#wb-journal')).to_be_visible()
     el("#wb-journal .wb-record-toggle").filter(has_text="本机样本").click()
-    expect(el(".harness-continue")).to_contain_text("仅沿用已保存问答")
-    expect(el(".harness-continue")).to_contain_text("中断的操作不会重做")
-    el(".harness-continue textarea").fill("重新复核")
-    el(".harness-continue .btn-primary").click()
+    expect(el(".wb-history-reply")).to_contain_text("仅沿用已保存问答")
+    expect(el(".wb-history-reply")).to_contain_text("中断的操作不会重做")
+    el(".wb-history-reply textarea").fill("重新复核")
+    el(".wb-history-reply .cx-send").click()
     expect(el("#wb-detail .cx-lines")).to_contain_text("重新复核")
     expect(goal).to_contain_text("最近 60000 字符")
     assert next(data for _,op,data in posts if op=="tasks/continue") == dict(id=saved["id"],revision=1,text="重新复核")
@@ -233,10 +245,17 @@ def check(page):
     el("#harness-confirm").click()
     expect(el("#harness-install")).to_be_visible()
     el("#harness-history").click()
-    expect(el('#wb-journal-tabs button[value="all"]')).to_be_hidden()
+    expect(el('#wb-task-states')).to_be_hidden()
+    expect(el('#wb-journal .wb-edit-draft')).to_have_count(0)
+    saved.update(opening_request="请先起草方案",request="模拟问题",draft_turn=1,
+                 draft_version=dict(case_id=1,version_id="v1"))
+    saved["chat"].append(dict(who="user",text="再核对一下"))
     el("#wb-journal .wb-record-toggle").filter(has_text="本机样本").click()
+    expect(el(".wb-history-turns .cx-user")).to_have_text(["请先起草方案","模拟问题","再核对一下"])
+    expect(el(".wb-history-turns .cx-turn-output + .cx-user")).to_have_text("再核对一下")
+    expect(el(".wb-history-turns .cx-turn-output")).to_contain_text("仍可在本案中查看")
     expect(el(".wb-history-turns")).to_contain_text("模拟答复")
-    expect(el(".wb-history-actions,.wb-result-tools,.harness-continue")).to_have_count(0)
+    expect(el(".wb-history-actions,.wb-result-tools,.wb-history-reply")).to_have_count(0)
     profile.update(managed=True)
     page.goto(ORIGIN+"/workbuddy-manager#harness-connect-title")
     page.reload()

@@ -1,0 +1,92 @@
+/* The same panel opens over the task-center connection page or the search editor. */
+.ima-settings-card,.imas-logo,#ima-settings header,#ima-settings .imas-actions,#ima-settings .imas-row { display:flex; align-items:center; gap:var(--apex-space-3); }
+.ima-settings-card {
+  width:min(100%,520px); margin:var(--apex-space-5) auto; padding:var(--apex-space-4); border:1px solid var(--extension-line);
+  cursor:pointer; color:var(--extension-text); text-align:left; font:14px/1.45 var(--apex-font-sans); background:var(--extension-surface);
+  border-radius:var(--apex-radius-lg); box-shadow:var(--apex-shadow-sm); transition:background var(--apex-duration-fast);
+}
+.ima-settings-card:hover { background:var(--extension-fill); }
+.ima-settings-card small { display:block; color:var(--text-secondary); font-size:12px; margin-top:var(--apex-space-1); }
+.ima-settings-card > span:last-child { margin-left:auto; color:var(--kb-theme-ink); font-size:13px; flex:none; }
+.ima-settings-card i { display:inline-block; width:7px; height:7px; border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); margin-inline:var(--apex-space-1); }
+.imas-logo { flex:none; justify-content:center; background:var(--kb-theme-soft); color:var(--kb-theme-ink); width:42px; height:42px; border-radius:var(--apex-radius-lg); }
+.imas-logo svg,#ima-settings svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.65; }
+#ima-settings {
+  padding:0; margin:auto; width:min(566px,calc(100vw - 28px)); max-width:100%; max-height:calc(100dvh - 36px);
+  color:var(--extension-text); background:color-mix(in srgb,var(--extension-fill) 54%,var(--extension-surface)); font:14px/1.5 var(--apex-font-sans);
+  border:1px solid var(--extension-line); border-radius:var(--apex-radius-xl); box-shadow:var(--apex-shadow-float); overflow:hidden;
+  --imas-gutter:var(--apex-space-6);
+}
+#ima-settings[open] { display:flex; flex-direction:column; }
+#ima-settings::backdrop { background:rgba(0,0,0,.22); backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px); }
+#ima-settings [hidden],#ima-settings:not([data-ready]) :is(h3,.imas-services,.imas-footnote) { display:none !important; }
+#ima-settings header { flex:none; padding:var(--apex-space-5) var(--imas-gutter) var(--apex-space-4); }
+#ima-settings h2 { margin:0; font-size:18px; font-weight:650; letter-spacing:-.02em; }
+#ima-settings h3 { margin:var(--apex-space-5) 0 var(--apex-space-2) var(--apex-space-1); font-weight:550; font-size:13px; color:var(--text-secondary); }
+#ima-settings p { margin:0; font:400 13px/1.58 var(--apex-font-sans); color:var(--text-secondary); }
+#ima-settings strong { font-weight:600; }
+#ima-settings :is(button:not(.settings-switch),a) {
+  border:0; cursor:pointer; text-decoration:none; font:550 13px/1.35 var(--apex-font-sans);
+  color:var(--kb-theme-ink); background:transparent; padding:var(--apex-space-2) var(--apex-space-2); border-radius:var(--apex-radius-md);
+  transition:background-color var(--apex-duration-fast) var(--apex-ease);
+}
+#ima-settings :is(button:not(.settings-switch),a):hover { background:var(--extension-fill); }
+#ima-settings :is(button,a):focus-visible,.ima-settings-card:focus-visible { outline:2px solid var(--kb-theme-ink); outline-offset:1px; }
+#ima-settings button:disabled { opacity:.5; cursor:default; }
+#ima-settings :is(button,a).btn-primary { padding-inline:var(--apex-space-4); color:white; background:var(--kb-theme-primary); }
+#ima-settings :is(button,a).btn-primary:enabled:hover,#ima-settings a.btn-primary:hover { background:var(--kb-theme-hover); }
+#ima-settings button.btn-secondary { padding-inline:var(--apex-space-3); color:var(--kb-theme-ink); background:var(--kb-theme-soft); }
+#ima-settings #imas-close { flex:none; margin-left:auto; padding:0; width:var(--apex-close-hit); height:var(--apex-close-hit); border-radius:50%; color:var(--text-secondary); background:var(--extension-fill); }
+#ima-settings .imas-segments { display:flex; background:var(--extension-fill); border:1px solid var(--extension-line); padding:3px; border-radius:var(--apex-radius-lg); gap:2px; }
+#ima-settings #imas-tabs { margin:0 var(--imas-gutter); flex:none; }
+#ima-settings .imas-segments button { flex:1; padding:var(--apex-space-2) 0; color:var(--text-secondary); }
+#ima-settings .imas-segments button[aria-pressed=true] { background:var(--extension-surface); box-shadow:var(--extension-shadow); color:var(--extension-text); }
+#ima-settings .imas-scroll { padding:var(--apex-space-4) var(--imas-gutter) var(--apex-space-5); overflow:auto; min-height:0; overscroll-behavior:contain; }
+#ima-settings .imas-card { background:var(--extension-surface); padding-inline:var(--apex-space-4); box-shadow:var(--apex-shadow-sm); border-radius:var(--apex-radius-lg); border:1px solid var(--extension-line); }
+#ima-settings .imas-row { padding-block:var(--apex-space-3); }
+#ima-settings .imas-row > div { flex:1; }
+#ima-settings .imas-row > svg { color:var(--text-secondary); width:19px; height:19px; }
+#ima-settings .imas-row p { margin-top:2px; }
+#ima-settings .imas-primary { padding-block:var(--apex-space-4); }
+#ima-settings .imas-primary strong { font-size:15px; margin-right:var(--apex-space-2); }
+#ima-settings .imas-badge { font:500 12px/1.5 var(--apex-font-sans); color:var(--text-secondary); white-space:nowrap; display:inline-flex; align-items:center; gap:6px; }
+#ima-settings .imas-badge::before { content:''; width:6px; height:6px; background:currentColor; border-radius:50%; }
+#ima-settings .imas-on { color:var(--wb-success); }
+#ima-settings .imas-on::before { background:var(--success); box-shadow:0 0 0 3px color-mix(in srgb,var(--success) 11%,transparent); }
+#ima-settings :is(.imas-row + .imas-row,#imas-controls,#imas-editor,#imas-ask,#imas-options + .imas-row) { border-top:1px solid var(--extension-line); }
+#ima-settings .imas-actions { flex-wrap:wrap; gap:var(--apex-space-1); padding:var(--apex-space-2) 0; justify-content:flex-end; }
+#ima-settings #imas-controls { justify-content:flex-start; }
+#ima-settings #imas-disconnect { color:var(--text-secondary); margin-left:auto; }
+#ima-settings :is(#imas-disconnect:hover,.imas-error) { color:var(--apex-danger); }
+#ima-settings :is(#imas-ask,#imas-editor) { padding-top:var(--apex-space-3); }
+#ima-settings #imas-editor p a { padding:0; }
+#ima-settings #imas-editor label { display:grid; gap:var(--apex-space-1); margin-block:var(--apex-space-3); font-weight:550; font-size:13px; }
+#ima-settings input { font:400 14px/1.5 var(--apex-font-sans); color:inherit; background:var(--extension-fill); border:1px solid var(--extension-line); padding:var(--apex-space-2) var(--apex-space-3); width:100%; border-radius:var(--apex-radius-md); }
+#ima-settings input:focus { outline:2px solid var(--kb-theme-line); border-color:var(--kb-theme-ink); }
+#ima-settings .imas-footnote { margin:var(--apex-space-3) var(--apex-space-1) 0; font-size:12px; }
+#ima-settings .imas-option { margin-block:var(--apex-space-4); }
+#ima-settings .imas-option :is(p,.imas-segments) { margin-top:var(--apex-space-2); }
+#ima-settings .imas-footer { justify-content:space-between; padding-top:var(--apex-space-4); padding-bottom:0; }
+#imas-message:not(:empty) { flex:none; font-size:13px; text-align:center; padding:var(--apex-space-3) var(--imas-gutter); border-top:1px solid var(--extension-line); }
+#ima-settings[aria-busy=true] #imas-message::before { content:''; display:inline-block; width:12px; height:12px; border:2px solid var(--kb-theme-line); border-right-color:var(--kb-theme-ink); border-radius:50%; vertical-align:-2px; margin-right:var(--apex-space-2); }
+@media (prefers-reduced-motion:no-preference) {
+  #ima-settings[open] { animation:imas-appear var(--apex-duration-normal) var(--apex-ease); }
+  #ima-settings[aria-busy=true] #imas-message::before { animation:imas-spin .8s linear infinite; }
+  @keyframes imas-appear { from { opacity:0; transform:translateY(6px) scale(.99); } }
+  @keyframes imas-spin { to { transform:rotate(1turn); } }
+}
+@media (prefers-reduced-transparency:reduce) {
+  #ima-settings::backdrop { backdrop-filter:none; -webkit-backdrop-filter:none; }
+  #ima-settings { background:var(--extension-surface); }
+}
+@media (max-width:540px) {
+  #ima-settings { --imas-gutter:var(--apex-space-3); width:calc(100vw - 12px); max-height:calc(100dvh - 12px); }
+  #ima-settings header { padding-block:var(--apex-space-3); }
+  #ima-settings .imas-card { padding-inline:var(--apex-space-3); }
+  #ima-settings .imas-row { gap:var(--apex-space-2); }
+  #ima-settings .imas-row > svg { display:none; }
+  #ima-settings .imas-primary strong { font-size:14px; }
+  #ima-settings .imas-segments button { font-size:12px; }
+  #ima-settings p { font-size:12px; }
+  #ima-settings #imas-controls { gap:0; }
+}

@@ -148,7 +148,8 @@ records[5].line_links = ['/case-files?case_id=26'];
     const nav = name => page.getByRole('navigation').getByRole('link', { name, exact:true }).click();
     const onPage = async name => {
       await page.getByRole('navigation').locator('a[aria-current="page"]').filter({hasText:name}).waitFor();
-      assert.equal(await page.locator('.wb-content > section:visible').count(), 1);
+      const together = name === '快捷操作' && enabled && await page.locator('#wb-task-home').isVisible();
+      assert.equal(await page.locator('.wb-content > section:visible').count(), together ? 2 : 1);
     };
     async function checkLayout(view, widths = [1440, 1024, 680, 390, 320]) {
       for (const width of widths) {
@@ -302,14 +303,16 @@ records[5].line_links = ['/case-files?case_id=26'];
     await ready();
     assert.equal(await rows.count(), 1);
 
-    await button('任务对话').click();
+    await button('返回任务列表').click();
     await button('待我处理').click();
     await page.locator('#workbuddy-activity-message').filter({hasText:'没有符合条件'}).waitFor();
     Object.assign(review,{state:'done',draft_status:'待审方案'});
     await page.locator('#wb-journal .wb-row-action').filter({hasText:'审核方案'}).waitFor({timeout:8000});
     await button('已完成').click();
     await page.locator('#workbuddy-activity-message').filter({hasText:'没有符合条件'}).waitFor();
-    await button('本机保存').click();
+    await button('筛选').click();
+    await button('仅看本机保存').click();
+    await button('筛选').click();
     await button('下一页').click();
     await page.getByText('匿名成果20',{exact:true}).waitFor();
     lastSaved=false;

@@ -355,7 +355,7 @@
       const until = Number(live.dataset.expires);
       if (until > now) next = Math.min(next, until);
       else {
-        live.textContent = '本次查看已到期，请重新展开记录，或到本机保存中查看成果。';
+        live.textContent = '本次查看已到期，请重新展开记录，或到「任务与历史」查看成果。';
         delete live.dataset.expires;
       }
     }
@@ -697,7 +697,7 @@
     if (show) get('wb-cancel').focus();
   }
 
-  function showPage(target, focus = true) {
+  function showPage(target, focus = true, keepSearch = false) {
     if (welcome && target !== quick) {
       welcome = false;
       get('ai-welcome').hidden = true;
@@ -715,6 +715,8 @@
     if (!section) return;
     currentPage = section.getAttribute('aria-labelledby');
     for (const page of pages) page.hidden = page !== section;
+    // The same journal previews one conversation on Quick and opens in full from the sidebar.
+    if (currentPage === quick && !get('wb-task-home').hidden && !welcome) get(activity).closest('section').hidden = false;
     for (const link of nav.querySelectorAll('a,[data-workspace-action]')) {
       if (link.hash === '#' + (currentPage === 'cx-connect-title' ? connection : currentPage)) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
@@ -737,7 +739,7 @@
     confirmRevoke(false);
     message.textContent = '';
     message.classList.remove('wb-error');
-    window.StellaWorkBuddy.workspace?.page(currentPage,agent,enabled);
+    window.StellaWorkBuddy.workspace?.page(currentPage,agent,enabled,keepSearch);
     const loadedTasks = window.StellaWorkBuddy.tasks?.page(currentPage === quick);
     for (const out of panel.querySelectorAll('[data-wb-feedback]')) out.hidden = true;
     if (target === 'wb-trust') element.open = true;
@@ -1010,9 +1012,7 @@
     const id = window.frameElement.recentTaskId;
     delete window.frameElement.recentTaskId;
     if (id) return window.StellaWorkBuddy.tasks.jump(id);
-    showPage(quick);
-    const priority = get('wb-attention');
-    (priority.hidden ? get('wb-recent') : priority).scrollIntoView({block:'start'});
+    window.StellaWorkBuddy.workspace.showAllTasks();
   }
   window.addEventListener('apex:workbuddy-recent', recentTasks);
   function load() {
@@ -1047,13 +1047,36 @@
     if (id===agent) showPage(enabled && registered ? access : connection);
   }
   window.addEventListener('apex:configure-agent',showConfiguration);
-  function switchAgent(next) {
-    if (busy || !validAgent(next) ||
+  const switchDialog=get('wb-confirm-switch');
+  async function switchAgent(next, historySearch = false) {
+    if (busy || switchDialog.open || !validAgent(next) ||
         window.StellaWorkBuddy.opening() || window.StellaWorkBuddy.tasks?.busy()) return;
     if (next === agent && loaded && !welcome) return showPage(home());
+    const wb=window.StellaWorkBuddy;
+    if (next!==agent && (wb.workspace.hasReply() || wb.tasks.hasReplyDraft())) {
+      get('wb-switch-title').textContent='切换到 '+wb.agentName(next)+'？';
+      switchDialog.returnValue='cancel';
+      const decision=new Promise(resolve=>switchDialog.addEventListener('close',resolve,{once:true}));
+      switchDialog.showModal();
+      await decision;
+      if (switchDialog.returnValue!=='switch') {
+        const frame=window.frameElement;
+        if (frame?.dataset.recentTasks===next) {
+          delete frame.dataset.recentTasks;
+          delete frame.recentTaskId;
+        }
+        if (frame?.dataset.configureAgent===next) delete frame.dataset.configureAgent;
+        return;
+      }
+    }
+    if(historySearch && !center.connected.includes(next)) return;
     return run('', async () => {
       get('wb-quick').inert = true;
-      const data = await request('GET','/api/' + next + '/settings');
+      const journal=get(activity).closest('section');
+      journal.inert = get('wb-recent').inert = true;
+      let data;
+      try { data = await request('GET','/api/' + next + '/settings'); }
+      finally { journal.inert = get('wb-recent').inert = false; }
       get('wb-quick').inert = false;
       if (next !== agent && loaded) permissionsDraft[agent] = switches.filter(changed).map(el => [el,checked(el)]);
       welcome = false;
@@ -1063,6 +1086,7 @@
       render(data);
       if (window.frameElement?.dataset.configureAgent) showConfiguration();
       else if (pendingDraft()) openComposer();
+      else if (historySearch && enabled && registered) showPage(activity,true,true);
       else showPage(currentPage===activity && enabled ? activity : home());
       recentTasks();
     });
@@ -1273,7 +1297,8 @@
   });
 
   panel.addEventListener('apex:workbuddy-activity', () => {
-    if (currentPage === activity) window.StellaWorkBuddy.workspace.refreshHistory();
+    // Selecting a shortcut creates an activity receipt, not a new conversation.
+    if (!get(activity).closest('section').hidden && !get('wb-receipts').hidden) window.StellaWorkBuddy.workspace.refreshHistory();
   });
   panel.addEventListener('apex:workbuddy-access', event => {
     if (busy) return;

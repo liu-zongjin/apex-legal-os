@@ -10,6 +10,7 @@ from unittest.mock import patch
 from docx import Document
 
 from backend.harness_tasks import HarnessTasks
+from backend.task_results import continuation
 from tests import test_harness_tasks as harness, test_workbuddy_tasks as handoff
 from tests.test_pleadings import sample
 
@@ -166,7 +167,16 @@ class HarnessPlanTests(unittest.TestCase):
             self.action("pleading-resplit", 422, plan=FINAL, review_key=self.review)
         self.confirm()
         self.assertIsNone(self.server.options["cwd"])
-        result = self.finish(dict(documents=[dict(kind="response", text=FINAL, sources=["A4 第1页 付款金额"])]))["draft_result"]
+        completed = self.finish(dict(documents=[dict(kind="response", text=FINAL, sources=["A4 第1页 付款金额"])]))
+        saved = self.action("saved", id=completed["saved_id"])
+        for record in (completed, saved):
+            opening = record.get("opening_request", record["request"])
+            questions = [opening] + [m["text"] for m in record["chat"] if m["who"] == "user"]
+            self.assertEqual(questions, ["起草二审答辩状，暂按60万元，考虑申请回避。", FINAL])
+            self.assertEqual(record["draft_turn"], 1)
+        _, prompt, _ = continuation(saved, "harness", "请核对依据。")
+        self.assertEqual(prompt.count("维持交付认定，按签收单"), 1)
+        result = completed["draft_result"]
         self.assertEqual(result["documents"]["response"]["delivery"], "Stella 本机排版")
         self.download(result)
 

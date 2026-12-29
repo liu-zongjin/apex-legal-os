@@ -1,0 +1,148 @@
+#paper-tools #article-zoom {
+  flex: none;
+  color: var(--muted);
+}
+#paper-tools #article-zoom button {
+  padding: 0;
+  height: 26px;
+  min-width: 26px;
+}
+#paper-tools #article-zoom #zoom-value {
+  width: 42px;
+  font-weight: 500;
+}
+#paper-tools #article-zoom #zoom-options {
+  min-width: 19px;
+  margin-right: var(--apex-space-1);
+}
+#article-zoom #zoom-options[aria-expanded="true"] {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+}
+#zoom-slider {
+  --rail: color-mix(in srgb, var(--muted) 30%, transparent);
+  --dot: 12px;
+  appearance: none;
+  flex: none;
+  margin: 0 var(--apex-space-1);
+  height: 24px;
+  width: clamp(86px, 9vw, 144px);
+  padding: 0;
+  border: 0;
+  border-radius: var(--apex-radius-sm);
+  background: linear-gradient(to right, var(--accent) var(--progress), var(--rail) var(--progress)) center / calc(100% - var(--dot)) 3px no-repeat;
+  cursor: pointer;
+}
+#zoom-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--kb-theme-ink);
+  box-shadow: var(--apex-shadow-sm);
+}
+#zoom-slider:active::-webkit-slider-thumb { background: var(--accent) }
+@media (max-width: 900px) {
+  #zoom-slider { display: none }
+}
+#zoom-picker {
+  bottom: calc(36px + var(--apex-space-2));
+  right: var(--apex-space-3);
+  width: min(230px, 90vw);
+}
+#page-picker {
+  bottom: calc(100% + var(--apex-space-2));
+  left: var(--apex-space-3);
+  width: min(344px, calc(100vw - var(--apex-space-6)));
+  max-height: calc(100dvh - 88px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#page-picker #page-bookmarks {
+  float: right;
+  background: transparent;
+  color: var(--kb-theme-ink);
+  font-size: 12px;
+  height: auto;
+}
+#page-picker #page-bookmarks:hover { background: var(--kb-theme-soft) }
+#page-picker button:disabled { opacity: .45; pointer-events: none }
+#page-picker #page-total { color: var(--muted) }
+#page-picker #go-page { flex: 2; text-align: center }
+#page-picker #go-page:has(+ [hidden]) { text-align: left; flex: 3 }
+#page-picker #page-hint { white-space: normal }
+#page-picker #page-context {
+  margin: var(--apex-space-2) 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+#page-picker #page-context:empty { display: none }
+#page-targets {
+  max-height: max(60px, calc(100dvh - 270px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: var(--apex-space-2);
+  padding-top: var(--apex-space-1);
+  border-top: 1px solid var(--line);
+}
+#page-targets button[role=option] {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+  padding-inline: var(--apex-space-2);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+}
+#page-targets button[role=option] span:nth-child(2) {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+#page-targets button span:not(:nth-child(2)) { color: var(--muted) }
+#page-targets button[role=option]:hover { background: var(--soft) }
+#page-targets button[aria-selected=true] { background: var(--kb-theme-soft); color: var(--kb-theme-ink) }
+:is(#zoom-picker,form#page-picker) {
+  position: absolute;
+  z-index: 505;
+  box-sizing: border-box;
+  color: var(--ink);
+  font: 13px/1.45 var(--apex-font-sans);
+  font-variant-numeric: tabular-nums;
+  padding: var(--apex-space-3);
+  background: var(--surface);
+  border-radius: var(--apex-radius-lg);
+  border: 1px solid var(--line);
+  box-shadow: var(--apex-shadow-float);
+}
+:is(#zoom-picker,form#page-picker) label { font-weight: 600 }
+:is(#zoom-picker,form#page-picker) div {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+  margin-top: var(--apex-space-2);
+}
+:is(#zoom-picker,form#page-picker) :is(input,button) {
+  appearance: none;
+  font: inherit;
+  flex: 1;
+  color: inherit;
+  height: 30px;
+  min-width: 0;
+  border-radius: var(--apex-radius-sm);
+  border: 1px solid transparent;
+  background: var(--soft);
+}
+:is(#zoom-picker,form#page-picker) input { padding-inline: var(--apex-space-2); background: var(--surface); border-color: var(--line) }
+:is(#zoom-picker,form#page-picker) button { cursor: pointer; padding: 0 }
+:is(#zoom-picker,form#page-picker) button:hover { color: var(--kb-theme-ink); background: var(--kb-theme-soft) }
+:is(#zoom-picker,form#page-picker) button[type=submit] { color: white; background: var(--accent) }
+:is(#zoom-picker,form#page-picker) button[type=submit]:hover { background: var(--kb-theme-hover) }
+:is(#zoom-picker,form#page-picker) small { display: block; color: var(--muted); margin-top: var(--apex-space-1); font-size: 12px }
+:is(#zoom-picker,form#page-picker):has([aria-invalid=true]) small { color: var(--kb-theme-ink) }
+:is(#zoom-picker,form#page-picker) :focus-visible { outline: 2px solid var(--kb-theme-ink); outline-offset: 1px }

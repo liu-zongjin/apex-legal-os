@@ -9,7 +9,7 @@
   const casePanel = get('case-select'), find = get('case-search'), relate = get('relate'), attach = get('attach');
   const presets = get('presets'), library = get('library'), settings = get('study-toggle');
   const materials = get('materials'), options = get('options');
-  const list = get('task-list'), detail = get('detail'), prepared = get('prepared');
+  const list = get('journal'), detail = get('detail'), prepared = get('prepared');
   let activeAgent = 'workbuddy', detailRevision = -1;
   const embedded = () => wb.direct(activeAgent);
   const agentName = () => wb.agentName(activeAgent);
@@ -199,11 +199,31 @@
       }
       refreshDefaultLabels();
     }
-    draw();
-    function draw() {
+    return draw();
+    async function draw() {
       const {caption, choices, selected, onPick} = describe();
       menu.setAttribute('aria-label',caption);
       menu.replaceChildren(node('strong',caption));
+      let options = choices;
+      if (typeof choices === 'function') {
+        const status = node('strong','正在读取…');
+        status.setAttribute('role','status');
+        menu.append(status);
+        trigger.addEventListener('keydown', menu.onkeydown, {signal:controller.signal});
+        trigger.focus({preventScroll:true});
+        try {
+          options = await choices();
+        } catch (error) {
+          if (controller.signal.aborted || !menu.isConnected) return;
+          status.textContent = error.message;
+          const retry = button('重试',draw,'cx-option');
+          menu.append(retry);
+          retry.focus();
+          return;
+        }
+        if (controller.signal.aborted || !menu.isConnected) return;
+        status.remove();
+      }
       const wbInfo = !embedded() && reload && wbCatalog.length ? new Map(wbCatalog.map(m=>[m.model,m])) : null;
       const rows = wbInfo ? node('div','','wb-model-rows') : menu;
       const preview = wbInfo && node('div','','wb-model-preview');
@@ -232,7 +252,7 @@
         observer.observe(menu);
         controller.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
       }
-      for (const [value, label, hint] of choices) {
+      for (const [value, label, hint] of options) {
         const option = button(label, () => {
           closePicker();
           trigger.focus({preventScroll:true});
@@ -472,6 +492,7 @@
   let active = false, visible = false, busy = false, kind = 'custom', files = [], target = null;
   let workflow = null, splitPDF = null, materialAccess = false;
   let rows = [], selected = '', preparedId = '', detailSeq = 0;
+  let pendingJump;
   let updateSeq = 0, timer = 0, mode = '';
   const tracking = () => window.frameElement && window.parent.StellaTrackWorkBuddy;
   const handoff = () => tracking() ? parent.StellaWorkBuddyHandoff : window.StellaWorkBuddyHandoff;
@@ -487,10 +508,6 @@
   }
   async function api(operation='', payload, mode='', confirmation='', handoffModel='', keepOnce) {
     const options = {cache:'no-store', headers:{'X-Stella-Tasks':'1'}};
-    if (operation === 'journal') {
-      options.headers['X-Stella-History'] = '1';
-      operation = payload ? 'search' : '';
-    }
     if (operation === 'recent') {
       options.headers['X-Stella-Recent'] = '1';
       operation = '';
@@ -531,12 +548,35 @@
       options.headers['X-Stella-Model'] = pendingChoice.model;
       if (pendingChoice.effort) options.headers['X-Stella-Effort'] = pendingChoice.effort;
     }
-    const res = await fetch(apiBase() + (operation ? '/' + operation : ''), options);
-    const data = await res.json().catch(() => null);
-    if (operation==='search' && res.status===404) throw new Error('本机服务尚未支持临时任务搜索，请更新后重试。');
-    if (!res.ok || !data) throw new Error(typeof data?.detail === 'string' ? data.detail : '任务服务暂不可用，请稍后重试。');
+    const data=await taskRequest(apiBase(),operation,options);
     if (operation === 'open' && data.launched_at && data.launched_at !== payload.launched_at)
       handoff()?.rememberLaunch(data.launched_at);
+    return data;
+  }
+  // Searching another enabled connector may read local list metadata only.
+  // Detail, continuation, files and every write still use the selected agent.
+  function readJournal(recipient,query,saved,signal) {
+    const options={cache:'no-store',headers:{'X-Stella-Tasks':'1'},signal};
+    if(!saved) options.headers['X-Stella-History']='1';
+    if(saved || query) {
+      options.method='POST';
+      options.headers['Content-Type']='application/json';
+      options.body=JSON.stringify(saved || {query});
+    }
+    return taskRequest('/api/'+recipient+'/tasks',saved?'history':query?'search':'',options);
+  }
+  async function taskRequest(base,operation,options) {
+    const res = await fetch(base + (operation ? '/' + operation : ''), options).catch(error=>{
+      if(error instanceof TypeError) error.status=0;
+      throw error;
+    });
+    const data = await res.json().catch(() => null);
+    if (operation==='search' && res.status===404) throw new Error('本机服务尚未支持临时任务搜索，请更新后重试。');
+    if (!res.ok || !data) {
+      const error=new Error(typeof data?.detail === 'string' ? data.detail : '任务服务暂不可用，请稍后重试。');
+      error.status=res.status;
+      throw error;
+    }
     return data;
   }
   function chip(type, text, fn, folderInfo) {
@@ -852,8 +892,8 @@
     const host = document.getElementById('ask-word-export-modal');
     const target = host && !host.hidden ? host.querySelector('.ask-word-export-tip') : detail.querySelector('[role=status]');
     const history = document.querySelector('.workbuddy-activity:not([hidden]) #workbuddy-activity-message');
-    if (history) history.textContent = text;
-    else if (target) target.textContent = text;
+    if (target?.getClientRects().length) target.textContent = text;
+    else if (history) history.textContent = text;
     else notice(text);
   };
   function caseRecord(task) {
@@ -1001,7 +1041,7 @@
       caseId, caseTitle:task.case.title, layout:task.layout, question:task.request, answer:text, destination:'case',
       onExport:(layout,destination) => save(word,'docx',layout,destination)
     })));
-    if (!task.interrupted) extra.append(button('基于回答新建',()=>wb.workspace.followup(extra,text,task)));
+    if (!task.interrupted) extra.append(button('引用这条回答',()=>wb.workspace.followup(extra,text,task)));
     tools.append(wb.workspace.toolDetails(task.drafting?'复制或导出回答':'导出与更多',extra),feedback);
     return tools;
   }
@@ -1763,7 +1803,7 @@
   const draftHub=get('draft-hub');
   draftHub.prepend(icon('arrow'));
   draftHub.onclick=()=>parent.StellaOpenPleadingCase(target.case_id,target.title,workflow.hubTab);
-  const drafts=window.StellaPleadings({node,button,icon,slots,relate,draftContext,draftRole,feedback,api,apiBase,compose,checkReady,notice,prefill,isolated,
+  const drafts=window.StellaPleadings({node,button,icon,pick,slots,relate,draftContext,draftRole,feedback,api,apiBase,compose,checkReady,notice,prefill,isolated,
     onDraftStarted:task=>{if(activeAgent==='harness' && selected===task.id){renderDetail(task);void refresh(true);}},
     getCurrent:()=>({flow:workflow,target,files,notes:request.value,agent:agentName(),agentKey:activeAgent})});
   let layout='auto', recentArticles=[];
@@ -2467,6 +2507,7 @@
         parent.StellaBeginFiling?.(window.frameElement, recipientKey, filingType,
           folder.items.filter(item => folder.keys.has(item.key)).map(item => item.name), submitting);
       const task = await submitting;
+      wb.ima?.sent(recipientKey, task.id);
       wb.workspace.sent(recipientKey);
       if(drafting) drafts.remember(task);
       if (task.workflow && task.case_id && window.BroadcastChannel) {
@@ -2478,6 +2519,9 @@
       if (recipientKey === 'harness') wb.harness.resetGoal();
       if (recipientKey !== activeAgent) return;
       if (!active) return;
+      // A successful handoff replaces the open detail, including while
+      // WorkBuddy still waits for confirmation in its own client.
+      if (selected && selected !== task.id && !pendingJump) closeDetail();
       const filingNotice = task.filing_type ? '已按「' + task.filing_type + '」准备材料。' : '';
       request.value = '';
       files = [];
@@ -2493,10 +2537,10 @@
       tracking()?.(task);
       if (embedded()) {
         preparedId = '';
-        notice(filingNotice + '已交给 ' + agentName() + '，可在最近任务中查看进度。');
+        notice(filingNotice + '已交给 ' + agentName() + '，可在「任务与历史」查看进度。');
         if (early || openProgress(task)) { void refresh(); return; }
         await refresh();
-        await openDetail(task.id,true);
+        await openDetail(task.id);
         return;
       }
       void refresh();
@@ -2561,10 +2605,11 @@
   const replyDrafts = new Map();
   function rememberReply(task,input,files) {
     if (task.past) return;
-    if (input.value || files?.length) replyDrafts.set(task.id,{text:input.value,files});
+    if (input.value || files?.length) replyDrafts.set(task.id,{text:input.value,files,quote:input.closest('.cx-reply').quoteDraft});
     else replyDrafts.delete(task.id);
   }
   function closeDetail() {
+    pendingJump = null;
     if (selected) rememberDetail();
     if (openPicker && detail.contains(openPicker.trigger)) closePicker();
     ++detailSeq;
@@ -2573,8 +2618,7 @@
     detailRevision = -1;
     detail.hidden = true;
     detail.replaceChildren();
-    get('more-tasks').after(detail);
-    for (const b of list.querySelectorAll('[aria-expanded]')) b.setAttribute('aria-expanded','false');
+    markCurrent();
   }
   function stateLabel(task) {
     if (task.interrupted) return '已中断';
@@ -2679,8 +2723,9 @@
     }));
   }
   function openingMessage(task) {
-    const opening = node('div',task.request,'cx-user');
-    if (!task.request && !task.case?.title && !task.case_scope) opening.classList.add('cx-file-only');
+    const text = task.opening_request ?? task.request;
+    const opening = node('div',text,'cx-user');
+    if (!text && !task.case?.title && !task.case_scope) opening.classList.add('cx-file-only');
     opening.setAttribute('aria-label','我的要求');
     if (task.case?.title) opening.append(node('small',task.case.title));
     if (task.names?.length) {
@@ -2710,15 +2755,15 @@
     return label;
   }
   function renderLine(row,line,item) {
-    const {who,text,count,index,tools,phase} = line;
+    const {who,text,count,index,tools,phase,draft_label} = line;
     const previous = row.chatLine;
     const canExport = who === activeAgent && !item.running && item.state !== 'cancelled' && phase !== 'commentary' &&
       !(item.kind === 'filing' && item.state === 'reading') && !!text.trim() && text !== item.result;
     const toolKey = tools && JSON.stringify([tools,!!item.approval]);
     if (previous?.who === who && previous.text === text && previous.count === count &&
-        previous.index === index && previous.toolKey === toolKey && previous.phase === phase &&
+        previous.index === index && previous.toolKey === toolKey && previous.phase === phase && previous.draft_label === draft_label &&
         previous.canExport === canExport && (!canExport || previous.revision === item.revision)) return;
-    row.chatLine = {who,text,count,index,canExport,revision:item.revision,toolKey,phase};
+    row.chatLine = {who,text,count,index,canExport,revision:item.revision,toolKey,phase,draft_label};
     row.className = who === activeAgent ? 'cx-codex' : 'cx-' + who;
     if (tools) {
       toolSteps(row,tools,item.approval);
@@ -2737,20 +2782,82 @@
     } else {
       row.classList.toggle('cx-issue',phase === 'failure');
       row.textContent = text + (count > 1 ? ' · ' + count + ' 次' : '');
+      if (who==='user' && draft_label) row.append(node('small',draft_label));
     }
   }
-  function renderTranscript(transcript,item) {
+  function renderTurnOutput(row,group,item,downloadFile) {
+    row.dataset.turn = group.outputTurn;
+    row.className = 'cx-turn-output';
+    if (group.documents && !row.draftHost) {
+      const host = row.draftHost = node('div','','cx-turn-draft');
+      row.append(host);
+      if (!wb.harness.readOnly()) drafts.delivery(host,item);
+      else if (item.draft_result?.plan) host.append(node('strong','起草方案 · 只读'),node('p',item.draft_result.plan));
+      else if (item.draft_version) host.append(node('small',item.draft_version.case_id?
+        '已另存的文稿仍可在本案中查看。':'已另存的文稿仍可在本机文稿中查看。'));
+      else host.append(node('small','这条对话未保存文书文件。'));
+    }
+    if (group.files && row.dataset.files !== JSON.stringify(group.files)) {
+      row.dataset.files = JSON.stringify(group.files);
+      const links = row.fileLinks ||= node('div','','wb-compose-tools');
+      const repeated=new Set(group.files.filter(file=>file.file_version>1).map(file=>file.filename));
+      links.replaceChildren(node('small','临时文件 · 请在会话到期前下载'),...group.files.map(file=>{
+        const version=repeated.has(file.filename)?' · 版本 '+file.file_version:'';
+        return button('下载 '+file.filename+version,()=>downloadFile(file),'wb-link');
+      }));
+      row.append(links);
+    } else if (!group.files && row.fileLinks) {
+      row.fileLinks.remove();
+      delete row.dataset.files;
+    }
+  }
+  function renderTranscript(transcript,item,downloadFile) {
     // Keep progress between the surrounding turns. A new delta must not reset earlier disclosures.
     const groups = [];
+    const files = new Map();
+    if (downloadFile) {
+      const versions = item.file_versions || (item.files_ready || []).map(filename=>({filename}));
+      for (const file of versions) {
+        const turn = file.turn ?? 0;
+        if (!files.has(turn)) files.set(turn,[]);
+        files.get(turn).push(file);
+      }
+    }
+    // The opening request is separate. Old draft records predate the turn
+    // marker and belonged to the initial task, before any follow-up.
+    const draft = item.draft_result || item.draft_version || item.draft_temporary || item.draft_source_id;
+    const draftTurn = item.draft_turn ?? 0;
+    let turn = 0;
+    function endTurn() {
+      const documents = draft && draftTurn === turn;
+      if (documents || files.has(turn)) groups.push({outputTurn:turn,documents,files:files.get(turn)});
+      turn++;
+    }
     for (const line of chatLines(item)) {
+      if (line.who === 'user') endTurn();
       const progress = line.phase === 'commentary' || (line.who === 'status' && line.phase !== 'failure');
       if (progress && groups.at(-1)?.progress) groups.at(-1).progress.push(line);
       else groups.push(progress ? {progress:[line]} : line);
     }
-    while (transcript.children.length > groups.length) transcript.lastChild.remove();
+    endTurn();
+    // Keep the actual version picker and its selection mounted when a stream
+    // adds a final message or the progress feed drops an old step.
+    const rows = [], outputs = new Map();
+    for (const row of transcript.children) {
+      if (row.dataset.turn != null) outputs.set(Number(row.dataset.turn),row);
+      else rows.push(row);
+    }
+    let message = 0;
+    transcript.draftHost = null;
     groups.forEach((group,i)=>{
-      const row = transcript.children[i] || node('div');
-      if (!row.parentNode) transcript.append(row);
+      const output = group.outputTurn != null;
+      const row = (output ? outputs.get(group.outputTurn) : rows[message++]) || node('div');
+      if (transcript.children[i] !== row) transcript.insertBefore(row,transcript.children[i] || null);
+      if (output) {
+        renderTurnOutput(row,group,item,downloadFile);
+        if (group.documents) transcript.draftHost = row.draftHost;
+        return;
+      }
       const progress = group.progress;
       if (!progress) return renderLine(row,group,item);
       if (!row.classList.contains('cx-progress')) {
@@ -2780,6 +2887,7 @@
         renderLine(step,line,item);
       });
     });
+    while (transcript.children.length > groups.length) transcript.lastChild.remove();
   }
   function updateElapsed(item) {
     const elapsed = detail.querySelector('.cx-elapsed');
@@ -2808,18 +2916,16 @@
     const transcript = node('div','','cx-transcript');
     const working = node('div','','cx-working cx-running');
     working.setAttribute('aria-live','polite');
-    const returns = node('div','','wb-compose-tools');
-    returns.hidden = true;
     const footer = node('div','','cx-footer');
-    lines.append(transcript,working,returns,footer);
+    lines.append(transcript,working,footer);
     const progress = node('div','','wb-compose-tools harness-progress');
     progress.hidden = true;
     chat.append(view,progress,node('div','','cx-action'));
-    async function downloadFile(filename) {
+    async function downloadFile({filename,turn,file_version}) {
       const endpoint = apiBase() + '/download';
       const downloads = window.frameElement && window.parent.ApexDownloads;
       const options = {method:'POST', headers:{'Content-Type':'application/json','X-Stella-Tasks':'1'},
-        body:JSON.stringify({id:task.id,filename})};
+        body:JSON.stringify({id:task.id,filename,turn,file_version})};
       try {
         const response = downloads ? await downloads.fetch(endpoint,options,{
           name:filename,category:'ai',source:agentName(),purpose:'other'
@@ -2843,25 +2949,34 @@
       msg.textContent = '';
       try {
         let updated;
+        const quote=operation==='reply' && !last.running ? reply.quoteFields?.() : null;
         if (operation==='reply' && extra.files.length) {
           const data=new FormData();
           data.append('kind','supplement');
-          data.append('text',JSON.stringify({id:task.id,text:fields.text,revision:last.revision}));
+          data.append('text',JSON.stringify({id:task.id,text:fields.text,revision:last.revision,...quote}));
           if (fields.model) {data.append('model',fields.model); data.append('effort',fields.effort||'');}
           for (const file of extra.files) data.append('file',file,file.name);
           updated=await api('',data);
-        } else updated=await api(operation,{id:task.id,...fields});
+        } else updated=await api(operation,{id:task.id,...fields,...quote});
         if (operation === 'reply') replyDrafts.delete(task.id);
         if (updated.running) tracking()?.(updated);
         if (selected === task.id) {
-          if (operation === 'approve' && updated.state === mode) updateChat(updated);
+          if (operation==='reply' && reply.quoteFields && updated.state===mode) {
+            input.value=extra.value='';
+            added.replaceChildren();
+            updateChat(updated);
+            fitReply();
+          } else if (operation === 'approve' && updated.state === mode) updateChat(updated);
           else renderDetail(updated);
         }
         void refresh();
       } catch (error) { msg.textContent = error.message; }
       finally {
         detail.inert = false;
-        if (selected === task.id && operation === 'reply') detail.querySelector('.cx-reply textarea')?.focus({preventScroll:true});
+        if (selected === task.id && operation === 'reply' && onScreen() &&
+            (document.activeElement === document.body || detail.contains(document.activeElement))) {
+          detail.querySelector('.cx-reply textarea')?.focus({preventScroll:true});
+        }
       }
     }
     const reply = node('div','','cx-reply');
@@ -2921,21 +3036,23 @@
     stop.append(icon('stop'),node('span','停止执行'));
     controls.append(attach,pickers,submit,stop);
     reply.append(added,extra,input,controls);
-    chat.append(reply);
+    if (!task.archived) chat.append(reply);
     chat.update = item => {
       const first = !last;
       const follow = first || atEnd();
-      const keepReplyVisible = !first && follow && !detail.classList.contains('wb-focus') &&
+      const keepReplyVisible = !first && follow && onScreen() && !detail.classList.contains('wb-focus') &&
+        (document.activeElement === document.body || detail.contains(document.activeElement)) &&
         chat.getBoundingClientRect().bottom <= innerHeight + 1;
-      renderTranscript(transcript,item);
+      renderTranscript(transcript,item,downloadFile);
       working.hidden = !item.running || !!item.approval || !!item.question || !!item.goal?.paused || !!transcript.querySelector('.cx-progress-body:not([hidden]) .cx-running');
       if (!working.hidden && working.textContent !== item.phase) working.textContent = item.phase || '正在处理';
       const model = catalog.find(m=>m.model === item.model)?.name || item.model;
       phase.textContent = item.archived ? '' : [modeNames[item.mode || 'isolated'],model,strengths[item.effort] || item.effort].filter(Boolean).join(' · ');
-      if (activeAgent === 'harness') {
+      if (activeAgent === 'harness' || item.context_only) {
         const {goal,usage} = item;
         const details = [];
-        if (item.context_only) details.push('仅沿用已保存问答' + (item.clipped ? '（最近 60000 字符）' : '') + ' · 如需原件请重新追加');
+        if (item.context_only) details.push((item.draft_version?'沿用已保存问答':'仅沿用已保存问答') +
+          (item.clipped ? '（最近 60000 字符）' : '') + ' · 如需原始材料请重新追加');
         if (goal?.limit) details.push((goal.paused ? '已暂停' : '连续执行') + ' · 第 ' + goal.round + ' / ' + goal.limit + ' 轮');
         if (goal?.reason) details.push(goal.reason);
         if (item.queued) details.push('补充要求已排队，等待处理');
@@ -2952,13 +3069,7 @@
         }
       }
       updateElapsed(item);
-      const files = item.files_ready || [];
-      if (returns.dataset.files !== JSON.stringify(files)) {
-        returns.dataset.files = JSON.stringify(files);
-        returns.hidden = !files.length;
-        returns.replaceChildren(node('small','临时文件 · 请在会话到期前下载'),
-          ...files.map(name=>button('下载 '+name,()=>downloadFile(name),'wb-link')));
-      }
+      if (activeAgent !== 'harness' && !item.context_only) progress.hidden = true;
       const refresh = first || last.running !== item.running || last.can_reply !== item.can_reply ||
         last.model !== item.model || last.effort !== item.effort || !!last.approval !== !!item.approval ||
         !!last.question !== !!item.question || !!last.draft_result?.review_key !== !!item.draft_result?.review_key;
@@ -2997,6 +3108,7 @@
       submit.title = sendLabel.textContent + ' (Enter)';
       stop.hidden = (!item.running && !question) || !!approval?.fields?.filing_draft;
       reply.hidden = stop.hidden && input.hidden;
+      reply.classList.toggle('cx-steering',!!item.running);
       if (refresh) fitReply();
       if (follow) {
         const result = first && !item.running && !item.chat?.some(line=>line.who==='user') &&
@@ -3085,13 +3197,14 @@
     status.update(task);
     return status;
   }
-  function savedConversation(task) {
+  function savedConversation(task,host) {
     const turns = node('div','','wb-history-turns');
     if (task.request || task.names?.length || task.case?.title) turns.append(openingMessage(task));
     const transcript = node('div','','cx-transcript');
     turns.append(receiptProcess(task),transcript);
+    host.append(turns);
     renderTranscript(transcript,task);
-    return turns;
+    host.draftHost = transcript.draftHost;
   }
   function receiptChat(task,header) {
     const agent = agentName();
@@ -3123,33 +3236,6 @@
     detail.append(chat);
     return lines;
   }
-  function followWorkBuddy(task) {
-    const reply = node('div','','cx-reply wb-next-task');
-    const input = node('textarea');
-    input.rows = 2;
-    input.placeholder = '继续提问，或说明需要修改的地方…';
-    input.setAttribute('aria-label','基于回答继续提问');
-    const next = button('',()=>{
-      if (!input.value.trim()) return;
-      if (detail.classList.contains('wb-focus')) detail.querySelector('.wb-fullscreen').click();
-      prefill({kind:'custom', text:input.value.trim(), answer:task.result, layout:task.layout,
-        caseId:task.case?.case_id,caseTitle:task.case?.title});
-    },'cx-send');
-    next.title = '带入新任务并核对';
-    next.setAttribute('aria-label',next.title);
-    next.append(icon('send'));
-    next.disabled = true;
-    input.oninput = ()=>{rememberReply(task,input);next.disabled = !input.value.trim();};
-    input.onkeydown = e=>{
-      if (e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229) {
-        e.preventDefault();next.click();
-      }
-    };
-    const controls = node('div','','cx-controls');
-    controls.append(node('small','将附上本次回答，在新任务中核对后发送'),next);
-    reply.append(input,controls);
-    detail.querySelector('.cx-chat').append(reply);
-  }
   function renderDetail(task) {
     // A state transition can rebuild the panel while someone is reading an earlier step.
     const old = detail.querySelector('.cx-chat');
@@ -3163,7 +3249,7 @@
     header.append(node('strong',task.title + ' · ' + stateLabel(task)),button('收起', () => {
       const old = selected;
       closeDetail();
-      list.querySelector('[data-id="' + old + '"]')?.focus();
+      (list.querySelector('[data-id="' + old + '"]') || list.querySelector('.wb-record-toggle'))?.focus();
     },'wb-link'));
     detail.hidden = false;
     detail.classList.add('cx-detail');
@@ -3183,20 +3269,26 @@
     screen.prepend(icon('expand'));
     screen.classList.add('wb-fullscreen');
     header.lastChild.before(screen);
+    if (wb.ima && !task.past && !task.archived)
+      header.insertBefore(button('ima 检索',()=>openIma(task.id),'wb-link'),screen);
     wb.workspace.historyBack(header,task);
     if (hasProgress(task)) header.append(button(task.kind === 'filing' ? '在自动化立案中查看' : '在新建案件中查看',
       () => openProgress(task),'wb-link'));
     const output = thread ? renderChat(task,header,msg) : receiptChat(task,header);
-    if(task.draft_result || task.draft_version || task.draft_temporary) drafts.delivery(output,task);
-    else if (!embedded() && task.result && (mode === 'done' || task.interrupted)) {
+    const hasDraft = task.draft_result || task.draft_version || task.draft_temporary || task.draft_source_id;
+    if(!thread && (task.chat?.length || hasDraft)) {
+      const transcript=node('div','','cx-transcript');
+      output.append(transcript);
+      renderTranscript(transcript,task);
+    }
+    if (!hasDraft && !embedded() && !task.chat?.length && task.result && (mode === 'done' || task.interrupted)) {
       const report = caseRecord(task) ? document.createDocumentFragment() : node('section','','wb-report');
       report.append(resultBody(task.result,task,true),resultActions(task,task.result));
       output.append(report);
-      if (!task.interrupted && !caseRecord(task) && !task.receipt && task.kind!=='pdf_split') followWorkBuddy(task);
-    } else if (task.result && mode !== 'done' && !task.interrupted) output.append(node('p',task.result));
+    } else if (!hasDraft && task.result && mode !== 'done' && !task.interrupted) output.append(node('p',task.result));
     const actions=node('div','','wb-task-actions');
     output.append(actions);
-    if(task.archived && (activeAgent === 'harness' || task.interrupted || task.drafting)) wb.workspace.continueSaved(actions,task,detail);
+    if(task.archived && (task.interrupted || task.drafting)) wb.workspace.reuseConversation(actions,task);
     else if(!embedded() && !task.past) wb.workspace.actions(actions,task);
     if (task.study && mode === 'done') {
       if (task.study.searched.length) output.append(node('small','已检索本地来源 · ' + task.study.searched.join('、')));
@@ -3243,13 +3335,21 @@
     detail.append(msg);
     if (thread) updateChat(task);
     const chat = detail.querySelector('.cx-chat');
+    const draft = !task.past && replyDrafts.get(task.id);
     chat.taskId = task.id;
+    chat.draftHost = chat.querySelector('.cx-transcript')?.draftHost;
+    if (chat.draftHost && (task.draft_result?.documents || task.draft_version)) {
+      const reply=chat.querySelector('.cx-reply');
+      if(thread && reply && !task.archived) drafts.quote(reply,chat.draftHost,draft?.quote);
+    }
+    const savedOnly=!task.past && !task.running && !task.approval && !task.question && !task.draft_result?.review_key &&
+      (task.interrupted || (embedded() && mode==='done' && !task.can_reply && task.saved_id));
+    if(task.archived || savedOnly || (!embedded() && !task.past && mode==='done')) wb.workspace.continueSaved(chat,task,detail);
     if (choices.length) toggles(chat).forEach((b,i)=>{
       if (choices[i] == null || b.hidden || b.disabled) return;
       if (choices[i] !== b.getAttribute('aria-expanded')) b.click();
       else b.dataset.chosen = choices[i];
     });
-    const draft = !task.past && replyDrafts.get(task.id);
     if (draft) {
       const input = detail.querySelector('.cx-reply textarea');
       const picker = detail.querySelector('.cx-reply input[type=file]');
@@ -3263,147 +3363,110 @@
       }
     }
   }
-  async function openDetail(id, focus) {
+  async function openDetail(id, intent='open', jump=null) {
     const version = ++detailSeq;
+    const refresh = intent==='refresh';
+    const scroll = jump?.scroll ?? window.scrollY;
     const row = rows.find(item=>item.id===id);
     if (row) rememberDetail(row.record_id);
     selected = id;
-    for (const b of list.querySelectorAll('.wb-task-row[aria-expanded]')) {
-      b.setAttribute('aria-expanded', String(b.dataset.id === id));
-      const entry = b.closest('.wb-split-row') || b;
-      if (b.dataset.id === id && entry.nextElementSibling !== detail) entry.after(detail);
-    }
-    if (focus) {
+    markCurrent();
+    if (!refresh) {
       detail.hidden = false;
       detail.textContent = '正在读取任务…';
+      // A progress update can replace the activated row while details are loading.
+      const focused=document.activeElement;
+      if (intent==='open' && onScreen() && focused?.dataset.id===id && focused.matches('.wb-task-row:focus-visible')) {
+        detail.focus({preventScroll:true});
+        if (jump) jump.origin = detail;
+      }
     }
+    const origin = jump?.origin || document.activeElement;
     try {
       const task = row?.past ? {...row,...await (row.archived ? api('saved',{id,process:true}) :
         api('details',{id,past:true}))} : await api('details',{id});
-      if (version !== detailSeq || !active) return;
-      if (embedded() && !task.past && !focus && mode === task.state && detail.querySelector('.cx-chat')) {
+      if (version !== detailSeq || !active || selected !== id) return;
+      if (embedded() && !task.past && refresh && mode === task.state && detail.querySelector('.cx-chat')) {
         updateChat(task);
-      } else if (!embedded() && !focus && mode === 'reading' && task.state === mode && detail.querySelector('.cx-chat')) {
+      } else if (!embedded() && refresh && mode === 'reading' && task.state === mode && detail.querySelector('.cx-chat')) {
         updateScope(task);
         detail.querySelector('.cx-chat').update(task);
       } else {
-        const lines = !focus && detail.querySelector('.cx-lines');
+        const lines = refresh && detail.querySelector('.cx-lines');
         const position = lines && lines.scrollHeight - lines.clientHeight - lines.scrollTop >= 40 ? lines.scrollTop : null;
-        const input = !focus && detail.querySelector('.cx-reply textarea');
-        const focused = input && document.activeElement === input;
+        const input = refresh && detail.querySelector('.cx-reply textarea');
+        const focused = input && document.activeElement === input && onScreen();
         renderDetail(task);
         const next = detail.querySelector('.cx-reply textarea');
-        if (focused && next) next.focus({preventScroll:true});
+        if (focused && next) {
+          next.focus({preventScroll:true});
+          next.setSelectionRange(input.selectionStart,input.selectionEnd,input.selectionDirection);
+        }
         if (position !== null) {
           const view = detail.querySelector('.cx-lines');
           view.scrollTop = position;
           view.onscroll?.();
         }
       }
+      if (intent==='restore' && !task.past && !task.archived && onScreen()) wb.ima?.resume(activeAgent,id,openIma);
     } catch (error) {
       if (version !== detailSeq) return;
       detail.hidden = false;
       detail.textContent = error.message;
     }
-    if (focus) {
-      detail.focus({preventScroll:true});
-      detail.scrollIntoView({block:detail.offsetHeight > innerHeight ? 'start' : 'nearest'});
+    // A restored row may reveal its details without taking focus. Respect
+    // any input or scrolling that started while the request was in flight.
+    if (!onScreen() || (refresh && !jump) || (jump && jump !== pendingJump)) return;
+    if (jump?.fromHistory && refresh) {
+      const header=detail.querySelector('.workbuddy-access-head');
+      if(header) wb.workspace.historyBack(header,row);
+    }
+    const current = document.activeElement;
+    if (current !== document.body && (intent === 'restore' || current !== origin)) return;
+    const input = jump?.fromHistory && detail.querySelector('.cx-reply:not([hidden]) textarea:not([hidden])');
+    if (intent !== 'restore') (input || detail).focus({preventScroll:true});
+    if (window.scrollY === scroll) {
+      (input || detail).scrollIntoView({block:!input && detail.offsetHeight > innerHeight ? 'start' : 'nearest'});
     }
   }
-  function renderRows() {
-    const old = document.activeElement?.dataset.id;
-    const pending = rows.filter(wb.workspace.needsMe);
-    wb.workspace.attention(pending);
-    const limit = 8;
-    const shown = rows.slice(0,limit);
-    // Keep an open review mounted even when reached from an older task in history.
-    const current = rows.find(row => row.id === selected);
-    if (current && !shown.includes(current)) {
-      shown.pop();
-      shown.push(current);
+  function markCurrent() {
+    const journal = list.closest('.workbuddy-activity');
+    if (journal.classList.contains('wb-latest-only')) {
+      // An older conversation opened from history takes the whole preview.
+      const other = !!(visible && selected && list.querySelector('.wb-record-toggle')?.dataset.id !== selected);
+      journal.classList.toggle('wb-other-detail',other);
+      journal.querySelector('h2').textContent = other ? '当前对话' : '最近对话';
     }
-    const more = get('more-tasks');
-    const firstHidden = rows.find(row=>!shown.includes(row));
-    more.hidden = !firstHidden;
-    more.onclick = () => wb.workspace.moreTasks(firstHidden);
-    // Keep the form mounted across timer refreshes so selection and keyboard focus survive.
-    if (!list.contains(detail) || !current) list.replaceChildren();
-    else for (const row of list.querySelectorAll(':scope > .wb-task-row,:scope > .wb-split-row')) row.remove();
-    if (!rows.length) {
-      const empty = node('div', '', 'wb-empty-tasks');
-      const hint = node('p');
-      hint.textContent = '暂无近期任务，已保存的成果可在「任务与历史」查看。';
-      empty.append(icon('recent'), hint);
-      list.append(empty);
-    }
-    let beforeDetail = !!current && list.contains(detail);
-    for (const row of shown) {
-      const jobId = !embedded() && row.receipt?.filing_id;
-      const b = button('', () => {
-        if (!embedded() && row.claimed_at) handoff()?.takeClaim([row]);
-        if (jobId) return openFiling(jobId);
-        if (selected === row.id && !detail.hidden) closeDetail();
-        else openDetail(row.id,true);
-      }, 'wb-task-row');
-      b.dataset.id = row.id;
-      b.dataset.state = row.state;
-      if (row.draft_status === '保存失败' || row.draft_status === '尚有缺件') b.dataset.status = 'failed';
-      else if (row.draft_status && wb.workspace.needsMe(row)) b.dataset.status = 'running';
-      if (!jobId) {
-        b.setAttribute('aria-expanded', String(selected === row.id));
-        b.setAttribute('aria-controls','wb-detail');
-      }
-      const remaining = Math.ceil(row.remaining / 60);
-      const symbol = node('span', '', 'wb-row-symbol');
-      symbol.dataset.icon = ({study:'research', custom:'notes'})[row.kind] || row.kind;
-      symbol.append(icon(symbol.dataset.icon));
-      const body = node('span', '', 'wb-row-body');
-      const meta = [row.past ? row.created_at.slice(5,16).replace('T',' ') : row.created_at.slice(11,16)];
-      if (row.case_total) meta.push('已调阅 '+row.case_opened+' / '+row.case_total+' 份原件');
-      if (row.pdf_pages) meta.push(row.pdf_read == null ? '整份 PDF · '+row.pdf_pages+' 页' : '已提供 '+row.pdf_read+' / '+row.pdf_pages+' 页');
-      else if (row.count) meta.push(row.count + (row.case_total ? ' 份附件' : ' 份材料'));
-      if (row.past) meta.push(row.archived ? '已存本机' : '仅保留操作记录');
-      else if (row.recovery_error) meta.push('暂存失败，重启可能中断');
-      else if (row.save_error) meta.push('保存失败，请重试');
-      else if (row.saved_id) meta.push(row.drafting?'对话已存本机':'已存本机');
-      else {
-        if (row.snapshot_id) meta.push('进度已存本机');
-        if (!['failed','cancelled'].includes(row.state)) {
-          const label = embedded() ? (row.case_total || row.count || row.pdf_pages ? '材料调阅还剩 ' : '可追问时间还剩 ') : '剩余 ';
-          meta.push(label + remaining + ' 分钟');
-        }
-      }
-      if (row.subject) meta.unshift(row.title);
-      const title = node('strong', row.subject || row.title);
-      title.title = title.textContent;
-      body.append(title, node('small', meta.join(' · ')));
-      const state = node('span', jobId ? '核对立案材料' : stateLabel(row), 'wb-row-status');
-      state.title = state.textContent;
-      b.append(symbol, body, state,
-        jobId ? icon('arrow') : node('span', '', 'wb-row-chevron'));
-      let entry = b;
-      if (row.kind === 'pdf_split' && row.state === 'done') {
-        entry = node('div','','wb-split-row');
-        entry.append(b,wb.workspace.splitLinks(row,!!row.archived));
-      }
-      if (beforeDetail) detail.before(entry);
-      else list.append(entry);
-      if (row.id === selected) beforeDetail = false;
-      if (old === row.id) b.focus({preventScroll:true});
+    for (const b of list.querySelectorAll('.wb-task-row[aria-controls="wb-detail"]')) {
+      b.setAttribute('aria-expanded', String(visible && selected === b.dataset.id));
     }
   }
+  function latestConversation(items) {
+    // Results use the same local ISO timestamps. The live turn wins a tie.
+    let latest;
+    for (const task of items) {
+      if (task.state === 'cancelled' || (task.past && !task.archived)) continue;
+      if (!latest || task.created_at > latest.created_at) latest = task;
+    }
+    return latest;
+  }
+  // The short-lived feed drives progress, desktop handoffs and recovery only.
+  // All browsable rows, including on the quick page, belong to the journal.
   function update(items,past=[]) {
     if (!active) return;
     for (const id of replyDrafts.keys()) {
       if (!items.some(t=>t.id===id && !['cancelled','expired','failed'].includes(t.state))) replyDrafts.delete(id);
     }
-    list.style.minHeight = '';
-    items = [...items,...past].sort((a,b)=>b.created_at.localeCompare(a.created_at));
+    items = [...items,...past.filter(item=>item.archived)];
     const previous = rows.find(t => t.id === selected);
     let current = items.find(t => t.id === selected);
     let restore = previous?.record_id;
     if (!selected && restoreDetail) {
       try { restore = sessionStorage.getItem(detailKey()); } catch {}
+      if (restore && restore !== latestConversation(items)?.record_id) {
+        restore = null;
+        rememberDetail();
+      }
     }
     restoreDetail = false;
     const replacement = !current && items.find(t => (!t.past || t.archived) &&
@@ -3421,25 +3484,28 @@
     }
     const fingerprint = data => data.map(t => [t.id,t.state,t.phase,t.draft_status,t.running,t.pdf_read,t.case_opened,t.saved,t.saved_id,t.snapshot_id,t.interrupted,t.save_error,t.recovery_error,t.question?.key,t.goal?.paused,Math.ceil(t.remaining / 60)].join(':')).join(',');
     const saveChanged = current && previous && (previous.saved_id !== current.saved_id || previous.keep !== current.keep);
-    const dirty = !list.children.length || fingerprint(items) !== fingerprint(rows);
+    const dirty = fingerprint(items) !== fingerprint(rows);
     rows = items;
-    if (dirty || replacement) renderRows();
+    if (dirty || replacement) {
+      wb.workspace.attention(items.filter(wb.workspace.needsMe));
+      wb.workspace.liveChanged();
+    }
     if (embedded() && current) updateElapsed(current);
     if (!embedded() && current) {
       const duration = detail.querySelector('.wb-duration');
       if (duration) duration.textContent = workBuddyTime(current);
     }
-    if (replacement) void openDetail(current.id,true);
-    else if (current && (saveChanged || current.state !== mode || current.case_opened !== previous?.case_opened ||
+    if (onScreen() && !pendingJump) wb.ima?.resume(activeAgent,'',openIma);
+    if (replacement) void openDetail(current.id,'restore');
+    else if (current && !pendingJump && (saveChanged || current.state !== mode || current.case_opened !== previous?.case_opened ||
         (!embedded() && current.state === 'reading' && current.step_version !== previous?.step_version) ||
-        (embedded() && !current.past && current.revision !== detailRevision)) && !detail.inert) void openDetail(current.id,false);
+        (embedded() && !current.past && current.revision !== detailRevision)) && !detail.inert) void openDetail(current.id,'refresh');
     const track = tracking();
     if (track) for (const t of rows.filter(t => embedded() ? t.running : running(t.state))) track(t);
-    if (!embedded() && visible && !document.hidden && (!hostTab || hostTab.classList.contains('active'))) {
+    if (!embedded() && !pendingJump && onScreen()) {
       const target = handoff()?.takeClaim(items);
       if (target && !target.receipt?.filing_id && target.id !== selected) {
-        if (!list.querySelector('[data-id="'+target.id+'"]')) { selected=target.id; renderRows(); }
-        void openDetail(target.id,true);
+        void openDetail(target.id,'restore');
       }
     }
     schedule();
@@ -3464,27 +3530,53 @@
       if (version === updateSeq) update(data.items,data.past);
     } catch {
       if (version !== updateSeq) return;
-      if (!rows.length) {
-        list.style.minHeight = '';
-        list.textContent = '暂时无法读取最近任务，正在重试…';
-      }
+      if (selected) notice('暂时无法更新任务进度，正在重试…');
       if (active && visible && !document.hidden) timer = setTimeout(refresh,3500);
     }
   }
   const hostTab = window.frameElement?.closest('.tab-page');
+  const onScreen = () => visible && !document.hidden && (!hostTab || hostTab.classList.contains('active'));
   if (hostTab) new MutationObserver(() => {
     if (hostTab.classList.contains('active')) void refresh();
     else clearTimeout(timer);
   }).observe(hostTab,{attributes:true,attributeFilter:['class']});
-  get('refresh-tasks').onclick = () => refresh(true);
   document.addEventListener('visibilitychange', () => document.hidden ? clearTimeout(timer) : refresh());
   window.addEventListener('focus', () => { if (rows.length && !detail.inert) void refresh(); });
   window.addEventListener('apex:workbuddy-tasks', e => {
     if (!embedded() && active && visible) { ++updateSeq; update(e.detail.items || e.detail,e.detail.past); }
   });
+  // The side search never changes the active agent or submits the target draft.
+  function openIma(id='',view) {
+    const agent = activeAgent;
+    const current = () => active && visible && !busy && agent === activeAgent &&
+      (!id || (selected === id && !detail.hidden && detail.querySelector('.cx-chat')?.taskId === id));
+    if (!current()) return;
+    wb.ima.open({
+      agent,id,current,
+      append(text) {
+        if (!current()) return false;
+        const field = id ? detail.querySelector('.cx-reply:not([hidden]) textarea:not([hidden])') : request;
+        if (!field || field.readOnly || field.disabled || field.closest('[inert],[hidden]')) return false;
+        field.value += (field.value.trim() ? '\n\n' : '') + text;
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+        return field;
+      },
+      workbuddy(op,body,signal) {
+        const headers = {'X-Stella-Tasks':'1'};
+        if (!op) {
+          headers['X-Stella-Retention']='always';
+          headers['X-Stella-Ima']='1';
+        }
+        else headers['Content-Type']='application/json';
+        return taskRequest('/api/workbuddy/tasks',op,{method:'POST',cache:'no-store',headers,signal,
+          body:op ? JSON.stringify(body) : body});
+      }
+    },view);
+  }
+  get('ima')?.addEventListener('click',()=>openIma());
   function hasDraft() {
     return !!(request.value.trim() || files.length || folder || target || workflow || study || kind!=='custom' ||
-      drafts.paused() || replyDrafts.size || detail.querySelector('textarea')?.value);
+      drafts.paused() || wb.workspace.hasReply() || replyDrafts.size || detail.querySelector('textarea')?.value);
   }
   window.addEventListener('apex:task-display',suggest);
   window.addEventListener('storage',event=>{
@@ -3496,7 +3588,7 @@
   });
   wb.tasks = {
     hasDraft, select, shortcut, prefill, models, defaultPicker, api, resultBody, resultActions, resultLink, chatLines, savedConversation, choose, refresh, stateLabel,
-    draftDelivery:drafts.delivery,
+    draftDelivery:drafts.delivery, draftQuote:drafts.quote, markCurrent, closeDetail, readJournal, latestConversation, openFiling, hasReplyDraft:()=>replyDrafts.size>0,
     caseKinds:Object.keys(caseGuides),
     draft:()=>({text:request.value,kind,layout,
       ...(workflow ? {kind:'case_workflow',workflow:workflow.id,savedInstruction:true,
@@ -3506,37 +3598,43 @@
       settings:study ? {format:study.format,side:study.side,filters:[...study.filters]} : null}),
     setLayout,
     async jump(id, fromHistory=false) {
-      const recipient=activeAgent;
-      await wb.showPage('wb-quick-title');
-      if (recipient!==activeAgent || !visible) return;
-      const row=rows.find(t=>t.id===id);
-      if (!row) return window.showToast('找不到这项任务，请在「本机保存」或「操作明细」中查看。','error');
-      if (!embedded() && row.receipt?.filing_id) return openFiling(row.receipt.filing_id);
-      const reuse=fromHistory && selected===id && !detail.hidden && detail.querySelector('.cx-chat');
-      selected=id;
-      renderRows();
-      await openDetail(id,!reuse);
-      if (fromHistory && selected===id && visible && recipient===activeAgent) {
-        if(reuse) {
-          const header=detail.querySelector('.workbuddy-access-head');
-          if(header) wb.workspace.historyBack(header,row);
-          detail.scrollIntoView({block:'nearest'});
+      // A different conversation must never flash while the quick page refreshes.
+      if (selected && selected !== id) closeDetail();
+      restoreDetail = false;
+      const jump = pendingJump = {fromHistory};
+      try {
+        const loading = !visible ? wb.showPage('wb-quick-title') : !rows.some(t=>t.id===id) && refresh(true);
+        jump.origin = document.activeElement;
+        jump.scroll = window.scrollY;
+        if (loading) await loading;
+        if (pendingJump !== jump || !visible) return;
+        const row=rows.find(t=>t.id===id);
+        if (!row) {
+          wb.workspace.liveChanged();
+          return window.showToast('任务状态已变化，请刷新「任务与历史」后重试。','error');
         }
-        const input=detail.querySelector('.cx-reply:not([hidden]) textarea:not([hidden])');
-        if(input) {
-          input.focus({preventScroll:true});
-          input.scrollIntoView({block:'nearest'});
-        }
+        if (!embedded() && row.claimed_at) handoff()?.takeClaim([row]);
+        if (!fromHistory && !embedded() && row.receipt?.filing_id) return openFiling(row.receipt.filing_id);
+        const reuse=fromHistory && selected===id && !detail.hidden && detail.querySelector('.cx-chat');
+        await openDetail(id,reuse?'refresh':'open',jump);
+      } finally {
+        if(pendingJump===jump) pendingJump=null;
       }
     },
     busy:() => busy || savingDefault || detail.inert,
     page(show) {
+      // An explicit history jump may open any conversation. Plain navigation
+      // back to Quick must not reopen an older detail next to the latest row.
+      if (show && !pendingJump && selected && selected !== latestConversation(rows)?.id) closeDetail();
       visible = show;
       if (show) return refresh(true);
-      else { if (fullDialog.open) fullDialog.close('cancel'); questionScope.cancel(); closePicker(); closeLibrary(); closeCases(); clearTimeout(timer); }
+      pendingJump = null;
+      if (fullDialog.open) fullDialog.close('cancel');
+      questionScope.cancel(); closePicker(); closeLibrary(); closeCases(); clearTimeout(timer);
     },
     configure(enable,agent='workbuddy',choices=[],saved={},canReadMaterials=false) {
       const switching = agent !== activeAgent;
+      if (!enable || switching) wb.ima?.reset();
       const cx = wb.direct(agent);
       const permissionChanged=materialAccess!==canReadMaterials;
       materialAccess=canReadMaterials;
@@ -3580,11 +3678,7 @@
         closeCases();
         closeLibrary();
         clearChoice();
-        // Reserve the previous list's footprint until the new agent's first response.
-        list.style.minHeight = list.getBoundingClientRect().height + 'px';
         rows = [];
-        list.replaceChildren();
-        get('more-tasks').hidden = true;
         prepared.hidden = true;
         prepared.replaceChildren();
         preparedId = '';
@@ -3629,7 +3723,6 @@
         }
         prepared.hidden = true;
         prepared.replaceChildren();
-        list.replaceChildren();
         chips.replaceChildren();
         materials.replaceChildren();
         notice();

@@ -2,14 +2,82 @@
 import argparse
 from base64 import b64decode
 from hashlib import sha256
+from io import BytesIO
 import os
 import re
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 
 from tests.article_word_editor_ui import FRAME, ORIGIN, serve
 from tests.test_pleadings import sample
+
+
+def check_save_label(editor, label):
+    expect(editor("#save")).to_have_text(label)
+    editor(".wr-quick [aria-label=文件]").click()
+    menu = editor('[role=menu][aria-label=文件]')
+    item = menu.get_by_role("menuitem", name=label, exact=True)
+    expect(item).to_be_visible()
+    item.press("Escape")
+    expect(menu).to_be_hidden()
+
+
+def check_zoom(page, editor, paper):
+    value, input_box = editor("#zoom-value"), editor("#zoom-percent")
+    slider = editor("#paper-tools #zoom-slider")
+    expect(slider).to_be_in_viewport()
+    expect(value).to_have_text("100%")
+    status = editor("#dirty").inner_text()
+    width = paper.bounding_box()["width"]
+    editor("#zoom-options").click()
+    expect(input_box).to_be_focused()
+    input_box.fill("401")
+    input_box.press("Enter")
+    expect(input_box).to_have_attribute("aria-invalid", "true")
+    expect(value).to_have_text("100%")
+    input_box.fill("１３７％")
+    input_box.press("Enter")
+    expect(value).to_have_text("137%")
+    expect(slider).to_have_value("137")
+    assert abs(paper.bounding_box()["width"] - width * 1.37) < 2
+    slider.press("ArrowLeft")
+    expect(value).to_have_text("136%")
+    # A drag previews the new scale until release. A committed edit must
+    # update the renderer, rather than leaving a CSS transform over the page.
+    slider.evaluate("""el=>{
+        for(const n of [128,120,110]){
+            el.value=n;el.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+    }""")
+    expect(value).to_have_text("110%")
+    expect(editor("#mount[data-zooming]")).to_have_count(1)
+    slider.dispatch_event("change")
+    expect(editor("#mount[data-zooming]")).to_have_count(0)
+    assert abs(paper.bounding_box()["width"] - width * 1.1) < 2
+    editor("#zoom-options").click()
+    input_box.fill("73")
+    input_box.press("Escape")
+    expect(input_box).to_be_hidden()
+    expect(value).to_have_text("110%")
+    editor(".wr-pages").get_by_text("视图", exact=True).click()
+    editor(".wr-panel [title=单页]").click()
+    expect(paper).to_be_in_viewport(ratio=0.99)
+    fitted = value.inner_text()
+    page.set_viewport_size({"width": 1440, "height": 690})
+    expect(value).not_to_have_text(fitted)
+    expect(paper).to_be_in_viewport(ratio=0.99)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    editor(".wr-panel [title=页宽]").click()
+    expect(value).to_have_text(re.compile(r"1[1-9]\d%|[2-4]\d\d%"))
+    value.click()
+    expect(value).to_have_text("100%")
+    editor(".wr-pages").get_by_text("开始", exact=True).click()
+    expect(editor("#dirty")).to_have_text(status)
+    expect(editor(".wr-quick [aria-label=撤销]")).to_be_disabled()
 
 
 def check_paper_tools(page, editor, paper):
@@ -66,6 +134,42 @@ def check_paper_tools(page, editor, paper):
     line.click()
     page.keyboard.press("Home")
     page.keyboard.press("Shift+ArrowRight")
+    # An IME holding the physical D key must not open a dialog. Without
+    # composition, Ctrl+D formerly deleted the selected character on macOS.
+    paper.evaluate("""p => {
+        const root=p.closest('.docx-pages');
+        root.dispatchEvent(new KeyboardEvent('keydown', {
+            bubbles:true, cancelable:true, key:'Process', code:'KeyD', keyCode:229, ctrlKey:true
+        }));
+    }""")
+    expect(editor(".wr-dialog")).to_have_count(0)
+    for key in ("Control+d", "Meta+d"):
+        page.keyboard.press(key)
+        expect(editor(".wr-dialog")).to_contain_text("字体与字符间距")
+        page.keyboard.press("Escape")
+        expect(editor(".wr-dialog")).to_have_count(0)
+        expect(line).to_be_visible()
+        assert paper.evaluate("()=>getSelection().toString()") == "请"
+    page.keyboard.press("Control+d")
+    editor(".wr-dialog input[name=pt]").fill("19")
+    editor(".wr-dialog .wr-primary").click()
+    expect(editor(".stella-size input").first).to_have_value("19")
+    assert paper.evaluate("()=>getSelection().toString()") == "请"
+    page.keyboard.press("Control+z")
+    expect(line).to_be_visible()
+    # Both font shortcuts must survive a different tab or a folded ribbon.
+    editor(".wr-pages").get_by_text("插入", exact=True).click()
+    page.keyboard.press("Control+Shift+f")
+    # This fixture has no local font inventory. Searching the fallback
+    # list must not type the query over selected document text.
+    fonts = editor(".docx-toolbar__font-search:visible")
+    expect(fonts).to_be_focused()
+    page.keyboard.type("abc")
+    expect(fonts).to_have_value("abc")
+    page.keyboard.press("Escape")
+    expect(editor("#mount .docx-pages")).to_be_focused()
+    assert paper.evaluate("()=>getSelection().toString()") == "请"
+    editor(".wr-collapse").click()
     page.keyboard.press("Control+Shift+p")
     size = editor(".stella-size input").first
     expect(size).to_be_focused()
@@ -90,6 +194,262 @@ def check_paper_tools(page, editor, paper):
     for _ in range(4):
         page.keyboard.press("Control+z")
     expect(line).to_be_visible()
+
+
+def check_frame_zoom(page):
+    """A nested or reloaded workspace keeps local shortcuts and native scroll."""
+    results = page.evaluate("""async () => {
+      async function addFrame(doc, existing) {
+        const frame = existing || doc.createElement('iframe');
+        const ready = new Promise(resolve => frame.addEventListener('load', resolve, {once:true}));
+        frame.srcdoc = '<button>test</button>';
+        if (!existing) doc.body.append(frame);
+        await ready;
+        return frame;
+      }
+      function verify(frame) {
+        const win = frame.contentWindow, button = frame.contentDocument.querySelector('button');
+        const send = (Ctor,type,values) => button.dispatchEvent(new Ctor(type,{bubbles:true,cancelable:true,...values}));
+        let handled = 0;
+        button.addEventListener('wheel', e => { if (!e.defaultPrevented && e.ctrlKey) handled++; });
+        return [send(win.WheelEvent,'wheel',{deltaY:1}),
+          !send(win.WheelEvent,'wheel',{ctrlKey:true,deltaY:1}), handled===1,
+          !send(win.KeyboardEvent,'keydown',{metaKey:true,key:'+'}),
+          send(win.KeyboardEvent,'keydown',{key:'f'}),
+          !send(win.Event,'gesturestart',{})];
+      }
+      const outer = await addFrame(document);
+      try {
+        const inner = await addFrame(outer.contentDocument);
+        return [verify(outer), verify(inner), verify(await addFrame(document, outer))];
+      } finally { outer.remove(); }
+    }""")
+    assert results == [[True] * 6] * 3, results
+
+
+def check_page_picker(page, editor):
+    toggle, field = editor("#pagination"), editor("#go-page")
+    panel = editor("#page-picker")
+    editor(".docx-page .docx-line").first.click()
+    page.keyboard.press("Control+g")
+    expect(field).to_be_focused()
+    expect(field).to_have_value("1")
+    expect(panel).to_be_in_viewport(ratio=1)
+    expect(panel.get_by_text("上一页", exact=True)).to_be_disabled()
+    for bad in ("1e0", "-1", "99999"):
+        field.fill(bad)
+        field.press("Enter")
+        expect(field).to_have_attribute("aria-invalid", "true")
+        expect(field).to_have_value(bad)
+        expect(toggle).to_have_text(re.compile("第 1 /"))
+    field.fill("＋２")
+    field.press("Enter")
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_text(re.compile("第 3 /"))
+    page.keyboard.press("Meta+g")
+    expect(field).to_have_value("3")
+    field.fill("−１")
+    panel.get_by_text("跳转", exact=True).click()
+    expect(toggle).to_have_text(re.compile("第 2 /"))
+    toggle.click()
+    field.press("PageDown")
+    expect(toggle).to_have_text(re.compile("第 3 /"))
+    field.press("PageUp")
+    expect(toggle).to_have_text(re.compile("第 2 /"))
+    panel.get_by_text("末页", exact=True).click()
+    expect(panel.get_by_text("下一页", exact=True)).to_be_disabled()
+    panel.get_by_text("首页", exact=True).click()
+    expect(toggle).to_have_text(re.compile("第 1 /"))
+    expect(field).to_be_focused()
+    field.press("Escape")
+    expect(panel).to_be_hidden()
+    toggle.click()
+    editor("#page-bookmarks").click()
+    expect(panel).to_be_hidden()
+    expect(editor(".docx-nav__goto-controls")).to_be_visible()
+    editor(".docx-nav__close").click()
+    expect(editor("#dirty")).to_have_text("已保存")
+
+
+def navigation_sample():
+    doc = Document()
+    doc.add_paragraph("测试文稿正文")
+    for i in range(7):
+        doc.add_heading(f"分项说明 {i + 1}", level=2)
+    doc.add_page_break()
+    doc.add_heading("付款明细", level=1)
+    for number, name in enumerate(("PaymentRef", "_HiddenRef"), 1):
+        p = doc.add_paragraph()
+        start, end = OxmlElement("w:bookmarkStart"), OxmlElement("w:bookmarkEnd")
+        start.set(qn("w:name"), name)
+        for marker in (start, end):
+            marker.set(qn("w:id"), str(number))
+        p._p.append(start)
+        p.add_run(f"书签所在段落 {number}")
+        p._p.append(end)
+    doc.add_page_break()
+    doc.add_heading("付款明细", level=1)
+    doc.add_paragraph("末页正文")
+    data = BytesIO()
+    doc.save(data)
+    return data.getvalue()
+
+
+def check_page_destinations(editor):
+    toggle, field = editor("#pagination"), editor("#go-page")
+    panel = editor("#page-picker")
+    rows = panel.get_by_role("option")
+    toggle.click()
+    expect(editor("#page-context")).to_contain_text("测试文稿正文")
+    field.press("ArrowDown")
+    expect(rows).to_have_count(6)
+    expect(rows.first).to_have_attribute("aria-setsize", "10")
+    # Switching versions reattaches the editor to this same static form.
+    # Its labels must be reset before the next editor reads them.
+    steps = panel.locator("[data-step]")
+    expect(steps).to_have_text(["首组", "上一组", "下一组", "末组"])
+    field.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(steps).to_have_text(["首页", "上一页", "下一页", "末页"])
+    expect(field).to_have_attribute("aria-expanded", "false")
+    assert field.get_attribute("aria-activedescendant") is None
+    toggle.click()
+    field.press("ArrowDown")
+    field.press("PageDown")
+    expect(rows).to_have_count(4)
+    expect(panel).to_be_in_viewport(ratio=1)
+    panel.get_by_text("上一组", exact=True).click()
+    expect(rows.first).to_contain_text("分项说明 1")
+    # Composing text is provisional; Enter must not jump away from the IME.
+    field.dispatch_event("compositionstart")
+    field.fill("付款")
+    field.press("Enter")
+    expect(rows).to_have_count(6)
+    field.dispatch_event("compositionend")
+    expect(rows).to_have_count(2)
+    field.fill("明细 付款")
+    expect(rows.first).to_contain_text("第 2 页")
+    expect(rows.last).to_contain_text("第 3 页")
+    field.press("ArrowDown")
+    expect(rows.last).to_have_attribute("aria-selected", "true")
+    field.press("Enter")
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_text("第 3 / 3 页")
+    toggle.click()
+    field.fill("_HiddenRef")
+    expect(rows).to_have_count(0)
+    field.fill("ｐａｙｍｅｎｔref")
+    expect(rows).to_have_count(1)
+    rows.first.get_by_text("PaymentRef", exact=True).click()
+    expect(toggle).to_have_text("第 2 / 3 页")
+    expect(panel).to_be_hidden()
+    expect(rows).to_have_count(0)
+    toggle.click()
+    field.fill("1")
+    field.press("Enter")
+    expect(toggle).to_have_text("第 1 / 3 页")
+    expect(editor("#dirty")).to_have_text("已保存")
+
+
+def check_reload(browser):
+    """Reopen native and browser refreshes, with no editor bytes or file handles persisted."""
+    page = browser.new_page(viewport={"width": 1440, "height": 900}, service_workers="block", reduced_motion="reduce")
+    page.set_default_timeout(12000)
+    page.add_init_script("if (window === top) localStorage.setItem('stella.welcome.dismissed.v1', '1')")
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda event: errors.append(event.text) if "Sandbox access violation" in event.text else None)
+    page.route("**/*", lambda route: serve(route, None, None))
+    page.route(ORIGIN + "/api/notes/8", lambda r: r.fulfill(json=[]))
+    page.route(ORIGIN + "/api/articles/8/editor-layout", lambda r: r.fulfill(json={}))
+    text = "刷新测试段落"
+    page.route(ORIGIN + "/api/articles/8", lambda r: r.fulfill(json=dict(
+        id=8, title="长文章测试", source_type="manual",
+        content="".join(f"<p>{text}{i}</p>" for i in range(200)))))
+    page.route(ORIGIN + "/api/document-editor/fonts", lambda r: r.fulfill(json=dict(fonts=[])))
+    page.goto(ORIGIN)
+    page.wait_for_function("appStartupComplete")
+    check_frame_zoom(page)
+    page.evaluate("openArticleInTab(8, '长文章测试')")
+    page.locator('.tab-page.active[data-article-id="8"] .article-edit-action').click()
+    editor = page.frame_locator(FRAME).locator
+    viewport = editor(".docx-editor__scroll-container")
+    expect(editor(".docx-page").first).to_be_visible(timeout=20000)
+    check_page_picker(page, editor)
+    editor(".wr-pages").get_by_text("审阅", exact=True).click()
+    editor(".wr-panel [title=修订]").click()
+    expect(editor(".wr-tracking")).to_have_text("修订中")
+    editor("#zoom-in").click()
+    expect(editor("#zoom-value")).to_have_text("110%")
+    viewport.evaluate("el=>el.scrollTop=2850")
+    expect(editor("#pagination")).to_have_text(re.compile("第 3 /"))
+    page.reload()
+    expect(editor("#zoom-value")).to_have_text("110%", timeout=20000)
+    expect(editor(".wr-tracking")).to_have_text("修订中")
+    expect(editor("#pagination")).to_have_text(re.compile("第 3 /"))
+    assert abs(viewport.evaluate("el=>el.scrollTop")-2850) <= 2
+    assert page.evaluate("stellaPrepareEditorReload()")
+    assert text not in page.evaluate("sessionStorage.getItem('stella.editor.reload.v1')")
+    # The native menu issues a navigation with a changed reload nonce.
+    page.goto(ORIGIN + "/?reload=2")
+    expect(editor("#pagination")).to_have_text(re.compile("第 3 /"), timeout=20000)
+    assert abs(viewport.evaluate("el=>el.scrollTop")-2850) <= 2
+    editor("#close").click()
+    expect(page.locator(FRAME)).to_have_count(0)
+    page.reload()
+    expect(page.locator(".tab-page.active .tab-article-body-text")).to_contain_text(text)
+    expect(page.locator(FRAME)).to_have_count(0)
+    page.evaluate("openDetail(8)")
+    page.locator("#btn-edit-body").click()
+    expect(editor(".docx-page").first).to_contain_text(text)
+    page.reload()
+    expect(editor(".docx-page").first).to_contain_text(text, timeout=20000)
+    editor("#close").click()
+    page.evaluate("closeDetailModal()")
+
+    page.route(ORIGIN + "/workbuddy-manager", lambda r: r.fulfill(content_type="text/html", body="""
+      <meta charset=utf-8><button>编辑文稿</button>
+      <script>document.querySelector('button').onclick = async () => {
+        const {openEditor} = await import('/static/document-editor-host.js');
+        openEditor({agent:'Codex', agentKey:'codex', args:{case_id:0,version_id:'v1'}, kind:'defence',
+          base:'/api/codex/tasks', info:{saved:true,id:'v1',series:'test',case_id:0,version:1,documents:{defence:{file:'本机示例.docx'}}}});
+      }</script>"""))
+    reads = []
+
+    def load(route):
+        reads.append(route.request.post_data_json)
+        route.fulfill(json=dict(case_id=0, id="v2", saved=True, local=True, version=2, series="test",
+                                documents={"defence": {"file": "本机示例.docx"}}))
+
+    def read(route):
+        data = navigation_sample() if route.request.post_data_json["version_id"] == "v1" else b64decode(reads[0]["blob"])
+        route.fulfill(body=data, headers={"X-Document-Hash": sha256(data).hexdigest()})
+
+    page.route(ORIGIN + "/api/codex/tasks/pleading-editor", read)
+    page.route(ORIGIN + "/api/codex/tasks/pleading-load", load)
+    page.route(ORIGIN + "/api/codex/tasks/pleading-revise", load)
+    page.locator("#workbuddy-task-btn").click()
+    page.frame_locator(".workbuddy-frame").get_by_text("编辑文稿").click()
+    expect(editor("#pagination")).to_have_text("第 1 / 3 页", timeout=20000)
+    check_page_destinations(editor)
+    paragraph = editor(".docx-page").first.get_by_text("测试文稿正文").first
+    paragraph.click()
+    page.keyboard.insert_text("改")
+    expect(editor("#dirty")).to_have_text("未保存")
+    assert not page.evaluate("stellaPrepareEditorReload()")
+    current = page.evaluate("tabState.activeTabId")
+    page.evaluate("switchTab('main')")
+    assert not page.evaluate("stellaPrepareEditorReload()")
+    page.evaluate("id=>switchTab(id)", current)
+    editor("#save").click()
+    expect(editor("#dirty")).to_have_text("已保存")
+    assert page.evaluate("stellaPrepareEditorReload()")
+    assert "本机示例" not in page.evaluate("sessionStorage.getItem('stella.editor.reload.v1')")
+    page.reload()
+    expect(editor(".docx-page").first).to_contain_text("改", timeout=20000)
+    assert reads[-1] == {"case_id": 0, "version_id": "v2"}, reads[-1].keys()
+    assert not errors, errors
+    page.close()
 
 
 def check(browser):
@@ -154,10 +514,25 @@ def check(browser):
     assert frame.bounding_box()["y"] >= home.bounding_box()["y"] + home.bounding_box()["height"] - 1
     assert not home.evaluate("el=>!!el.closest('[inert]')")
     assert "匿名测试文稿" not in page.evaluate("sessionStorage.getItem('legal_kb_tabs')")
+    check_zoom(page, editor, paper)
     check_paper_tools(page, editor, paper)
     paper.get_by_text("请核对原文。").first.click()
     page.keyboard.insert_text("手改")
     expect(paper).to_contain_text("手改")
+
+    # Expanding the current host keeps unsaved text, the tab and undo history.
+    prior_box = frame.bounding_box()
+    editor(".wr-extra [aria-label=专注编辑]").click()
+    expect(editor(".wr-extra [aria-label=退出专注编辑]")).to_be_visible()
+    box = frame.bounding_box()
+    assert abs(box["x"]) < 1 and abs(box["y"]) < 1, box
+    assert abs(box["width"] - page.viewport_size["width"]) < 1, box
+    assert page.evaluate("document.elementFromPoint(5,5).matches('iframe[data-stella-editor]')")
+    editor(".wr-extra [aria-label=退出专注编辑]").click()
+    expect(editor(".wr-extra [aria-label=专注编辑]")).to_be_visible()
+    assert frame.bounding_box() == prior_box
+    expect(paper).to_contain_text("手改")
+    expect(editor(".wr-quick [aria-label=撤销]")).to_be_enabled()
 
     # Visiting home or reopening the same version must retain the live editor.
     home.click()
@@ -244,6 +619,19 @@ def check(browser):
 
     check_draft("v3")
     expect(paper).to_contain_text("再次编辑")
+    # Escape dismisses the version picker first, preserving the open search.
+    editor(".wr-extra [aria-label=查找和替换]").click()
+    query = editor(".wf-pane [aria-label=查找内容]")
+    query.fill("再次编辑")
+    editor("#ver").click()
+    expect(editor("#shelf")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(editor("#shelf")).to_be_hidden()
+    expect(editor("#ver")).to_be_focused()
+    expect(query).to_be_visible()
+    expect(query).to_have_value("再次编辑")
+    page.keyboard.press("Escape")
+    expect(query).to_be_hidden()
     editor("#ver").click()
     editor("#shelf button").filter(has_text="版本 2").click()
     expect(paper).to_contain_text("手改")
@@ -260,6 +648,8 @@ def check(browser):
     })
     expect(paper).to_contain_text("本机稿。")
     expect(editor("#continue")).to_be_hidden()
+    assert not page.evaluate("stellaPrepareEditorReload()")
+    check_save_label(editor, "暂存新版")
     paper.get_by_text("本机稿。").first.click()
     page.keyboard.insert_text("临时修改")
     editor("#save").click()
@@ -310,11 +700,11 @@ def check_local_result(browser):
     editor = page.frame_locator(FRAME).locator
     paper = editor("#mount .docx-page").first
     expect(paper).to_contain_text("临时稿核对。")
-    expect(editor("#save")).to_have_text("保存到本机")
+    check_save_label(editor, "保存到本机")
     expect(editor("#continue")).to_have_text("交给 Kimi 续改")
     editor("#save").click()
     expect(page.locator("body")).to_have_attribute("data-saved", "1")
-    expect(editor("#save")).to_have_text("另存新版")
+    check_save_label(editor, "另存新版")
     assert len(saves) == 1 and saves[0]["id"] == "source-task" and saves[0]["local"]
     assert b64decode(saves[0]["blob"]) == original
     paper.get_by_text("临时稿核对。").first.click()
@@ -338,11 +728,14 @@ def check_local_result(browser):
     page.get_by_text("编辑").click()
     expect(paper).to_contain_text("临时稿核对。")
     expect(editor("#continue")).to_have_text("交给 DeepSeek Harness 续改")
+    expect(editor("#filename")).to_have_text("匿名临时稿")
     for width in (1440, 1040, 640, 390, 320):
         page.set_viewport_size({"width": width, "height": 760})
         bar = editor("header.bar")
         overflow = bar.evaluate("e=>e.scrollWidth-e.clientWidth")
         assert overflow <= 1, (width, overflow)
+        expect(editor("#filename")).to_be_in_viewport(ratio=1)
+        expect(editor("#save")).to_be_in_viewport(ratio=1)
         expect(editor("#continue")).to_be_in_viewport()
         expect(editor("#close")).to_be_in_viewport()
     editor("#close").click()
@@ -364,6 +757,7 @@ if __name__ == "__main__":
             assert path.parent.parent == Path(p.webkit.executable_path).resolve().parent.parent
         browser = getattr(p, engine).launch(headless=True, executable_path=executable)
         try:
+            check_reload(browser)
             check(browser)
             check_local_result(browser)
         finally:

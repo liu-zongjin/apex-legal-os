@@ -85,6 +85,27 @@ class NativeRecoveryTests(_Servers, unittest.TestCase):
         self.assertNotIn("临时正文",str(recent))
         self.assertEqual(len(self.client.get("/api/workbuddy/activity?kind=read").json()["items"]),10)
 
+    def test_cancelled_followup_cannot_restore_an_older_turn_over_the_saved_chat(self):
+        self.headers.update({"X-Stella-History":"1", "X-Stella-Retention":"always"})
+        original = self.prepare("research", text="核对提交日期")
+        self.read(original)
+        self.submit(original, result="首次答复")
+        second = self.post("continue", source_id=original, text="补充材料")["id"]
+        self.read(second)
+        self.submit(second, result="第二次答复")
+        third = self.post("continue", source_id=second, text="最后追问")["id"]
+        self.post("cancel", id=third)
+        self.restart()
+        self.assertFalse(self.client.get(handoff.BASE, headers=self.headers).json()["items"])
+        row, = self.post("history", omit_active=True, query="首次答复 第二次答复 最后追问")["items"]
+        recent = self.client.get(handoff.BASE, headers={**self.headers, "X-Stella-Recent":"1"}).json()
+        self.assertFalse(recent["items"])
+        self.assertEqual([item["id"] for item in recent["past"] if item.get("archived")], [row["id"]])
+        self.post("continue", 409, source_id=second, text="旧窗口")
+        saved = self.post("saved", id=row["id"])
+        reply = self.post("continue", id=row["id"], revision=saved["revision"], text="接着讨论")
+        self.assertIn("最后追问", self.read(reply["id"])["user_request"])
+
     def test_relaunch_keeps_id_pickup_and_result(self):
         self.headers["X-Stella-Retention"] = ""
         key = self.prepare("research", text="匿名查询甲")

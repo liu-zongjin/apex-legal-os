@@ -366,7 +366,7 @@ function articleBodyBaseHtml(raw, keepLineBreaks = false) {
 
 function articleBodyTemplate(raw, keepLineBreaks = false) {
   const source = String(raw);
-  const isHtml = /^\s*<(p|div|h[1-6]|ul|ol|blockquote|pre|table|hr|br)\b/i.test(source.trimStart());
+  const isHtml = /^\s*<(p|div|h[1-6]|ul|ol|blockquote|pre|table|hr|br|figure|img)\b/i.test(source.trimStart());
   if (raw && (isHtml || isLikelyMarkdown(source))) {
     return sanitizeBodyHtml(isHtml ? source : markdownBodyToHtml(source), {asTemplate:true});
   }

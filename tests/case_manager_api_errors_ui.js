@@ -2,7 +2,7 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 const source = fs.readFileSync('frontend/case-manager.js', 'utf8');
-const start = source.indexOf('async function parseApiResponse(');
+const start = source.indexOf('async function fetchWithTimeout(');
 const end = source.indexOf('\nasync function applyCaseServerConnection', start);
 let currentResponse, redirects = [], fallback = 0;
 const context = vm.createContext({
@@ -10,8 +10,7 @@ const context = vm.createContext({
   state: {offlineMode:false, offlineReady:true},
   window: {location:{assign:url=>redirects.push(url)}},
   location:{origin:'http://localhost:8000'},
-  fetchWithTimeout:async()=>currentResponse,
-  caseManagerApiTimeout:()=>100,
+  fetch:async()=>currentResponse, AbortController, setTimeout, clearTimeout,
   requireOnlineAction:()=>true,
   offlineApi:()=>{fallback++;return {cached:true};},
   updateOfflineStatus:()=>{}, toast:()=>{},
@@ -37,8 +36,27 @@ function response(status, body, contentType = 'application/json', marker = '') {
   await assert.rejects(context.parseApiResponse(response(401,'{}','application/json','local')),e=>e.kind==='unauthenticated');
   await assert.rejects(context.parseApiResponse(response(200,'<title>登录法律操作系统</title>','text/html')),e=>e.kind==='unauthenticated');
   assert.equal((await context.parseApiResponse(response(200,'{"items":[]}'))).items.length,0);
+  // A slow body still belongs to the request after headers have arrived.
+  const notice = '/api/case-manager/todos/recognize';
+  const form = new FormData();
+  form.set('text', '测试通知');
+  assert.equal(context.caseManagerApiTimeout('POST', false, notice, form), 30000);
+  form.set('text', '文'.repeat(1001));
+  assert.equal(context.caseManagerApiTimeout('POST', false, notice, form), 75000);
+  form.set('files', '待识别文件');
+  assert.equal(context.caseManagerApiTimeout('POST', false, notice, form), 180000);
+  const normalTimeout = context.caseManagerApiTimeout;
+  context.caseManagerApiTimeout = () => 15;
+  context.fetch = async (_, {signal}) => ({...response(200, ''), text: () => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason));
+    setTimeout(() => resolve('{}'), 150);
+  })});
+  await assert.rejects(context.api(notice, {method:'POST'}), /超时/);
+  context.fetch = async () => ({...response(200, ''), text:async()=>{throw new Error('读取中断');}});
+  await assert.rejects(context.api(notice, {method:'POST'}), /读取中断/);
+  context.caseManagerApiTimeout = normalTimeout;
   // Actual network failure keeps the existing offline fallback.
-  context.fetchWithTimeout=async()=>{throw new TypeError('Failed to fetch');};
+  context.fetch=async()=>{throw new TypeError('Failed to fetch');};
   assert.equal((await context.api('/api/case-manager/cases')).cached,true);
   assert.equal(fallback,1);
   // The phone's detail view owns its disconnected store. A rejected read
@@ -46,15 +64,15 @@ function response(status, body, contentType = 'application/json', marker = '') {
   context.phoneLan = true;
   let disconnected = 0;
   context.window.top = {StellaOffline: {disconnected() { disconnected++; }}};
-  context.fetchWithTimeout=async()=>response(403,'{}');
+  context.fetch=async()=>response(403,'{}');
   await assert.rejects(context.api('/api/case-manager/cases?case_id=7'),e=>e.status===403);
   assert.equal(disconnected,0);
-  context.fetchWithTimeout=async()=>{throw Object.assign(new Error('offline'), {kind:'offline'});};
+  context.fetch=async()=>{throw Object.assign(new Error('offline'), {kind:'offline'});};
   await assert.rejects(context.api('/api/case-manager/cases?case_id=7'),e=>e.kind==='offline');
   assert.equal(disconnected,1);
   assert.equal(fallback,1);
   context.phoneLan = false;
-  context.fetchWithTimeout=async()=>response(401,'Authentication required','text/plain','local');
+  context.fetch=async()=>response(401,'Authentication required','text/plain','local');
   await assert.rejects(context.api('/api/case-manager/cases'),e=>e.kind==='unauthenticated');
   assert.equal(redirects.length,1);
   assert(redirects[0].startsWith('/login?next='));

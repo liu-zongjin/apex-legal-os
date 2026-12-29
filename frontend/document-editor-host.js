@@ -8,6 +8,32 @@ function base64(bytes) {
     reader.readAsDataURL(new Blob([bytes]));
   });
 }
+async function requestDraft(base, operation, payload) {
+  const response = await fetch(base+'/pleading-'+operation,{
+    method:'POST',cache:'no-store',headers:{'X-Stella-Tasks':'1','Content-Type':'application/json'},
+    body:JSON.stringify(payload)
+  });
+  if(!response.ok) throw Error((await response.json().catch(()=>null))?.detail||'无法读取文稿，请核对本机连接。');
+  return response;
+}
+
+// Reload only by the original account and exact version. The stored reference
+// never supplies a URL, filename, document body or authorization.
+export async function reopenDraft({agentKey, case_id, version_id, kind, id}) {
+  const agents=window.StellaTaskCenter?.agents;
+  if(!agents || !Object.hasOwn(agents,agentKey) || !Number.isSafeInteger(case_id) || case_id<0 ||
+     typeof version_id!=='string' || !version_id || typeof kind!=='string' || (id && typeof id!=='string')) {
+    throw Error('文稿来源已失效，请从任务中心重新打开。');
+  }
+  const base='/api/'+agentKey+'/tasks';
+  const args={case_id,version_id,...(id?{id}:{})};
+  const info=await (await requestDraft(base,'load',args)).json();
+  if(info.id!==version_id || info.case_id!==case_id || !info.documents?.[kind]?.file) {
+    throw Error('文稿版本已变化，请从任务中心重新打开。');
+  }
+  return {agent:agents[agentKey].name,agentKey,base,kind,info,args};
+}
+
 function session({file, agent, agentKey, info, args, kind, base, onSaved, onVersion, onError}, dispose) {
   const taskDraft = !file && !!args?.version_id;
   const versions = [];
@@ -20,16 +46,13 @@ function session({file, agent, agentKey, info, args, kind, base, onSaved, onVers
     versions.splice(Math.min(10, overflow<0?versions.length:overflow));
     return {v,label};
   }
-  async function task(operation, payload) {
-    const response = await fetch(base+'/pleading-'+operation,{
-      method:'POST',cache:'no-store',headers:{'X-Stella-Tasks':'1','Content-Type':'application/json'},
-      body:JSON.stringify(payload)
-    });
-    if(!response.ok) throw Error((await response.json().catch(()=>null))?.detail||'无法读取文稿，请核对本机连接。');
-    return response;
-  }
+  const task=(operation,payload)=>requestDraft(base,operation,payload);
   return {
     agent,agentKey:agentKey||agent,taskDraft,kind,onVersion,
+    reloadReference(row){
+      if(taskDraft && row) return {agentKey:this.agentKey, case_id:row.case_id, version_id:row.id, kind,
+        ...(!row.saved && args.id ? {id:args.id} : {})};
+    },
     get temporary(){return !info?.saved},
     get local(){return !!info?.local},
     title:(file?.name||info.documents[kind].file).split('/').pop().replace(/\.docx$/i,''),
@@ -143,6 +166,7 @@ export function openEditor(options, tab) {
     article:options.article, title:options.article.title, temporary:false,
     close(){dispose();options.article.close();}
   } : session(options,dispose);
+  frame.stellaDocument.reloadPosition=options.reloadPosition;
   if(frame.stellaDocument.taskDraft && options.onContinue){
     frame.stellaDocument.continueRevision=async ({info,hash})=>{
       if(!info?.saved||!hash)throw Error('请重新打开已保存的文稿，再交给 AI 续改。');

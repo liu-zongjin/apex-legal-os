@@ -237,6 +237,35 @@ class KimiTests(unittest.TestCase):
         self.assertTrue(self.client.get("/api/codex/settings").json()["permissions"]["knowledge"])
         self.assertEqual(self.fixture.call("stella_get_case", {"case_id": 1}).status_code, 200)
 
+    def test_continue_saved_only_as_original_agent_and_account(self):
+        self.grant("codex")
+        self.grant()
+        self.start()
+        self.server.tool("stella_submit_task", task_id=self.key, result="虚构研究结论")
+        self.assertTrue(self.server.responses.get(timeout=3)["success"])
+        self.server.complete()
+        key = self.wait(lambda t:not t["running"])["saved_id"]
+        saved = self.post("saved", id=key)
+        question = dict(id=key, revision=saved["revision"], text="给出理由")
+        self.client.delete("/api/kimi/settings", headers=self.headers)
+        self.post("continue", 403, **question)
+        self.post("continue", 404, agent="codex", **question)
+        self.account.return_value = "another-user"
+        self.server.closed = False
+        self.grant()
+        self.post("continue", 404, **question)
+        self.client.delete("/api/kimi/settings", headers=self.headers)
+        self.account.return_value = "dummy-user"
+        self.server.closed = False
+        self.grant()
+        self.key = self.post("continue", **question)["id"]
+        item = self.wait(lambda t:not t["running"])
+        self.assertEqual(item["saved_id"], key)
+        self.assertEqual(item["mode"], "isolated")
+        self.assertIn("虚构研究结论", self.server.prompt)
+        self.assertEqual(self.post("saved", id=key)["chat"][-1]["who"], "kimi")
+        self.assertFalse(self.codex.turn)
+
     def test_revoke_pending_approval(self):
         self.grant("codex", create_todo=True)
         self.grant(create_todo=True)

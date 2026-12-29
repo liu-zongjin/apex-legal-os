@@ -256,6 +256,36 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(self.submit(key,result=json.dumps(result))["state"],"done")
         self.assertEqual(len(list((path.parent/"扫描卷（拆分）").glob("*.pdf"))),40)
 
+    def test_temporary_split_followup_links_only_the_live_source_then_its_explicit_save(self):
+        self.headers.update({"X-Stella-Retention": "temporary", "X-Stella-History": "1"})
+        path = self.app.runtime / "原始材料.pdf"
+        scanned_bundle(path)
+        with patch("backend.task_pdf_split.platform_files.run") as picker:
+            picker.return_value.returncode = 0
+            picker.return_value.stdout = str(path)
+            choice = self.post("pdf-select")
+        original = self.prepare("pdf_split", options=json.dumps(choice))
+        self.read(original)
+        self.submit(original, result=json.dumps([dict(start=1,end=2,title="清单"), dict(start=3,end=3,title="收据")]))
+        reply = self.post("continue", source_id=original, text="说明分件依据")["id"]
+        self.read(reply)
+        self.submit(reply, result="按内容分类")
+        live, = self.post("search", query="原始材料 分类")["items"]
+        self.assertEqual(live["split_source_id"], original)
+        self.assertTrue(live["has_split"])
+        self.assertNotIn(str(path.parent), str(live))
+        self.post("pdf-open", 404, id=reply)
+        saved = self.post("save", id=reply, keep="always")
+        with patch("backend.workbuddy_tasks.time.monotonic", return_value=10**12):
+            row, = self.post("history", omit_active=True)["items"]
+            self.assertTrue(row["has_split"])
+            self.assertNotIn("split_source_id", row)
+            self.post("pdf-open", 404, id=original)
+            with patch("backend.task_pdf_split.platform_files.run") as opener:
+                opener.return_value.returncode = 0
+                self.post("pdf-open", id=saved["id"], archived=True)
+                self.assertEqual(opener.call_args.args[0][-1], str((path.parent/"原始材料（拆分）").resolve()))
+
     def test_pdf_split_changed_source(self):
         path = self.app.runtime / "扫描.pdf"
         scanned_bundle(path)
@@ -901,6 +931,13 @@ class HandoffTests(unittest.TestCase):
                                     category="execution_application" if m["name"] == "二.docx" else "enforcement_basis")
                                for m in filing["files"]]))
         self.assertEqual(len(self.client.get("/api/automated-filing/jobs?filing_kind=execution").json()["jobs"]), 1)
+        # The filing subject and the linked case title are distinct search fields.
+        self.headers["X-Stella-History"] = "1"
+        for operation in ("search", "history"):
+            row, = self.post(operation, query="示例合同争议 执行异议")["items"]
+            self.assertEqual(row["subject"], "案外人执行异议之诉")
+            self.assertIs(row["has_draft"], False)
+            self.assertFalse(self.post(operation, query="示例合同争议 未出现")["items"])
 
     def test_civil_filing_local_review_only(self):
         source = self.filing_source()
@@ -1678,6 +1715,251 @@ class HandoffTests(unittest.TestCase):
         with patch("backend.workbuddy_tasks.time.monotonic", return_value=10**12):
             self.assertFalse(self.post("search", query="核对")["items"])
 
+    def test_ima_history_includes_searchable_question_and_all_paths_only_for_ima(self):
+        prefix = "仅在腾讯 ima 检索。"
+        self.headers["X-Stella-Retention"] = "temporary"
+        paths = ["示例库 / " + "长标题" * 25 + "（上）.pdf", '其他库 / 资料[下] "引文".pdf']
+        question = "示例问题" * 20 + "\n请逐项标明真实书名和版本。\n核对末行的术语"
+        instructions = "\n请查找直接相关的原文及上下文。\n请逐项标明真实书名、章节。\n仅使用已授权的腾讯 ima 连接器。"
+        request = prefix + "范围为 " + json.dumps(paths, ensure_ascii=False) + "\n" + question + instructions
+        key = self.prepare("custom", text=request)
+        self.read(key)
+        self.submit(key, result="仅限详情查看的回答")
+        unscoped = self.prepare("custom", text=prefix + "按问题中指定的资料检索，范围不明先问我。\r\n"
+                               + "第一行\r\n第二行" + instructions.replace("\n", "\r\n"))
+        with_file = self.prepare("custom", text=request, files=[("附件.txt", "仅附件".encode())])
+        with_case = self.prepare("custom", text=request, case_id="1")
+        unrelated = self.prepare("custom", text="另一个任务提及" + request)
+        for row in self.post("search", query=prefix)["items"]:
+            self.assertNotIn("ima_question", row)
+            self.assertNotIn("ima_paths", row)
+        self.headers["X-Stella-History"] = "1"
+        for row in self.post("search", query="示例问题")["items"]:
+            self.assertNotIn("ima_question", row)
+            self.assertNotIn("ima_paths", row)
+        rows = {row["id"]: row for row in self.post("search", query=prefix)["items"]}
+        self.assertEqual(rows[key]["brief"], request[:72])
+        self.assertEqual(rows[key]["ima_question"], question)
+        self.assertEqual(rows[key]["ima_paths"], paths)
+        self.assertNotIn("仅限详情查看的回答", str(rows))
+        self.assertNotIn("仅使用已授权", str(rows))
+        self.assertEqual(rows[unscoped]["ima_paths"], [])
+        self.assertEqual(rows[unscoped]["ima_question"], "第一行\n第二行")
+        for task in (with_file, with_case, unrelated):
+            self.assertNotIn("ima_question", rows[task])
+            self.assertNotIn("ima_paths", rows[task])
+
+    def test_ima_history_bounds_malformed_scope_and_legacy_preview(self):
+        prefix = "仅在腾讯 ima 检索。"
+        self.headers.update({"X-Stella-History": "1", "X-Stella-Retention": "temporary"})
+        for scope in ("[", '[42]', '["\\ud800"]', json.dumps(["x"] * 13)):
+            self.prepare("custom", text=prefix + "范围为 " + scope + "\n旧提问\n不应展现的检索指令")
+        rows = self.post("search", query=prefix)["items"]
+        self.assertEqual(len(rows), 4)
+        for row in rows:
+            self.assertEqual(row["ima_paths"], [])
+            self.assertEqual(row["ima_question"], "旧提问")
+
+    def ima_request(self, question, paths=()):
+        scope = ("范围为 " + json.dumps(paths, ensure_ascii=False)) if paths else "按问题中指定的资料检索，范围不明先问我。"
+        return ("仅在腾讯 ima 检索。" + scope + "\r\n" + question +
+                "\r\n请查找直接相关的原文及上下文。\r\n请逐项标明真实书名、章节。\r\n仅使用已授权的腾讯 ima 连接器。")
+
+    def ima_history(self, status=200, **params):
+        body = {"ima": True, "kind": "custom", "task_title": "ima 知识检索", "query": "", "offset": 0}
+        return self.post("history", status, **{**body, **params})
+
+    def test_ima_archive_keeps_original_question_after_expiry_and_restart(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from backend.workbuddy_connector import create_router
+
+        self.headers.update({"X-Stella-Ima": "1", "X-Stella-Retention": "always"})
+        paths = ["甲库 / " + "资料" * 45 + ".pdf", "乙库 / 说明（下册）.pdf"]
+        request = self.ima_request("多行提问\r\n最后一行", paths)
+        key = self.prepare("custom", text=request)
+        active = self.post("details", id=key)
+        self.assertEqual((active["keep"], active["title"]), ("always", "ima 知识检索"))
+        self.assertLessEqual(active["remaining"], workbuddy_tasks.LIFETIME)
+        self.assertFalse(self.ima_history()["items"])
+        self.read(key)
+        self.assertFalse(self.ima_history()["items"])
+        answer = "仅详情可见的原始答复"
+        self.submit(key, result=answer)
+        row, = self.ima_history()["items"]
+        self.assertEqual(row["record_id"], active["record_id"])
+        self.assertEqual((row["record_id"], len(row["id"])), (row["id"][:32], 64))
+        self.assertEqual((row["state"], row["interrupted"], row["expires"]), ("done", False, None))
+        self.assertEqual((row["ima_question"], row["ima_paths"]), ("多行提问\n最后一行", paths))
+        self.assertEqual(row["bytes"], self.post("storage", op="summary")["bytes"])
+        self.assertTrue(row["created_at"])
+        self.assertFalse(row["star"])
+        self.assertNotIn(answer, str(row))
+        self.assertNotIn("仅使用已授权", str(row))
+        for field in ("request", "result", "prompt", "chat", "token"):
+            self.assertNotIn(field, row)
+        ordinary, = self.post("history")["items"]
+        for field in ("ima_paths", "ima_question", "bytes"):
+            self.assertNotIn(field, ordinary)
+        self.post("modify", op="star", id=row["id"], value=True)
+        pending = self.prepare("custom", text=self.ima_request("待发送问题"))
+        self.assertEqual(self.ima_history()["items"][0]["id"], row["id"])
+        with patch("backend.workbuddy_tasks.time.monotonic", return_value=10**12):
+            self.post("details", 404, id=key)
+            self.post("details", 404, id=pending)
+        api = FastAPI()
+        api.include_router(create_router(self.app.runtime, self.app.get_db, self.app.list_articles,
+                                         str, workbuddy_config=self.app.config, action=self.app.action))
+        with TestClient(api, base_url=self.app.origin, client=("127.0.0.1", 49200)) as self.client:
+            restored, = self.ima_history(record_id=row["record_id"])["items"]
+            self.assertTrue(restored["star"])
+            saved = self.post("saved", id=restored["id"])
+            self.assertEqual((saved["request"], saved["result"]), (request, answer))
+            self.assertEqual((saved["case"], saved["names"]), (None, []))
+            self.assertEqual(row["brief"], saved["request"][:72])
+            lost, = self.ima_history(query="待发送问题")["items"]
+            self.assertEqual((lost["state"], lost["interrupted"], lost["ima_paths"]), ("failed", True, []))
+
+    def test_ima_archive_matches_question_and_books_before_paging(self):
+        # The same text submitted as an ordinary task never becomes an ima archive.
+        text = self.ima_request("普通任务")
+        self.prepare("custom", text=text)
+        self.headers.update({"X-Stella-Ima": "1", "X-Stella-Retention": "always"})
+        for i in range(22):
+            key = self.prepare("custom", text=self.ima_request("争点 " + str(i), ['乙库 / 书名"下 册".pdf']))
+            self.read(key)
+            self.submit(key, result="回答关键词")
+        first = self.ima_history(query="下册 争点")
+        self.assertEqual(first["next_offset"], 20)
+        self.assertEqual([r["ima_question"] for r in first["items"]], ["争点 " + str(i) for i in range(21, 1, -1)])
+        last = self.ima_history(query="书名 争点", offset=first["next_offset"])
+        self.assertIsNone(last["next_offset"])
+        self.assertEqual([r["ima_question"] for r in last["items"]], ["争点 1", "争点 0"])
+        target = last["items"][-1]
+        self.assertEqual(self.ima_history(record_id=target["record_id"])["items"], [target])
+        self.assertEqual(len(self.ima_history(query='书名"下')["items"]), 20)
+        for term in ("普通任务", "回答关键词", "仅在腾讯", "逐项标明", "直接相关", "范围为", "争点 丙库"):
+            self.assertFalse(self.ima_history(query=term)["items"])
+        self.post("modify", op="delete", id=first["items"][0]["id"])
+        self.assertFalse(self.ima_history(record_id=first["items"][0]["record_id"])["items"])
+
+    def test_ima_search_matches_normalized_books_with_escaped_whitespace(self):
+        self.headers.update({"X-Stella-Ima": "1", "X-Stella-Retention": "always"})
+        paths = ['资料库 / 新\n书（上）.pdf', '目录 / 另\t册 "下".pdf']
+        key = self.prepare("custom", text=self.ima_request("关键词", paths))
+        self.read(key)
+        self.submit(key, result="核对内容")
+        for term in ("新书", "另册", '另册"下', "新书上 关键词"):
+            with self.subTest(term=term):
+                row, = self.ima_history(query=term)["items"]
+                self.assertEqual(row["ima_paths"], paths)
+        self.assertFalse(self.ima_history(query="从未出现")["items"])
+
+    def test_ima_live_metadata_excludes_ordinary_copies_and_deleted_records(self):
+        self.headers["X-Stella-History"] = "1"
+        text = self.ima_request("相同问题")
+        ordinary = self.prepare("custom", text=text)
+        self.read(ordinary)
+        self.submit(ordinary, result="普通任务的答复")
+        saved = self.post("details", id=ordinary)["saved_id"]
+        self.headers["X-Stella-Retention"] = "temporary"
+        workflow = self.prepare("custom", text=text, options='{"workflow":"case_research"}')
+        legacy = self.prepare("custom", text=text)
+        plain = self.prepare("custom", text="仅在腾讯 ima 检索。普通自定义任务")
+
+        def check():
+            rows = {r["id"]: r for r in self.post("search", query="仅在腾讯 ima 检索。")["items"]}
+            for key in (ordinary, workflow, plain):
+                self.assertIn(key, rows)
+                self.assertNotIn("ima_question", rows[key])
+                self.assertNotIn("ima_paths", rows[key])
+            self.assertEqual(rows[legacy]["ima_question"], "相同问题")
+
+        check()
+        self.post("modify", op="delete", id=saved)
+        check()
+        self.assertFalse(self.ima_history()["items"])
+        self.headers.update({"X-Stella-Ima": "1", "X-Stella-Retention": "always"})
+        key = self.prepare("custom", text=text)
+        self.read(key)
+        self.submit(key, result="临时保留的回答")
+        row, = self.ima_history()["items"]
+        filters = {"type": row["title"], "ids": [row["id"]]}
+        preview = self.post("storage", op="preview", filters=filters)
+        self.post("storage", op="clear", filters=filters, confirmation=preview["confirmation"])
+        self.assertFalse(self.ima_history()["items"])
+        self.post("saved", 404, id=row["id"])
+        self.assertEqual(self.post("details", id=key)["result"], "临时保留的回答")
+        live = {r["id"]: r for r in self.post("search", query="仅在腾讯 ima 检索。")["items"]}
+        self.assertNotIn("ima_question", live[key])
+        self.assertIn("ima_question", live[legacy])
+
+    def test_ima_archive_rejects_forged_sources_and_cross_agent_queries(self):
+        text = self.ima_request("测试")
+        self.headers.update({"X-Stella-Ima": "1", "X-Stella-Retention": "always"})
+        for bad in ("普通问题", "仅在腾讯 ima 检索。", text.replace("按问题中指定的资料检索，范围不明先问我。", "范围为 [1]")):
+            self.prepare("custom", text=bad, status=422)
+        self.prepare("research", text=text, status=422)
+        self.prepare("custom", text=text, case_id="1", status=422)
+        self.prepare("custom", text=text, files=[("附件.txt", b"test")], status=422)
+        self.prepare("custom", text=text, options='{"workflow":"case_research"}', status=422)
+        self.headers["X-Stella-Retention"] = "temporary"
+        self.prepare("custom", text=text, status=422)
+        self.headers["X-Stella-Retention"] = "always"
+        for params in ({"record_id": "a"*31}, {"record_id": "*"*32}, {"record_id": None}, {"kind": "research"},
+                       {"task_title": "自定义任务"}, {"ima": 1}, {"offset": -1}):
+            self.ima_history(422, **params)
+        for headers in ({"Origin": self.app.origin, "X-Stella-Ima": "1"}, {**self.headers, "Sec-Fetch-Site": "cross-site"}):
+            self.assertEqual(self.client.post(BASE, headers=headers, data={"kind":"custom", "text":text}).status_code, 403)
+            self.assertEqual(self.client.post(BASE+"/history", headers=headers, json={"ima":True}).status_code, 403)
+        for agent in ("codex", "kimi", "harness"):
+            path = "/api/" + agent + "/tasks"
+            self.assertEqual(self.client.post(path, headers=self.headers, data={"kind":"custom", "text":text}).status_code, 403)
+            self.assertEqual(self.client.post(path+"/history", headers=self.headers, json={"ima":True}).status_code, 403)
+        self.assertEqual(self.post("storage", op="summary")["count"], 0)
+
+    def test_ima_archive_preserves_first_answer_during_a_workbuddy_followup(self):
+        self.headers.update({"X-Stella-Ima": "1", "X-Stella-Retention": "always"})
+        key = self.prepare("custom", text=self.ima_request("原问题"))
+        self.read(key)
+        self.submit(key, result="原回答")
+        row, = self.ima_history()["items"]
+        follow = self.post("continue", source_id=key, text="普通追问")
+        current, = self.ima_history()["items"]
+        self.assertEqual((current["id"], current["state"], current["pending_id"]), (row["id"], "done", follow["id"]))
+        self.headers["X-Stella-History"] = "1"
+        self.assertFalse(self.post("search", query="仅在腾讯 ima 检索。")["items"])
+        self.assertTrue(self.post("search", query="普通追问")["items"])
+        self.read(follow["id"])
+        self.submit(follow["id"], result="另一段回答")
+        self.assertFalse(self.ima_history(query="普通追问")["items"])
+        current, = self.ima_history()["items"]
+        self.assertNotIn("pending_id", current)
+        self.assertEqual(self.post("saved", id=current["id"])["result"], "原回答")
+
+    def test_ima_unanswered_question_stays_unanswered_after_ordinary_followup(self):
+        self.headers.update({"X-Stella-Ima": "1", "X-Stella-Retention": "always"})
+        key = self.prepare("custom", text=self.ima_request("中断的原提问"))
+        self.post("cancel", id=key)
+        row, = self.ima_history()["items"]
+        saved = self.post("saved", id=row["id"])
+        follow = self.post("continue", id=row["id"], revision=saved["revision"], text="另一份任务")
+        pending, = self.ima_history()["items"]
+        self.assertEqual((pending["state"], pending["pending_id"]), ("failed", follow["id"]))
+        self.read(follow["id"])
+        self.submit(follow["id"], result="这不是检索回答")
+        current, = self.ima_history()["items"]
+        self.assertEqual((current["state"], current["interrupted"]), ("failed", True))
+        self.assertTrue(current["has_chat"])
+        self.assertEqual(self.ima_history(state="failed")["items"], [current])
+        self.assertFalse(self.ima_history(state="done")["items"])
+        self.assertFalse(self.ima_history(query="另一份任务")["items"])
+        ordinary, = self.post("history", state="done")["items"]
+        self.assertEqual(ordinary["id"], current["id"])
+        saved = self.post("saved", id=current["id"])
+        self.assertEqual(saved["result"], "")
+        self.assertEqual(saved["chat"][-1]["text"], "这不是检索回答")
+
     def test_recent_handoffs_keep_only_bound_steps_after_expiry(self):
         self.headers["X-Stella-Retention"] = ""
         headers = {**self.headers, "X-Stella-Recent": "1"}
@@ -1960,6 +2242,8 @@ class HandoffTests(unittest.TestCase):
         self.assertFalse(self.post("history", omit_active=True)["items"])
         cancelled = self.post("cancel", id=key)
         self.assertEqual(cancelled["state"], "cancelled")
+        tracking = self.client.get(BASE, headers={**self.headers, "X-Stella-Recent": "1"}).json()
+        self.assertEqual([(t["id"], t["state"]) for t in tracking["items"]], [(key, "cancelled")])
         self.assertFalse(self.client.get(BASE, headers=self.headers).json()["items"])
         row, = self.post("history", query="签收日期", case_id=1, state="failed", omit_active=True)["items"]
         self.assertEqual(row["id"], cancelled["snapshot_id"])
@@ -1968,6 +2252,144 @@ class HandoffTests(unittest.TestCase):
         self.post("modify", id=row["id"], op="delete")
         self.assertFalse(self.post("history", query="签收日期")["items"])
         self.assertFalse(self.post("search", query="签收日期")["items"])
+
+    def test_continue_workbuddy_only_with_visible_text_and_one_journal_entry(self):
+        original = self.prepare("custom", files=[("原附件.txt","仅旧原件中的文字".encode())],
+                                text="核对交付日期", case_id="1")
+        self.read(original)
+        self.submit(original, result="交付日为十日")
+        key = self.post("save", id=original, keep="7")["id"]
+        saved = self.post("saved", id=key)
+        first = dict(id=key, revision=saved["revision"], text="归纳争议")
+        self.post("continue", 409, **dict(first, revision="old"))
+        follow = self.post("continue", **first)
+        self.assertEqual(follow["state"], "waiting")
+        self.assertNotIn("归纳争议", follow["prompt"])
+        self.post("continue", 409, **first)
+        details = self.read(follow["id"])
+        self.assertFalse(details["attachments"])
+        self.assertNotIn("case", details)
+        for text in ("交付日为十日", "核对交付日期", "归纳争议"):
+            self.assertIn(text, details["user_request"])
+        for text in ("仅旧原件中的文字", "原附件.txt", original, "示例合同"):
+            self.assertNotIn(text, str(details))
+        self.submit(follow["id"], result="第一轮答复")
+        self.assertEqual(self.post("history", query="第一轮答复")["items"][0]["id"], key)
+        latest = self.post("saved", id=key)
+        self.assertEqual(latest["result"], saved["result"])
+        self.assertEqual(latest["expires"], saved["expires"])
+        self.assertEqual(latest["chat"], [dict(who="user", text="归纳争议"),dict(who="workbuddy", text="第一轮答复")])
+        self.post("continue", 409, source_id=original, text="重复请求")
+        self.post("save", 409, id=original, keep="always")
+        again = self.post("continue", source_id=follow["id"], text="补充说明")
+        self.assertEqual(self.read(again["id"])["user_request"].count("第一轮答复"), 1)
+        self.submit(again["id"], result="第二轮答复")
+        self.assertEqual(len(self.post("history")["items"]), 1)
+        self.assertEqual(len(self.post("saved", id=key)["chat"]), 4)
+        self.assertFalse(self.post("history", omit_active=True)["items"])
+        page = self.client.get(BASE,headers={**self.headers,"X-Stella-History":"1"}).json()
+        self.assertEqual([item["id"] for item in page["items"]], [again["id"]])
+        self.assertIs(page["items"][0]["can_followup"], True)
+        entry = self.post("details", id=again["id"])
+        export = self.client.post(BASE+"/export",headers=self.headers,
+            json={"id":again["id"],"format":"md","chat_index":2,"revision":entry["revision"]})
+        self.assertEqual(export.content.decode("utf-8-sig"), "第一轮答复")
+
+    def test_workbuddy_temporary_followup_stays_temporary(self):
+        self.headers["X-Stella-Retention"] = "temporary"
+        self.headers["X-Stella-History"] = "1"
+        original = self.prepare("research", text="先问一次", files=[("初始清单.txt", b"input")], case_id=1)
+        self.read(original)
+        self.submit(original, result="初次回答")
+        cancelled = self.post("continue", source_id=original, text="这轮取消")
+        self.post("cancel", id=cancelled["id"])
+        item, = self.client.get(BASE, headers=self.headers).json()["items"]
+        self.assertEqual(item["id"], original)
+        recent = self.client.get(BASE, headers={**self.headers, "X-Stella-Recent": "1"}).json()
+        self.assertEqual([r["id"] for r in recent["items"]], [original])
+        self.assertFalse(recent["past"])
+        second = self.post("continue", source_id=original, text="再问一次")
+        self.post("continue", 409, source_id=original, text="过时窗口")
+        self.post("save", 409, id=original, keep="always")
+        delivered = self.read(second["id"])
+        self.assertIn("初次回答", delivered["user_request"])
+        self.assertNotIn("初始清单", str(delivered))
+        self.submit(second["id"], result="再次回答")
+        third = self.post("continue", source_id=second["id"], text="追问第三次")
+        prompt = self.read(third["id"])["user_request"]
+        for text in ("初次回答", "再次回答", "再问一次", "追问第三次"):
+            self.assertEqual(prompt.count(text), 1)
+        self.submit(third["id"], result="最终答复")
+        self.assertFalse(self.post("history")["items"])
+        item, = self.client.get(BASE, headers=self.headers).json()["items"]
+        self.assertEqual((item["id"], item["case_id"], item["history_kind"]), (third["id"], 1, "research"))
+        self.assertNotIn("初始清单", str(item))
+        self.assertEqual(self.post("search", query="初次回答 初始清单 最终答复")["items"][0]["id"], third["id"])
+        self.post("save", id=third["id"], keep="always")
+        self.post("save", id=third["id"], keep="7")
+        row, = self.post("history", kind="research", case_id=1, query="初次回答 初始清单 最终答复")["items"]
+        self.assertFalse(self.post("history", omit_active=True)["items"])
+        self.assertEqual(row["id"], self.post("details", id=third["id"])["saved_id"])
+
+    def test_cancelled_followup_uses_complete_saved_history_instead_of_older_live_turn(self):
+        self.headers["X-Stella-History"] = "1"
+        original = self.prepare("custom", text="核对交付")
+        self.read(original)
+        self.submit(original, result="初次回答")
+        follow = self.post("continue", source_id=original, text="补充追问")
+        self.post("cancel", id=follow["id"])
+        self.assertFalse(self.client.get(BASE, headers=self.headers).json()["items"])
+        row, = self.post("history", omit_active=True, query="补充追问 初次回答")["items"]
+        self.assertTrue(row["can_followup"])
+        self.post("save", 409, id=original, keep="always")
+        saved = self.post("saved", id=row["id"])
+        again = self.post("continue", id=row["id"], revision=saved["revision"], text="继续说明")
+        self.assertIn("补充追问", self.read(again["id"])["user_request"])
+        self.assertFalse(self.post("history", omit_active=True)["items"])
+
+    def test_journal_filters_follow_original_case_type_files_and_favorite_after_expiry(self):
+        key = self.prepare("research", files=[("原证据.txt", "未授权正文".encode())], case_id=1, text="核对交付")
+        self.read(key)
+        self.submit(key, result="交付在先")
+        copy = self.post("details", id=key)["saved_id"]
+        self.post("modify", id=copy, op="star", value=True)
+        saved = self.post("saved", id=copy)
+        with patch("backend.workbuddy_tasks.time.monotonic", return_value=10**12):
+            self.assertFalse(self.client.get(BASE, headers=self.headers).json()["items"])
+        reply = self.post("continue", id=copy, revision=saved["revision"], text="本轮追问")
+        self.assertNotIn("原证据", str(self.read(reply["id"])))
+        self.headers["X-Stella-History"] = "1"
+        view, = self.post("search", query="原证据 本轮追问 示例合同")["items"]
+        self.assertEqual((view["id"], view["case_id"], view["history_kind"]), (reply["id"], 1, "research"))
+        self.assertIs(view["star"], True)
+        self.assertIs(view["can_followup"], False)
+        self.assertNotIn("原证据", str(view))
+        self.assertFalse(self.post("search", query="未授权正文")["items"])
+        self.assertFalse(self.post("history", omit_active=True)["items"])
+        self.post("modify", id=copy, op="star", value=False)
+        row, = self.client.get(BASE, headers=self.headers).json()["items"]
+        self.assertIs(row["star"], False)
+
+    def test_journal_draft_filter_before_paging_and_only_visible_followup_context(self):
+        from backend.task_results import Results
+        from backend.workbuddy_activity import Activity
+        store = Results(Activity(self.app.runtime))
+        self.addCleanup(store.close)
+        task = dict(id="first", state="done", kind="custom", title="起草文书", drafting=True, created_at="2099-01-01",
+                    request="", names=[], result="收到一份文稿", case=None, draft_result=dict(saved=True, case_id=0, id="v1"),
+                    chat=[dict(who="workbuddy", text="内部进度", phase="commentary")])
+        key = store.save(task, "always")["id"]
+        for i in range(21):
+            store.save(dict(task, id=str(i), draft_result={"plan": "先查收据"}), "always")
+        first = self.post("history")
+        self.assertTrue(all(row["can_followup"] and not row["has_draft"] for row in first["items"]))
+        self.assertIsNotNone(first["next_offset"])
+        filtered = self.post("history", has_draft=True)
+        self.assertIsNone(filtered["next_offset"])
+        row, = filtered["items"]
+        self.assertEqual(row["id"], key)
+        self.assertIs(row["can_followup"], False)
+        self.assertIs(row["has_draft"], True)
 
     def test_optional_local_result_search_export_and_expiry(self):
         self.headers["X-Stella-Retention"] = ""
@@ -2099,6 +2521,7 @@ class HandoffTests(unittest.TestCase):
 
     def test_expired_favorite_survives_until_unstarred(self):
         self.headers["X-Stella-Retention"] = "7"
+        self.headers["X-Stella-History"] = "1"
         key = self.prepare("custom", text="到期收藏")
         self.read(key)
         self.submit(key,result="确认收藏")
@@ -2108,7 +2531,39 @@ class HandoffTests(unittest.TestCase):
             kept, = self.post("history", query="确认收藏")["items"]
             self.assertTrue(kept["star"])
             self.assertIsNone(kept["expires"])
+            saved = self.post("saved", id=row["id"])
+            follow = self.post("continue", id=row["id"], revision=saved["revision"], text="到期后追问")
+            self.read(follow["id"])
+            self.submit(follow["id"], result="收藏追问答复")
+            live, = self.post("search", query="收藏追问答复")["items"]
+            self.assertEqual(live.get("saved_id"), row["id"])
+            self.assertTrue(live["star"])
+            self.assertEqual(self.post("details", id=follow["id"]).get("saved_id"), row["id"])
             self.post("modify", op="star", id=row["id"], value=False)
+            self.assertFalse(self.post("history")["items"])
+            transient = self.post("continue", source_id=follow["id"], text="仅临时追问")
+            self.assertIn("收藏追问答复", self.read(transient["id"])["user_request"])
+            self.submit(transient["id"], result="临时答复")
+            self.assertFalse(self.post("history")["items"])
+
+    def test_copy_expires_during_workbuddy_handoff_without_resaving_the_conversation(self):
+        self.headers["X-Stella-Retention"] = "7"
+        key = self.prepare("custom", text="核对清单")
+        self.read(key)
+        self.submit(key, result="原有记录")
+        row, = self.post("history")["items"]
+        saved = self.post("saved", id=row["id"])
+        with patch("backend.task_results.time.time", return_value=row["expires"] - 60):
+            follow = self.post("continue", id=row["id"], revision=saved["revision"], text="到期前追问")
+            self.read(follow["id"])
+            self.submit(follow["id"], result="本轮答复")
+        with patch("backend.task_results.time.time", return_value=row["expires"] + 1):
+            self.assertFalse(self.post("history")["items"])
+            transient = self.post("continue", source_id=follow["id"], text="到期后追问")
+            prompt = self.read(transient["id"])["user_request"]
+            for text in ("原有记录", "到期前追问", "本轮答复"):
+                self.assertEqual(prompt.count(text), 1)
+            self.submit(transient["id"], result="临时答复")
             self.assertFalse(self.post("history")["items"])
 
     def test_delete_persistent_copy_leaves_live_result_and_no_automatic_resave(self):

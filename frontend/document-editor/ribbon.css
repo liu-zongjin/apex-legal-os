@@ -1,33 +1,164 @@
 /* The Word engine owns its toolbar and selection. Keep it mounted across tab changes. */
 #word-ribbon,.wr-rail{color:var(--ink);font:13px/1.45 var(--apex-font-sans,-apple-system,"PingFang SC",sans-serif);background:var(--surface);box-sizing:border-box}
-#word-ribbon{flex:none}
+#word-ribbon{flex:none;background:var(--bar-base);position:relative}
 #word-ribbon :is(button,input,textarea),.wr-rail :is(button,input,textarea){font:inherit;color:inherit;border:1px solid transparent;border-radius:5px;background:transparent;box-sizing:border-box}
 #word-ribbon button,.wr-rail button{cursor:pointer;padding:4px 7px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 #word-ribbon button:disabled,.wr-rail button:disabled{opacity:.4;cursor:default}
 #word-ribbon button:enabled:hover,.wr-rail button:hover,#word-ribbon [aria-pressed=true]{color:var(--kb-theme-ink,var(--accent));background:var(--kb-theme-soft)}
 #word-ribbon :focus-visible,.wr-rail :focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
 .wr-tabs,.wr-quick,.wr-pages,.wr-panel,.wr-group,.wr-heading{display:flex;align-items:center}
-.wr-tabs{height:31px;padding:0 14px;justify-content:space-between;background:var(--soft);gap:6px}
-.wr-quick{gap:1px}
-.wr-pages{gap:clamp(0px,1.5vw,28px);overflow:auto;scrollbar-width:none}
-#word-ribbon .wr-pages button{font-size:14px;border-radius:0;padding:3px 6px;position:relative;height:31px}
-#word-ribbon .wr-pages [aria-pressed=true]{background:none;font-weight:600}
-.wr-pages [aria-pressed=true]::after{position:absolute;content:'';background:currentColor;bottom:0;left:5px;right:5px;height:2px;border-radius:2px}
-#word-ribbon .wr-collapse{margin-left:min(12vw,166px)}
-.wr-panel{margin:0 12px;min-height:73px;border:1px solid var(--line);border-radius:8px;overflow-x:auto;scrollbar-width:thin;padding:0 clamp(0px,calc(5vw - 55px),25px);color:var(--wh-fg)}
-.wr-group{position:relative;flex:none;padding:0 clamp(5px,1vw,14px);gap:3px;border-right:1px solid var(--wh-divider);min-height:65px}
-.wr-group:last-child{border:0}
+.wr-tabs{
+  display:grid;grid-template-columns:minmax(max-content,1fr) minmax(0,max-content) minmax(max-content,1fr);
+  height:40px;padding:0 var(--apex-space-4);gap:var(--apex-space-2);color:var(--bar-ink)
+}
+.wr-quick,.wr-extra{display:flex;align-items:center;gap:2px}
+.wr-extra{justify-self:end}
+.wr-toolbar-hint{
+  position:fixed;z-index:600;pointer-events:none;user-select:none;box-sizing:border-box;
+  width:max-content;max-width:min(360px,100vw - 16px);overflow-wrap:anywhere;
+  padding:var(--apex-space-1) var(--apex-space-2);font-size:12px;line-height:1.5;
+  color:var(--ink);background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--apex-radius-sm);box-shadow:var(--apex-shadow-sm)
+}
+#word-ribbon .wr-tabs button{
+  height:28px;justify-content:center;border:0;font-size:13px;border-radius:var(--apex-radius-md);
+  transition:background-color var(--apex-duration-fast),color var(--apex-duration-fast)
+}
+#word-ribbon .wr-tabs button:enabled:hover{background:var(--bar-hover);color:var(--ink)}
+#word-ribbon .wr-quick button{padding-inline:7px}
+#word-ribbon .wr-quick .wh-drop{margin-right:8px;position:relative;gap:6px}
+#word-ribbon .wr-quick .wh-drop::after,.wr-collapse::before{
+  content:"";position:absolute;right:-6px;width:1px;height:15px;background:var(--line)
+}
+#word-ribbon .wr-quick .wh-drop svg:last-child{display:none}
+#word-ribbon .wr-extra button{font-size:12px;padding:3px 7px;font-variant-numeric:tabular-nums}
+#word-ribbon .wr-extra .wc-open{
+  background:var(--surface);color:var(--muted);box-shadow:var(--bar-edge);gap:6px;margin-right:5px
+}
+#word-ribbon .wr-extra .wc-open:hover{color:var(--kb-theme-ink);box-shadow:inset 0 0 0 1px var(--kb-theme-line)}
+.wc-open kbd{font:11px var(--apex-font-sans);margin-left:12px}
+#word-ribbon .wr-extra .wr-collapse{margin-left:8px;position:relative}
+.wr-collapse::before{left:-6px;right:auto}
+.wr-pages{
+  min-width:0;gap:2px;padding:3px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;
+  border-radius:var(--apex-radius-xl);background:var(--bar-well);box-shadow:var(--bar-edge)
+}
+#word-ribbon .wr-pages button{
+  flex:none;min-width:clamp(50px,4.5vw,70px);padding:0 12px;height:26px;border-radius:var(--apex-radius-lg);
+  font-weight:500;line-height:1.25
+}
+#word-ribbon .wr-tabs .wr-pages button[aria-pressed=true]{
+  background:var(--surface);color:var(--kb-theme-ink);box-shadow:var(--bar-light),0 1px 4px rgb(15 23 42 / .09);
+  font-weight:600
+}
+#word-ribbon .wr-tabs button:is([aria-expanded=true],[aria-pressed=true]){background:var(--kb-theme-soft);color:var(--kb-theme-ink)}
+@media(max-width:1380px){.wc-open kbd{display:none}}
+@media(max-width:1210px){.wr-extra button:not(.wc-open) span{display:none}}
+@media(max-width:1030px){
+  .wc-open span{display:none}
+  #word-ribbon .wr-extra .wc-open{box-shadow:none;margin:0;background:none;color:inherit}
+}
+@media(max-width:960px){
+  .wr-tabs{grid-template-columns:auto minmax(0,1fr) auto;padding-inline:8px}
+  .wr-pages{justify-self:center;max-width:100%;box-sizing:border-box}
+  #word-ribbon .wr-quick button,#word-ribbon .wr-extra button{padding-inline:5px}
+  #word-ribbon .wr-pages button{min-width:44px;padding-inline:8px}
+}
+@media(max-width:760px){
+  .wr-tabs{gap:4px;padding-inline:4px}
+  #word-ribbon .wr-quick .wh-drop{margin:0;font-size:0;gap:0}
+  #word-ribbon .wr-quick button:not(.wh-drop,.wr-print),#word-ribbon .wr-quick .wh-drop::after,#word-ribbon .wr-extra :is(.wc-open,[aria-label="查找和替换"]){display:none}
+  #word-ribbon .wr-pages button{min-width:38px;padding-inline:5px}
+}
+@media(max-width:440px){
+  #word-ribbon .wr-pages button{min-width:32px;padding-inline:3px;font-size:12px}
+  #word-ribbon .wr-extra .wr-collapse{margin-left:0}
+  .wr-collapse::before{display:none}
+}
+@media(max-width:369px){
+  #word-ribbon .wr-pages{gap:0}
+  #word-ribbon .wr-pages button{min-width:26px;padding-inline:1px}
+  #word-ribbon .wr-extra [aria-label="显示或隐藏批注"]{display:none}
+}
+@media(prefers-reduced-motion:reduce){#word-ribbon .wr-tabs button{transition:none}}
+.wh-menu.wr-file-menu{width:224px;border-radius:var(--apex-radius-lg);padding:6px;color:var(--apex-text)}
+.wh-menu.wr-file-menu button{gap:10px;min-height:33px;border-radius:var(--apex-radius-md);padding-inline:10px}
+.wh-menu.wr-file-menu button>span:first-child{display:none}
+.wr-file-menu kbd{margin-left:auto;color:var(--muted);font:12px var(--apex-font-sans)}
+.wr-file-menu svg{--wh-accent:var(--menu-ink)}
+.work{--wr-strip-height:66px}
+.wr-panel{position:relative;margin:0 12px;overflow-x:auto;scrollbar-width:thin;color:var(--wh-fg)}
+#word-ribbon>.wr-panel{
+  min-height:var(--wr-strip-height);box-sizing:border-box;scrollbar-width:none;
+  overscroll-behavior-x:contain;scroll-padding-inline:30px;
+}
+/* Feather the backing only. Buttons, focus rings and menus stay crisp. */
+#word-ribbon:has(>.wr-panel)::before,
+#mount .docx-editor>div>div:has(>.docx-toolbar)::before{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:
+    linear-gradient(90deg,var(--bar-base),transparent min(10%,100px),transparent max(90%,100% - 100px),var(--bar-base)),
+    linear-gradient(transparent,var(--surface) 28%,var(--surface) 66%,transparent)
+}
+#word-ribbon:has(>.wr-panel)::before{top:40px}
+#mount .docx-editor>div>div:has(>.docx-toolbar){position:relative;background:var(--bar-base)}
+#mount .docx-editor .docx-toolbar{position:relative;border:none;border-radius:0;box-shadow:none;background:transparent}
+/* Floating panels are outside the page flow so a peek cannot move a caret.
+   The compact Home panel stacks above the document engine's toolbar. */
+.wr-preview #word-ribbon>.wr-panel{
+  position:absolute;inset:100% 0 auto;z-index:2;
+}
+.wr-preview #word-ribbon:has(>.wr-panel)::before{
+  height:var(--wr-strip-height);background-color:var(--bar-base);z-index:1;pointer-events:auto
+}
+.wr-preview #mount .docx-editor>div>div:has(>.docx-toolbar){
+  position:absolute;inset:0 0 auto;z-index:120
+}
+/* Center the surface itself. An overflowing strip must still start at its first command. */
+.work:not([data-word-tab="开始"]) #word-ribbon>.wr-panel{
+  width:fit-content;max-width:calc(100% - 24px);margin-inline:auto
+}
+#word-ribbon>.wr-panel::-webkit-scrollbar{display:none}
+#word-ribbon button.wr-scroll{
+  position:absolute;bottom:0;top:40px;z-index:3;width:25px;padding:0;
+  border-radius:var(--apex-radius-md);border:1px solid var(--line);justify-content:center;
+  box-shadow:var(--apex-shadow-sm);color:var(--muted);background:var(--surface)
+}
+#word-ribbon button.wr-scroll:hover{background:var(--bar-well);color:var(--kb-theme-ink)}
+.wr-backward{left:4px}
+.wr-forward{right:4px}
+.wr-group{position:relative;flex:none;padding:0 clamp(5px,1vw,14px);gap:4px}
+.wr-group+.wr-group::before{
+  content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);
+  height:36px;width:1px;background:var(--wh-divider);pointer-events:none
+}
+#word-ribbon .wr-section .wr-action{
+  min-width:54px;min-height:52px;padding:2px 8px;gap:4px;
+  line-height:17px;justify-content:center;border-radius:var(--apex-radius-md)
+}
+#word-ribbon .wr-section .wr-small{height:25px;line-height:1.2}
+#word-ribbon .wr-section .wr-action[aria-pressed=true]{color:var(--kb-theme-ink);background:var(--kb-theme-soft)}
+#word-ribbon .wr-section .wr-action[aria-pressed=true] svg{--wh-accent:currentColor}
+#word-ribbon .wr-section .wr-margins input{height:23px;line-height:1.2}
+@media(max-width:1110px){
+  #word-ribbon .wr-section{font-size:12px;gap:2px;padding-inline:5px}
+  #word-ribbon .wr-section :is(.wr-action,.wr-small){padding-inline:4px;min-width:40px}
+  #word-ribbon .wr-margins{padding-inline:2px;gap:4px 6px}
+}
+@media(max-width:920px){
+  #word-ribbon .wr-section :is(.wr-action,.wr-small){padding-inline:3px}
+  #word-ribbon .wr-section .wr-small svg{display:none}
+  #word-ribbon .wr-section .wr-margins input{width:62px;padding-left:4px}
+}
 .wr-action{flex-direction:column;min-width:44px}
 .wr-action>svg,.wr-small>svg{stroke-width:1.35;stroke-linejoin:round;stroke-linecap:butt}
 .wr-picker>span:last-child{display:inline-flex;gap:2px;align-items:center}
 #word-ribbon .wr-picker[aria-expanded=true]{background:var(--kb-theme-soft);color:var(--kb-theme-ink)}
-#word-ribbon .wp-launch{position:absolute;right:1px;bottom:-1px;padding:1px;color:var(--muted)}
+#word-ribbon .wp-launch{align-self:flex-end;justify-content:center;width:22px;height:22px;padding:0;color:var(--muted)}
 .wr-letter{font:20px/21px Georgia,serif;height:21px;text-align:center}
 .wr-stack{display:grid}
 #word-ribbon .wr-small{padding-block:2px}
 .wr-small .wr-letter{font:15px/16px Georgia,serif;height:16px}
-#word-ribbon .wr-style{height:42px;border:1px solid var(--line);border-radius:4px;min-width:70px;justify-content:center;font:14px "Songti SC",serif}
-#word-ribbon .wr-style:nth-child(n+2){font:600 17px var(--apex-font-sans,sans-serif)}
 .wr-margins{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;padding:0 6px}
 .wr-margins label{display:flex;align-items:center;gap:5px;position:relative}
 .wr-margins small,.wp-measure small{position:absolute;right:6px;pointer-events:none;color:var(--muted);font-size:11px}
@@ -35,20 +166,116 @@
 #word-ribbon input[type=number]{appearance:textfield}
 #word-ribbon input::-webkit-inner-spin-button,#word-ribbon input::-webkit-outer-spin-button{appearance:none;margin:0}
 .work[data-word-tab]:not([data-word-tab="开始"]) .docx-editor>div>div:has(>.docx-toolbar),.work.wr-fold .docx-editor>div>div:has(>.docx-toolbar){display:none!important}
-.work[data-word-tab="开始"] .wr-panel{min-height:34px;margin:0 12px;border-radius:8px 8px 0 0;border-bottom:none;gap:0}
-.work[data-word-tab="开始"] .wr-group{min-height:26px;padding-inline:7px}
-.work[data-word-tab="开始"] .wr-stack{display:flex}
-.work[data-word-tab="开始"] #word-ribbon .wr-group button{font:13px/1.35 var(--apex-font-sans,sans-serif);flex-direction:row;padding:3px 6px;height:27px;min-width:0}
-.work[data-word-tab="开始"] #word-ribbon .wr-group .wr-style:nth-child(n+2){font-weight:650;font-size:15px}
-.work[data-word-tab="开始"] .wr-action svg{width:16px;height:16px}
-.work[data-word-tab="开始"] .docx-editor .docx-toolbar{border-radius:0 0 8px 8px;background:var(--doc-surface);border-top:none}
+.work[data-word-tab="开始"] #word-ribbon>.wr-panel{
+  min-height:35px;padding:0 4px;gap:4px;justify-content:safe center
+}
+#word-ribbon .wr-panel>.wh-drop{
+  height:28px;justify-content:center;gap:6px;padding:3px 8px;border-radius:var(--apex-radius-sm)
+}
+#word-ribbon .wr-panel>.wh-drop[aria-expanded=true]{background:var(--kb-theme-soft);color:var(--kb-theme-ink)}
+@media(max-width:1029px){
+  .wr-preview[data-word-tab="开始"] #word-ribbon:has(>.wr-panel)::before{height:35px}
+  .wr-preview[data-word-tab="开始"] #mount .docx-editor>div>div:has(>.docx-toolbar){top:35px}
+}
+@media(max-width:660px){
+  .work[data-word-tab="开始"] #word-ribbon>.wr-panel{margin-inline:8px}
+  .work[data-word-tab="开始"] #mount .docx-editor>div>div:has(>.docx-toolbar){padding-inline:8px!important}
+  #word-ribbon .wr-panel>.wh-drop{font-size:12px;padding-inline:4px;gap:3px}
+}
+@media(max-width:405px){
+  #word-ribbon .wr-panel>.wh-drop svg:first-child{display:none}
+}
 .work[data-word-tab="开始"] .docx-toolbar__group:has(button[title*="pro review module"]) button[title*="pro review module"]{display:none}
 .wr-grid .docx-page-content{background-image:linear-gradient(to bottom,transparent 95%,color-mix(in srgb,var(--apex-text-secondary) 18%,transparent) 96%);background-size:100% 24px}
-.work.wr-quiet header,.work.wr-quiet #paper-tools{display:none}
+/* Compact view keeps the original title, actions and status controls alive.
+   Desktop chrome shares a row with the ribbon. With less room it wraps above
+   the tabs, leaving the file popover and full keyboard order intact. */
+.wr-quiet header.bar{font-size:12px;padding:4px 12px;gap:8px;background:var(--bar-base)}
+.wr-quiet header .bar-files{gap:3px}
+.wr-quiet header :is(.bar-proof,.bar-writing){padding:0;background:none;box-shadow:none}
+.wr-quiet header.bar :is(.bar-writing,.bar-files)>button{height:28px}
+.wr-quiet header #save{padding-inline:12px}
+.wr-quiet header #close{margin:0}
+.wr-quiet header #download{box-shadow:none;background:none}
+.wr-quiet header #download:hover{background:var(--bar-hover)}
+@media(min-width:661px){
+  .wr-quiet .bar-details{display:flex;align-items:center;gap:4px}
+  .wr-quiet header :is(#filename,#article-title){font-size:13px;width:auto;flex:auto;height:26px}
+  .wr-quiet header .bar-meta{flex:none;max-width:48%;padding:0;font-size:11px}
+  .wr-quiet header #ver{max-width:66px}
+}
+@media(min-width:1031px){
+  .wr-quiet header .bar-proof{margin:0}
+  .wr-quiet header #article-actions button{height:28px;min-width:30px;padding-inline:6px;gap:0}
+  .wr-quiet header #article-actions button span{font-size:0}
+  .wr-quiet header #article-actions .bar-proof button::before{display:none}
+}
+@media(min-width:1190px){
+  .wr-quiet{--wr-side:max(34%,50% - 288px);--wr-quick-size:208px;--wr-files-size:212px}
+  .wr-quiet:has(.wr-quick>.wr-tracking){--wr-quick-size:282px}
+  @media(max-width:1420px){
+    .wr-quiet{--wr-quick-size:162px}
+    .wr-quiet:has(.wr-quick>.wr-tracking){--wr-quick-size:232px}
+    .wr-quiet #word-ribbon .wr-quick button:not(.wh-drop){padding-inline:4px}
+    .wr-quiet #word-ribbon .wr-quick .wh-drop{font-size:0;gap:0}
+  }
+  .wr-quiet header .bar-details{container-type:inline-size;flex:1}
+  @container (max-width:166px){
+    .wr-quiet header #dirty{font-size:0}
+    .wr-quiet header #ver{max-width:58px}
+  }
+  @container (max-width:110px){
+    .wr-quiet header #version{font-size:0}
+    .wr-quiet header #ver{gap:0;padding-inline:2px}
+    .wr-quiet header #filename{padding-inline:2px}
+  }
+  .wr-quiet header.bar{
+    position:absolute;inset:0 0 auto;pointer-events:none;height:40px;padding:0;
+    grid-template-columns:var(--wr-side) 1fr var(--wr-side);gap:0;background:none
+  }
+  .wr-quiet header.bar .bar-identity{
+    grid-column:1;grid-row:1;margin-left:var(--wr-quick-size);margin-right:8px;
+    padding-left:8px;border-left:1px solid var(--line)
+  }
+  .wr-quiet header.bar .bar-meta{max-width:max-content}
+  .wr-quiet header.bar .bar-writing{grid-column:1;grid-row:1;justify-self:end;margin-right:6px}
+  .wr-quiet header.bar:has(.bar-writing>button:not([hidden])) .bar-identity{margin-right:46px}
+  .wr-quiet header.bar:has(#continue:not([hidden])) .bar-identity{margin-right:78px}
+  .wr-quiet header.bar :is(.bar-identity,.bar-files,.bar-writing){pointer-events:auto}
+  .wr-quiet header .bar-files{padding-right:8px}
+  .wr-quiet header.bar :is(#assistant,#continue){padding:0;gap:0;font-size:0;width:31px;min-width:31px}
+  .wr-quiet header.bar .wr-workspace{padding:0;min-width:26px}
+  .wr-quiet header .wr-workspace span,.wr-quiet header .wr-workspace::after,.wr-quiet header #image-note span{display:none}
+  .wr-quiet .wr-tabs{padding:0;grid-template-columns:var(--wr-side) minmax(0,1fr) var(--wr-side);gap:0}
+  .wr-quiet .wr-quick{padding-inline-start:10px;justify-self:start}
+  .wr-quiet #word-ribbon .wr-quick button{padding-inline:6px}
+  .wr-quiet .wr-pages{justify-self:center;max-width:100%;box-sizing:border-box}
+  .wr-quiet #word-ribbon .wr-pages button{min-width:clamp(48px,4.18vw,70px);padding-inline:7px}
+  .wr-quiet .wr-extra{margin-right:var(--wr-files-size);padding-right:6px;border-right:1px solid var(--line)}
+  .wr-quiet #word-ribbon .wr-extra button{padding-inline:6px}
+  .wr-quiet #word-ribbon .wr-extra .wc-open{background:none;color:inherit;box-shadow:none;margin:0}
+  .wr-quiet .wr-extra :is(span,kbd){display:none}
+}
+/* Reserve room for complete contextual labels before scrolling the tab strip. */
+@media(min-width:1190px){
+  .wr-quiet .wr-tabs .wr-pages:has(> button:nth-child(8)){width:100%}
+}
+#word-ribbon .wr-tabs .wr-pages:has(> button:nth-child(8)) button{
+  flex:1 1 clamp(42px,4vw,66px);
+  min-width:max-content;
+  padding-inline:3px;
+  white-space:nowrap
+}
+@media(max-width:1190px){
+  #word-ribbon .wr-tabs:has(.wr-pages>button:nth-child(8)) .wr-extra :is(span,kbd){display:none}
+}
 .wr-heading{justify-content:space-between}
 .wr-dialog{background:var(--surface);border:1px solid var(--line);border-radius:var(--apex-radius-xl);box-shadow:var(--apex-shadow-float);width:min(448px,94vw);padding:0;box-sizing:border-box;color:var(--ink);max-height:94dvh}
 .wr-dialog:has(.wp-layout){width:min(656px,94vw)}
 .wr-dialog::backdrop{background:rgb(0 0 0 / 16%)}
+.wr-modal-layer{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:rgb(0 0 0 / 16%);overscroll-behavior:contain}
+.wr-modal-layer:has(.wc-search){background:rgb(17 23 34 / .15)}
+.wr-modal-layer>dialog{position:relative;inset:auto}
 .wr-dialog form{display:flex;flex-direction:column;max-height:calc(94dvh - 2px)}
 .wr-dialog form[aria-busy=true]{pointer-events:none;opacity:.7}
 .wr-dialog .wr-heading,.wr-dialog footer{padding:12px 18px;flex:none}
@@ -58,6 +285,9 @@
 .wr-body{padding:16px 18px;overflow:auto;overscroll-behavior:contain;min-height:0}
 .wr-body>*{flex:none}
 .wr-dialog label{gap:4px;min-width:0}
+.wr-picture-size{display:grid;gap:12px}
+.wr-picture-size>div{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.wr-picture-size p{font-size:12px}
 .wr-dialog h2{font-size:15px;margin:0;font-weight:600}
 .wr-dialog fieldset{padding:0;margin:0;border:none;min-width:0}
 .wr-dialog legend{margin:0 0 5px;padding:0;font-weight:550}
@@ -112,7 +342,7 @@
 .wh-menu .wi-grid button[data-fill]::before{border-color:var(--menu-ink);background:var(--menu-hover)}
 .wh-menu.wi-menu>small{display:block;color:var(--muted);font-size:12px;padding:6px 4px 3px}
 .wh-menu .wi-symbols button{font-size:16px;height:28px;justify-content:center;padding:0}
-.wi-number{width:58px;box-sizing:border-box;border:1px solid var(--line);border-radius:3px;text-align:center;font:14px/22px Georgia,serif}
+.wi-number{width:84px;box-sizing:border-box;border:1px solid var(--line);border-radius:3px;text-align:center;font:12px/22px Georgia,serif;white-space:nowrap}
 .wi-table-preview{display:flex;flex-direction:column;align-items:center;gap:8px}
 .wi-table-preview i{display:block;width:82%;height:110px;border-right:1px solid;border-bottom:1px solid;color:var(--kb-theme-ink);background-image:linear-gradient(to right,currentColor 1px,transparent 1px),linear-gradient(to bottom,currentColor 1px,transparent 1px);opacity:.6}
 .wi-watermark{display:grid;place-items:center;overflow:hidden;height:94px}
@@ -145,5 +375,5 @@
 @media(max-width:1240px){
   .work[data-word-tab="开始"] #word-ribbon .wr-group:nth-child(-n+3) :is(svg,.wr-letter){display:none}
 }
-@media(max-width:1040px){#word-ribbon .wr-collapse{margin-left:0}.wr-quick button:nth-child(n+3){display:none}.wr-panel{scrollbar-width:none}.wr-group{padding-inline:5px}.wr-tabs{padding-inline:5px}}
-@media(max-width:760px){.wr-rail{position:absolute;right:0;top:135px;bottom:35px;z-index:10;width:min(90vw,315px);box-shadow:var(--apex-shadow-float)}.wr-quick,#word-stats{display:none}.wr-pages{margin:auto}.wr-pages button{font-size:13px!important}}
+@media(max-width:1040px){.wr-panel{scrollbar-width:none}.wr-group{padding-inline:5px}}
+@media(max-width:760px){.wr-rail{position:absolute;right:0;inset-block:0;z-index:10;width:min(90vw,315px);box-shadow:var(--apex-shadow-float)}#word-stats{display:none}}

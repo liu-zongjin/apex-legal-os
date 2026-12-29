@@ -216,6 +216,7 @@
 
   function switchToolTab(tab) {
     const isInterest = tab === 'interest';
+    const changed = !document.getElementById(tab === 'risk' ? 'risk-fee-tool-tab' : tab + '-tool-tab').classList.contains('active');
     const isFee = tab === 'fee';
     const isRisk = tab === 'risk';
     document.getElementById('interest-tool-pane').style.display = isInterest ? '' : 'none';
@@ -227,6 +228,7 @@
     document.getElementById('interest-tool-tab').setAttribute('aria-selected', String(isInterest));
     document.getElementById('fee-tool-tab').setAttribute('aria-selected', String(isFee));
     document.getElementById('risk-fee-tool-tab').setAttribute('aria-selected', String(isRisk));
+    if (changed) window.scrollTo({top: 0, behavior: 'instant'});
     window.updateApexGlassTabs?.(document.querySelector('.tool-tabs'));
     if (typeof window.renderFloatingIndex === 'function') window.renderFloatingIndex();
     if (isFee) document.getElementById('fee-amount').focus();
@@ -265,7 +267,7 @@
     ].join('\n'));
     if (saveRecord) saveCalculatorHistory('litigation_arbitration', amount, payload);
     if (typeof window.renderFloatingIndex === 'function') window.renderFloatingIndex();
-    if (!keepScroll) document.getElementById('fee-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!keepScroll) revealCalculation(document.getElementById('court-fee-results'));
   }
 
   function calculateRiskAgencyFee(keepScroll, saveRecord = true) {
@@ -291,7 +293,7 @@
     ].join('\n'));
     if (saveRecord) saveCalculatorHistory('risk_agency', amount, { maximumFee: result.maximumFee });
     if (typeof window.renderFloatingIndex === 'function') window.renderFloatingIndex();
-    if (!keepScroll) document.getElementById('risk-fee-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!keepScroll) revealCalculation(document.getElementById('risk-fee-result-card'));
   }
 
   function readFeeDetails(sections) {
@@ -376,6 +378,7 @@
       const text = [record.note, record.amount, summary.title, summary.label].join(' ').toLowerCase();
       return !keyword || text.includes(keyword);
     }).sort((a, b) => Number(b.pinned) - Number(a.pinned) || calculatorHistoryTime(b) - calculatorHistoryTime(a));
+    listEl.closest('.card').querySelector('.history-count').textContent = list.length;
     if (!list.length) {
       emptyEl.style.display = 'block';
       emptyEl.textContent = calculatorHistoryLoadFailed[type]
@@ -393,7 +396,7 @@
       const amount = Number.isFinite(Number(summary.amount)) ? `¥${money(summary.amount)}` : '—';
       return `<div class="history-item${record.pinned ? ' pinned' : ''}" onclick="loadCalculatorHistory('${type}', ${Number(record.id)})">
         <div class="history-item-main">
-          <input class="history-note" type="text" value="${escapeHtml(record.note || '')}" placeholder="自定义标题或关键词备忘" onclick="event.stopPropagation()" onchange="updateCalculatorHistoryNote('${type}', ${Number(record.id)}, this.value)" />
+          <input class="history-note" aria-label="标题或备注" type="text" value="${escapeHtml(record.note || '')}" placeholder="自定义标题或关键词备忘" onclick="event.stopPropagation()" onchange="updateCalculatorHistoryNote('${type}', ${Number(record.id)}, this.value)" />
           <div class="history-item-title">${record.pinned ? '<span class="history-pin-label">已保存</span>' : ''}${escapeHtml(summary.title)}</div>
           <div class="history-item-meta"><span>${escapeHtml(summary.label)}</span><span>${formatCalculatorHistoryTime(record)}</span></div>
         </div>
@@ -434,8 +437,8 @@
   }
   async function clearCalculatorHistory(type) {
     const removable = calculatorHistory[type].filter(item => !item.pinned).length;
-    if (!removable) { alert('没有可清空的历史记录；已保存的记录会保留。'); return; }
-    if (!confirm(`确定要清空${calculatorHistoryTitle(type)}的 ${removable} 条历史记录吗？已保存的记录会保留。`)) return;
+    if (!removable) { showCalculatorFeedback('没有可清空的历史记录，已保存的记录会保留。'); return; }
+    if (!await ApexDownloads.confirmAction('清空历史记录', `确定要清空${calculatorHistoryTitle(type)}的 ${removable} 条历史记录吗？已保存的记录会保留。`, '清空')) return;
     try {
       const response = await fetch(`/api/calculator-history?calculatorType=${encodeURIComponent(type)}`, { method: 'DELETE' });
       if (!response.ok) throw new Error('无法清空历史记录');
@@ -448,6 +451,7 @@
     document.getElementById(ui.keyword).value = '';
     document.getElementById(ui.start).value = '';
     document.getElementById(ui.end).value = '';
+    updateDateHints(document.getElementById(ui.end).closest('.history-filter'));
     renderCalculatorHistory(type);
   }
   function loadCalculatorHistory(type, id) {
@@ -563,10 +567,11 @@
 
   function resultCard(label, fee, emphasis) {
     if (fee.unavailable && fee.value === undefined) return resultTextCard(label, '以通知为准', fee.formula, emphasis);
-    return `<div class="fee-result-item${emphasis ? ' emphasis' : ''}"><div class="fee-result-label">${escapeHtml(label)}</div><div class="fee-result-value">¥${money(fee.value)}<span class="unit">元</span></div><div class="fee-result-note">${escapeHtml(fee.formula || '')}</div></div>`;
+    const amount = money(fee.value);
+    return `<div class="fee-result-item${emphasis ? ' emphasis' : ''}"><div class="fee-result-label">${escapeHtml(label)}</div><button type="button" class="fee-result-value" title="复制金额" data-value="${amount.replaceAll(',', '')}" onclick="copyAmount(this)">¥${amount}<span class="unit">元</span></button><div class="fee-result-note">${escapeHtml(fee.formula || '')}</div></div>`;
   }
   function resultTextCard(label, value, note, emphasis) {
-    return `<div class="fee-result-item${emphasis ? ' emphasis' : ''}"><div class="fee-result-label">${escapeHtml(label)}</div><div class="fee-result-value" style="font-size:18px">${escapeHtml(value)}</div><div class="fee-result-note">${escapeHtml(note || '')}</div></div>`;
+    return `<div class="fee-result-item${emphasis ? ' emphasis' : ''}"><div class="fee-result-label">${escapeHtml(label)}</div><div class="fee-result-value fee-result-text">${escapeHtml(value)}</div><div class="fee-result-note">${escapeHtml(note || '')}</div></div>`;
   }
   function sourceBlock(source, lines) {
     return `<strong>计算过程与依据</strong><ul>${lines.map(line => `<li>${line}</li>`).join('')}</ul><div style="margin-top:7px">依据：<a class="fee-source-link" href="${source.url}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.title)}</a>；${escapeHtml(source.effective)}。<br>本工具核验日期：${VERIFIED_ON}。</div>`;
@@ -574,12 +579,10 @@
   function showFeeError(message) {
     const error = document.getElementById('fee-error-msg');
     error.textContent = message; error.style.display = 'block';
-    error.style.cssText += ';margin-top:14px;padding:10px 12px;border-radius:8px;background:#fff1f2;color:#be123c;border:1px solid #fecdd3;font-size:13px;';
   }
   function showRiskFeeError(message) {
     const error = document.getElementById('risk-fee-error-msg');
     error.textContent = message; error.style.display = 'block';
-    error.style.cssText += ';margin-top:14px;padding:10px 12px;border-radius:8px;background:#fff1f2;color:#be123c;border:1px solid #fecdd3;font-size:13px;';
   }
   function updateFeeAmountChinese(displayId, value) {
     const display = document.getElementById(displayId);
@@ -627,17 +630,6 @@
     const display = document.getElementById('guarantee-rate-chinese');
     if (display) display.textContent = `费率：${ratePercentToChinese(value)}`;
   }
-  async function copyFeeAmountChinese(displayId) {
-    const display = document.getElementById(displayId);
-    if (!display || !display.dataset.copy) return;
-    try {
-      await navigator.clipboard.writeText(display.dataset.copy);
-      const original = display.textContent;
-      display.textContent = '已复制 ✓';
-      display.style.color = '#c41e3a';
-      setTimeout(() => { display.textContent = original; display.style.color = ''; }, 1500);
-    } catch (e) {}
-  }
   function money(value) { return Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function percent(value) { return `${(value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 4 })}%`; }
   function escapeHtml(value) { return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char])); }
@@ -658,6 +650,7 @@
     feeAmountEl.addEventListener('keydown', event => { if (event.key === 'Enter') calculateLegalFees(); });
     riskFeeAmountEl.addEventListener('input', () => updateFeeAmountChinese('risk-fee-amount-chinese', riskFeeAmountEl.value));
     riskFeeAmountEl.addEventListener('keydown', event => { if (event.key === 'Enter') calculateRiskAgencyFee(); });
+    guaranteeRateEl.addEventListener('keydown', event => { if (event.key === 'Enter') calculateLegalFees(); });
     guaranteeRateEl.addEventListener('input', () => updateGuaranteeRateChinese(guaranteeRateEl.value));
     updateFeeAmountChinese('fee-amount-chinese', feeAmountEl.value);
     updateFeeAmountChinese('risk-fee-amount-chinese', riskFeeAmountEl.value);
@@ -671,7 +664,6 @@
   window.renderArbitrationCaseTypes = renderArbitrationCaseTypes;
   window.calculateLegalFees = calculateLegalFees;
   window.calculateRiskAgencyFee = calculateRiskAgencyFee;
-  window.copyFeeAmountChinese = copyFeeAmountChinese;
   window.renderCalculatorHistory = renderCalculatorHistory;
   window.clearCalculatorHistoryFilter = clearCalculatorHistoryFilter;
   window.clearCalculatorHistory = clearCalculatorHistory;

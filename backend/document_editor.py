@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+import json
 import os
 from pathlib import Path
 import re
@@ -83,6 +84,24 @@ def _font_sources():
     return installed_fonts(sys.platform, fixed, MAX_FONT)
 
 
+def _font_rows(sources):
+    fonts = []
+    for i, face in sources.items():
+        row = {"i": i, "family": face.family, "weight": face.weight, "alias": face.aliases}
+        if face.fallback_aliases:
+            row["fallbackAliases"] = face.fallback_aliases
+        if face.has_han:
+            row["hasHan"] = True
+        if face.face_index:
+            row["faceIndex"] = face.face_index
+        if face.style != "normal":
+            row["style"] = face.style
+        if face.local_only:
+            row["localOnly"] = True
+        fonts.append(row)
+    return fonts
+
+
 def _guard(request):
     try:
         _local_port(request, browser=True)
@@ -144,6 +163,16 @@ def _preview_ticket(request):
     return ticket
 
 
+def _print_preview(pdf, ticket):
+    if not hmac.compare_digest(ticket, _ticket(pdf)):
+        raise HTTPException(403, "预览凭证无效，请重新生成预览。", headers=PRIVATE)
+    from .document_preview_local import print_preview
+    try:
+        return JSONResponse({"submitted": print_preview(pdf)}, headers=PRIVATE)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc), headers=PRIVATE) from exc
+
+
 def _line_layout(pdf, ticket):
     """Only inspect the PDF produced by this process. Do not retain its text."""
     if not hmac.compare_digest(ticket, _ticket(pdf)):
@@ -176,7 +205,7 @@ def _line_layout(pdf, ticket):
     return JSONResponse({"total": total, "pages": pages}, headers=PRIVATE)
 
 
-def _process(blob, *, app=None):
+def _process(blob, *, app=None, paper=None):
     # Both helpers run the same strict package checks before invoking local tools.
     from . import document_preview_local
 
@@ -185,9 +214,15 @@ def _process(blob, *, app=None):
             open_copy = {"wps": document_preview_local.open_wps_copy, "word": document_preview_local.open_word_copy}
             open_copy[app](blob)
             return JSONResponse({"ok": True}, headers=PRIVATE)
-        pdf, engine = document_preview_local.render_pdf(blob)
+        extra = {}
+        if paper:
+            pdf, result = document_preview_local.render_editor_pdf(blob, **paper)
+            engine = "Stella"
+            extra = {"X-Stella-Signature": result["signature"], "X-Stella-Pages": str(result["pages"])}
+        else:
+            pdf, engine = document_preview_local.render_pdf(blob)
         return Response(pdf, media_type="application/pdf",
-                        headers={**PRIVATE, "X-Preview-Engine": engine, "X-Preview-Ticket": _ticket(pdf)})
+                        headers={**PRIVATE, **extra, "X-Preview-Engine": engine, "X-Preview-Ticket": _ticket(pdf)})
     except ValueError as exc:
         raise HTTPException(422, str(exc), headers=PRIVATE) from exc
     except OSError as exc:
@@ -202,20 +237,7 @@ def create_router() -> APIRouter:
         _guard(request)
         from .document_preview_local import office_apps, background_wps_available
 
-        fonts = []
-        for i, face in _font_sources().items():
-            row = {"i": i, "family": face.family, "weight": face.weight, "alias": face.aliases}
-            if face.fallback_aliases:
-                row["fallbackAliases"] = face.fallback_aliases
-            if face.has_han:
-                row["hasHan"] = True
-            if face.face_index:
-                row["faceIndex"] = face.face_index
-            if face.style != "normal":
-                row["style"] = face.style
-            if face.local_only:
-                row["localOnly"] = True
-            fonts.append(row)
+        fonts = _font_rows(_font_sources())
         headers = {**PRIVATE, "X-Stella-Layout": "wps" if background_wps_available() else "manual"}
         return JSONResponse({"fonts": fonts, "office_apps": office_apps()}, headers=headers)
 
@@ -232,13 +254,36 @@ def create_router() -> APIRouter:
     @router.post("/api/document-editor/preview")
     async def document_editor_preview(request: Request):
         _guard(request)
-        return await run_in_threadpool(_process, await _read_document(request, MAX_DOCX))
+        kind = request.headers.get("x-stella-paper")
+        paper = None
+        if kind is not None:
+            display = request.headers.get("x-stella-display", "proposed")
+            raw = request.headers.get("x-stella-markup", "{}")
+            expected = request.headers.get("x-stella-expected", "")
+            try:
+                if (kind not in ("article", "document") or len(raw) > 4096
+                        or not re.fullmatch(r"[0-9a-f]{64}", expected)
+                        or display not in ("proposed", "all-markup", "simple-markup", "original")):
+                    raise ValueError
+                markup = json.loads(raw)
+                if not isinstance(markup, dict):
+                    raise ValueError
+                paper = dict(article=kind == "article", display=display, markup=markup, expected=expected)
+            except (ValueError, RecursionError) as exc:
+                raise HTTPException(422, "无效的打印视图。", headers=PRIVATE) from exc
+        return await run_in_threadpool(_process, await _read_document(request, MAX_DOCX), paper=paper)
 
     @router.post("/api/document-editor/layout-check")
     async def document_editor_layout_check(request: Request):
         _guard(request)
         ticket = _preview_ticket(request)
         return await run_in_threadpool(_line_layout, await _read_document(request, MAX_PDF), ticket)
+
+    @router.post("/api/document-editor/print")
+    async def document_editor_print(request: Request):
+        _guard(request)
+        ticket = _preview_ticket(request)
+        return await run_in_threadpool(_print_preview, await _read_document(request, MAX_PDF), ticket)
 
     @router.post("/api/document-editor/page/{number}")
     async def document_editor_page(number: str, request: Request):

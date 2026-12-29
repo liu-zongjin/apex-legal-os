@@ -82,19 +82,28 @@ function option(title,detail,page){
 }
 function QuickMargins({box,apply,fail}){
   const initial=marginValues(box);
+  const patch=(key,value)=>validate(box,{scope:'section',['margin'+key]:toTwips(value)});
   return <div className="wr-margins">
     {Object.entries(sides).map(([key,title])=><label key={key}>{title}
       <input key={initial[key]} type="number" aria-label={title+'边距（厘米）'} defaultValue={initial[key]} step="0.01" min="0" max="50"
+        onInput={e=>{
+          const el=e.currentTarget;
+          try{patch(key,el.value);el.setCustomValidity('')}
+          catch(err){el.setCustomValidity(err.message)}
+        }}
         onFocus={e=>e.target.select()} onKeyDown={e=>{
+          if(e.nativeEvent.isComposing||e.keyCode===229)return;
           if(e.key==='Escape'){e.preventDefault();e.currentTarget.value=initial[key];e.currentTarget.blur()}
           if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}
         }} onBlur={e=>{
           const el=e.currentTarget;
+          el.setCustomValidity('');
           if(el.value!==''&&+el.value===+initial[key])return;
           try{
-            const value=toTwips(el.value);
-            apply('setPageSetup',validate(box,{scope:'section',['margin'+key]:value}));
-            el.value=round(value);
+            if(el.validity.stepMismatch)throw Error('边距最多保留两位小数，已保留原值。');
+            const change=patch(key,el.value);
+            apply('setPageSetup',change);
+            el.value=round(change['margin'+key]);
           }catch(err){el.value=initial[key];fail(err)}
         }}/><small>cm</small></label>)}
   </div>;

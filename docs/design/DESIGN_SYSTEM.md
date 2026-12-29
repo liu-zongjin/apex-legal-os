@@ -35,8 +35,10 @@ materials. Clarity and information hierarchy take priority over decoration.
   Ascending and descending controls still apply to sorting by a field.
 - Inputs, buttons, selectors, drawers, dialogs, toasts, loading states, and empty
   states use shared primitives before feature-specific CSS is added.
-- Focus rings are always visible for keyboard use. Hover alone must not expose a
-  required action.
+- Focus rings are always visible for keyboard use. Restoring a page or a task
+  should preserve the current input and avoid outlining an entire reading pane.
+  Keep control focus and validation feedback visible. Hover alone must not expose
+  a required action.
 - Shared controls keep identical label placement, hit targets, disabled treatment,
   loading treatment, error language, and keyboard semantics across pages.
 - For an icon-only close button, give the button an accessible name and use

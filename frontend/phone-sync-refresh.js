@@ -153,7 +153,8 @@
     // Revalidate the phone's connection without waiting for a long-poll
     // heartbeat, but still ask for every change since the last good reply.
     const immediate = phone && (resuming || retry > 1000 || !revision);
-    const timeout = setTimeout(() => request.abort(), immediate ? 5000 : 32000);
+    const retryStartedAt = phone && retry > 1000 ? Date.now() : 0;
+    const timeout = setTimeout(() => request.abort(), immediate ? 15000 : 32000);
     let delay = 100;
     try {
       const query = revision ? '?since=' + encodeURIComponent(revision) + (immediate ? '&immediate=1' : '') : '';
@@ -171,7 +172,7 @@
       if (!result.enabled && phone && window.StellaOffline) throw new Error('paused');
       if (!result.enabled) { revision = ''; return revoked(); }
       if (phone) window.stellaHomeRequest?.(result.home_request);
-      if (phone) window.StellaOffline?.changed(result.update_index ? ['cases'] : result.areas || [], result);
+      if (phone) window.StellaOffline?.changed(result.update_index ? ['cases'] : result.areas || [], result, retryStartedAt);
       const next = String(result.revision);
       if (next === revision) delay = 500;
       revision = next;
@@ -207,6 +208,9 @@
   }
   if (phone) {
     window.addEventListener('stella:phone-inbox-saved', () => changed(['cases', 'articles', 'reminders']));
+    // The old long poll must not time out after a successful reconnection.
+    // Cellular handovers may never deliver a matching online event.
+    window.addEventListener('offline', resume);
     window.navigator?.connection?.addEventListener('change', resume);
   }
   window.addEventListener('pagehide', pause);

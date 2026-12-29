@@ -1,5 +1,5 @@
 // An in-memory composer owned by the existing task tab. No paths, sample text or case notes in browser storage.
-window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkReady,notice,prefill,isolated,getCurrent,onDraftStarted,slots,relate,draftContext,draftRole,feedback}) {
+window.StellaPleadings = function({node,button,icon,pick:pickOption,api,apiBase,compose,checkReady,notice,prefill,isolated,getCurrent,onDraftStarted,slots,relate,draftContext,draftRole,feedback}) {
   const {goals,stages,stage,recommend,suggested,groups,evidence,common} = window.StellaPleadingGoals;
   const make = (cls,...children) => { const el=node('div','','pl-'+cls); el.append(...children); return el; };
   const note = t=>node('small',t);
@@ -701,20 +701,30 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     feedback.append(s.hint);
     ready();
   }
-  async function loadVersion(panel,case_id,version_id,current,latest=false) {
-    panel.textContent='正在核对文稿…';
+  function showVersion(panel,info,delivered,latest) {
+    const lines=panel.closest('.cx-lines');
+    const pinned=lines && lines.scrollHeight-lines.clientHeight-lines.scrollTop<40;
+    panel.replaceChildren();
+    result(panel,info,{},null,{delivered,latest:latest?info.id:undefined});
+    if(pinned) lines.scrollTop=lines.scrollHeight;
+  }
+  async function loadVersion(panel,case_id,version_id,current,mode='library') {
+    panel.replaceChildren(note('正在核对文稿版本…'));
+    const latest=mode==='latest';
     try {
       const info=await api('pleading-load',{case_id,version_id,...(latest?{latest:true}:{})});
       if(!panel.isConnected||!current()) return;
-      panel.replaceChildren();
-      if(latest && info.id!==version_id) {
-        panel.append(make('row',note('正在查看最新版本'),act('查看当时交回的版本',
-          ()=>loadVersion(panel,case_id,version_id,current),'wb-link')));
-      }
-      result(panel,info);
-      panel.scrollIntoView({block:'nearest'});
-      return true;
-    } catch(e) {panel.textContent=e.message;}
+      if(!latest && info.id!==version_id) throw Error('文稿归属已变化，请重新打开。');
+      if(mode==='library') {
+        panel.replaceChildren();
+        result(panel,info);
+        panel.scrollIntoView({block:'nearest'});
+      } else showVersion(panel,info,version_id,latest);
+    } catch(e) {
+      if(!panel.isConnected || !current()) return;
+      panel.replaceChildren(make('row',node('span',e.message,'pl-warning'),act('重试',
+        ()=>loadVersion(panel,case_id,version_id,current,mode),'wb-link')));
+    }
   }
   function history(s,area) {
     draftActions.querySelector('.pl-history')?.remove();
@@ -892,11 +902,49 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     const label=make('file-label',node('strong',name),note(detail));
     return make('file-heading',make('file-icon',icon('notes')),label);
   }
-  function fileSection(title,mark) {
-    const section=fold('');
-    section.classList.add('pl-file-section');
-    section.firstChild.append(icon(mark),node('span',title),node('i','','wb-row-chevron'));
-    return section;
+  let groupId=0;
+  // Keep the controls together and give the open checklist or evidence list the full width.
+  function fileMenu() {
+    const controls=make('file-menu'), sections=make('file-sections',controls);
+    controls.setAttribute('role','group');
+    controls.setAttribute('aria-label','核对与管理文稿');
+    let active;
+    const close=()=>{
+      active.content.hidden=true;
+      active.trigger.setAttribute('aria-expanded','false');
+      active=null;
+    };
+    sections.addEventListener('keydown',event=>{
+      if(event.key!=='Escape'||event.defaultPrevented||!active) return;
+      event.preventDefault();event.stopPropagation();
+      active.trigger.focus({preventScroll:true});
+      close();
+    });
+    function add(content,title,mark,hint,count) {
+      const label=node('span',title,'pl-menu-label');
+      const trigger=button('',()=>{
+        const collapse=active?.trigger===trigger;
+        if(active) close();
+        if(collapse) return;
+        trigger.setAttribute('aria-expanded','true');
+        content.hidden=false;
+        active={content,trigger};
+      },'pl-menu-button');
+      content.classList.add('pl-file-section');
+      content.hidden=true;
+      content.id='pl-section-'+(++groupId);
+      content.setAttribute('role','region');
+      content.setAttribute('aria-label',title);
+      trigger.setAttribute('aria-controls',content.id);
+      trigger.setAttribute('aria-expanded','false');
+      const badge=count!=null?node('span',String(count),'pl-menu-count'):null;
+      if(badge) label.append(badge);
+      trigger.append(icon(mark),label,note(hint),node('i','','wb-row-chevron'));
+      controls.append(trigger);
+      sections.append(content);
+      return badge;
+    }
+    return {sections,add};
   }
   // Translate only display text. Keep model output, evidence IDs and the Word text intact.
   function referenceText(target,text,names) {
@@ -953,51 +1001,156 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     }
     return list;
   }
-  function delivery(host,task) {
-    if(task.draft_result) {
-      const info=task.draft_result;
-      const initial=result(host,info,task.archived&&!info.review_key?{}:task);
-      if(info.saved) {
-        // A still-live task also retains the original delivery, even after the
-        // editor has been closed or a separate rewrite task has finished.
-        const agent=getCurrent().agent;
-        const current=()=>initial.isConnected && getCurrent().agent===agent;
-        api('pleading-load',{case_id:info.case_id,version_id:info.id,latest:true}).then(latest=>{
-          if(!current() || latest.id===info.id || initial.inert) return;
-          const slot=make('version');
-          initial.replaceWith(slot);
-          slot.append(make('row',note('正在查看最新版本'),act('查看当时交回的版本',
-            ()=>loadVersion(slot,info.case_id,info.id,()=>getCurrent().agent===agent),'wb-link')));
-          result(slot,latest);
-        }).catch(e=>{if(current()) initial.querySelector('.pl-warning').textContent=e.message;});
+  function quote(form,host,previous) {
+    // Keep the selection local to this composer. Version switches replace cards,
+    // and an editor save can add another one without re-rendering the chat.
+    const row=make('quote'), label=node('span');
+    // An unsent question carries only the selection, never a document or DOM
+    // node. Reopen the exact revision before allowing this question to send.
+    const state=form.quoteDraft={...previous};
+    let choice=state.key, loading=!!host.draftReady || !!state.version;
+    let warning;
+    const entries=()=>[...host.querySelectorAll('.pl-delivery')].flatMap(card=>card.quoteOptions||[]);
+    const selected=items=>choice===undefined && items.length===1 ? items[0] : items.find(item=>item.key===choice);
+    const trigger=button('',()=>{
+      const items=entries();
+      pickOption(trigger,()=>({
+        caption:'本轮只读引用',selected:selected(items)?.key||'',
+        choices:[...items.map(item=>[item.key,item.label]),['','不引用文稿']],
+        onPick(value){warning?.remove();choice=value;refresh();}
+      }),false);
+    },'wb-link');
+    trigger.append(label,node('i','','wb-chevron'));
+    trigger.setAttribute('aria-expanded','false');
+    const hint=note('智能体可按需读取正文');
+    row.append(trigger,hint);
+    form.prepend(row);
+    function refresh(){
+      const items=entries(), item=selected(items);
+      if(!loading) {
+        state.key=item?.key??choice;
+        state.version=item?.ref.version_id;
       }
-    } else if(task.draft_version) {
-      const {case_id,version_id,others=[]}=task.draft_version;
-      // History retains a version reference only. Load its details on demand after a binding check.
-      const panel=make('version'), agent=getCurrent().agent;
-      const card=fileHeading(case_id?'文稿已存入本案':'文稿已存到本机','打开最新版本，可编辑、续改或下载');
-      card.classList.add('pl-delivery');
-      const open=act(case_id?'查看本案文稿':'查看本机文稿',async()=>{
-        if(open.disabled||!open.isConnected||getCurrent().agent!==agent) return;
-        open.disabled=true;
-        const current=()=>getCurrent().agent===agent;
-        if(await loadVersion(panel,case_id,version_id,current,true)) {
-          card.remove();
-          for(const id of others) {
-            const sibling=make('version');
-            host.append(sibling);
-            await loadVersion(sibling,case_id,id,current,true);
-          }
-          (panel.querySelector('.btn-primary')||panel.querySelector('button'))?.focus({preventScroll:true});
-        } else open.disabled=false;
-      },'btn-primary');
-      card.append(open);
-      host.append(card,panel);
-    } else if(task.draft_temporary) {
-      host.append(note('这条对话未保存文书文件。临时文件只能在原任务有效期内下载或存入案件。'));
+      row.hidden=!loading && !items.length;
+      trigger.disabled=loading;
+      label.textContent=loading?'正在核对文稿…':item?'引用 '+item.label:choice===''?'不引用文稿':'选择要引用的文稿';
+      trigger.title=label.textContent;
+      hint.hidden=loading || !item;
+    }
+    host.addEventListener('apex:pleading-version',refresh);
+    if(loading) {
+      host.draftReady=Promise.resolve(host.draftReady).then(async()=>{
+        if(!form.isConnected || !state.version) return;
+        const card=[...host.querySelectorAll('.pl-delivery')].find(panel=>
+          panel.quoteOptions?.some(item=>item.key===choice));
+        if(!card) throw Error('未找到先前引用的文稿。');
+        if(selected(entries())?.ref.version_id===state.version) return;
+        card.inert=true;
+        try { await card.restoreVersion(state.version); }
+        finally { card.inert=false; }
+      }).catch(error=>{
+        if(!form.isConnected) return;
+        choice='';
+        warning=node('small','未恢复原引用，已取消引用。'+error.message,'pl-warning');
+        warning.setAttribute('role','status');
+        form.prepend(warning);
+      }).finally(()=>{loading=false;refresh();});
+    }
+    refresh();
+    form.quoteFields=()=>{
+      if(loading || host.querySelector('.pl-delivery[inert]')) throw Error('正在核对文稿版本，请稍后发送。');
+      const item=selected(entries());
+      return item ? {draft_ref:item.ref} : {};
+    };
+  }
+  function delivery(host,task,{edit=false,existing=false,isCurrent=()=>true}={}) {
+    const agent=getCurrent().agent;
+    const current=()=>host.isConnected && getCurrent().agent===agent;
+    const requested=()=>current() && isCurrent() && !host.closest('[hidden]') && !window.StellaWorkBuddy?.harness?.readOnly();
+    function reveal(target) {
+      if(!target.matches('button')) target.tabIndex=-1;
+      target.focus({preventScroll:true});
+      (target.closest('.pl-file-heading')||target).scrollIntoView({block:'nearest'});
+    }
+    function editDocuments(panels) {
+      if(!requested() || panels.some(panel=>!panel.isConnected)) return;
+      // A missing version may contain more files. Never open a different one by default.
+      const failed=panels.find(panel=>panel.matches('.pl-version') && !panel.querySelector('.pl-delivery'));
+      if(failed) return reveal(failed.querySelector('button')||failed);
+      const choices=panels.flatMap(panel=>[...panel.querySelectorAll('.pl-edit-document')]);
+      if(choices.length) {
+        reveal(choices[0]);
+        if(choices.length===1) return choices[0].openDraft(requested);
+        return;
+      }
+      const message=note('本次任务没有可在 Stella 编辑的 Word 文稿。');
+      host.append(message);
+      reveal(message);
+    }
+    if(edit && !requested()) return;
+    if(existing) {
+      // Reuse the user's selected version in the expanded conversation. The
+      // version panels can still be loading when the row action is clicked.
+      const pending=host.draftReady;
+      return Promise.resolve(pending).then(()=>{
+        if(host.draftReady!==pending) return;
+        return editDocuments([...host.querySelectorAll(':scope > .pl-version,:scope > .pl-delivery')]);
+      });
+    }
+    if(task.draft_source_id) {
+      // WorkBuddy replies have no file grant of their own. Resolve live files
+      // through the original task, keeping any published copies on expiry.
+      const {draft_source_id,...saved}=task;
+      host.draftReady=api('details',{id:draft_source_id}).then(original=>{
+        if(current()) return delivery(host,original);
+      },error=>{
+        if(!current()) return;
+        host.append(node('small','临时文稿暂不可用。'+error.message,'pl-warning'));
+        if(saved.draft_version) return delivery(host,saved);
+      });
+      return host.draftReady;
+    }
+    const info=task.draft_result;
+    if(edit && info?.plan) {
+      const message=note('这项任务只有起草方案，请在对话中查看。');
+      host.append(message);
+      return reveal(message);
+    }
+    // Saving one temporary Word document keeps the original batch available.
+    // Resolve each hand-edited copy independently, including later revisions.
+    const localIds=info && !info.saved ? Object.values(task.local_drafts || {}) : [];
+    if(info && !localIds.length && !(edit && info.saved)) {
+      const initial=result(host,info,task.archived&&!info.review_key?{}:task,null,{delivered:info.id});
+      if(edit) return editDocuments([initial]);
+    } else if(task.draft_version || info?.saved || localIds.length) {
+      const case_id=localIds.length?0:(info || task.draft_version).case_id;
+      const ids=localIds.length?localIds:info?[info.id]:[task.draft_version.version_id,...(task.draft_version.others || [])];
+      // Resolve only the expanded task's references. The server checks owner, agent and folder binding.
+      async function loadDocuments() {
+        const panels=[];
+        for(const id of ids) {
+          if(!current()) return;
+          const panel=make('version');
+          panels.push(panel);
+          host.append(panel);
+          // Only the collapsed list's direct edit shortcut opens the newest copy.
+          await loadVersion(panel,case_id,id,current,edit?'latest':'delivered');
+          if(!panel.isConnected || !current()) return;
+        }
+        if(localIds.length && (!edit || Object.keys(info.documents).some(id=>!task.local_drafts[id]))) {
+          panels.push(result(host,info,task));
+        }
+        if(edit) return editDocuments(panels);
+      }
+      host.draftReady=loadDocuments();
+      return host.draftReady;
+    } else if(task.draft_temporary || edit) {
+      const message=note(task.draft_temporary?'这条对话未保存文书文件。临时文件只能在原任务有效期内下载或存入案件。':'未找到这项任务的文稿。');
+      host.append(message);
+      if(edit) reveal(message);
     }
   }
-  function result(host,info,task={},downloaded=null) {
+  function result(host,info,task={},downloaded=null,versions={}) {
     const panel=make('result'), error=node('p','','pl-warning');
     host.append(panel);
     const {agent,agentKey}=getCurrent();
@@ -1043,22 +1196,78 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     }
     async function update(operation,action={}) {
       const saved=await api('pleading-'+operation,{...args,...action});
-      const anchor=make('version');panel.replaceWith(anchor);result(anchor,saved);anchor.scrollIntoView({block:'nearest'});
+      const anchor=make('version');panel.replaceWith(anchor);
+      result(anchor,saved,{},null,{...versions,latest:saved.id});
+      anchor.scrollIntoView({block:'nearest'});
     }
     const title=info.saved?'版本 '+info.version+(info.local?' · 已存到本机':' · 已存入本案'):'临时文稿 · 请在到期前保存或下载';
+    // Only enumerate this document's series on demand. Each selection loads a
+    // verified version, so files, checks and every action share the same id.
+    function versionChoice() {
+      const {case_id,series}=info;
+      const trigger=button('版本 '+info.version,()=>open(0),'pl-version-trigger');
+      trigger.append(node('i','','wb-chevron'));
+      trigger.setAttribute('aria-expanded','false');
+      trigger.setAttribute('aria-label','选择文稿版本，当前版本 '+info.version);
+      const badge=id=>[id===versions.latest?'最新版':'',id===versions.delivered?'交回版':''].filter(Boolean).join(' · ');
+      const location=info.local?'已存到本机':'已存入本案';
+      const statusText=()=>' · '+location+(info.id===versions.latest?' · 最新版':info.id===versions.delivered?' · 交回版':'');
+      const status=note(statusText());
+      panel.restoreVersion=id=>select(id,false);
+      async function select(id,restoreFocus=true) {
+        const next=await api('pleading-load',{case_id,version_id:id});
+        if(!panel.isConnected || getCurrent().agentKey!==agentKey) return;
+        if(next.id!==id || next.series!==series || next.case_id!==case_id) throw Error('文稿归属已变化，请重新打开。');
+        const focus=document.activeElement===document.body || panel.contains(document.activeElement);
+        const card=result(document.createDocumentFragment(),next,{},null,versions);
+        panel.replaceWith(card);
+        if(restoreFocus && focus) card.querySelector('.pl-version-trigger').focus({preventScroll:true});
+      }
+      function open(offset) {
+        pickOption(trigger,()=>({
+          caption:'选择文稿版本',selected:info.id,
+          async choices() {
+            const {items,more}=await api('pleading-history',{case_id,series,offset});
+            const rows=items.filter(row=>row.series===series).sort((a,b)=>b.version-a.version);
+            if(!rows.length) throw Error('未找到这份文稿的可用版本。');
+            if(!offset) {
+              versions.latest=rows[0].id;
+              status.textContent=statusText();
+            }
+            const choices=rows.map(row=>[row.id,['版本 '+row.version,badge(row.id)].filter(Boolean).join(' · '),
+              row.date.slice(0,16).replace('T',' ')]);
+            if(offset) choices.unshift([offset-100,'较新的版本']);
+            if(more) choices.push([offset+100,'更早的版本']);
+            return choices;
+          },
+          onPick(value) {
+            if(typeof value==='number') open(value);
+            else if(value!==info.id) safe(()=>select(value))();
+          }
+        }),false);
+      }
+      return make('version-choice',trigger,status);
+    }
     const documents=Object.entries(info.documents);
     const single=documents.length===1 && !info.evidence.length;
     const primaryEdit=info.saved && documents.find(([,doc])=>/\.docx$/i.test(doc.file))?.[0];
     const downloadAll=action('下载全部',()=>download(),primaryEdit?'btn-secondary':'btn-primary');
     const actions=make('row');
-    const manage=fileSection('更多文稿操作','folder');
+    const menu=fileMenu(),manage=make('manage');
     panel.classList.add('pl-delivery');
+    if(info.saved) {
+      panel.quoteOptions=documents.filter(([,doc])=>/\.docx$/i.test(doc.file)).map(([kind,doc])=>({
+        key:info.series+'/'+kind,label:'《'+doc.title+'》· 版本 '+info.version,ref:{version_id:info.id,kind}
+      }));
+      // The version picker may still be assembling the new card in a fragment.
+      queueMicrotask(()=>panel.dispatchEvent(new Event('apex:pleading-version',{bubbles:true})));
+    }
     panel.setAttribute('role','group');
     panel.setAttribute('aria-label','文稿与证据');
     error.setAttribute('role','alert');
     if(!single || !info.saved) {
       actions.append(downloadAll);
-      const heading=make('row',node('strong',title),actions);
+      const heading=make('row',info.saved?versionChoice():node('strong',title),actions);
       heading.classList.add('pl-delivery-head');
       panel.append(heading);
     }
@@ -1088,11 +1297,10 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
       const local=new Set(Object.values(groups).flat());
       const other=[...new Set(info.review.filter(x=>!local.has(x)))];
       const count=local.size+other.length;
-      const review=fileSection('待核事项 · '+count,'add_todo');
+      const review=make('audit');
       const topics=Object.keys(groups).filter(key=>groups[key].length);
       const hint=topics.length ? topics.slice(0,3).join('、')+(topics.length>3||other.length?'等':'') : '定稿前请逐项核对';
-      review.firstChild.lastChild.before(note(hint));
-      review.classList.add('pl-audit');
+      menu.add(review,'待核事项','add_todo',hint,count);
       const listed=new Set();
       for(const name of new Set(['旧案信息','金额','引文','核对范围','版式','行文',...topics,'其他'])) {
         const items=(name==='其他'?[...(groups[name]||[]),...other]:groups[name]||[]).filter(x=>!listed.has(x));
@@ -1110,13 +1318,15 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
         const version=info.review_version?'原文与版式核对对应初稿 '+info.review_version+'。':'按初稿交回时的文件核对。';
         review.append(note(version+'金额和引文只比对可读原文，手改、计算及法律判断请另行复核。'));
       }
-      panel.append(review);
     }
     for(const [id,doc] of documents) {
       const name=doc.file.split('/').pop();
-      const heading=fileHeading(name,[single && info.saved && title,doc.delivery].filter(Boolean).join(' · '));
+      const heading=fileHeading(name,doc.delivery||'');
+      if(single && info.saved) heading.querySelector('.pl-file-label strong').after(versionChoice());
       const controls=make('row');
       controls.classList.add('pl-file-controls');
+      controls.setAttribute('role','group');
+      controls.setAttribute('aria-label',name+' · 文稿操作');
       heading.append(controls);
       const row=make('row');
       const toCase=info.case_id && !info.local && /\.docx$/i.test(name);
@@ -1144,13 +1354,15 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
         if(receipt.updated) {
           const anchor=make('version');
           panel.replaceWith(anchor);
-          result(anchor,receipt.updated,{},receipt);
+          result(anchor,receipt.updated,{},receipt,{delivered:receipt.updated.id,latest:receipt.updated.id});
         } else showLocation(receipt);
-      },'wb-link');
+      },'btn-secondary');
       downloadOne.title=toCase?'下载到本案文件夹 · '+name:'下载 '+name;
       controls.append(downloadOne);
       if(downloaded) showLocation(downloaded);
-      if(/\.docx$/i.test(doc.file)) {
+      if(!info.saved && task.local_drafts?.[id]) {
+        controls.append(note('已另存本机，请在本机版本继续编辑。'));
+      } else if(/\.docx$/i.test(doc.file)) {
         function onContinue({info:source,kind,sha256}) {
           if(getCurrent().agentKey!==agentKey) throw Error('请切回 '+agent+' 再续改。');
           const rewrite={agentKey,case_id:source.case_id,base:source.id,kind,base_sha256:sha256,
@@ -1161,15 +1373,19 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
           prefill(draft);
         }
         if(info.saved && doc.sha256) {
-          const rewrite=action('让 '+agent+' 续改',()=>onContinue({info,kind:id,sha256:doc.sha256}),'wb-link');
+          const rewrite=action('让 '+agent+' 续改',()=>onContinue({info,kind:id,sha256:doc.sha256}),'btn-secondary');
+          const mark=node('img');
+          mark.src=window.StellaTaskCenter.agents[agentKey].icon;
+          mark.alt='';
+          rewrite.prepend(mark);
           rewrite.title='以「'+name+'」版本 '+info.version+' 为底稿，填写修改要求';
           controls.append(rewrite);
         }
-        const edit=action('在 Stella 编辑',async()=>{
+        const openDraft=(isCurrent=window.StellaWorkBuddy?.workspace?.beginDraftEdit?.())=>safe(async()=>{
           const {openEditor}=await import('/static/document-editor-host.js');
-          if(!panel.isConnected || getCurrent().agent!==agent) return;
+          if(!panel.isConnected || panel.closest('[hidden]') || getCurrent().agent!==agent || (isCurrent && !isCurrent())) return;
           let currentPanel=panel;
-          openEditor({agent,agentKey,info,args,kind:id,base:apiBase(),onError:notice,onContinue,async onSaved(saved){
+          return openEditor({agent,agentKey,info,args,kind:id,base:apiBase(),onError:notice,onContinue,async onSaved(saved){
             if(state && match(state) && !state.flow.rewrite && (state.target?.case_id||0)===saved.case_id && state.agent===agent) {
               const s=state;
               if(s.historyOffset) {
@@ -1189,18 +1405,23 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
               s.historyView=null;
               render(s.host);
               if(inHistory && s.historyView) {
-                currentPanel=result(s.historyView[1],saved);
+                currentPanel=result(s.historyView[1],saved,{},null,{...versions,latest:saved.id});
                 s.historyView[1].scrollIntoView({block:'nearest'});
                 return;
               }
             }
             if(!currentPanel.isConnected || getCurrent().agent!==agent) return;
             const anchor=make('version');
-            if(currentPanel===panel && !info.saved && !single) panel.after(anchor);
-            else currentPanel.replaceWith(anchor);
-            currentPanel=result(anchor,saved);
+            if(currentPanel===panel && !info.saved && !single) {
+              edit.replaceWith(note('已另存本机，请在本机版本继续编辑。'));
+              panel.after(anchor);
+            } else currentPanel.replaceWith(anchor);
+            currentPanel=result(anchor,saved,{},null,{...versions,latest:saved.id});
           }});
-        },id===primaryEdit?'btn-primary':'btn-secondary');
+        })();
+        const edit=button('在 Stella 编辑',()=>openDraft(),id===primaryEdit?'btn-primary':'btn-secondary');
+        edit.classList.add('pl-edit-document');
+        edit.openDraft=openDraft;
         edit.title='在 Stella 编辑 '+name;
         controls.append(edit);
       }
@@ -1226,7 +1447,8 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     }
     const rows=info.evidence.slice();
     if(rows.length) {
-      const box=fileSection('','inventory'), list=make('evidence');
+      const box=make('sources'), list=make('evidence');
+      const count=menu.add(box,'我方证据','inventory','核对来源与顺序',rows.length);
       const changes=make('row',
         action('联动清单、合集和引用，另存新版',()=>update('revise',{order:rows.map(r=>r.id)}),'btn-primary'),
         act('恢复原顺序',()=>{rows.splice(0,rows.length,...info.evidence);reorder();},'wb-link'));
@@ -1239,7 +1461,7 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
       });
       function reorder() {
         const sortable=info.saved && rows.length>1;
-        box.firstChild.querySelector('span').textContent='我方证据 · '+rows.length+' 项，核对来源与顺序';
+        count.textContent=rows.length;
         list.toggleAttribute('data-reorder-list',sortable);
         list.replaceChildren();
         rows.forEach((item,i)=>{
@@ -1257,9 +1479,11 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
         if(rows.length!==info.evidence.length || rows.some((item,i)=>item!==info.evidence[i])) box.append(changes);
         else changes.remove();
       }
-      reorder();panel.append(box);
+      reorder();
     }
-    if(manage.childElementCount>1) panel.append(manage);
+    if(manage.childElementCount) menu.add(manage,'更多文稿操作','folder',
+      info.saved && !info.local?'打开文件夹、补充证据':'查看文稿详情');
+    if(menu.sections.childElementCount>1) panel.append(menu.sections);
     if(info.changes.length) {
       const accepted=new Set(),declined=new Set();
       panel.append(node('strong','实质改动 · 尚未写入'));
@@ -1281,6 +1505,6 @@ window.StellaPleadings = function({node,button,icon,api,apiBase,compose,checkRea
     if(info.missing.length&&retry?.agent===agent) panel.append(action('带回选材继续调整',()=>prefill(retry.snapshot)));
     return panel;
   }
-  return {sync,ready,pending,changed,render,payload,approve,remember,delivery,placeholder,empty,hasEdits,pause,paused,discardPaused,switchPausedAgent,
+  return {sync,ready,pending,changed,render,payload,approve,remember,delivery,quote,placeholder,empty,hasEdits,pause,paused,discardPaused,switchPausedAgent,
     label:()=>state?.flow.rewrite?'发送修改要求':state?.mode==='plan'?'生成方案':state?.mode==='amend'?'分析补证':'生成初稿'};
 };

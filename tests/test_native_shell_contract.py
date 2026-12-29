@@ -8,6 +8,35 @@ import unittest
 
 class NativeShellContractTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("xcrun"), "requires macOS Swift")
+    def test_download_failure_preserves_existing_document(self):
+        source = (Path(__file__).parents[1] / "native-shell/Sources/main.swift").read_text()
+        snippet = source[source.index("private struct PendingReplacement"):source.index("@available", source.index("private struct PendingReplacement"))]
+        script = "import Foundation\nimport Darwin\n" + snippet + """
+func checkReplacement() throws {
+    let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("排版 检查.pdf")
+    let old = Data("original".utf8), updated = Data("updated".utf8)
+    try old.write(to: url)
+    let cancelled = PendingReplacement(url)
+    try Data("partial".utf8).write(to: cancelled.temporary)
+    cancelled.discard()
+    precondition((try? Data(contentsOf: url)) == old)
+    precondition(!FileManager.default.fileExists(atPath: cancelled.temporary.path))
+    precondition((try? cancelled.finish()) == nil)
+    precondition((try? Data(contentsOf: url)) == old)
+    let success = PendingReplacement(url)
+    try updated.write(to: success.temporary)
+    try success.finish()
+    precondition((try? Data(contentsOf: url)) == updated)
+}
+try checkReplacement()
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run(
+                ["xcrun", "swift", "-module-cache-path", str(Path(folder) / "module-cache"), "-"],
+                input=script, cwd=folder, text=True, capture_output=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("xcrun"), "requires macOS Swift")
     def test_frontend_refresh_follows_verified_content_across_atomic_switches(self):
         # Exercise the actual file monitor and controller callbacks without a WebView.
         source = (Path(__file__).parents[1] / "native-shell/Sources/main.swift").read_text()

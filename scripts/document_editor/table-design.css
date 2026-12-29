@@ -1,0 +1,60 @@
+#word-ribbon .wt-gallery{gap:2px}
+#word-ribbon .wt-tile{
+  padding:5px;border-radius:var(--apex-radius-md);justify-content:center;
+  background:var(--surface);border:1px solid transparent
+}
+#word-ribbon .wt-tile:is(:hover,:focus-visible){
+  background:var(--kb-theme-soft);border-color:var(--kb-theme-ink)
+}
+#word-ribbon .wt-more{height:46px;padding:0 7px;gap:5px}
+#word-ribbon .wt-more span{display:none}
+#word-ribbon .wt-pen{gap:2px;font-variant-numeric:tabular-nums}
+#word-ribbon .wt-pen button{
+  border:1px solid var(--line);height:25px;width:112px;justify-content:space-between;
+  padding:1px 7px;border-radius:var(--apex-radius-sm);gap:4px;font-size:12px
+}
+#word-ribbon .wt-pen button>span{color:var(--muted)}
+#word-ribbon :is(.wt-pen,.wt-gallery) button[aria-expanded=true]{
+  background:var(--kb-theme-soft);color:var(--kb-theme-ink)
+}
+#word-ribbon .wt-color{margin:2px 0;width:23px}
+.wh-menu .wt-grid{display:grid;grid-template-columns:repeat(3,minmax(78px,94px));gap:2px}
+.wh-menu .wt-grid button{
+  padding:8px 3px 4px;flex-direction:column;font-size:12px;gap:4px;
+  justify-content:center;border-radius:var(--apex-radius-md)
+}
+@media(max-width:1210px){#word-ribbon .wt-tile:nth-child(n+8){display:none}}
+@media(max-width:1020px){#word-ribbon .wt-tile:nth-child(n+6){display:none}}
+@media(max-width:825px){#word-ribbon .wt-tile:nth-child(n+4){display:none}}
+@media(max-width:690px){
+  #word-ribbon .wt-tile{display:none}
+  #word-ribbon .wt-more span{display:inline}
+}
+
+#word-ribbon .wr-dialog:has(.wt-properties){width:min(554px,94vw)}
+.wt-properties{display:grid;gap:13px;font-variant-numeric:tabular-nums}
+.wt-properties .wt-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line)}
+#word-ribbon .wr-dialog .wt-tabs button{font-size:13px;padding:7px 9px;border-bottom:2px solid transparent}
+#word-ribbon .wr-dialog .wt-tabs button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.wt-properties .wt-pair,.wt-properties .wt-axis{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:9px 18px;
+}
+.wt-properties .wt-axis{grid-template-columns:3em repeat(3,minmax(0,1fr));gap:9px;font-size:12px}
+#word-ribbon .wr-dialog .wt-properties .wt-axis label{font-size:0;gap:0}
+#word-ribbon .wr-dialog .wt-properties input[type=number],
+#word-ribbon .wr-dialog .wt-properties .wt-axis button{
+  border:1px solid var(--line);border-radius:var(--apex-radius-sm);background:var(--soft);
+  padding:4px 8px;height:29px;justify-content:space-between;min-width:0;width:100%;font-size:13px;
+}
+#word-ribbon .wr-dialog .wt-properties .wt-pair label:has(input[type=checkbox]),
+#word-ribbon .wr-dialog .wt-properties .wt-pair>div label{
+  display:flex;flex-direction:row;align-items:center;gap:9px;white-space:nowrap;
+}
+#word-ribbon .wr-dialog .wt-properties input[type=checkbox]{width:14px;height:14px;accent-color:var(--accent);margin:0}
+#word-ribbon .wr-dialog .wt-properties input:disabled{opacity:.5}
+/* A paragraph wrapped around a floating table still has a full-width DOM
+   rectangle. Keep the overlapping cells reachable after reopening a file. */
+@media screen {
+  #mount .docx-page-content>.docx-table-fragment{z-index:1}
+  #mount .docx-page-content>.docx-table-fragment~[data-docx-caret]{z-index:2}
+}

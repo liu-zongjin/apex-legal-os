@@ -1,0 +1,11 @@
+.wr-dialog:has(.pn-list){width:min(556px,94vw)}
+#word-ribbon .wr-dialog:has(.pn-list) select{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit}
+.pn-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));gap:4px}
+#word-ribbon .wr-dialog fieldset .pn-list button{flex-direction:column;gap:7px;padding:9px 1px;margin:0}
+.pn-list button>span{display:flex;gap:3px;justify-content:center}
+.pn-sheet{display:block;background:repeating-linear-gradient(var(--line) 0 1px,transparent 1px 5px) center center/75% 32px no-repeat white;width:56px;height:73px;padding:4px;box-shadow:0 0 0 1px var(--line);border-radius:2px;font:9px/10px serif;color:#24252a;white-space:nowrap;box-sizing:border-box}
+.pn-sheet.pn-footer{padding-top:59px}
+.pn-sheet:not(:only-child){width:39px;padding-inline:2px;font-size:6px}
+.pn-list [aria-pressed=true] .pn-sheet{box-shadow:0 0 0 1px var(--accent);color:var(--accent)}
+.pn-sample{display:flex;gap:20px;align-items:center;padding:10px 12px;background:var(--soft);border-radius:6px;color:var(--muted)}
+.pn-sample output{font:16px Georgia,serif;color:var(--ink);overflow-wrap:anywhere}

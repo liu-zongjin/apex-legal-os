@@ -21,7 +21,7 @@ from .workbuddy_activity import _digest
 LOG = logging.getLogger(__name__)
 # Keep the immutable material manifest separate. A page read need only replace
 # the small progress record, never re-encode a many-page PDF.
-INPUTS = {"pages", "originals", "materials", "filing", "split_source", "pleading"}
+INPUTS = {"pages", "originals", "materials", "filing", "split_source", "pleading", "quoted_draft"}
 FOLDERS = ("local_inputs", "draft_temp", "folder_temp")
 PLATFORM = sys.platform
 

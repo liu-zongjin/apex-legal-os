@@ -27,6 +27,7 @@ _WORD_APP = Path("/Applications/Microsoft Word.app")
 _APP_NAMES = {"word": "Microsoft Word", "wps": "WPS"}
 _WPS_TMP = Path.home() / "Library/Containers/com.kingsoft.wpsoffice.mac/Data/tmp"
 _RENDER = Lock()
+_PRINT_PANEL = Lock()
 _OPEN_COPIES = BoundedSemaphore(12)
 _COPY_SECONDS = 30 * 60
 _RETRY_SECONDS = 60
@@ -162,7 +163,7 @@ def office_apps() -> list[str]:
     return [app for app in _APP_NAMES if _office_path(app)]
 
 
-def _check_pdf(data: bytes) -> None:
+def _check_pdf(data: bytes) -> int:
     import fitz
     if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
         raise ValueError("invalid PDF")
@@ -170,8 +171,26 @@ def _check_pdf(data: bytes) -> None:
         with renderer._PDF_LOCK, fitz.open(stream=data, filetype="pdf") as doc:
             if doc.needs_pass or not doc.is_pdf or not 1 <= doc.page_count <= 2000:
                 raise ValueError("invalid pages")
+            return doc.page_count
     except fitz.mupdf.FzErrorBase as exc:
         raise ValueError("invalid PDF") from exc
+
+
+def render_editor_pdf(blob: bytes, *, article: bool, display: str, markup: dict, expected: str):
+    """Keep the external Office proof separate from the editor's print job."""
+    from .editor_paper import render_paper
+
+    if not _RENDER.acquire(timeout=20):
+        raise ValueError("另一份文书正在排版，请稍后重试。")
+    try:
+        pdf, result = render_paper(_check_snapshot(blob), article=article, display=display, markup=markup)
+        if result.get("signature") != expected:
+            raise ValueError("排版结果的字体、换行或分页与编辑稿不一致，已停止导出。请待字体加载完毕后重试。")
+        if _check_pdf(pdf) != result["pages"]:
+            raise ValueError("生成的 PDF 与编辑稿页数不一致，已停止导出。")
+        return pdf, result
+    finally:
+        _RENDER.release()
 
 
 def render_pdf(blob: bytes) -> tuple[bytes, str]:
@@ -219,6 +238,43 @@ def render_pdf(blob: bytes) -> tuple[bytes, str]:
 
 def preview_pdf(blob: bytes) -> bytes:
     return render_pdf(blob)[0]
+
+
+# WKWebView does not present the browser's PDF print panel. Give PDFKit
+# the verified preview directly on stdin, never a filename or script from JS.
+_PRINT_PREVIEW = """
+ObjC.import("AppKit");
+ObjC.import("PDFKit");
+const app = $.NSApplication.sharedApplication;
+const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+const pdf = $.PDFDocument.alloc.initWithData(data);
+const job = pdf.printOperationForPrintInfoScalingModeAutoRotate(
+    $.NSPrintInfo.sharedPrintInfo, $.kPDFPrintPageScaleDownToFit, true);
+job.jobTitle = "Stella 文稿";
+job.showsPrintPanel = true;
+if (!job.showsPrintPanel) throw Error("Print panel unavailable");
+app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+app.activateIgnoringOtherApps(true);
+job.runOperation ? "submitted" : "cancelled";
+"""
+
+
+def print_preview(pdf: bytes) -> bool:
+    """Show macOS print settings for a ticket-verified PDF. Never silently print."""
+    if sys.platform != "darwin":
+        raise ValueError("请使用浏览器的打印功能。")
+    if not _PRINT_PANEL.acquire(blocking=False):
+        raise ValueError("请先关闭已打开的打印窗口。")
+    try:
+        result = run_desktop(["/usr/bin/osascript", "-l", "JavaScript", "-e", _PRINT_PREVIEW],
+                             input=pdf, capture_output=True, timeout=900, check=True)
+        return result.stdout.strip() == b"submitted"
+    except subprocess.TimeoutExpired:
+        raise ValueError("打印窗口已超时，请先检查系统打印队列。") from None
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("无法打开系统打印窗口，请导出 PDF 后打印。") from None
+    finally:
+        _PRINT_PANEL.release()
 
 
 def _remove_copy(folder: TemporaryDirectory, path: Path) -> None:

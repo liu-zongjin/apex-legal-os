@@ -10,6 +10,7 @@ from fastapi import File, Form, HTTPException, Request, UploadFile
 from . import ai_config
 from .case_manager_options import set_managed_option_hidden
 from .case_manager_values import norm, now_iso, row_dict
+from .case_recognition_agents import wait_for_draft_ai
 from .case_notice_recognition import (
     clean_notice_text,
     enhance_opponent_profile_with_ai,
@@ -567,7 +568,9 @@ def register_party_directory_routes(app, get_db: Callable[[], Any]) -> None:
         ai_confidence = 0
         ai_error = ""
         try:
-            parsed, ai_model, ai_confidence = await enhance_opponent_profile_with_ai(combined, local_parsed)
+            parsed, ai_model, ai_confidence = await wait_for_draft_ai(
+                enhance_opponent_profile_with_ai(combined, local_parsed), combined,
+            )
         except Exception as exc:
             ai_error = str(exc)
         populated = sum(bool(parsed.get(field)) for field in (

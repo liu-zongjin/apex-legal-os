@@ -4,6 +4,8 @@ import {DocxEditor} from '@docx-editor.dev/react';
 import {Icon} from './ribbon-icons.jsx';
 import {FontSize} from './font-size.jsx';
 import {wordList,paragraphBorders} from './word-package.js';
+import {trackInsertion} from './word-selection.js';
+import {initialParagraph} from './paragraph-format.js';
 import './word-home.css';
 
 const T=DocxEditor.Toolbar;
@@ -11,10 +13,10 @@ const px=n=>n+'px';
 const glyph=(name,size=18)=><Icon name={name} size={size}/>;
 const letter=(text,kind)=><span aria-hidden="true" className={'wh-letter wh-'+kind}>{text}</span>;
 const styleName=s=>s.name.replace(/^normal$/i,'正文').replace(/^heading\s*/i,'标题 ');
-export function Choice({name,label,options,value}){
+export function Choice({name,label,options,value,onChange}){
   const [current,set]=useState(value??Object.keys(options)[0]);
   return <fieldset><legend>{label}</legend>{Object.entries(options).map(([v,title])=>
-    <button key={v} type="button" aria-pressed={v===current} onClick={()=>set(v)}>{title}</button>)}
+    <button key={v} type="button" aria-pressed={v===current} onClick={()=>{set(v);onChange?.(v)}}>{title}</button>)}
     <input type="hidden" name={name} value={current}/></fieldset>;
 }
 
@@ -39,7 +41,7 @@ function Action({title,icon,label,onClick,pressed,disabled,className='',children
     disabled={disabled} aria-pressed={pressed} onClick={onClick}>
     {icon&&<Icon name={icon} size={className==='wh-big'?23:17}/>}{label}{children}</button>;
 }
-export function Menu({title,icon,label,items,children,className='',ribbon=false,render,menuClass=''}){
+export function Menu({title,nativeTitle=true,icon,label,items,children,className='',ribbon=false,render,menuClass='',disabled=false}){
   const [open,set]=useState(false);
   const button=useRef(),list=useRef(),keyboard=useRef(false);
   useLayoutEffect(()=>{
@@ -47,12 +49,18 @@ export function Menu({title,icon,label,items,children,className='',ribbon=false,
     const menu=list.current,anchor=button.current;
     const rect=anchor.getBoundingClientRect();
     const gap=5;
+    const above=rect.top-12,below=innerHeight-rect.bottom-12;
+    const up=menu.offsetHeight>below&&above>below;
+    if(anchor.closest('dialog'))menu.style.minWidth=px(Math.max(96,rect.width));
     Object.assign(menu.style,{left:px(Math.max(gap,Math.min(rect.left,innerWidth-menu.offsetWidth-gap))),
-      top:px(rect.bottom+gap),maxHeight:px(Math.max(1,innerHeight-rect.bottom-12))});
-    if(keyboard.current)menu.querySelector('button:enabled')?.focus({preventScroll:true});
+      [up?'bottom':'top']:px((up?innerHeight-rect.top:rect.bottom)+gap),maxHeight:px(Math.max(1,up?above:below))});
+    if(keyboard.current)(menu.querySelector('button[aria-checked=true]:enabled')||menu.querySelector('button:enabled'))?.focus();
     const outside=e=>{if(!menu.contains(e.target)&&!anchor.contains(e.target))set(false)};
     const key=e=>{
       if(e.isComposing||['Shift','Alt','Meta','Control'].includes(e.key))return;
+      if((e.ctrlKey||e.metaKey||e.altKey)&&e.key==='Enter'){
+        e.preventDefault();e.stopImmediatePropagation();return;
+      }
       if(e.key==='Tab'){anchor.focus({preventScroll:true});set(false);return}
       if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();set(false);if(keyboard.current)anchor.focus();return}
       const buttons=[...menu.querySelectorAll('button:enabled')],i=buttons.indexOf(document.activeElement);
@@ -73,7 +81,7 @@ export function Menu({title,icon,label,items,children,className='',ribbon=false,
     document.addEventListener('pointerdown',outside,true);
     window.addEventListener('keydown',key,true);
     window.addEventListener('resize',close);
-    const strip=anchor.closest('.wr-panel,.wh-home,.wr-tabs');
+    const strip=anchor.closest('.wr-panel,.wh-home,.wr-tabs,.wr-body,.docx-editor__scroll-container');
     strip?.addEventListener('scroll',close);
     window.addEventListener('blur',close);
     return ()=>{
@@ -85,7 +93,7 @@ export function Menu({title,icon,label,items,children,className='',ribbon=false,
     };
   },[open]);
   return <>
-    <button type="button" ref={button} className={(ribbon?'wr-action wr-picker ':'wh-btn wh-drop ')+className} title={title} aria-label={title}
+    <button type="button" ref={button} disabled={disabled} className={(ribbon?'wr-action wr-picker ':'wh-btn wh-drop ')+className} title={nativeTitle?title:undefined} aria-label={title}
       aria-haspopup="menu" aria-expanded={open}
       onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();keyboard.current=true;set(true)}}}
       onClick={e=>{keyboard.current=!e.detail;set(!open)}}>
@@ -97,7 +105,7 @@ export function Menu({title,icon,label,items,children,className='',ribbon=false,
       {render?render(()=>set(false)):items.map((item,i)=>item?<button type="button" key={i} role={item[2]===undefined?'menuitem':'menuitemradio'}
         tabIndex={-1} disabled={!item[1]} aria-checked={item[2]} onClick={()=>{set(false);item[1]()}}>
         <span aria-hidden="true">{item[2]?'✓':''}</span>{item[0]}</button>:<hr key={i}/>)}
-    </div>,document.body)}
+    </div>,button.current?.closest('dialog')||document.body)}
   </>;
 }
 
@@ -127,7 +135,7 @@ function Gallery({ed,format,exec}){
 }
 
 export async function paste(ed,plain){
-  const range=ed.getSelectionRange(), handle=ed.getDocumentHandle();
+  const unchanged=trackInsertion(ed);
   let text='',html;
   try{
     if(!plain&&navigator.clipboard?.read){
@@ -137,17 +145,13 @@ export async function paste(ed,plain){
     }else text=await navigator.clipboard.readText();
   }catch{throw Error('无法读取剪贴板，请在正文中使用 ⌘V 或 Ctrl+V。')}
   if(!text&&!html)throw Error('剪贴板中没有可粘贴的文字。');
-  const now=ed.getDocumentHandle();
-  const current=ed.getSelectionRange();
-  if(handle.loadId!==now.loadId||handle.revision!==now.revision||!range||!current||
-      ['anchor','head'].some(k=>range[k].blockId!==current[k].blockId||range[k].offset!==current[k].offset))
-    throw Error('选区已变化，请重新粘贴。');
+  if(!unchanged())throw Error('选区已变化，请重新粘贴。');
   ed.focus();
   if(!ed.exec(plain?{type:'pasteWithoutFormatting',text}:{type:'paste',text,html}).ok)
     throw Error('当前选区无法粘贴，请检查编辑模式。');
 }
 
-export function Home({ed,state,exec,run,apply,font,paragraph,size,inspect,numberingDialog,toggleFind,dialog,update,layoutCheck}){
+export function Home({ed,state,exec,run,apply,font,paragraph,size,inspect,numberingDialog,toggleFind,dialog,update,layoutCheck,locate}){
   const format=state.formatting||{},selection=state.selectionRange;
   const painter=state.formatPainter?.mode||'off';
   const selected=!!selection&&!state.selectionCollapsed;
@@ -164,6 +168,13 @@ export function Home({ed,state,exec,run,apply,font,paragraph,size,inspect,number
   });
   const setPara=(name,attrs)=>edit(()=>ed.surface.setParagraphProperty(name,attrs));
   const para=data=>exec('setParagraphFormat',data);
+  const addSpacing=key=>edit(()=>{
+    const current=initialParagraph(ed,size);
+    if(current[key]===''||current[key+'Unit']!=='磅'){
+      throw Error('所选段落的间距不同或以行为单位，请在「段落」中设置间距。');
+    }
+    apply('setParagraphFormat',{[key==='before'?'spaceBeforePt':'spaceAfterPt']:current[key]+6});
+  });
   const line=(rule,value)=>[rule==='multiple'?value+' 倍':(rule==='exact'?'固定值 ':'最小值 ')+value+' 磅',
     exec('setLineSpacing',{rule,value}),format.lineSpacing?.rule===rule&&format.lineSpacing?.value===value];
   const lineItems=[...[1,1.15,1.25,1.5,2,2.5,3].map(n=>line('multiple',n)),null,
@@ -171,8 +182,8 @@ export function Home({ed,state,exec,run,apply,font,paragraph,size,inspect,number
   const indent=[['无特殊缩进',para({indentFirstLineTwips:0})],
     ...[1,2,3,4].map(n=>['首行缩进 '+n+' 字符',para({indentFirstLineTwips:Math.round(n*size*20)})]),
     ...[1,2].map(n=>['悬挂缩进 '+n+' 字符',para({indentFirstLineTwips:-Math.round(n*size*20)})]),
-    null,['段前加 6 磅',para({spaceBeforePt:(format.spaceBeforePt||0)+6})],
-    ['段后加 6 磅',para({spaceAfterPt:(format.spaceAfterPt||0)+6})],['清除段前段后间距',para({spaceAfterPt:0,spaceBeforePt:0})],['段落…',paragraph]];
+    null,['段前加 6 磅',addSpacing('before')],
+    ['段后加 6 磅',addSpacing('after')],['清除段前段后间距',para({spaceAfterPt:0,spaceBeforePt:0})],['段落…',paragraph]];
   const asian=[['标准字距',setRun('spacing',0)],['加宽 1 磅',setRun('spacing',20)],['紧缩 1 磅',setRun('spacing',-20)],null,
     ['字符缩放 90%',setRun('w',90)],['字符缩放 100%',setRun('w',100)],['字符缩放 110%',setRun('w',110)],null,['字体与字符间距…',font]];
   const list=[...['一、','（一）','1.','（1）'].map((label,i)=>[label+'　级别 '+(i+1),
@@ -194,7 +205,7 @@ export function Home({ed,state,exec,run,apply,font,paragraph,size,inspect,number
       let a=0,b=end;
       if(unit==='sentence'){
         const stops=/[。！？!?\n]/;
-        a=Math.max(0,i-1);
+        a=i===end?Math.max(0,i-1):i;
         while(a>0&&!stops.test(p.text[a-1]))a--;
         b=a;
         while(b<end&&!stops.test(p.text[b]))b++;
@@ -204,18 +215,7 @@ export function Home({ed,state,exec,run,apply,font,paragraph,size,inspect,number
       apply('setSelection',{range:{...range,anchor:{...target,offset:a},head:{...target,offset:b}}});
     });
   }
-  function tabs(){
-    dialog('制表位',<>
-      <label>位置（厘米）<input name="distance" type="number" step=".01" min=".01" max="55" required/></label>
-      <Choice name="alignment" label="对齐方式" options={{left:'左对齐',center:'居中',right:'右对齐',decimal:'小数点对齐',bar:'竖线'}}/>
-      <Choice name="leader" label="前导符" options={{none:'无',dot:'……',hyphen:'----',underscore:'____',middleDot:'····'}}/>
-    </>,d=>{
-      const positionTwips=Math.round(+d.distance*1440/2.54);
-      const tabStops=(format.tabStops||[]).filter(t=>t.positionTwips!==positionTwips);
-      tabStops.push({positionTwips,alignment:d.alignment,leader:d.leader});
-      apply('setParagraphFormat',{tabStops:tabStops.sort((a,b)=>a.positionTwips-b.positionTwips)});
-    });
-  }
+  const tabs=()=>paragraph('stops');
   return <div className="wr-panel wh-home" onMouseDown={e=>{if(e.target.closest('button'))e.preventDefault()}}>
     <section aria-label="剪贴板">
       <Action title="格式刷" className="wh-big" icon="brush" label={painter==='locked'?'连续刷':'格式刷'}
@@ -268,10 +268,10 @@ export function Home({ed,state,exec,run,apply,font,paragraph,size,inspect,number
     <section className="wh-edit" aria-label="编辑">
       <div className="wh-find">
         <Action title="查找替换" icon="search" onClick={()=>toggleFind()}/>
-        <Menu title="查找替换选项" label="查找替换" items={[['查找',()=>toggleFind(true)],['替换',()=>toggleFind(true,true)],['定位…',exec('openGoTo')]]}/>
+        <Menu title="查找替换选项" label="查找替换" items={[['查找',()=>toggleFind(true)],['替换',()=>toggleFind(true,true)],['定位页码…',locate],['定位书签…',exec('openGoTo')]]}/>
       </div>
       <div className="wh-column">
-        <Menu title="选择" icon="cursor" label="选择" items={[['全选',exec('selectAll')],['选择当前段落',select('paragraph')],['选择当前句子',select('sentence')],null,['定位…',exec('openGoTo')]]}/>
+        <Menu title="选择" icon="cursor" label="选择" items={[['全选',exec('selectAll')],['选择当前段落',select('paragraph')],['选择当前句子',select('sentence')],null,['定位页码…',locate],['定位书签…',exec('openGoTo')]]}/>
         <Action title="新建批注" icon="comment" label="批注" onClick={()=>inspect('新建批注')}/>
       </div>
     </section>

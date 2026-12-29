@@ -502,6 +502,29 @@ final class ShortcutSettingsWindowController: NSWindowController {
     }
 }
 
+// WKDownload requires a new file. Keep a confirmed overwrite intact until
+// WebKit finishes, then replace it atomically on the same volume.
+private struct PendingReplacement {
+    let destination: URL
+    let temporary: URL
+
+    init(_ url: URL) {
+        destination = url
+        temporary = url.deletingLastPathComponent().appendingPathComponent(".stella-" + UUID().uuidString + ".part")
+    }
+
+    func finish() throws {
+        if Darwin.rename(temporary.path, destination.path) != 0 {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: destination.path])
+        }
+    }
+
+    func discard() {
+        // Only a private, incomplete download. Never remove the user's destination.
+        _ = Darwin.unlink(temporary.path)
+    }
+}
+
 @available(macOS 11.3, *)
 final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let window: NSWindow
@@ -526,6 +549,7 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
     private var activeBiometricContexts: [String: LAContext] = [:]
     private var activeDownloads: [ObjectIdentifier: WKDownload] = [:]
     private var downloadProgressObservations: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    private var replacements: [ObjectIdentifier: PendingReplacement] = [:]
     private var downloadMetadata: [ObjectIdentifier: [String: Any]] = [:]
     private var downloadLastProgress: [ObjectIdentifier: Date] = [:]
     private var webContentRecoveryTimes: [Date] = []
@@ -603,7 +627,8 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        webView.allowsMagnification = true
+        // Document canvases own their zoom, never magnify the surrounding workspace.
+        webView.allowsMagnification = false
 
         configureSelectionContextMenu()
 #if STELLA_SOURCE
@@ -707,6 +732,20 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
             loadApplication()
             return
         }
+        let current = webView.url
+        // A native navigation may skip JavaScript beforeunload entirely.
+        let check = "typeof window.stellaPrepareEditorReload !== 'function' || window.stellaPrepareEditorReload()"
+        webView.evaluateJavaScript(check) { [weak self] result, error in
+            guard let self = self, self.webView.url == current else { return }
+            guard error == nil, (result as? Bool) == true else {
+                if let error = error { NSLog("Cannot check editor state before reload: %@", error.localizedDescription) }
+                return
+            }
+            self.reloadCurrentDocument()
+        }
+    }
+
+    private func reloadCurrentDocument() {
         var components = URLComponents(url: webView.url ?? legalKBHomeURL, resolvingAgainstBaseURL: false)
         var items = components?.queryItems ?? []
         items.removeAll { $0.name == "reload" }
@@ -1155,6 +1194,7 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
     private func releaseDownload(_ download: WKDownload) {
         let key = ObjectIdentifier(download)
         downloadProgressObservations.removeValue(forKey: key)?.invalidate()
+        replacements.removeValue(forKey: key)?.discard()
         downloadMetadata.removeValue(forKey: key)
         downloadLastProgress.removeValue(forKey: key)
         activeDownloads.removeValue(forKey: key)
@@ -1183,15 +1223,25 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
                 return
             }
             if FileManager.default.fileExists(atPath: url.path) {
-                try? FileManager.default.removeItem(at: url)
+                self.replacements[key] = PendingReplacement(url)
             }
             self.downloadMetadata[key]?["path"] = url.path
             self.emitDownloadProgress(download, status: "downloading")
-            completionHandler(url)
+            completionHandler(self.replacements[key]?.temporary ?? url)
         }
     }
 
     func downloadDidFinish(_ download: WKDownload) {
+        let key = ObjectIdentifier(download)
+        if let pending = replacements[key] {
+            do {
+                try pending.finish()
+                replacements.removeValue(forKey: key)
+            } catch {
+                self.download(download, didFailWithError: error, resumeData: nil)
+                return
+            }
+        }
         emitDownloadProgress(download, status: "completed")
         releaseDownload(download)
     }

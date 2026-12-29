@@ -12,6 +12,9 @@ function prepareArticleLayoutSource(root, isWebArticle, positions) {
     }
     for (const [index, entries] of levels) blocks[index].dataset.layoutLevels = JSON.stringify(entries);
   }
+  for (const node of root.querySelectorAll('div.body-ai-byline,span.body-ai-cue')) {
+    node.replaceWith(...node.childNodes);
+  }
   // A pasted formatting span may wrap whole paragraphs. Move the wrapper
   // inside each paragraph so those paragraphs can join the same outline.
   for (const wrapper of [...root.children]) {
@@ -27,6 +30,20 @@ function prepareArticleLayoutSource(root, isWebArticle, positions) {
     wrapper.remove();
   }
   if (isWebArticle && !root.querySelector('.body-web-import,.body-toc-entry')) markLegacyWebToc(root);
+  // Some WeChat templates use nested pre elements as ordinary layout boxes.
+  // Only unwrap these when the source explicitly opts out of preformatted text.
+  for (const box of root.querySelectorAll('.body-web-import pre')) {
+    if (box.style.whiteSpace !== 'normal' || !box.querySelector('.body-web-block')
+        || box.querySelector('code') || box.parentElement.closest('pre,table,figure,li,blockquote,.body-web-toc')) continue;
+    const flow = document.createElement('div');
+    flow.className = 'body-web-block body-ai-flow';
+    if (box.dataset.webAnchor) flow.dataset.webAnchor = box.dataset.webAnchor;
+    flow.append(...box.childNodes);
+    box.replaceWith(flow);
+  }
+  for (const box of root.querySelectorAll('.body-web-import :is(h1,h2,h3,h4,h5,h6):has(> .body-ai-flow)')) {
+    if (!box.textContent.trim() && !box.hasAttribute('data-web-anchor')) box.replaceWith(...box.childNodes);
+  }
   for (const container of [root, ...root.querySelectorAll('.body-web-import,.body-web-block')]) {
     if (container.closest('table,figure,li,pre,.body-web-table,.body-web-toc')) continue;
     if (container.matches('.body-web-block,.body-web-import')
@@ -95,6 +112,10 @@ function markArticleLayoutFooter(root) {
 const layoutQuestion = /^(?:问题|提问|问|Q)\s*[一二三四五六七八九十百零〇\d]{0,4}\s*[：:、.．]/i;
 const layoutAnswer = /^(?:答疑意见|答复意见|答复|答疑|解答|回答|答|A)\s*[一二三四五六七八九十百零〇\d]{0,4}\s*[：:]/i;
 const layoutCaseLabel = /^【(?:基本案情|案情简介|裁判要旨|裁判理由|裁判结果|裁判观点|典型意义|争议焦点|相关法条|案例索引|律师评析)】/;
+const layoutCaseInfo = /^\d{4}(?:-\d+){3,5}\s*\/.+(?:法院|检察院|入库日期)/;
+const layoutCaseReference = /^(?:发回重审[一二]审|[一二]审|再审|抗诉审查|抗诉再审)[：:].{0,80}(?:法院|检察院).{0,50}号/;
+const layoutKeywords = /^(?:关键词|关键字)[：:\s]/;
+const layoutWebClosing = /^(?:全文完|[❖◆]?欢迎分享到朋友圈[❖◆]?|喜欢就[“「]?点赞[”」]?[+＋][“「]?在看[”」]?↓?)$/;
 const layoutSentenceEnd = /[。！？!?；;][”’」』）】"']*$/;
 
 function articleLayoutOrdinal(text) {
@@ -120,7 +141,11 @@ function articleLayoutHint(block, text, level, singleLine) {
   if (block.matches('.body-ai-layout.body-list-item')) return 'item';
   if (layoutCaseLabel.test(text)) return 'h3';
   if (text.length > 180) return '';
+  if (/^关联索引[：:]?$/.test(text)) return 'h3';
+  if (layoutCaseInfo.test(text) || layoutKeywords.test(text) || layoutCaseReference.test(text)
+      || (block.closest('.body-web-import') && layoutWebClosing.test(text.replace(/\s/g, '')))) return 'meta';
   if (block.matches('.body-ai-meta')) return 'meta';
+  if (block.matches('.body-ai-caption') || (singleLine && /^——/.test(text) && block.style.textAlign === 'center')) return 'caption';
   if (layoutSentenceEnd.test(text)) return '';
   const bold = singleLine && (block.style.fontWeight === 'bold' || Number(block.style.fontWeight) >= 600
     || block.querySelector('strong,b')?.textContent.trim() === text);
@@ -130,7 +155,7 @@ function articleLayoutHint(block, text, level, singleLine) {
   if (explicit || classification === 'body-heading') return 'h2';
   if (classification === 'body-label-heading' && !/[：:]$/.test(text)) return 'h3';
   if (/^第[一二三四五六七八九十百零〇\d]+节/.test(text)) return 'h3';
-  if (singleLine && (block.style.textAlign === 'center' || block.matches('.body-centered,.body-ai-caption'))) return 'caption';
+  if (singleLine && (block.style.textAlign === 'center' || block.matches('.body-centered'))) return 'caption';
   if (singleLine && block.style.textAlign === 'right' && text.length < 70) return 'meta';
   return '';
 }
@@ -359,17 +384,25 @@ function articleLayoutFragment(block, from, to) {
   return fragment;
 }
 
-function createArticleLayoutBlock(role, source) {
+function createArticleLayoutBlock(role, source, text) {
   const tag = role === 'question' ? 'h3' : /^h[23]$/.test(role) ? role : 'p';
   const node = document.createElement(tag);
   node.classList.add('body-ai-layout');
+  if ((role === 'p' || role === 'answer') && !source.closest('blockquote')) node.classList.add('body-ai-paragraph');
   if (role === 'item') node.classList.add('body-list-item');
   if (['question','answer','clause','meta','caption'].includes(role)) node.classList.add('body-ai-' + role);
+  if (role === 'meta') {
+    if (layoutCaseInfo.test(text)) node.classList.add('body-ai-case-info');
+    else if (layoutCaseReference.test(text)) node.classList.add('body-ai-reference');
+    else if (layoutKeywords.test(text)) node.classList.add('body-ai-keywords');
+    else if (layoutWebClosing.test(text.replace(/\s/g, ''))) node.classList.add('body-ai-closing');
+    else if (/^(?:来源|文章来源|稿源|转自|转载自)[：:]/.test(text)) node.classList.add('body-ai-source');
+  }
   if (source.dataset.webAnchor) node.dataset.webAnchor = source.dataset.webAnchor;
   return node;
 }
 
-function applyArticleLayout(source, groups, media) {
+function applyArticleLayout(source, groups, media, title) {
   const root = source.cloneNode(true);
   const runs = collectArticleLayoutRuns(root);
   const roles = refineArticleLayout(runs, groups);
@@ -381,7 +414,7 @@ function applyArticleLayout(source, groups, media) {
       const {block, from, text} = run[index];
       const role = roles.get(id + 1);
       if (role) {
-        paragraph = createArticleLayoutBlock(role, block);
+        paragraph = createArticleLayoutBlock(role, block, text);
         if (index && run[index - 1].block === block) paragraph.removeAttribute('data-web-anchor');
         output.appendChild(paragraph);
       } else if (/[a-z0-9]$/i.test(paragraph.textContent) && /^[a-z0-9]/i.test(text)) {
@@ -408,6 +441,23 @@ function applyArticleLayout(source, groups, media) {
     lead.textContent = first.data.slice(0, end);
     first.replaceWith(lead, first.data.slice(end));
   }
+  // Replace manually pasted indentation, never spaces inside the text.
+  for (const paragraph of root.querySelectorAll('p.body-ai-paragraph')) {
+    const words = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    for (let word = words.nextNode(); word; word = words.nextNode()) {
+      word.data = word.data.trimStart();
+      if (word.data) break;
+    }
+  }
+  // A colored section label imported from the source is part of the
+  // heading hierarchy. Do not restyle highlights in the surrounding prose.
+  for (const label of root.querySelectorAll('.body-ai-layout span[style*="background-color"]')) {
+    const text = label.textContent.trim();
+    if (/^(?:裁判要旨|基本案情|裁判理由|裁判结果|典型意义|关联索引)$/.test(text)
+        && label.closest('.body-ai-layout').textContent.trim().startsWith(text)) label.classList.add('body-ai-label');
+  }
+  markArticleLayoutFrontMatter(root, title);
+  for (const block of root.querySelectorAll('p.body-ai-paragraph,p.body-ai-clause')) markArticleLayoutCue(block);
   if (media) cleanArticleLayoutMedia(root, media);
   return root.innerHTML;
 }
@@ -483,6 +533,59 @@ function articleLayoutNoteLocations(root, notes) {
   return positions;
 }
 
+const articleLayoutStyleKey = 'stella.articleLayout.style.v1';
+const articleLayoutChoices = [
+  ['textIndent', '首行缩进', '2em', [['0em', '不缩进'], ['1em', '1 字符'], ['2em', '2 字符']]],
+  ['lineHeight', '行距', '1.8', [['1.5', '1.5 倍'], ['1.8', '1.8 倍'], ['2', '2 倍']]],
+  ['marginBottom', '段间距', '0.7em', [['0.3em', '紧凑'], ['0.7em', '适中'], ['1.1em', '宽松']]],
+  ['textAlign', '对齐', 'justify', [['justify', '两端对齐'], ['left', '左对齐']]],
+];
+
+function bindArticleLayoutSettings(panel, editions, changed) {
+  let stored;
+  try {
+    stored = JSON.parse(localStorage.getItem(articleLayoutStyleKey));
+  } catch (_) { /* Unavailable or invalid preferences use the built-in choices. */ }
+  const style = {};
+  const save = panel.querySelector('[data-set-default]');
+  const hint = panel.querySelector('[aria-live]');
+  bindArticleLayoutEditions(editions, style, stored?.edition, () => {
+    hint.textContent = '仅调整本篇版式';
+    changed();
+  });
+  for (const [key, label, fallback, choices] of articleLayoutChoices) {
+    style[key] = choices.some(([value]) => value === stored?.[key]) ? stored[key] : fallback;
+    const field = document.createElement('div');
+    field.className = 'layout-style-field';
+    field.innerHTML = '<span>' + label + '</span><div role="group" aria-label="' + label + '"></div>';
+    const group = field.lastElementChild;
+    for (const [value, title] of choices) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = title;
+      button.setAttribute('aria-pressed', String(style[key] === value));
+      button.onclick = () => {
+        if (style[key] === value) return;
+        style[key] = value;
+        for (const item of group.children) item.setAttribute('aria-pressed', String(item === button));
+        hint.textContent = '仅调整本篇正文';
+        changed();
+      };
+      group.append(button);
+    }
+    save.parentElement.before(field);
+  }
+  save.onclick = () => {
+    try {
+      localStorage.setItem(articleLayoutStyleKey, JSON.stringify(style));
+      hint.textContent = '已设为本机默认排版';
+    } catch (_) {
+      hint.textContent = '无法记住设置，仍可应用于本篇';
+    }
+  };
+  return style;
+}
+
 function openArticleLayoutPreview(tabId, trigger) {
   const tab = tabState.tabs.find(item => item.id === tabId && item.type === TAB_TYPES.ARTICLE);
   const articleId = Number(tab?.data?.articleId);
@@ -504,7 +607,19 @@ function openArticleLayoutPreview(tabId, trigger) {
         <button type="button" data-view="ai" disabled>AI 优化</button>
       </div>
       <p role="status" aria-live="polite"></p>
+      <button type="button" data-layout-settings aria-controls="layout-style-panel" aria-expanded="false" hidden>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.4">
+          <path d="M2 5h3m3 0h6M2 11h6m3 0h3"/><circle cx="6.5" cy="5" r="1.5"/><circle cx="9.5" cy="11" r="1.5"/>
+        </svg>排版设置
+      </button>
     </div>
+    <div class="layout-editions" role="group" aria-label="预置版式" hidden></div>
+    <section id="layout-style-panel" class="layout-style-panel" aria-label="正文排版设置" hidden>
+      <div class="layout-defaults">
+        <span aria-live="polite">可将版式和正文设置一起保存</span>
+        <button type="button" data-set-default>设为默认</button>
+      </div>
+    </section>
     <section class="layout-media" aria-label="排版图片处理" hidden>
       <div class="layout-media-actions">
         <span data-media-summary></span>
@@ -526,6 +641,10 @@ function openArticleLayoutPreview(tabId, trigger) {
   const status = dialog.querySelector('[role="status"]');
   const controls = dialog.querySelector('[role="group"]');
   const mediaBar = dialog.querySelector('.layout-media');
+  const settings = dialog.querySelector('[data-layout-settings]');
+  const panel = dialog.querySelector('.layout-style-panel');
+  const editions = dialog.querySelector('.layout-editions');
+  const review = mediaBar.querySelector('[data-media-review]');
   const modes = [...controls.querySelectorAll('button')];
   const preview = dialog.querySelector('.tab-article-body-text');
   const scroller = preview.parentElement;
@@ -542,6 +661,18 @@ function openArticleLayoutPreview(tabId, trigger) {
   let media;
   let mediaBase;
   let generation = 0;
+  const dismissImage = bindArticleLayoutImagePicker(dialog, preview, index => media?.removeImage(index));
+  const style = bindArticleLayoutSettings(panel, editions, () => showVersion(mode));
+
+  function expandSettings(expanded) {
+    panel.hidden = !expanded;
+    settings.setAttribute('aria-expanded', String(expanded));
+  }
+  settings.onclick = () => {
+    if (review.getAttribute('aria-expanded') === 'true') review.click();
+    expandSettings(panel.hidden);
+  };
+  review.addEventListener('click', () => expandSettings(false));
 
   function checkNotes(original, rendered, notes) {
     const before = articleLayoutNoteLocations(original, notes);
@@ -556,22 +687,33 @@ function openArticleLayoutPreview(tabId, trigger) {
     if (!version || saving) return;
     const scrollRange = scroller.scrollHeight - scroller.clientHeight;
     const progress = scrollRange > 0 ? scroller.scrollTop / scrollRange : 0;
+    // Keep the passage being compared in view when its type or spacing changes.
+    const rect = scroller.getBoundingClientRect();
+    const anchor = progress > 0 && name === mode && preview.firstElementChild === version.view
+      && document.elementFromPoint(rect.x + rect.width / 2, rect.top + 24)?.closest('.body-ai-layout,img');
+    const offset = anchor && preview.contains(anchor) ? anchor.getBoundingClientRect().top : null;
+    dismissImage();
+    if (name !== 'original') styleArticleLayoutParagraphs(version.view, style);
     if (name !== mode || preview.firstElementChild !== version.view) {
       preview.replaceChildren(version.view);
       scroller.hidden = false;
-      scroller.scrollTop = progress * (scroller.scrollHeight - scroller.clientHeight);
     }
     mode = name;
     candidate = name === 'original' ? null : version;
-    mediaBar.hidden = !candidate || !(media?.photos.length || media?.decorations);
+    editions.hidden = settings.hidden = !candidate || version.imagesOnly;
+    if (settings.hidden) expandSettings(false);
+    mediaBar.hidden = !candidate || !(media?.sources.length || media?.decorations);
     preview.setAttribute('aria-label', candidate ? '排版后的正文' : '文章原文');
     controls.hidden = false;
     for (const button of modes) {
       button.disabled = !versions[button.dataset.view];
       button.setAttribute('aria-pressed', String(button.dataset.view === mode));
     }
-    status.textContent = message || version.summary;
-    apply.disabled = !candidate || stale || media?.busy || (!manual && retry.disabled);
+    status.textContent = version.empty ? '正文已无内容，请先恢复图片' : !candidate ? version.summary : message || version.summary;
+    const unchanged = version.imagesOnly && media.expected.length === media.sources.length;
+    apply.disabled = !candidate || unchanged || version.empty || stale || media?.busy || (!manual && retry.disabled);
+    if (offset !== null) scroller.scrollTop += anchor.getBoundingClientRect().top - offset;
+    else scroller.scrollTop = progress * (scroller.scrollHeight - scroller.clientHeight);
   }
 
   for (const button of modes) button.onclick = () => {
@@ -580,6 +722,7 @@ function openArticleLayoutPreview(tabId, trigger) {
   };
 
   async function generate(isRetry) {
+    dismissImage();
     const token = ++generation;
     const stopped = () => token !== generation || !dialog.open;
     candidate = null;
@@ -591,7 +734,8 @@ function openArticleLayoutPreview(tabId, trigger) {
       button.disabled = true;
       button.setAttribute('aria-pressed', 'false');
     }
-    mediaBar.hidden = controls.hidden = scroller.hidden = true;
+    expandSettings(false);
+    editions.hidden = settings.hidden = mediaBar.hidden = controls.hidden = scroller.hidden = true;
     preview.replaceChildren();
     status.textContent = '正在读取正文和笔记…';
     try {
@@ -604,9 +748,10 @@ function openArticleLayoutPreview(tabId, trigger) {
       const web = article.source_type === 'url' || !!source.querySelector('.body-web-import');
       const separatedExtras = prepareArticleLayoutSource(source, web, article.toc_positions);
       const runs = collectArticleLayoutRuns(source);
-      if (!runs.length) {
+      const hasImages = !!source.querySelector('img');
+      if (!runs.length && !hasImages) {
         status.textContent = !base || (!normalizeNoteLocatorText(source.textContent) && !source.querySelector('img,table,figure,input')) ? '文章正文为空。'
-          : '未找到可调整的正文段落。图片、表格、目录和原生列表保留原格式。';
+          : '未找到可调整的正文段落。表格、目录和原生列表保留原格式。';
         return;
       }
       const notes = await apiFetch(`/api/notes/${articleId}`);
@@ -615,9 +760,9 @@ function openArticleLayoutPreview(tabId, trigger) {
       original.append(renderStoredArticleBody(article).fragment);
       const text = normalizeNoteLocatorText(original.textContent);
       if (text !== normalizeNoteLocatorText(source.textContent)) throw new Error('原文与阅读内容不一致，已停止排版');
-      if (web && source.querySelector('img')) status.textContent = '正在本机检查配图与装饰色块…';
-      const prepared = web ? await prepareArticleLayoutMedia(source, article.title || '', stopped,
-        base === mediaBase ? media : null) : null;
+      if (web && hasImages && runs.length) status.textContent = '正在本机检查配图与装饰色块…';
+      const prepared = web || hasImages ? await prepareArticleLayoutMedia(source, article.title || '', stopped,
+        base === mediaBase ? media : null, web && runs.length > 0) : null;
       if (stopped()) return;
       media = prepared;
       mediaBase = base;
@@ -633,7 +778,7 @@ function openArticleLayoutPreview(tabId, trigger) {
         return view;
       }
       function buildVersion(groups) {
-        const content = sanitizeBodyHtml(applyArticleLayout(source, groups, media));
+        const content = sanitizeBodyHtml(applyArticleLayout(source, groups, media, article.title)) || '<p></p>';
         const rendered = document.createElement('div');
         const result = renderStoredArticleBody({content, source_type: article.source_type});
         rendered.append(result.fragment);
@@ -644,7 +789,10 @@ function openArticleLayoutPreview(tabId, trigger) {
         const headings = rendered.querySelectorAll('h2.body-ai-layout,h3.body-ai-layout').length;
         const summary = [headings && headings + ' 个标题', paragraphs && paragraphs + ' 个段落',
           separatedExtras && '已标出网页附带内容', '文字顺序一致'].filter(Boolean).join(' · ');
-        return {base, content, original, web, groups, view:makeView(rendered), summary};
+        const view = makeView(rendered);
+        if (media) markArticleLayoutImages(view, media);
+        const empty = !text && !rendered.querySelector('img,table,input,hr');
+        return {base, content, original, web, groups, view, summary, empty, imagesOnly: !runs.length};
       }
       versions.original = {view: makeView(original), summary: '正在对照原文，尚未替换正文'};
       versions.local = buildVersion([]);
@@ -658,6 +806,12 @@ function openArticleLayoutPreview(tabId, trigger) {
           status.textContent = message = error.message || '配图核对失败，请重新排版';
         }
       }, () => !dialog.open || !mode || media !== prepared || saving);
+      if (!runs.length) {
+        retry.disabled = false;
+        message = '没有可重排的文字段落，可在本地处理图片。';
+        showVersion('local');
+        return;
+      }
       message = 'AI 正在排版。点击「本地排版」可直接选用当前版本。';
       showVersion('local');
       const plan = await planArticleLayout(articleId, runs, isRetry, (total, index) => {
@@ -684,10 +838,11 @@ function openArticleLayoutPreview(tabId, trigger) {
   }
 
   apply.onclick = async () => {
-    if (!candidate || saving || stale || media?.busy || _readerFormatSaving) return;
+    if (apply.disabled || !candidate || candidate.empty || saving || stale || media?.busy || _readerFormatSaving) return;
+    dismissImage();
     generation++;
     saving = true;
-    mediaBar.inert = true;
+    editions.inert = panel.inert = settings.disabled = mediaBar.inert = true;
     _readerFormatSaving = true;
     modes.forEach(button => button.disabled = true);
     cancel.disabled = retry.disabled = apply.disabled = true;
@@ -695,12 +850,18 @@ function openArticleLayoutPreview(tabId, trigger) {
     let saved;
     try {
       const notes = await apiFetch(`/api/notes/${articleId}`);
+      // The preview contains note badges and has its links deactivated.
+      // Apply the same validated choices to the clean content for saving.
+      const template = document.createElement('template');
+      template.innerHTML = candidate.content;
+      styleArticleLayoutParagraphs(template.content, style);
+      const content = template.innerHTML;
       const cleanPreview = document.createElement('div');
-      cleanPreview.innerHTML = renderBodyContent(candidate.content, candidate.web);
+      cleanPreview.innerHTML = renderBodyContent(content, candidate.web);
       if (media) checkArticleLayoutImages(cleanPreview, media.expected);
       checkNotes(candidate.original, cleanPreview, notes);
       saved = await apiFetch(`/api/articles/${articleId}/content`, {
-        ...relationApiOptions({content: candidate.content, base_content: candidate.base}), method: 'PUT', timeoutMs: 45000,
+        ...relationApiOptions({content, base_content: candidate.base}), method: 'PUT', timeoutMs: 45000,
       });
       _syncReaderArticleContent(articleId, saved.content);
       // The stored outline refers to block indices in the previous revision.
@@ -730,7 +891,7 @@ function openArticleLayoutPreview(tabId, trigger) {
       }
     } finally {
       saving = false;
-      mediaBar.inert = false;
+      editions.inert = panel.inert = settings.disabled = mediaBar.inert = false;
       _readerFormatSaving = false;
       cancel.disabled = retry.disabled = false;
       modes.forEach(button => button.disabled = !versions[button.dataset.view]);
@@ -742,7 +903,7 @@ function openArticleLayoutPreview(tabId, trigger) {
     if (event.key !== 'Escape' || event.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!saving) dialog.close();
+    if (!saving && !dismissImage(true)) dialog.close();
   });
   dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
   dialog.addEventListener('close', () => { dialog.remove(); trigger?.focus(); }, {once:true});

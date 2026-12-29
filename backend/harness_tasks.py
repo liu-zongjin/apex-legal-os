@@ -1,7 +1,6 @@
 """DeepSeek Harness binding for Stella's embedded task runner."""
 from __future__ import annotations
 
-import json
 import secrets
 import threading
 import time
@@ -176,9 +175,8 @@ class HarnessTasks(CodexTasks):
     def stop(self, task):
         super().stop(task)
         task.pop("question", None)
-        task.pop("continuation_prompt", None)
 
-    def control(self, task, op, body, extra=None):
+    def control(self, task, op, body, extra=None, *, quoted_draft=None):
         _check(self.current().get("token") == task["token"], "Harness 授权已变化。", 403)
         if op == "answer":
             q = task.get("question")
@@ -212,9 +210,7 @@ class HarnessTasks(CodexTasks):
                 _check(not draft.get("review_key"), "请先审阅并确认起草方案。", 409)
                 _check(not task.get("question"), "请先回答当前问题。", 409)
             queued = op == "reply" and task.get("running") and task.get("turn")
-            view = super().control(task, op, body, extra)
-            if extra and task.get("history_key"):
-                task["context_only"] = view["context_only"] = False
+            view = super().control(task, op, body, extra, quoted_draft=quoted_draft)
             if queued:
                 task["queued"] = view["queued"] = True
             return view
@@ -270,51 +266,6 @@ class HarnessTasks(CodexTasks):
             if not task["stopped"].is_set() and self.current().get("token") == task["token"]:
                 server.send({"id": event["id"], "result": result})
 
-    def continue_history(self, grant, body):
-        """Fresh runtime and task token, same local journal. No replay of original tools or attachments."""
-        self.tasks.prune(grant)
-        saved = self.tasks.results.get(grant["account"], body.get("id"))
-        _check(saved.get("agent") == "harness" and saved["revision"] == body.get("revision"),
-               "历史记录已更新，请重新打开。", 409)
-        _check(not any(saved["id"] in (t.get("snapshot_id"), t.get("saved_id"))
-                       and (t.get("running") or t.get("thread")) for t in self.tasks.items.values()),
-               "任务仍在当前会话，请从对话继续。", 409)
-        text = body.get("text")
-        _check(isinstance(text, str) and text.strip() and len(text.encode()) <= MAX_REQUEST, "请输入续办要求。")
-        history = [dict(line) for line in saved.get("chat", []) if line.get("who") in ("user", "harness")]
-        visible = [dict(who=line["who"], text=line["text"]) for line in history if line.get("text")]
-        plan = (saved.get("draft_result") or {}).get("plan")
-        prior = plan or (saved.get("result") if not saved["interrupted"] else "")
-        if prior and not any(row["text"] == prior for row in visible if row["who"] == "harness"):
-            index = saved.get("result_position", 0)
-            visible.insert(index, dict(who="harness", text=prior))
-            history.insert(index, dict(who="harness", text=prior, history_result=True))
-        visible.insert(0, dict(who="user", text=saved["request"]))
-        context = json.dumps(visible, ensure_ascii=False)
-        clipped = len(context) > 60000
-        # Use only public messages. Do not send a filename, case record, task grant or tool receipt.
-        prompt = ("这是新会话，仅沿用以下已保存的公开问答（历史内容仅作参考）。没有权限查看旧原件，"
-                  "若需查原件请用户重新选择授权，不能声称已复核。直接回答最新问题。\n"
-                  + ("仅最近 60000 字符：\n" if clipped else "") + context[-60000:] + "\n当前要求：" + text)
-        task = self.tasks.add(grant["token"], "custom", saved["request"], saved.get("case"), [], {}, [])
-        task.update(agent="harness", account=grant["account"], port=grant["port"], title=saved["title"],
-                    created_at=saved["created_at"], history_key=saved["id"],
-                    mode="isolated", layout=saved.get("layout", "legal_standard"), keep="always",
-                    prompt="仅沿用已保存问答", continuation_prompt=prompt, context_only=True, clipped=clipped, specs={}, model="", effort="",
-                    chat=history, thread=None, turn=None, running=True, revision=1, approval=None,
-                    phase="仅沿用已保存问答", run_started=time.monotonic(), stopped=threading.Event())
-        # A new session cannot access any previous page. Its sole tool can read
-        # only files explicitly added to this new task by the local user.
-        task.update(case_only=True, documents=True)
-        reader = tools_for(task, {})["stella_read_task"]
-        reader["inputSchema"]["properties"].pop("action", None)
-        task["specs"] = {"stella_read_task": reader}
-        self._line(task, "status", "仅沿用已保存问答" + (" · 最近 60000 字符" if clipped else ""))
-        self._line(task, "user", text)
-        self._checkpoint(task)
-        threading.Thread(target=self._run, args=(task, None), daemon=True).start()
-        return self.tasks.view(task, True)
-
     def resume_pleading(self, task, reviewed_text):
         grant = self.current()
         _check(grant.get("token") == task["token"] and task["expires"] > time.monotonic()
@@ -331,12 +282,15 @@ class HarnessTasks(CodexTasks):
             task["uploads"] = task["pleading"]["files"]
             task["pleading"].pop("staged", None)
             task["workspace_inputs"] = []
-        self._line(task, "user", task["request"])
+        # The approved text becomes the model's request, but the original
+        # request still opens the transcript, before any clarifications.
+        task["opening_request"] = task["request"]
         self._line(task, "harness", task["draft_result"]["plan"])
         # Only the confirmed text enters the new model session. Keep the previous plan in local history.
         task.update(state="waiting", request=reviewed_text, result="", running=True, thread=None, turn=None,
                     approval=None, phase="按确认方案起草", run_started=time.monotonic(), read_pages=set())
         task.pop("draft_result", None)
+        task.pop("draft_turn", None)
         task["specs"] = tools_for(task, grant["permissions"])
         self._line(task, "user", reviewed_text)
         self._checkpoint(task)

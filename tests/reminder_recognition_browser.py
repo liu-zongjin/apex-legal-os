@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlsplit, unquote
 from playwright.sync_api import sync_playwright
 
@@ -36,7 +37,14 @@ def run(engine="chromium"):
     import sys
     sys.path.insert(0, str(ROOT))
     from tests.test_standalone_todos import TodoFixture
-    todos = TodoFixture()
+    tomorrow = dt.date.today() + dt.timedelta(days=1)
+    draft = {'title': '云岫破产案', 'todo_title': '确认云岫破产案申请书是否仍需邮寄',
+             'remind_at': f'{tomorrow} 10:00', 'notes': '', 'recurrence': ''}
+    answer = {'choices': [{'message': {'content': json.dumps(draft)}}]}
+    with patch('backend.case_manager.call_ai_with_fallback', return_value=(answer, 'fixture')) as model:
+        todos = TodoFixture()
+    with todos.get_db() as db:
+        db.execute("UPDATE case_manager_cases SET title='云岫公司破产清算案' WHERE id=1")
     requests, errors = [], []
     # Keep the saved row in the active list, outside the collapsed overdue archive.
     due = dt.date.today() + dt.timedelta(days=3)
@@ -53,6 +61,10 @@ def run(engine="chromium"):
                 route.fulfill(status=404, body='')
         elif path == '/case-manager':
             route.fulfill(path=str(ROOT / 'frontend/case-manager.html'), content_type='text/html; charset=utf-8')
+        elif path == '/api/case-manager/todos/recognize' and '明天早晨十点'.encode() in req.post_data_buffer:
+            response = todos.client.post(path, content=req.post_data_buffer,
+                                         headers={'Content-Type': req.headers['content-type']})
+            route.fulfill(status=response.status_code, content_type='application/json', body=response.content)
         elif path == '/api/case-manager/todos':
             response = todos.client.request(req.method, req.url, content=req.post_data_buffer, headers={'Content-Type':'application/json'})
             route.fulfill(status=response.status_code, content_type='application/json', body=response.content)
@@ -161,6 +173,39 @@ def run(engine="chromium"):
         with todos.get_db() as db:
             assert db.execute('SELECT COUNT(*) FROM case_manager_cases').fetchone()[0] == 1
 
+        # Exercise the real multipart route and the assembled drawer without saving a second reminder.
+        frame.locator('body').evaluate("() => openEditor('todos')")
+        title = '待确认云岫破产案申请书是否还需邮寄'
+        frame.locator('#reminderNoticeText').fill('明天早晨十点提醒我：' + title)
+        frame.get_by_role('button', name='识别并填入').click()
+        result = frame.locator('#reminderNoticeResult')
+        result.filter(has_text='已匹配案件：云岫公司破产清算案').wait_for(timeout=3000)
+        assert frame.locator('[name=todo_title]').input_value() == draft['todo_title']
+        assert frame.locator('[name=remind_at]').input_value() == f'{tomorrow}T10:00'
+        assert frame.locator('.case-picker [name=case_id]').input_value() == '1'
+        assert frame.locator('.case-picker [name=title]').input_value() == '云岫公司破产清算案'
+        model.assert_awaited_once()
+        # Reusing the drawer after an ambiguous match must not submit an old automatic ID.
+        with todos.get_db() as db:
+            db.execute("INSERT INTO case_manager_cases(title,created_at,updated_at) VALUES ('云岫公司破产重整案','old','old')")
+        frame.locator('#recognizeReminderBtn').click()
+        result.filter(has_text='未能唯一匹配').wait_for(timeout=3000)
+        assert frame.locator('.case-picker [name=case_id]').input_value() == ''
+        assert frame.locator('.case-picker [name=title]').input_value() == ''
+        # A failed model is explicitly reported, and a manual choice survives.
+        model.side_effect = RuntimeError('测试模型超时')
+        frame.locator('body').evaluate("() => { setNamedValue('case_id', 1); setNamedValue('title', '云岫公司破产清算案'); }")
+        frame.locator('#recognizeReminderBtn').click()
+        result.filter(has_text='已使用本机规则').wait_for(timeout=3000)
+        assert frame.locator('[name=todo_title]').input_value() == title
+        assert frame.locator('[name=remind_at]').input_value() == f'{tomorrow}T10:00'
+        assert frame.locator('.case-picker [name=case_id]').input_value() == '1'
+        assert frame.locator('#recognizeReminderBtn').is_enabled()
+        assert model.await_count == 3
+        with todos.get_db() as db:
+            assert db.execute('SELECT COUNT(*) FROM case_manager_todos').fetchone()[0] == 1
+        frame.locator('#drawerCloseButton').click()
+
         # Every selected-text destination opens a separate unsaved draft.
         for kind, label, text_id in [('hearings','开庭提醒','hearingNoticeText'),('preservations','财产保全','preservationNoticeText'),('appeals','上诉/异议期','reminderNoticeText')]:
             page.locator('#source').evaluate("el => {const range=document.createRange();range.selectNodeContents(el);const s=window.getSelection();s.removeAllRanges();s.addRange(range);}")
@@ -203,7 +248,7 @@ def run(engine="chromium"):
             ? new Promise(resolve => { window.finishRecognition = resolve; })
             : window.originalRecognitionApi(url, options);
           $('reminderNoticeText').value = '未完成的识别';
-          window.pendingRecognition = recognizeReminderNotice('todos');
+          window.pendingRecognition = recognizeNotice('todos');
           closeEditor();
           await openEditor('appeals');
           setNamedValue('appeal_type', '人工核对');

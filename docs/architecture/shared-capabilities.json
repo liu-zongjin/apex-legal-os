@@ -274,6 +274,7 @@
       ],
       "tests": [
         "tests/test_calculator_memos.py",
+        "tests/test_calculator_workspace_ui.py",
         "tests/test_dark_mode_colors.py",
         "tests/test_calculator_history.py",
         "tests/test_interest_ai.py",
@@ -2884,15 +2885,15 @@
       ],
       "consumers": [
         "backend/main.py", "backend/case_manager.py", "backend/case_notice_recognition.py",
-        "backend/reminder_recognition.py", "backend/case_contacts.py", "backend/judicial_messages.py",
+        "backend/reminder_recognition.py", "backend/case_contacts.py", "backend/case_party_directory.py", "backend/judicial_messages.py",
         "backend/document_revision.py",
         "frontend/case-manager/workspace.js", "frontend/case-manager/contacts.js", "frontend/case-manager/judicial.js"
       ],
       "tests": [
         "tests/test_case_recognition_agents.py", "tests/test_codex_tasks.py", "tests/test_kimi_tasks.py",
-        "tests/case_recognition_agents_ui.py", "tests/test_document_revision.py"
+        "tests/case_recognition_agents_ui.py", "tests/test_reminder_recognition.py", "tests/test_document_revision.py"
       ],
-      "compatibility": "Case forms opt in with X-Stella-Recognition-Agent. Without the header the original behavior is preserved. Selection runs one tool-free call and fails closed on a grant change or provider failure. Five forms return drafts. For manual SMS only the confirmation button selects an agent. Preview is local, case candidates stay local and the confirmed message and analysis are saved together. The DOCX editor explicitly selects Codex or WorkBuddy in its JSON request and reuses the same grant checks and tool-free call."
+      "compatibility": "Case forms opt in with X-Stella-Recognition-Agent. Optional model enhancement of reminder, contact and opponent drafts has a total time limit and reports local fallback on timeout. Selection runs one tool-free call and fails closed on a grant change or provider failure. Five forms return drafts. For manual SMS only the confirmation button selects an agent. Preview is local, case candidates stay local and the confirmed message and analysis are saved together. The DOCX editor explicitly selects Codex or WorkBuddy in its JSON request and reuses the same grant checks and tool-free call."
     },
     {
       "id": "pleading-document-editor",
@@ -2902,14 +2903,40 @@
         "backend/article_document_import.py", "backend/article_import_routes.py", "backend/article_catalog.py",
         "frontend/app-source/statistics-navigation-and-shared-ui.js", "frontend/document-editor/ribbon.css",
         "scripts/document_editor/word-ribbon.jsx", "scripts/document_editor/ribbon-icons.jsx",
+        "scripts/document_editor/tool-strip.jsx", "scripts/document_editor/zoom-controls.css",
+        "scripts/document_editor/command-search.jsx", "scripts/document_editor/command-search.css",
+        "scripts/document_editor/editor-dialog.jsx", "scripts/document_editor/engine-dialog.js",
+        "scripts/document_editor/page-view.js", "scripts/document_editor/spread-engine.cjs",
+        "scripts/document_editor/resource-engine.cjs", "scripts/document_editor/picture-size.jsx",
+        "scripts/document_editor/table-position.cjs", "scripts/document_editor/table-position.js",
+        "scripts/document_editor/table-position.jsx", "scripts/document_editor/table-menu.css",
+        "scripts/document_editor/table-layout.js", "scripts/document_editor/table-design.js",
+        "scripts/document_editor/table-design.jsx", "scripts/document_editor/table-design.css",
+        "scripts/document_editor/tracked-edits.js", "scripts/document_editor/layout-check.css",
+        "scripts/document_editor/document-count.jsx", "scripts/document_editor/document-count.css",
+        "scripts/document_editor/revision-pane.css", "scripts/document_editor/revision-options.jsx",
+        "scripts/document_editor/deletion-balloons.jsx", "scripts/document_editor/deletion-balloons.css",
+        "scripts/document_editor/reload-view.js", "scripts/document_editor/file-output.js", "scripts/document_editor/docx-zip.js",
+        "scripts/document_editor/toc.jsx", "scripts/document_editor/toc-engine.cjs",
+        "scripts/document_editor/toc-options.js", "scripts/document_editor/toc.css",
+        "scripts/document_editor/page-numbers.jsx", "scripts/document_editor/page-numbers.css",
+        "native-shell/Sources/main.swift",
+        "scripts/document_editor/find-pane.jsx", "scripts/document_editor/find-pane.css", "scripts/document_editor/find-batch.js",
         "scripts/document_editor/page-setup.jsx", "scripts/document_editor/insert-menus.jsx",
+        "scripts/document_editor/paragraph-format.js", "scripts/document_editor/paragraph-settings.jsx",
+        "scripts/document_editor/paragraph-settings.css", "scripts/document_editor/header-fields.js",
+        "scripts/document_editor/header-footer.jsx", "scripts/document_editor/header-footer.css",
         "scripts/document_editor/word-home.jsx", "scripts/document_editor/word-home.css", "scripts/document_editor/word-selection.js", "scripts/document_editor/word-package.js",
         "scripts/document_editor/word-review.jsx", "scripts/document_editor/layout-check.js",
+        "frontend/app-source/note-quote-context.js", "frontend/app-source/reader-format-and-notes.js",
+        "scripts/document_editor/note-ranges.js", "scripts/document_editor/review-links.jsx",
+        "scripts/document_editor/review-links.css",
         "backend/pleading_local.py", "backend/pleading_rewrite.py", "backend/pleading_tasks.py",
-        "backend/document_editor.py", "backend/document_fonts.py", "backend/document_revision.py", "backend/document_preview_local.py",
+        "backend/document_editor.py", "backend/document_fonts.py", "backend/document_revision.py", "backend/document_preview_local.py", "backend/editor_paper.py",
         "backend/task_document_preview.py", "backend/pleading_actions.py", "backend/pleading_delivery.py",
         "frontend/document-editor-host.js", "frontend/document-editor/index.html", "frontend/document-editor/design.css",
-        "scripts/document_editor/editor-chrome.jsx", "scripts/document_editor/character-indents.js",
+        "scripts/document_editor/editor-chrome.jsx", "scripts/document_editor/ruler.css",
+        "scripts/document_editor/character-indents.js",
         "scripts/document_editor/font-size.jsx", "scripts/document_editor/font-size.css", "scripts/document_editor/font-sizes.js",
         "scripts/document_editor/article-context-menu.jsx", "scripts/document_editor/word-shortcuts.js",
         "scripts/private_reload.py", "frontend/app-source/tab-workspace.js", "frontend/app-source/workspace-startup.js",
@@ -2917,7 +2944,7 @@
         "frontend/document-editor/article.css",
         "scripts/document_editor/article-document.js", "scripts/document_editor/article-images.js",
         "scripts/document_editor/quick-format.js", "scripts/document_editor/article-zoom.js", "frontend/document-editor/quick-format.css",
-        "scripts/document_editor/main.jsx", "scripts/document_editor/build.cjs", "scripts/document_editor/local-fonts.js", "scripts/document_editor/local-fonts.css",
+        "scripts/document_editor/main.jsx", "scripts/document_editor/paper.jsx", "scripts/document_editor/build.cjs", "scripts/document_editor/local-fonts.js", "scripts/document_editor/local-fonts.css",
         "frontend/document-editor/main.js", "frontend/document-editor/main.css", "frontend/document-editor/harfbuzz.wasm"
       ],
       "consumers": [
@@ -2929,6 +2956,11 @@
       ],
       "tests": [
         "tests/test_article_word.py", "tests/document_editor_layout_ui.py",
+        "tests/document_editor_toc_ui.py", "tests/document_editor_stress_ui.py", "tests/document_editor_font_cache.js", "tests/test_native_shell_contract.py",
+        "tests/document_editor_note_ranges.js", "tests/document_editor_images.js",
+        "tests/document_editor_proofing.js", "tests/document_editor_table_design.js", "tests/document_editor_find.js",
+        "tests/document_editor_views_ui.py", "tests/document_editor_page_view.js",
+        "tests/document_editor_table_position_ui.py", "tests/document_editor_table_menu_ui.py", "tests/document_editor_table_keys_ui.py",
         "tests/test_pleading_local.py", "tests/test_pleading_rewrite.py", "tests/pleadings_ui.py",
         "tests/test_pleading_references.py", "tests/test_pleading_download.py", "tests/document_editor_font_size_ui.py",
         "tests/test_pleadings.py", "tests/test_document_editor.py", "tests/test_document_revision.py",
@@ -2936,7 +2968,7 @@
         "tests/test_document_preview_local.py", "tests/document_editor_ui.py", "tests/article_word_editor_ui.py", "tests/test_article_editor_save.py",
         "tests/web_article_fidelity_browser.py"
       ],
-      "compatibility": "The on-demand editor frame opens a local DOCX or a draft from the existing pleading workflow. Standalone DOCX files keep revisions in memory until export or close. Task documents support owner-scoped local versions and explicit handoff of a saved version to the original agent. Temporary outputs require a manual save. Saved case drafts use the existing revision workflow with a snapshot digest and create a new version. Manual edits and explicit acceptance of selected-text suggestions remain separate. Local PDF preview identifies the renderer. On macOS and Windows, the font response lists available Word and WPS targets for temporary read-only comparison. Both editors use the same Chinese font size picker. Both Word surfaces handle their own context menus. In document mode, formatting shortcuts use the current editor selection. Verified source names are display-only. Single-document download may opt into saving to the originally bound case folder, preserving existing versions and external edits. Articles and task drafts share the same ribbon, page setup and review commands. Local WPS checks compare loaded lines against a ticketed PDF for one document revision. Only an explicit action opens an office window. Articles retain the Word package on import and save, with the original preserved on first edit. Reader HTML reflects pending text edits while indexing and AI use confirmed content. Imported comments become notes only upon request. Export includes comments by default and can omit them independently of revisions. Switching tabs preserves the live draft and undo history. The DOCX uses computed article typography and heading levels for the outline, while unchanged paragraphs retain their source HTML. Only the pleading workflow offers AI rewrites. The local font picker uses the existing loopback endpoints with font IDs, without exposing filesystem paths. New and existing articles enter Word directly. The editor follows Stella appearance without changing source or exported ink. Saving checks the bound article and checks the acknowledged title, content and Word revision in one transaction. Unsupported structures block editing or saving without replacing the original.",
+      "compatibility": "The on-demand editor frame opens a local DOCX or a draft from the existing pleading workflow. Standalone DOCX files keep revisions in memory until export or close. Task documents support owner-scoped local versions and explicit handoff of a saved version to the original agent. Temporary outputs require a manual save. Saved case drafts use the existing revision workflow with a snapshot digest and create a new version. Manual edits and explicit acceptance of selected-text suggestions remain separate. Screen-only spreads project page origins for interaction. Table placement uses native table properties and the document undo history. Sizing follows the selected grid range unless the user selects the full table. Search replacements are limited to the confirmed editable matches and invalidate on changes to the document or review mode. Export, preview and print share a ticketed PDF from the same editor engine in an isolated offline context. Check the active review view, full layout signature and PDF page count before delivery. External Office proofs have their own cache. On macOS and Windows, the font response lists available Word and WPS targets for temporary read-only comparison. Both editors use the same Chinese font size picker. Both Word surfaces handle their own context menus. In document mode, formatting shortcuts use the current editor selection. Verified source names are display-only. Single-document download may opt into saving to the originally bound case folder, preserving existing versions and external edits. Articles and task drafts share the same ribbon, page setup and review commands. Local WPS checks compare loaded lines against a ticketed PDF for one document revision. Only an explicit action opens an office window. Articles retain the Word package on import and save, with the original preserved on first edit. Reader HTML reflects pending text edits while indexing and AI use confirmed content. Imported comments become notes only upon request. Export includes comments by default and can omit them independently of revisions. Switching tabs preserves the live draft and undo history. Reload uses a window-local reference to the foreground saved article or task version and its paper position, never a stored document body. System printing requires a ticketed preview and an interactive print panel. Contents and page numbers use editable Word fields. The DOCX uses computed article typography and heading levels for the outline, while unchanged paragraphs retain their source HTML. Only the pleading workflow offers AI rewrites. The local font picker uses the existing loopback endpoints with font IDs, without exposing filesystem paths. New and existing articles enter Word directly. The editor follows Stella appearance without changing source or exported ink. Saving checks the bound article and checks the acknowledged title, content and Word revision in one transaction. Unsupported structures block editing or saving without replacing the original.",
       "rules": [
         {
           "id": "pleading-document-download",
@@ -2996,11 +3028,12 @@
         },
         {
           "id": "pleading-editor-local-preview",
-          "when": "用户要求预览当前编辑快照或用 Microsoft Word、WPS 核对",
-          "requirement": "仅在本机校验 DOCX 后交 WPS 或 LibreOffice 转换，标明实际转换程序。外部核对仅调用用户选择的本机 Word 或 WPS，使用独立且限时清理的只读副本。",
-          "pitfall": "不可直接打开案件原文，也不能将预览排版当作 Word 或 WPS 实际显示结果。",
-          "anchors": ["backend/document_preview_local.py#render_pdf", "backend/document_preview_local.py#open_wps_copy", "backend/document_preview_local.py#open_word_copy"],
+          "when": "预览、导出或打印当前编辑稿，或单独核对外部软件的排版",
+          "requirement": "校验 DOCX 后，定稿预览、导出和打印在本机复用同一个编辑器排版结果，核对修订视图、布局摘要和页数。外部样稿标明实际转换程序。用 Word 或 WPS 打开核对时仅调用用户选择的本机软件，使用独立且限时清理的只读副本。",
+          "pitfall": "不能把外部软件重排的 PDF 当作 Stella 定稿，也不可直接打开案件原文。",
+          "anchors": ["backend/editor_paper.py#render_paper", "backend/document_preview_local.py#render_editor_pdf", "backend/document_preview_local.py#render_pdf", "backend/document_preview_local.py#open_wps_copy", "backend/document_preview_local.py#open_word_copy"],
           "tests": [
+            "tests/test_document_editor.py::DocumentEditorTests::test_editor_print_is_office_independent_and_checks_pagination",
             "tests/test_document_editor.py::DocumentEditorTests::test_read_and_write_require_local_stella_context",
             "tests/test_document_preview_local.py::LocalPreviewTests::test_failed_wps_uses_clean_office_profile_and_reports_converter",
             "tests/test_document_preview_local.py::LocalPreviewTests::test_rejects_damaged_docs_and_external_relationships_before_opening",
@@ -3021,7 +3054,8 @@
         "frontend/case-manager.js",
         "backend/case_notice_recognition.py",
         "backend/case_notice_matching.py",
-        "backend/reminder_recognition.py",
+        "frontend/case-manager/records.js", "frontend/case-manager/workspace.js",
+        "backend/case_recognition_agents.py", "backend/reminder_recognition.py",
         "backend/case_text_matching.py",
         "frontend/case-manager.css",
         "native-shell/Sources/main.swift"
@@ -3038,10 +3072,11 @@
         "frontend/qq-mail.html",
         "backend/case_manager.py"
       ],
-      "compatibility": "Additive draft-only todo/appeal recognition reuses notice upload OCR, configured hearing-notice model, literal-case-number matching, and conservative unique case-name matching. Date-only todo reminders default to 09:00 with a review notice. No database/schema writes or calendar actions occur until existing Save. Missing procedural dates/periods stay blank; no statutory period or holiday deadline inference. Host installs selected-text context menus in same-origin pages, editable input selections and dynamically nested email srcdoc frames; cross-origin pages remain inaccessible. Each handoff opens a fresh case workspace; selected text is transient and never placed in URLs or tab persistence. Existing hearing/preservation endpoints remain compatible. On macOS, a window-local native right/control-click monitor calls the trusted loopback host hit-test; menus render in the host so script-disabled WebKit mail callbacks are unnecessary. No mail sandbox permission changes. Unhandled/error/timeout clicks replay their original event. Fresh editor identity prevents same-kind handoff races. A transparent dismissal surface covers embedded content while a menu is open; outside pointers close it and only one menu stays open across documents. Opening a menu preserves source focus and selection painting; keyboard navigation remains opt-in. Offline shell 287 refreshes generated assets without clearing business stores.",
+      "compatibility": "Additive draft-only todo/appeal recognition reuses notice upload OCR, configured hearing-notice model, literal-case-number matching, and conservative unique case-name matching. All todo drafts try AI first. Default-model failure allows a disclosed local fallback. A model-supplied case reference must appear in the source, and an omitted company suffix requires a unique name and subject match. Retries preserve manual case selection. Stopping the wait keeps inputs and invalidates late responses. Date-only todo reminders default to 09:00 with a review notice. No database/schema writes or calendar actions occur until existing Save. Missing procedural dates/periods stay blank; no statutory period or holiday deadline inference. Host installs selected-text context menus in same-origin pages, editable input selections and dynamically nested email srcdoc frames; cross-origin pages remain inaccessible. Each handoff opens a fresh case workspace; selected text is transient and never placed in URLs or tab persistence. Existing hearing/preservation endpoints remain compatible. On macOS, a window-local native right/control-click monitor calls the trusted loopback host hit-test; menus render in the host so script-disabled WebKit mail callbacks are unnecessary. No mail sandbox permission changes. Unhandled/error/timeout clicks replay their original event. Fresh editor identity prevents same-kind handoff races. A transparent dismissal surface covers embedded content while a menu is open; outside pointers close it and only one menu stays open across documents. Opening a menu preserves source focus and selection painting; keyboard navigation remains opt-in. Offline shell 287 refreshes generated assets without clearing business stores.",
       "tests": [
         "tests/test_reminder_recognition.py",
         "tests/test_case_text_matching.py",
+        "tests/case_manager_api_errors_ui.js", "tests/case_recognition_agents_ui.py",
         "tests/reminder_recognition_browser.py",
         "tests/test_case_manager_page_state.py"
       ]
@@ -3244,6 +3279,8 @@
         "backend/national_law_documents.py",
         "frontend/app-source/article-ai-layout.js",
         "frontend/app-source/article-layout-media.js",
+        "frontend/app-source/article-layout-presets.js",
+        "frontend/styles/workspace/article-layout-presets.css",
         "frontend/app.js",
         "frontend/style.css",
         "frontend/summary-generation-glow.js",
@@ -3274,7 +3311,7 @@
         "tests/workspace_refresh_browser.js",
         "tests/web_article_fidelity_browser.py"
       ],
-      "compatibility": "Read-only model layout plan contains numbered boundaries and roles. Optional validated source hints accompany text in sequential batches. The reader respects nested web blocks, questions and answers, numbering, subitems and punctuation. Unplanned portions use a labeled local preview. Web tails identified by multiple footer cues remain visible in place and are excluded from model reflow. Preview reuses source inline HTML, checks text and note positions, and only saves on confirmation using the optional atomic base_content guard on the existing content endpoint. Explicit layout bypasses automatic structure inference. Web previews locally remove decorative blocks and show reversible image selections. Table data, figures, captions, references, grouped images and ambiguous content are protected. Image order is verified by occurrence. Only an explicit single-photo action sends the summary model a JPEG thumbnail with title and adjacent text. Failed or uncertain reviews retain the image. Legacy saves and notes remain compatible. No schema migration. Web imports use sanitized DOM fragments with source TOC roles and anchor references. Reader navigation is derived from body headings, and editor saves preserve native lists and visual source blocks. Legacy web TOC recovery, case compilation navigation and responsive sizing of full-article web wrappers are display-only. Search snippet and title clicks use the same reader; exact hits select the nearest rendered occurrence to the stored offset. The link inbox reuses the summary animation and receives optional NDJSON progress on the existing URL submit route. JSON clients keep the original response contract. Empty uploaded PDF bodies can display the original pages through an article-scoped preview. Legal scan results distinguish a verified newer publication from uncertain local text differences. Case material intake and timeline progress also reuse the same glow, with their own task text and page lifecycle handling. Shell 429 caches it for the case drawer."
+      "compatibility": "Read-only model layout plan contains numbered boundaries and roles. Optional validated source hints accompany text in sequential batches. The reader respects nested web blocks, questions and answers, numbering, subitems and punctuation. Unplanned portions use a labeled local preview. Web tails identified by multiple footer cues remain visible in place and are excluded from model reflow. Preview reuses source inline HTML, checks text and note positions, and only saves on confirmation using the optional atomic base_content guard on the existing content endpoint. Explicit layout bypasses automatic structure inference. Web previews locally remove decorative blocks and show reversible image selections. Table data, figures, captions, references, grouped images and ambiguous content are protected from automatic removal. Manual image choices are reversible per occurrence across both candidates. Local edition changes reuse the plan and preserve prose preferences, source text, note positions and image choices. Image order is verified by occurrence. Boundary GIF dividers and linked WeChat promotions are locally checked and reversible. Ambiguous standalone GIFs default to retained. Prose options are previewed without model calls and stored in confirmed HTML. Only an explicit action remembers defaults on this device. Only an explicit single-photo action sends the summary model a JPEG thumbnail with title and adjacent text. Failed or uncertain reviews retain the image. Legacy saves and notes remain compatible. No schema migration. Web imports use sanitized DOM fragments with source TOC roles and anchor references. Reader navigation is derived from body headings, and editor saves preserve native lists and visual source blocks. Legacy web TOC recovery, case compilation navigation and responsive sizing of full-article web wrappers are display-only. Search snippet and title clicks use the same reader; exact hits select the nearest rendered occurrence to the stored offset. The link inbox reuses the summary animation and receives optional NDJSON progress on the existing URL submit route. JSON clients keep the original response contract. Empty uploaded PDF bodies can display the original pages through an article-scoped preview. Legal scan results distinguish a verified newer publication from uncertain local text differences. Case material intake and timeline progress also reuse the same glow, with their own task text and page lifecycle handling. Shell 429 caches it for the case drawer."
     },
     {
       "id": "article-spreadsheets",
@@ -3375,6 +3412,82 @@
       "kind": "service",
       "rules": [
         {
+          "id": "ima-selected-sources",
+          "when": "在任务中心使用 ima 查资料、预填提问、核对书页、查看最近提问或刷新后恢复检索",
+          "requirement": "仅本机同源编辑器可用。四个任务中心共用 ima 设置，分别核对智能体授权。新凭证验证通过后才保存，切换后旧选材失效。选材与本次连接、账号和资料绑定，文件只分段读取。最近提问从当前 WorkBuddy 账号的本机副本和有效任务中读取多行问题和完整选材路径，刷新后核对编辑器、连接和原记录再恢复。追加前核对原会话，不代用户发送。",
+          "pitfall": "不能用截断摘要还原完整问题和书目，或把问题、答案和选材凭据写入网页存储。不能用同名资料扩大检索范围，不能把标题、同页或阅读器当前页当作已核实的引文和出处。",
+          "anchors": [
+            "backend/ima_client.py#bound_account","backend/ima_routes.py#_Shelf","backend/ima_native.py#prefill","backend/ima_native.py#capture",
+            "frontend/ima-search.js#searchTitles","frontend/ima-search.js#loadPage","backend/ima_pdf.py#_check_bookmark",
+            "backend/ima_routes.py#ima_tool","backend/ima_client.py#find_titles","backend/ima_client.py#rank_titles","backend/ima_routes.py#receipt_books","backend/ima_routes.py#_KeywordPages","backend/ima_pdf.py#verify","backend/ima_pdf.py#_page_match","frontend/ima-search.js#primarySource","backend/ima_pdf.py#reader_page","frontend/ima-search.js#open","backend/ima_credentials.py#resolve","backend/ima_client.py#configure","backend/ima_routes.py#_Preferences","frontend/ima-settings.js#inspect",
+            "backend/workbuddy_connector.py#_ima_history_fields","frontend/workbuddy-tasks.js#readJournal","frontend/workbuddy-tasks.js#openIma",
+            "frontend/ima-search.js#loadHistory","frontend/ima-search.js#recentJobs","frontend/ima-search.js#renderRecent","frontend/ima-search.js#filterRecent",
+            "frontend/ima-search.js#editorBinding","frontend/ima-search.js#lastReceipt","frontend/ima-search.js#resume","frontend/ima-search.js#resumeJob"
+          ],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_history_includes_searchable_question_and_all_paths_only_for_ima",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_history_bounds_malformed_scope_and_legacy_preview",
+            "tests/test_ima_client.py::ImaClientTests::test_explicit_connection_verifies_once_without_switching_active_credentials",
+            "tests/test_ima_routes.py::ImaRouteTests::test_settings_mutations_require_same_origin_and_current_grant",
+            "tests/test_ima_routes.py::ImaRouteTests::test_configure_rotates_all_sessions_and_invalidates_handles_on_disconnect",
+            "tests/test_ima_routes.py::ImaRouteTests::test_preferences_are_shared_across_all_four_agents_but_sessions_are_not",
+            "tests/test_ima_routes.py::ImaRouteTests::test_favorites_share_only_library_identity_on_the_same_ima_account",
+            "tests/test_ima_routes.py::ImaRouteTests::test_titles_preserve_source_and_bind_the_selected_copy_of_a_duplicate",
+            "tests/test_ima_client.py::ImaClientTests::test_semantic_title_search_uses_one_subject_query_and_only_embeds_titles",
+            "tests/test_ima_client.py::ImaClientTests::test_explicit_title_is_not_broadened_by_switching_off_semantics",
+            "tests/test_ima_routes.py::ImaRouteTests::test_cached_keyword_pages_expire_without_renewal_and_do_not_survive_reconnection",
+            "tests/test_ima_routes.py::ImaRouteTests::test_subscription_title_quota_keeps_cached_hits_and_shared_search_until_next_day",
+            "tests/test_ima_routes.py::ImaRouteTests::test_subscription_batch_stops_at_first_quota_even_with_parallel_workers",
+            "tests/test_ima_routes.py::ImaRouteTests::test_receipt_books_require_both_original_connectors_and_ima_account",
+            "tests/test_ima_routes.py::ImaRouteTests::test_title_hints_rank_only_listed_names_preserve_same_title_and_never_fetch",
+            "tests/test_ima_routes.py::ImaRouteTests::test_external_credential_swap_cannot_send_query_or_media_with_another_pair",
+            "tests/test_ima_routes.py::ImaRouteTests::test_auth_failure_drops_cached_snippets_without_retrying",
+            "tests/test_ima_routes.py::ImaRouteTests::test_expiry_during_lookup_or_page_render_does_not_renew_selection",
+            "tests/test_ima_routes.py::ImaRouteTests::test_clear_cache_also_fences_queued_duplicate_requests",
+            "tests/test_ima_routes.py::ImaRouteTests::test_catalog_churn_keeps_unexpired_receipt_books_within_shelf_limit",
+            "tests/test_ima_pdf.py::ImaPdfTests::test_printed_reader_confirms_target_and_neighbor_footers_without_a_bulk_scan",
+            "tests/test_ima_pdf.py::ImaPdfTests::test_conflicting_bookmark_is_not_reported_as_the_printed_page",
+            "tests/test_ima_pdf.py::ImaPdfTests::test_phrase_does_not_join_unrelated_blocks_or_a_footer",
+            "tests/test_ima_pdf.py::ImaPdfTests::test_phrase_keeps_wrapped_lines_distinct_from_columns",
+            "tests/test_ima_pdf.py::ImaPdfTests::test_neighbor_check_does_not_swallow_version_change",
+            "tests/test_ima_pdf.py::ImaPdfTests::test_reader_corrects_only_a_unique_long_quote_with_a_continuous_neighbor_footer",
+            "tests/test_ima_pdf.py::ImaPdfTests::test_related_prefers_a_matching_heading_and_highlights_its_actual_words",
+            "tests/test_ima_routes.py::ImaRouteTests::test_related_requires_the_selected_pdf_and_a_bounded_question",
+            "tests/test_ima_native.py::test_replaced_inline_composer_stops_prefill_before_writing",
+            "tests/test_ima_native.py::test_inline_recheck_rejects_unanswered_or_replaced_turn",
+            "tests/test_ima_routes.py::ImaRouteTests::test_read_page_checks_input_and_only_returns_display_metadata",
+            "tests/test_ima_routes.py::ImaRouteTests::test_browse_and_search_scope_by_library_parent_and_media_id_not_title",
+            "tests/test_ima_routes.py::ImaRouteTests::test_limits_checked_before_requesting_media_and_preview_is_private_png",
+            "tests/test_ima_routes.py::ImaRouteTests::test_recheck_account_before_using_grant_and_after_results_arrive"
+          ]
+        },
+        {
+          "id": "ima-saved-history",
+          "when": "在 ima 最近提问中查询历史、查看占用或选择删除，或在储存管理中按日期和任务类型清理 ima 记录",
+          "requirement": "新交办的 ima 检索沿用 Stella 的 WorkBuddy 本机会话库和记录归属，默认长期保留。按问题和书名过滤后再分页，详情核对记录归属。勾选删除和按日期清理都须预览并复核范围及版本，跳过收藏和使用中的记录。",
+          "pitfall": "不能把临时任务到期当成问答删除时间，也不能从本机历史恢复原件权限、误收普通任务或清理其他账号的副本。",
+          "anchors": [
+            "backend/workbuddy_connector.py#create_task", "backend/workbuddy_connector.py#task_action",
+            "backend/task_results.py#IMA_TITLE", "backend/task_results.py#IMA_PREFIX", "backend/task_results.py#search",
+            "backend/task_result_storage.py#_conditions", "backend/task_result_storage.py#manage",
+            "frontend/ima-search.js#loadHistory", "frontend/ima-search.js#renderRecent",
+            "frontend/ima-search.js#manageHistory", "frontend/ima-search.js#previewRemoval", "frontend/ima-search.js#removeQuestions"
+          ],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_archive_keeps_original_question_after_expiry_and_restart",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_archive_matches_question_and_books_before_paging",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_search_matches_normalized_books_with_escaped_whitespace",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_live_metadata_excludes_ordinary_copies_and_deleted_records",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_unanswered_question_stays_unanswered_after_ordinary_followup",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_archive_rejects_forged_sources_and_cross_agent_queries",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_archive_preserves_first_answer_during_a_workbuddy_followup",
+            "tests/test_ima_storage.py::ImaStorageTests::test_summary_scoped_to_owner_and_type",
+            "tests/test_ima_storage.py::ImaStorageTests::test_cleanup_only_selected_eligible_records",
+            "tests/test_ima_storage.py::ImaStorageTests::test_confirmation_rechecks_changes",
+            "tests/test_ima_storage.py::ImaStorageTests::test_reject_invalid_or_unscoped_ids"
+          ]
+        },
+        {
           "id": "agent-case-verified-reuse",
           "when": "案件任务调阅材料、调用核验、交回成果或附上确认过的记录",
           "requirement": "引用须核对任务内材料、版本、已提供的页段、原文、数字和付款方向。仅在用户勾选后按当前案件、选材、任务和复核版本重验记录。检索缓存只在本任务内存使用。",
@@ -3447,23 +3560,47 @@
         {
           "id": "agent-task-history",
           "when": "在任务与历史查找原对话、接续工作或打开操作涉及的文件和页面",
-          "requirement": "按智能体和账号绑定任务及副本，先去重再翻页。只有可继续的原线程显示续聊。预填问答后由用户发送。文件位置仅按原回执标识和当前权限复核。",
+          "requirement": "按智能体和账号绑定任务及副本，先去重再翻页。用户发送追问时核对原线程和副本版本，跨期仅沿用可见问答，另行核验本轮引用的文稿。WorkBuddy 仍由用户确认发送。沿用原保存键和期限。文件位置仅按原回执标识和当前权限复核。",
           "pitfall": "同名和相近时间不能作为正文或文件的关联依据。工具参数、授权和原件不进入历史摘要。只在用户请求时读取正文和核对文件。",
           "anchors": ["backend/workbuddy_activity.py#file_target", "backend/workbuddy_connector.py#_task_api", "frontend/task-workspace.js#journalPage"],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_history_omits_bound_tasks_before_paging_and_restores_expired_copies",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_continue_workbuddy_only_with_visible_text_and_one_journal_entry",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_workbuddy_temporary_followup_stays_temporary",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_cancelled_followup_uses_complete_saved_history_instead_of_older_live_turn",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_cancelled_task_does_not_hide_its_retained_input_in_the_journal",
+            "tests/test_workbuddy_recovery.py::NativeRecoveryTests::test_cancelled_followup_cannot_restore_an_older_turn_over_the_saved_chat",
+            "tests/test_pleadings.py::DraftTests::test_temporary_followup_keeps_manually_saved_draft_but_never_the_draft_grant",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_temporary_split_followup_links_only_the_live_source_then_its_explicit_save",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_copy_expires_during_workbuddy_handoff_without_resaving_the_conversation",
+            "tests/test_codex_tasks.py::CodexTests::test_continue_saved_in_live_and_expired_threads",
+            "tests/test_kimi_tasks.py::KimiTests::test_continue_saved_only_as_original_agent_and_account",
             "tests/test_codex_tasks.py::CodexTests::test_history_binds_only_resumable_tasks_and_searches_followups_without_tool_status",
             "tests/test_kimi_tasks.py::KimiTests::test_independent_grants_and_history",
             "tests/test_workbuddy_connector.py::WorkBuddyConnectorTests::test_activity_file_targets_follow_stored_ids_and_grants_not_names_or_paths"
           ]
         },
         {
-          "id": "agent-recent-tasks",
-          "when": "Codex 或 WorkBuddy 展示最近任务",
-          "requirement": "按智能体及账号分开保留最近 8 条，更多指向任务与历史。精确关联任务摘要与操作步骤，正文按保存偏好读取。",
-          "pitfall": "不能将同类任务混为一条，不能因临时会话失效而清空列表，也不能把临时正文复制到持久索引。",
-          "anchors": ["backend/workbuddy_activity.py#remember_handoff", "backend/workbuddy_activity.py#handoff_steps", "frontend/workbuddy-tasks.js#renderRows"],
+          "id": "agent-draft-followup",
+          "when": "在文书任务或历史问答中追问已保存文稿的字数、段落和内容",
+          "requirement": "只读引用追问框显示的单份文稿。未发送草稿保留指定版本或不引用的选择，版本无法恢复时取消引用并提示。按原任务、账号、智能体、案件、系列、版本和文件摘要核对，提供本机统计和本轮可分段读取的正文。历史只保留引用标签，不保存引用正文，原件权限不随引用恢复。",
+          "pitfall": "旧回答只能反映交回时的摘要，不能用它推算字数。不能一律读取最新版，或把同批其他文稿、批注和证据发给智能体。",
+          "anchors": ["backend/pleading_rewrite.py#followup_draft", "backend/workbuddy_connector.py#reply_scope", "frontend/pleading-composer.js#quoteFields"],
           "tests": [
+            "tests/test_pleading_rewrite.py::RewriteTests::test_followup_reads_selected_saved_document_not_siblings_or_evidence",
+            "tests/test_pleading_rewrite.py::EmbeddedRewriteTests::test_live_saved_draft_read_to_end_with_no_access_to_another_version",
+            "tests/test_pleadings.py::DraftTests::test_retained_temporary_pleading_updates_same_record_on_case_save"
+          ]
+        },
+        {
+          "id": "agent-recent-tasks",
+          "when": "快捷操作下方与侧栏展示任务与历史",
+          "requirement": "两个入口共用同一数据源。快捷操作只展示当前智能体和账号最近一组对话，独立于历史筛选和页码。任务与历史保留完整搜索、筛选和去重分页。仅有操作记录的任务留在操作明细。最近任务索引仍用于跟踪和恢复。",
+          "pitfall": "跨期追问仍按原案、材料和任务类型查找。筛选须在分页前生效。不能按同名合并任务，也不能把临时正文复制到持久索引。",
+          "anchors": ["backend/workbuddy_activity.py#remember_handoff", "backend/workbuddy_activity.py#handoff_steps", "frontend/task-workspace.js#journalPage", "frontend/workbuddy-tasks.js#markCurrent"],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_journal_filters_follow_original_case_type_files_and_favorite_after_expiry",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_journal_draft_filter_before_paging_and_only_visible_followup_context",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_recent_handoffs_keep_only_bound_steps_after_expiry",
             "tests/test_codex_tasks.py::CodexTests::test_recent_tasks_survive_session_and_follow_account"
           ]
@@ -3471,14 +3608,17 @@
         {
           "id": "codex-public-task-progress",
           "when": "Codex 任务中心显示执行进度和多轮对话",
-          "requirement": "只展示公开消息和工具状态，区分收到完成事件与结果未知。连续调用在页面分组，普通答复保留在交回处，聊天导出沿用原始下标。原生工具摘要只随本机副本保存，限固定类别和动作、位置、已知状态与耗时，排除在分享、检索和导出之外。",
+          "requirement": "只展示公开消息和工具状态，区分收到完成事件与结果未知。连续调用在页面分组，普通答复保留在交回处，聊天导出沿用原始下标。每轮末尾展示该轮交回的文稿版本和有效临时文件。原生工具摘要只随本机副本保存，限固定类别和动作、位置、已知状态与耗时，排除在分享、检索和导出之外。",
           "pitfall": "工具启动不代表成功。把正文置于对话之外会打乱追问顺序，原始命令、工具参数和输出不得复制到进度记录。",
-          "anchors": ["backend/codex_tasks.py#_end_tool", "backend/task_results.py#snapshot", "frontend/workbuddy-tasks.js#chatLines", "frontend/workbuddy-tasks.js#renderTranscript"],
+          "anchors": ["backend/codex_tasks.py#_end_tool", "backend/task_results.py#snapshot", "backend/workbuddy_tasks.py#conversation_turn", "frontend/workbuddy-tasks.js#chatLines", "frontend/workbuddy-tasks.js#renderTranscript"],
           "tests": [
             "tests/test_codex_tasks.py::CodexTests::test_public_tool_activity_and_message_phases",
             "tests/test_codex_tasks.py::CodexTests::test_command_summaries_use_action_types_without_paths_or_arguments",
             "tests/test_codex_tasks.py::CodexTests::test_local_process_snapshot_has_only_bounded_native_metadata",
-            "tests/test_codex_tasks.py::CodexTests::test_result_position_survives_followups_and_progress_eviction"
+            "tests/test_codex_tasks.py::CodexTests::test_result_position_survives_followups_and_progress_eviction",
+            "tests/test_codex_tasks.py::CodexTests::test_native_tools_approvals_and_files",
+            "tests/test_pleading_rewrite.py::EmbeddedRewriteTests::test_draft_delivery_turn_survives_followups",
+            "tests/test_pleading_plan.py::HarnessPlanTests::test_isolated_review_resplit_and_text_delivery"
           ]
         },
         {
@@ -3762,6 +3902,8 @@
         }
       ],
       "source": [
+        "backend/ima_routes.py", "backend/ima_client.py", "backend/ima_credentials.py", "backend/ima_native.py", "backend/ima_pdf.py",
+        "frontend/ima-search.js", "frontend/ima-search.css", "frontend/ima-settings.js", "frontend/ima-settings.css",
         "backend/task_case_context.py",
         "backend/task_case_evidence.py",
         "backend/task_legal_tools.py",
@@ -3786,6 +3928,7 @@
         "backend/task_visualization.py",
         "backend/task_case_output.py",
         "backend/pleading_tasks.py",
+        "backend/pleading_rewrite.py",
         "backend/pleading_samples.py",
         "backend/pleading_files.py",
         "backend/pleading_review.py",
@@ -3907,6 +4050,7 @@
         "GET /api/codex/activity and POST /api/codex/activity/search",
         "GET/PUT/DELETE /api/workbuddy/settings",
         "POST /api/workbuddy/open",
+        "POST /api/ima/{operation} from the local editor only",
         "GET/POST /api/workbuddy/tasks",
         "POST /api/workbuddy/tasks/{operation}",
         "POST /api/workbuddy/call",
@@ -3931,6 +4075,8 @@
         "backend/main.py"
       ],
       "tests": [
+        "tests/test_ima_routes.py", "tests/test_ima_client.py", "tests/test_ima_native.py",
+        "tests/test_ima_pdf.py", "tests/test_ima_storage.py", "tests/ima_search_ui.py",
         "tests/test_task_case_context.py",
         "tests/test_task_case_isolation.py",
         "tests/test_task_legal_dispatch.py",
@@ -3975,6 +4121,8 @@
         "tests/test_task_case_output.py",
         "tests/test_pleadings.py",
         "tests/pleadings_ui.py",
+        "tests/test_pleading_rewrite.py",
+        "tests/pleading_followup_ui.py",
         "tests/pleading_goals.js",
         "tests/task_center_settings_ui.py",
         "tests/task_model_settings_ui.py",
@@ -3989,7 +4137,7 @@
         "tests/user_manual_ui.js",
         "tests/extension_settings_ui.js"
       ],
-      "compatibility": "Opt-in localhost connector, independent scopes, no cloud endpoint or data migration. Existing WorkBuddy entries are retained. Recent results support Markdown and the AI Word layout picker while keeping ZIP study packages. Codex uses separate opt-in grants and ephemeral local App Server threads. Kimi uses an independent, account-bound grant and a dedicated Kimi Code CLI profile with temporary ACP sessions and per-task Stella tools. DeepSeek Harness is opt-in and uses scoped local SDK processes, three official credential sources and account-bound history. A saved continuation has no previous attachments, pending decisions or tool access. New attachments require explicit selection. Only connected agents appear on related pages. Toolbar and settings show all supported brands when no agent is connected, otherwise only connected brands. Displaying a brand never enables an agent. Disconnecting an agent does not alter the other agents. Local previews never start an agent. Saved conversations default to local retention while access to input files remains temporary. Saving a result grants no remote access. The optional stella-history stdio connector reads only individually shared Codex results or short-lived selections for new conversations. New content requires renewed consent. Only scoped Stella tools are exposed. Writes require confirmation. No automatic cross-agent fallback. The toolbar, welcome guide and settings reuse a local task tab. Opening the tab never authorizes a tool. Contextual entries prefill only. Case workflow actions create editable custom goals. Explicit workflow keys route results to matching case tabs without overwriting native drafts. Only explicit original selections enter recipient-specific review, with no native passage ranking or automatic whole-folder selection. Article study drafts pass the selected ID and title in memory. On submission, the article source requires article_details and supplies the selected text as task pages without enabling full-library search. The workspace accepts apex:workbuddy-draft v1 from the matching active same-origin tab and keeps pending input in memory. An ambiguous installation or an unreadable WorkBuddy configuration is surfaced to the user. Legacy grants keep their original scope. Newly selectable sources are off by default, validated against a public type enum and projected through fixed local queries. A read-only check distinguishes saved authorization from local registration without testing external trust. Bulk read authorization preserves existing write grants. The separate explicit full-access action saves all 11 read and 4 add scopes together. Direct shortcuts keep short fixed drafts. Per-agent quick action model defaults persist in local connector storage. A model-default operation changes only the selected shortcut and never starts a task. The task center passes a random identifier to WorkBuddy and supports whole-file handoff via X-Stella-Materials, with legacy page reads under the original grant. Isolated sessions receive bounded image and text batches without local path access. PDF splitting binds one picker selection to a task, validates continuous coverage and publishes a new sibling directory. Local directory links are separate from shared results. Result notices stay local. Drafts from the task center require browser confirmation before case creation. Case intake records only an explicit client selection or an explicit decision to leave it open. Case parties, profiles, native contact groups, numbers and claims commit together, with field counts in the receipt. Shared public legal links may use the existing article grant. Article writes require WorkBuddy summary and claims with verifiable quotes, or an explicit reason for no claims. URL previews return analysis_required until the same grant reads and submits the original. Unprocessed legacy writes get corrective feedback. WorkBuddy article analysis never invokes a configured Stella provider. The original sanitized web HTML stays local. The managed WorkBuddy launcher requires a source-verified outline and runs receipt-scoped BGE indexing using the shared local model. Older launchers retain local queuing. Missing models require explicit setup. Ambiguous materials require a decision in WorkBuddy. The four optional create permissions default off. Authorized writes execute immediately and reserve a per-grant operation ID before calling the business services. The local activity list is separate from the MCP grants and does not expose operation arguments. The existing article_details grant covers recent_articles in collection order. article_text accepts article_id or record_id. Registration recognizes directory aliases of the same runtime only. Schedule details expose next_offset without changing complete count results. The existing Stella library query routes retain their default behavior."
+      "compatibility": "Opt-in localhost connector, independent scopes, no cloud endpoint or data migration. Existing WorkBuddy entries are retained. Recent results support Markdown and the AI Word layout picker while keeping ZIP study packages. Codex uses separate opt-in grants and ephemeral local App Server threads. Kimi uses an independent, account-bound grant and a dedicated Kimi Code CLI profile with temporary ACP sessions and per-task Stella tools. DeepSeek Harness is opt-in and uses scoped local SDK processes, three official credential sources and account-bound history. A saved continuation restores visible messages without previous attachments, pending decisions or tool grants. A follow-up may reference one verified saved Word version from that task. The agent receives the local character count and can request visible body text during this turn only. New attachments require explicit selection. Only connected agents appear on related pages. Toolbar and settings show all supported brands when no agent is connected, otherwise only connected brands. Displaying a brand never enables an agent. Disconnecting an agent does not alter the other agents. Local previews never start an agent. Saved conversations default to local retention while access to input files remains temporary. Saving a result grants no remote access. The optional stella-history stdio connector reads only individually shared Codex results or short-lived selections for new conversations. New content requires renewed consent. Only scoped Stella tools are exposed. Writes require confirmation. No automatic cross-agent fallback. The toolbar, welcome guide and settings reuse a local task tab. Opening the tab never authorizes a tool. Contextual entries prefill only. Case workflow actions create editable custom goals. Explicit workflow keys route results to matching case tabs without overwriting native drafts. Only explicit original selections enter recipient-specific review, with no native passage ranking or automatic whole-folder selection. Article study drafts pass the selected ID and title in memory. On submission, the article source requires article_details and supplies the selected text as task pages without enabling full-library search. The workspace accepts apex:workbuddy-draft v1 from the matching active same-origin tab and keeps pending input in memory. An ambiguous installation or an unreadable WorkBuddy configuration is surfaced to the user. Legacy grants keep their original scope. Newly selectable sources are off by default, validated against a public type enum and projected through fixed local queries. A read-only check distinguishes saved authorization from local registration without testing external trust. Bulk read authorization preserves existing write grants. The separate explicit full-access action saves all 11 read and 4 add scopes together. Direct shortcuts keep short fixed drafts. Per-agent quick action model defaults persist in local connector storage. A model-default operation changes only the selected shortcut and never starts a task. The task center passes a random identifier to WorkBuddy and supports whole-file handoff via X-Stella-Materials, with legacy page reads under the original grant. Isolated sessions receive bounded image and text batches without local path access. PDF splitting binds one picker selection to a task, validates continuous coverage and publishes a new sibling directory. Local directory links are separate from shared results. Result notices stay local. Drafts from the task center require browser confirmation before case creation. Case intake records only an explicit client selection or an explicit decision to leave it open. Case parties, profiles, native contact groups, numbers and claims commit together, with field counts in the receipt. Shared public legal links may use the existing article grant. Article writes require WorkBuddy summary and claims with verifiable quotes, or an explicit reason for no claims. URL previews return analysis_required until the same grant reads and submits the original. Unprocessed legacy writes get corrective feedback. WorkBuddy article analysis never invokes a configured Stella provider. The original sanitized web HTML stays local. The managed WorkBuddy launcher requires a source-verified outline and runs receipt-scoped BGE indexing using the shared local model. Older launchers retain local queuing. Missing models require explicit setup. Ambiguous materials require a decision in WorkBuddy. The four optional create permissions default off. Authorized writes execute immediately and reserve a per-grant operation ID before calling the business services. The local activity list is separate from the MCP grants and does not expose operation arguments. The existing article_details grant covers recent_articles in collection order. article_text accepts article_id or record_id. Registration recognizes directory aliases of the same runtime only. Schedule details expose next_offset without changing complete count results. The existing Stella library query routes retain their default behavior."
     },
     {
       "id": "public-source-boundary",

@@ -377,8 +377,11 @@ class DraftTests(unittest.TestCase):
             fake.monotonic.return_value = clock.monotonic() + 10000
             rows = self.post("history", case_id=1, kind="custom", task_title="起草文书", omit_active=True)["items"]
         self.assertEqual({row["id"] for row in rows}, set(expected))
+        self.assertFalse(self.post("history", has_draft=True)["items"])
         for row in rows:
             self.assertIsNone(row["expires"])
+            self.assertIs(row["has_draft"], False)
+            self.assertIs(row["can_followup"], True)
             saved = self.post("saved", id=row["id"])
             self.assertTrue(saved["drafting"])
             self.assertEqual(saved["draft_result"], expected[row["id"]])
@@ -418,20 +421,67 @@ class DraftTests(unittest.TestCase):
         before = self.post("saved", id=key)
         self.assertTrue(before["drafting"])
         self.assertTrue(before["draft_temporary"])
+        live, = self.client.get(handoff.BASE, headers={**self.headers, "X-Stella-History": "1"}).json()["items"]
+        self.assertIs(live["has_draft"], True)
+        self.assertNotIn("draft_result", live)
+        self.assertFalse(self.post("history", has_draft=True)["items"])
         self.assertNotIn("draft_result", before)
         self.assertNotIn("draft_version", before)
         database = self.app.pairing.with_name("results.sqlite3").read_bytes()
         for private in (workspace, body, note, job, info["id"]):
             self.assertNotIn(private.encode(), database)
         version = dict(case_id=1, version_id=info["id"])
+        follow = self.post("continue", source_id=job, text="核对已交答辩")["id"]
+        self.read(follow)
+        self.submit(follow, result="答辩内容已核对")
+        row, = self.client.get(handoff.BASE, headers={**self.headers, "X-Stella-History": "1"}).json()["items"]
+        self.assertEqual((row["id"], row["draft_source_id"], row["has_draft"]), (follow, job, True))
+        follow_detail = self.post("details", id=follow)
+        self.assertEqual(follow_detail.get("draft_source_id"), job)
+        self.assertNotIn("draft_result",follow_detail)
+        self.assertNotIn(job, str(self.post("saved",id=key)))
+        self.assertNotIn("local_drafts", row)
         self.assertTrue(self.post("pleading-save", id=job, **version)["saved"])
-        row, = self.post("history")["items"]
+        row, = self.post("history", has_draft=True)["items"]
         self.assertEqual(row["id"], key)
+        self.assertIs(row["has_draft"], True)
+        self.assertNotIn("draft_version", row)
         after = self.post("saved", id=key)
         self.assertEqual(after["draft_version"], version)
+        self.assertEqual(after["chat"][-1]["text"], "答辩内容已核对")
+        self.assertEqual(self.post("details", id=follow)["draft_version"], version)
         self.assertFalse(after.get("draft_temporary"))
         self.assertNotEqual(after["revision"], before["revision"])
         self.assertNotIn(note, str(after))
+
+    def test_temporary_followup_keeps_manually_saved_draft_but_never_the_draft_grant(self):
+        self.headers.update({"X-Stella-Retention":"temporary", "X-Stella-History":"1"})
+        job = self.start(["defence"], autosave=False)
+        self.read(job)
+        doc = self.finish(job, documents=[dict(kind="defence", text="本次临时文稿。")])
+        follow = self.post("continue", source_id=job, text="补充说明")["id"]
+        self.read(follow)
+        self.submit(follow, result="补充意见")
+        _, digest = self.editor_copy("defence", id=job, case_id=1, version_id=doc["id"])
+        saved = self.post("pleading-revise", id=job, case_id=1, version_id=doc["id"], local=True,
+                          replacement="defence", editor_sha256=digest, blob=base64.b64encode(sample("仅手改稿")).decode())
+        self.assertEqual(self.post("details", id=job)["local_drafts"], {"defence": saved["id"]})
+        for text in ("再次说明", "最后一问"):
+            follow = self.post("continue", source_id=follow, text=text)["id"]
+            self.assertNotIn("仅手改稿", str(self.read(follow)))
+            self.submit(follow, result="回复")
+            self.assertEqual(self.post("details",id=follow)["draft_version"], {"case_id":0, "version_id":saved["id"]})
+        row, = self.client.get(handoff.BASE, headers=self.headers).json()["items"]
+        self.assertEqual(row["draft_source_id"], job)
+        self.assertNotIn("local_drafts", row)
+        self.assertNotIn(saved["id"], str(row))
+        self.assertFalse(self.post("history")["items"])
+        self.app.enable(case_materials=False)
+        row, = self.client.get(handoff.BASE, headers=self.headers).json()["items"]
+        self.assertTrue(row["has_draft"])
+        self.assertNotIn("draft_source_id", row)
+        self.assertNotIn("draft_source_id",self.post("details",id=follow))
+        self.post("details", id=job, status=404)
 
     def test_draft_reorder_supplement_and_accept(self):
         key = self.start(["defence","challenge","list","folder"], priority=[self.pdf.name])

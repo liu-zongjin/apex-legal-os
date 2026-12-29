@@ -1018,9 +1018,9 @@ def render_page(content, request, *, workspace=False):
         content = content.replace('<html lang="zh-CN">',
             f'<html lang="zh-CN" data-phone-sync="lan" data-workspace="{workspace_id}" data-until="{until}"{named}>', 1)
         content = content.replace('</head>', (
-            '<link rel="stylesheet" href="/static/phone-offline.css?v=2">\n'
-            '  <script defer src="/static/phone-offline-ui.js?v=6"></script>\n'
-            '  <script defer src="/static/phone-offline.js?v=7"></script>\n</head>'), 1)
+            '<link rel="stylesheet" href="/static/phone-offline.css?v=3">\n'
+            '  <script defer src="/static/phone-offline-ui.js?v=7"></script>\n'
+            '  <script defer src="/static/phone-offline.js?v=9"></script>\n</head>'), 1)
         content = content.replace('</head>', '<style>#caseIntakePanel,#workbuddy-task-btn{display:none!important}</style></head>', 1)
     elif not is_direct_local_request(request):
         return content
@@ -1028,4 +1028,4 @@ def render_page(content, request, *, workspace=False):
         settings = ('<link rel="stylesheet" href="/static/phone-sync-settings.css?v=4">\n'
                     '  <script defer src="/static/phone-sync-settings.js?v=6"></script>\n  ')
         content = content.replace('<script defer src="/static/settings-accordion.js', settings + '<script defer src="/static/settings-accordion.js', 1)
-    return content.replace('</head>', '  <script defer src="/static/phone-sync-refresh.js?v=5"></script>\n</head>', 1)
+    return content.replace('</head>', '  <script defer src="/static/phone-sync-refresh.js?v=7"></script>\n</head>', 1)

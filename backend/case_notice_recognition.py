@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from . import ai_config
 from .ai_client import call_ai_with_fallback
@@ -963,7 +964,7 @@ def ocr_image_bytes(
             img = ImageOps.exif_transpose(source).convert("L")
         img = ImageOps.autocontrast(img)
         config = f"--psm {tesseract_psm}"
-        return pytesseract.image_to_string(img, lang="chi_sim+eng", config=config)
+        return pytesseract.image_to_string(img, lang="chi_sim+eng", config=config, timeout=25)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"图片 OCR 失败：{exc}")
 
@@ -1011,7 +1012,7 @@ def extract_pdf_notice_text(
             table_area = image.crop((int(width * 0.10), int(height * 0.10), int(width * 0.90), int(height * 0.45)))
             for variant, psm in ((image, 6), (top_area, 4), (top_area, 11), (table_area, 4), (table_area, 11)):
                 try:
-                    text = pytesseract.image_to_string(variant, lang="chi_sim+eng", config=f"--psm {psm}")
+                    text = pytesseract.image_to_string(variant, lang="chi_sim+eng", config=f"--psm {psm}", timeout=25)
                 except (OSError, RuntimeError):
                     continue
                 if text.strip():
@@ -1034,9 +1035,9 @@ async def extract_notice_upload_text(file: UploadFile, *, hearing: bool = False)
         }
     try:
         if suffix == ".pdf" or (file.content_type or "").lower().endswith("/pdf"):
-            text = extract_pdf_notice_text(data, **ocr_options)
+            text = await run_in_threadpool(extract_pdf_notice_text, data, **ocr_options)
         elif suffix in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"} or (file.content_type or "").lower().startswith("image/"):
-            text = clean_notice_text(ocr_image_bytes(data, **ocr_options))
+            text = await run_in_threadpool(ocr_image_bytes, data, **ocr_options)
         elif suffix in {".txt", ".text"}:
             text = data.decode("utf-8", errors="ignore")
         else:

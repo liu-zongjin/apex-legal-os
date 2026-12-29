@@ -682,7 +682,21 @@ function findNoteLocatorMatchForNote(locator, note, startIndex = 0, root = null)
   const selected = normalizeNoteLocatorText(note?.selected_text || '');
   const expected = normalizeNoteLocatorText(anchor?.quote || '') || selected;
   if (anchor && expected) {
+    const prefix = normalizeNoteLocatorText(anchor.prefix).slice(-64);
+    const suffix = normalizeNoteLocatorText(anchor.suffix).slice(0, 64);
+    if (noteQuoteReplaced(locator.normalized, expected, prefix, suffix, anchor.start)) return null;
     const direct = noteLocatorMatchFromIndexes(locator, anchor.start, anchor.end, expected);
+    // After a move the old offset might contain another copy of the phrase.
+    if (prefix || suffix) {
+      const context = prefix + expected + suffix;
+      if (direct && direct.startIndex >= prefix.length &&
+          locator.normalized.startsWith(context, direct.startIndex - prefix.length)) return direct;
+      const pos = locator.normalized.indexOf(context);
+      if (pos >= 0 && locator.normalized.indexOf(context, pos + 1) < 0) {
+        const start = pos + prefix.length;
+        return noteLocatorMatchFromIndexes(locator, start, start + expected.length, expected);
+      }
+    }
     if (direct) return direct;
 
     const blockIndex = Number(anchor.block_index);
@@ -696,21 +710,6 @@ function findNoteLocatorMatchForNote(locator, note, startIndex = 0, root = null)
       }
     }
 
-    const prefix = normalizeNoteLocatorText(anchor.prefix || '');
-    const suffix = normalizeNoteLocatorText(anchor.suffix || '');
-    const contextNeedle = `${prefix}${expected}${suffix}`;
-    if (contextNeedle) {
-      const contextStart = locator.normalized.indexOf(contextNeedle);
-      if (contextStart >= 0) {
-        const contextual = noteLocatorMatchFromIndexes(
-          locator,
-          contextStart + prefix.length,
-          contextStart + prefix.length + expected.length,
-          expected,
-        );
-        if (contextual) return contextual;
-      }
-    }
   }
   return findNoteLocatorMatch(locator, note?.selected_text || '', startIndex);
 }

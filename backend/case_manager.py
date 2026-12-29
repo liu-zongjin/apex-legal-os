@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .ai_client import call_ai_with_fallback
 from .ai_config import DEFAULT_AI_MODEL, effective_purpose_model
-from .case_recognition_agents import recognition_agent
+from .case_recognition_agents import wait_for_draft_ai, recognition_agent
 from .case_automation import (
     get_folder_binding,
     register_case_automation_routes,
@@ -1498,7 +1498,8 @@ def register_case_manager_routes(
     register_reminder_recognition_routes(
         app, extract_upload=extract_notice_upload_text, clean_text=clean_notice_text,
         parse_datetime=parse_notice_datetime, parse_date=parse_preservation_date,
-        extract_numbers=extract_notice_case_numbers, match_case=notice_matcher.by_case_numbers,
+        extract_numbers=extract_notice_case_numbers,
+        match_case=lambda numbers: notice_matcher.by_case_numbers(numbers, require_unique=True),
         merge_case=merge_matched_case_into_hearing, match_text=notice_matcher.by_source_text, call_ai=ai_call or call_ai_with_fallback,
         requested_model=lambda: effective_purpose_model("hearing_notice"),
     )
@@ -1533,7 +1534,9 @@ def register_case_manager_routes(
         ai_confidence = 0
         ai_error = ""
         try:
-            parsed, ai_model, ai_confidence = await enhance_hearing_notice_with_ai(combined, local_parsed, agent or ai_call)
+            parsed, ai_model, ai_confidence = await wait_for_draft_ai(
+                enhance_hearing_notice_with_ai(combined, local_parsed, agent or ai_call), combined, agent,
+            )
         except Exception as exc:
             if agent:
                 raise
@@ -1638,7 +1641,9 @@ def register_case_manager_routes(
         ai_confidence = 0
         ai_error = ""
         try:
-            parsed, ai_model, ai_confidence = await enhance_preservation_notice_with_ai(combined, local_parsed, agent)
+            parsed, ai_model, ai_confidence = await wait_for_draft_ai(
+                enhance_preservation_notice_with_ai(combined, local_parsed, agent), combined, agent,
+            )
         except Exception as exc:
             if agent:
                 raise

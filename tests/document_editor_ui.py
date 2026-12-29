@@ -198,10 +198,41 @@ def check_preview(page, editor, runtime):
     number.fill("2")
     number.press("Enter")
     check_page(2)
+    with page.expect_response("**/api/document-editor/print") as printed:
+        editor("#print").click()
+    assert printed.value.ok
+    assert printed.value.request.post_data_buffer == pdf.value.body()
+    assert printed.value.request.headers["x-preview-ticket"] == pdf.value.headers["x-preview-ticket"]
+    check_page(2)
+    # A backend restart changes the key while the editor and PDF remain live.
+    # Do not re-submit a rejected print. The next explicit export must render anew.
+    with patch("backend.document_editor._PREVIEW_KEY", b"rotated-test-key"):
+        with page.expect_response("**/api/document-editor/print") as rejected:
+            editor("#print").click()
+        assert rejected.value.status == 403
+        expect(editor("#progress")).to_contain_text("预览凭证已失效")
+    check_page(2)
     editor("#back").click()
     expect(editor("#proof")).to_be_hidden()
     expect(editor("#mount")).to_have_js_property("inert", False)
     assert sheet.get_attribute("src") is None
+    # File export must not navigate the editor iframe into a PDF viewer.
+    editor('.wr-quick [aria-label="文件"]').click()
+    with page.expect_response("**/api/document-editor/preview") as fresh, page.expect_download() as exported:
+        editor(".wr-file-menu button").filter(has_text="导出 PDF").click()
+    assert fresh.value.ok
+    assert exported.value.suggested_filename.endswith(".pdf")
+    assert exported.value.path().read_bytes() == fresh.value.body()
+    expect(editor(".docx-page").first).to_be_visible()
+    with page.expect_response("**/api/document-editor/print") as printed:
+        editor(".wr-print").click()
+    assert printed.value.ok
+    expect(editor("#mount")).to_have_js_property("inert", False)
+    expect(editor("#proof")).to_be_hidden()
+    with page.expect_response("**/api/document-editor/print") as printed:
+        editor(".wr-print").press("Control+p")
+    assert printed.value.ok
+    expect(editor("#mount")).to_have_js_property("inert", False)
     assert set(runtime.rglob("*.pdf")) == before
 
 
@@ -216,8 +247,8 @@ def exercise(engine, fixture, origin, launcher):
     original = fixture.app.runtime / draft["destination"] / file
     before = original.read_bytes()
     with sync_playwright() as p, patch("backend.document_preview_local.background_wps_available", return_value=False), \
-            patch("backend.document_preview_local.render_pdf",
-                                      return_value=(preview_pdf(), "WPS")) as render:
+            patch("backend.document_preview_local.render_editor_pdf",
+                  side_effect=lambda _, **view: (preview_pdf(), {"signature": view["expected"], "pages": 2})) as render:
         assert engine in ("chromium", "webkit")
         executable = os.getenv("STELLA_TEST_BROWSER_PATH") if engine == "webkit" else None
         if executable:
@@ -232,7 +263,8 @@ def exercise(engine, fixture, origin, launcher):
             requests, errors = [], []
             page.on("request", lambda request: requests.append(urlsplit(request.url).path))
             page.on("pageerror", lambda error: errors.append(str(error)))
-            page.on("download", lambda download: errors.append("unexpected download: " + download.suggested_filename))
+            downloads = []
+            page.on("download", lambda download: downloads.append(download.suggested_filename))
             page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
             page.route("https://example.invalid/v1/messages", lambda r: r.fulfill(json={"messages": []}))
             page.route("**/api/case-manager/case-lookup?*", lambda r: r.fulfill(
@@ -286,6 +318,11 @@ def exercise(engine, fixture, origin, launcher):
             result = el(".pl-area .pl-version .pl-result")
             action = result.get_by_text("在 Stella 编辑", exact=True)
             action.wait_for()
+            # Exercise the WKWebView attachment and print path on both engines.
+            # Never open an actual system dialog in automated tests.
+            page.add_init_script("""if (location.pathname === '/static/document-editor/index.html') {
+                Object.defineProperty(navigator, 'userAgent', {value: navigator.userAgent + ' LegalKB-NativeShell'});
+            }""")
             assert not any(path.endswith("/pleading-editor") for path in requests)
             with page.expect_response("**/pleading-editor") as copy:
                 action.click()
@@ -293,8 +330,11 @@ def exercise(engine, fixture, origin, launcher):
             expect(pages).to_contain_text("请核对合同及签收记录。", timeout=20000)
             expect(editor("#current")).to_contain_text("版本 1")
             render.assert_not_called()
-            check_preview(page, editor, fixture.app.runtime)
-            render.assert_called_once()
+            with patch("backend.document_preview_local.print_preview", return_value=False) as panel:
+                check_preview(page, editor, fixture.app.runtime)
+                assert panel.call_count == 3
+            assert len(downloads) == 1 and downloads[0].endswith(".pdf")
+            assert render.call_count == 2
             assert original.read_bytes() == before
             pages.get_by_text("请核对合同及签收记录。").first.click()
             page.keyboard.insert_text("已核验")
@@ -324,6 +364,22 @@ def exercise(engine, fixture, origin, launcher):
             expect(el(".pl-area .pl-scroll button")).to_contain_text(["版本 2", "初稿"])
             expect(el(".pl-area .pl-scroll button").first).to_contain_text(next(iter(saved["documents"].values()))["title"])
             assert len(fixture.post("pleading-history", case_id=1)["items"]) == 2
+            # Opening a version from the card must send those exact bytes to Stella.
+            selector = result.locator(".pl-version-trigger")
+            options = result.locator(".pl-version-choice .cx-option")
+            selector.click()
+            options.filter(has_text="版本 1").click()
+            expect(selector).to_have_text("版本 1")
+            with page.expect_response("**/pleading-editor") as earlier:
+                action.click()
+            assert earlier.value.ok and earlier.value.body() == before
+            expect(editor("#current")).to_contain_text("版本 1")
+            expect(pages).not_to_contain_text("已核验")
+            editor("#close").click()
+            check_closed()
+            selector.click()
+            options.filter(has_text="版本 2").click()
+            expect(selector).to_have_text("版本 2")
             # The paragraph assistant is independent of whole-document revision.
             # Hand the edited copy to the original AI, without submitting a task.
             action.click()
@@ -353,6 +409,7 @@ def exercise(engine, fixture, origin, launcher):
                 "/api/document-editor/page/1", "/api/document-editor/page/2"]
             assert "/api/document-editor/wps" not in requests
             assert not launcher.called and not fixture.no_ai.called
+            assert len(downloads) == 1, downloads
             assert not errors, errors
             print(engine, "document editor passed")
         finally:

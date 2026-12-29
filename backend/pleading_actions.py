@@ -131,6 +131,7 @@ def submit(task, arguments, runtime, db, agent, lock, tasks, grant):
             else:
                 task["draft_result"] = info
                 report = "请补充关键信息。" if info["question"] else "起草方案已就绪。"
+            task["draft_turn"] = tasks.conversation_turn(task)
             tasks.finish(task,"done",report)
             if info.get("review_key"):
                 # Keep only the existing live workspace and authorizations. The
@@ -223,14 +224,32 @@ def local(operation, body, runtime, db, agent, lock, tasks, grant, *, embedded=N
         with lock:
             current_temporary()
 
+    def record_draft():
+        if tasks.results:
+            tasks.results.completed(task)
+        if agent == "WorkBuddy":
+            # A follow-up has its own short-lived handoff. Keep only the
+            # published reference after the original draft grant expires.
+            from .task_results import snapshot
+            from .workbuddy_activity import _digest
+            key = _digest(task["id"])
+            for follow in tasks.items.values():
+                if (follow.get("history_key") == key and follow.get("_owner", "") == owner
+                        and follow["state"] != "cancelled" and follow["token"] == task["token"]):
+                    follow["draft_version"] = snapshot(task)["draft_version"]
+                    follow.pop("draft_temporary", None)
+                    follow["draft_turn"] = task.get("draft_turn", 0)
+                    tasks.checkpoint(follow["id"])
+                    if tasks.results and not task.get("keep") and follow.get("keep"):
+                        tasks.results.checkpoint(follow)
+
     def remember_saved(saved):
         with lock:
             current_temporary()
             task.update(draft_info=saved, draft_result=view(saved),
                         result="已保存到本机文稿。" if saved.get("local") else "已存入案件工作成果。")
             task.pop("draft_temp", None)
-            if tasks.results:
-                tasks.results.completed(task)
+            record_draft()
 
     try:
         if operation=="download":
@@ -288,8 +307,7 @@ def local(operation, body, runtime, db, agent, lock, tasks, grant, *, embedded=N
                     copies = task.setdefault("local_drafts", {})
                     copies.pop(action["replacement"], None)
                     copies[action["replacement"]] = saved["id"]
-                    if tasks.results:
-                        tasks.results.completed(task)
+                    record_draft()
                 return view(saved)
             with TemporaryDirectory(prefix="stella-revision-") as temp:
                 staged = Path(temp).resolve()

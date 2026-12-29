@@ -2,6 +2,7 @@
 // temporary DOCX. The original URLs and element attributes never enter its XML.
 const localImage = /^\/api\/article-images\/article-\d+-[0-9a-f]{32}\.(?:png|jpg|webp|gif)$/;
 const maxBytes = 12 * 1024 ** 2;
+const maxImages = 150;
 const localHost = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const namespaces = 'http://schemas.openxmlformats.org/';
 const relNs = namespaces + 'officeDocument/2006/relationships';
@@ -112,7 +113,12 @@ function imageRun(number, id, name, {width, height}) {
   </wp:inline></w:drawing></w:r>`;
 }
 
-const equal = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+function equal(a, b) {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 export async function articleImages(root, parts, addRelation, bounds, imageSources) {
   const inert = document.implementation.createHTMLDocument('');
@@ -121,7 +127,7 @@ export async function articleImages(root, parts, addRelation, bounds, imageSourc
   // Bound preview work for scans and avoid a timeout per image when disconnected.
   const deadline = Date.now() + 10000;
   let placeholders = 0, remaining = 16 * 1024 ** 2;
-  if (images.length > 150) throw Error('本文图片超过 150 张，暂不支持编辑。关闭编辑器可返回阅读页。');
+  if (images.length > maxImages) throw Error('本文图片超过 150 张，暂不支持编辑。关闭编辑器可返回阅读页。');
   if (images.length) {
     const key = '[Content_Types].xml';
     const types = new TextDecoder().decode(parts[key]);
@@ -196,13 +202,17 @@ export async function articleImages(root, parts, addRelation, bounds, imageSourc
 
   // Call only on explicit save, before serializing the restored HTML tree.
   async function upload(node, articleId) {
+    let changed = false;
     for (const img of node.querySelectorAll('img')) {
       const item = pending.get(img);
       if (!item) continue;
       if (!/^[1-9]\d*$/.test(String(articleId))) throw Error('请先创建文章，再插入图片。');
       const {bytes, ext} = item;
-      const cache = uploaded.get(articleId) || [];
-      let url = cache.find(entry => equal(entry.bytes, bytes))?.url;
+      // Repeated saves and the two revision projections share URLs. Retaining
+      // every uploaded binary here would also keep deleted images in memory.
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      const key = articleId + ':' + String.fromCharCode(...new Uint8Array(hash));
+      let url = uploaded.get(key);
       if (!url) {
         const body = new FormData();
         const type = 'image/' + (ext === 'jpg' ? 'jpeg' : ext);
@@ -210,13 +220,16 @@ export async function articleImages(root, parts, addRelation, bounds, imageSourc
         const result = await localRequest(`/api/articles/${articleId}/images`, {method:'POST', body}, 45000);
         url = result.url;
         if (!localImage.test(url)) throw Error('文章图片上传结果无效。');
-        cache.push({bytes, url});
-        uploaded.set(articleId, cache);
       }
+      uploaded.delete(key);
+      uploaded.set(key, url);
+      if (uploaded.size > maxImages * 2) uploaded.delete(uploaded.keys().next().value);
       img.setAttribute('src', url);
       img.setAttribute('data-original', url);
       pending.delete(img);
+      changed = true;
     }
+    return changed;
   }
   return {drawing, restore, upload, placeholders};
 }

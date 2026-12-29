@@ -6,7 +6,7 @@
   <script defer src="/static/apex-windows-updates.js?v=20261130source"></script>
   <script defer src="/static/apex-windows-statistics.js?v=2026112102"></script>
   <meta charset="UTF-8" />
-  <script data-accent-only src="/static/color-theme.js?v=9"></script>
+  <script data-accent-only src="/static/color-theme.js?v=10"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
@@ -24,7 +24,7 @@
   <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon-precomposed.png?v=stella-20261007" />
   <link rel="icon" type="image/png" sizes="192x192" href="/app-icon-192.png?v=stella-20261007" />
   <link rel="manifest" href="/manifest.webmanifest?v=stella-20261007" />
-  <link rel="stylesheet" href="/static/style.min.css?v=327ec7920a35be5b" />
+  <link rel="stylesheet" href="/static/style.min.css?v=31a7341f4dcd7681" />
   <link rel="stylesheet" href="/static/apex-attachment-preview.css?v=9441b49f41a850a3" />
   <script defer src="/static/apex-attachment-preview.js?v=8c066ba92bb345b4"></script>
   <link rel="stylesheet" href="/static/work-sidebar.css?v=e617003a5e90e9c2" />
@@ -228,7 +228,7 @@
     .cause-dict-empty { color: #9a948d; font-size: 12.5px; padding: 12px; text-align: center; }
   </style>
   <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=4069aedb52d7d507">
   <link rel="stylesheet" href="/static/apex-reorder.css?v=d7a2fa910630102f">
   <script defer src="/static/apex-reorder.js?v=bdfdd42548991657"></script>
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
@@ -237,10 +237,10 @@
   <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
   <script defer src="/static/mobile-brand.js?v=3"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
-<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
+<script src="/static/apex-downloads.js?v=658707e71fc0ce71"></script>
 <meta name="stella-system-messages" content="https://stella-admin.pages.dev/v1/messages">
 <link rel="stylesheet" href="/static/apex-system-messages.css?v=2026121301">
-<script src="/static/apex-system-messages.js?v=f2923576361c4469" defer></script>
+<script src="/static/apex-system-messages.js?v=9865915b2df3e295" defer></script>
 <link rel="stylesheet" href="/static/apex-appearance.css?v=2026102003">
 <script src="/static/apex-appearance.js?v=20261203contract-review" defer></script>
   <link rel="stylesheet" href="/static/apex-case-record-editor.css?v=2026102108">
@@ -3768,7 +3768,7 @@
   <script src="/static/apex-feature-loader.js?v=dc8ea47c0f303b73"></script>
   <script src="/static/ask-reasoning-slider.js?v=20261217depth1"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=996d702145f5fdb6">
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=ff799e0b54e3c5ce">
   <script defer src="/static/ai-task-center.js?v=d273b79babc6d772"></script>
   <link rel="stylesheet" href="/static/task-center-settings.css?v=e828d92ba82f4f6b">
   <link rel="stylesheet" href="/static/task-pin-settings.css?v=0c49589bc7ec2cca">
@@ -3779,12 +3779,12 @@
   <script defer src="/static/task-model-settings.js?v=e61f11db84bd3446"></script>
   <script defer src="/static/task-pleading-settings.js?v=835416839ed80e0f"></script>
   <script defer src="/static/task-center-settings.js?v=1f61159f3f6bd3a9"></script>
-  <script defer src="/static/workbuddy-settings.js?v=c613fd9ec46a5d25"></script>
+  <script defer src="/static/workbuddy-settings.js?v=2d8f739f3a5d3081"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=23919b05e46894be"></script>
+  <script src="/static/app-bootstrap.js?v=f6ea9437c72ef698"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=770bee2d6eac7d66"></script>
-  <script src="/static/sidebar-directory.js?v=71207cd5fb2a5a5d"></script>
+  <script src="/static/sidebar-directory.js?v=9b18cdccd02dd05a"></script>
   <script defer src="/static/vendor/gsap-3.12.7.min.js"></script>
   <script defer src="/static/work-sidebar.js?v=a0987d176c03d162"></script>
   <script src="/static/apex-performance.js?v=080313742de866ec"></script>
@@ -3803,7 +3803,7 @@
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell && document.documentElement.dataset.phoneSync !== 'lan') {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=658', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=667', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

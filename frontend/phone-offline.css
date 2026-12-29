@@ -168,6 +168,7 @@ html[data-offline-shell] #phone-offline-view .apex-close-icon::after { transform
 #phone-offline-view :is(.po-help, small, dt, .po-caption, #po-queue, #po-cases) { color: var(--po-muted); font-size: 13px; }
 #phone-offline-view :is(.po-help, dt, .po-caption) { margin-top: 14px; }
 #phone-offline-view :is(.po-caption, [data-page=pending] > .po-help, .po-collect, #po-message:not(:empty)) { margin-bottom: var(--po-gap); }
+#phone-offline-view #po-connection a { color: var(--po-link); font-weight: 600; }
 #phone-offline-view .po-between { justify-content: space-between; }
 #phone-offline-view .po-search {
   flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; background: var(--po-card); color: var(--po-muted);

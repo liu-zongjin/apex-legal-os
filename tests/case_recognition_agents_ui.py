@@ -10,6 +10,70 @@ FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
 ORIGIN = "http://127.0.0.1:17650"
 
 
+def check_notice_waits(page, toggle):
+    # Resolve even aborted requests to exercise late callbacks during a retry.
+    page.evaluate("""() => {
+        const originalFetch = window.fetch;
+        window.noticeQueue = [];
+        noticeQueue.restore = () => { window.fetch = originalFetch; delete window.noticeQueue; };
+        window.fetch = (url, options) => {
+            if (!String(url).endsWith('/recognize')) return originalFetch(url, options);
+            return new Promise(resolve => noticeQueue.push({
+                signal: options.signal,
+                finish(item) {
+                    resolve(new Response(JSON.stringify({item, ai:{used:true}}),
+                        {headers:{'Content-Type':'application/json'}}));
+                    return new Promise(done => requestAnimationFrame(done));
+                }
+            }));
+        };
+    }""")
+    source = page.locator(".reminder-notice textarea")
+    run = page.locator(".notice-run")
+    stop = page.locator(".notice-stop")
+    for kind, name in [("todos", "todo_title"), ("appeals", "appeal_type"),
+                       ("hearings", "location"), ("preservations", "asset_content")]:
+        page.evaluate("kind => openEditor(kind)", kind)
+        field = page.locator(f'#drawerBody [name="{name}"]').first
+        field.fill("人工填写")
+        source.fill("匿名通知")
+        expect(stop).to_be_hidden()
+        run.click()
+        expect(stop).to_have_text("停止等待")
+        expect(toggle).to_be_disabled()
+        assert not page.evaluate("noticeQueue[0].signal.aborted")
+        stop.click()
+        assert page.evaluate("noticeQueue[0].signal.aborted")
+        expect(source).to_have_value("匿名通知")
+        expect(field).to_have_value("人工填写")
+        expect(stop).to_be_hidden()
+        expect(toggle).to_be_enabled()
+        run.click()
+        page.evaluate("name => noticeQueue.shift().finish({[name]:'旧结果'})", name)
+        expect(run).to_be_disabled()
+        expect(toggle).to_be_disabled()
+        expect(stop).to_be_visible()
+        expect(field).to_have_value("人工填写")
+        page.evaluate("name => noticeQueue.shift().finish({[name]:'新结果'})", name)
+        expect(field).to_have_value("新结果")
+        expect(stop).to_be_hidden()
+        run.click()
+        page.locator(".notice-clear").click()
+        assert page.evaluate("noticeQueue[0].signal.aborted")
+        page.evaluate("name => noticeQueue.shift().finish({[name]:'已清空'})", name)
+        expect(source).to_have_value("")
+        expect(field).to_have_value("新结果")
+        expect(run).to_be_enabled()
+        expect(toggle).to_be_enabled()
+        expect(stop).to_be_hidden()
+        source.fill("关闭前的通知")
+        run.click()
+        page.locator("#drawerCloseButton").click()
+        assert page.evaluate("noticeQueue[0].signal.aborted")
+        page.evaluate("name => noticeQueue.shift().finish({[name]:'已关闭'})", name)
+    page.evaluate("noticeQueue.restore()")
+
+
 def run(browser, width, appearance):
     flags = {"workbuddy": False, "codex": False, "kimi": False}
     sent, errors, jumps = [], [], []
@@ -133,6 +197,7 @@ def run(browser, width, appearance):
     expect(toggle).to_be_enabled()
     expect(title).to_have_value("保留人工修改")
     expect(page.locator("#reminderNoticeResult")).to_contain_text("已保留")
+    check_notice_waits(page, toggle)
 
     # Local file preview never submits the message. The footer uses the current, edited draft.
     page.evaluate("openManualJudicialImport()")

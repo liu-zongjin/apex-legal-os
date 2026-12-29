@@ -66,7 +66,7 @@ class DocumentEditorTests(unittest.TestCase):
                         {**self.headers, "X-Forwarded-For": "127.0.0.1"}):
             for path in ("fonts", "fonts/0"):
                 self.check(self.client.get(self.base + path, headers=headers), 403)
-            for path in ("preview", "wps", "word", "page/1", "layout-check"):
+            for path in ("preview", "wps", "word", "page/1", "layout-check", "print"):
                 self.check(self.client.post(self.base + path, content=self.blob, headers=headers), 403)
         self.check(self.client.post(self.base + "wps", content=self.blob, headers={"X-Stella-Tasks": "1"}), 403)
         with TestClient(self.app, base_url=self.origin, client=("192.0.2.1", 50123)) as remote:
@@ -242,6 +242,36 @@ class DocumentEditorTests(unittest.TestCase):
             result = self.client.get(self.base + "fonts", headers=self.headers)
             self.assertEqual(result.json(), {"fonts": [], "office_apps": ["word", "wps"]})
 
+    def test_editor_print_is_office_independent_and_checks_pagination(self):
+        from backend import editor_paper
+
+        with fitz.open() as document:
+            document.new_page()
+            pdf = document.tobytes()
+        info = {"signature": "a" * 64, "pages": 1}
+        paint = self.mock(editor_paper, "render_paper", return_value=(pdf, info))
+        headers = {**self.headers, "X-Stella-Paper": "article", "X-Stella-Expected": info["signature"],
+                   "X-Stella-Display": "all-markup", "X-Stella-Markup": '{"insertions":{"mark":"bold"}}'}
+        def request(blob=None, **values):
+            return self.client.post(self.base + "preview", content=blob or self.blob, headers={**headers, **values})
+
+        for key, bad in [("Paper", "other"), ("Expected", "a"), ("Display", "wrong"), ("Markup", "[]")]:
+            self.check(request(**{"X-Stella-" + key: bad}), 422)
+        self.check(request(b"broken"), 422)
+        paint.assert_not_called()
+        response = request()
+        self.check(response, 200)
+        self.assertEqual(response.content, pdf)
+        self.assertEqual(response.headers["x-preview-engine"], "Stella")
+        self.assertEqual(response.headers["x-preview-ticket"], editor._ticket(pdf))
+        self.assertEqual(response.headers["x-stella-signature"], headers["X-Stella-Expected"])
+        paint.assert_called_once_with(self.blob, article=True, display="all-markup",
+                                      markup={"insertions": {"mark": "bold"}})
+        self.check(request(**{"X-Stella-Expected": "b" * 64}), 422)
+        info["pages"] = 2
+        self.check(request(), 422)
+        self.pdf.assert_not_called()
+
     def test_snapshot_uses_binary_body_and_reports_engine(self):
         result = self.client.post(self.base + "preview", content=self.blob, headers=self.headers)
         self.check(result, 200)
@@ -312,6 +342,23 @@ class DocumentEditorTests(unittest.TestCase):
         self.pdf.assert_called_once_with(self.blob)
         self.open.assert_not_called()
 
+    def test_print_panel_uses_only_the_verified_preview_and_prevents_duplicates(self):
+        pdf, headers = self.preview_page_request()
+        self.mock(preview, "sys", new=SimpleNamespace(platform="darwin"))
+        launch = self.mock(preview, "run_desktop", return_value=SimpleNamespace(stdout=b"cancelled\n"))
+        with preview._PRINT_PANEL:
+            self.check(self.client.post(self.base + "print", content=pdf, headers=headers), 422)
+        launch.assert_not_called()
+        for answer in ("cancelled", "submitted"):
+            launch.return_value.stdout = answer.encode() + b"\n"
+            result = self.client.post(self.base + "print", content=pdf, headers=headers)
+            self.check(result, 200)
+            self.assertEqual(result.json(), {"submitted": answer == "submitted"})
+            self.assertEqual(launch.call_args.kwargs["input"], pdf)
+            self.assertEqual(launch.call_args.args[0][:4], ["/usr/bin/osascript", "-l", "JavaScript", "-e"])
+        self.assertEqual(launch.call_count, 2)
+        self.pdf.assert_called_once_with(self.blob)
+
     def test_page_rejects_a_changed_or_unauthorized_pdf_before_parsing(self):
         pdf, headers = self.preview_page_request()
         page = self.mock(preview.renderer, "_page", side_effect=AssertionError("untrusted PDF reached parser"))
@@ -323,14 +370,16 @@ class DocumentEditorTests(unittest.TestCase):
             (pdf, {**headers, "Origin": "https://example.invalid"}, 403),
             (pdf, {**headers, "Content-Length": str(len(pdf) + 1)}, 400),
         ):
-            for path in ("page/1", "layout-check"):
+            for path in ("page/1", "layout-check", "print"):
                 result = self.client.post(self.base + path, content=content, headers=request_headers)
                 self.check(result, status)
         self.mock(editor, "_PREVIEW_KEY", new=b"new process")
-        self.check(self.client.post(self.base + "page/1", content=pdf, headers=headers), 403)
+        for path in ("page/1", "print"):
+            self.check(self.client.post(self.base + path, content=pdf, headers=headers), 403)
         self.mock(editor, "MAX_PDF", new=8)
-        for content in (pdf, iter((b"123", b"456789"))):
-            self.check(self.client.post(self.base + "page/1", content=content, headers=headers), 413)
+        for path in ("page/1", "print"):
+            for content in (pdf, iter((b"123", b"456789"))):
+                self.check(self.client.post(self.base + path, content=content, headers=headers), 413)
         page.assert_not_called()
 
     def test_page_rejects_invalid_numbers_damaged_and_unrenderable_output(self):

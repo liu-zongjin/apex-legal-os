@@ -623,7 +623,7 @@ async function regenerateArticleSummary(articleId, tabId, button) {
 }
 
 // 标签页正文编辑
-async function openEditBodyModalInTab(tabId) {
+async function openEditBodyModalInTab(tabId, reloadPosition) {
   const tab = tabState.tabs.find(item => item.id === tabId && item.type === TAB_TYPES.ARTICLE);
   const articleId = Number(tab?.data?.articleId || 0);
   if (!tab || !articleId) return;
@@ -645,6 +645,7 @@ async function openEditBodyModalInTab(tabId) {
 
   if (tabState.activeTabId !== tabId) return false;
   const returnContext = _createBodyEditorReturnContext('tab', tabId, articleId);
+  returnContext.reloadPosition = reloadPosition;
   return enableEditBody(article, returnContext);
 }
 

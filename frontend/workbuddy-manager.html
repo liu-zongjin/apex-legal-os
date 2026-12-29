@@ -2,15 +2,19 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=4069aedb52d7d507">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>AI扩展任务中心</title>
-  <link rel="stylesheet" href="/static/style.min.css?v=78a4bcae5c1fa444">
+  <link rel="stylesheet" href="/static/style.min.css?v=31a7341f4dcd7681">
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/settings-return.css?v=3">
   <link rel="stylesheet" href="/static/workbuddy-entry.css?v=1ae5a31c86bdeea4">
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=996d702145f5fdb6">
-  <script src="/static/color-theme.js?v=9"></script>
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=ff799e0b54e3c5ce">
+  <link rel="stylesheet" href="/static/dot-grid-loader.css?v=2">
+  <script defer src="/static/dot-grid-loader.js?v=3"></script>
+  <link rel="stylesheet" href="/static/ima-search.css?v=093ec31fc0d855b1">
+  <link rel="stylesheet" href="/static/ima-settings.css?v=b81ba5afc36e72de">
+  <script src="/static/color-theme.js?v=10"></script>
   <script defer src="/static/settings-return.js?v=2"></script>
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
   <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
@@ -24,19 +28,21 @@
   <script defer src="/static/app-source/ai-word-export.js?v=1069c94874db4189"></script>
   <script defer src="/static/filing-review.js?v=d93d8b66e7e70c98"></script>
   <script defer src="/static/task-workspace-pins.js?v=52209435d6bbe3e0"></script>
-  <script defer src="/static/task-workspace.js?v=8cdc79957f2a0058"></script>
+  <script defer src="/static/task-workspace.js?v=4b5ff0a150b597a7"></script>
   <link rel="stylesheet" href="/static/task-progress.css?v=cd738ea81ae89c7a">
   <script defer src="/static/task-progress.js?v=f54f8eb905f7d38a"></script>
   <script defer src="/static/case-task-results.js?v=ec5898b4352836f4"></script>
-  <link rel="stylesheet" href="/static/pleading-composer.css?v=a33ff6ccf25728b6">
+  <link rel="stylesheet" href="/static/pleading-composer.css?v=2a7dacad8ac00626">
   <script defer src="/static/pleading-goals.js?v=6c741bd01ea60a8d"></script>
   <script defer src="/static/pleading-plan.js?v=cb435ae9e663e4ac"></script>
-  <script defer src="/static/pleading-composer.js?v=5890c5e84d81d0c9"></script>
+  <script defer src="/static/pleading-composer.js?v=61b43f914074103e"></script>
   <script defer src="/static/harness-tasks.js?v=1fccee8de522f46f"></script>
   <script defer src="/static/task-model-settings.js?v=e61f11db84bd3446"></script>
-  <script defer src="/static/workbuddy-tasks.js?v=926e87c8fd066066"></script>
+  <script defer src="/static/workbuddy-tasks.js?v=c5407ad21a0f123b"></script>
+  <script defer src="/static/ima-search.js?v=63c3b590cac59aac"></script>
+  <script defer src="/static/ima-settings.js?v=f157f52d7c08f557"></script>
   <script defer src="/static/workbuddy-guide.js?v=86130897956aceb3"></script>
-  <script defer src="/static/workbuddy-settings.js?v=c613fd9ec46a5d25"></script>
+  <script defer src="/static/workbuddy-settings.js?v=2d8f739f3a5d3081"></script>
   <link rel="stylesheet" href="/static/apex-reorder.css?v=d7a2fa910630102f">
   <script defer src="/static/apex-reorder.js?v=bdfdd42548991657"></script>
   <script defer src="/static/mobile-layout.js?v=2026122701" data-page="workbuddy-manager" data-sheet="centers"></script>
@@ -227,6 +233,7 @@
                 <span>本机速览</span>
                 <button type="button" class="wb-link" data-preview="today" aria-controls="wb-preview">今日安排</button>
                 <button type="button" class="wb-link" data-preview="recent" aria-controls="wb-preview">最近收录</button>
+                <button type="button" id="wb-ima" class="wb-link" hidden aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1q2-1 3-1M12 6q5-3 10-1v5M12 6v14M21 15a3.5 3.5 0 1 1-7 0a3.5 3.5 0 0 1 7 0m-1 2.5L23 21"/></svg>ima 检索</button>
               </div>
             </div>
             <div id="wb-preview" class="wb-sheet" hidden></div>
@@ -360,16 +367,6 @@
           </div>
           <p data-wb-feedback role="status" hidden></p>
           <p class="wb-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h12v12H9zM15 6V3H3v12h3"/></svg>已有草稿？点操作旁的复制按钮，保留原来的内容。</p>
-          <section id="wb-recent" aria-labelledby="wb-recent-title" hidden>
-            <header class="workbuddy-access-head">
-              <h3 id="wb-recent-title">最近任务</h3>
-              <button class="wb-link" id="wb-refresh-tasks" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6"/></svg>刷新任务</button>
-              <a href="#workbuddy-activity-title">任务与历史<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></a>
-            </header>
-            <div id="wb-task-list"></div>
-            <button class="wb-link" type="button" id="wb-more-tasks" hidden>在「任务与历史」中查看更多 ›</button>
-            <section id="wb-detail" tabindex="-1" aria-label="任务详情" hidden></section>
-          </section>
           <p class="wb-tips" id="wb-article-note" hidden>Stella 保留网页格式并核对引文。WorkBuddy 生成目录、摘要和待审核的关联知识，连接器在本机生成向量，无需配置 AI API。</p>
           <div class="wb-tips" id="wb-embedding" hidden>
             <div class="wb-setup">
@@ -404,6 +401,7 @@
         <section class="workbuddy-activity" aria-labelledby="workbuddy-activity-title" hidden>
           <header class="workbuddy-access-head wb-history-head">
             <h2 id="workbuddy-activity-title" tabindex="-1">任务与历史</h2>
+            <button type="button" class="wb-link" id="wb-all-conversations" hidden>查看全部对话<i class="wb-row-chevron" aria-hidden="true"></i></button>
             <div class="wb-history-case">
               <button type="button" id="wb-history-case" aria-controls="wb-history-case-panel" aria-expanded="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12a23 23 0 0 0 18 0M12 13v2"/></svg>
@@ -414,7 +412,7 @@
             </div>
             <div class="wb-search" role="search" aria-label="任务与历史">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
-              <input id="wb-history-search" type="text" aria-label="搜索操作明细" maxlength="160" autocomplete="off" spellcheck="false">
+              <input id="wb-history-search" type="text" aria-label="搜索任务与对话" maxlength="160" autocomplete="off" spellcheck="false">
               <button type="button" id="wb-history-clear" aria-label="清空搜索" hidden><i class="apex-close-icon apex-close-icon-sm" aria-hidden="true"></i></button>
             </div>
           </header>
@@ -423,11 +421,7 @@
             <div id="wb-history-case-menu"></div>
           </div>
           <div class="wb-history-bar">
-            <div id="wb-journal-tabs" class="wb-categories" role="group" aria-label="任务与历史分类">
-              <button type="button" value="all">任务对话</button>
-              <button type="button" value="saved">本机保存</button>
-              <button type="button" value="receipts">操作明细</button>
-            </div>
+            <button type="button" class="wb-history-tool" id="wb-log-back" hidden>返回任务列表</button>
             <div id="wb-task-states" class="wb-filter-options" role="group" aria-label="任务状态" hidden>
               <button type="button" value="all" aria-pressed="true">全部</button>
               <button type="button" value="pending" aria-pressed="false">待我处理</button>
@@ -442,6 +436,7 @@
               <button type="button" class="wb-history-tool" id="wb-history-filter" aria-expanded="false" aria-controls="wb-history-filters">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>筛选
               </button>
+              <button type="button" class="wb-history-tool" id="wb-log" title="查看操作步骤及只保留操作记录的任务">操作明细</button>
               <button type="button" class="wb-history-tool" id="workbuddy-refresh" aria-label="刷新记录" title="刷新记录">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6"/></svg>
               </button>
@@ -464,6 +459,10 @@
               </div>
             </div>
             <div id="wb-task-filters" hidden>
+              <div class="wb-filter-options" id="wb-task-content" role="group" aria-label="内容筛选">
+                <button type="button" id="wb-documents" aria-pressed="false">有文稿</button>
+                <button type="button" id="wb-saved-only" aria-pressed="false">仅看本机保存</button>
+              </div>
               <div class="wb-filter-options" id="wb-task-types" role="group" aria-label="任务类型"></div>
               <div class="wb-history-dates" role="group" aria-label="创建日期">
                 <span>创建日期</span>
@@ -476,6 +475,7 @@
           <div id="wb-applied" hidden>
             <span></span><button type="button" class="wb-link" id="wb-reset-filters">清除筛选</button>
           </div>
+          <div id="wb-matches" role="group" aria-label="匹配任务的智能体" hidden></div>
           <p id="workbuddy-activity-message" role="status"></p>
           <div id="wb-journal" role="region" hidden></div>
           <div id="wb-receipts">
@@ -487,6 +487,11 @@
             <button type="button" class="btn-secondary" id="workbuddy-next">下一页</button>
           </footer>
         </section>
+        <div id="wb-recent" class="wb-enhanced" hidden>
+          <div id="wb-task-list">
+            <section id="wb-detail" tabindex="-1" aria-label="任务详情" hidden></section>
+          </div>
+        </div>
         <section class="workbuddy-access" aria-labelledby="workbuddy-access-title" hidden>
           <header class="workbuddy-access-head">
             <h2 id="workbuddy-access-title" tabindex="-1">权限设置</h2>
@@ -702,7 +707,15 @@
       </div>
     </div>
   </main>
-  <dialog id="cx-confirm-full" aria-labelledby="cx-full-title" aria-describedby="cx-full-task cx-full-risk cx-full-scope">
+  <dialog id="wb-confirm-switch" class="wb-confirm-action" aria-labelledby="wb-switch-title" aria-describedby="wb-switch-risk">
+    <h3 id="wb-switch-title"></h3>
+    <p id="wb-switch-risk">切换后，当前智能体未发送的追问和追问附件将被清除。</p>
+    <form method="dialog" class="wb-compose-tools">
+      <button type="submit" value="cancel" class="btn-secondary" autofocus>保留追问</button>
+      <button type="submit" value="switch" class="btn-primary">放弃追问并切换</button>
+    </form>
+  </dialog>
+  <dialog id="cx-confirm-full" class="wb-confirm-action" aria-labelledby="cx-full-title" aria-describedby="cx-full-task cx-full-risk cx-full-scope">
     <h3 id="cx-full-title">允许本次任务完全访问？</h3>
     <p id="cx-full-task" class="wb-prompt"></p>
     <p id="cx-full-risk">本任务和后续追问将关闭 <span id="cx-full-agent">Codex</span> 文件与网络沙箱。命令可能无需逐次确认就能读取、修改或删除任务目录外的文件，并向外发送数据。系统和账号策略仍有效。</p>

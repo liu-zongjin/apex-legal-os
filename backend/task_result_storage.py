@@ -4,13 +4,15 @@ from datetime import date
 import hashlib
 import hmac
 import json
+import re
 import sqlite3
 
+from .task_results import IMA_TITLE
 from .workbuddy_tasks import _check
 
 
 def _conditions(owner, filters):
-    _check(isinstance(filters, dict) and filters.keys() <= {"from", "to", "case_id", "type"},
+    _check(isinstance(filters, dict) and filters.keys() <= {"from", "to", "case_id", "type", "ids"},
            "请核对清理条件。")
     where, args = ["owner=?"], [owner]
     for key, op in (("from", ">="), ("to", "<=")):
@@ -36,6 +38,13 @@ def _conditions(owner, filters):
         _check(isinstance(title, str) and 0 < len(title) <= 160, "请重新选择任务类型。")
         where.append("title=?")
         args.append(title)
+    if "ids" in filters:
+        ids = filters["ids"]
+        _check(filters.get("type") == IMA_TITLE and isinstance(ids, list) and 1 <= len(ids) <= 100
+               and all(isinstance(key, str) and re.fullmatch(r"[0-9a-f]{64}", key) for key in ids),
+               "请选择 1 至 100 条 ima 检索记录。")
+        where.append("id IN (" + ",".join("?" for _ in ids) + ")")
+        args.extend(ids)
     return " AND ".join(where), args
 
 
@@ -43,15 +52,21 @@ def manage(store, owner, token, body, active):
     """Called under the connector lock. Recheck both filters and exact revisions on confirmation."""
     op = body.get("op")
     _check(op in ("summary", "preview", "clear"), "请重新选择操作。")
-    filters = {} if op == "summary" else body.get("filters")
+    filters = body.get("filters", {}) if op == "summary" else body.get("filters")
+    if op == "summary":
+        _check(filters in ({}, {"type": IMA_TITLE}), "请核对统计范围。")
     where, args = _conditions(owner, filters)
     if not store.path.exists():
         _check(op != "clear", "记录已变化，请重新预览。", 409)
+        if op == "summary" and filters:
+            return dict(count=0, bytes=0, stars=0), set()
         return dict(count=0, bytes=0, stars=0, busy=0, cases=[], types=[]), set()
     with store.db() as db:
         if op == "summary":
-            row = db.execute("""SELECT COUNT(*),COALESCE(SUM(length(CAST(document AS BLOB))),0),
-                                COALESCE(SUM(star),0) FROM results WHERE owner=?""", (owner,)).fetchone()
+            row = db.execute(f"""SELECT COUNT(*),COALESCE(SUM(length(CAST(document AS BLOB))),0),
+                                 COALESCE(SUM(star),0) FROM results WHERE {where}""", args).fetchone()
+            if filters:
+                return dict(count=row[0], bytes=row[1], stars=row[2]), set()
             cases = db.execute("""SELECT COALESCE(json_extract(document,'$.case.case_id'),0) AS cid,
                                   MAX(json_extract(document,'$.case.title')) AS label
                                   FROM results WHERE owner=? GROUP BY cid ORDER BY MAX(created) DESC""", (owner,))

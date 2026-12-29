@@ -65,7 +65,7 @@
       const label=document.createElement('strong'),open=document.createElement('button');
       entry.className='stella-message'+(item.seen?'':' unread');
       label.textContent=item.title;
-      open.type='button';open.className='wb-link';open.textContent='查看最近任务 ↗';
+      open.type='button';open.className='wb-link';open.textContent='查看任务与历史 ↗';
       open.onclick=()=>{close();window.dispatchEvent(new CustomEvent('apex:workbuddy-show',{detail:{agent:item.agent}}));};
       summary.append(label);entry.append(summary,open);list.prepend(entry);
     }

@@ -7,6 +7,20 @@
   var accentOnly = document.currentScript && document.currentScript.hasAttribute('data-accent-only');
   var SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
 
+  // WebKit and Chromium may match :focus-visible on the first scripted
+  // focus after a reload. Keep input modality local to this document,
+  // independent of the persisted theme and other open tabs.
+  var root = document.documentElement;
+  function focusMode(mode) {
+    if (root.dataset.apexFocus !== mode) root.dataset.apexFocus = mode;
+  }
+  focusMode('passive');
+  window.addEventListener('keydown', function (event) {
+    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.key === 'Shift') return;
+    focusMode('keyboard');
+  }, true);
+  window.addEventListener('pointerdown', function () { focusMode('passive'); }, true);
+
   function normalize(theme) {
     return THEMES.indexOf(theme) !== -1 ? theme : 'red';
   }

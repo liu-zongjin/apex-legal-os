@@ -408,7 +408,7 @@ def exercise(engine, fixture, origin, launcher):
             el("#wb-draft-panel").filter(has_text="不含文书文件").get_by_text("长期保留",exact=True).click()
             assert el("#wb-period").inner_text()=="长期保留"
             el("#wb-copy-task").click()
-            el("#wb-prepare-status").filter(has_text="已复制").wait_for()
+            el("#wb-prepare-status").filter(has_text="已复制").wait_for(timeout=30000)
             task_id=el(".wb-task-row").first.get_attribute("data-id")
             assert fixture.post("details",id=task_id)["keep"]=="always"
             el(".wb-task-row").first.filter(has_text="进度已存本机").wait_for()
@@ -429,7 +429,7 @@ def exercise(engine, fixture, origin, launcher):
             plan_id=fixture.post("details",id=task_id)["saved_id"]
             assert fixture.post("saved",id=plan_id)["draft_result"]["plan"]=="建议先核实付款"
             assert all(not p.exists() for p in paths)
-            el("#wb-refresh-tasks").click()
+            el("#workbuddy-refresh").click()
             el(".wb-task-row").first.click()
             el(".pl-plan").fill("保留交货事实")
             el(".pl-result").get_by_text("带入方案",exact=False).click()
@@ -452,7 +452,7 @@ def exercise(engine, fixture, origin, launcher):
             el(".pl-materials summary").click()
             assert private.locator("input").is_checked()
             el("#wb-copy-task").click()
-            el("#wb-prepare-status").filter(has_text="已复制").wait_for()
+            el("#wb-prepare-status").filter(has_text="已复制").wait_for(timeout=30000)
             app.locator('.wb-task-row:not([data-id="'+task_id+'"])').first.wait_for()
             new_id=el(".wb-task-row").first.get_attribute("data-id")
             data=mcp("stella_read_task",task_id=new_id)
@@ -491,14 +491,17 @@ def exercise(engine, fixture, origin, launcher):
             path=fixture.app.runtime/saved["destination"]
             assert (path/"证据合集/01 原件.docx").is_file()
             assert Document(path/"二审答辩状.docx").sections[0].header.paragraphs[0].text=="模拟律所页眉"
-            el("#wb-refresh-tasks").click()
+            el("#workbuddy-refresh").click()
             el('.wb-task-row[data-id="'+new_id+'"]').click()
             el(".pl-result").get_by_text("下载全部",exact=True).wait_for()
+            el("#wb-detail").evaluate("e=>e.scrollIntoView({block:'center'})")
+            capture("recent-delivery")
             el("#wb-detail .wb-fullscreen").click()
             delivery=el("#wb-detail .pl-delivery")
             audit=el(".pl-result .pl-audit")
-            assert audit.locator("summary").first.is_visible()
-            assert not audit.evaluate("e=>e.open")
+            inspect=delivery.locator(".pl-menu-button").filter(has_text="待核事项")
+            assert inspect.is_visible() and audit.is_hidden() and inspect.get_attribute("aria-expanded")=="false"
+            assert inspect.get_attribute("aria-controls")==audit.get_attribute("id")
             assert el(".pl-result .pl-file-heading").get_by_text("在 Stella 编辑",exact=True).first.is_visible()
             assert not el(".pl-result").get_by_text("用手改稿另存新版",exact=True).first.is_visible()
             assert saved["destination"] not in el(".pl-result").inner_text()
@@ -513,7 +516,8 @@ def exercise(engine, fixture, origin, launcher):
             docrow.locator(".pl-download-status").get_by_text("打开文件夹",exact=True).wait_for()
             assert not downloads
             capture("delivery")
-            audit.locator("summary").first.click()
+            inspect.press("Enter")
+            assert inspect.get_attribute("aria-expanded")=="true" and audit.is_visible()
             assert "金额" in audit.inner_text() and "引文" in audit.inner_text()
             assert audit.inner_text().count("2,319.69元")==1
             assert "附件.docx" in audit.inner_text()
@@ -538,9 +542,10 @@ def exercise(engine, fixture, origin, launcher):
             capture("review-dark")
             page.emulate_media(color_scheme="light")
             page.set_viewport_size({"width":1440,"height":900})
-            audit.locator("summary").first.click()
+            inspect.press("Escape")
+            assert audit.is_hidden() and inspect.evaluate("e=>e===document.activeElement")
             el("#wb-detail .wb-fullscreen").click()
-            el(".pl-result summary").filter(has_text="更多文稿操作").click()
+            delivery.locator(".pl-menu-button").filter(has_text="更多文稿操作").click()
             assert saved["destination"] in el(".pl-result").inner_text()
             with page.expect_download() as download:
                 delivery.locator(".pl-row").filter(has_text="二审答辩状.docx").get_by_text("另行下载副本",exact=True).click()
@@ -548,7 +553,8 @@ def exercise(engine, fixture, origin, launcher):
             el(".pl-result summary").filter(has_text="查看依据").first.click()
             assert "交货记录" in el(".pl-result").inner_text() and "申请材料/附件.docx" in el(".pl-result").inner_text()
             capture("results")
-            el(".pl-result summary").filter(has_text="我方证据").click()
+            delivery.locator(".pl-menu-button").filter(has_text="我方证据").click()
+            assert delivery.locator(".pl-manage").is_hidden()
             evidence=el(".pl-result .pl-evidence")
             evidence.scroll_into_view_if_needed()
             grips=evidence.locator(".apex-reorder-grip")
@@ -565,6 +571,14 @@ def exercise(engine, fixture, origin, launcher):
             assert revised!=path and (revised/"证据合集/01 签收单.docx").is_file()
             assert "我方证据2" in Document(revised/"二审答辩状.docx").paragraphs[1].text
             assert "我方证据1" in Document(path/"二审答辩状.docx").paragraphs[1].text
+            # Re-entering edit from the journal must honor the visible selection in the live chat.
+            live_row=el(f'#wb-journal .wb-saved-row:has(.wb-record-toggle[data-id="{new_id}"])')
+            delivery.locator(".pl-version-trigger").filter(has_text="版本 2").click()
+            delivery.locator(".pl-version-choice .cx-option").filter(has_text="版本 1").click()
+            delivery.locator(".pl-version-trigger").filter(has_text="版本 1").wait_for()
+            live_row.locator(".wb-edit-draft").click()
+            delivery.locator(".pl-edit-document:focus").wait_for()
+            assert not live_row.locator(".wb-documents").count()
             page.evaluate("""()=>StellaOpenWorkBuddyDraft({kind:'case_workflow',workflow:'pleadings',caseId:1,
                         caseTitle:'甲公司与乙公司商品房销售合同纠纷（匿名示例）',paths:[]})""")
             el(".pl-history").click()
@@ -575,24 +589,150 @@ def exercise(engine, fixture, origin, launcher):
             el("#wb-request").fill("请写一份质证意见")
             assert history.get_by_text("下载全部",exact=True).is_visible()
             capture("history")
+            third=fixture.post("pleading-revise",case_id=1,version_id=revision.value.json()["id"],
+                               order=[item["id"] for item in saved["evidence"]])
+            assert third["version"]==3
+            follow_id=fixture.post("continue",source_id=new_id,text="说明修改依据")["id"]
+            fixture.read(follow_id)
+            fixture.submit(follow_id,result="根据证据调整了顺序。")
+            el("#workbuddy-refresh").click()
+            followed=el(f'#wb-journal .wb-saved-row:has(.wb-record-toggle[data-id="{follow_id}"])')
+            followed.locator(".wb-record-toggle").click()
+            delivery.locator(".pl-version-trigger").filter(has_text="版本 1").click()
+            assert "说明修改依据" in el("#wb-detail .cx-turn-output + .cx-user").inner_text()
+            delivery.locator(".pl-version-choice .cx-option").filter(has_text="版本 2").click()
+            delivery.locator(".pl-version-trigger").filter(has_text="版本 2").wait_for()
+            followed.locator(".wb-edit-draft").click()
+            delivery.locator(".pl-edit-document:focus").wait_for()
+            assert not followed.locator(".wb-documents").count()
             el('.wb-nav a[href="#workbuddy-activity-title"]').click()
-            el("#wb-journal-tabs").get_by_text("本机保存",exact=True).click()
+            el("#wb-history-filter").click()
+            el("#wb-saved-only").click()
+            el("#wb-history-filter").click()
+            plan_row=el(f'#wb-journal .wb-saved-row:has(.wb-record-toggle[data-id="{plan_id}"])')
+            plan_row.wait_for()
+            assert not plan_row.locator(".wb-edit-draft").count()
+            # The task has multiple Word files. Resolve its latest version first
+            # and leave the choice to the user, without opening the conversation.
+            saved_row=el(f'#wb-journal .wb-saved-row:has(.wb-record-toggle[data-id="{saved_id}"])')
+            with page.expect_request("**/api/workbuddy/tasks/pleading-load") as direct:
+                saved_row.locator(".wb-edit-draft").click()
+            assert direct.value.post_data_json==dict(version,latest=True)
+            saved_row.locator(".pl-version-trigger").filter(has_text="版本 3").wait_for()
+            edits=saved_row.locator(".pl-edit-document")
+            assert edits.count()>1 and edits.first.evaluate("e=>e===document.activeElement")
+            assert not page.locator("iframe[data-stella-editor]").count()
+            assert el(f"#wb-saved-{saved_id}").is_hidden()
+            saved_row.locator(".pl-version-trigger").click()
+            saved_row.locator(".pl-version-choice .cx-option").filter(has_text="版本 2").click()
+            saved_row.locator(".pl-version-trigger").filter(has_text="版本 2").wait_for()
+            saved_row.locator(".wb-edit-draft").click()
+            saved_row.locator(".pl-edit-document:focus").wait_for()
+            assert saved_row.locator(".pl-version-trigger").inner_text()=="版本 2"
+            saved_row.get_by_text("收起文稿",exact=True).click()
             el(f'#wb-journal .wb-record-toggle[data-id="{plan_id}"]').click()
             assert el(f"#wb-saved-{plan_id} .pl-plan").input_value()=="建议先核实付款"
-            el(f'#wb-journal .wb-record-toggle[data-id="{saved_id}"]').click()
-            archived=el(f"#wb-saved-{saved_id}")
-            archived.get_by_text("查看本案文稿",exact=True).wait_for()
-            assert not archived.locator(".pl-result").count()
             with page.expect_request("**/api/workbuddy/tasks/pleading-load") as opened:
-                archived.get_by_text("查看本案文稿",exact=True).click()
-            assert opened.value.post_data_json==dict(version,latest=True)
-            archived.get_by_text("版本 2 · 已存入本案",exact=True).wait_for()
+                el(f'#wb-journal .wb-record-toggle[data-id="{saved_id}"]').click()
+            assert opened.value.post_data_json==version
+            archived=el(f"#wb-saved-{saved_id}")
+            version_button=archived.locator(".pl-version-trigger")
+            version_button.filter(has_text="版本 1").click()
+            archived.locator(".pl-version-choice .cx-option").filter(has_text="版本 3").click()
+            version_button.filter(has_text="版本 3").wait_for()
             archived.get_by_text("下载全部",exact=True).wait_for()
-            el("#workbuddy-refresh").click()
-            archived.get_by_text("查看本案文稿",exact=True).wait_for()
-            assert el(f"#wb-saved-{plan_id} .pl-plan").input_value()=="建议先核实付款"
-            archived.get_by_text("查看本案文稿",exact=True).click()
+            quote=archived.locator(".pl-quote .wb-link")
+            quote.filter(has_text="选择要引用的文稿").click()
+            archived.locator(".pl-quote .cx-option").filter(has_text="二审答辩状").click()
+            quote.filter(has_text="版本 3").wait_for()
+            choices=archived.locator(".pl-version-choice .cx-option")
+            with page.expect_request("**/pleading-history") as versions:
+                version_button.click()
+            assert versions.value.post_data_json==dict(case_id=1,series=saved["series"],offset=0)
+            choices.first.wait_for()
+            assert choices.evaluate_all("rows=>rows.map(r=>r.firstChild.textContent.split(' · ')[0])")==["版本 3","版本 2","版本 1"]
+            assert "最新版" in choices.first.inner_text() and "交回版" in choices.last.inner_text()
+            assert choices.first.get_attribute("aria-pressed")=="true"
+            capture("version-list")
+            # A stale or temporarily unavailable version leaves the current card usable.
+            page.route("**/api/workbuddy/tasks/pleading-load",lambda r:r.fulfill(
+                status=409,json={"detail":"文稿目录暂不可用"}),times=1)
+            choices.last.click()
+            archived.locator(".pl-warning").filter(has_text="文稿目录暂不可用").wait_for()
+            assert version_button.inner_text()=="版本 3"
+            version_button.click()
+            choices.last.click()
+            version_button.filter(has_text="版本 1").wait_for()
+            version_button.press("Enter")
+            choices.last.wait_for()
+            assert choices.last.get_attribute("aria-pressed")=="true"
+            page.keyboard.press("ArrowUp")
+            with page.expect_request("**/pleading-load") as selected:
+                page.keyboard.press("Enter")
+            assert selected.value.post_data_json==dict(case_id=1,version_id=revision.value.json()["id"])
+            version_button.filter(has_text="版本 2").wait_for()
+            quote.filter(has_text="二审答辩状》· 版本 2").wait_for()
             response_row=archived.locator(".pl-file-heading").filter(has_text="二审答辩状.docx")
+            # A visible version selection takes precedence over the latest version.
+            saved_row.locator(".wb-edit-draft").click()
+            assert archived.locator(".pl-edit-document").first.evaluate("e=>e===document.activeElement")
+            assert version_button.inner_text()=="版本 2" and not saved_row.locator(".pl-edit-document").count()
+            # Switching to another row during the lazy editor import cancels the
+            # first click. The original row must remain usable when clicked again.
+            pending=[]
+            page.route("**/static/document-editor-host.js",lambda r:pending.append(r),times=1)
+            with page.expect_request("**/static/document-editor-host.js"):
+                response_row.locator(".pl-edit-document").click()
+            plan_row.locator(".wb-record-toggle").click()
+            pending.pop().continue_()
+            archived.locator(".pl-delivery:not([inert])").wait_for()
+            assert not page.locator("iframe[data-stella-editor]").count()
+            plan_row.locator(".wb-record-toggle").click()
+            with page.expect_response("**/pleading-editor") as opened_older:
+                response_row.locator(".pl-edit-document").click()
+            assert opened_older.value.ok and opened_older.value.body()==(revised/"二审答辩状.docx").read_bytes()
+            editor=page.frame_locator("iframe[data-stella-editor]").locator
+            editor("#mount .docx-page").first.wait_for(timeout=20000)
+            assert editor("#version").text_content()=="版本 2"
+            editor("#close").click()
+            page.locator("iframe[data-stella-editor]").wait_for(state="detached")
+            with page.expect_response("**/pleading-download") as selected_download:
+                response_row.get_by_text("下载文稿",exact=True).click()
+            assert selected_download.value.json()["destination"]==revision.value.json()["destination"]
+            for width in (390,960,1600):
+                page.set_viewport_size({"width":width,"height":900})
+                page.emulate_media(color_scheme="dark" if width==960 else "light")
+                for label in ("下载文稿","让 WorkBuddy 续改","在 Stella 编辑"):
+                    assert response_row.get_by_text(label,exact=True).is_visible(), (width,label)
+                assert response_row.evaluate("e=>e.scrollWidth<=e.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth+1")
+                version_button.click()
+                choices.first.wait_for()
+                assert choices.first.evaluate("e=>e.closest('.cx-options').scrollWidth<=e.closest('.cx-options').clientWidth+1 && document.documentElement.scrollWidth<=innerWidth+1")
+                capture("versions-"+str(width))
+                page.keyboard.press("Escape")
+                assert version_button.evaluate("e=>e===document.activeElement")
+                assert archived.evaluate("""e=>Math.abs(e.querySelector('.pl-delivery').clientWidth -
+                    e.querySelector('.wb-history-turns').clientWidth)<5""")
+                menu=archived.locator(".pl-file-menu")
+                assert menu.evaluate("""e=>{
+                    const buttons=[...e.children], wide=e.clientWidth>650;
+                    const rows=new Set(buttons.map(b=>b.getBoundingClientRect().top));
+                    return buttons.length===3 && rows.size===(wide?1:3) &&
+                           buttons.every(b=>b.scrollWidth<=b.clientWidth+1);
+                }"""),width
+                response_row.evaluate("e=>e.scrollIntoView({block:'center'})")
+                capture("saved-"+str(width))
+            saved_input=archived.locator(".wb-history-reply textarea")
+            saved_input.fill("先不发送的追问")
+            el("#workbuddy-refresh").click()
+            version_button.wait_for()
+            if version_button.inner_text()!="版本 2":
+                version_button.click()
+                choices.nth(1).click()
+            version_button.filter(has_text="版本 2").wait_for()
+            assert el(f"#wb-saved-{plan_id} .pl-plan").input_value()=="建议先核实付款"
+            assert saved_input.input_value()=="先不发送的追问"
+            saved_input.fill("")
             response_row.get_by_text("让 WorkBuddy 续改",exact=True).click()
             # A handoff must not silently discard the previous in-progress form.
             el("#wb-draft-choice").get_by_text("替换草稿",exact=True).click()
@@ -613,7 +753,7 @@ def exercise(engine, fixture, origin, launcher):
             mcp("stella_submit_task",task_id=job,result=json.dumps({"edits":[
                 {"paragraph":passage["id"],"old":"该笔货款","new":"本笔货款"}]}))
             latest=fixture.post("pleading-load",latest=True,**version)
-            assert latest["version"]==3
+            assert latest["version"]==4
             output=fixture.app.runtime/latest["destination"]/"二审答辩状.docx"
             assert "本笔货款" in Document(output).paragraphs[1].text
             assert "该笔货款" in Document(revised/"二审答辩状.docx").paragraphs[1].text
@@ -636,17 +776,87 @@ def exercise(engine, fixture, origin, launcher):
             assert detached["saved"] and detached["local"] and detached["case_id"]==0
             page.reload()
             el("#wb-request").wait_for()
+            # A single local draft opens in the editor with no extra selection.
+            single=el(f'#wb-journal .wb-saved-row:has(.wb-record-toggle[data-id="{standalone_id}"])')
+            with page.expect_response("**/pleading-editor") as opened_local:
+                single.locator(".wb-edit-draft").click()
+            assert opened_local.value.ok and opened_local.value.request.post_data_json==dict(
+                case_id=0,version_id=detached["id"],kind="defence")
+            editor("#mount .docx-page").filter(has_text="独立文稿").first.wait_for(timeout=20000)
+            editor("#close").click()
+            page.locator("iframe[data-stella-editor]").wait_for(state="detached")
             page.evaluate("""()=>StellaOpenWorkBuddyDraft({kind:'case_workflow',workflow:'pleadings',paths:[]})""")
             el(".pl-history").filter(has_text="本机文稿").click()
             el(".pl-area .pl-scroll button").filter(has_text="民事答辩状").first.click()
             local_card=el(".pl-area .pl-version .pl-result")
-            local_card.get_by_text("版本 1 · 已存到本机",exact=True).wait_for()
+            local_card.locator(".pl-version-trigger").filter(has_text="版本 1").click()
+            local_card.locator(".cx-option").filter(has_text="最新版").wait_for()
+            capture("local-versions")
+            page.keyboard.press("Escape")
+            assert "已存到本机" in local_card.inner_text()
             assert not local_card.get_by_text("补充证据",exact=True).count()
             local_card.get_by_text("让 WorkBuddy 续改",exact=True).click()
             el(".pl-rewrite-file").filter(has_text="已存到本机").wait_for()
             page.set_viewport_size({"width":390,"height":844})
             assert el("#wb-compose").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
             capture("local-rewrite")
+            # Saving one file from a temporary batch must not hide the others,
+            # or reopen the original temporary file instead of the edited copy.
+            with patch.dict(fixture.headers,{"X-Stella-Materials":"originals-v1","X-Stella-Retention":"temporary"}):
+                batch_id=fixture.prepare("custom",text="起草两份测试文稿",options=json.dumps(
+                    dict(pleadings=dict(items=[dict(kind="defence"),dict(kind="response")]))))
+            mcp("stella_read_task",task_id=batch_id)
+            mcp("stella_submit_task",task_id=batch_id,result=json.dumps({"documents":[
+                dict(kind="defence",text="请核验交付地点。"),dict(kind="response",text="核验数量。")]}))
+            batch=fixture.post("details",id=batch_id)
+            assert not batch.get("saved_id") and not batch["draft_result"]["saved"]
+            page.set_viewport_size({"width":1440,"height":900})
+            page.reload()
+            temporary=el(f'#wb-journal .wb-saved-row:has(.wb-record-toggle[data-id="{batch_id}"])')
+            temporary.locator(".wb-edit-draft").click()
+            primary=temporary.locator(".pl-file-heading").filter(has_text="民事答辩状.docx")
+            primary.locator(".pl-edit-document").click()
+            first_page=editor("#mount .docx-page").first
+            first_page.get_by_text("请核验交付地点。").first.click(timeout=20000)
+            page.keyboard.insert_text("手改标记")
+            editor("#dirty").filter(has_text="未保存").wait_for()
+            with page.expect_response("**/pleading-revise") as local_save:
+                editor("#save").click()
+            assert local_save.value.ok and local_save.value.json()["local"]
+            editor("#dirty").filter(has_text="已保存").wait_for()
+            editor("#close").click()
+            page.locator("iframe[data-stella-editor]").wait_for(state="detached")
+            assert temporary.locator(".pl-edit-document").count()==2
+            local_id=local_save.value.json()["id"]
+            assert fixture.post("details",id=batch_id)["local_drafts"]=={"defence":local_id}
+            page.reload()
+            temporary.locator(".wb-edit-draft").click()
+            temporary.locator(".pl-edit-document").nth(1).wait_for()
+            assert temporary.locator(".pl-edit-document").count()==2
+            assert temporary.locator(".pl-file-heading").filter(has_text="二审答辩状.docx").locator(".pl-edit-document").count()==1
+            with page.expect_response("**/pleading-editor") as reopened:
+                primary.locator(".pl-edit-document").click()
+            assert reopened.value.request.post_data_json==dict(case_id=0,version_id=local_id,kind="defence")
+            first_page.filter(has_text="手改标记").wait_for(timeout=20000)
+            editor("#close").click()
+            page.locator("iframe[data-stella-editor]").wait_for(state="detached")
+            # WorkBuddy follow-ups keep the unsaved sibling available only
+            # through the original, still-live task.
+            again=fixture.post("continue",source_id=batch_id,text="这两份文书有何区别？")["id"]
+            fixture.read(again)
+            fixture.submit(again,result="两份文书的审级不同。")
+            page.reload()
+            el(f'#wb-journal .wb-record-toggle[data-id="{again}"]').click()
+            assert "这两份文书有何区别" in el("#wb-detail .cx-turn-output + .cx-user").inner_text()
+            delivery_group=el("#wb-detail .cx-turn-output")
+            delivery_group.locator(".pl-edit-document").nth(1).wait_for()
+            assert delivery_group.locator(".pl-version-trigger").count()==1
+            with page.expect_response("**/pleading-editor") as sibling:
+                delivery_group.locator(".pl-file-heading").filter(has_text="二审答辩状.docx").locator(".pl-edit-document").click()
+            assert sibling.value.request.post_data_json["id"]==batch_id
+            first_page.filter(has_text="核验数量").wait_for(timeout=20000)
+            editor("#close").click()
+            page.locator("iframe[data-stella-editor]").wait_for(state="detached")
             assert not launcher.called
             assert not failures,failures
             print(engine,"pleadings passed")

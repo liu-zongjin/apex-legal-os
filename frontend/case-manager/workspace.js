@@ -633,7 +633,7 @@ async function initOfflineSupport() {
   if (phoneLan) return;
   if ('serviceWorker' in navigator && window.isSecureContext &&
       !/LegalKB-NativeShell/.test(navigator.userAgent || '')) {
-    navigator.serviceWorker.register('/case-manager-sw.js?v=658', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/case-manager-sw.js?v=667', { updateViaCache: 'none' })
       .then(reg => { if (reg && reg.update) return reg.update(); })
       .catch(() => {});
   }
@@ -1048,22 +1048,32 @@ function parseDateLoose(v) {
   const date = new Date(text.length === 10 ? `${text}T00:00:00` : text);
   return Number.isNaN(date.getTime()) ? null : date;
 }
-async function fetchWithTimeout(url, options = {}, timeoutMs = 0) {
-  if (!timeoutMs || typeof AbortController === 'undefined') return fetch(url, options);
+async function fetchWithTimeout(url, options = {}, timeoutMs = 0, read = null) {
+  // Fetch resolves at the headers. Keep the same deadline through body reads.
+  const request = async init => {
+    const response = await fetch(url, init);
+    return read ? read(response) : response;
+  };
+  if (!timeoutMs || typeof AbortController === 'undefined') return request(options);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const abort = () => controller.abort();
+  if (options.signal?.aborted) abort();
+  else options.signal?.addEventListener('abort', abort, {once: true});
+  const timer = setTimeout(abort, timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await request({ ...options, signal: controller.signal });
   } catch (error) {
-    if (error?.name === 'AbortError' || /aborted/i.test(String(error?.message || ''))) {
+    if (options.signal?.aborted || error?.kind) throw error;
+    if (controller.signal.aborted || error?.name === 'AbortError' || /aborted/i.test(String(error?.message || ''))) {
       throw Object.assign(new Error('请求等待超时'), { kind: 'timeout', cause: error });
     }
     throw Object.assign(new Error(error?.message || '当前无法连接服务器'), { kind: 'offline', cause: error });
   } finally {
     clearTimeout(timer);
+    options.signal?.removeEventListener('abort', abort);
   }
 }
-function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
+function caseManagerApiTimeout(method, isCaseManagerRead, url = '', body = null) {
   const path = String(url);
   if (method === 'POST' && /\/series\/\d+\/ai-review$/.test(path)) return 65000;
   if (path.includes('/api/case-manager/contacts/ai-split')) return 3 * 60 * 1000;
@@ -1079,7 +1089,10 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   if (path.includes('/api/case-manager/calendar/')) return 120000;
   // The batch commits before the optional calendar bridge finishes syncing all groups.
   if (method === 'POST' && path === '/api/case-manager/preservations/batch') return 0;
-  if (/\/api\/case-manager\/(hearings|preservations|todos|appeals)\/recognize/.test(path)) return 3 * 60 * 1000;
+  if (/\/api\/case-manager\/(hearings|preservations|todos|appeals)\/recognize/.test(path)) {
+    if (body?.has('files')) return 3 * 60 * 1000;
+    return String(body?.get('text') || '').length > 1000 ? 75000 : 30000;
+  }
   if (path.includes('/api/case-manager/opponents/recognize')) return 3 * 60 * 1000;
   if (path.includes('/documents/') && path.includes('/browser-download')) return 6 * 60 * 1000;
   // These requests are monitored by live byte progress; large bundles can exceed 30 seconds.
@@ -1092,7 +1105,7 @@ function caseManagerApiTimeout(method, isCaseManagerRead, url = '') {
   return state.offlineReady ? 6000 : 10000;
 }
 async function parseApiResponse(res) {
-  const text = await res.text().catch(() => '');
+  const text = await res.text();
   let data = {};
   if (text) {
     try {
@@ -1151,9 +1164,8 @@ async function api(url, options = {}) {
   }
   try {
     const timeoutMs = options.headers?.['X-Stella-Recognition-Agent'] ? 5 * 60 * 1000
-      : caseManagerApiTimeout(method, isCaseManagerRead, urlText);
-    const res = await fetchWithTimeout(url, options, timeoutMs);
-    const data = await parseApiResponse(res);
+      : caseManagerApiTimeout(method, isCaseManagerRead, urlText, options.body);
+    const data = await fetchWithTimeout(url, options, timeoutMs, parseApiResponse);
     noteCaseServerSuccess();
     return data;
   } catch (e) {

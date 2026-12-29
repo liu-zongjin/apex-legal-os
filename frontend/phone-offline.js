@@ -122,7 +122,7 @@
       // A suspended GET can block the new network for its entire timeout.
       // Let a submitted write finish and process its receipt exactly once.
       resumePending = true;
-      reading?.abort();
+      reading?.controller.abort();
     } else schedule();
   }
   // Zero means permanent. Timed grants exceed the browser's 32-bit timer range.
@@ -180,8 +180,10 @@
 
   async function request(path, item) {
     const controller = new AbortController();
-    if (!item) reading = controller;
-    const timeout = setTimeout(() => controller.abort(), item ? 95000 : path === 'index' ? 30000 : 5000);
+    if (!item) reading = {controller, startedAt: Date.now()};
+    // Keep the same budget after recovering. A slow but usable LAN can
+    // otherwise trigger a new disconnect at every periodic check.
+    const timeout = setTimeout(() => controller.abort(), item ? 95000 : path === 'index' ? 30000 : 15000);
     try {
       const response = await fetch('/api/phone-sync/' + path, {
         cache: 'no-store', credentials: 'same-origin', method: item ? 'POST' : 'GET',
@@ -350,13 +352,19 @@
     await transaction(({pending}) => {
       for (const op of pending) { op.blocked = false; op.retryAt = 0; }
     });
-    schedule();
+    resume();
   }
 
   window.StellaOffline = {
     add, retry, remove, rename, revoke, disconnected,
     get offline() { return !model.connected; },
-    changed(areas, status) {
+    changed(areas, status, retryStartedAt = 0) {
+      // Replace only reads older than the successful retry. A newer check
+      // is already on the recovered network. Writes always keep their receipt.
+      if (!model.connected && reading && reading.startedAt < retryStartedAt &&
+          status?.enabled && status.workspace === workspace) {
+        return resume();
+      }
       void updateGrant(status).catch(() => schedule());
       if (areas.includes('cases')) refreshIndex = true;
       if (refreshIndex || !model.connected) schedule(400);

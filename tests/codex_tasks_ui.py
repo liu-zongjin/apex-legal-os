@@ -85,21 +85,20 @@ def check(browser, session, mock, engine):
             return route.fulfill(json={"binding":"fixture","access":"agent_read_v1"})
         if path == "/api/case-manager/cases/1/local-files/list":
             return route.fulfill(json={"items":[{"path":"答辩状.docx","name":"答辩状.docx","ai_supported":True}]})
-        if req.method == "GET" and path in recent and req.headers.get("x-stella-recent") == "1":
-            return route.fulfill(json=recent[path])
+        if req.method == "GET" and path in recent:
+            if req.headers.get("x-stella-recent") == "1":
+                return route.fulfill(json=recent[path])
+            if req.headers.get("x-stella-history") == "1":
+                return route.fulfill(json={"items":recent[path]["items"]})
+        if path.endswith("/tasks/history") and path[:-8] in recent:
+            entries = [item for item in recent[path[:-8]]["past"] if item.get("archived")]
+            return route.fulfill(json={"items":entries,"next_offset":None})
         if checkpoint and path in ("/api/codex/tasks/details", "/api/codex/tasks/saved"):
             if req.post_data_json.get("id")==checkpoint["id"]:
                 if path.endswith("/details"):
                     assert req.post_data_json.get("past")
                     return route.fulfill(json={"steps":[]})
                 return route.fulfill(json=checkpoint)
-        if checkpoint and path=="/api/codex/tasks/history" and req.post_data_json.get("state")=="failed":
-            assert req.post_data_json.get("omit_active")
-            return route.fulfill(json={"items":[checkpoint]})
-        if recent and path == "/api/codex/tasks/details" and req.post_data_json.get("past"):
-            if req.post_data_json["id"] == expired[0]["id"]:
-                return route.fulfill(json={"steps":[dict(at=expired[0]["created_at"], label="领取 · 自定义任务",
-                                                         status="success", count="")]})
         if path == "/api/ai-task-center" or path.startswith(("/api/codex/", "/api/workbuddy/")):
             if path == "/api/workbuddy/open":
                 return route.fulfill(json={"opened":True})
@@ -263,7 +262,7 @@ def check(browser, session, mock, engine):
         assert el("#cx-models").is_hidden()
         assert not el('h1 .ai-marks').evaluate("e=>e.getAnimations().length")
         el('.wb-nav a[href="#wb-quick-title"]').click()
-        el('.wb-empty-tasks').wait_for(state="attached")
+        el('#workbuddy-activity-message').filter(has_text='还没有任务').wait_for(state='attached')
         assert el("#wb-grid").is_hidden()
         page.emulate_media(reduced_motion="no-preference")
         for width in (1440,1280,1024,920,850,768,600,390,320):
@@ -277,7 +276,7 @@ def check(browser, session, mock, engine):
                 const wait = () => new Promise(resolve => requestAnimationFrame(resolve));
                 const samples = [];
                 const selectors = ['.workbuddy-page-header','.wb-tools','#wb-toolbar','#wb-guidance',
-                    '.wb-enhanced > header','#wb-grid','#wb-task-list','.wb-nav','#wb-compose'];
+                    '.wb-enhanced > header','#wb-grid','.workbuddy-activity','.wb-nav','#wb-compose'];
                 const sample = () => {
                     const {top,height} = document.querySelector('.workbuddy-panel').getBoundingClientRect();
                     const row = [body.dataset.agent,top,height,...selectors.map(q=>document.querySelector(q)?.getBoundingClientRect().height)];
@@ -466,6 +465,8 @@ def check(browser, session, mock, engine):
         notice.locator("summary").click()
         notice.get_by_role("button").click()
         heading("codex")
+        el('#wb-journal .wb-row-action').filter(has_text="查看审批").wait_for()
+        el('.wb-nav a[href="#wb-quick-title"]').click()
         el('[data-preview="recent"]').click()
         el("#wb-preview").filter(has_text="测试文章").wait_for()
         el('[data-preview="recent"]').click()
@@ -540,6 +541,7 @@ def check(browser, session, mock, engine):
         assert "结束会话" in el("#wb-detail .cx-stop").get_attribute("title")
         el("#wb-detail button").filter(has_text="停止执行").click()
         el("#wb-detail").filter(has_text="已取消").wait_for()
+        el("#wb-detail").get_by_text("收起",exact=True).click()
         from docx import Document
         folder = session.runtime / "示例立案"
         folder.mkdir()
@@ -570,7 +572,7 @@ def check(browser, session, mock, engine):
         received = mock.responses.get(timeout=3)
         assert received["success"] and json.loads(received["contentItems"][0]["text"])["state"]=="review"
         mock.complete()
-        el("#wb-refresh-tasks").click()
+        el("#workbuddy-refresh").click()
         el(f'[data-id="{key}"]').click()
         preview = el(".cx-preview")
         preview.wait_for()
@@ -789,13 +791,16 @@ def check(browser, session, mock, engine):
         mock.tool("stella_submit_task",task_id=task["id"],result="回传结果 <i>纯文本</i>")
         assert mock.responses.get(timeout=3)["success"]
         mock.complete()
-        el("#wb-refresh-tasks").click()
+        el("#workbuddy-refresh").click()
+        # A different task was created outside the composer. Keep the open
+        # thread in place until the user finishes reading it.
+        el("#wb-detail").get_by_text("收起",exact=True).click()
         el(f'.wb-task-row[data-id="{task["id"]}"]').click()
         el(".cx-lines .wb-result").filter(has_text="回传结果 <i>纯文本</i>").wait_for()
         assert not el(".cx-lines .wb-result i").count()
         el('.wb-nav a[href="#workbuddy-activity-title"]').click()
-        tabs = el("#wb-journal-tabs")
-        assert tabs.locator("[aria-pressed=true]").inner_text()=="任务对话"
+        assert el("#wb-task-states [aria-pressed=true]").inner_text()=="全部"
+        assert el("#wb-journal-tabs").count()==0
         conversation = el("#wb-journal .wb-record-toggle").filter(has_text="核对期限")
         conversation.filter(has_text="继续对话").wait_for()
         if os.getenv("STELLA_UI_CAPTURE"):
@@ -815,7 +820,15 @@ def check(browser, session, mock, engine):
         assert el(".cx-reply textarea").input_value()=="继续核对，暂不发送"
         el('.cx-reply input[type=file]').set_input_files(
             {"name":"临时补充.txt", "mimeType":"text/plain", "buffer":b"draft only"})
-        el("#wb-detail .wb-history-back").click()
+        pending_history=[]
+        page.route("**/api/codex/tasks/history", lambda route:pending_history.append(route), times=1)
+        with page.expect_request("**/api/codex/tasks/history"):
+            el("#wb-detail .wb-history-back").click()
+        search=el("#wb-history-search")
+        search.focus()
+        pending_history.pop().continue_()
+        conversation.wait_for()
+        assert search.evaluate("e=>e===document.activeElement")
         el(f'#wb-journal .wb-record-toggle[data-id="{routed["id"]}"]').click()
         el("#wb-detail .wb-history-back").wait_for()
         assert not el(".cx-reply textarea").input_value()
@@ -828,7 +841,7 @@ def check(browser, session, mock, engine):
         el('.cx-reply input[type=file]').set_input_files([])
         el(".cx-reply textarea").fill("")
         el("#wb-detail .wb-history-back").click()
-        tabs.get_by_text("操作明细").click()
+        el("#wb-log").click()
         record = el('#workbuddy-activity-list .wb-record-toggle').filter(has_text="核对近期期限").filter(has_text="已交回")
         record.click()
         el(".wb-live-result").filter(has_text="核对期限").get_by_text("在 AI 增强查看",exact=True).wait_for()
@@ -862,7 +875,10 @@ def check(browser, session, mock, engine):
         el("#cx-bridge").filter(has_text="已开启").wait_for()
         assert not desktop_search(session)
         el('.wb-nav a[href="#workbuddy-activity-title"]').click()
-        el("#wb-journal-tabs button").filter(has_text="本机保存").click()
+        el("#wb-log-back").click()
+        el("#wb-history-filter").click()
+        el("#wb-saved-only").click()
+        el("#wb-history-filter").click()
         query = el("#wb-history-search")
         query.fill("测试文章回答")
         query.press("Enter")
@@ -900,18 +916,18 @@ def check(browser, session, mock, engine):
         assert len(desktop_search(session)) == 1
         el('#wb-journal button').filter(has_text="在 Codex 中继续").click()
         el('#wb-journal button').filter(has_text="原任务").click()
-        assert "这篇文章讲了啥" not in el('#wb-journal textarea').input_value()
-        assert "测试文章回答" in el('#wb-journal textarea').input_value()
+        assert "这篇文章讲了啥" not in el('#wb-journal textarea[readonly]').input_value()
+        assert "测试文章回答" in el('#wb-journal textarea[readonly]').input_value()
         el('#wb-journal button').filter(has_text="打开并准备交接").click()
         el('#wb-journal').filter(has_text="已预填的指令").wait_for()
         el('#wb-journal').evaluate("e=>e.scrollIntoView({block:'center'})")
         sizes("history")
         el('.ai-switch[data-agent=workbuddy]').click()
-        el('#wb-journal[aria-label="WorkBuddy · 本机保存"]').wait_for(state="attached")
+        el('#wb-journal[aria-label="WorkBuddy · 任务与历史"]').wait_for(state="attached")
         assert query.input_value()=="" and el("#wb-applied").is_hidden()
         assert not el('#wb-journal textarea').count()
         el('.ai-switch[data-agent=codex]').click()
-        el('#wb-journal[aria-label="Codex · 本机保存"]').wait_for(state="attached")
+        el('#wb-journal[aria-label="Codex · 任务与历史"]').wait_for(state="attached")
         assert query.input_value()=="" and el("#wb-applied").is_hidden()
 
         # Simulate expired sessions without advancing the clock of the running server.
@@ -926,22 +942,37 @@ def check(browser, session, mock, engine):
         recent["/api/codex/tasks"] = dict(items=[live], past=[dict(saved,past=True,archived=True,state="done"), *expired])
         recent["/api/workbuddy/tasks"] = dict(items=[], past=buddy)
         el('.wb-nav a[href="#wb-quick-title"]').click()
-        rows = el("#wb-task-list .wb-task-row")
-        more = el("#wb-more-tasks")
-        more.filter(has_text="任务与历史").wait_for()
-        codex_ids = [live["id"], saved["id"], *(row["id"] for row in expired[:6])]
+        rows = el("#wb-journal > .wb-saved-row > .wb-record-toggle")
+        assert el("#wb-more-tasks").count()==0
+        codex_ids = [live["id"], saved["id"]]
+        rows.first.wait_for()
+        assert rows.evaluate_all("rows=>rows.map(row=>row.dataset.id)") == [live["id"]]
+        assert el("#wb-history-search").is_hidden()
+        for width in (320,390,1440):
+            page.set_viewport_size({"width":width,"height":900})
+            assert el(".wb-latest-only").evaluate("e=>e.scrollWidth<=e.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth+1")
+            assert el("#wb-all-conversations").is_visible()
+            if os.getenv("STELLA_UI_CAPTURE"):
+                el(".wb-latest-only").evaluate("e=>e.scrollIntoView({block:'end'})")
+                shot(f"latest-{width}")
+        el("#wb-all-conversations").click()
+        rows.nth(1).wait_for()
         assert rows.evaluate_all("rows=>rows.map(row=>row.dataset.id)") == codex_ids
-        rows.nth(1).click()
-        el("#wb-detail").filter(has_text="测试文章回答").wait_for()
-        turns = el("#wb-detail .cx-lines").inner_text()
+        rows.nth(1).locator(".wb-row-action").filter(has_text="继续对话").click()
+        stored = el("#wb-saved-"+saved["id"])
+        stored.filter(has_text="测试文章回答").wait_for()
+        assert stored.locator(".wb-history-reply textarea").evaluate("e=>e===document.activeElement")
+        turns = stored.locator(".wb-history-turns").inner_text()
         assert turns.count("测试文章回答") == 1
         assert turns.index("测试文章回答") < turns.index("请简要说明依据") < turns.index("收到补充问题")
-        assert el("#wb-detail .cx-commentary").count() == 1
-        assert not el("#wb-detail .cx-commentary .wb-result-tools").count()
+        assert stored.locator(".cx-commentary").count() == 1
+        assert not stored.locator(".cx-commentary .wb-result-tools").count()
+        rows.nth(1).click()
         # A restart can replace an open task with its last authorized checkpoint.
         # Nothing below sends a second request or grants desktop access.
         rows.nth(0).click()
         record=live["record_id"]
+        el("#wb-detail .wb-history-back").wait_for()
         assert page.evaluate("sessionStorage.getItem('stella.tasks.codex.detail')")==record
         checkpoint.update(id=record+"f"*32,record_id=record,title="起草文书",kind="custom",drafting=True,
                           state="failed",interrupted=True,archived=True,draft_temporary=True,desktop=True,
@@ -949,16 +980,18 @@ def check(browser, session, mock, engine):
                           chat=[dict(who="codex",text="匿名中断前的消息")])
         original=recent["/api/codex/tasks"]
         recent["/api/codex/tasks"]=dict(items=[],past=[dict(checkpoint,past=True)])
-        el("#wb-refresh-tasks").click()
+        el("#workbuddy-refresh").click()
         rows.filter(has_text="已中断").wait_for()
         interrupted=el("#wb-detail")
         interrupted.filter(has_text="匿名中断前的消息").wait_for()
         interrupted.filter(has_text="这条对话未保存文书文件").wait_for()
         interrupted.get_by_text("复用起草要求",exact=True).wait_for()
-        assert not interrupted.locator(".cx-reply textarea:visible").count()
+        interrupted.locator(".wb-history-reply").filter(has_text="中断的操作不会重做").wait_for()
         assert "在 Codex 中继续" not in interrupted.inner_text()
+        rows.first.click()
+        el("#wb-journal .wb-history-turns").filter(has_text="匿名中断前的消息").wait_for()
+        assert interrupted.is_hidden() and rows.count()==1
         el('.wb-nav a[href="#workbuddy-activity-title"]').click()
-        el("#wb-journal-tabs").get_by_text("任务对话",exact=True).click()
         el('#wb-task-states button[value="failed"]').click()
         el(f'#wb-journal .wb-record-toggle[data-id="{checkpoint["id"]}"]').click()
         stored=el(f'#wb-saved-{checkpoint["id"]}')
@@ -968,30 +1001,57 @@ def check(browser, session, mock, engine):
         checkpoint.clear()
         recent["/api/codex/tasks"]=original
         el('.wb-nav a[href="#wb-quick-title"]').click()
-        more.wait_for()
-        rows.nth(2).click()
-        step = el("#wb-detail").get_by_text("领取 · 自定义任务", exact=True)
-        step.wait_for(state="attached")
-        if not step.is_visible():
-            el("#wb-detail .cx-tool-summary").click()
-        step.wait_for()
-        assert "测试文章回答" not in el("#wb-detail").text_content()
-        assert not el("#wb-detail .cx-reply textarea:visible").count()
-        # The macOS shell may switch agents before visibilitychange fires.
+        rows.first.wait_for()
+        assert rows.evaluate_all("rows=>rows.map(row=>row.dataset.id)") == [live["id"]]
+        el("#wb-all-conversations").click()
+        rows.nth(1).wait_for()
+        assert el("#wb-task-states button[value=all]").get_attribute("aria-pressed")=="true"
+        assert rows.evaluate_all("rows=>rows.map(row=>row.dataset.id)") == codex_ids
+        el('.wb-nav a[href="#wb-quick-title"]').click()
+        # An operation-only entry never becomes a conversation, even during an agent change.
+        rows.first.wait_for()
+        assert rows.count()==1
         el("body").evaluate("e=>Object.defineProperty(e.ownerDocument,'hidden',{value:true,configurable:true})")
         el('.ai-switch[data-agent=workbuddy]').click()
-        rows.filter(has_text="WorkBuddy 旧任务").first.wait_for()
-        assert rows.evaluate_all("rows=>rows.map(row=>row.dataset.id)") == [row["id"] for row in buddy]
-        assert more.is_hidden() and el("#wb-detail").is_hidden()
+        el("#workbuddy-activity-message").filter(has_text="还没有任务").wait_for()
+        assert not rows.count() and el("#wb-detail").is_hidden()
         el('.ai-switch[data-agent=codex]').click()
-        more.wait_for()
-        assert rows.evaluate_all("rows=>rows.map(row=>row.dataset.id)") == codex_ids
+        rows.first.wait_for()
+        assert rows.evaluate_all("rows=>rows.map(row=>row.dataset.id)") == [live["id"]]
         el("body").evaluate("e=>delete e.ownerDocument.hidden")
-        more.click()
-        el("#workbuddy-activity-title").wait_for()
-        assert el("#wb-journal-tabs [aria-pressed=true]").inner_text()=="操作明细"
+        el('.wb-nav a[href="#workbuddy-activity-title"]').click()
+        rows.nth(1).wait_for()
+        assert rows.evaluate_all("rows=>rows.map(row=>row.dataset.id)") == codex_ids
         assert el("#wb-recent").is_hidden()
         recent.clear()
+        # Reply with the saved-only filter without copying a prompt or changing threads.
+        page.set_viewport_size({"width":1600,"height":880})
+        el("#wb-history-filter").click()
+        el("#wb-saved-only").click()
+        el("#wb-history-filter").click()
+        query.fill("回传结果")
+        query.press("Enter")
+        record=el("#wb-journal .wb-record-toggle").filter(has_text="核对期限")
+        record.click()
+        composer=el("#wb-journal .wb-history-reply textarea")
+        composer.wait_for()
+        assert composer.evaluate("""e=>e.closest('.wb-sheet').clientWidth -
+                e.closest('.wb-sheet').querySelector('.wb-history-turns').clientWidth<45""")
+        composer.fill("请按时间顺序整理")
+        composer.dispatch_event("keydown",{"key":"Enter","isComposing":True})
+        composer.press("Shift+Enter")
+        assert composer.input_value()=="请按时间顺序整理\n"
+        composer.type("并标出最早的期限")
+        shot("inline-reply")
+        with page.expect_response("**/api/codex/tasks/continue") as sent:
+            composer.press("Enter")
+        assert sent.value.ok and sent.value.json()["id"]==task["id"], sent.value.text()
+        el("#wb-detail .cx-lines").filter(has_text="收到补充问题").wait_for()
+        assert "并标出最早的期限" in el("#wb-detail .cx-lines").inner_text()
+        el("#wb-detail .wb-history-back").click()
+        record.click()
+        el("#wb-journal .wb-history-turns").filter(has_text="收到补充问题").wait_for()
+        assert record.count()==1 and composer.input_value()==""
         el("#wb-pleadings").click()
         el("#wb-pleadings[aria-current=page]").wait_for()
         el(".pl-heading").wait_for()

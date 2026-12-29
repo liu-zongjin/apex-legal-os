@@ -1,0 +1,52 @@
+#mount .docx-editor__scroll-container[data-deletion-margin]{padding-right:clamp(150px,17vw,218px)}
+.wr-deletion-layer,.wr-deletion-page,.wr-deletion-lines,.wr-deletion-balloon{
+  position:absolute;top:0;left:0;box-sizing:border-box
+}
+.wr-deletion-layer{pointer-events:none;z-index:5}
+.wr-deletion-page{
+  color:var(--ink,var(--apex-text));font:13px/1.45 var(--apex-font-sans,sans-serif);
+  background:color-mix(in srgb,var(--apex-surface-solid) 78%,transparent);
+  box-shadow:inset 1px 0 var(--apex-border-subtle);pointer-events:none
+}
+.wr-deletion-lines{
+  left:auto;right:100%;fill:none;stroke:currentColor;stroke-width:.8;
+  stroke-dasharray:2 3;overflow:visible;pointer-events:none
+}
+.wr-deletion-balloon{
+  appearance:none;text-align:left;display:block;font:inherit;line-height:1.4;color:inherit;
+  width:100%;border:0;border-radius:0;background:transparent;padding:0 .65em;
+  max-height:var(--deletion-cap);overflow:hidden;cursor:pointer;pointer-events:auto;
+  box-shadow:inset 2px 0 var(--apex-text-secondary)
+}
+.wr-deletion-balloon strong{display:block;font-weight:600;color:var(--apex-text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wr-deletion-balloon span{display:block;overflow-wrap:anywhere;white-space:pre-wrap}
+.wr-deletion-balloon:is(:hover,:focus-visible){background:var(--kb-theme-soft);box-shadow:inset 2px 0 var(--kb-theme-primary)}
+.wr-deletion-page[data-dense] .wr-deletion-balloon{display:flex;gap:.4em}
+.wr-deletion-page[data-dense] strong{max-width:40%;flex:none}
+.wr-deletion-page[data-dense] span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.wr-deletion-leader{opacity:.38}
+.wr-deletion-leader[data-active]{stroke:var(--kb-theme-ink);opacity:1;stroke-width:1.4}
+.wr-deletion-nav{position:absolute;bottom:4px;width:100%;display:flex;align-items:center;justify-content:center;gap:4px;pointer-events:auto}
+.wr-deletion-nav button{background:var(--apex-surface-solid);border:1px solid var(--apex-border-subtle);border-radius:6px;color:inherit;font-size:16px;width:24px;cursor:pointer}
+.wr-deletion-nav button:disabled{opacity:.4}
+#stella-paper .wr-deletion-page{background:white;color:var(--apex-text)}
+#stella-paper .wr-deletion-balloon{max-height:none;overflow:visible;white-space:normal;font-size:12px}
+#stella-paper .wr-deletion-balloon :is(strong,span){max-width:none;white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible}
+#stella-paper .wr-deletion-page[data-dense] .wr-deletion-balloon{display:block;font-size:11px}
+#stella-paper .wr-deletion-page[data-dense] :is(strong,span){display:inline}
+#stella-paper .wr-deletion-page[data-dense] strong{margin-right:.5em}
+.wr-deletion-layer .wr-deletion-page:not([data-dense]) .wr-deletion-balloon span{
+  display:-webkit-box;-webkit-line-clamp:var(--deletion-lines);-webkit-box-orient:vertical;overflow:hidden
+}
+.wr-deletion-balloon time{display:block;font-size:.9em;font-weight:400;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+.wr-deletion-page[data-dense] time{display:inline;margin-inline-start:.3em}
+.wr-deletion-balloon[aria-current=true]{
+  background:var(--kb-theme-soft);color:var(--kb-theme-ink);box-shadow:inset 2px 0 var(--kb-theme-ink)
+}
+.wr-deletion-balloon[aria-current=true] strong{color:inherit}
+.wr-deletion-leader[data-current]{stroke:var(--kb-theme-ink);opacity:1;stroke-width:1.4}
+.wr-deletion-balloon:focus-visible,.wr-deletion-nav button:focus-visible{outline:2px solid var(--kb-theme-primary);outline-offset:-2px}
+.wr-deletion-page[data-narrow] .wr-deletion-nav{display:grid;grid-template-columns:1fr 1fr;gap:0 2px;bottom:2px;line-height:1}
+.wr-deletion-page[data-narrow] .wr-deletion-nav span{grid-row:1;grid-column:1/-1;text-align:center}
+.wr-deletion-page[data-narrow] .wr-deletion-nav button{width:100%;padding:0}
+.wr-deletion-page[data-narrow] .wr-deletion-balloon{padding-inline:.3em}

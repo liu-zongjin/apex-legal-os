@@ -506,12 +506,28 @@ class Tasks:
                 totals[number] = totals.get(number, 0) + 1
 
     @staticmethod
+    def conversation_turn(task):
+        # The initial request is outside chat. Tool progress can be evicted or
+        # archived separately, but each subsequent user message starts a turn.
+        return sum(line["who"] == "user" for line in task.get("chat", ()))
+
+    @staticmethod
     def view(task, detail=False):
         from .task_case_output import record_id
         info = {k: task[k] for k in ("id", "kind", "title", "state", "created_at")}
         info["record_id"] = task["history_key"][:32] if task.get("history_key") else record_id(task["id"])
+        if detail and "draft_turn" in task:
+            info["draft_turn"] = task["draft_turn"]
+        if detail and "context_only" in task:
+            info.update(context_only=task["context_only"], clipped=task["clipped"])
+            if task.get("draft_version"):
+                info["draft_version"] = task["draft_version"]
+            elif task.get("draft_temporary"):
+                info["draft_temporary"] = True
+            if not embedded_agent(task):
+                info.update(chat=task["chat"], revision=len(task["chat"]))
         if task.get("agent") == "harness":
-            for field in ("question", "goal", "usage", "queued", "context_only", "clipped"):
+            for field in ("question", "goal", "usage", "queued"):
                 if field == "goal" and task.get("pleading", {}).get("mode") == "plan":
                     continue  # Continuous execution starts only after the plan is confirmed.
                 if field in task:
@@ -557,6 +573,8 @@ class Tasks:
         info["remaining"] = max(0, int(task["expires"] - time.monotonic()))
         if task.get("keep"):
             info.update(keep=task["keep"], save_error=task.get("save_error",False))
+            if task.get("history_key") and task.get("saved_until"):
+                info["saved_until"] = task["saved_until"]
             if task.get("saved_id") and (not task.get("saved_until") or task["saved_until"] > time.time()):
                 info["saved_id"] = task["saved_id"]
             elif task.get("snapshot_id"):
@@ -572,6 +590,11 @@ class Tasks:
                 info["run_seconds"] = int(time.monotonic() - task["run_started"])
             if detail:
                 info["files_ready"] = list(task.get("outputs", {}))
+                if task.get("output_versions"):
+                    info["file_versions"] = [
+                        dict(turn=turn, filename=name, file_version=i)
+                        for (turn, name), batch in task["output_versions"].items()
+                        for i in range(1, len(batch)+1)]
                 info["chat"] = [dict(line) for line in task["chat"]]
                 info["approval"] = task.get("approval")
                 info["model"] = task.get("model", "")
@@ -582,6 +605,8 @@ class Tasks:
                 info["case_output"] = task["case_output"]
             info["layout"] = task.get("layout", "legal_standard")
             info.update({k: task[k] for k in ("prompt", "request", "case", "names", "draft", "result")})
+            if "opening_request" in task:
+                info["opening_request"] = task["opening_request"]
             if task.get("filing"):
                 from .workbuddy_filing import FILING_TYPES
                 info["filing_type"] = FILING_TYPES[task["filing"]["type"]]
@@ -679,7 +704,10 @@ class Tasks:
 
     def finish(self, task, state, result=""):
         task.pop("pleading", None)
+        task.pop("quoted_draft", None)
         if not embedded_agent(task):
+            if task.pop("continuation_prompt", None) and state == "done":
+                task["chat"].append(dict(who="workbuddy", text=result))
             task.setdefault("ended_at", time.time())
             task.pop("return_target", None)
             task.pop("workspace_inputs", None)
@@ -701,7 +729,11 @@ class Tasks:
             # The connector can disconnect between accepting delivery and turn/completed.
             self.results.checkpoint(task)
         if state == "cancelled":
+            task.pop("opening_request", None)
             task.update(request="", case=None, names=[], subject="", case_scope="", opened={})
+            if not embedded_agent(task):
+                for field in ("chat", "context_only", "draft_version", "draft_turn"):
+                    task.pop(field, None)
 
     def read(self, task, page, *, overview=False):
         followup = task["state"] == "done" and embedded_agent(task) and task.get("running")
@@ -747,7 +779,12 @@ class Tasks:
             if not isolated:
                 data.pop("attachments", None)
                 data["next_page"] = None
-        if task["case"] and not task.get("history_key"):
+        if not embedded_agent(task) and task.get("continuation_prompt"):
+            data["user_request"] = task["continuation_prompt"]
+            if task.get("quoted_draft"):
+                from .pleading_rewrite import draft_prompt
+                data["instruction"] += draft_prompt(task["id"], task["quoted_draft"])
+        elif task["case"] and "context_only" not in task:
             data["case"] = task["case"]
         if task.get("selected_articles"):
             data["instruction"] = "按用户要求概括本次所选文章的要点，附原文链接。仅限所选文章和附件。"

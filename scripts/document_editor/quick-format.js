@@ -1,4 +1,4 @@
-import {selectionLayer} from './word-selection.js';
+import {observeSelectionDrag,selectionLayer} from './word-selection.js';
 // Use the same five actions as the article reader. The document owns selection,
 // formatting and undo history, including ranges spanning multiple paragraphs.
 const tools = [
@@ -49,14 +49,28 @@ export function attachQuickFormat(editor, rewrite) {
     bar.append(button);
   }
   const overlay = selectionLayer(mount);
+  let dragging = false;
+  const stopObservingDrag = observeSelectionDrag(document, active => {
+    dragging = active;
+    if (active) hide();
+    else schedule();
+  });
+  const buttons = bar.querySelectorAll('[data-quick-format]');
   let frame = 0, displayed = null, dismissed = null, pin = null;
   function hide() {
-    bar.hidden = true;
+    if (!bar.hidden) bar.hidden = true;
     displayed = null;
   }
   function refresh() {
     frame = 0;
+    // The modal already pins and paints the editor's selection. Don't lay
+    // out the underlying page again when focus moves between its fields.
+    if (document.getElementById('word-ribbon')?.querySelector('.wr-dialog[open]')) {
+      overlay.clear();
+      return hide();
+    }
     overlay.paint();
+    if (dragging) return;
     if (mount.closest('[inert]') || (!mount.contains(document.activeElement) && !bar.contains(document.activeElement))) {
       return hide();
     }
@@ -69,15 +83,16 @@ export function attachQuickFormat(editor, rewrite) {
     if (!rect || rect.bottom < bounds.top || rect.top > bounds.bottom ||
         rect.left < bounds.left || rect.right > bounds.right) return hide();
     let enabled = !!rewrite;
-    for (const button of bar.querySelectorAll('[data-quick-format]')) {
+    for (const button of buttons) {
       const [active, command] = action(button.dataset.quickFormat, state.formatting);
-      button.setAttribute('aria-pressed', String(active));
-      button.disabled = !editor.can(command).ok;
+      if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
+      const disabled = !editor.can(command).ok;
+      if (button.disabled !== disabled) button.disabled = disabled;
       enabled ||= !button.disabled;
     }
     if (!enabled) return hide();
     displayed = state.selectionRange;
-    bar.hidden = false;
+    if (bar.hidden) bar.hidden = false;
     const {offsetWidth:width, offsetHeight:height} = bar;
     const left = Math.max(bounds.left + 8, Math.min(rect.left - width / 2, bounds.right - width - 8));
     // Shift+End can put the insertion point on the following line. Anchor
@@ -130,7 +145,7 @@ export function attachQuickFormat(editor, rewrite) {
     hide();
   }
   function onPointer(event) {
-    if (bar.contains(event.target)) return;
+    if (bar.contains(event.target) || event.target.closest('.wr-dialog')) return;
     if (mount.contains(event.target) || event.target.closest('#local-fonts')) dismissed = null;
     else dismiss();
   }
@@ -139,7 +154,11 @@ export function attachQuickFormat(editor, rewrite) {
     if (bar.contains(event.target)) editor.focus();
     dismiss();
   }
-  const offSelection = editor.on('selectionChange', schedule);
+  let hasRange = !editor.snapshot().selectionCollapsed;
+  const offSelection = editor.on('selectionChange', state => {
+    hasRange = !state.selectionCollapsed;
+    schedule();
+  });
   const offChange = editor.on('change', schedule);
   const events = new AbortController();
   const options = {capture:true, signal:events.signal};
@@ -147,11 +166,15 @@ export function attachQuickFormat(editor, rewrite) {
   document.addEventListener('focusin', schedule, options);
   document.addEventListener('pointerdown', onPointer, options);
   document.addEventListener('keydown', onKey, options);
-  mount.addEventListener('scroll', schedule, options);
+  mount.addEventListener('scroll', () => {
+    // With an ordinary insertion caret there's no floating UI to reposition.
+    if (hasRange || displayed || mount.hasAttribute('data-text-selection') || !document.getSelection()?.isCollapsed) schedule();
+  }, options);
   window.addEventListener('resize', schedule, options);
   schedule();
   return () => {
     events.abort();
+    stopObservingDrag();
     offSelection();
     offChange();
     release();

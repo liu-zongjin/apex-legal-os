@@ -429,6 +429,15 @@ body.dark-mode .body-editor-shortcuts { background: rgba(24, 30, 39, .98); }
   display: none !important;
 }
 .body-editor-modal > iframe[data-stella-editor][data-loading] { visibility: hidden; }
+
+/* Keep the live frame mounted so the selection, undo history and drafts survive focus mode. */
+#edit-body-modal.open:not(.record-editor):has(iframe[data-stella-editor][data-editor-focus]:not([hidden])),
+#tab-content-area:has(> .tab-page.active > iframe[data-stella-editor][data-editor-focus]:not([hidden])) {
+  inset: 0 !important;
+  z-index: 10020 !important;
+  padding: 0 !important;
+  transition: none;
+}
 .article-word-loading {
   display: flex;
   margin: auto;

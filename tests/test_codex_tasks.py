@@ -118,7 +118,7 @@ class CodexTests(unittest.TestCase):
         self.assertNotIn(self.server.email, r.text)
 
     def post(self, operation, status=200, **kwargs):
-        r = self.client.post("/api/codex/tasks/"+operation,headers=self.headers,json=dict(id=self.key,**kwargs))
+        r = self.client.post("/api/codex/tasks/"+operation,headers=self.headers,json={"id":self.key,**kwargs})
         self.assertEqual(r.status_code,status,r.text)
         return r.json()
 
@@ -606,6 +606,34 @@ class CodexTests(unittest.TestCase):
         download = self.client.post("/api/codex/tasks/download", headers=self.headers, json={"id":self.key,"filename":"结果.xlsx"})
         self.assertEqual(download.content, b"fixture")
         self.assertEqual(download.headers["cache-control"], "no-store")
+        self.post("reply", text="请更新表格")
+        self.server.tool("stella_return_files", task_id=self.key, files=["结果.xlsx"])
+        self.assertEqual(self.tool_result()["files_ready"], ["结果.xlsx"])
+        # Returning different bytes under the same name in a single answer
+        # must not silently replace the download. A retry is not a new version.
+        for content in (b"verified", b"verified"):
+            (work/"结果.xlsx").write_bytes(content)
+            self.server.tool("stella_return_files", task_id=self.key, files=["结果.xlsx"])
+            self.assertEqual(self.tool_result()["files_ready"], ["结果.xlsx"])
+        versions = self.post("details")["file_versions"]
+        self.assertEqual(len(versions), 3)
+        self.assertEqual(versions, [dict(turn=i,filename="结果.xlsx",file_version=v) for i,v in ((0,1),(1,1),(1,2))])
+        with patch("backend.workbuddy_connector.MAX_UPLOAD", 24):
+            (work/"结果.xlsx").write_bytes(b"over limit")
+            self.server.tool("stella_return_files", task_id=self.key, files=["结果.xlsx"])
+            self.tool_result(False)
+        self.assertEqual(self.post("details")["file_versions"], versions)
+        for entry, expected in zip(versions, (b"fixture", b"changed", b"verified")):
+            download = self.client.post("/api/codex/tasks/download", headers=self.headers, json={"id":self.key, **entry})
+            self.assertEqual(download.content, expected)
+        for extra in ({}, {"turn":1}):
+            download = self.client.post("/api/codex/tasks/download", headers=self.headers,
+                                        json={"id":self.key,"filename":"结果.xlsx",**extra})
+            self.assertEqual(download.content,b"verified")
+        for invalid in (0, 2, True, "1", None):
+            self.post("download", 404, filename="结果.xlsx", turn=0, file_version=invalid)
+        self.post("download", 404, filename="结果.xlsx", file_version=1)
+        self.post("download", 404, filename="结果.xlsx", turn=2)
         self.server.emit("item/started", item=dict(type="webSearch", id="cancel"))
         self.wait(lambda t:t["phase"]=="检索网页")
         self.assertEqual(self.post("interrupt")["chat"][-2]["outcome"], "interrupted")
@@ -951,6 +979,62 @@ class CodexTests(unittest.TestCase):
         self.assertNotIn("live_id", self.post("saved"))
         self.assertFalse(self.post("search", query=query)["items"])
 
+    def test_continue_saved_in_live_and_expired_threads(self):
+        self.grant(knowledge=True, create_case=True)
+        self.headers["X-Stella-Codex-Mode"] = "native"
+        self.start()
+        original, thread = self.key, self.server.thread
+        self.server.emit("item/completed", item=dict(type="agentMessage", id="step",
+                         phase="commentary", text="仅供本机查看的进度"))
+        self.server.tool("stella_submit_task", task_id=original, result="原始结论")
+        self.tool_result()
+        self.server.complete()
+        done = self.wait(lambda t: not t["running"])
+        key = self.post("save", keep="7", star=True, revision=done["revision"])["id"]
+        saved = self.post("saved", id=key)
+        self.assertEqual(saved["live_mode"], "native")
+        request = dict(id=key, revision=saved["revision"], text="请解释结论")
+        self.post("continue", 409, **request)
+        self.post("continue", 409, live_id="other", **request)
+        same = self.post("continue", live_id=original, **request)
+        self.assertEqual(same["id"], original)
+        self.wait(lambda t: not t["running"])
+        self.assertEqual(self.server.thread, thread)
+        saved = self.post("saved", id=key)
+        self.assertEqual(saved["chat"][-1]["text"], "收到补充问题")
+        with patch("backend.workbuddy_tasks.time.monotonic", return_value=time.monotonic()+7201):
+            self.post("details", 404)
+        self.post("continue", 409, **request)
+        resume = dict(id=key, revision=saved["revision"], text="结合上次解释归纳")
+        self.post("continue", 409, live_id=original, **resume)
+        self.server.hold_reply = True
+        self.key = self.post("continue", **resume)["id"]
+        self.assertNotEqual(original, self.key)
+        self.wait(lambda t: t["can_reply"] and self.server.turn == 3)
+        self.assertEqual(self.server.tool_names, ["stella_read_task"])
+        for text in ("原始结论", "请解释结论", "收到补充问题", "结合上次解释归纳"):
+            self.assertEqual(self.server.prompt.count(text), 1)
+        self.assertNotIn("仅供本机查看的进度", self.server.prompt)
+        self.assertNotIn(original, self.server.prompt)
+        self.assertNotIn("stella_submit_task", self.server.prompt)
+        self.post("continue", 409, **resume)
+        self.server.tool("stella_read_task", task_id=original)
+        self.tool_result(False)
+        self.server.tool("stella_create_todo", request_id=self.key, title="不得写入")
+        self.tool_result(False)
+        self.server.emit("item/completed", item=dict(type="agentMessage", text="续聊结论"))
+        self.server.complete()
+        done = self.wait(lambda t: not t["running"])
+        self.assertEqual((done["state"], done["mode"], done["saved_id"]), ("done", "isolated", key))
+        latest = self.post("saved", id=key)
+        self.assertTrue(latest["star"])
+        self.assertEqual((latest["expires"], latest["result"]), (saved["expires"], "原始结论"))
+        self.assertEqual(latest["chat"][-1], dict(who="codex", text="续聊结论"))
+        self.assertEqual(latest["chat"][:-2], saved["chat"])
+        self.assertEqual(len(self.post("history", query="续聊结论")["items"]), 1)
+        self.assertFalse(self.post("history", omit_active=True)["items"])
+        self.assertFalse(self.fixture.action.called)
+
     def test_retained_progress_survives_session_loss_without_replaying_approval(self):
         self.grant()
         self.headers.update({"X-Stella-Retention": "always", "X-Stella-Codex-Mode": "native"})
@@ -1036,16 +1120,22 @@ class CodexTests(unittest.TestCase):
         db = sqlite3.connect(str(store.path))
         self.addCleanup(db.close)
         old = dict(created_at="2026-01-01", kind="custom", title="旧任务", request="要求", names=[],
-                   result="原有成果", case=None, chat=[])
+                   result="原有成果", case={"case_id": 5, "title": "示例合同（２０２６）"},
+                   subject="履行清单.pdf", chat=[])
         key = "a" * 64
         with db:
             db.execute("""CREATE TABLE results (id TEXT PRIMARY KEY, owner TEXT, created TEXT, kind TEXT,
                        title TEXT, subject TEXT, document TEXT, expires INTEGER, star INTEGER DEFAULT 0,
                        shared TEXT DEFAULT '')""")
             db.execute("INSERT INTO results VALUES (?,?,?,?,?,?,?,NULL,1,'')",
-                       (key, "owner", old["created_at"], "custom", old["title"], "", json.dumps(old)))
-        existing, = store.search("owner", {"state":"done"}, history=True)["items"]
+                       (key, "owner", old["created_at"], "custom", old["title"], old["subject"], json.dumps(old)))
+        params = dict(query="旧任务 示例合同(2026) 清单.PDF 原有", case_id=5, star=True)
+        with patch.object(store, "indexed", False):
+            existing, = store.search("owner", params, history=True)["items"]
+        self.assertEqual(store.search("owner", {"state":"done"}, history=True)["items"], [existing])
         self.assertEqual(store.search("owner", {"query":"原有 成果"}, history=True)["items"], [existing])
+        self.assertEqual(store.search("owner", params, history=True)["items"], [existing])
+        self.assertFalse(store.search("another", params, history=True)["items"])
         self.assertTrue(existing["star"])
         self.assertEqual(store.get("owner", key)["result"], old["result"])
         fresh = dict(old, account="owner", id="test", state="reading", keep="30", result="")

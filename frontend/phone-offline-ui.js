@@ -92,11 +92,13 @@
         <section data-page="pending" hidden>
           <div class="po-between"><strong>本机待同步</strong><button data-action="retry">重试同步</button></div>
           <p class="po-help">连接电脑后自动回传。同步成功的内容会从这里移除。</p>
+          <p id="po-connection" class="po-help" hidden>正在重连 <strong></strong>。<a href="/?phone-check=1" rel="noopener noreferrer" target="_blank">检查连接</a><br>待同步内容保存在当前入口，请勿删除图标或清除网站数据。</p>
           <div id="po-queue"></div>
         </section>
         <p id="po-install" class="po-help" hidden>离线启动已就绪。断网后可用此浏览器从同一地址重新打开。</p>
       </div>`;
     document.body.append(view);
+    $('#po-connection strong').textContent = location.host;
     $('[data-action=close]').hidden = model.standalone;
     $('[data-action=online]').hidden = !model.standalone;
     view.addEventListener('cancel', event => { event.preventDefault(); back(); });
@@ -168,9 +170,10 @@
   function paint() {
     const num = model.pending.length;
     view.classList.toggle('po-disconnected', !model.connected);
-    update($('#po-status'), !model.ready ? model.error ? '暂时无法读取本机资料' : '正在读取本机资料…' : !model.connected ? '电脑离线 · 重连后自动同步'
+    update($('#po-status'), !model.ready ? model.error ? '暂时无法读取本机资料' : '正在读取本机资料…' : !model.connected ? '未连接电脑 · 正在自动重连'
       : model.syncing ? '已连接电脑 · 正在同步…' : num ? '已连接电脑 · ' + num + ' 项待同步' : '已连接电脑 · 自动同步');
     update($('#po-count'), num ? String(num) : '');
+    $('#po-connection').hidden = !model.ready || model.connected || !num;
     $('#po-warning').hidden = !model.ready || model.installed;
     $('#po-install').hidden = !model.installed;
     const address = $('#po-address');
@@ -205,7 +208,7 @@
     model = next;
     if (!view) mount();
     const n = next.pending.length;
-    entry.title = '离线工作台' + (n ? ' · ' + n + ' 项待同步' : next.connected ? '' : ' · 电脑离线');
+    entry.title = '离线工作台' + (n ? ' · ' + n + ' 项待同步' : next.connected ? '' : ' · 未连接电脑');
     entry.setAttribute('aria-label', entry.title);
     entry.dataset.offline = String(!next.connected);
     entry.lastElementChild.hidden = !n && next.connected;

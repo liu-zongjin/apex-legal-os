@@ -6,6 +6,7 @@ from datetime import date
 from threading import Lock, Timer
 import json
 import logging
+import re
 import sqlite3
 import time
 
@@ -17,29 +18,92 @@ from .workbuddy_tasks import _check, embedded_agent
 
 
 RETENTION = {"7": 7, "30": 30, "always": 0}
+IMA_TITLE = "ima 知识检索"
+IMA_PREFIX = "仅在腾讯 ima 检索。"
 LOG = logging.getLogger(__name__)
+
+
+def _conversation(saved, speaker):
+    history = [dict(line) for line in saved.get("chat", ()) if line["who"] in ("user", speaker)]
+    prior = (saved.get("draft_result") or {}).get("plan")
+    if not prior and not saved.get("interrupted") and not saved.get("drafting"):
+        prior = saved.get("result")
+    position = saved.get("result_position", 0)
+    # A later reply may deliberately repeat the original answer.
+    end = next((i for i, line in enumerate(history) if i >= position and line["who"] == "user"), len(history))
+    if prior and not any(line["who"] == speaker and line["text"] == prior for line in history[:end]):
+        history.insert(position, dict(who=speaker, text=prior, history_result=True))
+    opening = saved.get("opening_request", saved["request"])
+    visible = [dict(who="user", text=opening)] if opening else []
+    visible.extend(dict(who=line["who"], text=line["text"]) for line in history
+                   if line["text"] and line.get("phase") != "commentary")
+    return history, visible
+
+
+def can_followup(saved):
+    if saved.get("request"):
+        return True
+    _, visible = _conversation(saved, embedded_agent(saved) or "workbuddy")
+    return bool(visible)
+
+
+def _has_followup(document, interrupted):
+    saved = json.loads(document)
+    saved["interrupted"] = interrupted
+    return can_followup(saved)
+
+
+def continuation(saved, speaker, text):
+    """Keep the local transcript intact, but only send visible questions and answers."""
+    history, visible = _conversation(saved, speaker)
+    _check(visible, "没有可接续的问答。", 409)
+    context = json.dumps(visible, ensure_ascii=False)
+    clipped = len(context) > 60000
+    prompt = ("以下是之前的问答，仅作参考。只回答本轮问题，不重做历史操作。旧附件和案卷原件未带入，"
+              "如需核对这些原件请用户重新选择，不得声称已复核。\n"
+              + ("仅最近 60000 字符：\n" if clipped else "") + context[-60000:] + "\n当前要求：" + text)
+    history.append(dict(who="user", text=text))
+    return history, prompt, clipped
+
+
+def draft_reference(task):
+    """Only published versions belonging to this conversation can be cited again."""
+    draft = task.get("draft_result") or {}
+    if draft.get("saved"):
+        return {"case_id": draft["case_id"], "version_id": draft["id"]}
+    if task.get("local_drafts"):
+        versions = list(reversed(task["local_drafts"].values()))
+        ref = {"case_id": 0, "version_id": versions[0]}
+        if len(versions) > 1:
+            ref["others"] = versions[1:]
+        return ref
+    return task.get("draft_version")
 
 
 def snapshot(task):
     """Use an allowlist, including for nested objects. No pages, paths, tool arguments or raw receipts."""
     data = {k: task[k] for k in ("kind", "title", "created_at", "request", "names", "result", "case")}
+    if "opening_request" in task:
+        data["opening_request"] = task["opening_request"]
+    if task.get("temporary_origin"):
+        data.update(kind=task["temporary_origin"]["kind"], names=task["temporary_origin"]["names"])
+    reference = draft_reference(task)
+    if reference:
+        data["draft_version"] = reference
+    elif task.get("draft_temporary"):
+        data["draft_temporary"] = True
+    if "draft_turn" in task and (reference or task.get("draft_result") or task.get("draft_temporary")):
+        data["draft_turn"] = task["draft_turn"]
     if task.get("drafting"):
         data["drafting"] = True
         draft = task.get("draft_result") or {}
-        if draft.get("saved"):
-            # Resolve through the owner-checked version store only when the user opens it.
-            data["draft_version"] = {"case_id": draft["case_id"], "version_id": draft["id"]}
-        elif draft.get("plan"):
+        if draft.get("plan"):
             data["draft_result"] = {"plan": draft["plan"], "question": bool(draft.get("question"))}
             if task.get("agent") == "harness" and draft.get("review_key"):
                 data["draft_result"]["review_key"] = draft["review_key"]
-        elif task.get("local_drafts"):
-            versions = list(reversed(task["local_drafts"].values()))
-            data["draft_version"] = {"case_id": 0, "version_id": versions[0]}
-            if len(versions) > 1:
-                data["draft_version"]["others"] = versions[1:]
+        elif task.get("local_drafts") and not draft.get("saved"):
             data["result"] = "手动保存的文稿可从本机文稿打开。"
-        elif draft:
+        elif draft and not draft.get("saved"):
             data["draft_temporary"] = True
             data["result"] = "本次文书仅临时保存。会话结束后，无法从这条记录下载文书。"
     if task.get("workflow"):
@@ -52,13 +116,17 @@ def snapshot(task):
     agent = embedded_agent(task)
     chat, process = [], []
     for line in task.get("chat", ()):
-        if line.get("history_result"):
+        if line.get("history_result") and task.get("history_key") and task.get("keep"):
             continue  # Already represented by the original structured deliverable.
         if line.get("result_ready"):
             # Positions and export indexes count messages only.
             data["result_position"] = len(chat)
-        if line["who"] in ("user", "codex", "kimi", "harness"):
+        if line["who"] in ("user", "codex", "kimi", "harness", "workbuddy"):
             message = {"who":line["who"], "text":line["text"]}
+            # A question may cite a different revision from the one delivered.
+            # Keep only Stella's display label, never the Word body or a grant.
+            if line["who"] == "user" and line.get("draft_label"):
+                message["draft_label"] = line["draft_label"]
             if line.get("phase") in ("commentary", "partial_answer", "final_answer"):
                 message["phase"] = line["phase"]
             chat.append(message)
@@ -77,6 +145,8 @@ def snapshot(task):
             process.append(step)
     if process:
         data["process"] = process[-64:]
+    if not agent and chat and chat[-1]["who"] == "workbuddy" and chat[-1]["text"] == data["result"]:
+        data["result_position"] = len(chat) - 1
     data.update(subject=task.get("subject") or (task["case"] or {}).get("title") or "", chat=chat,
                 layout=task.get("layout", "legal_standard"), codex=agent == "codex")
     if agent:
@@ -97,12 +167,15 @@ def page_number(value):
     return value
 
 
-def search_fields(task):
+def search_fields(task, *, include_case=True):
     """Use the same user-facing fields in a live turn and its saved copy."""
-    subject = task.get("subject") or (task.get("case") or {}).get("title") or ""
-    messages = (line["text"] for line in task.get("chat", ()) if line["who"] in ("user", "codex", "kimi", "harness"))
+    case_title = (task.get("case") or {}).get("title") or ""
+    subject = task.get("subject") or case_title
+    messages = (line["text"] for line in task.get("chat", ()) if line["who"] in ("user", "codex", "kimi", "harness", "workbuddy"))
     plan = (task.get("draft_result") or {}).get("plan", "")
-    return (task["title"], subject, task["created_at"], *task["names"], task["request"], task["result"], plan, *messages)
+    opening = task.get("opening_request", task["request"])
+    fields = (task["title"], subject, task["created_at"], *task["names"], opening, task["result"], plan, *messages)
+    return (*fields, case_title) if include_case and case_title and case_title != subject else fields
 
 
 def matches_terms(fields, terms):
@@ -118,7 +191,8 @@ def matches_terms(fields, terms):
 def _index_text(document):
     # Spaces make even a single Chinese character a trigram. No extra copy of the
     # conversation is stored. Exact multi-word matching still uses matches_terms.
-    text = " ".join(_search_text(field) for field in search_fields(json.loads(document)))
+    # Contentless FTS deletes require exactly the original terms, including for old copies.
+    text = " ".join(_search_text(field) for field in search_fields(json.loads(document), include_case=False))
     return " " + " ".join(text.replace("\x00", "\ufffd")) + " "
 
 
@@ -226,32 +300,53 @@ class Results:
                 LOG.warning("清理过期任务结果失败，稍后重试。")
                 self.schedule(time.time()+600)
 
-    def save(self, task, retention, star=False):
+    def save(self, task, retention, star=False, *, split_folder=None):
         _check(isinstance(retention, str) and retention in RETENTION, "请选择保存期限。")
         _check(task["state"] == "done", "请在任务完成后保存。", 409)
-        return self._store(task, retention, star, manual=True)
+        return self._store(task, retention, star, manual=True, split_folder=split_folder)
 
-    def _store(self, task, retention, star=False, *, manual=False):
+    def _store(self, task, retention, star=False, *, manual=False, split_folder=None):
         data = snapshot(task)
         interrupted = task["state"] != "done"
         key = task.get("history_key") or _digest(task["id"])
         days = RETENTION[retention]
         until = int(time.time()) + days * 86400 if days else None
         with self.db() as db:
-            if task.get("history_key"):
-                old = db.execute("SELECT document,expires,interrupted FROM results WHERE id=? AND owner=?",
+            # A temporary WorkBuddy continuation shares the conversation key,
+            # but its first explicit save has no previous copy to merge.
+            if task.get("history_key") and task.get("keep"):
+                old = db.execute("SELECT document,expires,interrupted,star FROM results WHERE id=? AND owner=?",
                                  (key, task["account"])).fetchone()
                 if not old:
                     task.update(keep="", saved_id=None, snapshot_id=None)
                     return {}
                 # Keep the original, possibly structured deliverable, version, and expiry intact.
                 prior = json.loads(old["document"])
+                if old["interrupted"] and not interrupted and not prior.get("drafting"):
+                    # A failure message is not an answer to the original request.
+                    prior["result"] = ""
+                if prior.get("result") and "result_position" not in prior:
+                    prior["result_position"] = 0
                 prior["chat"] = data["chat"]
+                if task.get("temporary_origin") and data.get("draft_version"):
+                    prior["draft_version"] = data["draft_version"]
+                    prior.pop("draft_temporary", None)
+                    prior["draft_turn"] = data.get("draft_turn", 0)
                 data = prior
                 # An interrupted follow-up cannot turn a completed deliverable into a failure.
                 interrupted = bool(old["interrupted"]) and interrupted
+                star = star or old["star"]
                 if not manual:
                     until = old["expires"]
+            elif task.get("drafting") and task.get("saved_id") and not embedded_agent(task):
+                # Saving a WorkBuddy draft happens on its original handoff.
+                # Keep any later questions and answers from the same conversation.
+                old = db.execute("SELECT document,expires FROM results WHERE id=? AND owner=?",
+                                 (key, task.get("_owner", ""))).fetchone()
+                if old:
+                    data["chat"] = json.loads(old["document"]).get("chat", [])
+                    if not manual:
+                        until = old["expires"]
             # A changed answer always needs fresh approval before it can be read from a desktop chat.
             db.execute("""INSERT INTO results(id,owner,created,kind,title,subject,document,expires,star,interrupted)
                        VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -262,10 +357,13 @@ class Results:
                                    THEN results.shared ELSE '' END""",
                        (key, task.get("account", task.get("_owner", "")), data["created_at"], data["kind"], data["title"],
                         data["subject"], json.dumps(data, ensure_ascii=False), until, int(star), int(interrupted)))
-            if task.get("split_folder"):
-                db.execute("INSERT OR REPLACE INTO split_folders VALUES (?,?)", (key, json.dumps(task["split_folder"])))
+            folder = split_folder or task.get("split_folder")
+            if folder:
+                db.execute("INSERT OR REPLACE INTO split_folders VALUES (?,?)", (key, json.dumps(folder)))
         self.schedule(until)
-        task.update(keep=retention, saved_until=until, save_error=False)
+        # A favorite keeps its original deadline in SQLite, but the live view must
+        # not lose its link to that saved copy while the favorite is protected.
+        task.update(keep=retention, saved_until=None if star else until, save_error=False)
         if interrupted:
             task["snapshot_id"] = key
         else:
@@ -307,14 +405,30 @@ class Results:
             LOG.warning("暂时无法读取最近保存的任务", exc_info=True)
             raise HTTPException(503, "暂时无法读取已保存的任务，请稍后刷新。") from None
 
-    def search(self, owner, params, *, grant="", history=False, omit_ids=()):
+    def journal_metadata(self, owner, keys, *, names=False):
+        """Look up the live pool's exact bindings in one batch. Never restore file access."""
+        if not keys or not self.path.exists():
+            return {}
+        columns = """id,star,kind,expires,
+                     EXISTS(SELECT 1 FROM split_folders WHERE id=results.id) AS has_split"""
+        if names:
+            columns += ",json_extract(document,'$.names') AS names"
+        with self.db() as db:
+            rows = db.execute(f"SELECT {columns} FROM results WHERE owner=? AND id IN ({','.join('?' for _ in keys)})",
+                              [owner, *keys])
+            return {row["id"]: row for row in rows}
+
+    def search(self, owner, params, *, grant="", history=False, omit_ids=(), ima_fields=None):
         query = params.get("query", "")
         kind = params.get("kind", "")
         _check(isinstance(query, str) and len(query) <= 160 and isinstance(kind, str), "请检查检索条件。")
         where = ["owner=?"]
         args = [owner]
+        # A normal WorkBuddy reply can complete the conversation after a
+        # cancelled search. Only its original result answers the ima question.
+        interrupted = "(interrupted OR json_extract(document,'$.result')='')" if ima_fields else "interrupted"
         if not history or params.get("state") in ("done", "failed"):
-            where.append("interrupted=?")
+            where.append(interrupted + "=?")
             args.append(int(history and params.get("state") == "failed"))
         if grant:
             where.append("shared=?")
@@ -327,7 +441,9 @@ class Results:
         if params.get("case_id") is not None:
             case_id = params["case_id"]
             _check(type(case_id) is int and 0 < case_id < 2**63, "请重新选择案件。")
-            where.append("json_extract(document,'$.case.case_id')=?")
+            # A rewrite references its case through the selected document alone.
+            where.append("COALESCE(json_extract(document,'$.case.case_id'),json_extract(document,'$.draft_version.case_id'))=?"
+                         if history else "json_extract(document,'$.case.case_id')=?")
             args.append(case_id)
         if "workflow" in params:
             workflow = params["workflow"]
@@ -337,6 +453,9 @@ class Results:
             args.append(workflow)
         if params.get("star"):
             where.append("star=1")
+        has_draft = "json_extract(document,'$.draft_version.version_id') IS NOT NULL"
+        if history and params.get("has_draft") is True:
+            where.append(has_draft)
         if kind:
             where.append("kind=?")
             args.append(kind)
@@ -347,6 +466,17 @@ class Results:
             _check(isinstance(title, str) and len(title) <= 160, "请检查任务类型。")
             where.append("title=?")
             args.append(title)
+        if ima_fields:
+            # Bind the original request, never a later continuation or an answer
+            # which happens to mention ima. Apply the restriction before paging.
+            where.append("""substr(json_extract(document,'$.request'),1,?)=?
+                         AND json_extract(document,'$.case') IS NULL AND json_array_length(document,'$.names')=0""")
+            args.extend((len(IMA_PREFIX), IMA_PREFIX))
+            if "record_id" in params:
+                record = params["record_id"]
+                _check(isinstance(record, str) and re.fullmatch("[a-f0-9]{32}", record), "请核对原检索记录。")
+                where.append("id GLOB ?")
+                args.append(record + "*")
         for key, op in (("from", ">="), ("to", "<=")):
             if params.get(key):
                 try:
@@ -364,25 +494,52 @@ class Results:
 
         def matches(text):
             # JSON keys and model settings are not words in the conversation.
+            if ima_fields:
+                data = ima_fields(text)
+                return matches_terms((data["ima_question"], *data["ima_paths"]), terms)
             fields = search_fields(json.loads(text)) if history else (text,)
             return matches_terms(fields, terms)
 
         offset = page_number(params.get("offset", 0))
         if not self.path.exists():
             return {"items": [], "next_offset": None}
-        extra = "" if not history else """,
+        extra = "" if not history else f""",
             interrupted,
             json_array_length(document,'$.chat') AS has_chat,
+            {has_draft} AS has_draft,
+            EXISTS(SELECT 1 FROM split_folders WHERE id=results.id) AS has_split,
+            CASE WHEN json_extract(document,'$.request')<>'' THEN 1
+                 ELSE has_followup(document,interrupted) END AS can_followup,
             json_extract(document,'$.workflow') AS workflow"""
+        if ima_fields:
+            extra = f""", {interrupted} AS interrupted, json_array_length(document,'$.chat') AS has_chat,
+                         length(CAST(document AS BLOB)) AS bytes,
+                         substr(json_extract(document,'$.request'),1,8192) AS ima_request"""
         with self.db() as db:
+            if history:
+                db.create_function("has_followup", 2, _has_followup)
             if terms:
                 db.create_function("matches_terms", 1, matches)
                 if history and self.indexed:
-                    where.append("rowid IN (SELECT rowid FROM history_fts WHERE history_fts MATCH ?)")
-                    args.append(_index_query(terms))
+                    if ima_fields:
+                        # Escaped quotes, tabs or line breaks in a JSON title can
+                        # split a word. Also check those candidates after decoding.
+                        where.append("rowid IN (SELECT rowid FROM history_fts WHERE history_fts MATCH ?)")
+                        args.append("(" + _index_query(terms) + ") OR " + _index_query(("\\",)))
+                    else:
+                        # A filename or filing title may obscure the case title in the original FTS terms.
+                        # Include only those additional row IDs, then check every term across visible fields.
+                        other_title = "json_extract(document,'$.case.title') <> subject"
+                        db.execute(f"CREATE INDEX IF NOT EXISTS history_other_case ON results(owner) WHERE {other_title}")
+                        where.append(f"""rowid IN (SELECT rowid FROM history_fts WHERE history_fts MATCH ?
+                                         UNION ALL SELECT rowid FROM results WHERE owner=? AND {other_title})""")
+                        args.extend((_index_query(terms), owner))
                 # Desktop search scans the serialized result. Exclude local activity from its matches.
-                where.append("matches_terms(document)" if history else
-                             "matches_terms(created || ' ' || json_remove(document, '$.process'))")
+                if ima_fields:
+                    where.append("matches_terms(json_extract(document,'$.request'))")
+                else:
+                    where.append("matches_terms(document)" if history else
+                                 "matches_terms(created || ' ' || json_remove(document, '$.process'))")
             records = db.execute("""SELECT id,created AS created_at,kind,title,subject,star,
                                  CASE WHEN star=0 THEN expires END AS expires,
                                  substr(json_extract(document,'$.request'),1,72) AS brief""" + extra +
@@ -395,6 +552,12 @@ class Results:
                     item["interrupted"] = bool(item["interrupted"])
                     item["state"] = "failed" if item["interrupted"] else "done"
                     item["has_chat"] = bool(item["has_chat"])
+                    if ima_fields:
+                        item.update(ima_fields(item.pop("ima_request")), archived=True)
+                        continue
+                    item["has_draft"] = bool(item["has_draft"])
+                    item["has_split"] = bool(item["has_split"])
+                    item["can_followup"] = bool(item["can_followup"])
                     if not item["workflow"]:
                         del item["workflow"]
             return {"items": items, "next_offset": offset+20 if len(records) > 20 else None}

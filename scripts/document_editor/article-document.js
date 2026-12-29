@@ -2,7 +2,8 @@
 // articles keep their source wrappers and image mappings in the HTML codec.
 import {blankDocumentBytes} from '@docx-editor.dev/core';
 import {formatNumFmt} from '@docx-editor.dev/core/layout';
-import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
+import {packDocx} from './docx-zip.js';
+import {unzipSync,strFromU8,strToU8} from 'fflate';
 import {articleImages} from './article-images.js';
 import {maxFontSizePt} from './font-sizes.js';
 
@@ -17,11 +18,12 @@ const attr=(el,name='val')=>el?.getAttributeNS(W,name);
 const child=(el,name)=>el&&Array.from(el.children).find(n=>n.localName===name);
 const val=(el,name)=>attr(child(el,name));
 const all=(el,name)=>Array.from(el.getElementsByTagNameNS(W,name));
-const parse=bytes=>{
-  const tree=new DOMParser().parseFromString(strFromU8(bytes),'application/xml');
+const parseXML=xml=>{
+  const tree=new DOMParser().parseFromString(xml,'application/xml');
   if(tree.querySelector('parsererror'))throw Error('无法解析正文，请导出 DOCX 保留修改。');
   return tree;
 };
+const parse=bytes=>parseXML(strFromU8(bytes));
 const highlights={
   yellow:'FFF2A8',green:'00FF00',cyan:'00FFFF',magenta:'FF00FF',blue:'0000FF',red:'FF0000',
   darkBlue:'000080',darkCyan:'008080',darkGreen:'008000',darkMagenta:'800080',darkRed:'800000',
@@ -86,9 +88,11 @@ function unsupportedSource(reason){
 // The renderer accepts self-contained snapshots only. Flatten links to their
 // visible runs for proofing. Keep live links in the article and DOCX export.
 export function articleProof(bytes){
-  const parts=unzipSync(bytes);
-  if(!parts[relFile])return bytes;
-  const rels=parse(parts[relFile]);
+  // Most articles need no rewrite. Avoid inflating their pictures and fonts
+  // just to find out whether the document has external links.
+  const relations=unzipSync(bytes,{filter:({name})=>name===relFile})[relFile];
+  if(!relations)return bytes;
+  const rels=parse(relations);
   const links=new Set();
   for(const rel of Array.from(rels.documentElement.children)){
     if(rel.getAttribute('Type')!==R+'/hyperlink')continue;
@@ -96,6 +100,7 @@ export function articleProof(bytes){
     rel.remove();
   }
   if(!links.size)return bytes;
+  const parts=unzipSync(bytes);
   const body=parse(parts[main]);
   for(const link of all(body,'hyperlink')){
     if(links.has(link.getAttributeNS(R,'id')))link.replaceWith(...link.childNodes);
@@ -103,17 +108,26 @@ export function articleProof(bytes){
   const writer=new XMLSerializer();
   parts[main]=strToU8(writer.serializeToString(body));
   parts[relFile]=strToU8(writer.serializeToString(rels));
-  return zipSync(parts,{level:3});
+  return packDocx(parts);
 }
 
 export function encodeDocx(bytes){
+  if(bytes.toBase64)return bytes.toBase64();
   let raw='';
   for(let start=0;start<bytes.length;start+=16384)raw+=String.fromCharCode(...bytes.subarray(start,start+16384));
   return btoa(raw);
 }
 
+function decodeDocx(encoded){
+  if(Uint8Array.fromBase64)return Uint8Array.fromBase64(encoded);
+  // Uint8Array.from(string, ...) collects the entire character iterator first.
+  const raw=atob(encoded),bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+  return bytes;
+}
+
 export async function articleDocument({html,id,margins,styles,imageSources,native,package:encoded}){
-  const original=encoded?Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)):null;
+  const original=encoded?decodeDocx(encoded):null;
   if(original && native){
     // Reading HTML intentionally omits page furniture. It must never be used
     // to regenerate an imported Word file on the next load.
@@ -328,8 +342,7 @@ export async function articleDocument({html,id,margins,styles,imageSources,nativ
   parts[main]=strToU8(xmlHeader+'<w:document xmlns:w="'+W+'" xmlns:r="'+R+'" xmlns:w14="'+W14+'"><w:body>'+body+
     '<w:sectPr><w:pgSz w:w="'+pageWidth+'" w:h="'+pageHeight+'"/><w:pgMar '+page+' w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>');
 
-  function render(saved,baseline,latest=false){
-    const tree=parse(saved[main]);
+  function render(saved,tree,baseline,latest=false){
     const rels=new Map(Array.from(parse(saved[relFile]).documentElement.children,
       n=>[n.getAttribute('Id'),n.getAttribute('Target')]));
     const body=all(tree,'body')[0], page=all(body,'pgMar')[0];
@@ -561,19 +574,25 @@ export async function articleDocument({html,id,margins,styles,imageSources,nativ
     if(pendingLists.size)listChanged();
     return {out,margins:layout};
   }
-  const projected=render(parts,true).out.innerHTML;
+  const projected=render(parts,parse(parts[main]),true).out.innerHTML;
   return {
-    bytes:original||zipSync(parts,{level:3}),placeholders:images.placeholders,
+    bytes:original||packDocx(parts),placeholders:images.placeholders,
     hasOutline:body.includes('<w:pStyle w:val="Heading'),
     async read(bytes){
-      const saved=unzipSync(bytes);
+      // The reader projection needs only body text, numbering and pictures.
+      // The host still saves the complete original package, including fonts.
+      const saved=unzipSync(bytes,{filter:({name})=>name===main||name===relFile||
+        name==='word/numbering.xml'||name.startsWith('word/media/')});
       const xml=strFromU8(saved[main]);
       if(/<(?:\w+:)?sdt\b/.test(xml))return {html,margins,native:true};
+      // Both projections read the same XML and build independent HTML trees.
+      const tree=parseXML(xml);
       async function project(latest){
-        const {out,margins:layout}=render(saved,false,latest);
-        if(out.innerHTML===projected)return {html,margins:layout};
-        await images.upload(out,id);
-        return {html:out.innerHTML||'<p><br></p>',margins:layout};
+        const {out,margins:layout}=render(saved,tree,false,latest);
+        const content=out.innerHTML;
+        if(content===projected)return {html,margins:layout};
+        const changed=await images.upload(out,id);
+        return {html:(changed?out.innerHTML:content)||'<p><br></p>',margins:layout};
       }
       const confirmed=await project(false);
       if(/<(?:\w+:)?(?:ins|del|moveFrom|moveTo)\b/.test(xml))confirmed.readingHtml=(await project(true)).html;

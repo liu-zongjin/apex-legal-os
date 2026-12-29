@@ -155,6 +155,84 @@ def resize_picture(page, editor):
     expect(pic).to_have_css("height", "48px")
 
 
+def check_reading_marks(page, editor):
+    # The reader must not undo the editor's protections on save and reopen.
+    offsets = page.evaluate("""() => {
+        const body = document.createElement('p');
+        const note = {selected_text:'付款', selection_anchor:{
+            start:1, end:3, prefix:'甲', suffix:'时，乙付款前', quote:'付款'
+        }};
+        return ['甲付款时，乙付款前', '甲已付清时，乙付款前', '补充：甲收款时，乙付款前',
+                '甲付款项，甲付款时，乙付款前'].map(text=>{
+            body.textContent=text;
+            return locateArticleNotes(body,[note]).entries[0].match?.startIndex ?? null;
+        });
+    }""")
+    assert offsets == [1, None, None, 6]
+    # A legacy cross-paragraph note precedes a note on only the SECOND
+    # occurrence of a repeated phrase. Badge order must follow the text.
+    badges = editor(".wr-note-layer button")
+    expect(badges).to_have_count(2)
+    expect(badges.first).to_have_attribute("data-note-key", "n2")
+    expect(editor(".wr-note-mark")).to_have_count(3)
+    badges.last.click()
+    active = editor(".wr-note-card[data-active]")
+    expect(active).to_contain_text("第二处的笔记")
+    focus = editor(".wr-note-focus")
+    expect(focus).to_have_count(1)
+    # Measure against the rendered text, not just the card state.
+    assert focus.evaluate("""mark=>{
+        const walker=document.createTreeWalker(document.querySelector('.docx-page-content'),NodeFilter.SHOW_TEXT);
+        const hits=[];
+        while(walker.nextNode()){
+            const n=walker.currentNode;
+            for(const match of n.data.matchAll(/重复条款。/g)){
+                const r=document.createRange();
+                r.setStart(n,match.index);r.setEnd(n,match.index+match[0].length);
+                hits.push(r.getBoundingClientRect().left);
+            }
+        }
+        return hits.length===2 && Math.abs(mark.getBoundingClientRect().left-hits[1])<3;
+    }""")
+    editor(".wr-note-card[data-note-key=n2] .wr-note-quote").click()
+    expect(focus).to_have_count(2)
+    expect(active).to_contain_text("跨段旧笔记")
+    expect(badges.first).to_have_attribute("aria-pressed", "true")
+    editor(".wr-note-tools [aria-label=下一条批注]").click()
+    expect(active).to_contain_text("第二处的笔记")
+    assert editor(".wh-home .wh-styles").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    editor(".wr-rail .wr-heading button").click()
+    expect(editor(".wr-note-focus")).to_have_count(0)
+    expect(badges.first).to_be_visible()
+    # The editor captures the pointer on WebKit. A text click must work
+    # independently of the numbered button in the page margin.
+    mark = editor(".wr-note-mark").first
+    mark.scroll_into_view_if_needed()
+    rect = mark.bounding_box()
+    page.mouse.click(rect["x"] + 6, rect["y"] + rect["height"] / 2)
+    expect(active).to_contain_text("跨段旧笔记")
+    expect(focus).to_have_count(2)
+    editor(".wr-rail .wr-heading button").click()
+    expect(editor("#dirty")).to_have_text("已保存")
+    with page.expect_download() as copy:
+        editor("#download").click()
+    with ZipFile(copy.value.path()) as package:
+        document = ElementTree.fromstring(package.read("word/document.xml"))
+        assert "wr-note" not in ElementTree.tostring(document, encoding="unicode")
+        w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        text, quotes, starts = "", [], {}
+        for node in document.iter():
+            if node.tag == w + "commentRangeStart":
+                starts[node.get(w + "id")] = len(text)
+            elif node.tag == w + "commentRangeEnd":
+                start = starts[node.get(w + "id")]
+                quotes.append((start, text[start:]))
+            elif node.tag == w + "t":
+                text += node.text or ""
+        assert [q for _, q in quotes] == ["本段被错误切开。", "重复条款。"], quotes
+        assert quotes[-1][0] == text.rindex("重复条款。")
+
+
 def check_imported(page, client):
     notes = client.get("/api/notes/1").json()
     tab = reader_shortcuts(page)
@@ -173,6 +251,32 @@ def check_imported(page, client):
     editor = word_editor(page, "匿名排版示例")
     doc = editor("#mount .docx-page").first
     expect(doc).to_contain_text("原表格")
+    check_reading_marks(page, editor)
+    # Focusing the workspace must not remount the editor or dismiss a draft.
+    frame = page.locator(FRAME)
+    original = frame.bounding_box()
+    editor(".wr-extra [aria-label=专注编辑]").click()
+    expect(frame).to_have_attribute("data-editor-focus", "")
+    rect = frame.bounding_box()
+    assert abs(rect["x"]) < 1 and abs(rect["y"]) < 1, rect
+    assert abs(rect["height"] - page.viewport_size["height"]) < 1, rect
+    assert page.evaluate("document.elementFromPoint(5,5).matches('iframe[data-stella-editor]')")
+    page.keyboard.press("Escape")
+    expect(editor(".wr-extra [aria-label=专注编辑]")).to_be_visible()
+    assert frame.bounding_box() == original
+    editor(".wr-extra [aria-label=查找和替换]").click()
+    query = editor(".wf-pane [aria-label=查找内容]")
+    query.fill("重复条款。")
+    expect(editor(".wf-summary")).to_contain_text("共 2 处")
+    for key, index in (("Enter", 1), ("Enter", 2), ("Shift+Enter", 1)):
+        query.press(key)
+        expect(query).to_be_focused()
+        expect(editor(".wf-summary")).to_contain_text(f"{index} / 2")
+    query.press("Escape")
+    expect(editor(".wr-found")).to_have_count(0)
+    expect(editor("#wr-count")).to_have_text("已选 5 字")
+    expect(editor(".wr-note-mark")).to_have_count(3)
+    expect(editor("#dirty")).to_have_text("已保存")
     with page.expect_response("**/api/document-editor/preview") as proof:
         editor("#preview").click()
     _check_snapshot(proof.value.request.post_data_buffer)
@@ -356,6 +460,8 @@ def check_detail_editor(page):
     page.evaluate("openDetail(1)")
     page.locator("#btn-edit-body").click()
     ed = word_editor(page, IMPORTED)
+    expect(ed(".wr-note-layer button")).to_have_count(2)
+    expect(ed(".wr-note-mark")).to_have_count(3)
     expect(ed("#office")).to_have_text("用 Word 核对")
     with page.expect_response("**/api/document-editor/word"):
         ed("#office").click()
@@ -395,11 +501,39 @@ def check_article_view(page, ed):
     page.keyboard.press("Escape")
     expect(ed("#retention")).to_be_hidden()
 
+    viewport = ed(".docx-editor__scroll-container")
+    vertical = ed(".docx-vertical-ruler")
+    horizontal = ed(".docx-horizontal-ruler")
+    tick = vertical.get_by_text("2", exact=True)
+    viewport.evaluate("v=>v.scrollTop=0")
+    assert abs(doc.bounding_box()["y"] - vertical.bounding_box()["y"]) < 1
+    assert abs(doc.bounding_box()["x"] - horizontal.bounding_box()["x"]) < 1
+    first_tick = tick.bounding_box()
+    viewport.evaluate("v=>v.scrollTop=320")
+    assert viewport.evaluate("v=>v.scrollTop") > 200
+    assert tick.bounding_box() == first_tick
+    # Both handles remain reachable when the sheet is taller than the window.
+    fit_ruler = ed(".wr-ruler-side > button")
+    fit_ruler.click()
+    expect(ed(".docx-ruler-marker-bottomMargin")).to_be_in_viewport()
+    assert doc.bounding_box()["width"] == width
+    fit_ruler.click()
+    assert tick.bounding_box() == first_tick
+    viewport.evaluate("v=>v.scrollTop=0")
+
     def wheel(modifier, delta):
         return doc.evaluate("""(el,[key,deltaY])=>el.dispatchEvent(new WheelEvent('wheel',{
             bubbles:true,cancelable:true,clientX:680,clientY:430,[key]:true,deltaY
         }))""", [modifier, delta])
 
+    assert bar.evaluate("""el=>['wheel','keydown','gesturestart'].every(type=>{
+        const opts={bubbles:true,cancelable:true,ctrlKey:true,key:'=',deltaY:-80};
+        const Ctor=type==='wheel'?WheelEvent:type==='keydown'?KeyboardEvent:Event;
+        return !el.dispatchEvent(new Ctor(type,opts));
+    })""")
+    page.wait_for_timeout(160)
+    expect(ed("#zoom-value")).to_have_text("100%")
+    assert doc.bounding_box()["width"] == width
     assert wheel("shiftKey", 60)  # ordinary scrolling is not consumed
     assert not wheel("metaKey", -80)
     expect(ed("#zoom-value")).not_to_have_text("100%")
@@ -444,6 +578,8 @@ def check_article_view(page, ed):
     # Cross from the centered layout to a page wide enough to freely pan.
     sample = doc.evaluate(pinch, [1.2, 1.45, 1.6, 2, 2.5, 3])
     assert sample["drift"] < 2, sample
+    expect(tick).to_be_in_viewport()
+    assert abs(vertical.bounding_box()["height"] - doc.bounding_box()["height"]) < 1
     doc.evaluate(pinch, [1/3])
     doc.evaluate(pinch, [1.5])
     ed("#zoom-in").click()
@@ -452,6 +588,27 @@ def check_article_view(page, ed):
     expect(ed("#zoom-value")).to_have_text("150%")
     ed("#zoom-value").click()
     expect(ed("#zoom-value")).to_have_text("100%")
+
+    # The insertion point is near the top, far from the viewport centre.
+    # Enlarging around the centre would move this line above the ruler.
+    line = doc.locator(".docx-page-content .docx-line").first
+    line.click()
+    line.evaluate("""el=>{
+        const v = el.closest('.docx-editor__scroll-container');
+        v.scrollTop += el.getBoundingClientRect().top - v.getBoundingClientRect().top - 24;
+    }""")
+
+    def line_center():
+        rect = line.bounding_box()
+        return rect["y"] + rect["height"] / 2
+
+    anchor = line_center()
+    ed("#zoom-in").click()
+    expect(ed("#zoom-value")).to_have_text("110%")
+    assert abs(line_center() - anchor) < 2
+    ed("#zoom-value").click()
+    expect(ed("#zoom-value")).to_have_text("100%")
+    assert abs(line_center() - anchor) < 2
     ed("#zoom-fit").click()
     expect(ed("#zoom-fit")).to_have_attribute("aria-pressed", "true")
     original = page.viewport_size
@@ -466,8 +623,22 @@ def check_article_view(page, ed):
     page.keyboard.press("Escape")
     expect(ed("#shelf")).to_be_hidden()
     expect(ed("#preview")).to_be_hidden()
+    # Keyboard access and anchoring must survive the compact layout.
+    more = ed("#article-more")
+    expect(more).to_be_focused()
+    more.press("ArrowDown")
+    expect(ed("#preview")).to_be_focused()
+    popup = ed("#article-actions").bounding_box()
+    anchor_x = more.bounding_box()["x"] + more.bounding_box()["width"] / 2
+    assert popup["x"] <= anchor_x <= popup["x"] + popup["width"]
+    page.keyboard.press("ArrowUp")
+    expect(ed("#download")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(more).to_be_focused()
+    expect(ed("#preview")).to_be_hidden()
     page.set_viewport_size(original)
     expect(ed("#zoom-value")).to_have_text("100%")
+    assert abs(line_center() - anchor) < 3
     expect(ed("#dirty")).to_have_text("已保存")
 
 
@@ -546,6 +717,10 @@ def check_statute_and_tabs(page, client, connect):
             assert abs(offset) < 4, (text, offset)
     headings = ed(".docx-nav__heading")
     expect(headings).to_have_text([heading, "第二章　附则"])
+    expect(ed("#paper-tools")).to_be_visible()
+    expect(ed(".docx-ruler-frame")).to_have_count(0)
+    ed("#rulers").click()
+    expect(ed(".docx-ruler-frame")).to_be_visible()
     ruler = ed(".docx-ruler-frame").first.bounding_box()
     outline = ed(".docx-nav__title").bounding_box()
     assert ruler["y"] <= outline["y"] + outline["height"] / 2 <= ruler["y"] + ruler["height"]
@@ -745,22 +920,37 @@ def check_word_comments(page, client, connect):
     ed(".wr-pages").get_by_text("审阅", exact=True).click()
     ed(".wr-panel [title=批注]").click()
     expect(ed(".wr-rail article")).to_have_count(8)
+    expect(ed(".wr-note-layer button")).to_have_count(8)
     assert client.get("/api/notes/6").json() == []
     ed(".wr-rail article").first.get_by_text("收录到我的笔记").click()
     expect(ed(".wr-rail").get_by_text("已收录", exact=True)).to_have_count(1)
     assert len(client.get("/api/notes/6").json()) == 1
     ed(".wr-rail").get_by_text("全部收录到我的笔记").click()
     expect(ed(".wr-rail").get_by_text("已收录", exact=True)).to_have_count(8)
+    expect(ed(".wr-note-layer button")).to_have_count(8)
     assert len(client.get("/api/notes/6").json()) == 8
     ed(".wr-heading button").click()
     ed(".docx-page-content").get_by_text("材料第1项", exact=True).first.click()
     page.keyboard.press("Home")
     for _ in range(2):
         page.keyboard.press("Shift+ArrowRight")
+    expect(ed("#wr-count")).to_have_text("已选 2 字")
     ed(".wr-panel [title=新建批注]").click()
-    ed(".wr-rail textarea").fill("阅读页也应显示")
+    ed(".wr-rail textarea").fill("阅读页也应显")
+    ed("#download").click()
+    expect(ed("#status")).to_contain_text("先在侧栏提交或取消")
+    expect(ed(".wr-rail textarea")).to_have_value("阅读页也应显")
+    ed(".wr-extra [aria-label=查找和替换]").click()
+    ed("dialog.wr-dialog").get_by_text("取消", exact=True).click()
+    expect(ed(".wr-rail textarea")).to_be_focused()
+    page.keyboard.insert_text("示")
+    expect(ed(".wr-rail textarea")).to_have_value("阅读页也应显示")
+    ed("#close").click()
+    ed("#shelf").get_by_text("继续编辑", exact=True).click()
+    expect(ed(".wr-rail textarea")).to_be_focused()
     ed(".wr-rail .wr-primary").click()
     expect(ed(".wr-rail article")).to_have_count(9)
+    expect(ed(".wr-note-layer button:visible")).to_have_count(9)
     assert len(client.get("/api/notes/6").json()) == 9
     for selector, expected in [("#download", 9), (".wr-panel [title=无批注导出]", 0)]:
         with page.expect_download() as copy:
@@ -782,6 +972,11 @@ def check_word_comments(page, client, connect):
     personal = ed(".wr-rail article").filter(has_text="我的核对记录")
     personal.get_by_text("编辑笔记").click()
     ed(".wr-rail textarea").fill("我的核对记录已更新")
+    ed(".wr-rail").get_by_text("新建批注", exact=True).click()
+    expect(ed("dialog.wr-dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(ed(".wr-rail textarea")).to_be_focused()
+    expect(ed(".wr-rail textarea")).to_have_value("我的核对记录已更新")
     ed(".wr-rail").get_by_text("保存", exact=True).click()
     expect(personal).to_contain_text("我的核对记录已更新")
     with page.expect_download() as copy:
@@ -817,7 +1012,9 @@ def check_reader_revisions(page, client, connect):
     ed(".wr-panel [title=修订选段]").click()
     ed(".wr-rail textarea").fill("变更后")
     ed(".wr-rail .wr-primary").click()
-    expect(ed(".wr-rail article")).to_have_count(2)
+    expect(ed(".wr-rail article")).to_have_count(1)
+    expect(ed(".wr-change-card del")).to_have_text("原有")
+    expect(ed(".wr-change-card ins")).to_have_text("变更后")
     body = save_and_close(page, ed, 7, title)
     expect(body).to_contain_text("变更后的付款期限")
     expect(body.locator("img")).to_have_attribute("src", IMAGE)
@@ -829,7 +1026,9 @@ def check_reader_revisions(page, client, connect):
     ed = word_editor(page, title)
     ed(".wr-pages").get_by_text("审阅", exact=True).click()
     ed(".wr-panel [title=查看修订]").click()
-    expect(ed(".wr-rail article")).to_have_count(2)
+    expect(ed(".wr-rail article")).to_have_count(1)
+    expect(ed(".wr-change-card del")).to_have_text("原有")
+    expect(ed(".wr-change-card ins")).to_have_text("变更后")
     ed(".wr-rail").get_by_text("全部接受").click()
     expect(ed(".wr-rail article")).to_have_count(0)
     body = save_and_close(page, ed, 7, title)
@@ -902,7 +1101,7 @@ def run(browser):
         check_reader_revisions(page, client, connect)
         check_reopen_conflict(page, client, connect, original)
         assert not errors, errors
-        assert downloads == ["匿名示例管理办法-编辑副本.docx"] + ["示例清单-编辑副本.docx"]*3, downloads
+        assert downloads == ["匿名排版示例-编辑副本.docx", "匿名示例管理办法-编辑副本.docx"] + ["示例清单-编辑副本.docx"]*3, downloads
         model.assert_not_called()
         assert rebuild.call_count == 7
 

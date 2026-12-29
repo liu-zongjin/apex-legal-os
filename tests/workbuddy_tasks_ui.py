@@ -24,6 +24,88 @@ from backend.workbuddy_activity import Activity
 FRONT = Path(__file__).resolve().parents[1] / "frontend"
 
 
+def check_task_navigation(page, el):
+    """Delay real responses so a second action always precedes the first completion."""
+    history = el('.wb-nav a[href="#workbuddy-activity-title"]')
+    detail = el("#wb-detail")
+    first = el("#wb-journal .wb-task-row").filter(has_text="示例任务 7")
+    second = el("#wb-journal .wb-task-row").filter(has_text="示例任务 8")
+    compose = el("#wb-request")
+    reply = detail.locator(".wb-history-reply textarea")
+    first.click()
+    detail.filter(has_text="匿名回答 7").wait_for()
+    reply.fill("待发送的追问")
+    waiting = []
+
+    def hold_recent(route):
+        if route.request.headers.get("x-stella-recent") == "1" and not waiting:
+            waiting.append(route)
+        else:
+            route.continue_()
+
+    feed = "**/api/workbuddy/tasks"
+
+    def open_from_history():
+        history.click()
+        target = second.element_handle()
+        page.route(feed, hold_recent)
+        with page.expect_request(lambda r: r.url.endswith("/workbuddy/tasks") and r.headers.get("x-stella-recent") == "1"):
+            target.click()
+        return target
+
+    def finish_open(target):
+        waiting.pop().continue_()
+        page.unroute(feed, hold_recent)
+        # The old row is detached while changing pages. Its busy state tracks the original click.
+        target.owner_frame().wait_for_function("e=>!e.hasAttribute('aria-busy')", arg=target)
+
+    target = open_from_history()
+    previous_visible = detail.filter(has_text="匿名回答 7").is_visible()
+    compose.fill("优先保留我的输入")
+    finish_open(target)
+    detail.filter(has_text="匿名回答 8").wait_for()
+    composing = compose.evaluate("e=>document.activeElement===e")
+    assert reply.input_value() == ""
+
+    # Opening a task must not steal focus after a subsequent edit in the search area.
+    endpoint = "**/api/workbuddy/tasks/details"
+    history.click()
+    page.route(endpoint, lambda route: waiting.append(route), times=1)
+    with page.expect_request(endpoint):
+        first.click()
+    search = el("#wb-search")
+    search.focus()
+    waiting.pop().continue_()
+    detail.filter(has_text="匿名回答 7").wait_for()
+    searching = search.evaluate("e=>document.activeElement===e")
+    assert not previous_visible and composing and searching, (previous_visible, composing, searching)
+    assert reply.input_value() == "待发送的追问"
+
+    # A later selection wins even if the earlier page activation finishes last.
+    target = open_from_history()
+    history.click()
+    first.click()
+    detail.filter(has_text="匿名回答 7").wait_for()
+    reply.fill("以新的选择为准")
+    finish_open(target)
+    assert detail.filter(has_text="匿名回答 7").is_visible()
+    assert el("#wb-journal .wb-record-toggle:visible").count() == 0
+    assert reply.input_value() == "以新的选择为准"
+    reply.fill("")
+
+    history.click()
+    page.route(endpoint, lambda route: waiting.append(route), times=1)
+    with page.expect_request(endpoint):
+        second.click()
+    el("body").evaluate("()=>Object.defineProperty(document,'hidden',{value:true,configurable:true})")
+    waiting.pop().continue_()
+    detail.filter(has_text="匿名回答 8").wait_for()
+    assert not detail.evaluate("e=>e.contains(document.activeElement)")
+    el("body").evaluate("()=>delete document.hidden")
+    compose.fill("")
+    detail.get_by_text("收起", exact=True).click()
+
+
 def test_ui(engine, fixture, origin, launcher):
     def mcp(name, **kwargs):
         message = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": kwargs}}
@@ -67,6 +149,19 @@ def test_ui(engine, fixture, origin, launcher):
         page.goto(origin + "/")
         frame = page.frame_locator("iframe.workbuddy-frame")
         el = frame.locator
+        journal = el("#wb-journal")
+        entries = journal.locator(":scope > .wb-saved-row > .wb-record-toggle")
+        history = el('.wb-nav a[href="#workbuddy-activity-title"]')
+        quick = el('.wb-nav a[href="#wb-quick-title"]')
+        filters = el("#wb-history-filter")
+
+        def saved_only():
+            filters.click()
+            el("#wb-saved-only").click()
+            filters.click()
+
+        def entry_ids():
+            return entries.evaluate_all("rows=>rows.map(row=>row.dataset.id)")
 
         def shot(label):
             out = os.getenv("STELLA_UI_CAPTURE")
@@ -104,7 +199,7 @@ def test_ui(engine, fixture, origin, launcher):
             el("#wb-request").wait_for()
             assert el(".wb-card").count() == 6
             request = el("#wb-request")
-            el(".wb-empty-tasks").wait_for()
+            el("#workbuddy-activity-message").filter(has_text="还没有任务").wait_for()
             shot("home-empty")
             select_folder()
             el("#wb-keep").click()
@@ -318,7 +413,11 @@ def test_ui(engine, fixture, origin, launcher):
             el("#wb-layout").click()
             el(".ask-word-sample-ai").uncheck()
             from tests.test_word_sample import specimen
-            el(".ask-word-sample-file").set_input_files({"name":"范本.docx","mimeType":"application/octet-stream","buffer":specimen()})
+            sample_path = Path(outside) / "范本.docx"
+            sample_path.write_bytes(specimen())
+            with page.expect_response("**/word-export-layouts/recognize") as recognition:
+                el(".ask-word-sample-file").set_input_files(sample_path)
+            assert recognition.value.ok, (recognition.value.status, recognition.value.request.header_value("content-length"), recognition.value.text()[:120])
             el(".ask-word-sample-summary").filter(has_text="本机识别").wait_for()
             assert el("[name=document_type]").input_value()=="民事答辩状"
             assert el("[name=body_size]").input_value()=="15.5"
@@ -537,15 +636,20 @@ def test_ui(engine, fixture, origin, launcher):
             page.locator("#system-messages-btn").click()
             page.locator(".stella-message summary").first.click()
             page.locator(".stella-message button.wb-link").click()
-            el("#wb-attention button").filter(has_text="选择委托人").click()
+            journal.locator(".wb-row-action").filter(has_text="选择委托人").wait_for()
+            assert history.get_attribute("aria-current")=="page"
+            journal.locator(".wb-row-action").filter(has_text="选择委托人").click()
+            el("#wb-attention button").filter(has_text="选择委托人").wait_for()
             confirm = el("#wb-detail .btn-primary")
             assert confirm.is_disabled()
             checks = el(".wb-choices input")
             checks.last.check()
             checks.first.check()
             assert not checks.last.is_checked()
-            assert el('.wb-task-row[aria-expanded=true] + #wb-detail').is_visible()
-            assert DRAFT['title'] in el(".wb-task-row").first.inner_text()
+            assert el('#wb-recent #wb-detail').is_visible()
+            review_row = journal.locator('.wb-task-row[aria-expanded=true][aria-controls=wb-detail]')
+            review_row.filter(has_text=DRAFT['title']).wait_for()
+            assert review_row.get_attribute("data-id") == key
             checks.first.focus()
             el("body").evaluate("""async () => {
                 const {items} = await (await fetch('/api/workbuddy/tasks',{headers:{'X-Stella-Tasks':'1'}})).json();
@@ -685,7 +789,7 @@ def test_ui(engine, fixture, origin, launcher):
             prompt = el("body").evaluate("()=>window.copied")
             assert "材料分析" in prompt
             assert "示例合同" not in prompt and "比较" not in prompt and launcher.call_count == 1
-            key = el(".wb-task-row").first.get_attribute("data-id")
+            key = journal.locator(".wb-task-row").filter(has_text="材料分析").first.get_attribute("data-id")
             assert key in prompt
             info = mcp("stella_read_task", task_id=key)
             assert info["case"]["case_id"] == 1 and info["user_request"].splitlines() == ["比较两份材料", "分析重点：查找证据缺口"], info["user_request"]
@@ -701,8 +805,8 @@ def test_ui(engine, fixture, origin, launcher):
             mcp("stella_submit_task", task_id=key, result=json.dumps(dict(analysis_items=[
                 dict(type="issue", title="待核对", analysis="<b>仅显示原文</b>",
                      evidence=[dict(path="附件.docx",quote="民事起诉状",locator="第一段")])])))
-            el("#wb-refresh-tasks").click()
-            el(".wb-task-row").first.click()
+            el("#workbuddy-refresh").click()
+            journal.locator(f'.wb-task-row[data-id="{key}"]').click()
             el(".wb-result-tools").get_by_text("在案件中台查看").wait_for()
             assert not el("#wb-detail .wb-report,#wb-detail .wb-result").count()
             assert "已调阅 1 份" in el("#wb-detail").inner_text()
@@ -710,8 +814,8 @@ def test_ui(engine, fixture, origin, launcher):
             el(".wb-task-actions button").filter(has_text="更改保存期限").click()
             el(".wb-task-actions button").filter(has_text="长期保留并收藏").click()
             el(".wb-task-actions").filter(has_text="已存本机").wait_for()
-            el('.wb-nav a[href="#workbuddy-activity-title"]').click()
-            el("#wb-journal-tabs").get_by_text("操作明细").click()
+            history.click()
+            el("#wb-log").click()
             case_filter = el("#wb-history-case")
             case_filter.click()
             lookup = el("#wb-history-case-search")
@@ -725,9 +829,7 @@ def test_ui(engine, fixture, origin, launcher):
                 lookup.press("Enter")
             assert selection.value.post_data_json["case_id"] == 1
             assert case_name in case_filter.inner_text() and "示例01号" in case_filter.inner_text()
-            tabs = el("#wb-journal-tabs")
-            assert tabs.locator("button:visible").count() == 3
-            filters = el("#wb-history-filter")
+            assert el("#wb-log-back").is_visible() and journal.is_hidden()
             assert el("#wb-history-filters").is_hidden()
             filters.click()
             el('#wb-activity-categories button[value=analysis]').click()
@@ -741,16 +843,23 @@ def test_ui(engine, fixture, origin, launcher):
             el("#wb-reset-filters").click()
             assert case_name in case_filter.inner_text()
             search = el("#wb-history-search")
-            tabs.get_by_text("任务对话").click()
+            el("#wb-log-back").click()
             el("#wb-journal .wb-saved-row").filter(has_text="材料分析").first.wait_for()
             el("#wb-task-states").get_by_text("已完成").click()
             with page.expect_request("**/api/workbuddy/tasks/search") as live:
                 search.fill("示例合同 仅显示原文")
                 search.press("Enter")
             assert live.value.post_data_json == {"query":"示例合同 仅显示原文"}
+            # The two entry points share one case filter, query and row per task.
+            for navigate in (quick, history):
+                navigate.click()
+                entries.filter(has_text="材料分析").wait_for()
+                assert entry_ids() == [key]
+                assert case_name in case_filter.inner_text()
+                assert search.input_value() == "示例合同 仅显示原文"
             for tab in ("任务对话", "本机保存"):
                 if tab=="本机保存":
-                    tabs.get_by_text(tab).click()
+                    saved_only()
                     el("#wb-stars").click()
                     assert search.input_value()=="示例合同 仅显示原文"
                 row=el("#wb-journal .wb-saved-row").filter(has_text="材料分析").first
@@ -771,19 +880,34 @@ def test_ui(engine, fixture, origin, launcher):
                 assert row.evaluate("r=>r.querySelector('.wb-record-toggle').clientWidth>=r.clientWidth-1 && document.documentElement.scrollWidth<=innerWidth")
                 shot("filtered-"+tab)
                 page.set_viewport_size({"width":1440,"height":860})
-            el("#wb-journal button").filter(has_text="查看成果").click()
+            entries.filter(has_text="材料分析").click()
             el("#wb-journal .wb-result-tools").get_by_text("在案件中台查看").wait_for()
             assert not el("#wb-journal .wb-result").count()
             shot("saved")
             with page.expect_request("**/api/workbuddy/activity/search") as back:
-                tabs.get_by_text("操作明细").click()
+                el("#wb-log").click()
             assert back.value.post_data_json["case_id"] == 1
             assert back.value.post_data_json["query"] == "示例合同 仅显示原文"
             el("#wb-history-clear").click()
             with page.expect_request("**/api/workbuddy/activity?*"):
                 el("#wb-history-case-clear").click()
             assert "全部案件" in case_filter.inner_text()
-            el('.wb-nav a[href="#wb-quick-title"]').click()
+            el("#wb-log-back").click()
+            el("#wb-reset-filters").click()
+            if el("#wb-stars").get_attribute("aria-pressed")=="true":
+                el("#wb-stars").click()
+            # A system message must not leave the user in a filtered operation log.
+            el("#wb-log").click()
+            search.fill("不存在的记录")
+            page.locator("iframe.workbuddy-frame").evaluate("""frame=>{
+                frame.dataset.recentTasks='workbuddy';
+                frame.contentWindow.dispatchEvent(new Event('apex:workbuddy-recent'));
+            }""")
+            entries.first.wait_for()
+            assert not search.input_value() and el("#wb-log-back").is_hidden()
+            assert el('#wb-task-states [value=all]').get_attribute("aria-pressed")=="true"
+            assert history.get_attribute("aria-current")=="page"
+            quick.click()
             launches = launcher.call_count
             request.fill("速览时保留这条要求")
             el('[data-preview="today"]').click()
@@ -833,9 +957,9 @@ def test_ui(engine, fixture, origin, launcher):
             shot("home")
             for width in (320, 390, 820, 960, 1131, 1440):
                 page.set_viewport_size({"width":width, "height":920})
-                assert el('#wb-recent').evaluate("e=>e.scrollWidth <= e.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth"), width
+                assert el('.workbuddy-activity').evaluate("e=>e.scrollWidth <= e.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth"), width
                 if width in (320,390,960):
-                    el("#wb-recent").evaluate("e=>e.scrollIntoView({block:'end'})")
+                    journal.evaluate("e=>e.scrollIntoView({block:'end'})")
                     shot("home-" + str(width))
             page.set_viewport_size({"width": 1440, "height": 860})
             el("#wb-relate").click()
@@ -907,7 +1031,7 @@ def test_ui(engine, fixture, origin, launcher):
             # this handoff, without storing the task ID or content in the browser.
             assert key not in page.evaluate("JSON.stringify(sessionStorage)")
             page.reload()
-            el('.wb-task-row[data-state=waiting]').filter(has_text="法律研究").wait_for()
+            journal.locator('.wb-task-row[data-state=pending]').filter(has_text="法律研究").wait_for()
             study = mcp("stella_read_task",task_id=key)["study"]
             assert study["side"] == "被告" and study["filters"] == ["限定近三年"]
             assert set(study["sources"]) == {"files", "publicweb", "database"}
@@ -925,6 +1049,21 @@ def test_ui(engine, fixture, origin, launcher):
             shot("claimed")
             page.reload()
             progress.filter(has_text="处理中").wait_for()
+            # Restoring a detail inside the workspace must not focus the whole panel.
+            detail=el("#wb-detail")
+            focus_state=detail.evaluate("""e=>({
+                active:e===document.activeElement, visible:e.matches(':focus-visible'),
+                outline:getComputedStyle(e).outline, offset:getComputedStyle(e).outlineOffset
+            })""")
+            assert not focus_state["active"] and not focus_state["visible"],focus_state
+            shot("restored-detail")
+            # Explicit keyboard navigation still lands inside the opened task.
+            row = el('.wb-task-row[data-id="' + key + '"]')
+            detail.get_by_text("收起", exact=True).click()
+            detail.wait_for(state="hidden")
+            row.press("Enter")
+            progress.filter(has_text="处理中").wait_for()
+            assert detail.evaluate("e=>e===document.activeElement && e.matches(':focus-visible') && getComputedStyle(e).outlineStyle!=='none'")
             progress.locator("button").click()
             el("#wb-detail .wb-fullscreen").click()
             assert el("#wb-detail.wb-focus").is_visible()
@@ -943,7 +1082,7 @@ def test_ui(engine, fixture, origin, launcher):
             assert lines.evaluate("e=>e.scrollTop") == 48
             progress.locator("ol").filter(has_text="交回 · 法律研究").wait_for()
             progress.locator("button").click()
-            assert el("#wb-detail .wb-next-task textarea").is_visible()
+            assert el("#wb-detail .wb-history-reply textarea").is_visible()
             assert result.locator("h2").inner_text() == "一、摘要"
             assert result.locator("ol strong").inner_text() == "结论"
             assert result.locator("code").inner_text() == "来源"
@@ -1061,8 +1200,12 @@ def test_ui(engine, fixture, origin, launcher):
                     categories = ["evidence","identity","complaint"]
                 draft = {"facts":facts, "materials":[dict(file_id=i,category=kind,selected=True) for i,kind in enumerate(categories,1)]}
                 mcp("stella_submit_task",task_id=key,filing_draft=draft)
-                el("#wb-refresh-tasks").click()
-                el('[data-id="'+key+'"]').filter(has_text="核对立案材料").click()
+                el("#workbuddy-refresh").click()
+                filing_row=journal.locator('.wb-saved-row:has(> [data-id="'+key+'"])')
+                filing_row.get_by_text("核对立案材料",exact=True).wait_for()
+                filing_row.locator('.wb-task-row').click()
+                el("#wb-detail").get_by_text("打开自动化立案核对",exact=True).wait_for()
+                filing_row.get_by_text("核对立案材料",exact=True).click()
                 review = page.frame_locator("#filing")
                 assert review.locator("#execRequest" if execution else "#request").input_value() == "测试请求"
                 if execution:
@@ -1099,8 +1242,8 @@ def test_ui(engine, fixture, origin, launcher):
             Activity(fixture.app.runtime).write("fixture", "stella_create_article", {"request_id":"example"},
                 lambda *_: dict(id=8, title=article, open_in_stella="/?open_article=8",
                                 saved_fields={"网页原格式":1, "智能目录":12, "关联知识":5, "原文依据":8}))
-            el('.wb-nav a[href="#workbuddy-activity-title"]').click()
-            el("#wb-journal-tabs").get_by_text("操作明细").click()
+            history.click()
+            el("#wb-log").click()
             el('#wb-activity-categories button[value="article"]').wait_for(state="attached")
             assert el("#wb-history-filters").is_hidden()
             records = el('#workbuddy-activity-list')
@@ -1199,18 +1342,20 @@ def test_ui(engine, fixture, origin, launcher):
             assert handed["next_page"] is None and Path(handed["workspace_file"]).read_bytes()==path.read_bytes()
             assert mcp("stella_submit_task",task_id=key,result=json.dumps([
                 dict(start=1,end=2,title="买卖合同"),dict(start=3,end=3,title="收款凭证")]))["state"]=="done"
-            el("#wb-refresh-tasks").click()
+            el("#workbuddy-refresh").click()
             with patch("backend.task_pdf_split.platform_files.run") as opener:
                 opener.return_value.returncode = 0
-                recent = el(".wb-split-row")
+                recent = journal.locator(".wb-saved-row").filter(has_text=path.name)
                 recent.get_by_text("打开拆分目录").click()
                 el("#wb-detail").filter(has_text="01 买卖合同.pdf").wait_for()
+                assert recent.count() == 1 and recent.locator(".wb-task-row").get_attribute("data-id") == key
                 shot("pdf-result")
-                el('.wb-nav a[href="#workbuddy-activity-title"]').click()
+                history.click()
                 for tab in ("任务对话","本机保存"):
-                    el("#wb-journal-tabs").get_by_text(tab,exact=True).click()
                     if tab=="任务对话":
                         el("#wb-task-states").get_by_text("已完成").click()
+                    else:
+                        saved_only()
                     row = el("#wb-journal .wb-saved-row").filter(has_text=path.name)
                     row.get_by_text("打开拆分目录").click()
                     row.get_by_text("原件目录").click()
@@ -1228,6 +1373,16 @@ def test_ui(engine, fixture, origin, launcher):
                     page.set_viewport_size({"width":1440,"height":900})
                 folder = str((path.parent/"合并扫描（拆分）").resolve())
                 assert [call.args[0][-1] for call in opener.call_args_list]==[folder,folder,str(path.parent.resolve()),folder,str(path.parent.resolve())]
+                follow = fixture.post("continue", source_id=key, text="核对第一页")["id"]
+                fixture.read(follow)
+                fixture.submit(follow, result="第一页是买卖合同")
+                saved_only()
+                linked = journal.locator(f'.wb-task-row[data-id="{follow}"]').locator("..")
+                with page.expect_response("**/api/workbuddy/tasks/pdf-open") as opened:
+                    linked.get_by_text("打开拆分目录").click()
+                assert opened.value.ok and opened.value.request.post_data_json["id"] == key
+                assert opener.call_args.args[0][-1] == folder
+                assert recent.count() == 1
             for i in range(9):
                 key = fixture.prepare("custom",text="示例任务 "+str(i))
                 fixture.read(key)
@@ -1239,34 +1394,47 @@ def test_ui(engine, fixture, origin, launcher):
             fixture.submit(key, result="找到 **1 篇** 相关文章，已核对全文。\n\n建议先读《工程款优先受偿权实务笔记》，重点关注文中关于付款时间、工程结算和催款记录的讨论。")
             fixture.post("save", id=key, keep="7")
             page.reload()
-            el("#wb-more-tasks").filter(has_text="任务与历史").wait_for()
-            assert el(".wb-task-row").count()==8
+            entries.first.wait_for()
+            assert entry_ids() == [key]
+            assert el("#wb-history-search").is_hidden() and el("#wb-history-case").is_hidden()
+            assert el("#wb-task-states").is_hidden() and el("#workbuddy-next").is_hidden()
+            assert el("#workbuddy-activity-title").inner_text()=="最近对话"
+            shot("latest-conversation")
+            el("#wb-all-conversations").click()
+            entries.nth(9).wait_for()
+            home_ids = entry_ids()
+            assert home_ids[0] == key and len(set(home_ids)) == len(home_ids) <= 20
+            assert history.get_attribute("aria-current")=="page"
+            assert el("#wb-recent .wb-task-row").count() == 0
+            check_task_navigation(page, el)
             assert el(".wb-task-row").first.get_attribute("data-id")==key
             el(".wb-task-row").first.click()
             el("#wb-detail .wb-result").filter(has_text="实务笔记").wait_for()
+            assert journal.evaluate("e=>Math.abs(e.getBoundingClientRect().bottom-document.getElementById('wb-detail').getBoundingClientRect().top)<2")
             progress.locator("button").click()
             assert progress.locator("li").count()==4
             for width in (320,390,1440):
                 page.set_viewport_size({"width":width,"height":900})
                 assert el("#wb-detail").evaluate("e=>e.scrollWidth<=e.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth+1")
-                assert el(".wb-next-task").evaluate("e=>e.offsetWidth > e.closest('#wb-detail').clientWidth-50")
-            el("#wb-recent").evaluate("e=>e.scrollIntoView({block:'start'})")
+                assert el(".wb-history-reply").evaluate("e=>e.offsetWidth > e.closest('#wb-detail').clientWidth-50")
+            el(".wb-latest-only").evaluate("e=>e.scrollIntoView({block:'start'})")
             shot("conversation")
             el("#wb-detail .wb-fullscreen").click()
             page.emulate_media(color_scheme="dark")
             shot("conversation-dark")
             page.keyboard.press("Escape")
-            el("#wb-detail .wb-next-task textarea").fill("请精简")
-            el("#wb-detail .wb-next-task textarea").press("Enter")
-            el(".wb-chip").filter(has_text="上一轮回答.md").wait_for()
-            assert request.input_value()=="请精简"
-            el("#wb-more-tasks").click()
-            assert el("#wb-journal-tabs [aria-pressed=true]").inner_text()=="任务对话"
-            el("#wb-journal .wb-saved-row").nth(9).wait_for()
+            request.fill("请精简")
+            history.click()
+            entries.nth(9).wait_for()
+            assert entry_ids() == home_ids
             live_row=el(f'#wb-journal .wb-record-toggle[data-id="{key}"]')
-            live_row.click()
+            live_row.locator(".wb-row-action").filter(has_text="继续对话").click()
+            # The previous detail becomes visible before the selected conversation finishes loading.
+            el("#wb-detail .wb-history-reply textarea:focus").wait_for()
+            el("#wb-detail .wb-fullscreen").click()
             el("#wb-detail .wb-history-back").click()
-            el("#wb-journal-tabs").get_by_text("本机保存").click()
+            assert not el("#wb-detail.wb-focus").count()
+            saved_only()
             el("#wb-history-search").fill("关注文中关于付款时间")
             el("#wb-history-search").press("Enter")
             with page.expect_response("**/api/workbuddy/tasks/saved") as opened:
@@ -1289,13 +1457,34 @@ def test_ui(engine, fixture, origin, launcher):
             shot("saved-process")
             toggle.click()
             assert toggle.get_attribute("aria-expanded") == "false" and process.is_hidden()
-            el("#wb-journal").get_by_text("带上对话新建",exact=True).click()
+            el("#wb-journal").get_by_text("更多操作",exact=True).click()
+            el("#wb-journal").get_by_text("复制对话到新任务",exact=True).click()
             el("#wb-draft-choice").get_by_text("保留当前草稿").wait_for()
             assert request.input_value()=="请精简"
             sends=launcher.call_count
             el("#wb-draft-choice").get_by_text("替换草稿",exact=True).click()
             el(".wb-chip").filter(has_text="上次对话.md").wait_for()
             assert not request.input_value() and launcher.call_count==sends
+            el('.wb-nav a[href="#workbuddy-activity-title"]').click()
+            el("#wb-journal .wb-record-toggle").first.click()
+            follow=el("#wb-journal .wb-history-reply textarea")
+            follow.fill("请归纳付款条件")
+            with page.expect_response("**/api/workbuddy/tasks/continue") as sent:
+                follow.press("Enter")
+            assert sent.value.ok, sent.value.text()
+            resumed=sent.value.json()["id"]
+            el("#wb-detail").filter(has_text="请归纳付款条件").wait_for()
+            assert launcher.call_count==sends+1 and launcher.call_args.args[1]==resumed
+            assignment=fixture.read(resumed)
+            assert "付款条件" in assignment["user_request"] and "实务笔记" in assignment["user_request"]
+            assert not assignment["attachments"] and "case" not in assignment
+            fixture.submit(resumed,result="继续后的模拟答复")
+            el("#workbuddy-refresh").click()
+            el("#wb-detail").filter(has_text="继续后的模拟答复").wait_for()
+            journal.locator(f'.wb-task-row[data-id="{resumed}"]').wait_for()
+            assert entry_ids()==[resumed]
+            assert el("#wb-detail .cx-lines").inner_text().count("继续后的模拟答复")==1
+            assert el("#wb-detail .wb-history-reply textarea").is_visible()
             assert not errors, errors
             print(engine, "OK: task center, review focus, category filters, expandable history and filing links")
         except Exception:

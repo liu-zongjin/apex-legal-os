@@ -924,7 +924,16 @@ const directoryOriginalClose = closeDomainClassificationModal;
 closeDomainClassificationModal = () => {
   clearDirectoryDrag();
   directoryOriginalClose();
-  directoryState.returnFocus?.focus?.();
+  const target = directoryState.returnFocus;
+  if (!target?.closest('#tab-bar')) return target?.focus();
+  // On narrow layouts the overlay hides the whole tab bar. WebKit may
+  // ignore focus until the opener is visible again.
+  const overlay = $('domain-classification-modal');
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (target.isConnected && !overlay.classList.contains('open') &&
+        (active === document.body || overlay.contains(active))) target.focus({preventScroll: true});
+  });
 };
 function directoryCollection(kind, parent) {
   if (kind === 'law') {

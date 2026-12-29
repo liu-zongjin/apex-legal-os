@@ -1,6 +1,7 @@
 """One-shot inference for case form drafts and user-confirmed SMS imports."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ from .codex_client import CodexError
 
 _NAMES = {"workbuddy": "WorkBuddy", "codex": "Codex", "kimi": "Kimi", "harness": "DeepSeek Harness"}
 _SLOTS = BoundedSemaphore(3)
+DRAFT_AI_TIMEOUT_SECONDS = 20
 _FORMS = {
     "todos": ("待办事项", ("todo_title", "remind_at", "notes")),
     "appeals": ("上诉/异议期", ("appeal_type", "start_at", "period_days", "deadline_at", "notes")),
@@ -26,6 +28,18 @@ _FORMS = {
     "contacts": ("联系人", ("contacts",)),
     "sms": ("司法短信", ("category",)),
 }
+
+
+async def wait_for_draft_ai(call, text, agent=None):
+    """Bound the entire optional enhancement, including provider retries."""
+    if agent:
+        # Explicit connectors own their timeouts and must report their own errors.
+        return await call
+    timeout = DRAFT_AI_TIMEOUT_SECONDS if len(text) <= 1000 else 60
+    try:
+        return await asyncio.wait_for(call, timeout)
+    except asyncio.TimeoutError as exc:
+        raise TimeoutError("AI 识别超时") from exc
 
 
 def recognition_agent(request, kind):

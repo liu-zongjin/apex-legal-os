@@ -1203,16 +1203,31 @@ views, and merges old calculator tabs on session restore.
 
 ## AI 扩展任务中心（2026-12-27）
 
+- `frontend/ima-settings.js` 供四个中心的连接管理和检索窗口共用。`status`、`settings` 只读本机状态，`check` 仅读目录，同一凭证的成功状态复用 5 分钟。WorkBuddy 只检查本机连接，远端授权在提问时确认。
+- `ima_credentials.resolve` 自动选择完整的一组环境变量或本机 ima 配置，不拼接来源。专用凭证验证后存入 macOS 钥匙串或 Windows DPAPI。配置文件只记录连接模式。断开直连不删除外部配置。更换时重新验证当前智能体权限，清除旧会话引用、原文关联和关键词缓存。
+- `data/ima-preferences.json` 记录查找范围、检索方式、语义与缓存开关、PDF 缩放和按凭证区分的常用库摘要。偏好损坏时保留原文件并提示重新保存，不影响授权管理。
+- `frontend/ima-search.js` 只由本机任务中心加载。主题按库名归类，仅供展示。提问复用 WorkBuddy 临时 custom 任务，只交办所选书目、问题和检索要求，预填后由用户确认发送。当前窗口可见时检查任务状态，取得结果前校验连接与任务。仅当用户选用且原对话匹配才追加到草稿。
+- 「最近提问」沿用本机 WorkBuddy 会话库和账号归属。仅同源任务中心通过 `X-Stella-Ima: 1` 和 `X-Stella-Retention: always` 发起的无附件、无案件关联的独立检索归入「ima 知识检索」，默认长期保留。普通任务即使包含相同文字也不进入此类。本机副本可回读问题、选材路径和回答，不保存 PDF 原件、临时调阅凭据或密钥。临时任务到期不清理长期副本，副本不延长任务或原件授权。已过期且未保存的旧记录无法补回。
+- 提问列表提供记录数、内容大小和问题、书名、路径检索。原提问的完成状态只取首次回答。后续对话由 `has_chat` 标明，删除预览提示整条会话的影响。列表勾选删除（每批 1 至 100 条）和「储存管理 → AI 会话记录」按日期及任务类型清理共用 `backend/task_result_storage.py`。先预览，再按当前账号、筛选条件和记录版本复核确认，跳过收藏和使用中的记录。
+- 标签页会话存储按任务中心、编辑器和连接的绑定摘要保留至多 10 个日志标记，另存一次性窗口状态，不保存任务 ID、问题、书目、回答或 PDF 引用。任务中心恢复原编辑器后，打开的检索窗口先校验连接并回读可用记录，再按需加载目录，不重发或自动读原件。未交办的问题和手工摘录不随刷新保存。特定检索前缀的本机历史请求返回完整问题和资料路径，打开时仍核对记录号、会话、任务类型及原请求。`remember-books` 和 `recall-books` 在服务内存中关联原 PDF 引用和记录号，绑定当前智能体、WorkBuddy、ima 账号和编辑器，至多 64 条，不续期。旧记录须用户核对版本后打开。只对可唯一识别的原书生成页码入口，点击后才读原件。
+- `POST /api/ima/{operation}` 只供本机同源任务页，按当前智能体连接和 ima 凭证绑定短期引用。客户端不能指定下载链接、访问头或任意文件路径。`titles` 每批至多 8 个已授权库，最多并发 4 个库，各取一页。先查个人和共享库，订阅按需勾选并逐库返回。片段检索按库拆分，按所选文件标识或直属文件夹筛选。
+- 书目和片段共用 `_KeywordPages`。按连接授权、ima 账号、库、实际检索词和游标复用成功的关键词响应，返回时重新筛选范围。仅保留在进程内，最多 15 分钟、192 页响应、8 MiB，单页超 1 MiB 不缓存。订阅请求串行，220021 后暂停该账号当天的订阅库关键词请求，缓存仍可读。运行目录下 `data/ima-subscription-quota.json` 仅保存本机日期和当日账号摘要，次日由用户再次触发。
+- `title-hints` 仅匹配已列出的至多 100 个库和 96 份近期资料，不访问远程。名称匹配复用首页本机向量模型，按批对候选名称排序，保留词面命中，补充至多 8 条语义相关结果。缺少模型时使用关键词，不自动下载模型，不为 PDF 正文建向量索引。
+- `read-page` 返回单页 PNG，`X-Stella-Page` 只含页序、显示信息和归一化高亮区域。阅读器印刷页优先取数字书签，若与可识别的页脚冲突则提示按 PDF 页序核对。书签缺失时仅在目标页及邻页页脚连续且位置相符时定位。精准检索按印刷页核对仍要求数字书签。原件先验分段响应及版本，单次最多 10 页、2 MiB，不接收整文件回退。扫描页仅在本机识别，阅读时无短引不做 OCR。
+- 阅读器按已选书目的完整文件名唯一绑定，优先采用逐字短引。回执仅含目录范围时，点击后按原问题调用 `verify` 的 `related` 模式，沿用单次 10 页、2 MiB 限制。候选以原页文字或本机 OCR 排序，不改写回执。由页脚定位的印刷页未命中时，仅对长度至少 12 个字符的引文检查相邻 PDF 页的原生文字，唯一命中且页脚连续时提示更正。
+- Mac 的阅读器辅助功能只在用户点选时读取 ima 的当前 PDF 控件，要求文件名匹配。预填不发送。预填前复核同一空输入框。回读须匹配先前的预填凭据，连续两次读取到同一输入框和相同的最近完整问答。页码与引用分开，题名相同不能证明同一版本。无本机辅助功能权限时不展示阅读器入口，WorkBuddy 独立检索仍可使用。
+
 ### DeepSeek Harness
 
 - `backend/harness_setup.py` 仅在用户主动启用时按系统架构取固定版本官方核心包，校验长度、摘要、成员及版本，暂存成功后发布，清理专用缓存。卸载只处理带归属标记的目录。依赖 Stella 现有解释器与文书处理库，通过官方运行组件的 SDK 标准输入输出协议通信，不增加 Python SDK、Node.js、Office 或模型权重。
 - `harness_profile.py` 只接内置官方 HTTPS 配置、独立密钥和官方浏览器授权。连接、资料权限和安装状态分离。账号与本机身份绑定，结果库按 owner 过滤，操作记录按身份分库。卸载后仍能核验原身份时仅开放问答与记录查阅。账号变更必须重新授权。
 - `harness_client.py` 与 `harness_transport.py` 为每个任务准备独立目录和进程，禁用个人插件、额外日志和反馈上报。模型请求只经本机受限转发至官方接口。隔离模式核验工具清单。案管识别与文书选段修改使用无工具临时会话，不带任务历史。原生模式仍可能读取任务目录外文件。完全访问复用一次性本机确认。
-- `workbuddy_connector.py` 注册独立 `/api/harness` 路由，`HarnessTasks` 复用嵌入式任务的原件清单、交付、审批与回执。模式沿用 `X-Stella-Codex-Mode`，连续执行使用 `X-Stella-Goal-Rounds`（0 或 2 至 30）。前端仅用任务描述及文件元数据推荐，手动决定优先。问答卡片按任务及单次随机键核对，停止、超时或撤权后失效。材料授权最长 7200 秒。原窗口跨期续办从本机读取所属副本的可见问答，服从原保存期，建立新的隔离会话，只允许调阅本次重新补充的附件。
+- `workbuddy_connector.py` 注册独立 `/api/harness` 路由，`HarnessTasks` 复用嵌入式任务的原件清单、交付、审批与回执。模式沿用 `X-Stella-Codex-Mode`，连续执行使用 `X-Stella-Goal-Rounds`（0 或 2 至 30）。前端仅用任务描述及文件元数据推荐，手动决定优先。问答卡片按任务及单次随机键核对，停止、超时或撤权后失效。材料授权最长 7200 秒。原窗口跨期续办从本机读取所属副本的可见问答，服从原保存期，建立新的隔离会话。只允许调阅本轮引用的文稿及重新补充的附件。
 - `pleading-plan.js` 与 `pleading_plan.py` 在起草方案阶段禁用自动续轮。重新拆分仅传当前方案，按原文对应关系校验，用户确认后才更新分项。确认起草时重新检查身份、原件版本和输出目录，重新创建工作副本与模型会话，沿用原到期时间。原生交回 DOCX 与本机正文排版分别标识。文书编辑器使用 `scripts/document_editor` 内已锁定的依赖单独构建。
 
 ### 共享任务与文稿
 
+- 文稿追问在 `continue`、`reply` 和追加材料时可附 `draft_ref`（`version_id` 与 `kind`）。单份默认引用当前卡片，多份由用户选一份，可以取消引用。服务端从当前任务或副本取原引用，按智能体、账号、案件绑定和系列校验，锁外读取并核对 DOCX 摘要，发送前复核授权。只将本机统计和读取说明随问题交给智能体，按需通过 `stella_read_task(view=draft, char_offset=…)` 每次提取最多 16000 字符。正文限本轮，排除隐藏内容、删除修订、页眉页脚、批注、域和附件。原文及本轮读取权限不进入问答副本，也不重开原件授权。
 - Codex 和 Kimi 临时任务的 `chat` 以原始下标定位导出。公开消息可带 `phase`，工具行附类别 `kind`、可识别的命令动作 `action`、已知的 `outcome` 和 `duration_ms`。首次交回普通正文的 `result_ready` 行在 64 条状态上限内保留，便于在后续追问之前显示成果。运行中返回本轮 `run_seconds`。工具参数、输出和推理不进入进度行，审批仍单独核对。长期保存的对话仅含用户与所选智能体的消息，保留公开消息阶段，并用 `result_position` 记录正文交回前的消息数。
 - Codex 本机副本在 `chat` 之外保存最多 64 条原生工具摘要 `process`。仅保留固定类别、白名单动作、已知状态、耗时、消息位置及交回前后标记。普通读取、索引、桌面检索、交接与导出排除摘要。仅在本机任务中心向 `tasks/saved` 显式请求 `process: true` 时，校验同源和所属账号，再按固定映射生成标签，附上同一任务最新 48 条 `handoff_steps`。回执与工具行分开呈现。旧副本无原生工具摘要时不推断缺失步骤。近期及历史对话共用 `renderTranscript`，不把操作算入回答导出的下标。
 
@@ -1223,22 +1238,49 @@ views, and merges old calculator tabs on session restore.
 - 每种文书的 `samples` 引用上传序号或本机常用搭配中的成员，兼容旧单份记录。按内容去重，行文参考用 `style-only-*/S序号.docx` 临时副本，S 不属于附件 A 或案卷 C。版式默认按多份测量值逐项取共识，`layout_index` 仅覆盖排版。仅套版式不提供该用途的原文。智能体以 `style_samples` 回报实际阅读的原文编号，漏报提示复核。跨文书核对所有范本的正文和旧案特征，硬性拒绝原稿、相同正文及将范本列作来源，不依据案由或文种匹配限制参考资格。
 - 单份或已指定排版的文书在交回副本上按首节及段落角色应用可识别样式，正文和证据引用保持原位。复杂页眉、旧案签章不整段复制。仅仿行文不套版。交付前以最终 DOCX 核对版式及各份旧案特征。`pleading_review.py` 只比对该文书引用的 A 附件和已实际调阅且重新验证的 C 原件。优先使用原生文字，指定扫描页可限量本机识别，不调用云端。没有原文的摘要不作为核实依据。结果的 `checks` 按类别返回交回当时需复核的差异，兼容旧客户端的扁平 `review`。核对不会修改事实、金额、引文或法律结论。
 - `task_case_scope.py` 按发送时确认的案卷清单调阅和复核原件。工作成果目录改名不会扩大清单。若新名称与已选案卷路径冲突、案件改绑或所读文件版本变化，停止相应调阅。
-- `pleading_actions.py` 复核任务授权，`pleading_delivery.py` 接收原格式文书并按原件编号和页段从本机整理证据。临时成果支持下载或重试保存。保存时先在案件根目录的隐藏临时目录内复制并核验文件，再持有案件目录锁复核绑定，按本案已生效的工作成果目录名整体移入文书起草子目录。对应关系存放在本机运行目录，常用搭配需主动保存。历史查看与续改重新校验绑定。编辑仅在副本上进行，`pleading_files.py` 依稳定证据标识和原段落定位我方引用，无法唯一定位时交律师核实。修改主张须逐项采纳，禁止全局替换裸数字。
+- `pleading_actions.py` 复核任务授权，`pleading_delivery.py` 接收原格式文书并按原件编号和页段从本机整理证据。临时成果支持下载或重试保存。保存时先在案件根目录的隐藏临时目录内复制并核验文件，再持有案件目录锁复核绑定，按本案已生效的工作成果目录名整体移入文书起草子目录。对应关系存放在本机运行目录，常用搭配需主动保存。历史查看与续改重新校验绑定。文稿交回时以首个请求为第 0 轮，根据后续用户消息数记录 `draft_turn`，随原版引用保存在本机副本，旧记录默认第 0 轮。展开对话时 `renderTranscript` 在该轮末尾按原版引用展示文稿，仅收起时直接编辑才默认打开最新版。同名临时文件按轮次、文件名和轮内版本从有效会话读取，内容不变的连续重试不重复计数。各轮共用数量与容量上限，文件不写入历史。WorkBuddy 续聊凭原任务的有效授权查看临时文稿。本机副本保留追问的引用标签，未发送的引用选择仅随页面中的草稿保留。Harness 确认起草方案后以 `opening_request` 展示原要求，确认文本单独作为下一轮要求。点版本号后才按当前账号、智能体、案件和文稿系列分页查询历史，切换时按确切版本标识重新载入整组成果，保留本次交回版标记。每份文稿的下载、续改和编辑按当前显示的版本与文件标识执行。待核事项、证据和管理入口共用 `pleading-composer.js` 的 `fileMenu`。编辑仅在副本上进行，`pleading_files.py` 依稳定证据标识和原段落定位我方引用，无法唯一定位时交律师核实。修改主张须逐项采纳，禁止全局替换裸数字。
 - 已存案件文稿在本机版本记录中保留案件、根路径、目录编号、原生定位信息和原绑定值的联合摘要。系统重新挂载后，若设备号变化，先由案件目录服务验证原生身份，再核对摘要。缺少该字段的旧记录还须确认绑定早于文稿，逐份核对文稿及证据副本内容，并再次检查绑定。只在读取副本中使用当前绑定，不回写旧记录。任务选材和发布前后的绑定检查保持不变。
 - 起草文书页的「打开 DOCX」读取本机文件，文书结果的「在 Stella 编辑」读取该版本的文书副本。`pleading-composer.js` 按需导入 `document-editor-host.js`，由同源 iframe 加载 `frontend/document-editor/`。EigenPal 和 HarfBuzz 由 `scripts/document_editor/build.cjs` 独立构建，关闭时移除编辑器。本功能暂限私有开发。
 - 交回时记录提醒引用的编号与名称，旧版仅从明确、唯一的来源记录还原。界面按类别逐条展示，不改原始引文。单份下载在原有 `pleading-download` 上显式传 `save_to_case` 和文书种类，复核绑定并沿用已有文件或发布该份临时文稿。原任务未绑定时走普通下载，已有外部改动不覆盖。
 - 交付卡片按已保存、临时或保存失败区分操作，文件和核对事项排在管理工具之前。历史对话只保留文稿引用时，通过本案文稿重新读取授权版本。复制、导出回答与下载交付文件分开。
-- 有工作区时由 `openDocumentEditorTab` 挂载独立文稿标签。文件对象、回调和版本标识仅在内存中保留，切换标签不卸载编辑器。单关、整组关闭和全部关闭都检查未保存的修改、未导出的暂存版本和待处理建议。编辑器跟随工作区明暗和主题色，纸面保持文稿原色。
+- 有工作区时由 `openDocumentEditorTab` 挂载独立文稿标签。文件对象和回调仅在内存中保留，切换标签不卸载编辑器。刷新时仅将前台文章或文稿的引用、版本、纸面位置、缩放及审阅状态暂存于当前窗口的 sessionStorage。恢复时按原账号和版本重新读取，手动关闭不恢复。原生刷新前先检查各标签有无未提交内容。单关、整组关闭和全部关闭都检查未保存的修改、未导出的暂存版本和待处理建议。编辑器跟随工作区明暗和主题色，纸面保持文稿原色。
 - 本机验证副本同时包含 `harfbuzz.wasm`。字体目录的 `hasHan` 支持英文名中文字体选择，`fallbackAliases` 区分实际替代与同一字体的别名。构建时在锁定的排版引擎内接入 `character-indents.js`，按段落样式和字号将字符缩进换算为布局长度，保留原 DOCX 的字符属性。升级依赖时须核对接入点并复测缩进和另存。
 - 知识库「新建文章」与「编辑正文」直接打开 Word 编辑器。阅读页选区操作、表格型工作簿与案件记录保留原入口。没有已存 Word 文件的文章用 `article-document.js` 在窗口内生成 DOCX，以段落标识对应原 HTML，选区浮条支持加粗、高亮、标红、下划线和斜体。空表题只保留在原表格中，多段表题按原结构回存，须与原表格保持相邻。修改嵌套列表会阻止保存，扫描页或嵌套表格等无法可靠还原时提示原因并禁止写回。
 - `article-images.js` 优先复用当前文章已加载的同源图片。网页图片沿用阅读页的 `getProxyImageUrl` 和 `/proxy/image`，本机上传图与内嵌图继续按原方式读取。临时 DOCX 内嵌位图，含图段落使用最小行高。加载失败或超限时显示占位，保存时还原原图，仅对新增或已缩放的图片写回显示宽高。修改占位图尺寸时阻止保存并提示撤销。
 - `word-ribbon.jsx`、`ribbon.css` 共用开始、插入、页面、引用、审阅、视图、工具与表格及图片上下文操作。两个入口共用选区、字号、快捷键、撤销和缩放。文章保存与文稿另存仍分别交给宿主。
+- 折叠后，`tool-strip.jsx` 仅在鼠标悬停时浮出工具栏，固定前不改变正文位置。`editor-dialog.jsx` 和 `engine-dialog.js` 共用 WebKit 焦点处理。`word-selection.js` 在失焦、取消捕获或主键松开时结束拖选，停止边缘滚动。
+- `deletion-balloons.jsx` 从未配对的修订记录和已发布的页面坐标生成删文引线与批注框。编辑时只挂载视口附近的页边内容，按原修订地址交给审阅窗格处理。嵌入式显示偏好只保存在本机。预览、打印和 PDF 使用相同的锚点，页边无法完整容纳删文时提示切换嵌入方式。
+- `word-review.jsx` 为功能区、修订列表和页边批注框共享当前文字修订。按类型、作者和原文或改文共同筛选，手动刷新按两侧完整修订地址与内容保留当前项。跟踪模式提交前核对引擎计划涉及的节点，普通模式重新核对包内地址、类型与内容。拒绝扩大处理范围。批注框署名、时间与引线的偏好只影响屏幕。打印签名另外校验每页删文全文、署名和重复次数。
+- `tracked-edits.js` 从引擎的公开接口读取修订，正文输入、删除、撤销及重做走原有事务。新修订署名限当前文档会话，标记样式保存在本机。原始视图只读，退出后恢复原编辑状态。导入时尊重原稿的跟踪设置，强制修订优先于刷新恢复值。处理文字修订只使用已校验的正文记录，按文档版本、作者、编号和时间匹配。
+- `page-view.js` 为双页、三页视图调整纸面、页眉页脚和注释区域的坐标，共用正文排版记录。`spread-engine.cjs` 为命中检测传入横纵坐标，按行保留可见页、相邻行和选区。增量排版与 PDF 使用原来的单列记录。刷新位置按实际页号、列数和缩放方式恢复。
+- `find-pane.jsx` 在锁定的正文段落内查找，按已发布版面显示物理页号。勾选项绑定本次搜索结果，内容、范围或审阅方式变化时清空。`find-batch.js` 在引擎生成写入计划前按已确认的地址、长度和原文收窄范围，缺少目标时拒绝提交。选区偏移或数量限制使全文查找无法覆盖目标时，按选区内的结果倒序逐项替换并共用一次撤销。
+- 状态栏、功能区和快捷键复用 `editor-chrome.jsx` 的页码定位面板。输入文字或按方向键时按需读取标题和非隐藏书签，同名标题按段落标识跳转。连续跳转基于最后一次指定的页号，避免并排页或未完成的滚动影响相对定位。`picture-size.jsx` 按原始绘图单位计算尺寸，提交前核对文档版本与图片标识。
+- `resource-engine.cjs` 仅共享当前编辑器本机字体解析器持有的只读字节。字体集合按散列复用，保留各字形索引、校验与原有配额。外部传入及文档内嵌字体仍独立复制。保存时位图可直接存入 ZIP，若超过 16 MiB 则回到原压缩方式，压缩包缓存限制为 1 MiB，宿主版本历史独立保留。
+- `article-context-menu.jsx` 的表格子菜单在滚动菜单外层定位，保留菜单内的键盘导航。`word-shortcuts.js` 在纸面获得焦点时优先全选鼠标指向的逻辑表格，再考虑插入点所在表格。`table-position.jsx` 与 `table-layout.js` 通过同一笔属性编辑提交环绕、定位、正文间距、行列尺寸和替代文字。跨页表格忽略重复表头，嵌套表格不写入整表定位。单元格按合并跨度和逻辑列号确定当前行列，显式选择整表才扩大范围。提交前重新核对行列和文档版本。
+- 默认精简视图保留状态栏、预览、Office 核对、导出、保存和关闭。标尺默认关闭。`ruler.css` 用纸面内容框外的伪元素显示每页边距，仅屏幕可见。缩放手势限定在纸面内，主工作区及同源框架阻止页面级缩放。
+- 定稿预览、导出 PDF 与打印共用 `paper.jsx` 中当前版本、修订视图及版式对应的一份 PDF。先提交待输入文字并排完屏幕外页面，再将 DOCX 和 `X-Stella-Paper`、`X-Stella-Display`、`X-Stella-Markup`、`X-Stella-Expected` 交给本机 `POST /api/document-editor/preview`。`editor_paper.py` 在临时离线 Playwright Chromium 环境中复用相同编辑器、字体目录和页面绘制逻辑，按节设置纸张尺寸，等待字体与图片加载完成。前后端比对各页布局摘要，服务端再检查 PDF 页数，失败时不回退到外部排版。只有外部核对走原来的 Office 转换流程。
+- `file-output.js` 在桌面版隔离下载 PDF。打印复用定稿快照，本机 Mac 路由 `POST /api/document-editor/print` 校验预览凭证后通过 PDFKit 显示系统面板，浏览器使用 PDF 打印窗口。凭证失效只清除旧快照，不自动重打。同名文件先下载到临时位置，下载成功后再替换。
+- `toc.jsx` 生成、更新和删除 Word 自动目录，`toc-engine.cjs` 接入大纲级别、目录域选项及前导符。复杂外部目录保留原域。页码样式用原生 PAGE、NUMPAGES 和 SECTIONPAGES 组合，双面布局仅修改当前节的常规与偶数页及其链接，使用同一撤销组。
+- `documentSnapshot` 预检输入及文档版本，原稿未改时复用原始包。大字体源文件采用弱引用，重读时复核哈希并沿用原字节配额。`docx-zip.js` 重新打包时跳过已压缩位图的二次压缩。`tests/document_editor_stress_ui.py` 用匿名长文、多图、合并表格和修订样本测量打开、输入、滚动、保存、脚本堆及渲染进程内存。
+- `table-layout.js` 复用分页结果计算栏宽、跨页行高与内容宽度。`table-design.js` 为选中表格生成样式操作，合并同表单元格写入，整组共用一次撤销。锁定引擎的表格写入、拖选和弹窗适配由 `build.cjs` 校验。
+- `layout-check.js` 逐页对照当前版本的编辑稿和 WPS 定稿。已核对页只缓存差异摘要，正文修改后立即清空。未加载、超出核对范围的页面不能计为已匹配。
+- `find-pane.jsx` 用引擎匹配和高亮层绘制查找结果，按文档版本校验替换目标。阅读笔记使用独立高亮层。审阅侧栏通过 `actions` 向宿主报告草稿和提交状态，切换前先检查是否会丢失输入。
+- 专注编辑只让宿主扩展当前 `iframe[data-editor-focus]`，保留该文档的会话和撤销历史。缩放按钮、快捷键、手势和视图菜单共用 `article-zoom.js` 的视口定位。
+- 文章和文稿使用同一套底栏缩放和字数统计。`tool-strip.jsx` 处理工具组溢出，`command-search.jsx` 保留选区，在执行原有命令前核对文档版本。`document-count.jsx` 按接受修订后的正文统计字符。
+- `find-pane.jsx` 按全文、正文或选区查找。局部批量替换按逆序处理已核对的命中项并共用一个撤销组。外部改稿会使锁定的选区失效。`word-review.jsx` 只在段落和原文均匹配时显示修订定位，复杂修订保留在 DOCX 中。
+- `word-package.js` 在同段内按相邻的删除和插入节点、同一署名、相同时间和连续编号（自定义署名还需毫秒级 ISO 时间）识别本编辑器生成的替换。两条记录共同接受、拒绝和撤销。含对象、内容控件等复杂结构的修订不参与批量决定。
+- `paragraph-settings.jsx`、`paragraph-format.js` 从编辑器取得选区各段的有效属性。段落与制表位共用草稿，只将改动提交给一次原生段落命令。锁定版本的引擎通过 `build.cjs` 校验并扩展属性读写，升级时需复查中西文换行、段落边框、混合选区和撤销。
+- 工具栏弹窗和功能搜索共用 `editor-dialog.jsx`。打开前由编辑器保留选区，关闭后按命令结果恢复焦点和选区。Mac 的 WKWebView 使用遮罩和键盘焦点限制，避免 `showModal()` 使正文进入 inert 状态后，系统输入法查询字符位置时反复遍历整篇文档。
+- `header-footer.jsx`、`header-fields.js` 按当前纸页、节、首页或奇偶页和部件定位编辑区域。页内辅助线在文档内容外绘制，删除页码按域代码及范围识别。用 `tests/document_editor_layout_ui.py` 复核两个入口保存的段落、插图、页码域和分节引用。
+- `_articleWordNotes` 用阅读页已标记的引文补充旧笔记缺少的上下文，不写回数据库。`note-ranges.js` 将阅读页的去空白偏移映射到 Word 已接受修订的正文，按段和修订跨度拆分高亮，批注导出复用同一个定位逻辑。歧义未解时保留引文并显示未定位。`review-links.jsx` 只在显示层绘制标记和页边编号。用 `tests/article_word_editor_ui.py` 核对重复文字、跨段引文、批注收录和导出。
+- 阅读页和 Word 编辑器共用 `note-quote-context.js` 检查原引文是否已被替换。新建原生批注和修订时，`word-package.js` 核对选区对应的段落、偏移和原文，校验失败则停止写入。异步粘贴和图片解码完成后由 `word-selection.js` 复核选区。标尺拖动中断时由 `editor-chrome.jsx` 取消拖动。用 `tests/document_editor_note_ranges.js` 和 `tests/document_editor_layout_ui.py` 回归。
 - `page-setup.jsx` 的快捷预设仅调整本节。详细设置按选择的范围提交改动，单改方向时交由引擎逐节旋转原尺寸。预览按纸张、边距和装订线计算正文区域。`insert-menus.jsx` 共用表格网格、符号、分隔符、页码和文字水印。右键与功能区复用当前编辑实例的对话框和批注窗格。
 - `article_word.py` 为支持的 DOCX 在入库或保存事务内按文章保存原生包、正文摘要、版本和有待审文本时的阅读稿。首次变更前保留导入原件。原件与当前包通过外键跟随回收站。普通详情不读取二进制。阅读正文优先用 `word_reading_html`，索引、摘要与 AI 仍取 `content`。保存时同时核对原标题、正文、Word 版本。含原生 Word 或待审文字修订时拒绝用旧正文接口覆盖。
 - `word-package.js` 处理选段文字修订、编号与批注副本，`word-review.jsx` 共用审阅窗格。知识库新批注沿用阅读笔记接口，导入批注保留于文件，明确收录才按文章和批注 ID 去重入库。默认导出合并笔记，无批注副本剔除批注及相关引用，保留修订。复杂修订仍需在原生软件核对。
 - Word 窗口挂在原编辑区内，保留 Stella 标签栏和侧栏，进入时收窄左栏。切换标签时隐藏并保留对应的编辑器，关闭标签前检查未保存的修改。`document-editor-host.js` 同步窗口外观，`editor-chrome.jsx` 随主题更新纸张显示，`article.css` 负责文章工具栏和大纲。源 HTML 在隐藏区按白纸排版取样，字体、颜色、对齐、段距、缩进等与原文分开传递，避免把夜间配色或额外缩进写入文章及 DOCX。
 - 文章标题识别结果写入对应级别的 Word 段落样式，大纲由编辑器跟随当前内容更新，点击跳到正文。文章模式不查询智能体状态、不加载选段修改面板，保存和错误状态独立显示。起草文书保留双智能体修改。
-- 文章的标题栏合并保存状态、图片占位说明、缩放和文件操作，窄窗口将预览、核对和导出收进「更多」。`article-zoom.js` 在文档滚动区分别处理 WebKit 累计手势比例和组合键滚轮增量，每帧合成纸张和横标尺，结束时提交显示比例并校正滚动位置。普通滚动沿用原行为，缩放不写入文章或 DOCX。
+- 文章和文书共用标题栏。左侧显示标题、版本或图片说明和保存状态，中间放文章缩放或文书改写，右侧分组显示预览核对、导出和保存。窄窗口把预览、核对、导出收进「更多」，保存和关闭始终可见。「文件」在展开时读取当前保存方式。快捷键和标题栏保存先校验并提交正在编辑的格式输入。
+- `editor-chrome.jsx` 在正文滚动容器外挂载纵标尺，`build.cjs` 校验并替换引擎原来的纵标尺位置。常规刻度跟随文档缩放，滚动正文时固定。整页纵标尺按可用高度独立缩放，可调整当前节的上下边距。`article-zoom.js` 分别处理 WebKit 累计手势比例和组合键滚轮增量，结束时提交显示比例并校正滚动位置。切换标尺和缩放不写入文章或 DOCX。
 - `word-home.jsx` 在文书和文章的同一编辑器上下文中渲染桌面「开始」功能区。窄窗口保留紧凑工具栏。`word-selection.js` 根据原生选区绘制可见行，不修改选区和 DOCX。WPS 后台转换可使用不同于桌面窗口的字体，后台核对结果只对应当次生成的 PDF。
 - `font-sizes.js` 为工具栏、状态栏及 HTML 转换提供统一的字号范围和中文名称，按半磅写入 DOCX。`build.cjs` 为锁定版编辑器接通工具栏插槽。文章和文书 iframe 的原生右键转发和浏览器事件均绕过通用事项识别菜单，由 `article-context-menu.jsx` 调用编辑器的选区、剪贴板和段落命令。
 - 文书正文的 `word-shortcuts.js` 用编辑器命令复制和粘贴格式，格式刷仅保存在本次打开的版本中。Mac 窗口的 ⌘R 在正文内转给右对齐命令，其他页面沿用原快捷键。
@@ -1247,7 +1289,7 @@ views, and merges old calculator tabs on session restore.
 - `pleading_local.py` 通过 `pleading-versions` 下同一智能体及账号的 0 号目录存放本机文稿。无案件目录时可勾选单独保存文书。打开临时稿后用 `pleading-revise` 的 `local` 主动保存当前文书，复核授权及摘要，不带同批其他文件或证据原件。对话只记录持久版本引用。历史 `pleading-load` 可按 `latest` 读取同系列最新版本，指定版本仍可单独打开。
 - 交回卡片或独立编辑器通过内存中的 `workBuddyDraft.rewrite` 预填原智能体的修改要求页。只在用户发送后提交 `custom` 任务，`options.pleadings.mode=rewrite` 携带版本、文书种类、摘要和要求，不附带对话、附件、原任务及案件授权。`pleading_rewrite.py` 在本机解出正文及表格片段，按原文和片段编号验证改动。存档前复核底稿和归属，在原系列另存新版。此操作不影响独立的选段改写。
 - 可直接手改，或在同一段内选中文字，指定 Codex、WorkBuddy 或 DeepSeek Harness 并填写要求。`document_revision.py` 的 `POST /api/document-editor/rewrite` 沿用本机连接授权，只向所选智能体提供选段和要求，禁用工具。用户对照原文后决定是否采纳。授权失效或调用失败时保留原文，不自动换用其他智能体。
-- `document_editor.py` 仅在本机提供可用字体和快照核对入口。字体目录由 `document_fonts.py` 读取系统、用户和 WPS 字库的字体名称、别名、字重及集合索引，不接受前端路径。只在需要排版时按编号读取字体，超过 24 MiB 的集合仅供本机按名称使用。`document_preview_local.py` 复用 `task_document_preview.py` 的 DOCX 检查，检测到本机 WPS 后，打开文档或编辑停顿时可后台生成核对副本。`layout-check.js` 通过带预览凭据的 `POST /api/document-editor/layout-check` 比较同一版本已加载正文行、位置及页数，更新文档立即废弃旧结果。对能识别的单一中文字体，比较编辑器的请求字体和 PDF 对应汉字使用的字体族。若发现替换则显示首处差异，不回写字体。未加载的页面、图形、复杂混排和未知字体不作为一致性结论。主动请求预览时优先用 Mac WPS 转 PDF，也可用本机 LibreOffice，明确显示实际转换程序。预览按页核对当前 PDF 的本机凭据并生成页图，关闭后释放，不在服务端留存文档。macOS 和 Windows 通过字体目录响应中的 `office_apps` 获取可用应用标识。用户选择后，`POST /api/document-editor/word` 或 `/wps` 复查本机安装位置并校验文档，用指定应用打开独立只读副本，30 分钟后尝试清理。文件被占用时保持只读，每分钟重试一次，最多重试 30 次。编辑器分页与办公软件可能有差异，正式交付前应核对导出的 DOCX。
+- `document_editor.py` 仅在本机提供可用字体和快照核对入口。字体目录由 `document_fonts.py` 读取系统、用户和 WPS 字库的字体名称、别名、字重及集合索引，不接受前端路径。只在需要排版时按编号读取字体，超过 24 MiB 的集合仅供本机按名称使用。`document_preview_local.py` 复用 `task_document_preview.py` 的 DOCX 检查，检测到本机 WPS 后，打开文档或编辑停顿时可后台生成核对副本。编辑器隐藏、弹窗打开或输入法组字期间暂缓自动核对，恢复后只检查最新版本。初始版本自动核对直接用原包，主动核对在读取版本前提交待处理的输入。`layout-check.js` 通过带预览凭据的 `POST /api/document-editor/layout-check` 比较同一版本已加载正文行、位置及页数，更新文档立即废弃旧结果。对能识别的单一中文字体，比较编辑器的请求字体和 PDF 对应汉字使用的字体族。若发现替换则显示首处差异，不回写字体。未加载的页面、图形、复杂混排和未知字体不作为一致性结论。未带 X-Stella-Paper 的外部核对请求优先用 Mac WPS 转 PDF，也可用本机 LibreOffice，明确显示实际转换程序。预览按页核对当前 PDF 的本机凭据并生成页图，关闭后释放，不在服务端留存文档。macOS 和 Windows 通过字体目录响应中的 `office_apps` 获取可用应用标识。用户选择后，`POST /api/document-editor/word` 或 `/wps` 复查本机安装位置并校验文档，用指定应用打开独立只读副本，30 分钟后尝试清理。文件被占用时保持只读，每分钟重试一次，最多重试 30 次。编辑器分页与办公软件可能有差异，正式交付前应核对导出的 DOCX。
 
 - 一审外部任务在 `checked_draft` 归一案由、当事人后调用 `_civil_case_name` 补空，旧的未确认核对稿在 `_job_dict` 只读补空并标注来源。纯数字案名和居民身份证栏内的手机号由核对页和后端分别检查。标的额不从事实段推算，单位电话和负责人证件不使用代理人电话。
 - 立案选材由 `_filing_folder_files` 遍历所选目录，跳过隐藏项，目录读取失败时中止并提示。三个智能体共用 `inventory` 返回的相对路径、原件版本键和未纳入原因。`filingScope` 按所在目录列出文件数，重新扫描只保留版本一致的勾选项。路径及排除原因仅在本机核对。
@@ -1285,7 +1327,8 @@ views, and merges old calculator tabs on session restore.
 - `backend/kimi_client.py` 通过标准输入输出与 Kimi Code CLI 2.11.0 或更高版本建立 ACP 会话，核验版本、恢复能力和手动权限模式。每个任务使用独立临时目录，按需启动 CLI 并恢复同一会话。`POST /api/kimi/check?models_only=1` 从 ACP 配置项读取模型及思考档位。Kimi 仅允许隔离模式，禁用客户端接续、原生文件读写、终端和外部检索。每个任务的回环 MCP 端点使用独立随机凭据，仅提供该任务已获授权的 Stella 工具。工具调用仍须核对任务范围，新增资料须经本机审批。表单识别不开放 MCP 工具。
 - `backend/codex_client.py` 通过本机 Codex App Server 的标准输入输出通信。发送材料前核对临时会话与所选权限。隔离会话不加载客户端的历史连接器，不代为保存账号凭据。`backend/codex_tasks.py` 只公开任务与授权范围内的 Stella 工具。对话和输入最多在内存中保留两小时，重启服务、变更授权或撤销连接后清除。持久化的业务记录、操作摘要和用户选择保存的结果独立保留。
 - `frontend/task-workspace.js` 和 `workbuddy-tasks.js` 复用工作区、任务详情与历史。常用排序、保存偏好和用户主动保存的指令按智能体保存在本机浏览器。建议仅匹配当前输入及文件名，切换保留草稿，仍须用户发送。各智能体的 `/tasks/preview` 接口使用当前智能体的日程、文章或期限读取权限。期限速览合并保全、上诉和异议记录，按到期日升序分页，只查本机今天至第七天，有案件概况权限才附案名。速览只返回列表，分析文章时按用户点选的 ID 读取正文，避免入库顺序变化导致错发。
-- 「任务与历史」默认合并当前智能体的临时任务和已保存问答，临时任务在前，按同一任务的保存键在历史分页前去重。沿用本机同源任务接口，`search` 搜索用户要求、公开问答和材料名，`X-Stella-History` 仅在列表需要时提供短摘要。按原位置还原交回结果，原线程可回复时才可继续。带上问答新建只预填可核对的文字附件，不继承原材料权限。通过 `trace` 和 `activity` 按准确绑定往返，推测关联不取正文。回执只保留必要的展示信息和本地编号。`activity-file` 点击后根据操作编号、清单位置复核材料权限、所属案件、文件记录及摘要，调用既有案件文件定位入口。案管识别按表单区分，跳转功能页不代表识别已保存。
+- 快捷操作和侧栏复用 `task-workspace.js` 的 `journalPage`。快捷操作按当前智能体和账号，从有效任务与排除活动副本的本机历史中按 `created_at` 取最近一组对话，不应用历史筛选。点「查看全部对话」打开未筛选的历史首页，侧栏「任务与历史」保留原筛选及页码。历史可按原案、材料、任务类型、收藏和文稿标记筛选，保存副本作为筛选项，操作明细单独查看。用户选案或搜索时，按各连接独立查询本机摘要，点击匹配数才带着筛选条件切换，不在智能体间转交对话。文稿按需读取并复核版本，单份直开，多份由用户选择。
+- 「任务与历史」默认合并当前智能体的临时任务和已保存问答，临时任务在前，按同一任务的保存键在历史分页前去重。连接器的 `journal_tasks` 按会话选取最新一轮，取消续问后回到已保存的问答或仍有效的上一轮临时任务。进度轮询另保留首次任务的取消回执。文稿与拆分目录按原任务绑定或保存记录重新校验，续问不延长文件授权。沿用本机同源任务接口，`search` 搜索用户要求、公开问答和材料名，`X-Stella-History` 仅在列表需要时提供短摘要。按原位置还原交回结果。用户在问答下方发送后，`/tasks/continue` 按账号、智能体、保存键与版本复核。有明确绑定的可回复线程走原 `reply`。跨期由 `task_results.continuation` 仅带入可见问答文字（最近 60000 字符），另开隔离线程，原件和业务操作均不恢复。WorkBuddy 通过短期交接让用户在客户端确认。新回复沿用原记录、成果、收藏和到期日，正文变化使原客户端读取许可失效。通过 `trace` 和 `activity` 按准确绑定往返，推测关联不取正文。回执只保留必要的展示信息和本地编号。`activity-file` 点击后根据操作编号、清单位置复核材料权限、所属案件、文件记录及摘要，调用既有案件文件定位入口。案管识别按表单区分，跳转功能页不代表识别已保存。
 - `backend/task_results.py` 按智能体在各自的连接器目录维护 `results.sqlite3`。Codex 和 Kimi 临时会话的材料授权最长 2 小时，服务重启后结束。WorkBuddy 的材料授权最长 30 分钟，临时恢复记录与成果库独立。新任务默认长期保存，`X-Stella-Retention` 可选 always、7、30、temporary（兼容空值），仅本次临时选项在发送成功后复原。`X-Stella-Layout` 记录 Word 版式。选择保留时从创建开始按任务摘要键更新同一行，交回立即保存，结束时补全对话。只保存结果、任务要求、允许的对话与必要的元数据。起草文书保留方案或案件与本机版本引用，按当前账号和原智能体核对版本。原件、临时文书文件、任务令牌、工具参数、审批对象不入成果库。查询、启动及定时清理非收藏的过期副本。复用已有任务操作路由的 save、history、saved、modify、saved-export。操作明细仅按任务摘要键关联，无法推断旧记录正文。
 - 历史检索从同库 FTS5 索引筛选，再按可见文字核对。首次建索引时包含原有记录，之后随新增、修改和删除更新。SQLite 不支持 trigram 时使用原文本检索。设置的储存管理通过本机 `/tasks/storage` 按当前账号统计内容字节数，按创建日期、案件和任务类型预览。确认清理时在同一事务内重新核对账号、预览范围和内容，跳过收藏与处理中的任务。清除对应的保存绑定，保留原件、业务文件、操作摘要和有效期内的临时任务。
 - `interrupted` 默认为 0，兼容已有成果。未完成副本只在本机任务历史呈现，有活动任务时优先使用实时状态。刷新通过按智能体区分的 sessionStorage 记录摘要与当前授权列表匹配，不存正文或任务令牌，不重放审批或业务动作。
@@ -1407,7 +1450,8 @@ even after grant loss. Unverified directories are left untouched. Codex and Kimi
 service restart. Each agent keeps a separate recent index in activity.sqlite3
 with only digest, owner, fixed task type/title and creation time. A same-origin
 list with X-Stella-Recent=1 adds past metadata keyed by exact task digest.
-Show eight rows and link to history for older work. Saved bodies are fetched
+Use this index for notifications and restoration. Only the shared journal lists
+tasks. Keep operation-only receipts in the activity view. Saved bodies are fetched
 on demand with the original account check. Never infer a task from similar names.
 
 The existing workspace watcher uses a per-tab launch timestamp, never a stored
@@ -1948,6 +1992,30 @@ the article title and those inputs, with no OCR or model fallback. The only
 response is a `photo_role` of `content`, `decorative` or `uncertain`. Errors and
 uncertainty keep the image. Saving updates the article HTML only and leaves
 image files and other occurrences intact.
+
+In web imports, ordinary block containers inside a wrapping, normal-white-space
+pre can be reflowed without relaxing protection for code. Narrow GIF dividers
+are checked against their position, nearby text and pixels. A linked WeChat
+banner needs both closing cues and image checks. Ambiguous standalone GIFs
+remain visible unless individually removed. Animation review stays local.
+The preview and confirmed HTML use the same allowlisted paragraph settings.
+Only an explicit default choice writes to localStorage under
+Stella's `stella.articleLayout.style.v1`. The original view, saved notes, lists,
+headings, tables and captions do not receive the prose settings.
+
+`article-layout-presets.js` applies the selected edition to reflowed blocks in
+the preview and clean save template. Its palette is scoped to the reading
+surface and thumbnails. Paragraph overrides remain independent. Structural
+lead phrases use existing text runs, and bylines require matching source
+metadata. Reflow unwraps those presentation spans and groups before rebuilding.
+Switching editions does not request another plan or change image choices.
+
+Manual image selection uses the original occurrence index in either candidate.
+The action and keyboard attributes exist only on the disposable preview.
+Manual removals can be restored before confirmation and do not trigger vision.
+Selection also works for linked, repeated and image-only content. A completely
+empty result cannot be saved. The reader accepts a leading figure or image
+when removal changes the first block.
 
 ## Public case source expansion (2026-11-10)
 
@@ -3946,7 +4014,21 @@ tab state. Cross-origin remote pages are outside this DOM bridge.
 
 `backend/reminder_recognition.py` adds POST recognition routes for todos and appeals.
 They reuse the notice file/OCR extractor, the configured hearing-notice model and
-literal source case-number matcher. Only extraction runs: existing form Save owns
+literal source case-number matcher. All todo drafts, including short commands,
+use the selected model first. A blank model time stays blank. Local time parsing
+is reserved for default-model failures and is disclosed in the editor.
+An original docket takes precedence. Without a docket the model can quote a
+case reference in the same call. The local matcher checks that quote against
+the source and allows an omitted company suffix with a matching case subject.
+Only a unique active record supplies the case ID and full title. The model
+never receives the case list. A retry replaces only automatic associations.
+The four reminder forms, contact splitting and opponent recognition allow the
+default model 20 seconds for up to 1,000 characters or 60 seconds for longer
+sources, including retries. On timeout the form reports local extraction.
+Connector-specific timeouts and errors are preserved. PDF and image extraction
+runs off the request loop. Stopping a reminder request ends the browser wait,
+keeps inputs and ignores late results, including after a retry.
+Only extraction runs. Existing form Save owns
 record writes and calendar synchronization. Missing dates and periods remain blank,
 and no legal-period or holiday deadline inference is performed. Async responses
 are fenced to their original drawer. Shell 283 refreshes the shared cached assets.

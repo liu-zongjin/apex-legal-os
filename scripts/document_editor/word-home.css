@@ -1,23 +1,24 @@
 /* Desktop ribbon. Keep the same editor-owned controls and their selection,
    keyboard and disabled states. The compact toolbar handles narrow windows. */
 #mount .docx-editor .docx-toolbar.wr-wide {
-  padding:0; margin:0; border:1px solid var(--wh-edge); border-radius:7px; box-shadow:none;
-  background:var(--surface); overflow:visible; box-sizing:border-box;
+  padding:1px; margin:0; border:none; border-radius:0; box-shadow:none;
+  background:transparent; overflow:visible; box-sizing:border-box;
   color:var(--wh-fg); min-width:0; width:100%; max-width:100%;
+  container:word-home / inline-size;
 }
 #mount .wr-wide .wh-home {
-  margin:0; border:0; padding:3px clamp(0px,calc(5vw - 55px),25px); min-height:73px; height:73px;
+  margin:0; border:0; padding:1px clamp(0px,calc(5cqw - 55px),25px); height:calc(var(--wr-strip-height) - 2px);
   display:flex; width:100%; box-sizing:border-box; overflow:visible;
   font:400 13px/1.25 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; color:var(--wh-fg);
-  --wh-icon:clamp(24px,1.77vw,28px);
-  --wh-pad:clamp(7px,calc(1.8vw - 16px),14px);
-  --wh-gap:clamp(0px,calc(.95vw - 11.5px),4px);
-  --wh-width:clamp(106px,9.3vw,144px);
+  --wh-icon:clamp(24px,1.77cqw,28px);
+  --wh-pad:clamp(7px,calc(1.8cqw - 16px),14px);
+  --wh-gap:clamp(0px,calc(.95cqw - 11.5px),4px);
+  --wh-width:clamp(106px,9.3cqw,144px);
   --wh-hover:color-mix(in srgb,currentColor 8%,transparent);
 }
 .wh-home>section {
   display:flex; position:relative; align-items:center; flex:none; gap:var(--wh-gap); padding:0 var(--wh-pad);
-  height:65px; border-right:1px solid var(--wh-divider); box-sizing:border-box;
+  height:61px; border-right:1px solid var(--line); box-sizing:border-box;
 }
 .wh-home>section:last-child,.wh-home>.wh-proof { border:none }
 #mount .wh-home .wh-proof {padding:0 0 0 var(--wh-pad)}
@@ -69,9 +70,9 @@
 #mount .wh-launch svg {width:10px;height:10px}
 #mount .wh-home .wh-styles {flex:1 1 auto; min-width:0; gap:5px}
 .wh-gallery {display:flex;align-items:stretch;flex:1; min-width:0; height:50px; padding:2px; gap:2px;
-  border:1px solid color-mix(in srgb,var(--ink) 22%,transparent); border-radius:6px; box-sizing:border-box}
+  border:1px solid var(--line); border-radius:var(--apex-radius-md); background:var(--soft); box-sizing:border-box}
 #mount .wh-home .wh-sample {
-  flex:1; min-width:0; display:block; overflow:hidden; text-overflow:ellipsis;height:100%; border:4px solid transparent;
+  flex:1; min-width:0; display:block; overflow:hidden; text-overflow:ellipsis;height:100%; border-radius:var(--apex-radius-sm);
   font:700 15px "Songti SC","SimSun",serif; color:var(--wh-title)
 }
 #mount .wh-home .wh-sample[title="正文"] {font:13px "Songti SC",serif;color:inherit}
@@ -111,7 +112,7 @@
 .wh-edge-outside,.wh-edge-all {border:1px solid}
 :is(.wh-edge-all,.wh-edge-inside)::before,:is(.wh-edge-all,.wh-edge-inside)::after {content:'';position:absolute;inset:0 46%;background:currentColor}
 :is(.wh-edge-all,.wh-edge-inside)::after {inset:46% 0}
-@media(max-width:1210px) {
+@container word-home (max-width:1210px) {
   #mount .wr-wide .wh-home {padding-inline:0}
   #mount .wh-home .wh-sample:nth-of-type(2) {display:none}
   #mount .wh-home .wh-format>.wh-btn {font-size:12px;padding-inline:1px;gap:1px}
@@ -156,36 +157,23 @@
 #mount .wh-home .wh-text .wh-drop[title="文字效果"] svg:first-child {color:#858585}
 #mount .wh-home .wh-launch {bottom:-1px;right:1px;opacity:.65}
 #mount .wh-home .wh-row .wh-btn[title="底纹"] {border-left:1px solid var(--wh-divider);padding-left:8px;border-radius:0}
-#mount .wh-home .wh-paragraph .wh-row {min-width:clamp(224px,19.1vw,283px)}
+#mount .wh-home .wh-paragraph .wh-row {min-width:clamp(224px,19.1cqw,283px)}
 #mount .wh-home .wh-row .wh-btn[title="行距"] {margin-right:4px}
 #mount .wh-home .wh-row .wh-drop {gap:4px}
-#mount .wh-home .wh-text {min-width:clamp(305px,23.8vw,357px)}
+#mount .wh-home .wh-text {min-width:clamp(305px,23.8cqw,357px)}
 #mount .wh-home .wh-scroll .wh-btn:last-child:after {content:""; width:6px; height:1px; background:currentColor; position:absolute;transform:translateY(-3px)}
 #mount .wh-home .wh-styles {padding-inline:9px}
 #mount .wh-home .wh-format {padding-right:3px}
-#mount .wh-home .wh-sample[aria-pressed=true] {border-color:color-mix(in srgb,var(--wh-fg) 22%,transparent)}
+#mount .wh-home .wh-sample[aria-pressed=true] {
+  background:var(--surface);color:var(--kb-theme-ink);box-shadow:inset 0 0 0 1px var(--kb-theme-line),var(--apex-shadow-sm)
+}
 #mount .wh-home .wh-column .wh-btn {gap:5px}
 #mount .wh-home .docx-toolbar__picker {color:inherit;font:inherit}
 @media(min-width:1030px) {
-  .work>header.bar,#word-ribbon .wr-tabs,#word-ribbon,#mount .docx-editor > div > div:has(> .docx-toolbar.wr-wide) {background:var(--wh-bg)}
-  .work>header.bar {color:var(--wh-fg); padding-top:5px; padding-bottom:2px}
-  .work>header.bar .tools button:not(.primary,#continue,#close) {color:var(--wh-fg);font-weight:400}
-  .work>header.bar .tools button svg {stroke-width:1.35}
-  .work>header.bar #save {border-radius:6px;box-shadow:none}
-  #word-ribbon .wr-quick .wh-drop svg:last-child {display:none}
-  #word-ribbon .wr-tabs {
-    height:37px; padding-inline:12px; color:var(--wh-fg); font:400 13px/1.2 -apple-system,"PingFang SC",sans-serif;
-  }
-  #word-ribbon .wr-pages button {font-size:13.5px; height:29px; padding-inline:5px}
-  #word-ribbon .wr-pages {gap:clamp(16px,1.6vw,32px)}
-  #word-ribbon .wr-quick button {padding-inline:5px}
-  #word-ribbon .wr-quick svg {stroke-linecap:butt;stroke-width:1.45;width:18px;height:18px}
-  #word-ribbon .wr-quick button:first-child {border-right:1px solid var(--wh-divider);border-radius:0;height:17px;padding-right:12px;margin-right:5px}
-  #word-ribbon>.wr-panel {background:var(--surface);border:1px solid var(--wh-edge)}
-  #mount .docx-editor>div>div:has(> .docx-toolbar.wr-wide) {padding-bottom:0!important}
+  #mount .docx-editor>div>div:has(> .docx-toolbar.wr-wide) {background:var(--bar-base);padding-bottom:0!important}
   #mount .docx-editor .docx-editor__scroll-container {background:var(--wh-bg)}
 }
-@media(max-width:1150px){
+@container word-home (max-width:1150px){
   #mount .wh-home .wh-format>.wh-drop {font-size:0;gap:3px;align-self:center}
   #mount .wh-home .wh-format {padding-inline:4px}
   #mount .wh-home .wh-edit .wh-find>.wh-drop {font-size:0}
@@ -200,4 +188,8 @@
 #mount .wh-home .wh-text .wh-row:first-child .stella-size {margin-right:3px}
 #mount .wh-home .wh-text .wh-row:first-child>.docx-toolbar__button {margin-left:auto}
 #mount .wh-home .stella-size .docx-toolbar__stepper-button {font-weight:400}
-@media(max-width:1300px){ #mount .wh-home .wh-proof {display:none} }
+@container word-home (max-width:1300px){ #mount .wh-home .wh-proof {display:none} }
+@container word-home (max-width:1000px) {
+  #mount .wr-wide .wh-home {overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+  #mount .wh-home .wh-styles {min-width:128px}
+}

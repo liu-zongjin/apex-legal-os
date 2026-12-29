@@ -76,8 +76,8 @@ def _login_page(message: str = "", next_path: str = "/") -> HTMLResponse:
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>登录法律操作系统</title>
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
-  <script src="/static/color-theme.js?v=9"></script>
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=4069aedb52d7d507">
+  <script src="/static/color-theme.js?v=10"></script>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -369,8 +369,8 @@ def access_link():
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>私人访问入口</title>
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
-  <script src="/static/color-theme.js?v=9"></script>
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=4069aedb52d7d507">
+  <script src="/static/color-theme.js?v=10"></script>
   <style>
     body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--apex-surface-muted); color:var(--apex-text); }
     main { width:min(92vw,560px); padding:28px; background:var(--apex-surface-solid); border:1px solid var(--apex-border-subtle); border-radius:8px; box-shadow:0 18px 45px rgba(58,43,32,.12); }

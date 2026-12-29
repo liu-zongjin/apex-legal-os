@@ -145,7 +145,7 @@ class PhoneOfflineBrowser(unittest.TestCase):
         expect(page.locator('[data-group="备忘录"]')).to_be_visible()
         page.goto(ORIGIN + "/phone-offline")
         view = page.locator("#phone-offline-view")
-        expect(view.locator("#po-status")).to_contain_text("电脑离线")
+        expect(view.locator("#po-status")).to_contain_text("正在自动重连")
         search = view.locator(".po-search input")
         for query in ("民初017", "示例书记员"):
             search.fill(query)
@@ -262,6 +262,13 @@ class PhoneOfflineBrowser(unittest.TestCase):
         page.evaluate("StellaOffline.add('todo', {title:'现场补记', case_id:7})")
         expect(hint.locator("a")).to_have_count(0)
         expect(hint).to_contain_text("先在原网络完成待同步")
+        page.locator('[data-tab=pending]').click()
+        connection = page.locator("#po-connection")
+        expect(connection).to_be_visible()
+        expect(connection.locator("strong")).to_have_text("127.0.0.1")
+        expect(connection.locator("a")).to_have_attribute("href", "/?phone-check=1")
+        expect(connection.locator("a")).to_have_attribute("target", "_blank")
+        self.assertTrue(connection.evaluate("el => el.scrollWidth <= el.clientWidth"))
         self.assertFalse(self.posts)
 
     def test_reconnect_restores_idle_home_screen_only_after_sync(self):
@@ -270,7 +277,7 @@ class PhoneOfflineBrowser(unittest.TestCase):
         page = self.cached_phone()
         self.cached_root = True
         page.goto(ORIGIN)
-        expect(page.locator("#po-status")).to_contain_text("电脑离线")
+        expect(page.locator("#po-status")).to_contain_text("正在自动重连")
         page.evaluate("StellaOffline.add('todo', {title:'待同步任务', case_id:7})")
         expect(page.locator("#po-count")).to_have_text("1")
         self.peer, self.cached_root = WORKSPACE, False
@@ -278,6 +285,34 @@ class PhoneOfflineBrowser(unittest.TestCase):
         expect(page.locator("#phone-offline-entry")).to_be_visible()
         expect(page.locator("#phone-offline-view")).to_be_hidden()
         self.assertEqual([op["kind"] for op in self.posts], ["todo"])
+
+    def test_cached_home_waits_for_slow_desktop_start_without_online_event(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone()
+        for title in ("任务一", "任务二", "任务三"):
+            page.evaluate("title => StellaOffline.add('todo', {title, case_id:7})", title)
+        self.cached_root = True
+        # Wi-Fi stays connected. The first check fails, then a cold connection
+        # takes longer than the service worker's five-second shell fallback.
+        page.add_init_script("""
+            const realFetch = window.fetch;
+            window.fetch = async (url, options) => {
+                if ('offlineShell' in document.documentElement.dataset && url.startsWith('/api/phone-sync/changes')) {
+                    if (!window.desktopStarted) throw new TypeError('connection refused');
+                    await new Promise(resolve => setTimeout(resolve, 5500));
+                }
+                return realFetch(url, options);
+            };
+        """)
+        page.goto(ORIGIN)
+        expect(page.locator("#po-count")).to_have_text("3")
+        expect(page.locator("#po-status")).to_contain_text("正在自动重连")
+        self.peer, self.cached_root = WORKSPACE, False
+        page.evaluate("window.desktopStarted = true")
+        expect(page.locator("#phone-offline-entry")).to_be_visible(timeout=14000)
+        self.assertEqual([op["data"]["title"] for op in self.posts], ["任务一", "任务二", "任务三"])
+        self.assertEqual(len({op["id"] for op in self.posts}), 3)
 
     def test_foreground_replaces_stalled_index_and_keeps_open_draft(self):
         from playwright.sync_api import expect
@@ -303,6 +338,72 @@ class PhoneOfflineBrowser(unittest.TestCase):
         self.assertEqual([op["kind"] for op in self.posts], ["todo"])
         for route in held:
             route.abort()
+
+    def test_new_poll_recovers_a_stalled_offline_check_without_waiting_for_timeout(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone()
+        page.evaluate("StellaOffline.add('todo', {title:'离线待办', case_id:7})")
+        self.peer = WORKSPACE
+        polls, checks = [], []
+
+        def changes(route):
+            if "x-stella-workspace" in route.request.headers:
+                checks.append(route)
+                if len(checks) == 1:
+                    return  # The previous network never replies.
+            else:
+                polls.append(route)
+                if len(polls) == 1:
+                    return route.abort()
+            route.fulfill(json={"enabled": True, "workspace": WORKSPACE, "revision": "epoch:1"})
+
+        page.route("**/api/phone-sync/changes*", changes)
+        page.goto(ORIGIN + "/phone-offline")
+        expect(page.locator("#po-count")).to_have_text("1")
+        expect(page.locator("#po-count")).to_be_empty(timeout=4000)
+        self.assertGreaterEqual(len(checks), 2)  # Fresh workspace check before uploading.
+        self.assertEqual([op["data"]["title"] for op in self.posts], ["离线待办"])
+        checks[0].abort()
+
+    def test_slow_periodic_check_does_not_disconnect_a_recovered_phone(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone(disconnect=False)
+        page.clock.install()
+        page.goto(ORIGIN + "/phone-offline")
+        expect(page.locator("#po-status")).to_contain_text("已连接电脑")
+        page.clock.pause_at(time.time() + 1)
+        held = []
+        page.route("**/api/phone-sync/changes", lambda route: held.append(route))
+        with page.expect_request("**/api/phone-sync/changes"):
+            page.clock.fast_forward(16000)
+        page.clock.run_for(5500)
+        self.assertFalse(page.evaluate("StellaOffline.offline"))
+        held[0].fulfill(json={"enabled": True, "workspace": WORKSPACE})
+        expect(page.locator("#po-status")).to_contain_text("已连接电脑")
+
+    def test_network_switch_keeps_a_pending_write_until_its_receipt(self):
+        from playwright.sync_api import expect
+
+        page = self.cached_phone()
+        page.goto(ORIGIN + "/phone-offline")
+        expect(page.locator("#po-status")).to_contain_text("正在自动重连")
+        identity = page.evaluate("StellaOffline.add('todo', {title:'换网期间的待办', case_id:7})")
+        held = []
+        page.route("**/api/phone-sync/inbox", lambda route: held.append(route), times=1)
+        self.peer = WORKSPACE
+        with page.expect_request("**/api/phone-sync/inbox"):
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+        expect(page.locator("#po-status")).to_contain_text("正在同步")
+        page.evaluate("for (const type of ['offline', 'online']) window.dispatchEvent(new Event(type))")
+        self.assertEqual(held[0].request.post_data_json["id"], identity)
+        expect(page.locator("#po-count")).to_have_text("1")
+        with page.expect_request("**/api/phone-sync/index"):
+            held[0].fulfill(json={"id": 71, "case_id": 7})
+        expect(page.locator("#po-count")).to_be_empty()
+        expect(page.locator("#po-status")).to_contain_text("已连接电脑")
+        self.assertFalse(self.posts, "a second POST was sent while waiting for the receipt")
 
     def test_filter_discards_rows_from_the_previous_page(self):
         from playwright.sync_api import expect, sync_playwright
@@ -376,7 +477,7 @@ class PhoneOfflineBrowser(unittest.TestCase):
         page.route("**/api/phone-sync/inbox", lambda route: route.fulfill(json={"id": 7}), times=1)
         page.evaluate("window.dispatchEvent(new Event('online'))")
         expect(view.locator("#po-message")).to_be_empty()
-        expect(view.locator("#po-status")).to_contain_text("电脑离线")
+        expect(view.locator("#po-status")).to_contain_text("正在自动重连")
         expect(view.locator("#po-count")).to_have_text("3")
         self.assertEqual(self.posts, [])
         page.evaluate("window.dispatchEvent(new Event('online'))")

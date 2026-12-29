@@ -1464,6 +1464,46 @@ function _articleWordContext(tab) {
   return context?.type === 'tab' && context.tabId === tab.id ? context : null;
 }
 
+// Older notes may only contain a quotation. Use the reader's actual marks
+// to distinguish repeats, without writing derived offsets back to the note.
+async function _articleWordNotes(id, context) {
+  const notes = await apiFetch('/api/notes/' + id);
+  if (context.type !== 'tab' && Number(currentArticleId) !== id) return notes;
+  const {root: body} = _resolveBodyEditorReadingSurface(context);
+  if (!body || !notes.length) return notes;
+  const starts = new Map();
+  for (const span of body.querySelectorAll('.note-anchor[data-note-id]')) {
+    if (!starts.has(span.dataset.noteId)) starts.set(span.dataset.noteId, span);
+  }
+  let locator;
+  return notes.map(note => {
+    const anchor = note.selection_anchor;
+    const span = starts.get(String(note.id));
+    if (!span || anchor?.prefix || anchor?.suffix || anchor?.word_comment) return note;
+    const quote = normalizeNoteLocatorText(anchor?.quote || note.selected_text);
+    if (!quote) return note;
+    locator ??= buildNoteTextLocator(body);
+    const start = noteBoundaryOffset(locator, span, 0);
+    const end = start + quote.length;
+    const text = locator.normalized;
+    if (text.slice(start, end) !== quote) return note;
+    return {...note, selection_anchor: {...anchor, version: 1, start, end, quote,
+      prefix: text.slice(Math.max(0, start - 64), start), suffix: text.slice(end, end + 64)}};
+  });
+}
+
+async function restoreDetailEditor({articleId, tabId, position}) {
+  try {
+    await openDetail(articleId);
+    if (tabState.activeTabId !== tabId || state.currentArticle?.id !== articleId ||
+        !$('detail-modal').classList.contains('open')) return;
+    const context = _createBodyEditorReturnContext('detail', tabId, articleId);
+    await enableEditBody(state.currentArticle, {...context, reloadPosition:position});
+  } catch (error) {
+    showToast('未能恢复文章编辑。' + error.message, 'warning');
+  }
+}
+
 async function openArticleWordEditor() {
   const id = Number(_bodyEditorArticleId);
   const context = _bodyEditorReturnContext;
@@ -1493,11 +1533,12 @@ async function openArticleWordEditor() {
     // A title-only save must not rewrite the original article as reader HTML.
     let lastBody = !_bodyEditorDirty && _bodyEditorServerContent?.trim() ? html : null;
     context.word = openEditor({
+      reloadPosition: context.reloadPosition,
       article: {
         id, title, html, styles, imageSources, margins, dirty: _bodyEditorDirty,
         package: !_bodyEditorDirty && layout.word_package, native: layout.word_native,
         revision: layout.word_revision,
-        notes: () => apiFetch('/api/notes/' + id),
+        notes: () => _articleWordNotes(id, context),
         async createNote(note) {
           const form = new FormData();
           form.append('article_id', id);

@@ -616,16 +616,32 @@ function openTab(type, title, data = {}, articleSearchMatch = null) {
 }
 
 // Import in the shell so closing the task tab cannot destroy a live draft or
-// its save transport. Keep file handles, version identity and callbacks off disk.
+// its save transport. Keep file handles and callbacks in the live window.
 async function openDocumentEditorTab(source, options) {
   const {openEditor} = await import('/static/document-editor-host.js');
   const returnTabId = tabState.activeTabId;
   if (!source || $(returnTabId)?.querySelector('iframe.workbuddy-frame') !== source) return;
+  return mountDocumentEditorTab(openEditor, options, source);
+}
+
+async function restoreDocumentEditorTab({tabId, task, position}) {
+  try {
+    const {openEditor, reopenDraft} = await import('/static/document-editor-host.js');
+    const options = await reopenDraft(task);
+    if (tabState.activeTabId !== tabId || $('edit-body-modal')?.classList.contains('open')) return;
+    mountDocumentEditorTab(openEditor, {...options, reloadPosition: position});
+  } catch (error) {
+    showToast('未能恢复文稿编辑。' + error.message, 'warning');
+  }
+}
+
+function mountDocumentEditorTab(openEditor, options, source) {
+  const returnTabId = tabState.activeTabId;
   const {args, base, kind, file, info, agentKey = options.agent} = options;
   const versionKey = (caseId, versionId, taskId) =>
     JSON.stringify([agentKey, base, caseId, taskId, versionId, kind]);
   const key = file || versionKey(args.case_id, args.version_id, args.id);
-  const onSaved = saved => { if (source.isConnected) return options.onSaved?.(saved); };
+  const onSaved = saved => { if (source?.isConnected) return options.onSaved?.(saved); };
   const onContinue = async payload => {
     // The original task tab may have closed, or its active AI may have changed.
     // Reopen using the account that owns the displayed version.
@@ -639,7 +655,7 @@ async function openDocumentEditorTab(source, options) {
         }
       });
     }
-    if (!source.isConnected || !options.onContinue) return false;
+    if (!source?.isConnected || !options.onContinue) return false;
     return options.onContinue(payload);
   };
   const existing = tabState.tabs.find(tab =>
@@ -652,7 +668,7 @@ async function openDocumentEditorTab(source, options) {
     return;
   }
   const title = (file?.name || info.documents[kind].file).split('/').pop();
-  const focus = source.contentDocument.activeElement;
+  const focus = source?.contentDocument?.activeElement;
   openTab(TAB_TYPES.DOCUMENT_EDITOR, title, {returnTabId});
   const mount = $(tabState.activeTabId);
   const editor = openEditor({
@@ -715,7 +731,7 @@ function caseManagerFrameSrc(tab) {
 /**
  * 创建标签页内容区域
  */
-function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}) {
+function createTabPage(tab, articleSearchMatch = null, { restored = false, editorReload = null } = {}) {
   const contentArea = $('tab-content-area');
   if (!contentArea) {
     console.error('tab-content-area not found');
@@ -948,7 +964,13 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false } = {}
 
   // 文章详情需要异步加载内容
   if (tab.type === TAB_TYPES.ARTICLE) {
-    loadArticleInTab(tab.id, tab.data.articleId, articleSearchMatch);
+    const loading = loadArticleInTab(tab.id, tab.data.articleId, articleSearchMatch);
+    if (!editorReload?.detail && editorReload?.articleId === Number(tab.data.articleId)) {
+      loading.then(() => {
+        if (tabState.activeTabId !== tab.id || !pageEl.isConnected || !tab.data.article) return;
+        return openEditBodyModalInTab(tab.id, editorReload.position);
+      }).catch(error => showToast('未能恢复文章编辑。' + error.message, 'warning'));
+    }
   }
 }
 
@@ -2806,7 +2828,7 @@ async function regenerateArticleSummary(articleId, tabId, button) {
 }
 
 // 标签页正文编辑
-async function openEditBodyModalInTab(tabId) {
+async function openEditBodyModalInTab(tabId, reloadPosition) {
   const tab = tabState.tabs.find(item => item.id === tabId && item.type === TAB_TYPES.ARTICLE);
   const articleId = Number(tab?.data?.articleId || 0);
   if (!tab || !articleId) return;
@@ -2828,6 +2850,7 @@ async function openEditBodyModalInTab(tabId) {
 
   if (tabState.activeTabId !== tabId) return false;
   const returnContext = _createBodyEditorReturnContext('tab', tabId, articleId);
+  returnContext.reloadPosition = reloadPosition;
   return enableEditBody(article, returnContext);
 }
 
@@ -3128,11 +3151,12 @@ function setupTabTextSelection(tabId) {
     _showReaderSelectionMenu(bodyEl, { articleId: Number(tabState.tabs.find(tab => tab.id === tabId)?.data?.articleId || 0), tabId });
   };
 }
-// Web layout only. Match occurrences, not URLs: one picture may also be
-// embedded in a figure or data table where it must remain untouched.
-const layoutProtectedMedia = 'figure,figcaption,caption,a,li,blockquote,pre,code,mark,dl,[data-web-anchor],'
+// Automatic suggestions are limited to web imports. Manual choices refer to
+// an occurrence, since a second copy can be part of a figure or data table.
+const layoutProtectedContent = 'figure,figcaption,caption,li,blockquote,pre,code,mark,dl,[data-web-anchor],'
   + '.body-web-toc,.body-web-toc-entry,.body-toc-entry,.pdf-page,.pdf-page-gallery,'
   + '[class*="chart" i],[class*="diagram" i],[class*="legend" i],[class*="caption" i],[class*="graph-" i]';
+const layoutProtectedMedia = 'a,' + layoutProtectedContent;
 
 function articleLayoutPainted(node) {
   const color = node.style.backgroundColor;
@@ -3169,10 +3193,12 @@ function articleLayoutPhotoContext(images, text, title, item) {
   const row = image.closest('p,h1,h2,h3,h4,h5,h6,td,.body-web-block');
   const label = image.alt.trim();
   const source = image.dataset.original || image.getAttribute('src') || '';
-  if (image.closest(layoutProtectedMedia) || (table && !articleLayoutCoverTable(table))
-      || (row && (row.textContent.trim() || row.querySelectorAll('img').length !== 1 || row.querySelector('[data-web-anchor],a,input')))
-      || image.title || !/^(?:图片|图像|image|photo|配图|封面(?:图)?|题图|装饰图|背景图)?$/i.test(label)
-      || /(?:\/api\/article-images\/|\/pdf-preview|chart|diagram|figure|screenshot|示意图|图表|截图|[.=/](?:gif|svg)\b)/i.test(source)
+  const link = image.closest('a');
+  if (image.closest(layoutProtectedContent) || (table && !articleLayoutCoverTable(table))
+      || (row && (row.textContent.trim() || row.querySelectorAll('img').length !== 1 || row.querySelector('[data-web-anchor],input')
+        || [...row.querySelectorAll('a')].some(a => a !== link)))
+      || image.title || !/^(?:图片|图像|image|photo|配图|封面(?:图)?|题图|装饰图|背景图|动图|装饰动图|分[隔割]线)?$/i.test(label)
+      || /(?:\/api\/article-images\/|\/pdf-preview|chart|diagram|figure|screenshot|示意图|图表|截图|[.=/]svg\b)/i.test(source)
       || images[index-1]?.offset === offset || images[index+1]?.offset === offset) return null;
 
   const before = text.slice(Math.max(0, offset - 120), offset);
@@ -3183,6 +3209,26 @@ function articleLayoutPhotoContext(images, text, title, item) {
   if (reference.test(before) || reference.test(after) || /(?:如下|请看|详见)[：:]?$/.test(before)
       || /(?:摄影|图集|图解|图说|图示|示意图|现场勘查|照片|画册|图片证据)/.test(title)) return null;
 
+  const animation = /(?:[.=/]|mmbiz_)gif\b/i.test(source);
+  const interaction = index === images.length - 1 && offset > 240 && !after
+    && /(?:全文完|欢迎分享到朋友圈|欢迎转发).{0,48}(?:点赞.{0,12}在看|在看.{0,12}点赞).{0,12}$/.test(before);
+  if (link) {
+    // The only eligible link is a stand-alone WeChat banner after both
+    // the closing line and the engagement prompt, never a source link.
+    if (table || !row || !row.contains(link) || !interaction || animation || link.textContent.trim()
+        || !/^https?:\/\/mp\.weixin\.qq\.com\/s[/?]/i.test(link.href)
+        || !/^https?:\/\/mmbiz\.qpic\.cn\//i.test(source)) return null;
+    return {before, after, position:'文末推广横幅', banner:true};
+  }
+  if (animation) {
+    const intro = index === 0 && offset < 140 && text.length > 260
+      && (/(?:来源[：:]|作者[：:]|仅供(?:学习|交流|参考)|侵立删)/.test(before)
+        || (!offset && /^(?:【?(?:裁判要旨|基本案情|关键词|摘要|引言|前言)|一[、.．]|第一(?:章|节|部分))/.test(after)));
+    const labelled = /^(?:装饰动?图|分[隔割]线)$/.test(label);
+    if (table
+        || /(?:动图|动画|演示|图解|示意|证据材料|证据[一二三四五六七八九十0-9：:]|视频)/.test(before + after + title)) return null;
+    return {before, after, position:intro || interaction || labelled ? '装饰动图' : '', animation:true};
+  }
   const cover = index === 0 && text.length > 260 && (
     (offset < 140 && (table || /(?:^|[。！？】/])一[、.．]|第一(?:章|节|部分)|引言|前言/.test(after)
       || (after.length >= 12 && title.replace(/\s/g, '').includes(after.slice(0,12)))))
@@ -3216,8 +3262,24 @@ function articleLayoutHasAxes(pixels, width, height) {
   return false;
 }
 
-// Flat palettes, pale documents, line art and transparency stay put.
-function articleLayoutPhotoSample(image) {
+// A separator can have a motif in the center and a hairline on either
+// side. GIF canvas reads can also return an entirely transparent first
+// frame. Only accept that case for especially narrow strips at a known
+// boundary. Keep the original animation available for visual review.
+function articleLayoutDivider(pixels, ratio) {
+  let ink = 0, outside = 0;
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 256; x++) {
+      const i = (y * 256 + x) * 4;
+      if (pixels[i+3] < 20 || Math.min(pixels[i], pixels[i+1], pixels[i+2]) > 240) continue;
+      ink++;
+      if ((x < 100 || x >= 156) && (y < 13 || y >= 19)) outside++;
+    }
+  }
+  return ink ? ink < pixels.length / 24 && outside < 8 : ratio >= 8;
+}
+
+function articleLayoutPhotoSample(image, animation, banner) {
   const width = image.naturalWidth, height = image.naturalHeight;
   if (!image.complete || !width || !height) return null;
   const canvas = document.createElement('canvas');
@@ -3230,6 +3292,10 @@ function articleLayoutPhotoSample(image) {
     return ctx.getImageData(0, 0, w, h).data;
   }
   try {
+    if (animation) {
+      if (width < 200 || width / height < 5 || !articleLayoutDivider(draw(256, 32), width / height)) return null;
+      return {animation:true, thumbnail:image.getAttribute('src')};
+    }
     // Use two passes. A single large reduction aliases dense cityscapes
     // into high-contrast edges, with different results in WebKit and Chromium.
     const detail = draw(256, 192);
@@ -3257,7 +3323,9 @@ function articleLayoutPhotoSample(image) {
     // alone can erase hairlines and small differences in a diagram.
     const solid = colors === 1 && width * height <= 1500000 && Math.max(width,height) <= 4096
       && draw(width,height).every((value, i, all) => value === all[i % 4]);
-    if (!solid && (Math.min(width,height) < 180 || Math.max(width/height,height/width) > 2.4
+    if (banner) {
+      if (width < 480 || height < 96 || width / height < 2.5 || white > count * .16 || colors < 32) return null;
+    } else if (!solid && (Math.min(width,height) < 180 || Math.max(width/height,height/width) > 2.4
         || colors < 115 || peak > count * .38 || flat > count * .56
         || white > count * .16 || sharp > count * .055)) return null;
     const scale = Math.min(1, 512 / Math.max(width,height));
@@ -3274,12 +3342,13 @@ function articleLayoutPhotoSample(image) {
   }
 }
 
-async function prepareArticleLayoutMedia(root, title, stopped, previous) {
+async function prepareArticleLayoutMedia(root, title, stopped, previous, automatic = true) {
   const {text, images} = articleLayoutMediaPositions(root);
   const photos = [];
-  const media = {sources:images.map(({image}) => image.getAttribute('src')), photos, decorations:0, trim:previous?.trim ?? true};
+  const media = {sources:images.map(({image}) => image.getAttribute('src')), photos, automatic,
+    decorations:0, trim:previous?.trim ?? true};
   const possible = [];
-  for (const item of images) {
+  if (automatic) for (const item of images) {
     const context = articleLayoutPhotoContext(images, text, title, item);
     if (context && (possible.length < 23 || item.index === images.length - 1)) possible.push({...item, ...context});
   }
@@ -3293,14 +3362,29 @@ async function prepareArticleLayoutMedia(root, title, stopped, previous) {
     ]);
     clearTimeout(timer);
   }
-  for (const {image, index, before, after, position} of possible) {
+  for (const {image, index, before, after, position, animation, banner} of possible) {
     if (stopped()) break;
-    const sample = articleLayoutPhotoSample(image);
+    // An ambiguous, stand-alone GIF remains in the text. Offer a manual
+    // choice even when a static first frame cannot establish its purpose.
+    const sample = animation && !position ? null : articleLayoutPhotoSample(image, animation, banner);
+    if (animation && !sample && image.naturalWidth) {
+      const choice = previous?.photos.find(item => item.index === index);
+      photos.push({index, animation:true, thumbnail:image.getAttribute('src'), reason:'动图', remove:choice?.remove ?? false});
+      continue;
+    }
     if (!sample) continue;
     const reason = sample.solid ? '纯色图片' : position;
     const choice = previous?.photos.find(item => item.index === index);
     photos.push({index, before, after, ...sample, cover:!!image.closest('table'),
       reason:choice?.reason || reason || '正文配图', remove:choice?.remove ?? !!reason});
+  }
+  // A retry can encounter a missing or slow image. Preserve the user's
+  // decision on the same source, including images outside the sample limit.
+  for (const item of previous?.photos || []) {
+    if (!item.manual) continue;
+    const photo = photos.find(photo => photo.index === item.index);
+    if (photo) photo.manual = true;
+    else photos.push({...item});
   }
   return media;
 }
@@ -3331,8 +3415,18 @@ function cleanArticleLayoutMedia(root, media) {
         } else table.replaceWith(paragraph);
       }
     }
-    if (remove.has(index)) image.remove();
+    if (remove.has(index)) {
+      // Remove empty emphasis and link wrappers with this occurrence only.
+      let node = image;
+      while (node.parentElement.matches('a,span,strong,b,em,i,u,p,h1,h2,h3,h4,h5,h6,figure')
+          && node.parentElement.childElementCount === 1 && !node.parentElement.textContent.trim()
+          && !node.parentElement.hasAttribute('data-web-anchor')) node = node.parentElement;
+      node.remove();
+    }
   }
+  media.retained = images.flatMap((image, i) => remove.has(i) ? [] : [i]);
+  media.expected = media.retained.map(index => media.sources[index]);
+  if (!media.automatic) return;
   // Empty color stripes often sit several levels below a wrapper with fixed
   // height or a border. Collapse only whitespace-only branches, inside out.
   const protect = 'table,' + layoutProtectedMedia;
@@ -3351,7 +3445,82 @@ function cleanArticleLayoutMedia(root, media) {
     if (media.trim || !painted) node.remove();
   }
   media.decorations = decorations;
-  media.expected = media.sources.filter((src, i) => !remove.has(i));
+}
+
+// The image action lives outside the document. Only the disposable preview
+// receives keyboard and pointer targets; no event handlers go into HTML.
+function markArticleLayoutImages(view, media) {
+  view.querySelectorAll('img').forEach((image, i) => {
+    const index = media.retained[i];
+    image.dataset.layoutImage = index;
+    image.tabIndex = 0;
+    image.setAttribute('role', 'button');
+    image.setAttribute('aria-label', '选择第 ' + (index + 1) + ' 张图片' + (image.alt ? '，' + image.alt : ''));
+    image.setAttribute('aria-expanded', 'false');
+    image.title = '点选可移除图片';
+  });
+}
+
+function bindArticleLayoutImagePicker(dialog, preview, remove) {
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.dataset.removeImage = '';
+  action.textContent = '移除图片';
+  action.hidden = true;
+  dialog.append(action);
+  let selected;
+  let position;
+  function dismiss(restoreFocus = false) {
+    if (!selected) return false;
+    const image = selected;
+    selected.setAttribute('aria-expanded', 'false');
+    selected = null;
+    action.hidden = true;
+    if (restoreFocus === true) image.focus({preventScroll:true});
+    return true;
+  }
+  function choose(event) {
+    const image = event.target.closest('img[data-layout-image]');
+    if (!image || dialog.querySelector('[data-cancel]').disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dismiss();
+    selected = image;
+    selected.setAttribute('aria-expanded', 'true');
+    action.hidden = false;
+    const frame = dialog.getBoundingClientRect();
+    position = image.getBoundingClientRect();
+    const viewport = preview.parentElement.getBoundingClientRect();
+    const x = event.clientX || Math.min(position.right, viewport.right) - action.offsetWidth;
+    const y = event.clientY || Math.max(position.top, viewport.top);
+    action.style.left = Math.max(8, Math.min(x - frame.left + 8, frame.width - action.offsetWidth - 8)) + 'px';
+    action.style.top = Math.max(viewport.top, Math.min(y + 8, viewport.bottom - action.offsetHeight - 8)) - frame.top + 'px';
+    action.focus({preventScroll:true});
+  }
+  preview.addEventListener('click', choose);
+  preview.addEventListener('contextmenu', choose);
+  preview.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'ContextMenu') choose(event);
+  });
+  dialog.addEventListener('pointerdown', event => { if (event.target !== action) dismiss(); });
+  // WebKit can refocus the dialog itself between a button press and click.
+  dialog.addEventListener('focusin', event => {
+    if (event.target !== action && event.target !== dialog) dismiss();
+  });
+  preview.parentElement.addEventListener('scroll', () => {
+    // Keyboard focus can deliver a queued scroll that has already happened.
+    if (!selected) return;
+    const box = selected.getBoundingClientRect();
+    if (box.top !== position.top || box.left !== position.left) dismiss();
+  }, true);
+  action.onclick = () => {
+    if (!selected || !preview.contains(selected)) return;
+    const index = Number(selected.dataset.layoutImage);
+    dismiss();
+    remove(index);
+    preview.focus({preventScroll:true});
+  };
+  return dismiss;
 }
 
 // Keep choices in the dialog, never on article nodes. Both layout versions
@@ -3375,18 +3544,21 @@ function bindArticleLayoutMedia(dialog, media, articleId, changed, stopped) {
     update();
   };
   toggle.textContent = '核对配图';
-  toggle.hidden = !media.photos.length;
-  paint.hidden = !media.decorations;
   function update() {
     const removed = media.photos.filter(item => item.remove);
     const count = removed.length;
+    const animations = removed.filter(item => item.animation).length;
+    toggle.hidden = !media.photos.length;
     summary.textContent = [media.decorations && (media.trim ? '已清理装饰色块' : '已保留装饰色块'),
-      media.photos.length && (count ? '拟移除 ' + count + ' 张配图' : '配图全部保留')].filter(Boolean).join(' · ');
+      media.sources.length && (count ? '拟移除 ' + count + ' 张配图' : '点选正文图片可移除'),
+      animations && '含 ' + animations + ' 张动图'].filter(Boolean).join(' · ');
+    paint.hidden = !media.decorations;
     paint.textContent = media.trim ? '保留色块' : '清理色块';
-    keepAll.hidden = !count || media.photos.length < 2;
+    keepAll.hidden = !count;
+    keepAll.textContent = count === 1 ? '恢复图片' : '保留全部配图';
     toggle.replaceChildren();
     if (list.hidden) {
-      for (const item of removed.slice(0,3)) {
+      for (const item of removed.filter(item => !item.animation && !item.localOnly).slice(0,3)) {
         const thumbnail = document.createElement('img');
         thumbnail.src = item.thumbnail;
         thumbnail.alt = '';
@@ -3413,20 +3585,22 @@ function bindArticleLayoutMedia(dialog, media, articleId, changed, stopped) {
   };
   const hint = document.createElement('p');
   hint.textContent = '图表和有图注的图片优先保留。点「AI 判断」会将该图的缩略图、标题及相邻文字发送给摘要模型。';
-  hint.hidden = media.photos.every(item => item.solid);
+  hint.hidden = media.photos.every(item => item.solid || item.animation || item.localOnly);
   list.appendChild(hint);
-  for (const item of media.photos) {
+  function addCard(item) {
     const card = document.createElement('div');
     card.className = 'layout-photo';
     card.innerHTML = '<img><div><strong></strong><small></small></div><button type="button" data-photo-check>AI 判断</button><button type="button" data-photo-toggle></button>';
     const thumb = card.querySelector('img');
-    thumb.src = item.thumbnail;
+    thumb.referrerPolicy = 'no-referrer';
+    if (item.thumbnail) thumb.src = item.thumbnail;
     thumb.alt = '原文第 ' + (item.index + 1) + ' 张图';
     const label = card.querySelector('strong');
     const button = card.querySelector('[data-photo-toggle]');
     const check = card.querySelector('[data-photo-check]');
     checks.push(check);
-    check.hidden = item.solid;
+    // Only thumbnails from the photo sampler can be sent for AI review.
+    check.hidden = item.solid || item.animation || item.localOnly;
     check.setAttribute('aria-label', 'AI 判断第 ' + (item.index + 1) + ' 张图');
     items.push({item, card, label, button});
     button.onclick = () => {
@@ -3435,7 +3609,7 @@ function bindArticleLayoutMedia(dialog, media, articleId, changed, stopped) {
       change();
     };
     check.onclick = async () => {
-      if (media.busy) return;
+      if (media.busy || check.hidden) return;
       media.busy = true;
       dialog.querySelector('[data-apply]').disabled = true;
       checks.forEach(b => b.disabled = true);
@@ -3468,7 +3642,138 @@ function bindArticleLayoutMedia(dialog, media, articleId, changed, stopped) {
     };
     list.appendChild(card);
   }
+  for (const item of media.photos) addCard(item);
+  media.removeImage = index => {
+    if (stopped()) return;
+    let item = media.photos.find(photo => photo.index === index);
+    if (!item) {
+      // Do not preload every image in a long article into the review list.
+      item = {index, localOnly:true, thumbnail:media.sources[index], reason:'手动选择'};
+      media.photos.push(item);
+      addCard(item);
+    }
+    item.remove = item.manual = true;
+    change();
+  };
   update();
+}
+// Each sample draws its own chapter treatment. No text from a sample is
+// copied into the article, and changing editions never requests a new plan.
+const articleLayoutEditions = [
+  ['journal', '法学期刊', '宋体 · 朱红标题',
+    '<path d="M4 8h8m8 0h8" stroke="currentColor"/><rect x="13" y="5" width="6" height="6" rx="1"/><path d="M7 14h18v2H7z"/>'],
+  ['column', '深蓝专栏', '蓝底 · 左对齐',
+    '<rect x="4" y="5" width="24" height="8" rx="1"/><path d="M7 9h11" stroke="white" stroke-width="1.5"/><path d="M4 15h13v2H4z"/>'],
+  ['study', '要点精读', '分节 · 金色标记',
+    '<path d="M4 5h4v5H4zm6 1h15v3H10z"/><path d="M4 13h19v4H4z" fill="var(--edition-mark)"/><path d="M4 14h17v1H4z"/>'],
+  ['book', '书卷长读', '暖纸 · 书页留白',
+    '<path d="M16 4l2.5 2.5L16 9l-2.5-2.5zM7 12h18v2H7z"/><path d="M11 16h10" stroke="currentColor"/>'],
+  ['plain', '简洁', '常规 · 少装饰',
+    '<path d="M4 6h18v3H4zm0 6h12v2H4z"/>'],
+];
+
+function bindArticleLayoutEditions(strip, style, stored, changed) {
+  style.edition = articleLayoutEditions.some(([id]) => id === stored) ? stored : 'journal';
+  for (const [id, label, description, sample] of articleLayoutEditions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.edition = id;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', String(style.edition === id));
+    button.title = description;
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 32 36" fill="currentColor">' + sample
+      + '<path d="M4 21h24M4 24h24M4 27h24M4 30h14" stroke="currentColor" opacity=".5"/></svg>'
+      + '<span>' + label + '<small>' + description + '</small></span>';
+    button.onclick = () => {
+      if (style.edition === id) return;
+      style.edition = id;
+      for (const item of strip.children) item.setAttribute('aria-pressed', String(item === button));
+      changed();
+    };
+    strip.append(button);
+  }
+}
+
+function styleArticleLayoutParagraphs(root, {edition, ...style}) {
+  for (const block of root.querySelectorAll('.body-ai-layout')) {
+    for (const token of [...block.classList]) {
+      if (token.startsWith('body-edition-')) block.classList.remove(token);
+    }
+    block.classList.add('body-edition-' + edition);
+    if (block.matches('p.body-ai-paragraph')) Object.assign(block.style, style);
+  }
+}
+
+// Mark an original leading phrase across split inline runs without moving
+// text, splitting a link or disturbing marks, emphasis and source anchors.
+function markArticleLayoutCue(block) {
+  const text = block.textContent;
+  const label = /^【?(?:裁判要旨|裁判观点|裁判规则|争议焦点|核心观点|要旨|摘要|编者按|实务提示|结论|关键词)】?[：:]/;
+  const statute = /^第[一二三四五六七八九十百千零〇\d]+条(?:之[一二三四五六七八九十\d]+)?/;
+  const point = /^(?:第[一二三四五六七八九十]+(?:层|步|点|方面)?|其[一二三四五六七八九十]|首先|其次|再次|最后|综上所述)[，、：:](?:[^，,。；;！？：:]{3,35}[。；：])?/;
+  const cue = text.match(block.matches('.body-ai-clause') ? statute : label)?.[0] || text.match(point)?.[0];
+  if (!cue) return;
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let left = cue.length;
+  const nodes = [];
+  for (let word = walker.nextNode(); word && left > 0; word = walker.nextNode()) {
+    if (!word.length) continue;
+    if (word.parentElement.closest('a,code,sup,sub,mark')) return;
+    nodes.push([word, Math.min(left, word.length)]);
+    left -= word.length;
+  }
+  for (const [word, length] of nodes) {
+    if (word.length > length) word.splitText(length);
+    const span = document.createElement('span');
+    span.className = 'body-ai-cue';
+    word.before(span);
+    span.append(word);
+  }
+}
+
+// Some publishers tag the column label, byline and disclaimer as h2.
+// Require the real article title and neighboring credit lines to agree.
+function markArticleLayoutFrontMatter(root, title) {
+  const blocks = [...root.querySelectorAll('.body-ai-layout')].slice(0, 12);
+  const compact = node => normalizeArticleHeadingText(node?.textContent);
+  const name = normalizeArticleHeadingText(title);
+  let headline = blocks.find(block => block.matches('h2') && compact(block).length >= 8
+    && name.includes(compact(block)) && !articleLayoutOrdinal(compact(block)));
+  if (!headline) headline = blocks.find(block => block.matches('h2:has(+ .body-ai-caption)')
+    && !articleLayoutOrdinal(compact(block)));
+  if (!headline) return;
+  headline.classList.add('body-ai-title');
+  const index = blocks.indexOf(headline);
+  const previous = blocks[index - 1];
+  function credit(block, role) {
+    const line = document.createElement('p');
+    line.className = 'body-ai-layout body-ai-meta body-ai-' + role;
+    if (block.dataset.webAnchor) line.dataset.webAnchor = block.dataset.webAnchor;
+    line.append(...block.childNodes);
+    block.replaceWith(line);
+    return line;
+  }
+  if (previous && previous.matches('h2,.body-ai-meta') && compact(previous).length <= 12
+      && name.includes('【' + compact(previous) + '】')) credit(previous, 'series');
+  for (const block of blocks.slice(0, index)) {
+    if (block.matches('.body-ai-paragraph') && index <= 4) block.classList.add('body-ai-preface');
+  }
+  const author = blocks[index + 1], bio = blocks[index + 2], note = blocks[index + 3];
+  if (!author?.matches('h2,.body-ai-meta') || !/^[\u3400-\u9fff·]{2,7}$/.test(compact(author))
+      || !name.includes(compact(author)) || !bio?.matches('.body-ai-caption,.body-ai-meta')
+      || !/(?:法院|法官|检察|律师|大学|学院|研究员|研究所|教授)/.test(compact(bio))) return;
+  const byline = credit(author, 'author');
+  const affiliation = credit(bio, 'affiliation');
+  const disclaimer = /^[（(]?本文仅代表.{0,12}观点[）)]?$/.test(compact(note)) ? credit(note, 'disclaimer') : null;
+  const portrait = byline.previousElementSibling;
+  if (!byline.closest('.body-web-import') || !portrait?.matches('p,h1,h2') || portrait.textContent.trim()
+      || portrait.querySelectorAll('img').length !== 1 || portrait.querySelector('a,input,table,figure,[data-web-anchor]')
+      || byline.nextElementSibling !== affiliation) return;
+  const group = document.createElement('div');
+  group.className = 'body-web-block body-ai-byline';
+  portrait.before(group);
+  group.append(portrait, byline, affiliation);
+  if (disclaimer && group.nextElementSibling === disclaimer) group.append(disclaimer);
 }
 // Keep article text and inline formatting independent of web media choices.
 function prepareArticleLayoutSource(root, isWebArticle, positions) {
@@ -3483,6 +3788,9 @@ function prepareArticleLayoutSource(root, isWebArticle, positions) {
       levels.get(index).push([line ?? 0, level]);
     }
     for (const [index, entries] of levels) blocks[index].dataset.layoutLevels = JSON.stringify(entries);
+  }
+  for (const node of root.querySelectorAll('div.body-ai-byline,span.body-ai-cue')) {
+    node.replaceWith(...node.childNodes);
   }
   // A pasted formatting span may wrap whole paragraphs. Move the wrapper
   // inside each paragraph so those paragraphs can join the same outline.
@@ -3499,6 +3807,20 @@ function prepareArticleLayoutSource(root, isWebArticle, positions) {
     wrapper.remove();
   }
   if (isWebArticle && !root.querySelector('.body-web-import,.body-toc-entry')) markLegacyWebToc(root);
+  // Some WeChat templates use nested pre elements as ordinary layout boxes.
+  // Only unwrap these when the source explicitly opts out of preformatted text.
+  for (const box of root.querySelectorAll('.body-web-import pre')) {
+    if (box.style.whiteSpace !== 'normal' || !box.querySelector('.body-web-block')
+        || box.querySelector('code') || box.parentElement.closest('pre,table,figure,li,blockquote,.body-web-toc')) continue;
+    const flow = document.createElement('div');
+    flow.className = 'body-web-block body-ai-flow';
+    if (box.dataset.webAnchor) flow.dataset.webAnchor = box.dataset.webAnchor;
+    flow.append(...box.childNodes);
+    box.replaceWith(flow);
+  }
+  for (const box of root.querySelectorAll('.body-web-import :is(h1,h2,h3,h4,h5,h6):has(> .body-ai-flow)')) {
+    if (!box.textContent.trim() && !box.hasAttribute('data-web-anchor')) box.replaceWith(...box.childNodes);
+  }
   for (const container of [root, ...root.querySelectorAll('.body-web-import,.body-web-block')]) {
     if (container.closest('table,figure,li,pre,.body-web-table,.body-web-toc')) continue;
     if (container.matches('.body-web-block,.body-web-import')
@@ -3567,6 +3889,10 @@ function markArticleLayoutFooter(root) {
 const layoutQuestion = /^(?:问题|提问|问|Q)\s*[一二三四五六七八九十百零〇\d]{0,4}\s*[：:、.．]/i;
 const layoutAnswer = /^(?:答疑意见|答复意见|答复|答疑|解答|回答|答|A)\s*[一二三四五六七八九十百零〇\d]{0,4}\s*[：:]/i;
 const layoutCaseLabel = /^【(?:基本案情|案情简介|裁判要旨|裁判理由|裁判结果|裁判观点|典型意义|争议焦点|相关法条|案例索引|律师评析)】/;
+const layoutCaseInfo = /^\d{4}(?:-\d+){3,5}\s*\/.+(?:法院|检察院|入库日期)/;
+const layoutCaseReference = /^(?:发回重审[一二]审|[一二]审|再审|抗诉审查|抗诉再审)[：:].{0,80}(?:法院|检察院).{0,50}号/;
+const layoutKeywords = /^(?:关键词|关键字)[：:\s]/;
+const layoutWebClosing = /^(?:全文完|[❖◆]?欢迎分享到朋友圈[❖◆]?|喜欢就[“「]?点赞[”」]?[+＋][“「]?在看[”」]?↓?)$/;
 const layoutSentenceEnd = /[。！？!?；;][”’」』）】"']*$/;
 
 function articleLayoutOrdinal(text) {
@@ -3592,7 +3918,11 @@ function articleLayoutHint(block, text, level, singleLine) {
   if (block.matches('.body-ai-layout.body-list-item')) return 'item';
   if (layoutCaseLabel.test(text)) return 'h3';
   if (text.length > 180) return '';
+  if (/^关联索引[：:]?$/.test(text)) return 'h3';
+  if (layoutCaseInfo.test(text) || layoutKeywords.test(text) || layoutCaseReference.test(text)
+      || (block.closest('.body-web-import') && layoutWebClosing.test(text.replace(/\s/g, '')))) return 'meta';
   if (block.matches('.body-ai-meta')) return 'meta';
+  if (block.matches('.body-ai-caption') || (singleLine && /^——/.test(text) && block.style.textAlign === 'center')) return 'caption';
   if (layoutSentenceEnd.test(text)) return '';
   const bold = singleLine && (block.style.fontWeight === 'bold' || Number(block.style.fontWeight) >= 600
     || block.querySelector('strong,b')?.textContent.trim() === text);
@@ -3602,7 +3932,7 @@ function articleLayoutHint(block, text, level, singleLine) {
   if (explicit || classification === 'body-heading') return 'h2';
   if (classification === 'body-label-heading' && !/[：:]$/.test(text)) return 'h3';
   if (/^第[一二三四五六七八九十百零〇\d]+节/.test(text)) return 'h3';
-  if (singleLine && (block.style.textAlign === 'center' || block.matches('.body-centered,.body-ai-caption'))) return 'caption';
+  if (singleLine && (block.style.textAlign === 'center' || block.matches('.body-centered'))) return 'caption';
   if (singleLine && block.style.textAlign === 'right' && text.length < 70) return 'meta';
   return '';
 }
@@ -3831,17 +4161,25 @@ function articleLayoutFragment(block, from, to) {
   return fragment;
 }
 
-function createArticleLayoutBlock(role, source) {
+function createArticleLayoutBlock(role, source, text) {
   const tag = role === 'question' ? 'h3' : /^h[23]$/.test(role) ? role : 'p';
   const node = document.createElement(tag);
   node.classList.add('body-ai-layout');
+  if ((role === 'p' || role === 'answer') && !source.closest('blockquote')) node.classList.add('body-ai-paragraph');
   if (role === 'item') node.classList.add('body-list-item');
   if (['question','answer','clause','meta','caption'].includes(role)) node.classList.add('body-ai-' + role);
+  if (role === 'meta') {
+    if (layoutCaseInfo.test(text)) node.classList.add('body-ai-case-info');
+    else if (layoutCaseReference.test(text)) node.classList.add('body-ai-reference');
+    else if (layoutKeywords.test(text)) node.classList.add('body-ai-keywords');
+    else if (layoutWebClosing.test(text.replace(/\s/g, ''))) node.classList.add('body-ai-closing');
+    else if (/^(?:来源|文章来源|稿源|转自|转载自)[：:]/.test(text)) node.classList.add('body-ai-source');
+  }
   if (source.dataset.webAnchor) node.dataset.webAnchor = source.dataset.webAnchor;
   return node;
 }
 
-function applyArticleLayout(source, groups, media) {
+function applyArticleLayout(source, groups, media, title) {
   const root = source.cloneNode(true);
   const runs = collectArticleLayoutRuns(root);
   const roles = refineArticleLayout(runs, groups);
@@ -3853,7 +4191,7 @@ function applyArticleLayout(source, groups, media) {
       const {block, from, text} = run[index];
       const role = roles.get(id + 1);
       if (role) {
-        paragraph = createArticleLayoutBlock(role, block);
+        paragraph = createArticleLayoutBlock(role, block, text);
         if (index && run[index - 1].block === block) paragraph.removeAttribute('data-web-anchor');
         output.appendChild(paragraph);
       } else if (/[a-z0-9]$/i.test(paragraph.textContent) && /^[a-z0-9]/i.test(text)) {
@@ -3880,6 +4218,23 @@ function applyArticleLayout(source, groups, media) {
     lead.textContent = first.data.slice(0, end);
     first.replaceWith(lead, first.data.slice(end));
   }
+  // Replace manually pasted indentation, never spaces inside the text.
+  for (const paragraph of root.querySelectorAll('p.body-ai-paragraph')) {
+    const words = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    for (let word = words.nextNode(); word; word = words.nextNode()) {
+      word.data = word.data.trimStart();
+      if (word.data) break;
+    }
+  }
+  // A colored section label imported from the source is part of the
+  // heading hierarchy. Do not restyle highlights in the surrounding prose.
+  for (const label of root.querySelectorAll('.body-ai-layout span[style*="background-color"]')) {
+    const text = label.textContent.trim();
+    if (/^(?:裁判要旨|基本案情|裁判理由|裁判结果|典型意义|关联索引)$/.test(text)
+        && label.closest('.body-ai-layout').textContent.trim().startsWith(text)) label.classList.add('body-ai-label');
+  }
+  markArticleLayoutFrontMatter(root, title);
+  for (const block of root.querySelectorAll('p.body-ai-paragraph,p.body-ai-clause')) markArticleLayoutCue(block);
   if (media) cleanArticleLayoutMedia(root, media);
   return root.innerHTML;
 }
@@ -3955,6 +4310,59 @@ function articleLayoutNoteLocations(root, notes) {
   return positions;
 }
 
+const articleLayoutStyleKey = 'stella.articleLayout.style.v1';
+const articleLayoutChoices = [
+  ['textIndent', '首行缩进', '2em', [['0em', '不缩进'], ['1em', '1 字符'], ['2em', '2 字符']]],
+  ['lineHeight', '行距', '1.8', [['1.5', '1.5 倍'], ['1.8', '1.8 倍'], ['2', '2 倍']]],
+  ['marginBottom', '段间距', '0.7em', [['0.3em', '紧凑'], ['0.7em', '适中'], ['1.1em', '宽松']]],
+  ['textAlign', '对齐', 'justify', [['justify', '两端对齐'], ['left', '左对齐']]],
+];
+
+function bindArticleLayoutSettings(panel, editions, changed) {
+  let stored;
+  try {
+    stored = JSON.parse(localStorage.getItem(articleLayoutStyleKey));
+  } catch (_) { /* Unavailable or invalid preferences use the built-in choices. */ }
+  const style = {};
+  const save = panel.querySelector('[data-set-default]');
+  const hint = panel.querySelector('[aria-live]');
+  bindArticleLayoutEditions(editions, style, stored?.edition, () => {
+    hint.textContent = '仅调整本篇版式';
+    changed();
+  });
+  for (const [key, label, fallback, choices] of articleLayoutChoices) {
+    style[key] = choices.some(([value]) => value === stored?.[key]) ? stored[key] : fallback;
+    const field = document.createElement('div');
+    field.className = 'layout-style-field';
+    field.innerHTML = '<span>' + label + '</span><div role="group" aria-label="' + label + '"></div>';
+    const group = field.lastElementChild;
+    for (const [value, title] of choices) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = title;
+      button.setAttribute('aria-pressed', String(style[key] === value));
+      button.onclick = () => {
+        if (style[key] === value) return;
+        style[key] = value;
+        for (const item of group.children) item.setAttribute('aria-pressed', String(item === button));
+        hint.textContent = '仅调整本篇正文';
+        changed();
+      };
+      group.append(button);
+    }
+    save.parentElement.before(field);
+  }
+  save.onclick = () => {
+    try {
+      localStorage.setItem(articleLayoutStyleKey, JSON.stringify(style));
+      hint.textContent = '已设为本机默认排版';
+    } catch (_) {
+      hint.textContent = '无法记住设置，仍可应用于本篇';
+    }
+  };
+  return style;
+}
+
 function openArticleLayoutPreview(tabId, trigger) {
   const tab = tabState.tabs.find(item => item.id === tabId && item.type === TAB_TYPES.ARTICLE);
   const articleId = Number(tab?.data?.articleId);
@@ -3976,7 +4384,19 @@ function openArticleLayoutPreview(tabId, trigger) {
         <button type="button" data-view="ai" disabled>AI 优化</button>
       </div>
       <p role="status" aria-live="polite"></p>
+      <button type="button" data-layout-settings aria-controls="layout-style-panel" aria-expanded="false" hidden>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.4">
+          <path d="M2 5h3m3 0h6M2 11h6m3 0h3"/><circle cx="6.5" cy="5" r="1.5"/><circle cx="9.5" cy="11" r="1.5"/>
+        </svg>排版设置
+      </button>
     </div>
+    <div class="layout-editions" role="group" aria-label="预置版式" hidden></div>
+    <section id="layout-style-panel" class="layout-style-panel" aria-label="正文排版设置" hidden>
+      <div class="layout-defaults">
+        <span aria-live="polite">可将版式和正文设置一起保存</span>
+        <button type="button" data-set-default>设为默认</button>
+      </div>
+    </section>
     <section class="layout-media" aria-label="排版图片处理" hidden>
       <div class="layout-media-actions">
         <span data-media-summary></span>
@@ -3998,6 +4418,10 @@ function openArticleLayoutPreview(tabId, trigger) {
   const status = dialog.querySelector('[role="status"]');
   const controls = dialog.querySelector('[role="group"]');
   const mediaBar = dialog.querySelector('.layout-media');
+  const settings = dialog.querySelector('[data-layout-settings]');
+  const panel = dialog.querySelector('.layout-style-panel');
+  const editions = dialog.querySelector('.layout-editions');
+  const review = mediaBar.querySelector('[data-media-review]');
   const modes = [...controls.querySelectorAll('button')];
   const preview = dialog.querySelector('.tab-article-body-text');
   const scroller = preview.parentElement;
@@ -4014,6 +4438,18 @@ function openArticleLayoutPreview(tabId, trigger) {
   let media;
   let mediaBase;
   let generation = 0;
+  const dismissImage = bindArticleLayoutImagePicker(dialog, preview, index => media?.removeImage(index));
+  const style = bindArticleLayoutSettings(panel, editions, () => showVersion(mode));
+
+  function expandSettings(expanded) {
+    panel.hidden = !expanded;
+    settings.setAttribute('aria-expanded', String(expanded));
+  }
+  settings.onclick = () => {
+    if (review.getAttribute('aria-expanded') === 'true') review.click();
+    expandSettings(panel.hidden);
+  };
+  review.addEventListener('click', () => expandSettings(false));
 
   function checkNotes(original, rendered, notes) {
     const before = articleLayoutNoteLocations(original, notes);
@@ -4028,22 +4464,33 @@ function openArticleLayoutPreview(tabId, trigger) {
     if (!version || saving) return;
     const scrollRange = scroller.scrollHeight - scroller.clientHeight;
     const progress = scrollRange > 0 ? scroller.scrollTop / scrollRange : 0;
+    // Keep the passage being compared in view when its type or spacing changes.
+    const rect = scroller.getBoundingClientRect();
+    const anchor = progress > 0 && name === mode && preview.firstElementChild === version.view
+      && document.elementFromPoint(rect.x + rect.width / 2, rect.top + 24)?.closest('.body-ai-layout,img');
+    const offset = anchor && preview.contains(anchor) ? anchor.getBoundingClientRect().top : null;
+    dismissImage();
+    if (name !== 'original') styleArticleLayoutParagraphs(version.view, style);
     if (name !== mode || preview.firstElementChild !== version.view) {
       preview.replaceChildren(version.view);
       scroller.hidden = false;
-      scroller.scrollTop = progress * (scroller.scrollHeight - scroller.clientHeight);
     }
     mode = name;
     candidate = name === 'original' ? null : version;
-    mediaBar.hidden = !candidate || !(media?.photos.length || media?.decorations);
+    editions.hidden = settings.hidden = !candidate || version.imagesOnly;
+    if (settings.hidden) expandSettings(false);
+    mediaBar.hidden = !candidate || !(media?.sources.length || media?.decorations);
     preview.setAttribute('aria-label', candidate ? '排版后的正文' : '文章原文');
     controls.hidden = false;
     for (const button of modes) {
       button.disabled = !versions[button.dataset.view];
       button.setAttribute('aria-pressed', String(button.dataset.view === mode));
     }
-    status.textContent = message || version.summary;
-    apply.disabled = !candidate || stale || media?.busy || (!manual && retry.disabled);
+    status.textContent = version.empty ? '正文已无内容，请先恢复图片' : !candidate ? version.summary : message || version.summary;
+    const unchanged = version.imagesOnly && media.expected.length === media.sources.length;
+    apply.disabled = !candidate || unchanged || version.empty || stale || media?.busy || (!manual && retry.disabled);
+    if (offset !== null) scroller.scrollTop += anchor.getBoundingClientRect().top - offset;
+    else scroller.scrollTop = progress * (scroller.scrollHeight - scroller.clientHeight);
   }
 
   for (const button of modes) button.onclick = () => {
@@ -4052,6 +4499,7 @@ function openArticleLayoutPreview(tabId, trigger) {
   };
 
   async function generate(isRetry) {
+    dismissImage();
     const token = ++generation;
     const stopped = () => token !== generation || !dialog.open;
     candidate = null;
@@ -4063,7 +4511,8 @@ function openArticleLayoutPreview(tabId, trigger) {
       button.disabled = true;
       button.setAttribute('aria-pressed', 'false');
     }
-    mediaBar.hidden = controls.hidden = scroller.hidden = true;
+    expandSettings(false);
+    editions.hidden = settings.hidden = mediaBar.hidden = controls.hidden = scroller.hidden = true;
     preview.replaceChildren();
     status.textContent = '正在读取正文和笔记…';
     try {
@@ -4076,9 +4525,10 @@ function openArticleLayoutPreview(tabId, trigger) {
       const web = article.source_type === 'url' || !!source.querySelector('.body-web-import');
       const separatedExtras = prepareArticleLayoutSource(source, web, article.toc_positions);
       const runs = collectArticleLayoutRuns(source);
-      if (!runs.length) {
+      const hasImages = !!source.querySelector('img');
+      if (!runs.length && !hasImages) {
         status.textContent = !base || (!normalizeNoteLocatorText(source.textContent) && !source.querySelector('img,table,figure,input')) ? '文章正文为空。'
-          : '未找到可调整的正文段落。图片、表格、目录和原生列表保留原格式。';
+          : '未找到可调整的正文段落。表格、目录和原生列表保留原格式。';
         return;
       }
       const notes = await apiFetch(`/api/notes/${articleId}`);
@@ -4087,9 +4537,9 @@ function openArticleLayoutPreview(tabId, trigger) {
       original.append(renderStoredArticleBody(article).fragment);
       const text = normalizeNoteLocatorText(original.textContent);
       if (text !== normalizeNoteLocatorText(source.textContent)) throw new Error('原文与阅读内容不一致，已停止排版');
-      if (web && source.querySelector('img')) status.textContent = '正在本机检查配图与装饰色块…';
-      const prepared = web ? await prepareArticleLayoutMedia(source, article.title || '', stopped,
-        base === mediaBase ? media : null) : null;
+      if (web && hasImages && runs.length) status.textContent = '正在本机检查配图与装饰色块…';
+      const prepared = web || hasImages ? await prepareArticleLayoutMedia(source, article.title || '', stopped,
+        base === mediaBase ? media : null, web && runs.length > 0) : null;
       if (stopped()) return;
       media = prepared;
       mediaBase = base;
@@ -4105,7 +4555,7 @@ function openArticleLayoutPreview(tabId, trigger) {
         return view;
       }
       function buildVersion(groups) {
-        const content = sanitizeBodyHtml(applyArticleLayout(source, groups, media));
+        const content = sanitizeBodyHtml(applyArticleLayout(source, groups, media, article.title)) || '<p></p>';
         const rendered = document.createElement('div');
         const result = renderStoredArticleBody({content, source_type: article.source_type});
         rendered.append(result.fragment);
@@ -4116,7 +4566,10 @@ function openArticleLayoutPreview(tabId, trigger) {
         const headings = rendered.querySelectorAll('h2.body-ai-layout,h3.body-ai-layout').length;
         const summary = [headings && headings + ' 个标题', paragraphs && paragraphs + ' 个段落',
           separatedExtras && '已标出网页附带内容', '文字顺序一致'].filter(Boolean).join(' · ');
-        return {base, content, original, web, groups, view:makeView(rendered), summary};
+        const view = makeView(rendered);
+        if (media) markArticleLayoutImages(view, media);
+        const empty = !text && !rendered.querySelector('img,table,input,hr');
+        return {base, content, original, web, groups, view, summary, empty, imagesOnly: !runs.length};
       }
       versions.original = {view: makeView(original), summary: '正在对照原文，尚未替换正文'};
       versions.local = buildVersion([]);
@@ -4130,6 +4583,12 @@ function openArticleLayoutPreview(tabId, trigger) {
           status.textContent = message = error.message || '配图核对失败，请重新排版';
         }
       }, () => !dialog.open || !mode || media !== prepared || saving);
+      if (!runs.length) {
+        retry.disabled = false;
+        message = '没有可重排的文字段落，可在本地处理图片。';
+        showVersion('local');
+        return;
+      }
       message = 'AI 正在排版。点击「本地排版」可直接选用当前版本。';
       showVersion('local');
       const plan = await planArticleLayout(articleId, runs, isRetry, (total, index) => {
@@ -4156,10 +4615,11 @@ function openArticleLayoutPreview(tabId, trigger) {
   }
 
   apply.onclick = async () => {
-    if (!candidate || saving || stale || media?.busy || _readerFormatSaving) return;
+    if (apply.disabled || !candidate || candidate.empty || saving || stale || media?.busy || _readerFormatSaving) return;
+    dismissImage();
     generation++;
     saving = true;
-    mediaBar.inert = true;
+    editions.inert = panel.inert = settings.disabled = mediaBar.inert = true;
     _readerFormatSaving = true;
     modes.forEach(button => button.disabled = true);
     cancel.disabled = retry.disabled = apply.disabled = true;
@@ -4167,12 +4627,18 @@ function openArticleLayoutPreview(tabId, trigger) {
     let saved;
     try {
       const notes = await apiFetch(`/api/notes/${articleId}`);
+      // The preview contains note badges and has its links deactivated.
+      // Apply the same validated choices to the clean content for saving.
+      const template = document.createElement('template');
+      template.innerHTML = candidate.content;
+      styleArticleLayoutParagraphs(template.content, style);
+      const content = template.innerHTML;
       const cleanPreview = document.createElement('div');
-      cleanPreview.innerHTML = renderBodyContent(candidate.content, candidate.web);
+      cleanPreview.innerHTML = renderBodyContent(content, candidate.web);
       if (media) checkArticleLayoutImages(cleanPreview, media.expected);
       checkNotes(candidate.original, cleanPreview, notes);
       saved = await apiFetch(`/api/articles/${articleId}/content`, {
-        ...relationApiOptions({content: candidate.content, base_content: candidate.base}), method: 'PUT', timeoutMs: 45000,
+        ...relationApiOptions({content, base_content: candidate.base}), method: 'PUT', timeoutMs: 45000,
       });
       _syncReaderArticleContent(articleId, saved.content);
       // The stored outline refers to block indices in the previous revision.
@@ -4202,7 +4668,7 @@ function openArticleLayoutPreview(tabId, trigger) {
       }
     } finally {
       saving = false;
-      mediaBar.inert = false;
+      editions.inert = panel.inert = settings.disabled = mediaBar.inert = false;
       _readerFormatSaving = false;
       cancel.disabled = retry.disabled = false;
       modes.forEach(button => button.disabled = !versions[button.dataset.view]);
@@ -4214,13 +4680,31 @@ function openArticleLayoutPreview(tabId, trigger) {
     if (event.key !== 'Escape' || event.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!saving) dialog.close();
+    if (!saving && !dismissImage(true)) dialog.close();
   });
   dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
   dialog.addEventListener('close', () => { dialog.remove(); trigger?.focus(); }, {once:true});
   dialog.showModal();
   generate(false);
 }
+// Work in the same compact UTF-16 coordinates as the reader. The widest
+// surviving pair of contexts allows arbitrary insertions before the quote
+// or a move of the entire passage, even when its neighbours repeat.
+function noteQuoteReplaced(body,quote,prefix,suffix,start){
+  if(!Number.isInteger(start)||start<prefix.length||(!prefix&&start!==0)||(!prefix&&!suffix))return false;
+  if(body.startsWith(quote,start)&&body.startsWith(prefix,start-prefix.length)&&
+      body.startsWith(suffix,start+quote.length))return false;
+  // With both document ends in view, a quote absent from the captured
+  // neighbours was unique. It may simply have moved to another paragraph.
+  if(start===prefix.length&&suffix.length<64&&!prefix.includes(quote)&&!suffix.includes(quote))return false;
+  const left=body.indexOf(prefix),right=body.lastIndexOf(suffix);
+  if(left<0||right<left+prefix.length)return false;
+  const hit=body.indexOf(quote,left+prefix.length);
+  return hit<0||hit+quote.length>right;
+}
+
+// This classic reader script also ships in the separately bundled Word editor.
+if (typeof module === 'object' && module.exports) module.exports = noteQuoteReplaced;
 
 /* ─────────────────────────────────────────────
    阅读态正文：选区快捷格式
@@ -4905,7 +5389,21 @@ function findNoteLocatorMatchForNote(locator, note, startIndex = 0, root = null)
   const selected = normalizeNoteLocatorText(note?.selected_text || '');
   const expected = normalizeNoteLocatorText(anchor?.quote || '') || selected;
   if (anchor && expected) {
+    const prefix = normalizeNoteLocatorText(anchor.prefix).slice(-64);
+    const suffix = normalizeNoteLocatorText(anchor.suffix).slice(0, 64);
+    if (noteQuoteReplaced(locator.normalized, expected, prefix, suffix, anchor.start)) return null;
     const direct = noteLocatorMatchFromIndexes(locator, anchor.start, anchor.end, expected);
+    // After a move the old offset might contain another copy of the phrase.
+    if (prefix || suffix) {
+      const context = prefix + expected + suffix;
+      if (direct && direct.startIndex >= prefix.length &&
+          locator.normalized.startsWith(context, direct.startIndex - prefix.length)) return direct;
+      const pos = locator.normalized.indexOf(context);
+      if (pos >= 0 && locator.normalized.indexOf(context, pos + 1) < 0) {
+        const start = pos + prefix.length;
+        return noteLocatorMatchFromIndexes(locator, start, start + expected.length, expected);
+      }
+    }
     if (direct) return direct;
 
     const blockIndex = Number(anchor.block_index);
@@ -4919,21 +5417,6 @@ function findNoteLocatorMatchForNote(locator, note, startIndex = 0, root = null)
       }
     }
 
-    const prefix = normalizeNoteLocatorText(anchor.prefix || '');
-    const suffix = normalizeNoteLocatorText(anchor.suffix || '');
-    const contextNeedle = `${prefix}${expected}${suffix}`;
-    if (contextNeedle) {
-      const contextStart = locator.normalized.indexOf(contextNeedle);
-      if (contextStart >= 0) {
-        const contextual = noteLocatorMatchFromIndexes(
-          locator,
-          contextStart + prefix.length,
-          contextStart + prefix.length + expected.length,
-          expected,
-        );
-        if (contextual) return contextual;
-      }
-    }
   }
   return findNoteLocatorMatch(locator, note?.selected_text || '', startIndex);
 }
@@ -10697,7 +11180,7 @@ function articleBodyBaseHtml(raw, keepLineBreaks = false) {
 
 function articleBodyTemplate(raw, keepLineBreaks = false) {
   const source = String(raw);
-  const isHtml = /^\s*<(p|div|h[1-6]|ul|ol|blockquote|pre|table|hr|br)\b/i.test(source.trimStart());
+  const isHtml = /^\s*<(p|div|h[1-6]|ul|ol|blockquote|pre|table|hr|br|figure|img)\b/i.test(source.trimStart());
   if (raw && (isHtml || isLikelyMarkdown(source))) {
     return sanitizeBodyHtml(isHtml ? source : markdownBodyToHtml(source), {asTemplate:true});
   }
@@ -24972,6 +25455,7 @@ function handleKeydown(e) {
   if (e.code === 'KeyR' && (e.metaKey || e.ctrlKey) && e.altKey) {
     e.preventDefault();
     e.stopPropagation();
+    if (window.stellaPrepareEditorReload?.() === false) return;
     saveTabsState();
     flushAllArticleReadPositions();
     const url = new URL(location.href);
@@ -27000,6 +27484,46 @@ function _articleWordContext(tab) {
   return context?.type === 'tab' && context.tabId === tab.id ? context : null;
 }
 
+// Older notes may only contain a quotation. Use the reader's actual marks
+// to distinguish repeats, without writing derived offsets back to the note.
+async function _articleWordNotes(id, context) {
+  const notes = await apiFetch('/api/notes/' + id);
+  if (context.type !== 'tab' && Number(currentArticleId) !== id) return notes;
+  const {root: body} = _resolveBodyEditorReadingSurface(context);
+  if (!body || !notes.length) return notes;
+  const starts = new Map();
+  for (const span of body.querySelectorAll('.note-anchor[data-note-id]')) {
+    if (!starts.has(span.dataset.noteId)) starts.set(span.dataset.noteId, span);
+  }
+  let locator;
+  return notes.map(note => {
+    const anchor = note.selection_anchor;
+    const span = starts.get(String(note.id));
+    if (!span || anchor?.prefix || anchor?.suffix || anchor?.word_comment) return note;
+    const quote = normalizeNoteLocatorText(anchor?.quote || note.selected_text);
+    if (!quote) return note;
+    locator ??= buildNoteTextLocator(body);
+    const start = noteBoundaryOffset(locator, span, 0);
+    const end = start + quote.length;
+    const text = locator.normalized;
+    if (text.slice(start, end) !== quote) return note;
+    return {...note, selection_anchor: {...anchor, version: 1, start, end, quote,
+      prefix: text.slice(Math.max(0, start - 64), start), suffix: text.slice(end, end + 64)}};
+  });
+}
+
+async function restoreDetailEditor({articleId, tabId, position}) {
+  try {
+    await openDetail(articleId);
+    if (tabState.activeTabId !== tabId || state.currentArticle?.id !== articleId ||
+        !$('detail-modal').classList.contains('open')) return;
+    const context = _createBodyEditorReturnContext('detail', tabId, articleId);
+    await enableEditBody(state.currentArticle, {...context, reloadPosition:position});
+  } catch (error) {
+    showToast('未能恢复文章编辑。' + error.message, 'warning');
+  }
+}
+
 async function openArticleWordEditor() {
   const id = Number(_bodyEditorArticleId);
   const context = _bodyEditorReturnContext;
@@ -27029,11 +27553,12 @@ async function openArticleWordEditor() {
     // A title-only save must not rewrite the original article as reader HTML.
     let lastBody = !_bodyEditorDirty && _bodyEditorServerContent?.trim() ? html : null;
     context.word = openEditor({
+      reloadPosition: context.reloadPosition,
       article: {
         id, title, html, styles, imageSources, margins, dirty: _bodyEditorDirty,
         package: !_bodyEditorDirty && layout.word_package, native: layout.word_native,
         revision: layout.word_revision,
-        notes: () => apiFetch('/api/notes/' + id),
+        notes: () => _articleWordNotes(id, context),
         async createNote(note) {
           const form = new FormData();
           form.append('article_id', id);
@@ -31363,6 +31888,7 @@ async function initApp() {
   settingsOverlay?.addEventListener('input', saveSettingsReloadState);
   settingsOverlay?.querySelector('.settings-modal-body')?.addEventListener('scroll', saveSettingsReloadState, { passive: true });
   window.addEventListener('pagehide', () => {
+    saveEditorReloadState();
     saveTabsState();
     flushAllArticleReadPositions();
   });
@@ -31730,25 +32256,102 @@ async function initApp() {
 }
 
 function initMobileZoomLock() {
-  if (window.__legalKbMobileZoomLocked) return;
-  window.__legalKbMobileZoomLocked = true;
-
-  const preventZoomGesture = (e) => {
+  // A frame's events do not bubble to its parent. Cover existing and future
+  // same-origin documents without polling or observing document mutations.
+  // Cancel only the browser default after the local canvas has handled it.
+  function preventBrowserZoom(e) {
+    if (e.defaultPrevented || !e.cancelable) return;
+    if (e.type === 'wheel' && !e.ctrlKey && !e.metaKey) return;
+    if (e.type === 'keydown' && ((!e.ctrlKey && !e.metaKey) || e.altKey || e.isComposing ||
+        !['+', '=', '-', '0'].includes(e.key))) return;
+    if (e.type === 'touchmove' && !(e.touches?.length > 1)) return;
     e.preventDefault();
-  };
-
-  ['gesturestart', 'gesturechange', 'gestureend'].forEach(eventName => {
-    document.addEventListener(eventName, preventZoomGesture, { passive: false });
-  });
-
-  document.addEventListener('touchmove', (e) => {
-    if (e.touches && e.touches.length > 1) {
-      e.preventDefault();
+  }
+  function bindFrame(frame) {
+    // WebKit logs a security violation even when reading contentDocument
+    // merely returns null. Never probe an opaque or external workspace.
+    if (frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-same-origin')) return;
+    const src = frame.src;
+    if (!frame.hasAttribute('srcdoc') && src && !src.startsWith('about:blank')) {
+      try { if (new URL(src, frame.baseURI).origin !== location.origin) return; }
+      catch (_) { return; }
     }
-  }, { passive: false });
+    // A same-origin URL may have redirected or started another navigation.
+    try {
+      const child = frame.contentDocument;
+      if (child) bind(child);
+    } catch (error) {
+      if (error.name !== 'SecurityError') throw error;
+    }
+  }
+  function onLoad(e) {
+    if (e.target.localName === 'iframe') bindFrame(e.target);
+  }
+  function bind(doc) {
+    if (doc.__legalKbMobileZoomLocked) return;
+    doc.__legalKbMobileZoomLocked = true;
+    for (const type of ['wheel', 'keydown', 'gesturestart', 'gesturechange', 'gestureend', 'touchmove']) {
+      doc.addEventListener(type, preventBrowserZoom, { passive: false });
+    }
+    doc.addEventListener('load', onLoad, true);
+    doc.querySelectorAll('iframe').forEach(bindFrame);
+  }
+  bind(document);
 }
 
 const WORKSPACE_RELOAD_KEY = 'legal_kb_tabs';
+const EDITOR_RELOAD_KEY = 'stella.editor.reload.v1';
+
+// Only the foreground editor resumes on reload in this window. Never put
+// Word content, names or file paths in the cross-window workspace snapshot.
+function saveEditorReloadState() {
+  try {
+    sessionStorage.removeItem(EDITOR_RELOAD_KEY);
+    const active = tabState.tabs.find(t => t.id === tabState.activeTabId);
+    const taskTab = active?.type === TAB_TYPES.DOCUMENT_EDITOR;
+    const scope = taskTab ? $(active.id) : $('edit-body-modal');
+    if (!taskTab && !scope?.classList.contains('open')) return;
+    const frame = scope?.querySelector('iframe[data-stella-editor]:not([hidden])');
+    const editor = frame?.stellaDocument?.reloadState?.();
+    if (!editor || !(taskTab ? editor.task : editor.articleId)) return;
+    const tabId = taskTab ? active.data.returnTabId : tabState.activeTabId;
+    sessionStorage.setItem(EDITOR_RELOAD_KEY, JSON.stringify({
+      ...editor, detail: !taskTab && _bodyEditorReturnContext?.type === 'detail',
+      tabId: tabState.tabs.some(t => t.id === tabId) ? tabId : 'main',
+      reload: new URL(location.href).searchParams.get('reload')
+    }));
+  } catch (error) { console.warn('无法保存编辑位置', error.name); }
+}
+
+function takeEditorReloadState() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(EDITOR_RELOAD_KEY) || 'null');
+    sessionStorage.removeItem(EDITOR_RELOAD_KEY);
+    if (!saved) return;
+    const nav = performance.getEntriesByType?.('navigation')?.[0];
+    const reload = new URL(location.href).searchParams.get('reload');
+    if (!nav || nav.type === 'reload' || (reload && saved.reload !== reload)) return saved;
+  } catch (_) { /* Session storage can be unavailable. Restore the reader instead. */ }
+}
+
+// WKWebView's menu and automatic refresh can bypass beforeunload. A local
+// file has no reopenable handle. Never silently discard it or a background edit.
+window.stellaPrepareEditorReload = function () {
+  for (const frame of document.querySelectorAll('iframe[data-stella-editor]')) {
+    const host = frame.stellaDocument;
+    if (!host) continue;
+    if (!host.article && !host.taskDraft) {
+      showToast('外部文稿仅在当前窗口保留，请先导出并关闭文稿再刷新。', 'warning');
+      return false;
+    }
+    if (host.canReload?.() === false) {
+      showToast('编辑器有未保存的更改或操作尚未完成，请先保存或处理后再刷新。', 'warning');
+      return false;
+    }
+  }
+  saveEditorReloadState();
+  return true;
+};
 
 // The reader reloads by ID through the online/offline article adapter. Keep
 // the full object on the live tab only, including when reading older snapshots.
@@ -31761,7 +32364,7 @@ function workspaceTabSnapshot(tab) {
 function saveTabsState() {
   let snapshot;
   try {
-    // A document cannot be restored without its in-memory editing session.
+    // Task versions are reopened separately in the same window only.
     const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
     snapshot = JSON.stringify({
       tabs: tabState.tabs.filter(tab => tab.type !== TAB_TYPES.DOCUMENT_EDITOR).map(workspaceTabSnapshot),
@@ -31800,6 +32403,7 @@ function readSavedTabsState() {
 
 function restoreTabsState(launchWorkspace = '') {
   try {
+    const editor = takeEditorReloadState();
     const state = readSavedTabsState();
     if (!state) return false;
     const activeLegacyResearch = state.tabs.find(tab => tab?.id === state.activeTabId && tab.type === TAB_TYPES.RESEARCH_PROJECTS);
@@ -31848,9 +32452,10 @@ function restoreTabsState(launchWorkspace = '') {
       .filter(tab => tab.type === TAB_TYPES.LEGAL_KNOWLEDGE && Number(tab.data?.claimId || 0) > 0)
       .forEach(tab => updateLegalKnowledgeTabTitle(tab.id, tab.data.claimId));
     
+    const editorReload = !launchWorkspace && editor?.tabId === tabState.activeTabId ? editor : null;
     if (tabState.activeTabId !== 'main') {
       const activeTab = restoredTabs.find(tab => tab.id === tabState.activeTabId);
-      if (activeTab) createTabPage(activeTab, null, { restored: true });
+      if (activeTab) createTabPage(activeTab, null, { restored: true, editorReload });
     } else {
       const mainPage = $('tab-page-main');
       if (mainPage) mainPage.classList.add('active');
@@ -31859,6 +32464,8 @@ function restoreTabsState(launchWorkspace = '') {
     // 切换到活动标签页
     const restoreSidebar = !launchWorkspace || tabState.activeTabId === state.activeTabId;
     switchTab(tabState.activeTabId, { sidebarState: restoreSidebar ? state.sidebarState : undefined });
+    if (editorReload?.task) restoreDocumentEditorTab(editorReload);
+    else if (editorReload?.detail && !shouldUseTabbedArticleReader()) restoreDetailEditor(editorReload);
     if (activeLegacyResearch && !launchWorkspace) {
       const caseId = Number(activeLegacyResearch.data?.caseId || 0);
       setTimeout(() => openCaseWorkflowsTab(caseId, '', 'research'), 0);

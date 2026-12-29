@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 
 from . import ai_config
 from .ai_client import call_ai_with_fallback
-from .case_recognition_agents import recognition_agent
+from .case_recognition_agents import wait_for_draft_ai, recognition_agent
 
 
 # Extract telephone spans before Chinese text: area codes must never become departments.
@@ -389,7 +389,7 @@ def register_contact_routes(app, norm, ai_call=None):
         warning = "部分号码或审级程序的对应关系不明确，已逐号列出并标记待核对，请核对原文后保存" if uncertain else ""
         try:
             call_model = agent or ai_call or call_ai_with_fallback
-            result, _actual_model = await call_model(
+            call = call_model(
                 ai_config.DEFAULT_AI_MODEL,
                 [
                     {
@@ -408,6 +408,7 @@ def register_contact_routes(app, norm, ai_call=None):
                 temperature=0,
                 max_tokens=3000,
             )
+            result, _actual_model = await wait_for_draft_ai(call, text, agent)
             content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
             value = re.sub(r"^```(?:json)?\s*|\s*```$", "", norm(content), flags=re.I)
             try:
@@ -420,9 +421,10 @@ def register_contact_routes(app, norm, ai_call=None):
             if not isinstance(data, dict):
                 raise ValueError("AI 分列结果格式不正确")
             contacts = validate_contact_rows(text, data, local_rows)
-        except Exception:
+        except Exception as exc:
             if agent:
                 raise
             contacts = validate_contact_rows(text, {}, local_rows)
-            warning = "；".join(v for v in (warning, "AI 暂不可用，已用本地规则分行分列，请核对后保存") if v)
+            reason = "AI 识别超时" if isinstance(exc, TimeoutError) else "AI 暂不可用"
+            warning = "；".join(v for v in (warning, reason + "，已用本地规则分行分列，请核对后保存") if v)
         return {"ok": True, "contact": contacts[0] if contacts else {}, "contacts": contacts, "warning": warning}

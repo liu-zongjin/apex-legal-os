@@ -4,7 +4,7 @@
   const get = id => document.getElementById('wb-' + id);
   if (!wb || !get('journal')) return;
   const {node} = wb;
-  const table = get('journal'), tabs = get('journal-tabs'), sheet = get('draft-panel');
+  const table = get('journal'), sheet = get('draft-panel');
   const periods = {'':'临时使用','7':'本机 7 天','30':'本机 30 天',always:'长期保留'};
   const api = (...args) => wb.tasks.api(...args);
   const ctrl = () => node('div','','wb-compose-tools');
@@ -282,7 +282,7 @@
     b.setAttribute('aria-controls',box.id); b.setAttribute('aria-expanded','false');
     b.prepend(wb.icon(b.dataset.preview)); b.onclick=()=>preview(b.dataset.preview,undefined,{fromSpeed:true});
   });
-  function pendingAction(task) {
+  function pendingAction(task,owner=agent()) {
     if (task.state==='cancelled' || task.past || task.interrupted) return '';
     if (task.question) return task.question.plan ? '审阅方案' : '补充答复';
     if (task.goal?.paused) return '继续执行';
@@ -291,7 +291,7 @@
       return ({待澄清:'补充信息',待审方案:'审核方案',尚有缺件:'核对缺件',保存失败:'检查保存'})[task.draft_status] || '';
     }
     return ({等待审批:'查看审批',待核对草稿:'核对立案草稿',未收到草稿:'查看并重试',等待回复:'补充答复'})[task.phase] ||
-      (task.state==='waiting' && (task.agent || agent())==='workbuddy'?'查看发送状态':'');
+      (task.state==='waiting' && (task.agent || owner)==='workbuddy'?'查看发送状态':'');
   }
   function needsMe(task) {
     return !!pendingAction(task);
@@ -352,7 +352,7 @@
     if(task.running || task.approval || task.question || task.draft_result?.review_key || task.state==='cancelled') { out.replaceChildren(); return; }
     const bar=ctrl(), opts=node('div','','wb-sheet');
     if(task.interrupted) {
-      continueSaved(bar,task,out);
+      reuseConversation(bar,task);
       out.replaceChildren(bar);
       return;
     }
@@ -369,7 +369,7 @@
         const version=screenVersion;
         const result=await api('save',{id:task.id,revision:task.revision,keep,star});
         if(version!==screenVersion || !out.isConnected) return;
-        task.keep=keep;task.saved_id=result.id;task.save_error=false;
+        task.keep=keep;task.saved_id=result.id;task.saved_until=null;task.save_error=false;
         actions(out,task); void wb.tasks.refresh();
       }
     }
@@ -378,7 +378,8 @@
       bar.append(button('在 Codex 中继续',()=>handoff(opts,task)));
     }
     if(task.save_error) bar.append(node('small','未能保存，临时内容仍在，请重试。'));
-    else if(task.saved_id) bar.append(node('small',(task.drafting?'对话已存本机':'已存本机')+' · '+periods[task.keep]));
+    else if(task.saved_id) bar.append(node('small',(task.drafting?'对话已存本机':'已存本机')+' · '+
+      (task.saved_until?'沿用原保存期限':periods[task.keep])));
     else if(task.state==='done') bar.append(node('small',(task.drafting?'临时对话':'临时结果')+' · 剩余约 '+Math.ceil(task.remaining/60)+' 分钟'));
     if(task.state==='done' && !task.workflow && task.saved_id && !task.save_error) {
       const group=toolDetails('对话管理',bar,opts);
@@ -459,14 +460,21 @@
 
   function openConversation(id,source) {
     const toggle=source.closest('li')?.querySelector('.wb-record-toggle') || source;
-    historyOrigin={id,agent:agent(),offset,scroll:window.scrollY,anchor:toggle.dataset.id};
+    ++editRequest;
+    historyOrigin={id,agent:agent(),offset,scroll:window.scrollY,anchor:toggle.dataset.id,record:toggle.dataset.record,fromQuick:!get('quick').hidden};
     return wb.tasks.jump(id,true);
   }
+  function historyAnchor(target,origin) {
+    return Array.from(target.querySelectorAll('.wb-record-toggle')).find(b=>b.dataset.id &&
+      (b.dataset.id===origin.anchor || b.dataset.id===origin.id || (origin.record && b.dataset.record===origin.record)));
+  }
   function historyBack(header,task) {
-    const origin=historyOrigin;
-    if(!origin || origin.id!==task.id || origin.agent!==agent() || header.querySelector('.wb-history-back')) return;
+    if(historyOrigin?.id!==task.id || historyOrigin.agent!==agent() || header.querySelector('.wb-history-back')) return;
     const back=button('返回任务与历史',()=>{
-      if(origin.agent!==agent()) return;
+      const origin=historyOrigin;
+      if(origin?.id!==task.id || origin.agent!==agent()) return;
+      get('detail').querySelector(':scope.wb-focus .wb-fullscreen')?.click();
+      if(origin.fromQuick) return showAllTasks();
       restoring=origin;
       wb.showPage(history,false);
     },'wb-link wb-history-back');
@@ -499,70 +507,119 @@
     if(bar.parentElement===parent) bar.after(trace);
     else parent.append(trace);
   }
-  function conversation(out,data) {
-    out.append(wb.tasks.savedConversation(data));
-    if(data.drafting) wb.tasks.draftDelivery(out,data);
+  function conversation(out,data,source) {
+    wb.tasks.savedConversation(data,out);
+    continueSaved(out,data,source);
   }
-  function continueHarness(bar,data,source) {
-    if (!(data.request || (!data.interrupted && data.result) || data.chat?.some(line =>
-      ['user','harness'].includes(line.who) && line.text && line.phase !== 'commentary'))) return;
-    const form = node('div','','harness-continue');
-    const input = node('textarea');
-    input.rows = 2;
-    input.placeholder = '输入续办要求…';
-    input.setAttribute('aria-label','续办要求');
-    const status = node('small');
-    status.setAttribute('role','status');
-    const send = button('在原窗口续办',async ()=>{
-      if (!input.value.trim() || wb.harness.readOnly()) return input.focus();
-      input.readOnly = true;
-      status.textContent = '正在接续对话…';
-      const version = screenVersion;
-      try {
-        const task = await api('continue',{id:data.id,revision:data.revision,text:input.value.trim()});
-        if (version !== screenVersion || !form.isConnected || agent() !== 'harness') return;
-        input.value = '';
-        status.textContent = '续办已提交。';
-        if (source === get('detail')) await wb.tasks.jump(task.id);
-        else await openConversation(task.id,source);
-      } catch(error) {
-        status.textContent = error.message;
-      } finally { input.readOnly = false; }
-    }, 'btn-primary');
-    input.onkeydown = event=>{
-      if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && !event.altKey && event.keyCode !== 229) {
-        event.preventDefault();
-        send.click();
-      }
-    };
-    form.append(node('small',(data.interrupted ? '中断的操作不会重做。' : '') + '仅沿用已保存问答，文字可能含有材料摘录。原件、工具记录及授权不再沿用。需要原件时请重新追加材料。'),
-      input,send,status);
-    bar.append(form);
-  }
-  function continueSaved(bar,data,source) {
-    if (wb.harness.readOnly()) return;
-    const primary=data.drafting || bar.classList.contains('wb-history-actions')?'wb-tool wb-resume':'btn-primary';
-    if(data.live_id && !data.interrupted) {
-      bar.append(button('继续原对话',()=>openConversation(data.live_id,source),primary));
+  // Follow-ups stay in this page only. Reopening a row or refreshing the list keeps unsent text.
+  const historyDrafts=new Map();
+  function continueSaved(out,data,source,documents=out.draftHost||out) {
+    if(wb.harness.readOnly()) return;
+    const recipient=agent(), desktop=recipient==='workbuddy';
+    if(!data.archived && (data.snapshot_id || data.saved_id) && (!desktop || data.interrupted)) {
+      // An interrupted/live task uses a different id and revision from its retained checkpoint.
+      const mount=node('div');
+      out.append(mount);
+      api('saved',{id:data.saved_id || data.snapshot_id}).then(saved=>{
+        if(mount.isConnected && recipient===agent()) continueSaved(mount,saved,source,documents);
+      }).catch(error=>{if(mount.isConnected) mount.textContent=error.message;});
       return;
     }
-    if (agent()==='harness') return continueHarness(bar,data,source);
-    if(data.interrupted) bar.append(node('small','任务已中断。新任务需重新选材和授权。'));
+    const current=source===get('detail');
+    const open=id=>current?wb.tasks.jump(id):openConversation(id,source);
+    if(data.pending_id) {
+      out.append(button('查看当前任务',()=>open(data.pending_id),'wb-link'));
+      return;
+    }
+    if(!(data.request || (!data.interrupted && !data.drafting && data.result) || data.draft_result?.plan ||
+        data.chat?.some(line=>['user',recipient].includes(line.who) && line.text && line.phase!=='commentary'))) return;
+    const form=node('div','','cx-reply wb-history-reply');
+    const input=node('textarea');
+    input.rows=1;
+    input.placeholder='继续向 '+wb.agentName(recipient)+' 提问…';
+    input.setAttribute('aria-label','继续对话');
+    input.title='Enter 发送，Shift+Enter 换行';
+    const hint=node('small'),status=node('small');
+    status.setAttribute('role','status');
+    const bar=node('div','','cx-controls');
+    const scope=data.live_id ? (data.live_mode==='full'?'原会话仍使用完全访问权限':'沿用原会话和本次授权范围') :
+      data.draft_version?(desktop?'不沿用原件授权，需在 WorkBuddy 确认发送':'沿用已保存问答，不含原始材料和原授权'):
+      desktop?'仅带上问答文字，需在 WorkBuddy 确认发送':'仅沿用已保存问答，不含原件和原授权';
+    hint.textContent=(data.interrupted?'中断的操作不会重做。':'')+scope;
+    if(!data.live_id) hint.title='沿用最近 60000 个字符的问答，可能包含材料摘录。需要原件时请重新提供。';
+    const send=node('button','','cx-send');
+    send.title=desktop?'在 WorkBuddy 中继续':'发送追问';
+    send.setAttribute('aria-label',send.title);
+    send.append(wb.icon('send'));
+    const unsent=historyDrafts.get(data.id);
+    input.value=unsent?.text||'';
+    send.disabled=!input.value.trim();
+    input.oninput=()=>{
+      send.disabled=!input.value.trim();
+      if(input.value) {
+        historyDrafts.set(data.id,{text:input.value,quote:form.quoteDraft});
+        if(historyDrafts.size>pageSize) historyDrafts.delete(historyDrafts.keys().next().value);
+      } else historyDrafts.delete(data.id);
+      if(!CSS.supports('field-sizing','content')) {
+        input.style.height='auto';
+        input.style.height=input.scrollHeight+'px';
+      }
+    };
+    send.onclick=async()=>{
+      const text=input.value.trim(),version=screenVersion;
+      if(!text || input.readOnly || recipient!==agent() || wb.harness.readOnly()) return;
+      input.readOnly=send.disabled=true;
+      status.textContent='正在接续对话…';
+      const same=()=>version===screenVersion && form.isConnected && recipient===agent();
+      try {
+        const params=desktop && !data.archived?{source_id:data.id}:{id:data.id,revision:data.revision};
+        if(data.live_id) params.live_id=data.live_id;
+        const task=await api('continue',{...params,text,...form.quoteFields?.()});
+        if(recipient===agent() && historyDrafts.get(data.id)?.text===input.value) historyDrafts.delete(data.id);
+        if(!same()) return;
+        input.value='';
+        if(desktop) {
+          try { await api('open',{id:task.id}); }
+          catch(error) { if(same()) window.showToast(error.message,'error'); }
+        }
+        if(same()) await open(task.id);
+      } catch(error) {
+        if(!same()) return;
+        status.textContent=error.message;
+        input.readOnly=send.disabled=false;
+        input.focus({preventScroll:true});
+      }
+    };
+    input.onkeydown=e=>{
+      if(e.key==='Enter' && !e.isComposing && !e.shiftKey && !e.altKey && e.keyCode!==229) {
+        e.preventDefault();
+        if(!e.repeat) send.click();
+      }
+    };
+    bar.append(hint,send);
+    form.append(input,bar,status);
+    if(data.draft_version || data.draft_result?.documents || data.local_drafts || data.draft_source_id) {
+      wb.tasks.draftQuote(form,documents,unsent?.quote);
+      if(unsent) unsent.quote=form.quoteDraft;
+    }
+    out.append(form);
+  }
+  function reuseConversation(bar,data,includeCopy=false) {
     if((data.interrupted || data.drafting) && data.request) {
       const again=button(data.drafting?'复用起草要求':'复用要求新建',()=>reuse(data));
       again.title='只带入任务要求，核对后自行发送。原附件和授权不会带入。';
       bar.append(again);
     }
-    if(data.interrupted) return;
+    if(!includeCopy || data.interrupted || data.live_id || data.pending_id) return;
     const lines=wb.tasks.chatLines(data).filter(line=>line.text && line.phase!=='commentary' &&
       ['user',agent()].includes(line.who) && !(line.index===null && data.workflow));
     if(!lines.some(line=>line.who===agent())) return;
-    const next=button('带上对话新建',()=>{
+    const next=button('复制对话到新任务',()=>{
       const turns=lines.map(line=>(line.who==='user'?'我':wb.agentName(agent()))+'\n'+line.text);
       if(data.request) turns.unshift('我\n'+data.request);
       compose({kind:'custom',answer:turns.join('\n\n'),conversation:true,layout:data.layout,
         caseId:data.case?.case_id,caseTitle:data.case?.title});
-    },primary);
+    });
     next.title='仅附上原要求和问答文字，核对后自行发送。原附件和权限不会带入。';
     bar.append(next);
   }
@@ -575,8 +632,7 @@
       const data=await api('saved',{id:item.id,process:true});
       if(!b.isConnected) return;
       out.replaceChildren(bar,opts);
-      continueSaved(bar,data,out);
-      conversation(out,data);
+      conversation(out,data,out);
       b.remove();
       out.scrollTop=0;
     },'wb-link'));
@@ -594,21 +650,29 @@
   const receipts = get('receipts'), list = receipts.querySelector('ol');
   const message = document.getElementById('workbuddy-activity-message');
   const refresh = document.getElementById('workbuddy-refresh');
+  const allConversations = get('all-conversations'), historyTools = refresh.parentElement;
+  allConversations.onclick=showAllTasks;
   const pagination = section.querySelector('footer');
   const [previous, next] = pagination.querySelectorAll('button');
   const search = get('history-search'), clearSearch = get('history-clear');
   const states = get('task-states'), stars = get('stars');
+  const logButton=get('log'), logBack=get('log-back'), savedOnly=get('saved-only'), documents=get('documents');
+  const pressed=b=>b.getAttribute('aria-pressed')==='true';
+  const taskView=()=>pressed(savedOnly)||wb.harness.readOnly()?'saved':'all';
   const filterButton = get('history-filter'), filters = get('history-filters'), applied = get('applied');
   const receiptFilters = get('receipt-filters'), taskFilters = get('task-filters'), types = get('task-types');
   const start = get('history-from'), end = get('history-to');
   const caseButton=get('history-case'), caseClear=get('history-case-clear');
   const casePanel=get('history-case-panel'), findCase=get('history-case-search');
+  const matches=get('matches');
+  let matchSearch, journalSearch, taskPosition, historyPosition;
   const pageSize = 20;
-  let historyCaseId=null, historyAgent, view='all', offset=0, nextOffset=null;
-  let historyOrigin, restoring;
-  let searchVersion=0, searchTimer, expiry, liveKey='';
+  let historyCaseId=null, historyAgent, view='all', offset=0, nextOffset=null, tasksAvailable=false;
+  let historyOrigin, restoring, editRequest=0;
+  let searchVersion=0, searchTimer, expiry, validUntil=0;
+  const rowKeys=new WeakMap();
   const hostTab=window.frameElement?.closest('.tab-page');
-  const liveVisible=()=>!section.hidden && view==='all' && !document.hidden && (!hostTab || hostTab.classList.contains('active'));
+  const liveVisible=()=>!section.hidden && view!=='receipts' && !document.hidden && (!hostTab || hostTab.classList.contains('active'));
   const casePicker=ApexCasePicker.attach({input:findCase,menu:get('history-case-menu'),inline:true,detailed:true,
     onSelect:item=>changeHistoryCase(item)});
   function closeHistoryCase() {
@@ -684,7 +748,8 @@
     return choices.length;
   }
   function resetFilters() {
-    for(const group of section.querySelectorAll('.wb-filter-options')) pick(group,group.firstElementChild);
+    for(const group of section.querySelectorAll('.wb-filter-options:not(#wb-task-content)')) pick(group,group.firstElementChild);
+    for(const option of [savedOnly,documents]) option.setAttribute('aria-pressed','false');
     stars.setAttribute('aria-pressed','false');
     start.value=end.value=search.value='';
     clearSearch.hidden=true;
@@ -693,48 +758,71 @@
   get('reset-filters').onclick=()=>{
     if(view!=='receipts') start.value=end.value='';
     for(const group of (view==='receipts'?receiptFilters:taskFilters).querySelectorAll('.wb-filter-options')) {
-      pick(group,group.firstElementChild);
+      pick(group,group===get('task-content')?null:group.firstElementChild);
     }
-    filterButton.focus();void load();
+    filterButton.focus();
+    if(view==='receipts') void load();
+    else historyTab(taskView(),true);
   };
-  for(const group of section.querySelectorAll('.wb-filter-options')) {
+  for(const group of section.querySelectorAll('.wb-filter-options:not(#wb-task-content)')) {
     group.onclick=e=>{
       const choice=e.target.closest('button');
       if(!choice || choice===selected(group)) return;
       pick(group,choice);void load();
     };
   }
-  stars.onclick=()=>{
-    stars.setAttribute('aria-pressed',String(stars.getAttribute('aria-pressed')!=='true'));
-    void load();
+  for(const option of [stars,documents,savedOnly]) {
+    option.onclick=()=>{
+      option.setAttribute('aria-pressed',String(!pressed(option)));
+      if(option===savedOnly) {
+        pick(states,states.firstElementChild);
+        historyTab(taskView(),true);
+      } else void load();
+    };
+  }
+  logButton.onclick=()=>{
+    taskPosition={offset,query:search.value.trim(),caseId:historyCaseId};
+    historyTab('receipts');logBack.focus();
   };
-  tabs.onclick=e=>{
-    const option=e.target.closest('button');
-    if(option && option.value!==view) historyTab(option.value);
+  logBack.onclick=()=>{
+    const same=taskPosition?.query===search.value.trim() && taskPosition.caseId===historyCaseId;
+    historyTab(taskView(),false,same?taskPosition.offset:0);logButton.focus();
   };
-  function historyTab(value) {
-    const readOnly = wb.harness.readOnly();
-    tabs.querySelector('[value=all]').hidden = readOnly;
+  function historyTab(value,keepOpen=false,at=0) {
+    const readOnly=wb.harness.readOnly();
     view=readOnly && value==='all' ? 'saved' : value;
-    closeHistoryCase();showFilters(false);
-    const isLog=view==='receipts';
+    closeHistoryCase();
+    if(!keepOpen) showFilters(false);
+    const isLog=view==='receipts', latest=view==='latest';
+    section.classList.toggle('wb-latest-only',latest);
+    section.classList.remove('wb-other-detail');
+    allConversations.hidden=!latest;
+    if(latest) applied.hidden=true;
+    const tools=latest?allConversations.parentElement:historyTools;
+    if(refresh.parentElement!==tools) tools.append(refresh);
     table.hidden=isLog;receipts.hidden=!isLog;
     receiptFilters.hidden=!isLog;taskFilters.hidden=isLog;
-    states.hidden=view!=='all';stars.hidden=view!=='saved';
-    const tab=tabs.querySelector('button[value="'+view+'"]');
-    pick(tabs,tab);
+    states.hidden=view!=='all';stars.hidden=isLog;
+    savedOnly.hidden=readOnly;
+    logButton.hidden=isLog;logBack.hidden=!isLog || !tasksAvailable;
+    const heading=latest?'最近对话':isLog?'操作明细':'任务与历史';
+    document.getElementById(history).textContent=heading;
     search.placeholder=isLog?'搜索操作、案号或日期':'搜索对话、案名或材料';
-    search.setAttribute('aria-label','搜索'+tab.textContent);
-    table.setAttribute('aria-label',wb.agentName(agent())+' · '+tab.textContent);
+    search.setAttribute('aria-label',isLog?'搜索操作明细':'搜索任务与对话');
+    table.setAttribute('aria-label',wb.agentName(agent())+' · '+(view==='saved'?'本机保存':heading));
     const origin=restoring;
     restoring=null;
-    void load(origin?.offset||0,false,false,origin);
+    // WebKit can keep focus in the hidden detail until the next layout.
+    // Start the return on a visible heading so a later search always wins.
+    if(origin) document.getElementById(history).focus({preventScroll:true});
+    void load(origin?.offset??at,false,false,origin);
   }
   function clearKeyword() {
     search.value='';clearSearch.hidden=true;search.focus();void load();
   }
   function queueSearch(event) {
     clearTimeout(searchTimer);clearTimeout(expiry);
+    clearMatches();journalSearch?.abort();
     ++searchVersion;
     offset=0;pagination.hidden=true;refresh.disabled=false;
     clearSearch.hidden=!search.value;
@@ -754,15 +842,18 @@
   previous.onclick=()=>load(Math.max(0,offset-pageSize),true);
   next.onclick=()=>load(nextOffset,true);
   async function refreshHistory() {
-    const expanded=Array.from(table.querySelectorAll('.wb-record-toggle[aria-expanded=true]'),b=>b.dataset.record).filter(Boolean);
+    const expanded=Array.from(table.querySelectorAll('.wb-record-toggle:not(.wb-task-row)[aria-expanded=true]'),b=>b.dataset.record).filter(Boolean);
     const version=screenVersion, expected=searchVersion+1;
     await load(offset);
     if(version!==screenVersion || expected!==searchVersion || !expanded.length) return;
-    for(const b of table.querySelectorAll('.wb-record-toggle[aria-expanded=false]')) {
+    for(const b of table.querySelectorAll('.wb-record-toggle:not(.wb-task-row)[aria-expanded=false]')) {
       if(expanded.includes(b.dataset.record)) b.click();
     }
   }
-  refresh.onclick=refreshHistory;
+  refresh.onclick=()=>{
+    if(!get('quick').hidden) void wb.tasks.refresh(true);
+    void refreshHistory();
+  };
   function splitLinks(item, archived=false) {
     const links=ctrl();
     for (const [label,parent] of [['打开拆分目录',false],['原件目录',true]]) {
@@ -770,18 +861,24 @@
     }
     return links;
   }
-  function taskState(task) {
-    if(task.interrupted) return 'failed';
-    if(needsMe(task)) return 'pending';
+  function taskState(task,owner=agent()) {
+    if(task.interrupted || task.state==='cancelled') return 'failed';
+    if(pendingAction(task,owner)) return 'pending';
     return task.running || ['waiting','reading'].includes(task.state)?'running':task.state;
+  }
+  function beginDraftEdit() {
+    const ticket=++editRequest;
+    return ()=>ticket===editRequest;
   }
   function journalRow(item,title,subtitle,action,run) {
     const row=node('div','','wb-saved-row');
     const toggle=node('button','','wb-record-toggle');
-    toggle.onclick=async ()=>{
+    toggle.onclick=async event=>{
       if(toggle.getAttribute('aria-busy')==='true') return;
+      ++editRequest;
+      row.querySelector('.wb-documents')?.remove();
       toggle.setAttribute('aria-busy','true');
-      try { await run(toggle); }
+      try { await run(toggle,event.target.closest('.wb-row-action') || (event.isTrusted && event.detail===0),event.isTrusted); }
       catch(error) { if(toggle.isConnected) window.showToast(error.message,'error'); }
       finally { toggle.removeAttribute('aria-busy'); }
     };
@@ -791,11 +888,50 @@
     const meta=node('small',subtitle);meta.title=subtitle;
     body.append(heading,meta);
     const symbol=node('span','','wb-row-symbol');
-    symbol.dataset.icon=item.workflow || ({custom:'notes',study:'research'})[item.kind] || item.kind;
+    const kind=item.history_kind||item.kind;
+    symbol.dataset.icon=item.workflow || ({custom:'notes',study:'research'})[kind] || kind;
     symbol.append(wb.icon(symbol.dataset.icon));
     toggle.append(symbol,body,wb.historyTime(item.created_at),node('span',action,'wb-row-action'));
     row.append(toggle);
-    if(item.kind==='pdf_split' && !item.interrupted && (item.archived || item.state==='done')) row.append(splitLinks(item,!!item.archived));
+    if(!wb.harness.readOnly()) {
+      if(kind==='pdf_split' && !item.interrupted && item.has_split!==false) {
+        if(item.history_kind) {
+          // A continuation owns no files. Use the original still-bound task or its saved directory.
+          const copy=item.saved_id || item.snapshot_id;
+          if(item.split_source_id) row.append(splitLinks({id:item.split_source_id}));
+          else if(copy) row.append(splitLinks({id:copy},true));
+        } else if(item.archived || item.state==='done') row.append(splitLinks(item,!!item.archived));
+      }
+      if(agent()==='workbuddy' && item.receipt?.filing_id) {
+        row.append(button('核对立案材料',()=>wb.tasks.openFiling(item.receipt.filing_id),'wb-link wb-open-filing'));
+      }
+      if(item.has_draft) {
+        const edit=button('编辑文稿',async()=>{
+          if(toggle.getAttribute('aria-busy')==='true') return;
+          const valid=beginDraftEdit();
+          const current=()=>valid() && row.isConnected && !section.hidden;
+          // Honor the displayed version in the row, saved thread or live detail.
+          let shown=row.querySelector('.wb-documents');
+          if(!shown && toggle.getAttribute('aria-expanded')==='true') {
+            if(item.archived) shown=row.nextElementSibling;
+            else {
+              const chat=get('detail').querySelector('.cx-chat');
+              if(chat?.taskId===item.id) shown=chat.draftHost;
+            }
+          }
+          if(shown) return wb.tasks.draftDelivery(shown.draftHost||shown,null,{edit:true,existing:true,isCurrent:current});
+          const data=await api(item.archived?'saved':'details',{id:item.draft_source_id || item.id});
+          if(!current()) return;
+          const host=node('div','','wb-documents');
+          const close=button('收起文稿',()=>{host.remove();edit.focus();},'wb-link');
+          host.append(close);
+          row.append(host);
+          await wb.tasks.draftDelivery(host,data,{edit:true,isCurrent:current});
+        },'wb-link wb-edit-draft');
+        edit.title='编辑「'+title+'」的文稿';
+        row.append(edit);
+      }
+    }
     table.append(row);
     return toggle;
   }
@@ -804,50 +940,59 @@
     const label=wb.tasks.stateLabel(item);
     let action='查看详情';
     if(state==='pending') action=pendingAction(item);
-    else if(item.can_continue) action='继续对话';
+    else if(item.can_continue || item.can_followup) action='继续对话';
     else if(state==='running') action='查看进度';
     else if(state==='done') {
       action=item.workflow || item.receipt || item.kind==='pdf_split'?'查看成果':'查看对话';
-      if(agent()==='workbuddy' && item.receipt?.filing_id) action='打开立案';
+      if(agent()==='workbuddy' && item.receipt?.filing_id) action='查看对话';
     }
-    const save=item.save_error?'保存失败':item.saved_id?(item.drafting?'对话已存本机':'已存本机'):
-      item.snapshot_id?'进度已存本机':state==='done' && !item.receipt?
-      '临时保留至 '+new Date(Date.now()+item.remaining*1000).toTimeString().slice(0,5):'';
+    const save=item.recovery_error?'暂存失败，重启可能中断':item.save_error?'保存失败，请重试':
+      item.saved_id?(item.drafting?'对话已存本机':'已存本机'):item.snapshot_id?'进度已存本机':
+      state==='done' && !item.receipt?'临时保留至 '+new Date(Date.now()+item.remaining*1000).toTimeString().slice(0,5):'';
     const heading=item.subject||item.brief||item.title;
-    const subtitle=[heading!==item.title && item.title,label,item.count && item.count+' 份材料',save,
-      item.subject && item.brief].filter(Boolean).join(' · ');
-    const toggle=journalRow(item,heading,subtitle,action,b=>openConversation(item.id,b));
+    const materials=item.pdf_pages?(item.pdf_read==null?'整份 PDF · '+item.pdf_pages+' 页':
+      '已提供 '+item.pdf_read+' / '+item.pdf_pages+' 页'):item.count && item.count+(item.case_total?' 份附件':' 份材料');
+    const subtitle=[heading!==item.title && item.title,label,item.case_total && '已调阅 '+item.case_opened+' / '+item.case_total+' 份原件',
+      materials,save,item.subject && item.brief].filter(Boolean).join(' · ');
+    const toggle=journalRow(item,(item.star?'★ ':'')+heading,subtitle,action,b=>openConversation(item.id,b));
+    toggle.classList.add('wb-task-row');
     toggle.dataset.state=state;toggle.dataset.id=item.id;
+    if(item.record_id) toggle.dataset.record=item.record_id;
+    toggle.setAttribute('aria-controls','wb-detail');
   }
   function savedRow(item) {
     const details=node('section','','wb-sheet');
     details.hidden=true;
     const text=item.subject||item.brief||item.title;
     const days=item.star?'收藏期间保留':item.expires?new Date(item.expires*1000).toLocaleDateString()+' 到期':'长期保留';
-    const action=!item.workflow && (item.has_chat || ['custom','study','research'].includes(item.kind))?'查看对话':'查看成果';
-    const toggle=journalRow(item,(item.star?'★ ':'')+text,[text!==item.title && item.title,item.interrupted && '已中断','已存本机',days,item.subject && item.brief].filter(Boolean).join(' · '),action,async b=>{
+    const canReply=item.can_followup && !wb.harness.readOnly();
+    const action=canReply?'继续对话':!item.workflow && (item.has_chat || ['custom','study','research'].includes(item.kind))?'查看对话':'查看成果';
+    const toggle=journalRow(item,(item.star?'★ ':'')+text,[text!==item.title && item.title,item.interrupted && '已中断','已存本机',days,item.subject && item.brief].filter(Boolean).join(' · '),action,async (b,act,userInitiated)=>{
       const label=b.querySelector('.wb-row-action');
       if (!details.hidden) {
         details.hidden=true;details.replaceChildren();label.textContent=action;
         b.setAttribute('aria-expanded','false');return;
       }
+      const focused=document.activeElement, top=window.scrollY;
       const data=await api('saved',{id:item.id,process:true});
       if (!b.isConnected) return;
+      // A restored checkpoint may already be open in the live detail slot.
+      if(view==='latest' && !get('detail').hidden) wb.tasks.closeDetail();
       details.hidden=false;label.textContent='收起';
       b.setAttribute('aria-expanded','true');
       if (wb.harness.readOnly()) {
-        details.append(node('small','本机历史 · 只读。重新启用并授权后可续办。'),wb.tasks.savedConversation(data));
-        if (data.draft_result?.plan) details.append(node('strong','起草方案 · 只读'),node('p',data.draft_result.plan));
-        if (data.draft_version) details.append(node('small',data.draft_version.case_id?'已另存的文稿仍可在本案中查看。':'已另存的文稿仍可在本机文稿中查看。'));
+        details.append(node('small','本机历史 · 只读。重新启用并授权后可续办。'));
+        wb.tasks.savedConversation(data,details);
         return;
       }
       const buttons=ctrl();
       async function change(op,value) {
         await api('modify',{id:data.id,revision:data.revision,op,value});
+        if(op==='delete') historyDrafts.delete(data.id);
         if(b.isConnected) await load(offset);
       }
       buttons.classList.add('wb-history-actions');
-      continueSaved(buttons,data,b);
+      if(data.live_id) buttons.append(button('继续原对话',()=>openConversation(data.live_id,b),'wb-tool wb-resume'));
       traceTools(data,buttons,details);
       const extra=ctrl();
       extra.hidden=true;
@@ -862,6 +1007,7 @@
         }
         return change('star',!data.star);
       }),more);
+      reuseConversation(extra,data,true);
       if(!data.drafting && !data.interrupted) extra.append(button('复用任务',()=>reuse(data)));
       if (agent()==='codex' && !data.interrupted) {
         const out=node('div','','wb-sheet');out.hidden=true;
@@ -876,8 +1022,12 @@
       extra.append(button('删除本机副本',b=>reviewAction(b,
         '将删除本机保存的这份成果和对话，无法恢复。原件和另存的文件不受影响。取消会保留本机副本。','确认删除此副本',()=>change('delete')),'wb-link'));
       details.prepend(buttons,extra);
-      conversation(details,data);
-      b.scrollIntoView({block:'nearest'});
+      conversation(details,data,b);
+      // Do not pull focus or scroll back after the user has moved on.
+      if(!userInitiated || !liveVisible() || document.activeElement!==focused || top!==window.scrollY) return;
+      const input=canReply && act && details.querySelector('.wb-history-reply textarea');
+      if(input) input.focus({preventScroll:true});
+      (input || b).scrollIntoView({block:'nearest'});
     });
     toggle.dataset.id=item.id;
     if(item.record_id) toggle.dataset.record=item.record_id;
@@ -892,57 +1042,99 @@
     return /^\d{4}-\d\d-\d\d$/.test(value) && !value.startsWith('0000') &&
       Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===value;
   }
-  async function journalPage(query,at) {
+  const isMoving=task=>task.running || ['waiting','reading'].includes(task.state);
+  async function journalPage(query,at,owner=agent(),signal) {
     if(view==='receipts') {
       const choices={};
       for(const group of receiptFilters.children) choices[group.dataset.workbuddyFilter]=selected(group)?.value||'all';
       return wb.readActivity({query,case_id:historyCaseId,offset:at,limit:pageSize,...choices});
     }
-    if(!validDate(start.value) || !validDate(end.value)) throw new Error('请按 YYYY-MM-DD 填写有效日期。');
-    if(end.value && end.value<start.value) throw new Error('截止日期不能早于起始日期。');
+    const read=saved=>wb.tasks.readJournal(owner,query,saved,signal);
+    if(view==='latest') {
+      // Compare whole conversations. History puts live tasks first even when
+      // a newer saved conversation has already left the live session.
+      const tasks=await read();
+      if(signal.aborted) return;
+      const saved=await read({omit_active:true,offset:0});
+      const newest=wb.tasks.latestConversation([...tasks.items,...saved.items.map(t=>({...t,archived:true}))]);
+      return {items:newest?[newest]:[],moving:tasks.items.some(isMoving),next_offset:null};
+    }
     const type=selected(types);
     const kind=type.value==='all'?'':wb.action(type.value)?.workflow?'custom':type.value;
     const title=kind==='custom'?type.textContent:'';
     const params={case_id:historyCaseId,query,kind,task_title:title,from:start.value,to:end.value};
-    if(view==='saved') return api('history',{...params,star:stars.getAttribute('aria-pressed')==='true',offset:at});
+    if(pressed(stars)) params.star=true;
+    if(pressed(documents)) params.has_draft=true;
+    if(view==='saved') return read({...params,offset:at});
     const state=selected(states).value;
-    const version=searchVersion;
-    const tasks=await api('journal',query?{query}:undefined);
-    if(version!==searchVersion) return;
+    const tasks=await read();
+    if(signal.aborted) return;
     const items=tasks.items.filter(task=>{
       const day=task.created_at.slice(0,10);
-      return (state==='all'||taskState(task)===state) && (!kind||kind===task.kind) && (!title||title===task.title) &&
-        (!historyCaseId||historyCaseId===task.case_id) && day>=start.value && (!end.value||day<=end.value);
+      return (!params.star||task.star) && (!params.has_draft||task.has_draft) &&
+        (state==='all'||taskState(task,owner)===state) && (!kind||kind===(task.history_kind||task.kind)) && (!title||title===task.title) &&
+        (!params.case_id||params.case_id===task.case_id) && day>=params.from && (!params.to||day<=params.to);
     });
     // A task can enter a currently empty “待我处理” view without a navigation.
-    const moving=tasks.items.some(task=>task.running || ['waiting','reading'].includes(task.state));
+    const moving=tasks.items.some(isMoving);
     // Live tasks come first. Saved copies are excluded before applying the archive offset.
     const page=items.slice(at,at+pageSize);
     let more=items.length>at+pageSize;
     if(!more && ['all','done','failed'].includes(state)) {
-      const saved=await api('history',{...params,...(state==='all'?{}:{state}),omit_active:true,offset:Math.max(0,at-items.length)});
+      const saved=await read({...params,...(state==='all'?{}:{state}),omit_active:true,offset:Math.max(0,at-items.length)});
       more=saved.next_offset!=null || page.length+saved.items.length>pageSize;
       for(const item of saved.items.slice(0,pageSize-page.length)) page.push({...item,archived:true});
     }
     return {items:page,moving,next_offset:more?at+pageSize:null};
   }
+  function clearMatches() {
+    matchSearch?.abort();
+    matches.hidden=true;
+    matches.replaceChildren();
+  }
+  async function otherMatches(query) {
+    const center=window.StellaTaskCenter;
+    const others=center.connected.filter(id=>id!==agent());
+    if(!others.length || wb.harness.readOnly()) return;
+    matchSearch=new AbortController();
+    const {signal}=matchSearch;
+    const pages=await Promise.allSettled(others.map(id=>journalPage(query,0,id,signal)));
+    if(signal.aborted) return;
+    const links=[],unavailable=[];
+    for(const [index,page] of pages.entries()) {
+      const id=others[index],name=wb.agentName(id);
+      if(!center.connected.includes(id)) continue;
+      if(page.status==='rejected') {
+        unavailable.push(node('small',name+' 暂时无法检索'));
+        continue;
+      }
+      const count=page.value.items.length;
+      if(!count) continue;
+      const link=button(name+' · '+count+(page.value.next_offset!=null?'+':'')+' 条',()=>{
+        if(!signal.aborted && center.connected.includes(id)) return wb.switchAgent(id,true);
+      },'wb-history-tool');
+      link.title='保留筛选条件，切换到 '+name+' 查看';
+      links.push(link);
+    }
+    if(!links.length && !unavailable.length) return;
+    matches.replaceChildren(node('small','当前显示 '+wb.agentName(agent())+(links.length?'，切换查看':'')),...links,...unavailable);
+    matches.hidden=false;
+  }
+  window.addEventListener('apex:task-display',clearMatches);
   function emptyMessage(filtered) {
     if(filtered) {
-      message.textContent=historyCaseId?'该案件没有匹配记录。':search.value.trim()?'未找到匹配记录。':'没有符合条件的记录。';
+      message.textContent=(view==='receipts'?'':wb.agentName(agent())+' · ')+(historyCaseId?'该案件没有匹配记录。':search.value.trim()?'未找到匹配记录。':'没有符合条件的记录。');
       message.append(button('清空条件',()=>{
-        resetFilters();search.focus();void load();
+        resetFilters();search.focus();historyTab(view==='receipts'?view:taskView());
       },'wb-link'));
-      if(search.value.trim()) message.append(button(view==='receipts'?'搜索任务对话':'搜索操作明细',
-        ()=>historyTab(view==='receipts'?'all':'receipts'),'wb-link'));
+      if(tasksAvailable && search.value.trim() && view==='receipts') message.append(button('搜索任务与对话',()=>historyTab(taskView()),'wb-link'));
     } else if(view==='receipts') message.textContent='还没有操作记录。';
     else if(view==='saved') message.textContent='还没有本机保存的成果。可在任务完成后点「保存结果」。';
-    else {
-      message.textContent='暂无可查看的对话。临时任务到期前可用「保存结果」保留问答。';
-      message.append(button('查看操作明细',()=>historyTab('receipts'),'wb-link'));
-    }
+    else message.textContent='还没有任务。发送后可在这里查看进度、继续对话或编辑文稿。';
   }
   function clearResults() {
-    liveKey='';
+    clearMatches();journalSearch?.abort();
+    validUntil=0;
     clearTimeout(searchTimer);clearTimeout(expiry);
     searchTimer=null;
     ++searchVersion;
@@ -959,41 +1151,30 @@
     if(!background) clearResults();
     else { clearTimeout(expiry);++searchVersion; }
     const version=searchVersion;
-    const log=view==='receipts', saved=view==='saved';
+    const log=view==='receipts', saved=view==='saved', latest=view==='latest';
     const target=log?list:table;
+    const before=document.activeElement;
     offset=at;
-    const query=search.value.trim();
-    const filtered=activeFilters() || query || historyCaseId ||
-      (saved?stars.getAttribute('aria-pressed')==='true':!log && selected(states).value!=='all');
+    const query=latest?'':search.value.trim();
+    const filtered=!latest && (activeFilters() || query || historyCaseId ||
+      (!log && (pressed(stars) || selected(states).value!=='all')));
     refresh.disabled=true;
     if(!background) {
       target.setAttribute('aria-busy','true');
       message.textContent='正在读取…';
     }
     try {
-      const data=await journalPage(query,at);
+      if(!log && !latest) {
+        if(!validDate(start.value) || !validDate(end.value)) throw new Error('请按 YYYY-MM-DD 填写有效日期。');
+        if(end.value && end.value<start.value) throw new Error('截止日期不能早于起始日期。');
+        if(!background && (query || historyCaseId)) void otherMatches(query);
+      }
+      journalSearch=new AbortController();
+      const data=await journalPage(query,at,agent(),journalSearch.signal);
       if(version!==searchVersion) return;
       if(!Array.isArray(data.items)) throw new Error('未能读取记录，请刷新后重试。');
       if(!data.items.length && at) return load(Math.max(0,at-pageSize),true);
       const focused=table.contains(document.activeElement) && document.activeElement.dataset.id;
-      if(view==='all') {
-        const until=Math.min(...data.items.map(t=>t.archived?
-          (t.expires?t.expires*1000-Date.now()+1000:Infinity):t.remaining*1000+1000));
-        if(data.moving || Number.isFinite(until)) expiry=setTimeout(refreshLive,Math.min(2147483647,data.moving?4000:Infinity,until));
-        const key=JSON.stringify([data.next_offset,...data.items.map(t=>[t.id,t.subject,t.state,t.phase,t.draft_status,
-          t.running,t.can_continue,t.count,t.saved_id,t.snapshot_id,t.interrupted,t.save_error,t.expires,t.star,t.brief])]);
-        if(background && key===liveKey) return;
-        liveKey=key;
-        // Leave open saved conversations mounted when a different task changes state.
-        const keep=new Set(data.items.filter(t=>t.archived).map(t=>t.id));
-        for(const row of table.querySelectorAll(':scope > .wb-saved-row')) {
-          const b=row.firstElementChild;
-          if(b.dataset.state || !keep.has(b.dataset.id)) {
-            if(!b.dataset.state) row.nextElementSibling?.remove();
-            row.remove();
-          }
-        }
-      }
       message.replaceChildren();
       if(log) {
         const categories=get('activity-categories');
@@ -1001,27 +1182,63 @@
           fillOptions(categories,Object.entries(data.categories));categories.hidden=false;
         }
         list.replaceChildren(...data.items.map(item=>wb.activityRow(item)));
-      } else if(saved) {
-        data.items.forEach(item=>savedRow({...item,archived:true}));
-        const nextExpiry=Math.min(...data.items.map(t=>t.expires?t.expires*1000-Date.now():Infinity));
-        if(Number.isFinite(nextExpiry)) expiry=setTimeout(()=>load(at),Math.min(2147483647,Math.max(0,nextExpiry)+1000));
       } else {
-        const firstSaved=table.firstElementChild;
-        for(const item of data.items) {
-          if(!item.archived) {
-            liveRow(item);
-            if(firstSaved) table.insertBefore(table.lastElementChild,firstSaved);
-          } else if(!document.getElementById('wb-saved-'+item.id)) savedRow(item);
+        if(saved) for(const item of data.items) item.archived=true;
+        const now=Date.now();
+        validUntil=Math.min(...data.items.map(t=>t.archived?
+          (t.expires?t.expires*1000:Infinity):now+t.remaining*1000));
+        if(data.moving || Number.isFinite(validUntil)) {
+          expiry=setTimeout(refreshLive,Math.min(2147483647,data.moving?4000:Infinity,Math.max(1000,validUntil-now+1000)));
         }
-        if(focused) (Array.from(table.querySelectorAll('[data-id]')).find(b=>b.dataset.id===focused) || selected(states)).focus({preventScroll:true});
+        // Compare the fields shown by each row. A different task's progress must not
+        // detach the current editor, selection, or conversation.
+        const keys=new Map(data.items.map(t=>[t.id,JSON.stringify([t.subject,t.title,t.created_at,t.state,t.phase,t.draft_status,
+          t.running,t.can_continue,t.count,t.saved_id,t.snapshot_id,t.interrupted,t.save_error,t.expires,t.star,t.brief,
+          t.has_draft,t.draft_source_id,t.has_split,t.split_source_id,t.can_followup,t.case_opened,t.pdf_read,t.recovery_error,t.kind,t.history_kind,t.workflow,
+          t.has_chat,t.receipt?.filing_id,t.question?.key,t.goal?.paused])]));
+        const held=new Map();
+        for(const row of table.querySelectorAll(':scope > .wb-saved-row')) {
+          const b=row.firstElementChild;
+          const id=b.dataset.id;
+          if(keys.has(id) && (keys.get(id)===rowKeys.get(row) || row.querySelector('.wb-documents,.wb-edit-draft:disabled'))) {
+            held.set(id,row);
+          } else {
+            if(!b.dataset.state) row.nextElementSibling?.remove();
+            row.remove();
+          }
+        }
+        let anchor=table.firstElementChild;
+        for(const item of data.items) {
+          const existing=held.get(item.id);
+          if(existing) {
+            anchor=(item.archived?existing.nextElementSibling:existing).nextElementSibling;
+            continue;
+          }
+          if(item.archived) savedRow(item);
+          else liveRow(item);
+          const last=table.lastElementChild;
+          const row=item.archived?last.previousElementSibling:last;
+          rowKeys.set(row,keys.get(item.id));
+          if(anchor) {
+            anchor.before(row);
+            if(item.archived) anchor.before(last);
+          }
+        }
+        wb.tasks.markCurrent();
+        if(focused && !table.contains(document.activeElement)) {
+          const replacement=Array.from(table.querySelectorAll('.wb-record-toggle')).find(b=>b.dataset.id===focused);
+          (replacement || (latest?allConversations:search)).focus({preventScroll:true});
+        }
       }
+      section.classList.toggle('wb-empty-journal',!filtered && !log && !data.items.length);
       if(!data.items.length) emptyMessage(filtered);
       nextOffset=data.next_offset;
       pagination.hidden=!at && nextOffset==null;
       pagination.querySelector('p').textContent='第 '+(at+1)+'–'+(at+data.items.length)+' 条';
       previous.disabled=!at;next.disabled=nextOffset==null;
+      if(document.hidden || document.activeElement!==before) return;
       if(origin) {
-        const anchor=Array.from(target.querySelectorAll('.wb-record-toggle')).find(b=>b.dataset.id===origin.anchor);
+        const anchor=historyAnchor(target,origin);
         window.scrollTo(0,origin.scroll);
         (anchor || document.getElementById(history)).focus({preventScroll:true});
         anchor?.scrollIntoView({block:'nearest'});
@@ -1031,8 +1248,16 @@
       }
     } catch(error) {
       if(version===searchVersion) {
-        liveKey='';
-        table.replaceChildren();message.textContent=error.message;
+        section.classList.remove('wb-empty-journal');
+        // Only a temporary service failure may keep unexpired rows. A permission
+        // error or an expired result must remove the old content immediately.
+        const transient=error.status>=500 || error.status===0;
+        if(background && transient && table.childElementCount && Date.now()<validUntil) {
+          message.textContent='暂时保留上次列表，正在重试。'+error.message;
+          expiry=setTimeout(refreshLive,5000);
+        } else {
+          target.replaceChildren();pagination.hidden=true;message.textContent=error.message;
+        }
       }
     } finally {
       if(version===searchVersion) {
@@ -1041,29 +1266,40 @@
       }
     }
   }
-  function moreTasks(firstHidden) {
+  function showAllTasks() {
     resetFilters();
-    view=firstHidden?.past?(firstHidden.archived?'saved':'receipts'):'all';
+    offset=0;view='all';restoring=null;
     wb.showPage(history);
   }
-  function page(id,current,enabled) {
+  function page(id,current,enabled,keepSearch=false) {
     ++screenVersion;
+    ++editRequest;
+    tasksAvailable=enabled || wb.harness.readOnly();
+    if(view==='latest') ({view,offset}=historyPosition);
     clearResults();
     hidePreview();closeSheet();closeHistoryCase();
     if(id!==quick || historyAgent!==current) {
       historyOrigin=null;
       get('detail')?.querySelectorAll('.wb-history-back,.wb-trace-toggle,:scope > .wb-linked-trace').forEach(el=>el.remove());
     }
+    if(historyAgent!==current || !enabled) historyDrafts.clear();
     if(historyAgent!==current) {
-      restoring=null;
-      resetFilters();historyAgent=current;
-      types.replaceChildren();
+      section.classList.add('wb-empty-journal');
+      restoring=taskPosition=null;offset=0;view='all';
+      if(!keepSearch) {
+        resetFilters();
+        types.replaceChildren();
+      }
+      historyAgent=current;
     }
     bridge.hidden=true;bridge.replaceChildren();
-    if(id===history) {
+    if(!section.hidden) {
       if(!enabled) view=wb.harness.readOnly() ? 'saved' : 'receipts';
       if(!types.childElementCount) fillTypes();
-      historyTab(view);
+      if(id===quick && enabled) {
+        historyPosition={view,offset};
+        historyTab('latest');
+      } else historyTab(view==='receipts'?view:taskView(),false,offset);
     }
     if(id==='cx-connect-title' && current==='codex' && enabled) void connection();
     if(id!==quick || !enabled) return;
@@ -1083,5 +1319,5 @@
       if (sheet.dataset.name==='retention') closeSheet();
     }
   });
-  wb.workspace={read,page,historyBack,moreTasks,refreshHistory,continueSaved,closeSheet,splitLinks,activityActions,retention,sent,hasPreference:()=>privateOnce.has(agent())||Object.hasOwn(periods,read('keep',null)),attention,actions,needsMe,preview,hidePreview,followup,toolDetails};
+  wb.workspace={read,page,showAllTasks,beginDraftEdit,historyBack,liveChanged:refreshLive,refreshHistory,continueSaved,reuseConversation,hasReply:()=>historyDrafts.size>0,closeSheet,splitLinks,activityActions,retention,sent,hasPreference:()=>privateOnce.has(agent())||Object.hasOwn(periods,read('keep',null)),attention,actions,needsMe,preview,hidePreview,followup,toolDetails};
 })();

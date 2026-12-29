@@ -1,0 +1,150 @@
+/* Keep the two origins in the same coordinate system as the canvas. The
+   reserved column is outside the scroller even when the page is wider. */
+#mount .docx-editor {
+  --ruler-column: 28px;
+  --ruler-inset: var(--apex-space-4);
+  --ruler-face: color-mix(in srgb,var(--wh-bg) 55%,var(--surface));
+  --ruler-mark: color-mix(in srgb,var(--apex-text-secondary) 58%,transparent);
+}
+#mount .docx-editor > :has(> .docx-ruler-frame) {
+  background: var(--wh-bg) !important;
+}
+#mount .docx-ruler-frame { margin-inline-start: var(--ruler-column); }
+#mount .wr-ruler-side {
+  position: relative;
+  flex: 0 0 var(--ruler-column);
+  margin-block: var(--ruler-inset);
+  background: var(--wh-bg);
+}
+#mount .wr-ruler-side + .docx-editor__scroll-container .docx-paginated-surface {
+  margin-block: var(--ruler-inset);
+}
+#mount .wr-ruler-side > button {
+  position: absolute;
+  top: calc(-1 * var(--ruler-inset) - 34px);
+  inset-inline-start: 3px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  appearance: none;
+  cursor: pointer;
+  border: 0;
+  border-radius: var(--apex-radius-sm);
+  padding: 0;
+  color: var(--apex-text-secondary);
+  background: transparent;
+}
+#mount .wr-ruler-side > button:is(:hover,[aria-pressed=true]) {
+  color: var(--kb-theme-ink);
+  background: var(--kb-theme-soft);
+}
+#mount .wr-ruler-side > span {
+  position: absolute;
+  z-index: calc(var(--doc-z-chrome) + 1);
+  inset-inline-start: 100%;
+  transform: translateY(-50%);
+  padding: var(--apex-space-1) var(--apex-space-2);
+  white-space: nowrap;
+  font: 500 12px/1.5 var(--apex-font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--apex-shadow-float);
+  border-radius: var(--apex-radius-sm);
+  pointer-events: none;
+}
+#mount .wr-ruler-track {
+  position: absolute;
+  inset: -6px 2px;
+  overflow: clip;
+  padding-block: 6px;
+}
+#mount .wr-ruler-track .docx-vertical-ruler {
+  width: 100% !important;
+  background: var(--ruler-face) !important;
+  border-radius: var(--apex-radius-sm);
+  transform-origin: top;
+}
+#mount .docx-horizontal-ruler::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 8px;
+  pointer-events: none;
+  background: var(--ruler-face);
+  border-radius: var(--apex-radius-sm);
+}
+#mount .docx-horizontal-ruler > :first-child { border-radius: var(--apex-radius-sm) 0 0 var(--apex-radius-sm); }
+#mount .docx-horizontal-ruler > :nth-child(2) { border-radius: 0 var(--apex-radius-sm) var(--apex-radius-sm) 0; }
+
+/* The renderer owns all measuring, snapping and pointer targets. Scope the
+   neutral tick palette to its unlabelled line/label layers only. */
+#mount :is(.docx-vertical-ruler,.docx-horizontal-ruler) {
+  --doc-primary: var(--kb-theme-ink);
+  --doc-primary-hover: var(--kb-theme-primary);
+  --doc-text-muted: var(--apex-text-secondary);
+  --doc-text-subtle: var(--ruler-mark);
+  --doc-shadow-subtle: color-mix(in srgb,var(--apex-text-secondary) 11%,transparent);
+}
+#mount :is(.docx-vertical-ruler > :first-child,.docx-horizontal-ruler > :nth-child(3)) > :not(:empty) {
+  font: 500 10px/1.1 var(--apex-font-sans) !important;
+  font-variant-numeric: tabular-nums !important;
+}
+#mount .docx-vertical-ruler > :first-child > :not(:empty) {
+  width: 12px;
+  text-align: end;
+}
+#mount .docx-vertical-ruler > :first-child > :empty { max-width: 8px; }
+#mount .docx-horizontal-ruler > :nth-child(3) > :empty { max-height: 7px; }
+/* Below 45% two adjacent double-digit labels can collide. Keep all whole
+   centimetre ticks, hiding only subdivisions and alternating labels. */
+#mount .wr-ruler-track[data-sparse] .docx-vertical-ruler > :first-child
+  > :is(:empty:not(:has(+ :not(:empty))),:nth-child(odd of :not(:empty))),
+#mount .docx-editor:has(> div > .wr-ruler-side[data-sparse]) .docx-horizontal-ruler > :nth-child(3)
+  > :is(:empty:not(:has(+ :not(:empty))),:nth-child(odd of :not(:empty))) {
+  visibility: hidden;
+}
+#mount .docx-vertical-ruler .docx-ruler-marker { width: 100% !important; }
+#mount :is(.docx-ruler-indent,.docx-ruler-marker) > div { transform: scale(.85); }
+#mount :is(.docx-ruler-indent,.docx-ruler-marker):is(:hover,:focus-visible) > div { transform: none; }
+#mount :is(.wr-ruler-side button,.docx-ruler-indent,.docx-ruler-marker):focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+/* The layout engine positions this box independently on each rendered sheet.
+   Paint outside the text edges without adding selectable nodes or changing
+   the hit area. The marks are UI only and are never part of a print job. */
+@media screen {
+  #mount .docx-page-content::after {
+    content:"";
+    pointer-events:none;
+    position:absolute;
+    inset:-22px;
+    --mark:linear-gradient(rgb(65 70 78 / .28) 0 0);
+    background:
+      var(--mark) left top 21px / 22px 1px,
+      var(--mark) left 21px top / 1px 22px,
+      var(--mark) right top 21px / 22px 1px,
+      var(--mark) right 21px top / 1px 22px,
+      var(--mark) left bottom 21px / 22px 1px,
+      var(--mark) left 21px bottom / 1px 22px,
+      var(--mark) right bottom 21px / 22px 1px,
+      var(--mark) right 21px bottom / 1px 22px;
+    background-repeat:no-repeat;
+  }
+}
+
+/* A single-page scroll badge disagrees with the visible range in the status bar. */
+#mount:is([data-page-columns="2"],[data-page-columns="3"]) .docx-editor-shell__page-indicator {
+  display:none;
+}
+
+/* Outline unprinted cell boundaries without changing column widths. */
+@media screen {
+  .work.wr-cell-guides #mount .docx-table-cell:not([data-v-merge-continue]) {
+    outline: 1px dashed color-mix(in srgb, var(--apex-text-secondary) 52%, transparent);
+    outline-offset: -1px;
+  }
+}

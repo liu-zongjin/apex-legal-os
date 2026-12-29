@@ -34,6 +34,14 @@ def check_size(browser):
     selected = runs.filter(has_text=INDENTED).first
     size = editor(".stella-size input").first
     menu = editor(".stella-size-menu")
+    def reject_invalid_click():
+        size.fill("0")
+        editor("#save").click()
+        expect(size).to_be_focused()
+        expect(size).to_have_value("0")
+        expect(editor("#status")).to_contain_text("修正字号")
+        expect(editor("#version")).to_have_text("初始副本")
+
     selected.click()
     page.keyboard.press("Home")
     page.keyboard.press("Shift+End")
@@ -41,6 +49,9 @@ def check_size(browser):
     size.click()
     expect(menu.locator("[data-size-name]")).to_have_count(16)
     expect(menu.locator('[aria-selected="true"]')).to_contain_text("四号")
+    reject_invalid_click()
+    size.press("Escape")
+    size.click()
     light = menu.evaluate("m=>getComputedStyle(m).backgroundColor")
     menu.locator('[data-size-name="小四"]').click()
     expect(size).to_have_value("小四")
@@ -78,7 +89,7 @@ def check_size(browser):
     assert menu.evaluate("m=>getComputedStyle(m).backgroundColor") != light
     rect = menu.bounding_box()
     assert 0 <= rect["x"] <= 390 - rect["width"] and 0 <= rect["y"] <= 730 - rect["height"], rect
-    size.fill("0")
+    reject_invalid_click()
     expect(size).to_have_attribute("aria-invalid", "true")
     expect(menu.get_by_role("status")).to_be_in_viewport()
     size.press("Escape")
@@ -102,7 +113,14 @@ def check_size(browser):
     assert paragraphs[0].runs[0].font.size.pt == 14
     assert paragraphs[1].runs[0].font.size.pt == 10.5
     assert not errors, errors
-    page.close()
+    if browser.browser_type.name == "webkit":
+        # WebKit can hang in context.close() with an intercepted editor iframe.
+        # Release the fixture and let browser.close() dispose of this context.
+        page.locator(FRAME).evaluate("frame => frame.remove()")
+        page.unroute_all(behavior="wait")
+        page.goto("about:blank")
+    else:
+        page.context.close()
 
 
 if __name__ == "__main__":

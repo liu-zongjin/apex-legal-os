@@ -5,17 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>计算工具 - 法律操作系统</title>
-  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=0225abe298305c1c">
+  <link rel="stylesheet" href="/static/apex-design-tokens.css?v=4069aedb52d7d507">
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: #f5f6fa;
-      color: #1e293b;
-      min-height: 100vh;
-    }
-
     /* Keep toolbar geometry with its markup for cached desktop tabs. */
     .calculator-toolbar {
       --calc-toolbar-surface: #f8fafc;
@@ -83,779 +76,49 @@
       box-shadow: var(--apex-shadow-sm);
     }
 
-    /* ── 诉讼仲裁费计算 ── */
-    .fee-calculator-pane { display: none; }
-    .fee-calculator-pane.active { display: block; }
-    #fee-tool-pane { max-width: 1480px; }
-    .fee-intro { font-size: 13px; color: #64748b; line-height: 1.65; margin: -5px 0 18px; }
-    .fee-input-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 24px; align-items: end; }
-    .fee-help { grid-column: 1 / -1; font-size: 12px; color: #64748b; line-height: 1.55; }
-    .fee-rate-chinese { min-height: 20px; margin-top: 6px; padding: 3px 8px; border-radius: 4px; background: #f8f8f8; color: #64748b; font-size: 12px; line-height: 1.4; }
-    .fee-results { display: none; margin-bottom: 20px; }
-    #risk-fee-results.visible { display: block; }
-    #fee-results.visible {
-      display: grid;
-      grid-template-columns: minmax(360px, .95fr) minmax(470px, 1.25fr);
-      grid-template-areas:
-        "court arbitration"
-        "preservation preservation";
-      gap: 20px;
-      align-items: stretch;
-    }
-    #fee-results > .card { margin-bottom: 0; height: 100%; }
-    #court-fee-results { grid-area: court; }
-    #preservation-fee-results { grid-area: preservation; }
-    #arbitration-fee-results { grid-area: arbitration; }
-    #court-fee-grid { grid-template-columns: minmax(0, 1fr); }
-    #preservation-fee-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    #arbitration-fee-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    #court-fee-grid, #preservation-fee-grid, #arbitration-fee-grid { grid-auto-rows: 116px; }
-    #court-fee-grid .fee-result-item, #preservation-fee-grid .fee-result-item, #arbitration-fee-grid .fee-result-item {
-      height: 116px;
-      overflow: auto;
-    }
-    #arbitration-fee-grid .fee-result-item:nth-child(3) { grid-column: 1 / -1; }
-    #court-fee-process, #arbitration-fee-process {
-      height: 176px;
-      overflow: auto;
-    }
-
-    .fee-result-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-    .fee-result-item { border: 1px solid #e2e8f0; border-radius: 10px; padding: 15px; background: #fafafa; }
-    .fee-result-item.emphasis { background: #fff7ed; border-color: #fed7aa; }
-    .fee-result-label { color: #64748b; font-size: 13px; margin-bottom: 6px; }
-    .fee-result-value { color: var(--kb-theme-ink); font-size: 23px; font-weight: 700; letter-spacing: .2px; }
-    .fee-result-value .unit { font-size: 13px; font-weight: 500; margin-left: 3px; color: #92400e; }
-    .fee-result-note { margin-top: 8px; color: #64748b; font-size: 11px; line-height: 1.55; }
-    .fee-result-note a, .fee-source-link { color: var(--kb-theme-ink); text-decoration: none; }
-    .fee-result-note a:hover, .fee-source-link:hover { text-decoration: underline; }
-    .fee-section-title { font-size: 14px; font-weight: 650; color: #334155; margin: 20px 0 10px; }
-    .fee-arb-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
-    .card-title.fee-card-head { min-height: 36px; margin-bottom: 14px; }
-    .fee-arb-selects { display: flex; gap: 10px; flex-wrap: wrap; }
-    .fee-arb-selects select { min-width: 180px; }
-    .fee-process { margin-top: 14px; padding: 13px 15px; border-radius: 9px; background: #f8fafc; border: 1px solid #e2e8f0; color: #64748b; font-size: 12px; line-height: 1.65; }
-    .fee-process strong { color: #475569; }
-    .fee-process ul { margin: 6px 0 0 18px; padding: 0; }
-    .fee-disclaimer { margin-top: 14px; font-size: 12px; line-height: 1.6; color: #92400e; background: #fffbeb; padding: 10px 12px; border-radius: 4px; }
-
-    /* ── 主体 ── */
-    .main-container { max-width: 1000px; margin: 24px auto; padding: 0 20px 40px; }
-
-    @media (min-width: 1381px) {
-      /* 目录固定在左侧，所有工具的内容都从目录右侧开始。 */
-      .main-container {
-        width: calc(100% - max(186px, 50% - 530px) - 20px);
-        margin-left: max(186px, 50% - 530px);
-        margin-right: auto;
-      }
-    }
-
-    /* ── 侧边索引 ── */
-    .page-index {
-      position: fixed;
-      top: 64px;
-      left: max(16px, calc(50vw - 700px));
-      width: 150px;
-      z-index: 70;
-      display: none;
-      background: rgba(255,255,255,.92);
-      border: 1px solid #e2e8f0;
-      border-radius: 10px;
-      box-shadow: 0 8px 24px rgba(15,23,42,.10);
-      backdrop-filter: blur(10px);
-      padding: 10px;
-      max-height: calc(100vh - 112px);
-      flex-direction: column;
-    }
-    .page-index.visible { display: flex; }
-    .page-index-title {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--kb-theme-ink);
-      padding: 2px 4px 8px;
-      border-bottom: 1px solid #f1f5f9;
-      margin-bottom: 8px;
-    }
-    .page-index-list {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      min-height: 0;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      padding-right: 2px;
-      scrollbar-width: thin;
-      scrollbar-color: #cbd5e1 transparent;
-    }
-    .page-index-list::-webkit-scrollbar { width: 6px; }
-    .page-index-list::-webkit-scrollbar-track { background: transparent; }
-    .page-index-list::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
-    .page-index-btn {
-      width: 100%;
-      border: none;
-      background: transparent;
-      color: #64748b;
-      border-radius: 7px;
-      padding: 7px 8px 7px 11px;
-      font-size: 12px;
-      line-height: 1.25;
-      text-align: left;
-      cursor: pointer;
-      transition: background .16s, color .16s, box-shadow .16s;
-      position: relative;
-      font-family: inherit;
-    }
-    .page-index-btn::before {
-      content: '';
-      position: absolute;
-      left: 3px;
-      top: 9px;
-      bottom: 9px;
-      width: 3px;
-      border-radius: 2px;
-      background: transparent;
-    }
-    .page-index-btn:hover { background: #f8fafc; color: var(--kb-theme-ink); }
-    .page-index-btn.active {
-      background: var(--kb-theme-surface);
-      color: var(--kb-theme-ink);
-      font-weight: 600;
-    }
-    .page-index-btn.active::before { background: var(--kb-theme-primary, #8b1a1a); }
-    .page-index-btn.sub { padding-left: 22px; color: #72819a; }
-    .page-index-btn.sub::before { left: 12px; width: 2px; }
-
-    /* ── 卡片 ── */
-    .card {
-      background: #fff;
-      border-radius: 12px;
-      box-shadow: 0 2px 12px rgba(0,0,0,.07);
-      padding: 24px 28px;
-      margin-bottom: 20px;
-    }
-    .card-title {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--kb-theme-ink);
-      margin-bottom: 18px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .card-title::before {
-      content: '';
-      display: inline-block;
-      width: 4px; height: 16px;
-      background: var(--kb-theme-primary, #8b1a1a);
-      border-radius: 2px;
-    }
-
-    /* ── 表单 ── */
-    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; }
-    .form-group { display: flex; flex-direction: column; gap: 6px; }
-    .form-group.full { grid-column: 1 / -1; }
-    label { font-size: 13px; color: #64748b; font-weight: 500; }
-    input[type="text"], input[type="date"], input[type="number"], textarea {
-      border: 1.5px solid #e2e8f0;
-      border-radius: 8px;
-      padding: 9px 12px;
-      font-size: 14px;
-      color: #1e293b;
-      outline: none;
-      transition: border-color .2s, box-shadow .2s;
-      background: #fafafa;
-      font-family: inherit;
-    }
-    textarea {
-      width: 100%;
-      min-height: 104px;
-      resize: vertical;
-      line-height: 1.6;
-    }
-    input:focus, textarea:focus {
-      border-color: var(--kb-theme-primary, #8b1a1a);
-      box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb, 139, 31, 31), .1);
-      background: #fff;
-    }
-    .parse-panel {
-      background: #fff7ed;
-      border: 1.5px solid #fed7aa;
-      border-radius: 10px;
-      padding: 14px 16px;
-      margin-bottom: 18px;
-      transition: box-shadow .2s, border-color .2s, background .2s;
-    }
-    .parse-panel.smart-sticky {
-      position: sticky;
-      top: 60px;
-      z-index: 80;
-      box-shadow: 0 8px 28px rgba(15, 23, 42, .14);
-      border-color: #fdba74;
-    }
-    .parse-panel label { color: #9a3412; }
-    .parse-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-top: 10px;
-      flex-wrap: wrap;
-    }
-    .parse-hint { font-size: 12px; color: #9a3412; opacity: .78; }
-    .parse-feedback {
-      display: none;
-      margin-top: 10px;
-      padding: 9px 12px;
-      border-radius: 8px;
-      background: #ecfdf5;
-      color: #047857;
-      font-size: 13px;
-      line-height: 1.5;
-    }
-    .parse-feedback.warn {
-      background: #fff7ed;
-      color: #c2410c;
-    }
-
-    /* ── 按钮 ── */
-    .btn {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 9px 20px; border-radius: 8px; border: none;
-      cursor: pointer; font-size: 14px; font-weight: 500; transition: all .2s;
-    }
-    .btn-primary { background: var(--kb-theme-primary, #8b1a1a); color: #fff; }
-    .btn-primary:hover { background: var(--kb-theme-hover); }
-    .btn-secondary { background: #f1f5f9; color: #475569; border: 1.5px solid #e2e8f0; }
-    .btn-secondary:hover { background: #e2e8f0; }
-    .btn-success { background: #16a34a; color: #fff; }
-    .btn-success:hover { background: #15803d; }
-    .btn-danger  { background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; }
-    .btn-danger:hover  { background: #fecaca; }
-    .btn-sm { padding: 5px 12px; font-size: 13px; }
-    .btn-actions { display: flex; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
-
-    /* ── 多段利率区 ── */
-    .rate-segments-area { display: flex; flex-direction: column; gap: 10px; }
-
-    .rate-seg-card {
-      border: 1.5px solid #e2e8f0;
-      border-radius: 12px;
-      background: #fafafa;
-      overflow: hidden;
-      transition: border-color .2s, box-shadow .2s;
-    }
-    .rate-seg-card:hover { border-color: #cbd5e1; }
-
-    .rate-seg-header {
-      display: flex;
-      align-items: center;
-      padding: 10px 14px;
-      background: #f1f5f9;
-      border-bottom: 1px solid #e2e8f0;
-      gap: 12px;
-      cursor: default;
-      user-select: none;
-    }
-    .rate-seg-index {
-      display: inline-flex; align-items: center; justify-content: center;
-      width: 22px; height: 22px; border-radius: 50%;
-      background: var(--kb-theme-primary, #8b1a1a); color: #fff; font-size: 12px; font-weight: 700;
-      flex-shrink: 0;
-    }
-    .rate-seg-label { font-size: 13px; font-weight: 600; color: #374151; flex: 1; }
-    .rate-seg-summary { font-size: 12px; color: #64748b; }
-    .rate-seg-del {
-      background: none; border: none; color: #ef4444; cursor: pointer;
-      width: var(--apex-space-6); height: var(--apex-space-6); padding: 0; border-radius: 4px;
-      transition: background .15s;
-    }
-    .rate-seg-del:hover { background: #fee2e2; }
-
-    .rate-seg-body {
-      padding: 14px 16px;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px 20px;
-    }
-
-    /* 日期行 */
-    .seg-dates { display: flex; align-items: center; gap: 10px; }
-    .seg-dates input[type="date"] { flex: 1; }
-    .seg-dates .date-sep { color: #94a3b8; font-size: 13px; white-space: nowrap; }
-
-    /* 利率方式行 */
-    .seg-rate-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .seg-rate-row select {
-      border: 1.5px solid #e2e8f0;
-      border-radius: 8px;
-      padding: 8px 10px;
-      font-size: 13px;
-      color: #1e293b;
-      background: #fafafa;
-      outline: none;
-      cursor: pointer;
-      transition: border-color .2s;
-    }
-    .seg-rate-row select:focus { border-color: var(--kb-theme-primary, #8b1a1a); box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb, 139, 31, 31), .1); background: #fff; }
-    .seg-rate-row input[type="number"] { width: 90px; text-align: center; padding: 8px 10px; font-size: 14px; }
-    .seg-rate-label { font-size: 13px; color: #475569; white-space: nowrap; }
-    .seg-bp-hint { font-size: 12px; color: #94a3b8; }
-
-    /* 添加段按钮区 */
-    .add-seg-bar { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
-    .add-seg-btn {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 7px 16px; border-radius: 8px;
-      border: 1.5px dashed var(--kb-theme-primary, #8b1a1a); background: transparent; color: var(--kb-theme-ink);
-      font-size: 13px; cursor: pointer; transition: all .2s;
-    }
-    .add-seg-btn:hover { background: var(--kb-theme-soft); border-color: var(--kb-theme-hover); }
-    .delayed-interest-btn {
-      border-style: solid;
-      border-color: var(--kb-theme-ink);
-      color: var(--kb-theme-ink);
-    }
-    .delayed-interest-btn:hover { background: var(--kb-theme-surface); border-color: var(--kb-theme-primary); }
-    .delayed-interest-btn.active {
-      background: var(--kb-theme-primary);
-      border-color: var(--kb-theme-primary);
-      color: #fff;
-    }
-    .delayed-interest-btn.active:hover { background: var(--kb-theme-hover); border-color: var(--kb-theme-hover); }
-    .delayed-interest-range {
-      display: none;
-      margin-top: 10px;
-      padding: 12px 14px;
-      border: 1px solid #fcd34d;
-      border-radius: 10px;
-      background: #fffbeb;
-    }
-    .delayed-interest-range.visible { display: block; }
-    .delayed-interest-range-title { font-size: 13px; font-weight: 600; color: #92400e; margin-bottom: 9px; }
-    .delayed-interest-range-fields { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-    .delayed-interest-range .form-group { min-width: 210px; }
-    .delayed-interest-range-hint { font-size: 12px; color: #a16207; line-height: 1.5; padding-bottom: 9px; }
-
-    /* ── 结果区 ── */
-    #result-section { display: none; }
-
-    .result-summary {
-      background: linear-gradient(135deg, #fef3c7 0%, #fff7e6 100%);
-      border: 1.5px solid #fcd34d;
-      border-radius: 10px;
-      padding: 16px 20px;
-      margin-bottom: 20px;
-    }
-    .result-totals-row { display: flex; align-items: center; gap: 28px; flex-wrap: wrap; }
-    .result-total-item { display: flex; flex-direction: column; gap: 2px; }
-    .result-total-item .label { font-size: 13px; color: #92400e; font-weight: 500; }
-    .result-total-item .amount {
-      font-size: 28px; font-weight: 700; color: var(--kb-theme-ink);
-      cursor: pointer; border-radius: 6px; padding: 2px 6px;
-      transition: background .15s; user-select: none;
-      display: flex; align-items: baseline; gap: 4px;
-    }
-    .result-total-item .amount:hover { background: rgba(var(--kb-theme-rgb, 139, 31, 31), .08); }
-    .result-total-item .amount .unit { font-size: 16px; font-weight: 400; color: #92400e; }
-    .result-total-sep { width: 1px; height: 40px; background: #fcd34d; }
-
-    /* ── 表格 ── */
-    .table-wrap { overflow-x: auto; border-radius: 10px; border: 1.5px solid #e2e8f0; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    thead tr { background: var(--kb-theme-primary, #8b1a1a); color: #fff; }
-    thead th { padding: 11px 14px; text-align: left; font-weight: 500; white-space: nowrap; }
-    thead th:last-child { text-align: right; }
-    tbody tr { border-bottom: 1px solid #f1f5f9; transition: background .15s; }
-    tbody tr:last-child { border-bottom: none; }
-    tbody tr:hover { background: #fef9f0; }
-    tbody td { padding: 10px 14px; color: #374151; white-space: nowrap; }
-    tbody td:last-child { text-align: right; font-weight: 600; color: var(--kb-theme-ink); }
-    /* 分段分隔行 */
-    tbody tr.seg-divider td {
-      background: #f1f5f9;
-      font-size: 12px; color: #64748b; font-weight: 600;
-      padding: 5px 14px;
-      border-top: 2px solid #e2e8f0;
-    }
-    tbody tr.seg-subtotal td {
-      background: #fef9f0;
-      font-size: 12px; font-weight: 700; color: var(--kb-theme-ink);
-      border-top: 1px solid #fcd34d;
-    }
-    tbody tr.delayed-interest-row td { background: #fffbeb; }
-    .delayed-interest-badge {
-      display: inline-block;
-      margin-left: 7px;
-      padding: 2px 6px;
-      border-radius: 999px;
-      background: #fef3c7;
-      color: #92400e;
-      font-size: 11px;
-      font-weight: 600;
-      vertical-align: middle;
-    }
-    .tfoot-row { background: #fef3c7; font-weight: 700; }
-    .tfoot-row td { padding: 12px 14px; color: var(--kb-theme-ink); border-top: 2px solid #fcd34d; }
-    .tfoot-row td:last-child { text-align: right; font-size: 15px; }
-    .tfoot-principal-row { background: var(--kb-theme-surface); font-weight: 700; }
-    .tfoot-principal-row td { padding: 12px 14px; color: var(--kb-theme-ink); border-top: 2px solid var(--kb-theme-ink); }
-    .tfoot-principal-row td:last-child { text-align: right; font-size: 16px; }
-
-    /* ── 复制/下载区 ── */
-    .result-options {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      margin: 0 0 12px;
-      flex-wrap: wrap;
-      font-size: 13px;
-      color: #64748b;
-    }
-    .result-option {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      cursor: pointer;
-      user-select: none;
-    }
-    .result-option input {
-      width: 16px;
-      height: 16px;
-      accent-color: var(--kb-theme-primary, #8b1a1a);
-      cursor: pointer;
-    }
-    .copy-bar { margin-top: 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .copy-hint { font-size: 12px; color: #94a3b8; }
-    .principal-chinese {
-      font-size: 13px; color: #888; cursor: pointer; user-select: none;
-      padding: 4px 8px; border-radius: 4px; background: #f8f8f8;
-      transition: color 0.2s, background 0.2s; display: inline-block;
-    }
-    .principal-chinese:hover { color: var(--kb-theme-ink); background: var(--kb-theme-surface); }
-    #copy-toast { display: none; font-size: 12px; color: #16a34a; font-weight: 500; }
-
-    /* ── 错误提示 ── */
-    #error-msg {
-      display: none; background: #fee2e2; border: 1.5px solid #fca5a5;
-      border-radius: 8px; padding: 10px 16px; color: #b91c1c;
-      font-size: 13px; margin-top: 14px;
-    }
-
-    /* ── LPR 设置弹窗 ── */
-    .modal-overlay {
-      position: fixed; inset: 0; background: rgba(0,0,0,.45);
-      z-index: 1000; display: none; align-items: flex-start;
-      justify-content: center; padding-top: 60px;
-    }
-    .modal-overlay.open { display: flex; }
-    .modal-box {
-      background: #fff; border-radius: 14px;
-      box-shadow: 0 10px 40px rgba(0,0,0,.2);
-      width: 780px; max-width: calc(100vw - 40px);
-      max-height: calc(100vh - 100px); display: flex; flex-direction: column;
-    }
-    .modal-header {
-      padding: 18px 24px 14px; border-bottom: 1px solid #f1f5f9;
-      display: flex; align-items: center; justify-content: space-between;
-    }
-    .modal-header-title { font-size: 15px; font-weight: 600; color: #1e293b; }
-    .modal-close {
-      background: none; border: none; cursor: pointer; color: var(--apex-text-secondary);
-      border-radius: var(--apex-radius-sm); transition: color .2s;
-    }
-    .modal-close:hover { color: #475569; }
-    .modal-body { padding: 20px 24px; overflow-y: auto; flex: 1; }
-    .modal-footer { padding: 14px 24px; border-top: 1px solid #f1f5f9; display: flex; gap: 10px; justify-content: flex-end; }
-
-    /* LPR 编辑表格 */
-    .lpr-table-edit { width: 100%; border-collapse: collapse; font-size: 13px; }
-    .lpr-table-edit th { background: #f8fafc; padding: 8px 10px; text-align: left; color: #64748b; font-weight: 500; border-bottom: 1.5px solid #e2e8f0; }
-    .lpr-table-edit td { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; }
-    .lpr-table-edit input, .lpr-table-edit select { border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 8px; font-size: 13px; width: 100%; outline: none; background: #fff; }
-    .lpr-table-edit input:focus, .lpr-table-edit select:focus { border-color: var(--kb-theme-primary, #8b1a1a); box-shadow: 0 0 0 2px rgba(var(--kb-theme-rgb, 139, 31, 31), .1); }
-    .lpr-del-btn { background: none; border: none; color: #ef4444; cursor: pointer; width: var(--apex-space-6); height: var(--apex-space-6); padding: 0; border-radius: 4px; transition: background .15s; }
-    .lpr-del-btn:hover { background: #fee2e2; }
-    .add-lpr-btn { margin-top: 10px; font-size: 13px; }
-
-    /* ── 历史记录 ── */
-    .history-item {
-      display: flex; align-items: center; gap: 12px;
-      padding: 14px 16px; border: 1px solid #e5e7eb;
-      border-radius: 10px; margin-bottom: 10px; background: #fafafa;
-      transition: all .2s; cursor: pointer;
-    }
-    .history-item.pinned { border-color: #f59e0b; background: #fffbeb; }
-    .history-item:hover { background: #f3f4f6; border-color: #d1d5db; transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,.06); }
-    .history-item.pinned:hover { background: #fef3c7; border-color: #d97706; }
-    .history-item-main { flex: 1; min-width: 0; }
-    .history-item-title { font-size: 14px; font-weight: 500; color: #1f2937; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .history-pin-label {
-      display: inline-flex;
-      align-items: center;
-      margin-right: 6px;
-      padding: 1px 6px;
-      border-radius: 999px;
-      background: #f59e0b;
-      color: #fff;
-      font-size: 11px;
-      font-weight: 600;
-      vertical-align: 1px;
-    }
-    .history-note {
-      width: 100%;
-      max-width: 520px;
-      border: 1px solid #d1d5db;
-      border-radius: 6px;
-      padding: 6px 9px;
-      font-size: 12px;
-      color: #374151;
-      background: #fff;
-      outline: none;
-      margin-bottom: 6px;
-    }
-    .history-note:focus {
-      border-color: var(--kb-theme-primary, #8b1a1a);
-      box-shadow: 0 0 0 2px rgba(var(--kb-theme-rgb, 139, 31, 31), .1);
-    }
-    .history-item-meta { font-size: 12px; color: #6b7280; display: flex; gap: 12px; flex-wrap: wrap; }
-    .history-item-amount { font-size: 16px; font-weight: 600; color: var(--kb-theme-ink); white-space: nowrap; }
-    .history-item-actions { display: flex; gap: 6px; }
-    .history-btn { background: #fff; border: 1px solid #d1d5db; border-radius: 6px; padding: 6px 12px; font-size: 12px; color: #374151; cursor: pointer; transition: all .15s; display: flex; align-items: center; gap: 4px; }
-    .history-btn:hover { background: #f3f4f6; border-color: #9ca3af; }
-    .history-btn-danger { color: #dc2626; border-color: #fca5a5; }
-    .history-btn-danger:hover { background: #fef2f2; border-color: #f87171; }
-    .history-btn-primary { color: var(--kb-theme-ink); border-color: var(--kb-theme-primary, #8b1a1a); }
-    .history-btn-primary:hover { background: var(--kb-theme-surface); }
-    .history-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 16px;
-      margin-bottom: 18px;
-      flex-wrap: wrap;
-    }
-    .history-header .card-title { margin-bottom: 0; }
-    .history-tools {
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .history-filter,
-    .history-cleaner {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: 12px;
-      color: #64748b;
-    }
-    .history-tools input[type="date"],
-    .history-tools select {
-      border: 1px solid #d1d5db;
-      border-radius: 6px;
-      padding: 6px 9px;
-      font-size: 12px;
-      color: #374151;
-      background: #fff;
-      outline: none;
-    }
-    .history-tools input[type="date"]:focus,
-    .history-tools select:focus {
-      border-color: var(--kb-theme-primary, #8b1a1a);
-      box-shadow: 0 0 0 2px rgba(var(--kb-theme-rgb, 139, 31, 31), .1);
-    }
-
-    @media (max-width: 600px) {
-      .form-grid { grid-template-columns: 1fr; }
-      .main-container { padding: 0 12px 40px; margin-top: 16px; }
-      .card { padding: 16px; }
-      .parse-panel.smart-sticky { top: 56px; }
-      .rate-seg-body { grid-template-columns: 1fr; }
-      .history-item { flex-wrap: wrap; }
-      .history-item-amount { width: 100%; text-align: left; margin-top: 4px; }
-      .history-tools { justify-content: flex-start; width: 100%; }
-      .calculator-toolbar { padding-inline: 12px; gap: 8px; }
-      .calculator-toolbar-title { font-size: 14px; }
-      .calculator-toolbar .tool-tab { padding-inline: 9px; font-size: 12px; }
-      .fee-input-row, .fee-result-grid { grid-template-columns: 1fr; }
-      #fee-results.visible { display: block; }
-      #fee-results > .card { margin-bottom: 20px; }
-      #arbitration-fee-grid { grid-template-columns: 1fr; }
-      #arbitration-fee-grid .fee-result-item:nth-child(3) { grid-column: auto; }
-      #preservation-fee-grid { grid-template-columns: 1fr; }
-      #court-fee-grid, #preservation-fee-grid, #arbitration-fee-grid { grid-auto-rows: auto; }
-      #court-fee-grid .fee-result-item, #preservation-fee-grid .fee-result-item, #arbitration-fee-grid .fee-result-item { height: auto; overflow: visible; }
-      #court-fee-process, #arbitration-fee-process { height: auto; overflow: visible; }
-      .fee-arb-selects { width: 100%; }
-      .fee-arb-selects select { width: 100%; }
-    }
-
-    @media (max-width: 1050px) and (min-width: 601px) {
-      #fee-results.visible {
-        grid-template-columns: 1fr;
-        grid-template-areas: "court" "arbitration" "preservation";
-      }
-    }
-
-    @media (max-width: 1380px) {
-      .page-index {
-        top: 58px;
-        left: 0;
-        right: 0;
-        width: auto;
-        max-height: none;
-        border-radius: 0;
-        border-left: none;
-        border-right: none;
-        padding: 8px 12px;
-      }
-      .page-index-title { display: none; }
-      .page-index-list {
-        flex-direction: row;
-        overflow-x: auto;
-        overflow-y: hidden;
-        gap: 6px;
-        padding-right: 0;
-        scrollbar-width: none;
-      }
-      .page-index-list::-webkit-scrollbar { display: none; }
-      .page-index-btn {
-        width: auto;
-        flex: 0 0 auto;
-        white-space: nowrap;
-        padding: 7px 10px;
-      }
-      .page-index-btn::before { display: none; }
-      .page-index-btn.sub { padding-left: 10px; }
-      .main-container { margin-top: 64px; }
-    }
-
-    /* ── 深色模式 ── */
-    body.dark-mode { background: #0f172a; color: #e2e8f0; }
-    body.dark-mode .card { background: #1e293b; box-shadow: 0 2px 12px rgba(0,0,0,.3); }
-    body.dark-mode .card-title { color: var(--kb-theme-ink); }
-    body.dark-mode .card-title::before { background: var(--kb-theme-ink); }
-    body.dark-mode label { color: #94a3b8; }
-    body.dark-mode input[type="text"], body.dark-mode input[type="date"], body.dark-mode input[type="number"], body.dark-mode textarea { background: #0f172a; border-color: #334155; color: #e2e8f0; }
-    body.dark-mode input:focus, body.dark-mode textarea:focus { border-color: var(--kb-theme-line); box-shadow: 0 0 0 3px rgba(var(--kb-theme-rgb), .15); background: #1e293b; }
-    body.dark-mode .parse-panel { background: var(--kb-theme-surface); border-color: #7f1d1d; }
-    body.dark-mode .parse-panel.smart-sticky { box-shadow: 0 8px 28px rgba(0,0,0,.38); border-color: #b45309; }
-    body.dark-mode .parse-panel label { color: #fca5a5; }
-    body.dark-mode .parse-hint { color: #fca5a5; }
-    body.dark-mode .parse-feedback { background: #052e16; color: #86efac; }
-    body.dark-mode .parse-feedback.warn { background: #431407; color: #fdba74; }
-    body.dark-mode .rate-seg-card { background: #1e293b; border-color: #334155; }
-    body.dark-mode .rate-seg-card:hover { border-color: #475569; }
-    body.dark-mode .rate-seg-header { background: #0f172a; border-color: #334155; }
-    body.dark-mode .rate-seg-label { color: #e2e8f0; }
-    body.dark-mode .rate-seg-summary { color: #94a3b8; }
-    body.dark-mode .seg-rate-row select { background: #0f172a; border-color: #334155; color: #e2e8f0; }
-    body.dark-mode .seg-rate-row select:focus { border-color: var(--kb-theme-line); }
-    body.dark-mode .seg-rate-label { color: #94a3b8; }
-    body.dark-mode .seg-bp-hint { color: #64748b; }
-    body.dark-mode .add-seg-btn { border-color: #f87171; color: #f87171; }
-    body.dark-mode .add-seg-btn:hover { background: var(--kb-theme-surface); }
-    body.dark-mode .delayed-interest-btn { border-color: var(--kb-theme-ink); color: var(--kb-theme-ink); }
-    body.dark-mode .delayed-interest-btn:hover { background: var(--kb-theme-soft); }
-    body.dark-mode .delayed-interest-btn.active { background: var(--kb-theme-primary); border-color: var(--kb-theme-ink); color: #fff; }
-    body.dark-mode .delayed-interest-range { background: #292524; border-color: #78350f; }
-    body.dark-mode .delayed-interest-range-title { color: #fcd34d; }
-    body.dark-mode .delayed-interest-range-hint { color: #d6a84b; }
-    body.dark-mode .btn-secondary { background: #334155; color: #e2e8f0; border-color: #475569; }
-    body.dark-mode .btn-secondary:hover { background: #475569; }
-    body.dark-mode .btn-danger { background: #450a0a; color: #fca5a5; border-color: #dc2626; }
-    body.dark-mode .page-index { background: rgba(30,41,59,.92); border-color: #334155; box-shadow: 0 8px 24px rgba(0,0,0,.28); }
-    body.dark-mode .page-index-title { color: var(--kb-theme-ink); border-color: #334155; }
-    body.dark-mode .page-index-btn { color: #94a3b8; }
-    body.dark-mode .page-index-btn:hover { background: #0f172a; color: var(--kb-theme-ink); }
-    body.dark-mode .page-index-btn.active { background: var(--kb-theme-surface); color: var(--kb-theme-ink); }
-    body.dark-mode .page-index-btn.active::before { background: var(--kb-theme-ink); }
-    body.dark-mode .page-index-btn.sub { color: #8291a8; }
-    body.dark-mode .result-summary { background: linear-gradient(135deg, #292524 0%, #1c1917 100%); border-color: #78350f; }
-    body.dark-mode .result-total-item .label { color: #fcd34d; }
-    body.dark-mode .result-total-item .amount { color: var(--kb-theme-ink); }
-    body.dark-mode .result-total-item .amount .unit { color: #fcd34d; }
-    body.dark-mode .result-total-sep { background: #78350f; }
-    body.dark-mode .table-wrap { border-color: #334155; }
-    body.dark-mode tbody tr { border-color: #1e293b; }
-    body.dark-mode tbody tr:hover { background: #1c1917; }
-    body.dark-mode tbody td { color: #cbd5e1; }
-    body.dark-mode tbody td:last-child { color: var(--kb-theme-ink); }
-    body.dark-mode tbody tr.seg-divider td { background: #0f172a; color: #94a3b8; border-color: #334155; }
-    body.dark-mode tbody tr.seg-subtotal td { background: #1c1917; }
-    body.dark-mode tbody tr.delayed-interest-row td { background: #292524; }
-    body.dark-mode .delayed-interest-badge { background: #78350f; color: #fde68a; }
-    body.dark-mode .tfoot-row { background: #292524; }
-    body.dark-mode .tfoot-row td { color: var(--kb-theme-ink); border-top-color: #78350f; }
-    body.dark-mode .tfoot-principal-row { background: var(--kb-theme-surface); }
-    body.dark-mode .tfoot-principal-row td { color: var(--kb-theme-ink); border-top-color: var(--kb-theme-ink); }
-    body.dark-mode .result-options { color: #94a3b8; }
-    body.dark-mode .copy-hint { color: #64748b; }
-    body.dark-mode #copy-toast { color: #4ade80; }
-    body.dark-mode .modal-box { background: #1e293b; }
-    body.dark-mode .modal-header { border-color: #334155; }
-    body.dark-mode .modal-header-title { color: #e2e8f0; }
-    body.dark-mode .modal-close:hover { color: #e2e8f0; }
-    body.dark-mode .modal-body { background: #1e293b; }
-    body.dark-mode .modal-footer { border-color: #334155; }
-    body.dark-mode .lpr-table-edit th { background: #0f172a; color: #94a3b8; border-color: #334155; }
-    body.dark-mode .lpr-table-edit td { border-color: #1e293b; }
-    body.dark-mode .lpr-table-edit input, body.dark-mode .lpr-table-edit select { background: #0f172a; border-color: #334155; color: #e2e8f0; }
-    body.dark-mode .lpr-table-edit input:focus, body.dark-mode .lpr-table-edit select:focus { border-color: var(--kb-theme-line); }
-    body.dark-mode #error-msg { background: #450a0a; border-color: #dc2626; color: #fca5a5; }
-    body.dark-mode .history-item { background: #1e293b; border-color: #334155; }
-    body.dark-mode .history-item.pinned { background: #292524; border-color: #b45309; }
-    body.dark-mode .history-item:hover { background: #0f172a; }
-    body.dark-mode .history-item.pinned:hover { background: #1c1917; border-color: #f59e0b; }
-    body.dark-mode .history-pin-label { background: #b45309; color: #fff7ed; }
-    body.dark-mode .history-item-title { color: #f1f5f9; }
-    body.dark-mode .history-note { background: #0f172a; border-color: #334155; color: #e2e8f0; }
-    body.dark-mode .history-item-meta { color: #94a3b8; }
-    body.dark-mode .history-item-amount { color: var(--kb-theme-ink); }
-    body.dark-mode .history-btn { background: #1b2432; color: #dbe4f0; border-color: #3b4a60; box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
-    body.dark-mode .history-btn:hover { background: #2a374b; border-color: #52647d; }
-    body.dark-mode .history-btn-danger { background: rgba(127,29,29,.24); color: #fda4af; border-color: #be123c; }
-    body.dark-mode .history-btn-danger:hover { background: #450a0a; }
-    body.dark-mode .history-btn-primary { background: rgba(var(--kb-theme-rgb), .10); color: var(--kb-theme-ink); border-color: var(--kb-theme-line); }
-    body.dark-mode .history-btn-primary:hover { background: var(--kb-theme-surface); }
-    body.dark-mode .history-filter, body.dark-mode .history-cleaner { color: #94a3b8; }
-    body.dark-mode .history-tools input[type="date"], body.dark-mode .history-tools select { background: #0f172a; border-color: #334155; color: #e2e8f0; }
-    body.dark-mode .principal-chinese { background: #2a2a2a; color: #aaa; }
-    body.dark-mode .principal-chinese:hover { color: var(--kb-theme-ink); background: var(--kb-theme-surface); }
-    body.dark-mode .fee-intro, body.dark-mode .fee-help { color: #94a3b8; }
-    body.dark-mode .fee-rate-chinese { background: #0f172a; color: #94a3b8; }
-    body.dark-mode .fee-result-item { background: #0f172a; border-color: #334155; }
-    body.dark-mode .fee-result-item.emphasis { background: #292524; border-color: #78350f; }
-    body.dark-mode .fee-result-label, body.dark-mode .fee-result-note { color: #94a3b8; }
-    body.dark-mode .fee-result-note a, body.dark-mode .fee-source-link { color: var(--kb-theme-ink); }
-    body.dark-mode .fee-result-value { color: var(--kb-theme-ink); }
-    body.dark-mode .fee-result-value .unit { color: #fcd34d; }
-    body.dark-mode .fee-section-title { color: #e2e8f0; }
-    body.dark-mode .fee-process { background: #0f172a; border-color: #334155; color: #94a3b8; }
-    body.dark-mode .fee-process strong { color: #e2e8f0; }
-    body.dark-mode .fee-disclaimer { background: #292524; color: #fcd34d; }
+    /* Retain readable fallback controls while the workspace sheet loads. */
+    .fee-calculator-pane, .fee-results, #result-section, .modal-overlay { display: none; }
+    body.dark-mode .history-btn { background: #1b2432; color: var(--apex-text); }
   </style>
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
-  <script src="/static/color-theme.js?v=9"></script>
+  <script src="/static/color-theme.js?v=10"></script>
   <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
-  <link rel="stylesheet" href="/static/calculator-workspace.css?v=966d11f0a36e96f5">
+  <link rel="stylesheet" href="/static/styles/workspace/settings-choices.css?v=20261215settings">
+  <script defer src="/static/automation-filing-menus.js?v=20261215settings"></script>
+  <link rel="stylesheet" href="/static/calculator-workspace.css?v=2026123001">
   <link rel="stylesheet" href="/static/apex-glass-tabs.css?v=1">
   <script src="/static/apex-glass-tabs.js?v=1"></script>
   <script src="/static/apex-case-picker.js?v=1b140c2cd9e617cd"></script>
-<script src="/static/apex-downloads.js?v=a8e5d89c238a70b6"></script>
+<script src="/static/apex-downloads.js?v=658707e71fc0ce71"></script>
   <script defer src="/static/mobile-layout.js?v=2026122701" data-page="interest-calculator" data-sheet="tools"></script>
 </head>
 <body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <defs>
+    <symbol id="calc-tools" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="4"/><path d="M8 7h8M8 12h.2m3.7 0h.2m3.7 0h.2M8 16.5h.2m3.7 0h.2m3.7 0h.2"/></symbol>
+    <symbol id="calc-interest" viewBox="0 0 24 24"><path d="M5 19 19 5"/><circle cx="7" cy="7" r="3"/><circle cx="17" cy="17" r="3"/></symbol>
+    <symbol id="calc-fee" viewBox="0 0 24 24"><path d="M12 3v18m-5 0h10M3 7l9-2 9 2M5 7l-3.5 8a4.6 4.6 0 0 0 7 0L5 7Zm14 0-3.5 8a4.6 4.6 0 0 0 7 0L19 7Z"/></symbol>
+    <symbol id="calc-risk" viewBox="0 0 24 24"><rect x="2" y="6.5" width="20" height="14" rx="3"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M2 11.5q10 4 20 0M12 12v3"/></symbol>
+    <symbol id="calc-params" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+    <symbol id="calc-scan" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M7 9h10M7 13h10M7 17h6"/></symbol>
+    <symbol id="calc-result" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h4"/></symbol>
+    <symbol id="calc-history" viewBox="0 0 24 24"><path d="M3 4v6h6m-5.7-.5A9 9 0 1 1 4 16M12 7v5l3 2"/></symbol>
+    <symbol id="calc-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="calc-link" viewBox="0 0 24 24"><path d="m10 14 4-4m-4.5-2 3.7-3.7a4.6 4.6 0 0 1 6.5 6.5L16 14.5M8 9.5l-3.7 3.7a4.6 4.6 0 0 0 6.5 6.5l3.7-3.7"/></symbol>
+    <symbol id="calc-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="calc-bank" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5v1H2ZM5 12v6m7-6v6m7-6v6M3 21h18"/></symbol>
+    <symbol id="calc-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM8.5 12l2.5 2.5 5-5"/></symbol>
+  </defs>
+</svg>
+<div data-settings-choices>
 
 <!-- 顶部导航 -->
 <div class="calculator-toolbar">
-  <span class="calculator-toolbar-title">计算工具</span>
+  <span class="calculator-toolbar-title"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-tools"/></svg>计算工具</span>
   <div class="tool-tabs apex-glass-tabs" role="tablist" aria-label="计算工具子标签">
-    <button type="button" class="tool-tab apex-glass-tab active" id="interest-tool-tab" role="tab" aria-selected="true" onclick="switchToolTab('interest')">利息计算</button>
-    <button type="button" class="tool-tab apex-glass-tab" id="fee-tool-tab" role="tab" aria-selected="false" onclick="switchToolTab('fee')">诉讼仲裁费计算</button>
-    <button type="button" class="tool-tab apex-glass-tab" id="risk-fee-tool-tab" role="tab" aria-selected="false" onclick="switchToolTab('risk')">风险代理律师费计算</button>
+    <button type="button" class="tool-tab apex-glass-tab active" id="interest-tool-tab" role="tab" aria-selected="true" aria-controls="interest-tool-pane" onclick="switchToolTab('interest')"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-interest"/></svg>利息计算</button>
+    <button type="button" class="tool-tab apex-glass-tab" id="fee-tool-tab" role="tab" aria-selected="false" aria-controls="fee-tool-pane" onclick="switchToolTab('fee')"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-fee"/></svg>诉讼仲裁费计算</button>
+    <button type="button" class="tool-tab apex-glass-tab" id="risk-fee-tool-tab" role="tab" aria-selected="false" aria-controls="risk-fee-tool-pane" onclick="switchToolTab('risk')"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-risk"/></svg>风险代理律师费计算</button>
   </div>
 </div>
 
@@ -876,46 +139,42 @@
 
 <!-- 侧边索引 -->
 <nav class="page-index" id="page-index" aria-label="页面索引">
-  <div class="page-index-title">页面索引</div>
+  <div class="page-index-title">本页导航</div>
   <div class="page-index-list" id="page-index-list"></div>
 </nav>
 
 <!-- 主内容 -->
-<div class="main-container" id="interest-tool-pane">
+<div class="main-container" id="interest-tool-pane" role="tabpanel" aria-labelledby="interest-tool-tab">
 
   <!-- 参数输入卡片 -->
   <div class="card" id="params-card">
-    <div class="card-title">计算参数</div>
-    <div class="parse-panel" id="smart-parse-panel">
-      <div class="form-group">
-        <label for="smart-parse-text">识别填充</label>
-        <textarea id="smart-parse-text" placeholder="粘贴截图或利息条款。例如：以本金100万元为基数，自2021年1月1日起至2022年1月1日止，按一年期LPR四倍计算。"></textarea>
-      </div>
-      <div class="parse-actions">
-        <button class="btn btn-primary" id="smart-parse-btn" onclick="applySmartParse()">
-          <svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M3 2h9M3 7h9M3 12h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M11.2 10.2l1.6 1.6-2.9 2.9H8.3v-1.6l2.9-2.9z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
-          识别并填充
-        </button>
-        <button class="btn btn-secondary" onclick="clearSmartParseText()">清空文本</button>
-        <span class="parse-hint">文字优先由本地规则识别，粘贴截图会调用已配置的 OCR 服务。</span>
-      </div>
-      <div class="parse-feedback" id="smart-parse-feedback" role="status"></div>
+    <div class="calc-heading">
+      <h1 class="card-title">利息计算</h1>
+      <button class="btn btn-quiet" id="lpr-settings" onclick="openLprSettings()"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-params"/></svg>LPR / 基准利率数据设置</button>
     </div>
-    <div class="form-grid">
-
-      <!-- 利息计算基数 -->
-      <div class="form-group">
-        <label>利息计算基数（元）</label>
-        <input type="number" id="principal" placeholder="请输入金额，如 100000" min="0" step="0.01" />
-        <div id="principalChinese" class="principal-chinese" onclick="copyPrincipalChinese()" title="点击复制">大写：人民币零元整</div>
+    <div class="interest-inputs">
+      <div class="interest-base">
+        <div class="form-group">
+          <label for="principal">利息计算基数（元）</label>
+          <input type="number" id="principal" placeholder="请输入金额，如 100000" min="0" step="0.01" />
+          <button type="button" id="principalChinese" class="principal-chinese" onclick="copyAmount(this)" title="复制大写金额">大写：人民币零元整</button>
+        </div>
+        <div id="smart-parse-panel">
+          <div class="parse-panel">
+            <label for="smart-parse-text"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-scan"/></svg>识别填充</label>
+            <div class="parse-editor">
+              <textarea id="smart-parse-text" placeholder="粘贴利息条款或截图，如本金 100 万元，自 2021 年 1 月 1 日至 2022 年 1 月 1 日，按一年期 LPR 的 4 倍计算。"></textarea>
+              <div class="parse-actions">
+                <button class="btn btn-quiet" onclick="clearSmartParseText()">清空文本</button>
+                <button class="btn btn-tonal" id="smart-parse-btn" onclick="applySmartParse()">识别并填充</button>
+              </div>
+            </div>
+            <p class="parse-hint">文字优先在本地识别，信息不全时由 AI 补充。粘贴截图会调用已配置的 OCR 服务。</p>
+            <div class="parse-feedback" id="smart-parse-feedback" role="status"></div>
+          </div>
+        </div>
       </div>
-
-      <!-- 占位，右侧留空 -->
-      <div></div>
-
-      <!-- 多段利率区间 -->
-      <div class="form-group full">
-        <label>利率区间设置（可添加多段，每段独立配置计算基数、起止日期和利率方式）</label>
+      <div class="interest-rates">
         <div class="rate-segments-area" id="rate-segments-area">
           <!-- 动态渲染 -->
         </div>
@@ -928,69 +187,60 @@
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
             <span id="delayed-interest-btn-label">添加迟延履行期间的债务利息</span>
           </button>
-          <span style="font-size:12px;color:#94a3b8">多段利率将按时间顺序合并计算</span>
         </div>
         <div class="delayed-interest-range" id="delayed-interest-range">
           <div class="delayed-interest-range-title">迟延履行期间的债务利息总体计算区间</div>
           <div class="delayed-interest-range-fields">
             <div class="form-group">
               <label for="delayed-interest-start">起算日</label>
-              <input type="date" id="delayed-interest-start" />
+              <span class="date-control" data-hint="选择日期"><input type="date" id="delayed-interest-start" /></span>
             </div>
             <div class="form-group">
               <label for="delayed-interest-end">止算日</label>
-              <input type="date" id="delayed-interest-end" />
+              <span class="date-control" data-hint="选择日期"><input type="date" id="delayed-interest-end" /></span>
             </div>
             <span class="delayed-interest-range-hint">仅对该区间与各利率区间重叠的日期附加计算，基数沿用对应利率区间。</span>
           </div>
         </div>
       </div>
-
     </div>
 
-    <div id="error-msg"></div>
-
+    <div id="error-msg" role="alert"></div>
     <div class="btn-actions">
-      <button class="btn btn-primary" onclick="calculate()">
-        <svg width="15" height="15" viewBox="0 0 15 15" fill="none"><rect x="2" y="2" width="11" height="11" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M5 7.5h5M7.5 5v5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        开始计算
-      </button>
-      <button class="btn btn-secondary" onclick="openLprSettings()">
-        <svg width="15" height="15" viewBox="0 0 15 15" fill="none"><circle cx="7.5" cy="7.5" r="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M7.5 1v2M7.5 12v2M1 7.5h2M12 7.5h2M3.22 3.22l1.42 1.42M10.36 10.36l1.42 1.42M10.36 4.64l-1.42 1.42M4.64 10.36l-1.42 1.42" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-        LPR / 基准利率数据设置
-      </button>
+      <span class="calculation-hint">各区间可单独设置基数，留空时沿用利息计算基数。</span>
+      <button class="btn btn-primary" onclick="calculate()">开始计算<svg class="calc-glyph" aria-hidden="true"><use href="#calc-arrow"/></svg></button>
     </div>
   </div>
 
   <!-- 计算结果 -->
   <div id="result-section">
     <div class="card">
-      <div class="card-title">计算结果</div>
+      <h2 class="card-title"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-result"/></svg>计算结果</h2>
 
       <div class="result-summary">
         <div class="result-totals-row">
           <div class="result-total-item">
             <div class="label">利息总额</div>
-            <div class="amount" id="total-amount" onclick="copyAmount(this)" title="点击复制数字">¥0.00<span class="unit">元</span></div>
+            <button type="button" class="amount" id="total-amount" onclick="copyAmount(this)" title="复制金额">¥0.00<span class="unit">元</span></button>
           </div>
           <div class="result-total-sep"></div>
           <div class="result-total-item">
             <div class="label">本息总额</div>
-            <div class="amount" id="total-with-principal" onclick="copyAmount(this)" title="点击复制数字">¥0.00<span class="unit">元</span></div>
+            <button type="button" class="amount" id="total-with-principal" onclick="copyAmount(this)" title="复制金额">¥0.00<span class="unit">元</span></button>
           </div>
         </div>
-        <div style="font-size:12px;color:#92400e;margin-top:10px" id="result-desc"></div>
+        <div id="result-desc"></div>
       </div>
 
       <div class="result-options">
         <label class="result-option">
           <input type="checkbox" id="show-segment-summary-rows" checked onchange="toggleSegmentSummaryRows(this.checked)" />
-          显示“第 X 段”和“第 X 段小计”行
+          显示分段标题和小计
         </label>
-        <span>关闭后仅显示每个数值明细行</span>
+        <span>多段计息时可用，Excel 明细表同步调整</span>
       </div>
 
-      <div class="table-wrap">
+      <div class="table-wrap" role="region" aria-label="利息明细" tabindex="0">
         <table id="result-table">
           <thead>
             <tr>
@@ -1009,14 +259,14 @@
       </div>
 
       <div class="copy-bar">
-        <button class="btn btn-secondary" type="button" data-calculator-link="interest">关联到案件备忘录</button>
+        <button class="btn btn-secondary" type="button" data-calculator-link="interest"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-link"/></svg>关联到案件备忘录</button>
         <span class="calculator-link-status" role="status" data-calculator-status="interest"></span>
         <button class="btn btn-success" onclick="downloadExcel()">
           <svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M7.5 1v9M4.5 7l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 11v1.5A1.5 1.5 0 003.5 14h8a1.5 1.5 0 001.5-1.5V11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           下载 Excel 明细表（含公式）
         </button>
-        <span id="copy-toast" style="display:none">✓ Excel 文件已下载</span>
-        <span class="copy-hint">下载后双击单元格可查看计算公式 · 点击「利息总额」「本息总额」可复制数字</span>
+        <span id="copy-toast" role="status" style="display:none">✓ Excel 文件已下载</span>
+        <span class="copy-hint">双击 Excel 单元格可查看公式</span>
       </div>
     </div>
   </div>
@@ -1024,21 +274,21 @@
   <!-- 历史记录卡片 -->
   <div class="card" id="history-card">
     <div class="history-header">
-      <div class="card-title">历史计算记录</div>
+      <h2 class="card-title"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-history"/></svg>历史计算记录<span class="history-count" id="history-count"></span></h2>
       <div class="history-tools">
         <div class="history-filter">
-          <span>关键字</span>
-          <input type="text" id="history-keyword" placeholder="搜索标题、备忘、金额或日期" oninput="renderHistoryList()" />
+          <label for="history-keyword" aria-label="搜索历史记录"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-search"/></svg></label>
+          <input type="search" aria-label="搜索历史记录" id="history-keyword" placeholder="搜索标题、备忘、金额或日期" oninput="renderHistoryList()" />
         </div>
         <div class="history-filter">
           <span>检索时间</span>
-          <input type="date" id="history-filter-start" onchange="renderHistoryList()" />
+          <span class="date-control" data-hint="起始日期"><input type="date" aria-label="历史记录起始日期" id="history-filter-start" onchange="renderHistoryList()" /></span>
           <span>至</span>
-          <input type="date" id="history-filter-end" onchange="renderHistoryList()" />
+          <span class="date-control" data-hint="截止日期"><input type="date" aria-label="历史记录截止日期" id="history-filter-end" onchange="renderHistoryList()" /></span>
           <button class="history-btn" onclick="clearHistoryFilter()">重置</button>
         </div>
         <div class="history-cleaner">
-          <select id="history-clear-range">
+          <select id="history-clear-range" aria-label="清理时间范围">
             <option value="all">全部历史</option>
             <option value="year">一年以前</option>
             <option value="half">半年以前</option>
@@ -1049,7 +299,7 @@
         </div>
       </div>
     </div>
-    <div id="history-empty" style="display:none;color:#64748b;font-size:13px;padding:20px 0;text-align:center">
+    <div id="history-empty" class="history-empty" role="status" style="display:none">
       暂无历史记录，点击"开始计算"后将自动保存
     </div>
     <div id="history-list"></div>
@@ -1060,43 +310,43 @@
 <!-- 诉讼仲裁费计算 -->
 <div class="main-container fee-calculator-pane" id="fee-tool-pane" role="tabpanel" aria-labelledby="fee-tool-tab">
   <div class="card" id="fee-params-card">
-    <div class="card-title">诉讼仲裁费计算</div>
-    <p class="fee-intro">输入财产性案件的标的金额，可同时估算法院诉讼费、保全费、保险担保费及指定仲裁机构的仲裁费用。</p>
+    <h1 class="card-title">诉讼仲裁费计算</h1>
+    <p class="fee-intro">输入财产性案件的标的金额，估算诉讼费、保全费、保险担保费和仲裁费。</p>
     <div class="fee-input-row">
       <div class="form-group">
         <label for="fee-amount">标的金额（元）</label>
         <input type="number" id="fee-amount" min="0.01" step="0.01" placeholder="请输入金额，如 100000" />
-        <div id="fee-amount-chinese" class="principal-chinese" onclick="copyFeeAmountChinese('fee-amount-chinese')" title="点击复制">大写：人民币零元整</div>
+        <button type="button" id="fee-amount-chinese" class="principal-chinese" onclick="copyAmount(this)" title="复制大写金额">大写：人民币零元整</button>
       </div>
       <div class="form-group">
         <label for="guarantee-rate">保险担保费率（%）</label>
         <input type="number" id="guarantee-rate" min="0" step="0.001" value="0.06" />
         <div id="guarantee-rate-chinese" class="fee-rate-chinese">费率：万分之六</div>
       </div>
-      <div class="fee-help">保险担保费按“标的金额 × 费率”预估；默认万分之六（0.06%），可按承保机构报价调整。</div>
+      <div class="btn-actions">
+        <button class="btn btn-primary" type="button" onclick="calculateLegalFees()">开始计算<svg class="calc-glyph" aria-hidden="true"><use href="#calc-arrow"/></svg></button>
+      </div>
     </div>
-    <div id="fee-error-msg"></div>
-    <div class="btn-actions">
-      <button class="btn btn-primary" type="button" onclick="calculateLegalFees()">开始计算</button>
-    </div>
+    <p class="fee-help">保险担保费按标的金额乘以费率估算，默认 0.06%，可按承保机构报价调整。</p>
+    <div id="fee-error-msg" role="alert"></div>
   </div>
 
   <div class="fee-results" id="fee-results">
     <div class="card" id="court-fee-results">
-      <div class="card-title fee-card-head">法院费用预估</div>
+      <div class="card-title fee-card-head"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-bank"/></svg>法院费用预估</div>
       <div class="fee-result-grid" id="court-fee-grid"></div>
       <div class="fee-process" id="court-fee-process"></div>
     </div>
 
     <div class="card" id="preservation-fee-results">
-      <div class="card-title">保全费用预估</div>
+      <div class="card-title"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-shield"/></svg>保全费用预估</div>
       <div class="fee-result-grid" id="preservation-fee-grid"></div>
       <div class="fee-process" id="preservation-fee-process"></div>
     </div>
 
     <div class="card" id="arbitration-fee-results">
       <div class="fee-arb-head">
-        <div class="card-title" style="margin-bottom:0">仲裁费用预估</div>
+        <div class="card-title"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-fee"/></svg>仲裁费用预估</div>
         <div class="fee-arb-selects">
           <select id="arbitration-institution" aria-label="仲裁机构" onchange="renderArbitrationCaseTypes(); calculateLegalFees(true, false)"></select>
           <select id="arbitration-case-type" aria-label="案件类型或特别程序" onchange="calculateLegalFees(true, false)"></select>
@@ -1104,7 +354,7 @@
       </div>
       <div class="fee-result-grid" id="arbitration-fee-grid"></div>
       <div class="fee-process" id="arbitration-fee-process"></div>
-      <div class="calculator-result-actions"><button class="btn btn-secondary" type="button" data-calculator-link="litigation_arbitration">关联到案件备忘录</button>
+      <div class="calculator-result-actions"><button class="btn btn-secondary" type="button" data-calculator-link="litigation_arbitration"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-link"/></svg>关联到案件备忘录</button>
         <span class="calculator-link-status" role="status" data-calculator-status="litigation_arbitration"></span></div>
       <div class="fee-disclaimer">本工具仅按公开收费表估算有明确标的金额的费用。涉外、国际、香港中心、协议仲裁员报酬、实际开支及机构调整收费等情形，应以仲裁机构交费通知为准。</div>
     </div>
@@ -1112,23 +362,23 @@
 
   <div class="card" id="fee-history-card">
     <div class="history-header">
-      <div class="card-title">诉讼仲裁费历史记录</div>
+      <h2 class="card-title"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-history"/></svg>诉讼仲裁费历史记录<span class="history-count" id="fee-history-count"></span></h2>
       <div class="history-tools">
         <div class="history-filter">
-          <span>关键字</span>
-          <input type="text" id="fee-history-keyword" placeholder="搜索备注、金额或仲裁机构" oninput="renderCalculatorHistory('litigation_arbitration')" />
+          <label for="fee-history-keyword" aria-label="搜索历史记录"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-search"/></svg></label>
+          <input type="search" aria-label="搜索历史记录" id="fee-history-keyword" placeholder="搜索备注、金额或仲裁机构" oninput="renderCalculatorHistory('litigation_arbitration')" />
         </div>
         <div class="history-filter">
           <span>检索时间</span>
-          <input type="date" id="fee-history-filter-start" onchange="renderCalculatorHistory('litigation_arbitration')" />
+          <span class="date-control" data-hint="起始日期"><input type="date" aria-label="历史记录起始日期" id="fee-history-filter-start" onchange="renderCalculatorHistory('litigation_arbitration')" /></span>
           <span>至</span>
-          <input type="date" id="fee-history-filter-end" onchange="renderCalculatorHistory('litigation_arbitration')" />
+          <span class="date-control" data-hint="截止日期"><input type="date" aria-label="历史记录截止日期" id="fee-history-filter-end" onchange="renderCalculatorHistory('litigation_arbitration')" /></span>
           <button class="history-btn" type="button" onclick="clearCalculatorHistoryFilter('litigation_arbitration')">重置</button>
         </div>
         <button class="history-btn history-btn-danger" type="button" onclick="clearCalculatorHistory('litigation_arbitration')">清空历史记录</button>
       </div>
     </div>
-    <div id="fee-history-empty" style="display:none;color:#64748b;font-size:13px;padding:20px 0;text-align:center">暂无历史记录，点击“开始计算”后将自动保存</div>
+    <div id="fee-history-empty" class="history-empty" role="status" style="display:none">暂无历史记录，点击“开始计算”后将自动保存</div>
     <div id="fee-history-list"></div>
   </div>
 </div>
@@ -1136,28 +386,27 @@
 <!-- 风险代理律师费计算 -->
 <div class="main-container fee-calculator-pane" id="risk-fee-tool-pane" role="tabpanel" aria-labelledby="risk-fee-tool-tab">
   <div class="card" id="risk-fee-params-card">
-    <div class="card-title">风险代理律师费计算</div>
-    <p class="fee-intro">输入当事人最终实现的债权或减免的债务金额（标的额），按风险代理收费金额上限的五档累计规则计算律师服务费最高金额。</p>
+    <h1 class="card-title">风险代理律师费计算</h1>
+    <p class="fee-intro">按当事人最终实现的债权或减免的债务金额，分五档累计计算各环节律师服务费的合计上限。</p>
     <div class="fee-input-row">
       <div class="form-group">
         <label for="risk-fee-amount">标的金额（元）</label>
         <input type="number" id="risk-fee-amount" min="0.01" step="0.01" placeholder="请输入金额，如 100000" />
-        <div id="risk-fee-amount-chinese" class="principal-chinese" onclick="copyFeeAmountChinese('risk-fee-amount-chinese')" title="点击复制">大写：人民币零元整</div>
+        <button type="button" id="risk-fee-amount-chinese" class="principal-chinese" onclick="copyAmount(this)" title="复制大写金额">大写：人民币零元整</button>
       </div>
-      <div class="fee-help">标的额是当事人最终实现的债权或减免的债务金额；计算结果为风险代理各个环节律师服务费合计的最高金额。</div>
+      <div class="btn-actions">
+        <button class="btn btn-primary" type="button" onclick="calculateRiskAgencyFee()">开始计算<svg class="calc-glyph" aria-hidden="true"><use href="#calc-arrow"/></svg></button>
+      </div>
     </div>
-    <div id="risk-fee-error-msg"></div>
-    <div class="btn-actions">
-      <button class="btn btn-primary" type="button" onclick="calculateRiskAgencyFee()">开始计算</button>
-    </div>
+    <div id="risk-fee-error-msg" role="alert"></div>
   </div>
 
   <div class="fee-results" id="risk-fee-results">
     <div class="card" id="risk-fee-result-card">
-      <div class="card-title">允许收取的律师服务费最高金额</div>
+      <div class="card-title"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-result"/></svg>允许收取的律师服务费最高金额</div>
       <div class="fee-result-grid" id="risk-fee-result-grid"></div>
       <div class="fee-process" id="risk-fee-process"></div>
-      <div class="calculator-result-actions"><button class="btn btn-secondary" type="button" data-calculator-link="risk_agency">关联到案件备忘录</button>
+      <div class="calculator-result-actions"><button class="btn btn-secondary" type="button" data-calculator-link="risk_agency"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-link"/></svg>关联到案件备忘录</button>
         <span class="calculator-link-status" role="status" data-calculator-status="risk_agency"></span></div>
       <div class="fee-disclaimer">风险代理不得适用于刑事、行政、国家赔偿、群体性诉讼、婚姻继承，以及社会保险待遇、最低生活保障、赡养/抚养/扶养费、抚恤金、救济金、工伤赔偿、劳动报酬等案件。本结果仅为收费上限测算；还应不超过律师事务所在律师协会备案的收费标准，并签订专门书面风险代理合同，最终以适用规定及双方合法有效约定为准。</div>
     </div>
@@ -1165,37 +414,37 @@
 
   <div class="card" id="risk-fee-history-card">
     <div class="history-header">
-      <div class="card-title">风险代理律师费历史记录</div>
+      <h2 class="card-title"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-history"/></svg>风险代理律师费历史记录<span class="history-count" id="risk-fee-history-count"></span></h2>
       <div class="history-tools">
         <div class="history-filter">
-          <span>关键字</span>
-          <input type="text" id="risk-fee-history-keyword" placeholder="搜索备注或金额" oninput="renderCalculatorHistory('risk_agency')" />
+          <label for="risk-fee-history-keyword" aria-label="搜索历史记录"><svg class="calc-glyph" aria-hidden="true"><use href="#calc-search"/></svg></label>
+          <input type="search" aria-label="搜索历史记录" id="risk-fee-history-keyword" placeholder="搜索备注或金额" oninput="renderCalculatorHistory('risk_agency')" />
         </div>
         <div class="history-filter">
           <span>检索时间</span>
-          <input type="date" id="risk-fee-history-filter-start" onchange="renderCalculatorHistory('risk_agency')" />
+          <span class="date-control" data-hint="起始日期"><input type="date" aria-label="历史记录起始日期" id="risk-fee-history-filter-start" onchange="renderCalculatorHistory('risk_agency')" /></span>
           <span>至</span>
-          <input type="date" id="risk-fee-history-filter-end" onchange="renderCalculatorHistory('risk_agency')" />
+          <span class="date-control" data-hint="截止日期"><input type="date" aria-label="历史记录截止日期" id="risk-fee-history-filter-end" onchange="renderCalculatorHistory('risk_agency')" /></span>
           <button class="history-btn" type="button" onclick="clearCalculatorHistoryFilter('risk_agency')">重置</button>
         </div>
         <button class="history-btn history-btn-danger" type="button" onclick="clearCalculatorHistory('risk_agency')">清空历史记录</button>
       </div>
     </div>
-    <div id="risk-fee-history-empty" style="display:none;color:#64748b;font-size:13px;padding:20px 0;text-align:center">暂无历史记录，点击“开始计算”后将自动保存</div>
+    <div id="risk-fee-history-empty" class="history-empty" role="status" style="display:none">暂无历史记录，点击“开始计算”后将自动保存</div>
     <div id="risk-fee-history-list"></div>
   </div>
 </div>
 
 <!-- LPR 设置弹窗 -->
-<div class="modal-overlay" id="lpr-modal">
+<div class="modal-overlay" id="lpr-modal" role="dialog" aria-modal="true" aria-labelledby="lpr-title">
   <div class="modal-box">
     <div class="modal-header">
-      <div class="modal-header-title">⚙️ 一年期贷款利率数据管理</div>
+      <h2 id="lpr-title">一年期贷款利率数据管理</h2>
       <button class="modal-close" onclick="closeLprSettings()" aria-label="关闭 LPR 设置"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </div>
     <div class="modal-body">
-      <p style="font-size:12px;color:#64748b;margin-bottom:14px">含 2019 年 8 月 20 日前的中国人民银行同期贷款基准利率及此后的一年期 LPR。起止日期格式：YYYY-MM-DD；利率格式：数字（如 3.85 代表 3.85%）。</p>
-      <table class="lpr-table-edit">
+      <p class="lpr-hint">含 2019 年 8 月 20 日前的中国人民银行同期贷款基准利率及此后的一年期 LPR。起止日期格式：YYYY-MM-DD；利率格式：数字（如 3.85 代表 3.85%）。</p>
+      <div class="table-wrap"><table class="lpr-table-edit">
         <thead>
           <tr>
             <th>起始日期</th>
@@ -1206,9 +455,10 @@
           </tr>
         </thead>
         <tbody id="lpr-edit-tbody"></tbody>
-      </table>
+      </table></div>
       <button class="btn btn-secondary add-lpr-btn" onclick="addLprRow()">＋ 新增一行</button>
     </div>
+    <p role="alert" id="lpr-error"></p>
     <div class="modal-footer">
       <button class="btn btn-secondary" onclick="resetLprData()">恢复默认</button>
       <button class="btn btn-secondary" onclick="closeLprSettings()">取消</button>
@@ -1217,6 +467,8 @@
   </div>
 </div>
 
+</div>
+<p id="calculator-feedback" role="status" hidden></p>
 <script>
 (function initCrossPageTheme() {
   window.addEventListener('message', function(e) {
@@ -1326,6 +578,18 @@ let delayedInterestEnabled = false;
 let delayedInterestStartDate = '';
 let delayedInterestEndDate = '';
 
+// WebKit displays today's date even for an empty readonly date field.
+// Keep the shared picker's ISO value untouched and identify blank fields visually.
+function updateDateHints(scope) {
+  for (const field of scope.querySelectorAll('.date-control')) {
+    field.classList.toggle('is-empty', !field.firstElementChild.value);
+  }
+}
+document.addEventListener('input', event => {
+  const field = event.target.closest('.date-control');
+  if (field) field.classList.toggle('is-empty', !event.target.value);
+});
+
 function getNormalInterestBounds() {
   const datePairs = segments.map(seg => {
     const el = document.getElementById(`seg-${seg.id}`);
@@ -1363,6 +627,7 @@ function toggleDelayedInterest(forceEnabled) {
   }
   if (startInput) startInput.value = delayedInterestStartDate;
   if (endInput) endInput.value = delayedInterestEndDate;
+  updateDateHints(range);
 }
 
 function createSegment(overrides) {
@@ -1380,6 +645,7 @@ function createSegment(overrides) {
 }
 
 function addSegment(overrides) {
+  syncSegmentsFromDOM({draft: true});
   segments.push(createSegment(overrides));
   renderSegments();
 }
@@ -1389,12 +655,15 @@ function removeSegment(id) {
     showError('至少需要保留一个利率区间');
     return;
   }
+  syncSegmentsFromDOM({draft: true});
   segments = segments.filter(s => s.id !== id);
   renderSegments();
 }
 
 /* 从DOM读取当前各段的值（同步状态） */
-function syncSegmentsFromDOM() {
+function syncSegmentsFromDOM({draft = false} = {}) {
+  // 增删区间时保留尚未填完的数字，计算时再按原规则转换。
+  const rateValue = (input, fallback) => draft ? input.value : (parseFloat(input.value) || fallback);
   segments.forEach(seg => {
     const el = document.getElementById(`seg-${seg.id}`);
     if (!el) return;
@@ -1402,15 +671,16 @@ function syncSegmentsFromDOM() {
     seg.endDate   = el.querySelector('.seg-end').value;
     seg.principal = el.querySelector('.seg-principal').value;
     seg.mode      = el.querySelector('.seg-mode-select').value;
-    seg.multiplier = parseFloat(el.querySelector('.seg-multiplier').value) || 1;
-    seg.spreadBp   = parseFloat(el.querySelector('.seg-bp').value) || 0;
-    seg.fixedRate  = parseFloat(el.querySelector('.seg-fixed-rate').value) || 4.35;
+    seg.multiplier = rateValue(el.querySelector('.seg-multiplier'), 1);
+    seg.spreadBp   = rateValue(el.querySelector('.seg-bp'), 0);
+    seg.fixedRate  = rateValue(el.querySelector('.seg-fixed-rate'), 4.35);
   });
 }
 
 function renderSegments() {
   const area = document.getElementById('rate-segments-area');
   area.innerHTML = segments.map((seg, idx) => buildSegHTML(seg, idx)).join('');
+  updateDateHints(area);
   // 绑定联动事件
   segments.forEach(seg => {
     bindSegEvents(seg.id);
@@ -1420,53 +690,50 @@ function renderSegments() {
 }
 
 function buildSegHTML(seg, idx) {
-  const lprStyle   = seg.mode === 'lpr'   ? '' : 'display:none';
-  const fixedStyle = seg.mode === 'fixed' ? '' : 'display:none';
   const bpPct = formatBpHint(seg.spreadBp);
   return `
   <div class="rate-seg-card" id="seg-${seg.id}">
     <div class="rate-seg-header">
-      <span class="rate-seg-index">${idx + 1}</span>
-      <span class="rate-seg-label">利率区间 ${idx + 1}</span>
+      <span class="rate-seg-label">利率区间 <span class="rate-seg-index">${idx + 1}</span></span>
       <span class="rate-seg-summary" id="seg-summary-${seg.id}"></span>
       ${segments.length > 1
         ? `<button class="rate-seg-del" onclick="removeSegment(${seg.id})" title="删除此区间" aria-label="删除此区间"><i class="apex-close-icon-sm" aria-hidden="true"></i></button>`
         : ''}
     </div>
     <div class="rate-seg-body">
-      <div class="form-group full" style="grid-column:1/-1">
-        <label>本段利息计算基数（元，可空沿用上方基数）</label>
-        <input type="number" class="seg-principal" value="${escapeHtml(seg.principal || '')}" min="0" step="0.01" placeholder="例如 100000；留空则沿用上方利息计算基数" />
+      <div class="form-group segment-base">
+        <label for="base-${seg.id}">本段基数（元）</label>
+        <input type="number" id="base-${seg.id}" class="seg-principal" value="${escapeHtml(seg.principal || '')}" min="0" step="0.01" placeholder="留空沿用利息计算基数" />
       </div>
       <!-- 起止日期 -->
       <div class="form-group">
-        <label>起息日</label>
-        <input type="date" class="seg-start" value="${escapeHtml(seg.startDate)}" />
+        <label for="start-${seg.id}">起息日</label>
+        <span class="date-control" data-hint="选择起息日"><input type="date" id="start-${seg.id}" class="seg-start" value="${escapeHtml(seg.startDate)}" /></span>
       </div>
       <div class="form-group">
-        <label>止息日</label>
-        <input type="date" class="seg-end" value="${escapeHtml(seg.endDate)}" />
+        <label for="end-${seg.id}">止息日</label>
+        <span class="date-control" data-hint="选择止息日"><input type="date" id="end-${seg.id}" class="seg-end" value="${escapeHtml(seg.endDate)}" /></span>
       </div>
       <!-- 利率方式 -->
-      <div class="form-group full" style="grid-column:1/-1">
-        <label>利率方式</label>
+      <div class="form-group segment-rate">
+        <label for="mode-${seg.id}">利率方式</label>
         <div class="seg-rate-row">
-          <select class="seg-mode-select">
-            <option value="lpr"   ${seg.mode==='lpr'   ? 'selected' : ''}>按同期标准利率倍数（基准利率 / LPR）</option>
+          <select class="seg-mode-select" id="mode-${seg.id}" aria-label="利率方式">
+            <option value="lpr"   ${seg.mode==='lpr'   ? 'selected' : ''}>同期标准利率（基准利率 / LPR）</option>
             <option value="fixed" ${seg.mode==='fixed' ? 'selected' : ''}>按固定利率</option>
           </select>
           <!-- LPR参数 -->
-          <div class="seg-lpr-params" style="${lprStyle};display:${seg.mode==='lpr'?'flex':'none'};align-items:center;gap:8px;">
-            <input type="number" class="seg-multiplier" value="${escapeHtml(seg.multiplier)}" min="0.01" step="0.01" style="width:90px" />
+          <div class="seg-lpr-params" style="display:${seg.mode==='lpr'?'flex':'none'}">
+            <input type="number" class="seg-multiplier" aria-label="同期标准利率倍数" value="${escapeHtml(seg.multiplier)}" min="0.01" step="0.01" />
             <span class="seg-rate-label">倍</span>
-            <span class="seg-rate-label" style="color:#94a3b8">+</span>
-            <input type="number" class="seg-bp" value="${escapeHtml(seg.spreadBp)}" step="1" style="width:80px" placeholder="0" />
+            <span class="seg-rate-label">+</span>
+            <input type="number" class="seg-bp" aria-label="加减基点 BP" value="${escapeHtml(seg.spreadBp)}" step="1" placeholder="0" />
             <span class="seg-rate-label">BP</span>
             <span class="seg-bp-hint" id="seg-bp-hint-${seg.id}">(${bpPct})</span>
           </div>
           <!-- 固定利率参数 -->
-          <div class="seg-fixed-params" style="display:${seg.mode==='fixed'?'flex':'none'};align-items:center;gap:8px;">
-            <input type="number" class="seg-fixed-rate" value="${escapeHtml(seg.fixedRate)}" min="0.01" step="0.01" style="width:100px" />
+          <div class="seg-fixed-params" style="display:${seg.mode==='fixed'?'flex':'none'}">
+            <input type="number" class="seg-fixed-rate" aria-label="固定年利率（%）" value="${escapeHtml(seg.fixedRate)}" min="0.01" step="0.01" />
             <span class="seg-rate-label">%/年</span>
           </div>
         </div>
@@ -1539,7 +806,7 @@ function clearSmartParseText() {
 }
 
 function updateSmartParseSticky() {
-  const panel = document.getElementById('smart-parse-panel');
+  const panel = document.querySelector('#smart-parse-panel .parse-panel');
   const input = document.getElementById('smart-parse-text');
   if (!panel || !input) return;
   panel.classList.toggle('smart-sticky', input.value.trim().length > 0);
@@ -1966,6 +1233,7 @@ function chineseNumberToNumber(str) {
 ═══════════════════════════════════════════════ */
 window.addEventListener('DOMContentLoaded', () => {
   const today = getTodayStr();
+  updateDateHints(document);
   // 创建默认一段
   segments = [];
   addSegment({ startDate: '', endDate: today });
@@ -2010,24 +1278,24 @@ function getFloatingIndexItems() {
   const riskFeePane = document.getElementById('risk-fee-tool-pane');
   if (riskFeePane && riskFeePane.classList.contains('active')) {
     return [
-      { id: 'risk-fee-params-card', label: '计算参数' },
-      { id: 'risk-fee-result-card', label: '计算结果' },
-      { id: 'risk-fee-history-card', label: '历史记录' },
+      { id: 'risk-fee-params-card', label: '计算参数', icon: 'params' },
+      { id: 'risk-fee-result-card', label: '计算结果', icon: 'result' },
+      { id: 'risk-fee-history-card', label: '历史记录', icon: 'history' },
     ].filter(item => isElementVisible(document.getElementById(item.id)));
   }
   const feePane = document.getElementById('fee-tool-pane');
   if (feePane && feePane.classList.contains('active')) {
     return [
-      { id: 'fee-params-card', label: '计算参数' },
-      { id: 'arbitration-fee-results', label: '仲裁费用' },
-      { id: 'court-fee-results', label: '法院费用' },
-      { id: 'preservation-fee-results', label: '保全费用' },
-      { id: 'fee-history-card', label: '历史记录' },
+      { id: 'fee-params-card', label: '计算参数', icon: 'params' },
+      { id: 'court-fee-results', label: '法院费用', icon: 'bank' },
+      { id: 'preservation-fee-results', label: '保全费用', icon: 'shield' },
+      { id: 'arbitration-fee-results', label: '仲裁费用', icon: 'fee' },
+      { id: 'fee-history-card', label: '历史记录', icon: 'history' },
     ].filter(item => isElementVisible(document.getElementById(item.id)));
   }
   const items = [];
   const paramsCard = document.getElementById('params-card');
-  if (paramsCard) items.push({ id: 'params-card', label: '计算参数' });
+  if (paramsCard) items.push({ id: 'params-card', label: '计算参数', icon: 'params' });
 
   const smartPanel = document.getElementById('smart-parse-panel');
   if (isElementVisible(smartPanel)) items.push({ id: 'smart-parse-panel', label: '文字识别填充', sub: true });
@@ -2037,10 +1305,10 @@ function getFloatingIndexItems() {
   });
 
   const resultSection = document.getElementById('result-section');
-  if (isElementVisible(resultSection)) items.push({ id: 'result-section', label: '计算结果' });
+  if (isElementVisible(resultSection)) items.push({ id: 'result-section', label: '计算结果', icon: 'result' });
 
   const historyCard = document.getElementById('history-card');
-  if (historyCard) items.push({ id: 'history-card', label: '历史记录' });
+  if (historyCard) items.push({ id: 'history-card', label: '历史记录', icon: 'history' });
 
   return items;
 }
@@ -2052,36 +1320,69 @@ function renderFloatingIndex() {
   floatingIndexItems = getFloatingIndexItems();
   nav.classList.toggle('visible', floatingIndexItems.length > 1);
   listEl.innerHTML = floatingIndexItems.map(item => `
-    <button type="button" class="page-index-btn${item.sub ? ' sub' : ''}" data-target="${item.id}" onclick="scrollToIndexSection('${item.id}')">${item.label}</button>
+    <button type="button" class="page-index-btn${item.sub ? ' sub' : ''}" data-target="${item.id}" onclick="scrollToIndexSection('${item.id}')">${item.icon ? `<svg class="calc-glyph" aria-hidden="true"><use href="#calc-${item.icon}"/></svg>` : ''}${item.label}</button>
   `).join('');
   updateFloatingIndexActive();
 }
 
+function revealCalculation(target) {
+  requestedSection = target.id;
+  const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+  target.scrollIntoView({ behavior, block: 'start' });
+  updateFloatingIndexActive();
+}
+
+// Two sections can share a row, or share the last reachable scroll position.
+let requestedSection;
 function scrollToIndexSection(id) {
   const target = document.getElementById(id);
   if (!target) return;
-  const topGap = window.matchMedia('(max-width: 1380px)').matches ? 112 : 64;
-  const top = target.getBoundingClientRect().top + window.scrollY - topGap;
-  window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  revealCalculation(target);
 }
 
 function updateFloatingIndexActive() {
-  const buttons = document.querySelectorAll('.page-index-btn');
-  if (!buttons.length) return;
-  const topGap = window.matchMedia('(max-width: 1380px)').matches ? 122 : 82;
-  let activeId = floatingIndexItems[0] && floatingIndexItems[0].id;
-  floatingIndexItems.forEach(item => {
-    const el = document.getElementById(item.id);
-    if (!el || !isElementVisible(el)) return;
-    if (el.getBoundingClientRect().top <= topGap) activeId = item.id;
-  });
-  buttons.forEach(btn => btn.classList.toggle('active', btn.dataset.target === activeId));
+  const index = document.getElementById('page-index-list');
+  if (!index.children.length) return;
+  const first = document.getElementById(floatingIndexItems[0].id);
+  const gap = parseFloat(getComputedStyle(first).scrollMarginTop);
+  const maxScroll = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+  let activeId = first.id;
+  let closest = -Infinity;
+  for (const {id} of floatingIndexItems) {
+    const top = document.getElementById(id).getBoundingClientRect().top;
+    const goal = Math.min(maxScroll, Math.max(0, top + scrollY - gap));
+    if (id === requestedSection && Math.abs(goal - scrollY) <= 2) {
+      activeId = id;
+      break;
+    }
+    if (top <= gap + 12 && top > closest) {
+      activeId = id;
+      closest = top;
+    }
+  }
+  const previous = index.querySelector('.active');
+  if (previous?.dataset.target === activeId) return;
+  previous?.classList.remove('active');
+  previous?.removeAttribute('aria-current');
+  const current = index.querySelector(`[data-target="${activeId}"]`);
+  current.classList.add('active');
+  current.setAttribute('aria-current', 'location');
+  const bounds = current.getBoundingClientRect();
+  const viewport = index.getBoundingClientRect();
+  if (bounds.left < viewport.left || bounds.right > viewport.right) index.scrollLeft += bounds.left - viewport.left;
+  if (bounds.top < viewport.top || bounds.bottom > viewport.bottom) index.scrollTop += bounds.top - viewport.top;
 }
 
 window.addEventListener('scroll', updateFloatingIndexActive, { passive: true });
-window.addEventListener('resize', () => {
-  renderFloatingIndex();
-  updateFloatingIndexActive();
+window.addEventListener('resize', updateFloatingIndexActive);
+document.querySelector('.tool-tabs').addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+  const next = tabs.indexOf(event.target) + (event.key === 'ArrowLeft' ? -1 : 1);
+  const target = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) : tabs[(next + tabs.length) % tabs.length];
+  event.preventDefault();
+  target.click();
+  target.focus({preventScroll: true});
 });
 
 function getTodayStr() {
@@ -2352,12 +1653,30 @@ function renderResult(allSegResults, principal, totalInterest, totalWithPrincipa
   });
   let descText = `共 ${segCount} 个利率区间：${descParts.join('；')}，共 ${totalDays} 天`;
   const delayedRows = allSegResults.flatMap(result => result.rows.filter(row => row.isDelayedInterest));
+  let delayedNote = '';
   if (delayedRows.length > 0) {
     const delayedStart = delayedRows.map(row => row.startDate).sort()[0];
     const delayedEnd = delayedRows.map(row => row.endDate).sort().reverse()[0];
-    descText += `；已附加迟延履行期间的债务利息（${delayedStart}~${delayedEnd}，每日万分之一点七五）`;
+    delayedNote = `已附加迟延履行期间的债务利息（${delayedStart}~${delayedEnd}，每日万分之一点七五）`;
+    descText += '；' + delayedNote;
   }
-  document.getElementById('result-desc').textContent = descText;
+  // Keep the memo's summary line stable while displaying each period separately.
+  const description = document.getElementById('result-desc');
+  description.replaceChildren();
+  const count = document.createElement('strong');
+  count.textContent = `${segCount} 个利率区间 · 共 ${totalDays} 天`;
+  description.append(count);
+  for (const {seg, segIndex} of allSegResults) {
+    const line = document.createElement('div');
+    const rate = seg.mode === 'lpr' ? formatLprRateText(seg, true) : `固定利率 ${seg.fixedRate}%`;
+    line.textContent = `${segCount > 1 ? '区间 ' + segIndex + '　' : ''}${seg.startDate} 至 ${seg.endDate}　基数 ${fmtNum(seg.resolvedPrincipal || principal)} 元　${rate}`;
+    description.append(line);
+  }
+  if (delayedRows.length) {
+    const extra = document.createElement('div');
+    extra.textContent = delayedNote;
+    description.append(extra);
+  }
 
   // tbody - 多段分组展示
   const tbody = document.getElementById('result-tbody');
@@ -2381,13 +1700,13 @@ function renderResult(allSegResults, principal, totalInterest, totalWithPrincipa
     // 数据行
     tbodyHtml += rows.map(r => `
       <tr class="${r.isDelayedInterest ? 'delayed-interest-row' : ''}">
-        <td>${fmtNum(r.principal)}${r.isDelayedInterest ? '<span class="delayed-interest-badge">迟延履行利息</span>' : ''}</td>
-        <td>${formatDateCN(r.startDate)}</td>
-        <td>${formatDateCN(r.endDate)}</td>
-        <td>${r.annualRate.toFixed(2)}%</td>
-        <td>${r.dailyRate.toFixed(5)}%</td>
-        <td>${r.days}</td>
-        <td>${fmtNum(r.interest)}</td>
+        <td data-label="计算基数（元）">${fmtNum(r.principal)}${r.isDelayedInterest ? '<span class="delayed-interest-badge">迟延履行利息</span>' : ''}</td>
+        <td data-label="起息日">${formatDateCN(r.startDate)}</td>
+        <td data-label="止息日">${formatDateCN(r.endDate)}</td>
+        <td data-label="年利率">${r.annualRate.toFixed(2)}%</td>
+        <td data-label="折算日利率">${r.dailyRate.toFixed(5)}%</td>
+        <td data-label="天数">${r.days}</td>
+        <td data-label="利息（元）">${fmtNum(r.interest)}</td>
       </tr>
     `).join('');
 
@@ -2409,12 +1728,12 @@ function renderResult(allSegResults, principal, totalInterest, totalWithPrincipa
   document.getElementById('result-tfoot').innerHTML = `
     <tr class="tfoot-row">
       <td colspan="5" style="text-align:right">利息总计（暂计至${endDateCN}）</td>
-      <td style="color:#374151">${totalDays} 天</td>
+      <td>${totalDays} 天</td>
       <td>${fmtNum(totalInterest)}</td>
     </tr>
     <tr class="tfoot-principal-row">
       <td colspan="5" style="text-align:right">本息总计（暂计至${endDateCN}）</td>
-      <td style="color:#374151">—</td>
+      <td>—</td>
       <td>${fmtNum(totalWithPrincipal)}</td>
     </tr>
   `;
@@ -2438,7 +1757,7 @@ function renderResult(allSegResults, principal, totalInterest, totalWithPrincipa
   window.setCalculatorMemoSnapshot?.('interest', params, details);
   document.getElementById('result-section').style.display = 'block';
   renderFloatingIndex();
-  if (shouldScroll) document.getElementById('result-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (shouldScroll) revealCalculation(document.getElementById('result-section'));
 }
 
 function fmtNum(n) {
@@ -2496,39 +1815,34 @@ function updatePrincipalChinese(val) {
   el.dataset.copy = txt;
 }
 
-async function copyPrincipalChinese() {
-  const el = document.getElementById('principalChinese');
-  if (!el || !el.dataset.copy) return;
-  try {
-    await navigator.clipboard.writeText(el.dataset.copy);
-    const orig = el.textContent;
-    el.textContent = '已复制 ✓';
-    el.style.color = '#c41e3a';
-    setTimeout(() => { el.textContent = orig; el.style.color = ''; }, 1500);
-  } catch(e) {}
+let feedbackTimer;
+function showCalculatorFeedback(message) {
+  const status = document.getElementById('calculator-feedback');
+  clearTimeout(feedbackTimer);
+  status.textContent = message;
+  status.hidden = false;
+  feedbackTimer = setTimeout(() => { status.hidden = true; }, 2400);
 }
 
 async function copyAmount(el) {
-  const val = el.dataset.value;
-  if (!val) return;
+  const value = el.dataset.copy ?? el.dataset.value;
+  if (!value) return;
   try {
-    await navigator.clipboard.writeText(val);
-    const orig = el.innerHTML;
-    el.textContent = '已复制 ✓';
-    el.style.color = '#16a34a';
-    setTimeout(() => { el.innerHTML = orig; el.style.color = ''; }, 1500);
-  } catch(e) {
+    await navigator.clipboard.writeText(value);
+    showCalculatorFeedback(el.dataset.copy ? '已复制大写金额' : '已复制金额');
+  } catch {
     const range = document.createRange();
-    range.selectNode(el);
+    range.selectNodeContents(el);
     window.getSelection().removeAllRanges();
     window.getSelection().addRange(range);
+    showCalculatorFeedback('无法自动复制，请手动复制所选内容');
   }
 }
 
 /* ═══════════════════════════════════════════════
    Excel 生成（多段支持）
 ═══════════════════════════════════════════════ */
-function loadExcelJS(cb) {
+function loadExcelJS(cb, onError) {
   if (window.ExcelJS) { cb(); return; }
   const s = document.createElement('script');
   s.src = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
@@ -2537,7 +1851,7 @@ function loadExcelJS(cb) {
     const s2 = document.createElement('script');
     s2.src = 'https://unpkg.com/exceljs@4.4.0/dist/exceljs.min.js';
     s2.onload = cb;
-    s2.onerror = () => alert('加载 Excel 组件失败，请检查网络连接后重试');
+    s2.onerror = onError;
     document.head.appendChild(s2);
   };
   document.head.appendChild(s);
@@ -2546,20 +1860,24 @@ function loadExcelJS(cb) {
 function downloadExcel() {
   const allSegResults = window._lastSegResults;
   if (!allSegResults || allSegResults.length === 0) {
-    alert('请先点击"计算"按钮生成明细表，再下载 Excel');
+    showCalculatorFeedback('请先点击"计算"按钮生成明细表，再下载 Excel');
     return;
   }
   const btn = document.querySelector('.copy-bar .btn-success');
-  if (btn) { btn.disabled = true; btn.textContent = '生成中...'; }
-  loadExcelJS(function() {
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = '正在生成…';
+  function restore() {
+    btn.disabled = false;
+    btn.innerHTML = original;
+  }
+  loadExcelJS(() => {
     _generateAndDownloadExcel()
-      .catch(e => { console.error(e); alert('生成 Excel 时出错：' + e.message); })
-      .finally(() => {
-        if (btn) {
-          btn.disabled = false;
-          btn.innerHTML = '<svg width="15" height="15" viewBox="0 0 15 15" fill="none"><path d="M7.5 1v9M4.5 7l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 11v1.5A1.5 1.5 0 003.5 14h8a1.5 1.5 0 001.5-1.5V11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg> 下载 Excel 明细表（含公式）';
-        }
-      });
+      .catch(e => { console.error(e); showCalculatorFeedback('生成 Excel 时出错：' + e.message); })
+      .finally(restore);
+  }, () => {
+    restore();
+    showCalculatorFeedback('加载 Excel 组件失败，请检查网络连接后重试');
   });
 }
 
@@ -2931,8 +2249,8 @@ function toggleHistoryPinned(id) {
   renderHistoryList();
 }
 
-function clearAllHistory() {
-  if (confirm('确定要清空未保存的历史记录吗？已保存的记录将保留。')) {
+async function clearAllHistory() {
+  if (await ApexDownloads.confirmAction('清空历史记录', '已保存的记录将保留。确定清空其余记录吗？', '清空')) {
     const pinned = getHistory().filter(item => item.pinned);
     if (pinned.length > 0) {
       saveHistory(pinned);
@@ -2950,6 +2268,7 @@ function clearHistoryFilter() {
   if (keywordEl) keywordEl.value = '';
   if (startEl) startEl.value = '';
   if (endEl) endEl.value = '';
+  updateDateHints(document.getElementById('history-card'));
   renderHistoryList();
 }
 
@@ -3002,7 +2321,7 @@ function getHistoryClearCutoff(range) {
   return d.getTime();
 }
 
-function clearHistoryByRange() {
+async function clearHistoryByRange() {
   const select = document.getElementById('history-clear-range');
   const range = select ? select.value : 'all';
   const labels = {
@@ -3018,12 +2337,12 @@ function clearHistoryByRange() {
     ? list.filter(item => !item.pinned)
     : list.filter(item => !item.pinned && (Number(item.timestamp) || 0) < cutoff);
   if (toDelete.length === 0) {
-    alert(`没有可清空的${labels[range]}`);
+    showCalculatorFeedback(`没有可清空的${labels[range]}`);
     return;
   }
   const pinnedCount = list.filter(item => item.pinned).length;
   const keepText = pinnedCount ? `，已保存的 ${pinnedCount} 条会保留` : '';
-  if (!confirm(`确定要清空${labels[range]}吗？共 ${toDelete.length} 条${keepText}。`)) return;
+  if (!await ApexDownloads.confirmAction('清空历史记录', `确定要清空${labels[range]}吗？共 ${toDelete.length} 条${keepText}。`, '清空')) return;
   if (range === 'all') {
     const pinned = list.filter(item => item.pinned);
     if (pinned.length > 0) {
@@ -3112,7 +2431,6 @@ function loadHistory(id) {
     window._lastParams = { principal: record.principal, finalPrincipal, segments: record.segments, delayedInterestEnabled: !!record.delayedInterestEnabled, delayedInterestStartDate, delayedInterestEndDate, startDate: record.startDate, endDate: record.endDate };
   }
 
-  document.getElementById('result-section').scrollIntoView({ behavior: 'smooth' });
 }
 
 function renderHistoryList() {
@@ -3122,6 +2440,7 @@ function renderHistoryList() {
     const rateText = getHistoryRateText(h);
     return !keyword || historySearchText(h, rateText).includes(keyword);
   }).sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || ((Number(b.timestamp) || 0) - (Number(a.timestamp) || 0)));
+  document.getElementById('history-count').textContent = list.length;
   const emptyEl = document.getElementById('history-empty');
   const listEl = document.getElementById('history-list');
 
@@ -3150,7 +2469,7 @@ function renderHistoryList() {
     return `
     <div class="history-item${h.pinned ? ' pinned' : ''}" onclick="loadHistory('${h.id}')">
       <div class="history-item-main">
-        <input class="history-note" type="text" value="${escapeHtml(h.note || '')}" placeholder="自定义标题或关键词备忘" onclick="event.stopPropagation()" oninput="updateHistoryNote('${h.id}', this.value)" onchange="renderHistoryList()" />
+        <input class="history-note" aria-label="标题或备注" type="text" value="${escapeHtml(h.note || '')}" placeholder="自定义标题或关键词备忘" onclick="event.stopPropagation()" oninput="updateHistoryNote('${h.id}', this.value)" onchange="if (getHistoryKeyword()) renderHistoryList()" />
         <div class="history-item-title">
           ${h.pinned ? '<span class="history-pin-label">已保存</span>' : ''}
           ${fmtNum2(h.principal)}元 ${rateText} · ${h.startDate} 至 ${h.endDate}
@@ -3206,26 +2525,55 @@ function openLprSettings() {
   editingLpr = lprData.map(d => ({ ...d }));
   renderLprEditTable();
   document.getElementById('lpr-modal').classList.add('open');
+  document.querySelector('#lpr-modal .modal-close').focus();
+  document.querySelector('#lpr-modal .table-wrap').scrollTop = 0;
 }
-function closeLprSettings() { document.getElementById('lpr-modal').classList.remove('open'); }
+function closeLprSettings() {
+  document.getElementById('lpr-modal').classList.remove('open');
+  document.getElementById('lpr-settings').focus({preventScroll: true});
+}
+
+document.getElementById('lpr-modal').addEventListener('keydown', event => {
+  const modal = event.currentTarget;
+  if (document.querySelector('.settings-choices, #apexDatePicker.show')) return;
+  if (event.key === 'Escape') closeLprSettings();
+  if (event.key !== 'Tab') return;
+  const first = modal.querySelector('.modal-close');
+  const last = modal.querySelector('.modal-footer .btn-primary');
+  if ((event.shiftKey && event.target === first) || (!event.shiftKey && event.target === last)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+});
 
 function renderLprEditTable() {
   document.getElementById('lpr-edit-tbody').innerHTML = editingLpr.map((row, i) => `
     <tr>
-      <td><input type="date" value="${row.from}" onchange="editingLpr[${i}].from=this.value" /></td>
-      <td><input type="date" value="${row.to || ''}" placeholder="留空代表至今" onchange="editingLpr[${i}].to=this.value" /></td>
-      <td><select onchange="editingLpr[${i}].kind=this.value">
+      <td><span class="date-control" data-hint="选择日期"><input type="date" aria-label="起始日期" value="${row.from}" onchange="editingLpr[${i}].from=this.value" /></span></td>
+      <td><span class="date-control" data-hint="至今"><input type="date" aria-label="截止日期" value="${row.to || ''}" placeholder="留空代表至今" onchange="editingLpr[${i}].to=this.value" /></span></td>
+      <td><select aria-label="利率标准" onchange="editingLpr[${i}].kind=this.value">
         <option value="benchmark" ${(row.kind || (row.from < LPR_REFORM_DATE ? 'benchmark' : 'lpr')) === 'benchmark' ? 'selected' : ''}>同期贷款基准利率</option>
         <option value="lpr" ${(row.kind || (row.from < LPR_REFORM_DATE ? 'benchmark' : 'lpr')) === 'lpr' ? 'selected' : ''}>一年期 LPR</option>
       </select></td>
-      <td><input type="number" value="${row.rate}" step="0.01" min="0" onchange="editingLpr[${i}].rate=parseFloat(this.value)||0" style="width:90px" /></td>
+      <td><input type="number" aria-label="年利率（%）" value="${row.rate}" step="0.01" min="0" onchange="editingLpr[${i}].rate=parseFloat(this.value)||0" /></td>
       <td><button class="lpr-del-btn" onclick="deleteLprRow(${i})" title="删除" aria-label="删除"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></td>
     </tr>
   `).join('');
+  updateDateHints(document.getElementById('lpr-edit-tbody'));
+  document.getElementById('lpr-error').textContent = '';
 }
 
-function addLprRow() { editingLpr.push({ from: '', to: '', rate: 0, kind: 'lpr' }); renderLprEditTable(); }
-function deleteLprRow(i) { editingLpr.splice(i, 1); renderLprEditTable(); }
+function addLprRow() {
+  editingLpr.push({ from: '', to: '', rate: 0, kind: 'lpr' });
+  renderLprEditTable();
+  document.querySelector('#lpr-edit-tbody tr:last-child input').focus();
+}
+function deleteLprRow(i) {
+  editingLpr.splice(i, 1);
+  renderLprEditTable();
+  const buttons = document.querySelectorAll('.lpr-del-btn');
+  (buttons[i] || buttons[buttons.length - 1] || document.querySelector('.add-lpr-btn')).focus();
+}
 
 function saveLprSettings() {
   const rows = document.querySelectorAll('#lpr-edit-tbody tr');
@@ -3234,17 +2582,22 @@ function saveLprSettings() {
     const kind = tr.querySelector('select').value;
     editingLpr[i] = { from: inputs[0].value, to: inputs[1].value, rate: parseFloat(inputs[2].value) || 0, kind };
   });
-  if (editingLpr.find(r => !r.from || r.rate <= 0)) { alert('请确保每行都填写了起始日期且利率大于0'); return; }
+  const invalid = editingLpr.findIndex(r => !r.from || r.rate <= 0);
+  if (invalid >= 0) {
+    document.getElementById('lpr-error').textContent = `第 ${invalid + 1} 行需要填写起始日期和大于 0 的年利率。`;
+    rows[invalid].querySelector(editingLpr[invalid].from ? '[type="number"]' : '[type="date"]').focus();
+    return;
+  }
   editingLpr.sort((a, b) => a.from.localeCompare(b.from));
   lprData = editingLpr;
   localStorage.setItem('lpr_data', JSON.stringify(lprData));
   localStorage.setItem('lpr_data_version', LPR_DATA_VERSION);
   closeLprSettings();
-  alert('贷款基准利率及 LPR 数据已保存');
+  showCalculatorFeedback('贷款基准利率及 LPR 数据已保存');
 }
 
-function resetLprData() {
-  if (!confirm('确定要恢复为默认的贷款基准利率及 LPR 数据吗？')) return;
+async function resetLprData() {
+  if (!await ApexDownloads.confirmAction('恢复默认利率', '将表格恢复为默认的贷款基准利率和 LPR 数据，保存后生效。', '恢复默认')) return;
   editingLpr = DEFAULT_LPR.map(row => ({ ...row, kind: row.kind || (row.from < LPR_REFORM_DATE ? 'benchmark' : 'lpr') }));
   renderLprEditTable();
 }
@@ -3254,7 +2607,7 @@ document.getElementById('lpr-modal').addEventListener('click', function(e) {
 });
 </script>
 <script src="/static/search-shortcut.js?v=2"></script>
-<script src="/static/fee-calculator.js?v=15"></script>
+<script src="/static/fee-calculator.js?v=2026123001"></script>
 <script src="/static/calculator-memos.js?v=2"></script>
 </body>
 </html>

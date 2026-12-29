@@ -6,6 +6,11 @@ const MAX_BYTES=96*1024**2;
 const MAX_FACE=24*1024**2;
 const quoted=name=>'"'+CSS.escape(name)+'"';
 const fontStack=names=>[...names].map(quoted).join(', ');
+// These arrays are private fetch results. Neither the catalogue nor the
+// renderer writes to them. Embedded files and caller-owned arrays never
+// qualify, even if they provide a matching family, id or hash.
+const ownedFontData=new WeakSet();
+export const isLocalFontData=bytes=>ownedFontData.has(bytes);
 
 export function localFonts(fonts,request,digest,article=false){
   const families=new Map(),lookup=new Map();
@@ -24,28 +29,79 @@ export function localFonts(fonts,request,digest,article=false){
     }
   }
 
-  const cache=new Map(),fallback=new Set();
+  const cache=new Map(),fallback=new Set(),hashes=new Map();
   let refresh;
   let used=0;
-  async function load(face,limit){
+  // Several weights/faces of a TTC can resolve to the same file. Share only
+  // the file data, never the face index, request, or admission checks.
+  const collections=new Map();
+  const describe=(face,bytes,hash)=>({
+    request:{family:face.family,style:face.style||'normal',weight:face.weight},
+    id:'face'+face.i,faceIndex:face.faceIndex||0,bytes,hash
+  });
+  function cachedFace(face,limit,reserve){
+    const id=face.i;
+    const entry=cache.get(id);
+    if(face.localOnly||entry===null)return;
+    const source=entry?.buffer?.deref();
+    if(source)return source;
+    if(entry?.pending)return entry.pending;
+    const resident=entry&&collections.get(entry.hash)?.deref();
+    if(resident){
+      const result=describe(face,resident,entry.hash);
+      entry.buffer=new WeakRef(result);
+      return result;
+    }
+    if(!entry&&(cache.size>=(reserve?47:48)||used>=limit))return;
+    const pending=load(face,limit,entry).then(result=>{
+      if(!result){cache.set(id,entry||null);return}
+      if(typeof WeakRef==='function'&&result.bytes.length>=1024**2){
+        cache.set(id,{buffer:new WeakRef(result),size:result.bytes.length,hash:result.hash});
+      }
+      return result;
+    });
+    cache.set(id,{pending});
+    return pending;
+  }
+  async function load(face,limit,entry){
     try{
       const response=await request(face.i);
-      if(used+Number(response.headers.get('Content-Length'))>limit){
+      const exceeds=size=>entry?size>entry.size:used+size>limit;
+      if(exceeds(Number(response.headers.get('Content-Length')))){
         await response.body?.cancel();
         return;
       }
-      const bytes=new Uint8Array(await response.arrayBuffer());
-      if(used+bytes.length>limit)return;
+      let bytes=new Uint8Array(await response.arrayBuffer());
+      if(exceeds(bytes.length))return;
       const hash='sha256:'+await digest(bytes);
-      if(used+bytes.length>limit)return;
-      used+=bytes.length;
-      return {request:{family:face.family,style:face.style||'normal',weight:face.weight},
-        id:'face'+face.i,faceIndex:face.faceIndex||0,bytes,hash};
+      if(exceeds(bytes.length))return;
+      if(entry&&entry.hash!==hash)return;
+      if(!entry)used+=bytes.length;
+      hashes.set(face.i,hash);
+      if(typeof WeakRef==='function'){
+        const shared=collections.get(hash)?.deref();
+        if(shared?.length===bytes.length)bytes=shared;
+        else collections.set(hash,new WeakRef(bytes));
+      }
+      ownedFontData.add(bytes);
+      return describe(face,bytes,hash);
     }catch(error){
       // The file may have been removed since enumeration. The browser can still
       // resolve an installed face by name, and the editor reports substitutions.
       console.warn('未能读取本机字体',face.family,error);
     }
+  }
+  function closestFace(row,weight,style){
+    const rank=f=>Math.abs(f.weight-weight)+((f.style||'normal')===style?0:1000);
+    return row.faces.reduce((a,b)=>rank(a)<=rank(b)?a:b);
+  }
+  // A family name alone cannot distinguish a loaded typeface from a fallback.
+  // Reuse the file hashes already computed for shaping, including TTC face indices.
+  function paperFace(name,bold,italic){
+    const row=name&&lookup.get(key(name));
+    if(!row)return null;
+    const face=closestFace(row,bold?700:400,italic?'italic':'normal');
+    return [face.family,face.faceIndex||0,hashes.get(face.i)||'local',fallback.has(row)];
   }
   async function resolve({families:names,faces,signal}){
     const sources=new Set(),substitutions=[];
@@ -54,17 +110,12 @@ export function localFonts(fonts,request,digest,article=false){
       if(signal?.aborted)return;
       const row=lookup.get(key(from.family));
       if(!row)continue;
-      const rank=f=>Math.abs(f.weight-from.weight)+((f.style||'normal')===from.style?0:1000);
-      const face=row.faces.reduce((a,b)=>rank(a)<=rank(b)?a:b);
+      const face=closestFace(row,from.weight,from.style);
       // Leave room for a new face chosen after opening a large, mixed-font article.
       const reserve=article&&!row.chosen;
       const limit=reserve?MAX_BYTES-MAX_FACE:MAX_BYTES;
-      if(!face.localOnly&&!cache.has(face.i)&&cache.size<(reserve?47:48)&&used<limit){
-        cache.set(face.i,load(face,limit));
-      }
-      const source=await cache.get(face.i);
+      const source=await cachedFace(face,limit,reserve);
       if(!source){
-        if(cache.has(face.i))cache.set(face.i,null);
         if(!fallback.has(row)){
           fallback.add(row);
           refresh?.(row);
@@ -85,16 +136,17 @@ export function localFonts(fonts,request,digest,article=false){
   }
 
   function attach(editor,mount,fail){
-    if(!families.size)return;
     const items=[...families.values()].map(({family,names})=>{
       const label=[...names].find(chinese)||family;
       const alt=family!==label?family:[...names].find(n=>!chinese(n)&&n!==label);
       return {family,label,alt,search:[...names].map(key)};
     });
-    // Keep standard and document-only options from the packaged toolbar.
+    // Even without a local inventory, route the standard and document-only
+    // fonts through the same menu so its search box owns keyboard focus.
     for(const family of editor.getAvailableFonts()){
       if(!lookup.has(key(family)))items.push({family,label:family,search:[key(family)]});
     }
+    if(!items.length)return;
     const common=['宋体','宋体-简','仿宋','仿宋_GB2312','楷体','黑体','华文中宋','苹方-简','微软雅黑','等线'];
     const rank=new Map(common.map((family,index)=>[family,index]));
     const collator=new Intl.Collator('zh-CN');
@@ -109,28 +161,33 @@ export function localFonts(fonts,request,digest,article=false){
         for(const face of row.faces)if(cache.get(face.i)===null)cache.delete(face.i);
       }
     });
+    if(!families.size)return menu;
     const display=localDisplay(mount.querySelector('.docx-editor__scroll-container'),lookup,fallback,fail);
     refresh=display.refresh;
     fallback.forEach(refresh);
     return ()=>{refresh=null;display.stop();menu()};
   }
-  return {resolve,attach};
+  function applyPaperFonts(root){
+    if(fallback.size)for(const node of root.querySelectorAll('.layout-run-text'))displayFont(node,lookup,fallback);
+  }
+  return {resolve,attach,applyPaperFonts,paperFace};
 }
 
 // For large system collections and unavailable files, the renderer sometimes
 // puts unrelated embedded substitutes *before* the requested family. Restore
 // the installed family and its aliases for display only, never in the document.
+function displayFont(node,lookup,fallback){
+  const stack=node.style.fontFamily;
+  if(!stack.startsWith('docx-embedded-'))return;
+  const family=stack.split(',').map(n=>n.trim().replace(/^["']|["']$/g,''))
+    .find(n=>!n.startsWith('docx-embedded-'));
+  const row=family&&lookup.get(key(family));
+  if(!fallback.has(row))return;
+  node.style.fontFamily=fontStack(row.names)+', '+stack;
+}
 function localDisplay(mount,lookup,fallback,fail){
   const selector='.layout-run-text';
-  function update(node){
-    const stack=node.style.fontFamily;
-    if(!stack.startsWith('docx-embedded-'))return;
-    const family=stack.split(',').map(n=>n.trim().replace(/^["']|["']$/g,''))
-      .find(n=>!n.startsWith('docx-embedded-'));
-    const row=family&&lookup.get(key(family));
-    if(!fallback.has(row))return;
-    node.style.fontFamily=fontStack(row.names)+', '+stack;
-  }
+  const update=node=>displayFont(node,lookup,fallback);
   const observer=new MutationObserver(records=>{
     for(const record of records){
       if(record.type==='attributes'){
@@ -263,7 +320,7 @@ function attachMenu(editor,mount,fail,items,lookup,article,choose){
   }
   input.oninput=search;
   input.onkeydown=e=>{
-    if(e.isComposing)return;
+    if(e.isComposing||e.keyCode===229)return;
     if(e.key==='Escape')close(true);
     else if(e.key==='Enter')select(rows[active]?.family);
     else if(['ArrowDown','ArrowUp'].includes(e.key)&&rows.length){

@@ -247,6 +247,7 @@ async function initApp() {
   settingsOverlay?.addEventListener('input', saveSettingsReloadState);
   settingsOverlay?.querySelector('.settings-modal-body')?.addEventListener('scroll', saveSettingsReloadState, { passive: true });
   window.addEventListener('pagehide', () => {
+    saveEditorReloadState();
     saveTabsState();
     flushAllArticleReadPositions();
   });
@@ -614,25 +615,102 @@ async function initApp() {
 }
 
 function initMobileZoomLock() {
-  if (window.__legalKbMobileZoomLocked) return;
-  window.__legalKbMobileZoomLocked = true;
-
-  const preventZoomGesture = (e) => {
+  // A frame's events do not bubble to its parent. Cover existing and future
+  // same-origin documents without polling or observing document mutations.
+  // Cancel only the browser default after the local canvas has handled it.
+  function preventBrowserZoom(e) {
+    if (e.defaultPrevented || !e.cancelable) return;
+    if (e.type === 'wheel' && !e.ctrlKey && !e.metaKey) return;
+    if (e.type === 'keydown' && ((!e.ctrlKey && !e.metaKey) || e.altKey || e.isComposing ||
+        !['+', '=', '-', '0'].includes(e.key))) return;
+    if (e.type === 'touchmove' && !(e.touches?.length > 1)) return;
     e.preventDefault();
-  };
-
-  ['gesturestart', 'gesturechange', 'gestureend'].forEach(eventName => {
-    document.addEventListener(eventName, preventZoomGesture, { passive: false });
-  });
-
-  document.addEventListener('touchmove', (e) => {
-    if (e.touches && e.touches.length > 1) {
-      e.preventDefault();
+  }
+  function bindFrame(frame) {
+    // WebKit logs a security violation even when reading contentDocument
+    // merely returns null. Never probe an opaque or external workspace.
+    if (frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-same-origin')) return;
+    const src = frame.src;
+    if (!frame.hasAttribute('srcdoc') && src && !src.startsWith('about:blank')) {
+      try { if (new URL(src, frame.baseURI).origin !== location.origin) return; }
+      catch (_) { return; }
     }
-  }, { passive: false });
+    // A same-origin URL may have redirected or started another navigation.
+    try {
+      const child = frame.contentDocument;
+      if (child) bind(child);
+    } catch (error) {
+      if (error.name !== 'SecurityError') throw error;
+    }
+  }
+  function onLoad(e) {
+    if (e.target.localName === 'iframe') bindFrame(e.target);
+  }
+  function bind(doc) {
+    if (doc.__legalKbMobileZoomLocked) return;
+    doc.__legalKbMobileZoomLocked = true;
+    for (const type of ['wheel', 'keydown', 'gesturestart', 'gesturechange', 'gestureend', 'touchmove']) {
+      doc.addEventListener(type, preventBrowserZoom, { passive: false });
+    }
+    doc.addEventListener('load', onLoad, true);
+    doc.querySelectorAll('iframe').forEach(bindFrame);
+  }
+  bind(document);
 }
 
 const WORKSPACE_RELOAD_KEY = 'legal_kb_tabs';
+const EDITOR_RELOAD_KEY = 'stella.editor.reload.v1';
+
+// Only the foreground editor resumes on reload in this window. Never put
+// Word content, names or file paths in the cross-window workspace snapshot.
+function saveEditorReloadState() {
+  try {
+    sessionStorage.removeItem(EDITOR_RELOAD_KEY);
+    const active = tabState.tabs.find(t => t.id === tabState.activeTabId);
+    const taskTab = active?.type === TAB_TYPES.DOCUMENT_EDITOR;
+    const scope = taskTab ? $(active.id) : $('edit-body-modal');
+    if (!taskTab && !scope?.classList.contains('open')) return;
+    const frame = scope?.querySelector('iframe[data-stella-editor]:not([hidden])');
+    const editor = frame?.stellaDocument?.reloadState?.();
+    if (!editor || !(taskTab ? editor.task : editor.articleId)) return;
+    const tabId = taskTab ? active.data.returnTabId : tabState.activeTabId;
+    sessionStorage.setItem(EDITOR_RELOAD_KEY, JSON.stringify({
+      ...editor, detail: !taskTab && _bodyEditorReturnContext?.type === 'detail',
+      tabId: tabState.tabs.some(t => t.id === tabId) ? tabId : 'main',
+      reload: new URL(location.href).searchParams.get('reload')
+    }));
+  } catch (error) { console.warn('无法保存编辑位置', error.name); }
+}
+
+function takeEditorReloadState() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(EDITOR_RELOAD_KEY) || 'null');
+    sessionStorage.removeItem(EDITOR_RELOAD_KEY);
+    if (!saved) return;
+    const nav = performance.getEntriesByType?.('navigation')?.[0];
+    const reload = new URL(location.href).searchParams.get('reload');
+    if (!nav || nav.type === 'reload' || (reload && saved.reload !== reload)) return saved;
+  } catch (_) { /* Session storage can be unavailable. Restore the reader instead. */ }
+}
+
+// WKWebView's menu and automatic refresh can bypass beforeunload. A local
+// file has no reopenable handle. Never silently discard it or a background edit.
+window.stellaPrepareEditorReload = function () {
+  for (const frame of document.querySelectorAll('iframe[data-stella-editor]')) {
+    const host = frame.stellaDocument;
+    if (!host) continue;
+    if (!host.article && !host.taskDraft) {
+      showToast('外部文稿仅在当前窗口保留，请先导出并关闭文稿再刷新。', 'warning');
+      return false;
+    }
+    if (host.canReload?.() === false) {
+      showToast('编辑器有未保存的更改或操作尚未完成，请先保存或处理后再刷新。', 'warning');
+      return false;
+    }
+  }
+  saveEditorReloadState();
+  return true;
+};
 
 // The reader reloads by ID through the online/offline article adapter. Keep
 // the full object on the live tab only, including when reading older snapshots.
@@ -645,7 +723,7 @@ function workspaceTabSnapshot(tab) {
 function saveTabsState() {
   let snapshot;
   try {
-    // A document cannot be restored without its in-memory editing session.
+    // Task versions are reopened separately in the same window only.
     const active = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
     snapshot = JSON.stringify({
       tabs: tabState.tabs.filter(tab => tab.type !== TAB_TYPES.DOCUMENT_EDITOR).map(workspaceTabSnapshot),
@@ -684,6 +762,7 @@ function readSavedTabsState() {
 
 function restoreTabsState(launchWorkspace = '') {
   try {
+    const editor = takeEditorReloadState();
     const state = readSavedTabsState();
     if (!state) return false;
     const activeLegacyResearch = state.tabs.find(tab => tab?.id === state.activeTabId && tab.type === TAB_TYPES.RESEARCH_PROJECTS);
@@ -732,9 +811,10 @@ function restoreTabsState(launchWorkspace = '') {
       .filter(tab => tab.type === TAB_TYPES.LEGAL_KNOWLEDGE && Number(tab.data?.claimId || 0) > 0)
       .forEach(tab => updateLegalKnowledgeTabTitle(tab.id, tab.data.claimId));
     
+    const editorReload = !launchWorkspace && editor?.tabId === tabState.activeTabId ? editor : null;
     if (tabState.activeTabId !== 'main') {
       const activeTab = restoredTabs.find(tab => tab.id === tabState.activeTabId);
-      if (activeTab) createTabPage(activeTab, null, { restored: true });
+      if (activeTab) createTabPage(activeTab, null, { restored: true, editorReload });
     } else {
       const mainPage = $('tab-page-main');
       if (mainPage) mainPage.classList.add('active');
@@ -743,6 +823,8 @@ function restoreTabsState(launchWorkspace = '') {
     // 切换到活动标签页
     const restoreSidebar = !launchWorkspace || tabState.activeTabId === state.activeTabId;
     switchTab(tabState.activeTabId, { sidebarState: restoreSidebar ? state.sidebarState : undefined });
+    if (editorReload?.task) restoreDocumentEditorTab(editorReload);
+    else if (editorReload?.detail && !shouldUseTabbedArticleReader()) restoreDetailEditor(editorReload);
     if (activeLegacyResearch && !launchWorkspace) {
       const caseId = Number(activeLegacyResearch.data?.caseId || 0);
       setTimeout(() => openCaseWorkflowsTab(caseId, '', 'research'), 0);
