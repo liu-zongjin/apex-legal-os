@@ -1,4 +1,5 @@
 """Exercise the updater's state machine with real Swift on macOS."""
+import hashlib
 import os
 import plistlib
 import shutil
@@ -76,15 +77,23 @@ ApplicationUpdates.exercise()
             (app / 'Info.plist').write_bytes(plistlib.dumps(info))
             (app / 'MacOS/SourceUpdateHelper').touch(mode=0o700)
             shutil.copy(ROOT / 'scripts/macos/source_repair.py', app / 'Resources')
-            write_catalog(app / 'Resources' / CATALOG, root, '/usr/bin/git', [revision])
+            catalog = app / 'Resources' / CATALOG
+            write_catalog(catalog, root, '/usr/bin/git', [revision])
             (root / '.git').rename(base / 'original')
             self.assertIn('缺少 Git 仓库信息 true', check())
             self.assertFalse((root / '.git').exists())
+            self.assertIn('版本清单校验失败', check('repair'))
+            self.assertFalse((root / '.git').exists())
+            info['StellaSourceCatalogDigest'] = hashlib.sha256(catalog.read_bytes()).hexdigest()
+            (app / 'Info.plist').write_bytes(plistlib.dumps(info))
             self.assertIn('额外文件', check('repair'))
             (root / 'change').unlink()
             self.assertIn('已恢复本地版本记录', check('repair'))
             self.assertEqual(git('rev-parse', 'HEAD'), revision)
             self.assertIn('已是最新稳定版本', check())
+            info['StellaSourceRevision'] = '0' * 40
+            (app / 'Info.plist').write_bytes(plistlib.dumps(info))
+            self.assertIn('应用构建版本与本地源码不一致', check())
 
     def test_stage_exit_and_pipe_completion_order(self):
         with tempfile.TemporaryDirectory() as folder:

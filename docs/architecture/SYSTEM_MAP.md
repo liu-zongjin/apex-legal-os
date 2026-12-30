@@ -503,8 +503,19 @@ An explicit Mac repair can rebuild an absent .git from a bundled commit
 and file list, or from a catalog of public commits for older installations.
 Only one matching tree is allowed. Verify modes, bytes, commit, index and
 clean status before exclusive attachment. Background checks never write it.
+Both updaters stage detached checkouts with independent Git objects. The
+Mac installer also isolates a newly staged worktree from a legacy updater
+before creating its environment. Only a fresh, verified candidate qualifies.
+The Mac menu and helper compare the recorded build commit against local HEAD.
 Windows validates the source root and unchanged commit before installing or
-switching shortcuts. Both updaters can skip releases after checking ancestry.
+switching shortcuts. A managed installation saves a checkout-specific receipt
+in its virtual environment with the original commit, Git tree listing, line
+ending policy and a digest of checked-out bytes. If .git is absent, an
+authenticated status check may offer repair. A separate same-origin POST
+confirms that revision, revalidates the desktop shortcut and uses the shared
+offline rebuild in scripts/macos/source_repair.py. It never requests a stop
+or authorizes an update. The browser checks stable again after repair.
+Both updaters can skip releases after checking ancestry.
 On macOS the updater passes the existing virtual environment's base Python to
 the candidate, even when Finder supplies a minimal PATH; initial source checks
 also validate Python 3.12 in common user and system installation locations.

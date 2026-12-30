@@ -14,7 +14,7 @@ func sourceRequestUpdateTermination() {
 // Developer and modified checkouts are never replaced automatically.
 final class ApplicationUpdates: NSObject {
     static let shared = ApplicationUpdates()
-    private let updatePrompt = "请根据 https://github.com/liu-zongjin/apex-legal-os 中 docs/MACOS_SOURCE_DEPLOYMENT.md 的源码更新步骤，检查此 Mac 上的 Stella 源码版。请先检查 Git、现有源码目录和 GitHub 连通性，保留旧源码、案件、附件、数据库和设置。验证新版能正常打开、读取原有资料并退出，失败时保留旧入口并说明具体原因。"
+    private let updatePrompt = "请按 https://github.com/liu-zongjin/apex-legal-os/blob/stella-stable/docs/MACOS_SOURCE_DEPLOYMENT.md 检查正在运行的 Stella 源码版、Dock 入口、应用构建提交和对应源码的 .git。保留旧源码、案件、附件、数据库和设置。无法核实时在新目录完整克隆 stella-stable，勿用 ZIP 或直接 git init。请从常用入口重开，核对原资料并再次点击检查更新。失败时保留原安装并说明原因。"
     private let lastCheckKey = "StellaSourceStableLastCheck"
     private var checking = false
     private var manualRequested = false
@@ -199,6 +199,10 @@ final class ApplicationUpdates: NSObject {
                               revision: nil, offerInstructions: true, canRepair: true)
             }
             return problem(check.title ?? "无法确认本地源码版本", check.detail ?? "请保留原安装并检查 Git 与源码。")
+        }
+        if let built = Bundle.main.object(forInfoDictionaryKey: "StellaSourceRevision") as? String,
+           built != current {
+            return problem("应用构建版本与本地源码不一致", "请核对正在运行的应用、Dock 入口和对应源码，保留原安装。")
         }
         func git(_ arguments: [String], timeout: TimeInterval) -> String? {
             run(executable, ["-c", "core.hooksPath=/dev/null"] + arguments, timeout: timeout)

@@ -4,6 +4,7 @@ on:
     branches: [main, 'feature/source-*', 'fix/windows-source-*', 'fix/windows-update-*']
     paths:
       - scripts/windows/**
+      - scripts/macos/source_repair.py
       - backend/case_folder_native.py
       - backend/case_folder_recovery.py
       - backend/case_automation.py
@@ -33,6 +34,7 @@ on:
   pull_request:
     paths:
       - scripts/windows/**
+      - scripts/macos/source_repair.py
       - backend/case_folder_native.py
       - backend/case_folder_recovery.py
       - backend/case_automation.py

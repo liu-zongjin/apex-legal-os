@@ -103,6 +103,7 @@
         "scripts/source-pip-bootstrap.txt",
         "scripts/macos/source-update.py",
         "scripts/macos/source_check.py",
+        "scripts/macos/source_candidate.py",
         "scripts/macos/source_repair.py",
         "scripts/macos/source-update-inspect.py",
         "scripts/macos/source_cleanup.py",
@@ -111,6 +112,7 @@
         "scripts/macos/requirements-source.txt",
         "scripts/macos/source_server.py",
         "scripts/windows/browser_source_updates.py",
+        "scripts/windows/source_recovery.py",
         "scripts/windows/source_profile_backup.py",
         "scripts/windows/source_browser_shortcut.py",
         "scripts/windows/source_storage.py",
@@ -164,6 +166,20 @@
       ],
       "rules": [
         {
+          "id": "source-git-recovery",
+          "when": "安装源码版、从旧版升级、缺少 .git 或从常用入口重新检查更新",
+          "requirement": "核对实际入口、源码根和提交。新版应能脱离下载缓存，恢复缺失记录须经用户确认并逐文件核验，再单独检查稳定版本。",
+          "pitfall": "仅恢复旧版本的一次检查无法证明已切换入口。不能用父目录、就绪记录或远端最新提交替代本地版本，也不能覆盖已有 Git 信息。",
+          "anchors": ["scripts/macos/source_candidate.py#isolate_staged_checkout", "scripts/macos/source_repair.py#rebuild", "scripts/windows/source_recovery.py#restore", "scripts/windows/browser_source_updates.py#repair"],
+          "tests": [
+            "tests/test_macos_one_click_update.py::UpdateFixture::test_first_upgrade_from_a_linked_updater_survives_cache_loss",
+            "tests/test_macos_one_click_update.py::UpdateFixture::test_reuses_private_git_objects_and_only_updates_to_a_descendant",
+            "tests/test_macos_source_progress.py::SourceUpdateProgressTests::test_native_menu_runs_its_bundled_checker_before_network",
+            "tests/test_windows_browser_source_update.py::BrowserUpdateRoutesTests::test_missing_git_requires_explicit_same_entry_repair_then_rechecks_stable",
+            "tests/test_windows_browser_source_update.py::BrowserUpdateRoutesTests::test_repair_preserves_local_edits_foreign_repositories_and_legacy_installs"
+          ]
+        },
+        {
           "id": "source-python-environment",
           "when": "源码版选择 Python、安装依赖、更新候选版本或启动本机服务",
           "requirement": "安装和验证使用 64 位 CPython 3.12。候选版本和正式服务在打开用户数据库前还须核对当前项目的虚拟环境。",
@@ -177,7 +193,7 @@
           ]
         }
       ],
-      "compatibility": "In-app updates use only the promoted stable source ref, while Windows manual updates can explicitly select the official main ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. Both validate an exact descendant; Windows candidates have independent Git metadata so unreferenced caches can be removed. Git failures identify the command, exit code and stderr with URL credentials redacted. Mac and Windows fetches expose progress and bounded retries; Mac uses a per-command HTTP/1.1 fallback, while Windows supports a configurable deadline and bypasses locked caches. Only unreferenced caches without active Git processes are reclaimed. Explicit manual adoption and temporary bootstrap cleanup require source identity, unchanged revision, no extra files or references and no active processes. On each platform, managed installation, startup, menu checks and updates validate the exact Git root and commit. A missing Mac .git can be restored offline only on confirmation, from a unique exact tree and original commit, with exclusive creation. Recovery never assigns the latest remote revision to unidentified files. A lost managed worktree pointer can use a unique private reverse link for read-only checks. Recovery preserves the original directory. The macOS helper reports the latest log activity and verifies disposable-profile startup. A separate update lock serializes preparation while the current app can still use its profile. Backup and switching take the live profile lock and recheck app identity. Both platforms recognize legacy and per-account court browser locations when checking liveness. Mac backups copy only known Chromium links without following them. It passes its existing Python base interpreter to new and older candidate installers when no explicit override is set; initial checks validate Python 3.12 in common installation paths even with a minimal Finder PATH. Exact installed dependency versions are retained. Both installers reuse the pip cache and retry transient download errors. Fresh locked installs prepare a compatible pip for in-process resumption when needed. Dependency conflicts and checksum failures fail immediately. Source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full profile backups precede switching. Windows starts the new service privately, stops and restarts it, validates the real profile including key rows, settings and attachment hashes, and audits cleanup of identifiable transaction artifacts; unknown, modified or referenced sources are retained. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
+      "compatibility": "In-app updates use only the promoted stable source ref, while Windows manual updates can explicitly select the official main ref. Checks are foreground and limited to one attempt per 24 hours except explicit manual checks. Both validate an exact descendant and keep independent Git metadata, including Mac candidates staged by the previous updater. Git failures identify the command, exit code and stderr with URL credentials redacted. Mac and Windows fetches expose progress and bounded retries; Mac uses a per-command HTTP/1.1 fallback, while Windows supports a configurable deadline and bypasses locked caches. Only unreferenced caches without active Git processes are reclaimed. Explicit manual adoption and temporary bootstrap cleanup require source identity, unchanged revision, no extra files or references and no active processes. On each platform, managed installation, startup, menu checks and updates validate the exact Git root and commit. An absent .git can be restored offline only on confirmation, from a unique exact tree and original commit, with exclusive creation. Mac checks the bundled catalog digest and build revision. Windows binds the receipt to the source root, raw file bytes and the verified shortcut. Repair and update are separate actions. Recovery never assigns the latest remote revision to unidentified files. A lost managed worktree pointer can use a unique private reverse link for read-only checks. Recovery preserves the original directory. The macOS helper reports the latest log activity and verifies disposable-profile startup. A separate update lock serializes preparation while the current app can still use its profile. Backup and switching take the live profile lock and recheck app identity. Both platforms recognize legacy and per-account court browser locations when checking liveness. Mac backups copy only known Chromium links without following them. It passes its existing Python base interpreter to new and older candidate installers when no explicit override is set; initial checks validate Python 3.12 in common installation paths even with a minimal Finder PATH. Exact installed dependency versions are retained. Both installers reuse the pip cache and retry transient download errors. Fresh locked installs prepare a compatible pip for in-process resumption when needed. Dependency conflicts and checksum failures fail immediately. Source modifications, ambiguous identity, active browser profiles, backup failure and version divergence fail closed. Full profile backups precede switching. Windows starts the new service privately, stops and restarts it, validates the real profile including key rows, settings and attachment hashes, and audits cleanup of identifiable transaction artifacts; unknown, modified or referenced sources are retained. Browser-mode writes require loopback, fixed host, same origin and a per-session token. Database rollback after migration remains explicit. The canonical development shell retains its source identity and is not replaced by a public binary. Old clients require one AI-assisted or manual transition. Source promotion is separate from binary packaging."
     },
     {
       "id": "tribunal-picker",

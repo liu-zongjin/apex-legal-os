@@ -59,6 +59,10 @@ class CheckoutError(Exception):
     pass
 
 
+class MissingMetadata(CheckoutError):
+    pass
+
+
 def run_git(executable, *args, timeout=15):
     result = subprocess.run(
         [executable, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -84,8 +88,8 @@ def inspect_checkout(root):
             raise CheckoutError(problem)
         problem = '无法读取本地源码版本。请检查源码目录权限和 Git 仓库是否完整。'
         pointer = root / '.git'
-        if not pointer.exists():
-            raise CheckoutError('源码目录缺少 Git 仓库信息（.git）。请保留原安装，在新目录完整克隆源码后再恢复入口。')
+        if not os.path.lexists(pointer):
+            raise MissingMetadata('源码目录缺少 Git 仓库信息（.git）。请保留原安装，在新目录完整克隆源码后再恢复入口。')
         if not ordinary(pointer) or not (pointer.is_file() or pointer.is_dir()):
             raise CheckoutError(problem)
         args = (executable, '-C', str(root))

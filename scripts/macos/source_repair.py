@@ -20,15 +20,19 @@ class RepairError(Exception):
     pass
 
 
+def commit_record(root, executable, revision, *, env=None):
+    def read(*args):
+        return subprocess.check_output([executable, '--no-replace-objects', '-C', root, *args, revision],
+                                       timeout=30, env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+                                       ).decode('utf-8')
+    return read('cat-file', 'commit'), read('ls-tree', '-rz')
+
+
 def write_catalog(path, root, executable, revisions, *, env=None):
     """Keep only commit records and tree listings, never a copy of local files."""
     with gzip.open(path, 'wt', encoding='utf-8') as output:
         for revision in revisions:
-            def read(*args):
-                return subprocess.check_output([executable, '--no-replace-objects', '-C', root, *args, revision],
-                                               timeout=30, env=env).decode('utf-8')
-            commit = read('cat-file', 'commit')
-            index = read('ls-tree', '-rz')
+            commit, index = commit_record(root, executable, revision, env=env)
             output.write(json.dumps([revision, commit, index]) + '\n')
 
 
@@ -56,6 +60,11 @@ def source_root(app):
             or not os.access(root / '.venv/bin/python', os.X_OK)
             or not os.access(app / 'Contents/MacOS/SourceUpdateHelper', os.X_OK)):
         raise RepairError('当前安装缺少更新组件，请保留原件，在新目录重建客户端。')
+    require_missing(root)
+    return root, info.get('StellaSourceRevision')
+
+
+def require_missing(root):
     for directory in (root, *root.parents):
         try:
             (directory / '.git').lstat()
@@ -64,23 +73,24 @@ def source_root(app):
         if directory == root:
             raise RepairError('源码已存在 Git 记录或链接，不会覆盖。请先点“检查更新”。')
         raise RepairError('源码位于其他 Git 仓库内，请保留原件并核对安装位置。')
-    return root, info.get('StellaSourceRevision')
 
 
 def source_blob(root, name):
     # Only read regular, tracked files. Never follow a directory link to a profile.
     parts = name.split('/')
-    if any(part.lower() in ('', '.', '..', '.git') for part in parts) or '\n' in name:
+    if (any(part.lower() in ('', '.', '..', '.git', '.venv') for part in parts)
+            or any(char in name for char in '\r\n"\\:')):
         raise RepairError('版本清单包含无效路径。')
     path = root
     try:
         for part in parts[:-1]:
             path /= part
-            if not stat.S_ISDIR(path.lstat().st_mode):
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
                 return None
         path /= parts[-1]
         info = path.lstat()
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
             return None
         digest = hashlib.sha1(b'blob %d\0' % info.st_size)
         with path.open('rb') as stream:
@@ -116,6 +126,12 @@ def match(root, catalog, expected):
 
 
 def attach(metadata, root, original):
+    if os.name == 'nt':
+        if not os.path.samestat(original, root.lstat()):
+            raise RepairError('检查期间安装发生变化，请重新检查。')
+        # On Windows os.rename refuses any existing destination, even an empty folder.
+        os.rename(metadata, root / '.git')
+        return
     # Darwin RENAME_EXCL: even an empty directory created concurrently is protected.
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
     try:
@@ -130,32 +146,56 @@ def attach(metadata, root, original):
 
 def repair(app, catalog, confirm):
     root, expected = source_root(app)
+    def verify():
+        if source_root(app) != (root, expected):
+            raise RepairError('检查期间安装发生变化，请重新检查。')
+        if catalog == app / 'Contents/Resources' / CATALOG:
+            info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+            if (catalog.is_symlink() or not catalog.is_file()
+                    or hashlib.sha256(catalog.read_bytes()).hexdigest() != info.get('StellaSourceCatalogDigest')):
+                raise RepairError('应用内的版本清单校验失败，请保留原安装。')
+        return match(root, catalog, expected)
+    return rebuild(root, '/usr/bin/git', verify, confirm)
+
+
+def rebuild(root, executable, verify, confirm, *, autocrlf=None):
+    """Shared offline transaction. The Mac copy also ships as a standalone script."""
     original = root.stat()
-    revision, commit, index = match(root, catalog, expected)
+    revision, commit, index = verify()
     env = dict(PATH='/usr/bin:/bin', HOME='/var/empty', XDG_CONFIG_HOME='/var/empty',
-               LC_ALL='C', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
+               LC_ALL='C', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1')
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    if os.name == 'nt':
+        for key in ('SystemRoot', 'TEMP', 'TMP', 'PATH'):
+            if key in os.environ:
+                env[key] = os.environ[key]
     with tempfile.TemporaryDirectory(prefix='.stella-repair-', dir=root.parent) as folder:
         # Rebuild a self-contained, shallow checkout outside the installation.
-        subprocess.run(['/usr/bin/git', 'init', '-q', '--template=', folder], cwd=folder, env=env,
-                       timeout=15, capture_output=True, check=True)
+        subprocess.run([executable, 'init', '-q', '--template=', folder], cwd=folder, env=env,
+                       timeout=15, capture_output=True, check=True, creationflags=flags)
         metadata = Path(folder) / '.git'
         def git(*args, data=None):
-            return subprocess.run(['/usr/bin/git', '--git-dir', metadata, '--work-tree', root,
+            return subprocess.run([executable, '--git-dir', metadata, '--work-tree', root,
                                    '-c', 'core.hooksPath=/dev/null', *args], cwd=root, env=env,
-                                  input=data, timeout=60, capture_output=True, check=True).stdout.strip()
+                                  input=data, timeout=120, capture_output=True, check=True,
+                                  creationflags=flags).stdout.strip()
 
+        if autocrlf is not None:
+            git('config', 'core.autocrlf', autocrlf)
+            git('config', 'core.filemode', 'false')
         if git('hash-object', '-w', '-t', 'commit', '--stdin', data=commit) != revision.encode():
             raise RepairError('版本记录校验失败。')
         entries = [row.split(b'\t', 1) for row in index[:-1].split(b'\0')]
+        git('update-index', '-z', '--index-info', data=index)
+        if commit.split(b'\n', 1)[0] != b'tree ' + git('write-tree', '--missing-ok'):
+            raise RepairError('目录树校验失败。')
         paths = b'\n'.join(name for _, name in entries) + b'\n'
-        hashes = git('hash-object', '-w', '--no-filters', '--stdin-paths', data=paths)
+        filters = ['--no-filters'] if autocrlf is None else []
+        hashes = git('hash-object', '-w', *filters, '--stdin-paths', data=paths)
         if hashes.splitlines() != [identity.split()[-1] for identity, _ in entries]:
             raise RepairError('核对时源码发生变化，请重新检查。')
-        git('update-index', '-z', '--index-info', data=index)
-        if commit.split(b'\n', 1)[0] != b'tree ' + git('write-tree'):
-            raise RepairError('目录树校验失败。')
-        (metadata / 'shallow').write_text(revision + '\n', encoding='ascii')
+        (metadata / 'shallow').write_bytes(revision.encode('ascii') + b'\n')
         git('update-ref', '--no-deref', 'HEAD', revision)
         git('remote', 'add', 'origin', OFFICIAL)
         git('fsck', '--full', '--no-dangling')
@@ -164,8 +204,7 @@ def repair(app, catalog, confirm):
         if not confirm(revision):
             raise RepairError('已取消。')
         if (git('status', '--porcelain', '--untracked-files=normal')
-                or match(root, catalog, revision) != (revision, commit, index)
-                or source_root(app) != (root, expected)):
+                or verify() != (revision, commit, index)):
             raise RepairError('检查期间安装发生变化，请重新检查。')
         attach(metadata, root, original)
     return revision

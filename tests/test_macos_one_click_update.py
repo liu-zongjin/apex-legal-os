@@ -97,6 +97,10 @@ class UpdateFixture(unittest.TestCase):
             update.identify(self.current, self.app, self.runtime)
         (self.current / 'code.txt').write_text('first\n')
         info = plistlib.loads((self.app / 'Contents/Info.plist').read_bytes())
+        info['StellaSourceRevision'] = self.second
+        (self.app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
+        with self.assertRaisesRegex(update.UpdateError, '应用构建版本'):
+            update.identify(self.current, self.app, self.runtime)
         info['StellaManagedSourceUpdate'] = False
         (self.app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         with self.assertRaisesRegex(update.UpdateError, '受管'):
@@ -110,6 +114,11 @@ class UpdateFixture(unittest.TestCase):
                 candidate = update.prepare_checkout(base, self.current, self.first, self.second)
             self.assertIn('STATUS 获取官方源码', progress.getvalue())
             self.assertEqual((candidate / 'code.txt').read_text(), 'second\n')
+            self.assertTrue((candidate / '.git').is_dir())
+            self.assertFalse((candidate / '.git/objects/info/alternates').exists())
+            self.assertEqual((candidate / '.git/stella-source-candidate').read_text().strip(), self.second)
+            (base / 'versions/source-cache.git').rename(base / 'offline-cache')
+            self.assertEqual(update.checked_checkout(candidate, recover=False)[1], self.second)
             self.assertEqual(git('-C', str(candidate), 'rev-parse', 'HEAD'), self.second)
             self.assertEqual((self.current / 'code.txt').read_text(), 'first\n')
             self.assertFalse(git('-C', str(candidate), 'status', '--porcelain'))
@@ -156,10 +165,34 @@ class UpdateFixture(unittest.TestCase):
                 update.checked_checkout(self.current)
             self.assertNotIn('private', str(error.exception))
 
+    @unittest.skipUnless(os.name == 'posix' and os.uname().sysname == 'Darwin', 'requires Darwin atomic swap')
+    def test_first_upgrade_from_a_linked_updater_survives_cache_loss(self):
+        from scripts.macos.source_candidate import isolate_staged_checkout
+        base = update.managed_directory(self.runtime)
+        staged = update.source_checkout.prepare(base / 'versions', self.current, self.first, self.second,
+                                                official=self.remote.as_uri(), executable='/usr/bin/git')
+        pointer = staged / '.git'
+        old = pointer.read_bytes()
+        app = self.app.parent / ('.Stella-update-' + 'b' * 32 + '.app')
+        isolate_staged_checkout(staged, self.app, '/usr/bin/git', self.second)
+        self.assertEqual(pointer.read_bytes(), old)
+        (staged / '.venv').mkdir()
+        with self.assertRaises(update.source_check.CheckoutProblem):
+            isolate_staged_checkout(staged, app, '/usr/bin/git', self.second)
+        (staged / '.venv').rmdir()
+        self.assertEqual(pointer.read_bytes(), old)
+        isolate_staged_checkout(staged, app, '/usr/bin/git', self.second)
+        self.assertEqual((pointer / 'stella-original-pointer').read_bytes(), old)
+        (base / 'versions/source-cache.git').rename(base / 'offline-cache')
+        self.assertEqual(update.checked_checkout(staged, recover=False)[1], self.second)
+        self.assertEqual(update.checked_checkout(self.current)[1], self.first)
+
     def test_missing_managed_pointer_recovers_only_a_unique_clean_private_checkout(self):
         base = update.managed_directory(self.runtime)
         with patch.object(update, 'OFFICIAL', self.remote.as_uri()):
-            candidate = update.prepare_checkout(base, self.current, self.first, self.second)
+            # Existing installations used linked worktrees until the independent checkout change.
+            candidate = update.source_checkout.prepare(base / 'versions', self.current, self.first, self.second,
+                                                       official=update.OFFICIAL, executable='/usr/bin/git')
             pointer = candidate / '.git'
             metadata = Path(pointer.read_text().strip().split('gitdir: ', 1)[1])
             pointer.unlink()

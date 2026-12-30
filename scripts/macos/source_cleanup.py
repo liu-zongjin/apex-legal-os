@@ -181,7 +181,7 @@ def old_source_safe(root, candidate, app, previous, base):
     marker = root / '.git'
     if not (managed or legacy) or marker.is_symlink():
         return False
-    if managed:
+    if managed and marker.is_file():
         cache = (base / 'versions/source-cache.git').resolve()
         if not marker.is_file() or cache != root.parent / 'source-cache.git':
             return False
@@ -197,9 +197,22 @@ def old_source_safe(root, candidate, app, previous, base):
     elif not marker.is_dir():
         return False
     try:
-        executable, _, _ = source_check.checkout(root, recover=False)
+        executable, revision, _ = source_check.checkout(root, recover=False)
     except source_check.CheckoutProblem:
         return False
+    if managed and marker.is_dir():
+        # Only retire our own independent checkout. Preserve repaired checkouts,
+        # local branches, stashes, commits, and any attached worktrees.
+        stamp = marker / 'stella-source-candidate'
+        if (stamp.is_symlink() or not stamp.is_file() or stamp.read_bytes() != (revision + '\n').encode()
+                or os.path.lexists(marker / 'worktrees')):
+            return False
+        def git(*args):
+            return subprocess.check_output([executable, '-C', str(root), '-c', 'core.hooksPath=/dev/null', *args],
+                                           env=source_check.git_environment(), timeout=30)
+        if (git('for-each-ref', '--format=%(refname)') or
+                any(head != revision.encode() for head in git('reflog', 'show', '--format=%H', 'HEAD').splitlines())):
+            return False
     status = subprocess.run([executable, '-C', str(root), '-c', 'core.hooksPath=/dev/null',
                              'status', '--porcelain', '--ignored', '--untracked-files=normal'],
                             env=source_check.git_environment(), capture_output=True,
@@ -255,7 +268,7 @@ def clean_after_confirmation(runtime, base, backup, root, candidate, app, previo
         if not source.exists() and not source.is_symlink():
             continue
         def remove_source(path=source):
-            if path.parent.resolve() == (base / 'versions').resolve():
+            if path.parent.resolve() == (base / 'versions').resolve() and (path / '.git').is_file():
                 subprocess.run(['/usr/bin/git', '--git-dir', str(base / 'versions/source-cache.git'), 'worktree', 'remove', '--force', str(path)], check=True, timeout=120)
             else:
                 shutil.rmtree(path)

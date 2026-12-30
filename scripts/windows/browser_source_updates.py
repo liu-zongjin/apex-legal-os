@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
+from scripts.windows import source_recovery
 from scripts.windows.source_worker import check_source_update
 
 
@@ -51,7 +52,7 @@ def install_routes(app, root, runtime, port=18865, *, checker=check_source_updat
                    verifier=verify_shortcut, launcher=launch_helper):
     token = secrets.token_urlsafe(32)
     guard = threading.Lock()
-    state = {'started': False}
+    state = {'started': False, 'offered': None}
     allowed_hosts = {f'127.0.0.1:{port}', f'localhost:{port}'}
 
     def authorize(request, *, require_token=False, require_origin=False):
@@ -80,8 +81,32 @@ def install_routes(app, root, runtime, port=18865, *, checker=check_source_updat
         authorize(request, require_token=True)
         result = await run_in_threadpool(checker, root)
         if result.get('event') == 'error':
+            revision = await run_in_threadpool(source_recovery.offer, root) if result.get('missing') else None
+            if revision:
+                state['offered'] = revision
+                return JSONResponse({'event': 'repair', 'source': True, 'repairRevision': revision},
+                                    headers={'Cache-Control': 'no-store'})
             raise HTTPException(503, result.get('message', '暂时无法检查更新。'))
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/api/source-update/repair')
+    async def repair(body: UpdateRequest, request: Request):
+        authorize(request, require_token=True, require_origin=True)
+        if not guard.acquire(blocking=False):
+            raise HTTPException(409, '正在准备更新或修复，请稍后重试。')
+        try:
+            if state['started'] or state['offered'] != body.expectedRevision:
+                raise HTTPException(409, '当前安装状态已变化，请重新检查。')
+            try:
+                revision = await run_in_threadpool(source_recovery.restore, root, body.expectedRevision, verifier)
+            except source_recovery.RepairError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except source_recovery.FAILURES + (RuntimeError,) as exc:
+                raise HTTPException(409, '无法核对快捷方式、源码或版本清单，请保留原安装。') from exc
+            state['offered'] = None
+            return JSONResponse({'restored': revision}, headers={'Cache-Control': 'no-store'})
+        finally:
+            guard.release()
 
     @app.post('/api/source-update/install')
     async def start(body: UpdateRequest, request: Request):

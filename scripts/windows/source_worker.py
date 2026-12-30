@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.python_dependency_locks import check_python
-from scripts.windows.source_storage import CheckoutError, checked_revision, run_git
+from scripts.windows.source_storage import CheckoutError, MissingMetadata, checked_revision, run_git
 
 
 def check_source_update(root):
@@ -21,6 +21,8 @@ def check_source_update(root):
 
     try:
         executable, current = checked_revision(root)
+    except MissingMetadata as exc:
+        return dict(error(str(exc)), missing=True)
     except CheckoutError as exc:
         return error(str(exc))
 

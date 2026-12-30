@@ -1,4 +1,7 @@
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -8,7 +11,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from scripts.windows.browser_source_updates import install_routes, launch_helper
-from scripts.windows import source_profile_backup
+from scripts.windows import source_profile_backup, source_recovery
+from scripts.windows.source_worker import check_source_update
 
 
 REVISION = 'b' * 40
@@ -45,6 +49,97 @@ class BrowserUpdateRoutesTests(unittest.TestCase):
         app = self.client.app
         with TestClient(app, base_url='http://127.0.0.1:18865', client=('192.0.2.10', 1)) as remote:
             self.assertEqual(remote.get('/api/source-update/session', headers=HEADER).status_code, 403)
+
+    def missing_metadata(self):
+        self.root = self.root.resolve()
+        def git(*args):
+            return subprocess.check_output(['git', '-C', self.root, *args], text=True).strip()
+        git('init', '-q')
+        git('config', 'core.autocrlf', 'true')
+        (self.root / '.gitignore').write_bytes(b'.venv/\r\ndata/\r\n')
+        self.code = self.root / '中文 file.txt'
+        self.code.write_bytes(b'original\r\n')
+        (self.root / 'binary').write_bytes(b'\0\xff\r\n')
+        git('add', '.')
+        git('update-index', '--chmod=+x', 'binary')
+        git('config', 'core.filemode', 'false')
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture')
+        self.head = git('rev-parse', 'HEAD')
+        environment = self.root / '.venv'
+        environment.mkdir()
+        (environment / '.stella-source-managed').write_bytes(b'fresh-lock-v1\r\n')
+        self.private = self.root / 'data' / 'ignored.db'
+        self.private.parent.mkdir()
+        self.private.write_bytes(b'anonymous profile')
+        subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', source_recovery.__file__, self.root, self.head],
+                       check=True)
+        self.pointer = self.root / '.git'
+        self.pointer.rename(self.root.parent / 'original')
+        self.checker.side_effect = check_source_update
+        self.headers = {**HEADER, 'Origin': 'http://127.0.0.1:18865', 'X-Stella-Source-Token': self.token()}
+
+    def repair(self, revision=None, headers=None):
+        return self.client.post('/api/source-update/repair', headers=headers or self.headers,
+                                json={'expectedRevision': revision or self.head})
+
+    def get_status(self):
+        return self.client.get('/api/source-update/status', headers=self.headers)
+
+    @unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'requires exclusive directory rename')
+    def test_missing_git_requires_explicit_same_entry_repair_then_rechecks_stable(self):
+        self.missing_metadata()
+        self.assertEqual(self.repair().status_code, 409)
+        self.assertEqual(self.get_status().json(), {'source': True, 'event': 'repair', 'repairRevision': self.head})
+        for key in ('Origin', 'X-Stella-Source-Token'):
+            self.assertEqual(self.repair(headers={**self.headers, key: 'wrong'}).status_code, 403)
+        self.assertEqual(self.repair(REVISION).status_code, 409)
+        self.verifier.side_effect = RuntimeError('wrong shortcut')
+        self.assertEqual(self.repair().status_code, 409)
+        self.verifier.side_effect = [None, RuntimeError('changed shortcut')]
+        self.assertEqual(self.repair().status_code, 409)
+        self.assertFalse(self.pointer.exists())
+        self.verifier.side_effect = None
+        self.assertEqual(self.repair().json(), {'restored': self.head})
+        self.assertEqual(self.repair().status_code, 409)
+        self.assertEqual(source_recovery.checked_revision(self.root)[1], self.head)
+        self.assertEqual(self.code.read_bytes(), b'original\r\n')
+        self.assertEqual(self.private.read_bytes(), b'anonymous profile')
+        self.assertFalse((self.pointer / 'objects/info/alternates').exists())
+        with patch('scripts.windows.source_worker.run_git', return_value=self.head + '\trefs/heads/stella-stable'):
+            self.assertFalse(self.get_status().json()['available'])
+        self.launcher.assert_not_called()
+        self.assertFalse(list(self.runtime.iterdir()))
+
+    def test_repair_preserves_local_edits_foreign_repositories_and_legacy_installs(self):
+        self.missing_metadata()
+        self.assertEqual(self.get_status().json()['repairRevision'], self.head)
+        for change in (b'original\n', b'my local edit\r\n'):
+            self.code.write_bytes(change)
+            self.assertEqual(self.repair().status_code, 409)
+            self.assertEqual(self.code.read_bytes(), change)
+        self.code.write_bytes(b'original\r\n')
+        extra = self.root / 'new.txt'
+        extra.touch()
+        self.assertEqual(self.repair().status_code, 409)
+        self.assertTrue(extra.exists())
+        extra.unlink()
+        self.assertFalse(self.pointer.exists())
+        self.pointer.write_bytes(b'gitdir: ../broken\n')
+        self.assertEqual(self.repair().status_code, 409)
+        self.assertEqual(self.pointer.read_bytes(), b'gitdir: ../broken\n')
+        self.pointer.unlink()
+        parent = self.root.parent / '.git'
+        parent.mkdir()
+        self.assertEqual(self.get_status().status_code, 503)
+        self.assertEqual(self.repair().status_code, 409)
+        parent.rmdir()
+        record = self.root / '.venv' / source_recovery.RECORD
+        record.write_bytes(b'invalid')
+        self.assertEqual(self.get_status().status_code, 503)
+        record.unlink()
+        self.assertEqual(self.get_status().status_code, 503)
+        self.assertFalse(self.pointer.exists())
+        self.launcher.assert_not_called()
 
     def test_install_requires_token_same_origin_and_unchanged_stable_revision(self):
         token = self.token()

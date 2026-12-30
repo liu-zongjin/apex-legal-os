@@ -60,7 +60,30 @@ if [[ -e "$VENV" || -L "$VENV" ]]; then
       || fail '现有虚拟环境来源不明或不完整，已保留；请先检查。'
   fi
   check_venv
-elif [[ "$ACTION" == install ]]; then
+elif [[ "$ACTION" != check && "$ACTION" != install ]]; then
+  fail '请先执行 install。'
+fi
+if [[ "$ACTION" == install ]]; then
+  # Reject source archives before creating an environment or installing packages.
+  "$PYTHON" -I -B -S - "$ROOT" "$APP" <<'PY'
+import subprocess, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root))
+from scripts.macos.source_check import checkout, CheckoutProblem
+try:
+    git, revision, _ = checkout(root, recover=False)
+    if (root / '.git').is_file():
+        from scripts.macos.source_candidate import isolate_staged_checkout
+        isolate_staged_checkout(root, Path(sys.argv[2]), git, revision)
+except CheckoutProblem as exc:
+    raise SystemExit('无法安装可更新的源码版：' + str(exc))
+except (OSError, subprocess.SubprocessError):
+    raise SystemExit('无法独立保存候选源码的 Git 记录，未切换应用。')
+print('已核实本地 Git 提交：' + revision)
+PY
+fi
+if [[ "$ACTION" == install && ! -e "$VENV" ]]; then
   "$PYTHON" -I -B -m venv "$VENV"
   check_venv
   if [[ -n "${STELLA_SOURCE_PIP_LOCK:-}" ]]; then
@@ -68,8 +91,6 @@ elif [[ "$ACTION" == install ]]; then
   else
     printf '%s\n' fresh-lock-v1 > "$VENV/.stella-source-managed"
   fi
-elif [[ "$ACTION" != check ]]; then
-  fail '请先执行 install。'
 fi
 if [[ "$ACTION" == check ]]; then
   xcrun --find swiftc >/dev/null 2>&1 && printf 'Swift 编译工具可用。\n' || printf '尚未找到 Apple 命令行开发工具。\n'

@@ -45,12 +45,14 @@ with sync_playwright() as playwright:
     dialog.get_by_role('button', name='已复制更新指令').click()
     box = dialog.get_by_role('textbox', name='AI 更新指令')
     assert 'WINDOWS_SOURCE_DEPLOYMENT.md' in box.input_value()
+    assert 'stella-stable' in box.input_value()
     box.press('Escape')
     assert dialog.count() == 0
 
     browser_page = browser.new_page()
     requests = []
     browser_revision = 'b' * 40
+    recovery = {'missing': False}
     def fake_service(route):
         request = route.request
         path = request.url.split('stella.invalid', 1)[-1]
@@ -62,8 +64,16 @@ with sync_playwright() as playwright:
         elif path == '/api/source-update/status':
             requests.append(('status', None))
             assert request.headers.get('x-stella-source-token') == 'fixture-token'
+            if recovery['missing']:
+                route.fulfill(status=200, json={'source': True, 'event': 'repair', 'repairRevision': revision})
+                return
             route.fulfill(status=200, content_type='application/json', body=json.dumps({
                 'source': True, 'available': True, 'version': '源码 bbbbbbbb', 'build': browser_revision}))
+        elif path == '/api/source-update/repair':
+            assert request.method == 'POST' and request.headers.get('x-stella-source-token') == 'fixture-token'
+            requests.append(('repair', request.post_data_json))
+            recovery['missing'] = False
+            route.fulfill(status=200, json={'restored': revision})
         elif path == '/api/source-update/install':
             requests.append(('install', request.post_data_json))
             assert request.headers.get('x-stella-source-token') == 'fixture-token'
@@ -76,6 +86,7 @@ with sync_playwright() as playwright:
     browser_page.add_script_tag(content=script)
     browser_page.get_by_role('button', name='更新至 源码 bbbbbbbb').click()
     browser_dialog = browser_page.get_by_role('dialog', name='Stella 源码 bbbbbbbb 已可用')
+    browser_dialog.wait_for()
     assert browser_dialog.get_by_text('完成后将重新打开', exact=False).is_visible()
     assert browser_dialog.get_by_text('删除后不能再用于回退', exact=False).is_visible()
     assert browser_dialog.get_by_role('button', name='查看更新记录').is_visible()
@@ -89,6 +100,26 @@ with sync_playwright() as playwright:
     browser_page.get_by_role('button', name='更新至 源码 bbbbbbbb').wait_for()
     browser_page.wait_for_timeout(3500)
     assert sum(1 for kind, _ in requests if kind == 'status') == status_count
+
+    # The last available update can be cached. A manual check must still
+    # validate the current checkout before offering to start the updater.
+    requests.clear()
+    recovery['missing'] = True
+    browser_page.get_by_role('button', name='更新至 源码 bbbbbbbb').click()
+    repair_dialog = browser_page.get_by_role('dialog', name='源码目录缺少 Git 仓库信息')
+    repair_dialog.get_by_role('button', name='稍后').click()
+    assert requests == [('status', None)]
+    browser_page.goto('http://stella.invalid/')
+    browser_page.evaluate("() => { window.StellaPlatformReady=Promise.resolve({platform:'windows'}); }")
+    browser_page.add_script_tag(content=script)
+    browser_page.get_by_role('button', name='核对并修复版本记录').wait_for()
+    assert browser_page.get_by_role('dialog').count() == 0
+    assert all(kind in ('session', 'status') for kind, _ in requests)
+    browser_page.get_by_role('button', name='核对并修复版本记录').click()
+    repair_dialog.get_by_role('button', name='核对并修复').click()
+    browser_dialog.wait_for()
+    assert requests[-2:] == [('repair', {'expectedRevision': revision}), ('status', None)]
+    assert all(kind != 'install' for kind, _ in requests)
 
     narrow = browser.new_page(viewport={'width': 320, 'height': 640})
     narrow.set_content('<div class="tab-bar-actions"></div>')

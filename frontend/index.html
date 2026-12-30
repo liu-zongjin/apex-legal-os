@@ -3,7 +3,7 @@
 <head>
   <script src="/static/native-overlay-stability.js?v=99cb66cf8ca755e7"></script>
   <script defer src="/static/apex-platform.js?v=cf640bb11fbc130f"></script>
-  <script defer src="/static/apex-windows-updates.js?v=20261130source"></script>
+  <script defer src="/static/apex-windows-updates.js?v=20261230repair"></script>
   <script defer src="/static/apex-windows-statistics.js?v=2026112102"></script>
   <meta charset="UTF-8" />
   <script data-accent-only src="/static/color-theme.js?v=10"></script>
@@ -3803,7 +3803,7 @@
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell && document.documentElement.dataset.phoneSync !== 'lan') {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=667', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=669', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

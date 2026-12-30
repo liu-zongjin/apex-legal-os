@@ -214,7 +214,7 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
                 raise CheckoutError('下载等待时间必须在 60 到 14400 秒之间。')
             network_fetch('--git-dir', str(cache), 'fetch', '--progress', '--no-tags', *options,
                           official, refspec, executable=executable, timeout=timeout, progress=report,
-                          http1_fallback=not independent)
+                          http1_fallback=os.name != 'nt')
         else:
             run('--git-dir', str(cache), 'fetch', '--no-tags', *options, official, refspec, timeout=1200)
     fetch('--depth=1')

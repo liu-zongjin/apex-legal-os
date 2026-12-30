@@ -197,7 +197,7 @@ class InstallFallbackTests(unittest.TestCase):
     def install_script_fixture(self, root):
         script = root / 'scripts/macos/source-install.sh'
         script.parent.mkdir(parents=True)
-        for path in ('scripts/macos/source-install.sh', 'scripts/source_pip_install.py',
+        for path in ('scripts/macos/source-install.sh', 'scripts/macos/source_check.py', 'scripts/source_pip_install.py',
                      'scripts/source-pip-bootstrap.txt', 'scripts/python_dependency_locks.py'):
             shutil.copyfile(ROOT / path, root / path)
         return script
@@ -207,6 +207,11 @@ class InstallFallbackTests(unittest.TestCase):
                         str(root / '.venv')], check=True)
 
     def stub_venv(self, root, commands, marker=''):
+        (root / '.gitignore').write_text('.venv/\nattempts\n* lock.txt\nargs\nresume-probe\n')
+        subprocess.run(['/usr/bin/git', 'init', '-q', root], check=True)
+        subprocess.run(['/usr/bin/git', '-C', root, 'add', '.'], check=True)
+        subprocess.run(['/usr/bin/git', '-C', root, '-c', 'user.name=Test', '-c',
+                        'user.email=test@example.invalid', 'commit', '-qm', 'fixture'], check=True)
         python = root / '.venv/bin/python'
         python.parent.mkdir(parents=True)
         (root / '.venv/.stella-source-managed').write_text(marker)
@@ -270,7 +275,11 @@ fi
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = self.install_script_fixture(root)
-            shutil.copy(ROOT / 'scripts/macos/source_check.py', script.parent)
+            result = subprocess.run(['/bin/bash', str(script), 'install'], text=True, capture_output=True,
+                                    env=dict(os.environ, STELLA_PYTHON=shutil.which('python3.12')))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('缺少 Git 仓库信息', result.stderr)
+            self.assertFalse((root / '.venv').exists())
             (root / 'native-shell').mkdir()
             shutil.copy(ROOT / 'native-shell/Info.plist', root / 'native-shell')
             self.make_venv(root)

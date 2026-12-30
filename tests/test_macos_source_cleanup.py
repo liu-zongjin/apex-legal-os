@@ -177,6 +177,35 @@ class CleanupTests(unittest.TestCase):
         self.assertFalse(managed.exists())
         self.assertTrue(cache.exists())
 
+    def test_independent_checkout_retirement_requires_provenance_and_no_local_history(self):
+        managed = self.base / 'versions' / ('candidate-' + '6' * 32)
+        managed.mkdir()
+        self.source = managed
+        def git(*args):
+            return subprocess.check_output(['/usr/bin/git', '-C', managed, *args], text=True).strip()
+        git('init', '-q')
+        tree = git('write-tree')
+        revision = git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                       'commit-tree', tree, '-m', 'fixture')
+        git('checkout', '-q', '--detach', revision)
+        stamp = managed / '.git/stella-source-candidate'
+        (self.previous / 'Contents/Info.plist').write_bytes(plistlib.dumps({'StellaSourceRoot': str(managed)}))
+        with patch.object(cleanup, 'app_references', return_value=False):
+            def safe():
+                return cleanup.old_source_safe(managed, self.candidate, self.app, self.previous, self.base)
+            self.assertFalse(safe())
+            stamp.write_text('0' * 40 + '\n')
+            self.assertFalse(safe())
+            stamp.write_text(revision + '\n')
+            git('branch', 'keep')
+            self.assertFalse(safe())
+            git('branch', '-d', 'keep')
+            self.assertTrue(safe())
+            report = self.run_cleanup()
+        self.assertTrue(report['confirmed'])
+        self.assertFalse(managed.exists())
+        self.assertTrue(self.candidate.exists())
+
     def test_frontend_reference_protects_old_source(self):
         other = self.root / 'Other.app'
         (other / 'Contents').mkdir(parents=True)

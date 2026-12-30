@@ -100,6 +100,10 @@ try {
         Write-Host '阶段 3/3：检查已安装的依赖。'
         & $venvPython -m pip check
         if ($LASTEXITCODE -ne 0) { throw '依赖检查失败。' }
+        if ($Action -eq 'quick' -or $BrowserMode -or (Test-Path -LiteralPath $venvMarker)) {
+            & $venvPython -I -B -X utf8 (Join-Path $PSScriptRoot 'source_recovery.py') $root $sourceRevision
+            if ($LASTEXITCODE -ne 0) { throw '无法保存或验证本机离线修复清单，未切换入口。' }
+        }
         Write-Host 'Stella 运行依赖已就绪。'
     }
     if ($Action -eq 'install-browser') {

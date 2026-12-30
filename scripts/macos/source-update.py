@@ -93,6 +93,8 @@ def identify(root, app, runtime):
     except (OSError, ValueError, TypeError, plistlib.InvalidFileException) as exc:
         raise UpdateError('无法确认当前应用与源码的对应关系。') from exc
     _, revision, _ = checked_checkout(root)
+    if 'StellaSourceRevision' in info and info['StellaSourceRevision'] != revision:
+        raise UpdateError('应用构建版本与本地源码不一致，请核对当前入口并保留原安装。')
     return root, app, runtime, revision
 
 
@@ -189,9 +191,13 @@ def prepare_checkout(base, root, current, expected, log=None):
     if current != expected and older.returncode == 0:
         raise UpdateError('当前稳定版本早于本机源码，已停止更新以避免降级并保留本机修改。')
     try:
-        return source_checkout.prepare(base / 'versions', root, current, expected,
-                                       official=OFFICIAL, executable=executable,
-                                       progress=lambda message: status(message, log=log))
+        candidate = source_checkout.prepare(base / 'versions', root, current, expected, independent=True,
+                                            official=OFFICIAL, executable=executable,
+                                            progress=lambda message: status(message, log=log))
+        # A detached, self-contained candidate must remain usable without the cache.
+        with (candidate / '.git/stella-source-candidate').open('x', encoding='ascii') as marker:
+            marker.write(expected + '\n')
+        return candidate
     except source_checkout.CheckoutError as exc:
         raise UpdateError(str(exc)) from exc
 
