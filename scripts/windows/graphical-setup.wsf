@@ -1,0 +1,396 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<job id="Stella">
+<resource id="Window"><![CDATA[
+$ErrorActionPreference = 'Stop'
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { exit 1 }
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[Windows.Forms.Application]::EnableVisualStyles()
+$lock = [Threading.Mutex]::new($false,'Local\StellaSourceWelcome')
+$wake = [Threading.EventWaitHandle]::new($false,'AutoReset','Local\StellaSourceWelcomeActivate')
+try { $owner = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owner = $true }
+if (!$owner) { [void]$wake.Set(); exit 0 }
+$root = $env:STELLA_SETUP_FOLDER
+$sys = [Environment]::SystemDirectory
+$local = [Environment]::GetFolderPath('LocalApplicationData')
+$cache = Join-Path $local 'StellaSourceDownloads'
+$pin = '67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb'
+$setup = Join-Path $cache ($pin+'.exe')
+$part = $setup+'.part'
+$entry = Join-Path $root 'scripts\windows\source_first.py'
+$originalPath = $env:PATH
+$env:PATH = $sys+';'+$env:SystemRoot+';'+$sys+'\Wbem;'+$sys+'\WindowsPowerShell\v1.0'
+$quote = [char]34
+$script:worker = $null
+$script:phase = 'start'
+$script:issue = ''
+$script:busy = $false
+$window = New-Object Windows.Forms.Form
+$window.Text = '安装 Stella'
+$window.FormBorderStyle = 'FixedSingle'
+$window.MaximizeBox = $false
+$window.ShowIcon = $false
+$window.StartPosition = 'CenterScreen'
+$window.BackColor = [Drawing.Color]::White
+$window.Font = [Drawing.Font]::new('Microsoft YaHei UI',10)
+$window.ClientSize = [Drawing.Size]::new(536,325)
+$window.AutoScaleDimensions = [Drawing.SizeF]::new(96,96)
+$window.AutoScaleMode = 'Dpi'
+$navy = [Drawing.Color]::FromArgb(24,46,66)
+$muted = [Drawing.Color]::FromArgb(78,99,117)
+$blue = [Drawing.Color]::FromArgb(21,90,180)
+function Label($text,$top,$height,$size,$colour,$bold) {
+    $l = New-Object Windows.Forms.Label
+    $l.SetBounds(30,$top,476,$height)
+    $l.Text = $text
+    $l.UseMnemonic = $false
+    $l.ForeColor = $colour
+    $style = if ($bold) { 'Bold' } else { 'Regular' }
+    $l.Font = [Drawing.Font]::new('Microsoft YaHei UI',$size,[Drawing.FontStyle]$style)
+    $window.Controls.Add($l)
+    $l
+}
+function Button($text,$left,$width,$primary) {
+    $b = New-Object Windows.Forms.Button
+    $b.Text = $text
+    $b.SetBounds($left,254,$width,42)
+    $b.FlatStyle = 'Flat'
+    $b.Cursor = 'Hand'
+    $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(211,221,232)
+    $b.ForeColor = $navy
+    if ($primary) {
+        $b.BackColor = $blue
+        $b.ForeColor = [Drawing.Color]::White
+        $b.FlatAppearance.BorderSize = 0
+    }
+    $window.Controls.Add($b)
+    $b
+}
+$brand = Label 'Stella' 22 30 13 $blue $true
+$heading = Label '安装 Stella' 62 46 19 $navy $true
+$detail = Label '点击「开始安装」，Stella 会自动下载所需文件，并在桌面创建一个图标。安装期间请保持联网。' 118 68 11 $muted $false
+$bar = New-Object Windows.Forms.ProgressBar
+$bar.SetBounds(30,193,476,8)
+$bar.Maximum = 6
+$window.Controls.Add($bar)
+$bar.Visible = $false
+$foot = Label '已有案件和文稿会保留。需要时会自动安装 Python 和 Git。' 211 32 9 $muted $false
+$action = Button '开始安装' 364 142 $true
+$secondary = Button '取消' 241 108 $false
+$help = Button '复制求助信息' 30 146 $false
+$help.Visible = $false
+$window.AcceptButton = $action
+function WakeWindow {
+    $window.WindowState = 'Normal'
+    $window.Activate()
+}
+function Pump {
+    [Windows.Forms.Application]::DoEvents()
+    if ($wake.WaitOne(0)) { WakeWindow }
+    if ($script:busy) {
+        $s = [int]$clock.Elapsed.TotalSeconds
+        $foot.Text = '已用 '+[math]::Floor($s/60)+' 分 '+($s - [math]::Floor($s/60)*60)+' 秒'
+    }
+}
+function Step($i,$message) {
+    $heading.Text = @('正在检查电脑','正在确认下载服务','正在准备运行工具','正在核对版本','正在安装工作台','即将完成')[$i]
+    $detail.Text = $message -replace '^阶段 [1-3]/3\s+',''
+    $bar.Visible = $true
+    $bar.Value = $i
+    $secondary.Text = if ($i -eq 5 -and $message.StartsWith('正在打开工作台')) { '结束等待' } else { '最小化' }
+    Pump
+}
+function PauseSeconds($seconds) {
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while ($wait.Elapsed.TotalSeconds -lt $seconds) { Pump; Start-Sleep -Milliseconds 100 }
+}
+function Finish($state,$text,$issue) {
+    $script:phase = $state
+    $script:issue = $issue
+    $script:busy = $false
+    $detail.Text = $text
+    $done = $state -in 'ready','desktop'
+    $heading.Text = if ($done) { '安装完成' } elseif ($state -eq 'space') { '请留意磁盘空间' } else { '安装已暂停' }
+    $action.Text = switch ($state) { 'ready' {'完成'} 'desktop' {'查看桌面'} 'space' {'继续安装'} 'retry' {'重试'} default {'关闭'} }
+    $action.Enabled = $true
+    $secondary.Text = if ($state -eq 'space') { '查看存储' } else { '关闭' }
+    $secondary.Visible = $state -in 'space','retry','desktop'
+    $help.Visible = !$done
+    $bar.Visible = $false
+    $foot.Text = if ($issue) { '求助编号  '+$issue } else { '' }
+    WakeWindow
+}
+function LocalFile($path) {
+    if (Test-Path -LiteralPath $path) {
+        $item = Get-Item -LiteralPath $path -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'LINK' }
+    }
+}
+function RunProcess($path,$arguments,$pipe) {
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $path
+    $info.WorkingDirectory = $sys
+    $info.Arguments = $arguments
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.RedirectStandardInput = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    if ($pipe) { $info.EnvironmentVariables['PATH'] = $originalPath }
+    $p = [Diagnostics.Process]::Start($info)
+    $p.BeginErrorReadLine()
+    if (!$pipe) { $p.StandardInput.Close() }
+    $p
+}
+function ReadCommand($path,$arguments,$limit) {
+    $proc = RunProcess $path $arguments $false
+    try {
+        $output = $proc.StandardOutput.ReadToEndAsync()
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (!$proc.WaitForExit(100)) {
+            Pump
+            if ($timer.Elapsed.TotalSeconds -gt $limit) { $proc.Kill(); return $null }
+        }
+        if ($proc.ExitCode -eq 0 -and $output.Wait(2000)) { return $output.Result }
+    } finally { $proc.Dispose() }
+}
+function Python {
+    $paths = @((Join-Path $local 'Programs\Python\Python312\python.exe'),(Join-Path $env:ProgramFiles 'Python312\python.exe'))
+    foreach ($key in 'HKCU:','HKLM:') {
+        $reg = Get-ItemProperty ($key+'\SOFTWARE\Python\PythonCore\3.12\InstallPath') -ErrorAction SilentlyContinue
+        if ($reg -and $reg.ExecutablePath) { $paths += $reg.ExecutablePath }
+    }
+    foreach ($path in ($paths | Select-Object -Unique)) {
+        if ($path -notmatch '^[a-z]:\\' -or $path -match '\\(Temp|Downloads|\.\.)\\' -or [IO.Path]::GetFileName($path) -ne 'python.exe' -or ![IO.File]::Exists($path)) { continue }
+        LocalFile $path
+        $cert = Get-AuthenticodeSignature -LiteralPath $path
+        if ($cert.Status -ne 'Valid' -or $cert.SignerCertificate.Subject -notlike '*Python Software Foundation*') { $script:issue = 'PY-TRUST'; continue }
+        $check = '-I -B -S -c '+$quote+'import sys,sysconfig;print(int(sys.version_info[:2]==(3,12) and sys.maxsize>2**32 and sysconfig.get_platform()=='+[char]39+'win-amd64'+[char]39+'))'+$quote
+        if ((ReadCommand $path $check 15) -match '^1\s*$') { return $path }
+        $script:issue = 'PY-CHECK'
+    }
+}
+function Verified($path) {
+    [IO.File]::Exists($path) -and ([IO.FileInfo]::new($path)).Length -eq 26964224 -and (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $pin
+}
+function FetchPython {
+    [void][IO.Directory]::CreateDirectory($cache)
+    foreach ($file in $cache,$part,$setup) { LocalFile $file }
+    if (Verified $setup) { return }
+    if ([IO.File]::Exists($setup)) { throw 'HASH' }
+    foreach ($delay in 0,2,5,10) {
+        if ($delay) { Step 2 '网络暂时中断，正在自动重连。下载进度会保留。'; PauseSeconds $delay }
+        foreach ($hostName in 'cdn.npmmirror.com/binaries','mirrors.huaweicloud.com','mirrors.tuna.tsinghua.edu.cn') {
+            LocalFile $part
+            if ([IO.File]::Exists($part) -and ([IO.FileInfo]::new($part)).Length -ge 26964224) {
+                if (Verified $part) { [IO.File]::Move($part,$setup); return }
+                throw 'HASH'
+            }
+            Step 2 '正在下载运行工具，约 27 MB。你可以继续使用电脑。'
+            $argsLine = '-q -fsS --proto =https --max-time 120 --connect-timeout 6 --speed-limit 131072 --speed-time 10 --max-filesize 26964224 -C - -o '+$quote+$part+$quote+' https://'+$hostName+'/python/3.12.10/python-3.12.10-amd64.exe'
+            [void](ReadCommand (Join-Path $sys 'curl.exe') $argsLine 130)
+            LocalFile $part
+            if (Verified $part) { [IO.File]::Move($part,$setup); return }
+        }
+    }
+    throw 'NETWORK'
+}
+function WarmGit {
+    # This optional transfer overlaps setup. Never run or publish partial bytes.
+    $digest = '4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f'
+    $target = Join-Path $cache $digest
+    foreach ($path in $target,($target+'.exe'),($target+'.part'),(Join-Path $local 'Programs\Git\cmd\git.exe'),(Join-Path $env:ProgramFiles 'Git\cmd\git.exe')) {
+        if ([IO.File]::Exists($path)) { return }
+    }
+    $temp = $target+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    $argsLine = '-q -fsS --proto =https --connect-timeout 5 --max-time 40 --speed-limit 131072 --speed-time 10 --max-filesize 75244576 -o '+$quote+$temp+$quote+' https://cdn.npmmirror.com/binaries/git-for-windows/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe'
+    $proc = RunProcess (Join-Path $sys 'curl.exe') $argsLine $false
+    @{Process=$proc; File=$temp; Destination=$target; Digest=$digest}
+}
+function EndWarmGit($job) {
+    if (!$job) { return }
+    $p = $job.Process
+    try {
+        if (!$p.HasExited) { $p.Kill(); [void]$p.WaitForExit(2000) }
+        LocalFile $cache
+        LocalFile $job.File
+        if ($p.ExitCode -eq 0 -and (Get-FileHash -LiteralPath $job.File -Algorithm SHA256).Hash -eq $job.Digest) {
+            [IO.File]::Move($job.File,$job.Destination)
+        } else { [IO.File]::Delete($job.File) }
+    } finally { $p.Dispose() }
+}
+function PreparePython {
+    Step 0 '正在检查电脑上已有的运行工具。'
+    $result = Python
+    if ($result) { return $result }
+    if ($script:issue) { throw $script:issue }
+    $warm = $null
+    $active = @(Get-Process -Name $pin -ErrorAction SilentlyContinue)
+    if (!$active.Count) {
+        Step 1 '正在确认是否可以下载 Stella。'
+        foreach ($delay in 0,2,5,10) {
+            if ($delay) { Step 1 '连接暂时中断，正在自动重连。'; PauseSeconds $delay }
+            $refs = ReadCommand (Join-Path $sys 'curl.exe') '-q -fsS --proto =https --max-time 10 --max-filesize 65536 https://gitee.com/liuzongjin/stella-releases.git/info/refs?service=git-upload-pack' 15
+            if ($refs -match ' refs/heads/stella-releases(?:\x00|\s|$)|version 2') { break }
+        }
+        if ($refs -notmatch ' refs/heads/stella-releases(?:\x00|\s|$)|version 2') { throw 'NETWORK' }
+        FetchPython
+        Step 2 '正在核对运行工具的来源，请稍候。'
+        LocalFile $setup
+        $handle = [IO.File]::Open($setup,'Open','Read','Read')
+        try {
+            $cert = Get-AuthenticodeSignature -LiteralPath $setup
+            if (!(Verified $setup) -or $cert.Status -ne 'Valid' -or $cert.SignerCertificate.Subject -notlike '*Python Software Foundation*') { throw 'HASH' }
+            Step 2 '正在安装运行工具。如果 Windows 询问是否允许安装，请核对发布者是 Python Software Foundation。'
+            $argsLine = '/passive InstallAllUsers=0 Include_test=0 Include_launcher=0 Include_tcltk=1 PrependPath=0'
+            $active = @([Diagnostics.Process]::Start($setup,$argsLine))
+        } finally { $handle.Dispose() }
+        try { $warm = WarmGit } catch {}
+    }
+    Step 2 '正在等待运行工具安装完成，完成后会自动继续。'
+    $elapsed = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        foreach ($p in $active) {
+            while (!$p.WaitForExit(150)) {
+                Pump
+                if ($elapsed.Elapsed.TotalMinutes -ge 10) { throw 'PY-WAIT' }
+            }
+            $exitCode = $p.ExitCode
+        }
+    } finally {
+        foreach ($p in $active) { $p.Dispose() }
+        try { EndWarmGit $warm } catch {}
+    }
+    for ($i=0; $i -lt 5; $i++) {
+        $result = Python
+        if ($result) { return $result }
+        if ($i -lt 4) { PauseSeconds 1 }
+    }
+    if ($exitCode -in 3010,1641) { throw 'PY-RESTART' }
+    if (($exitCode -band 65535) -eq 1602) { throw 'PY-CANCEL' }
+    if (($exitCode -band 65535) -eq 1618) { throw 'PY-BUSY' }
+    if ($exitCode -ne 0) { throw ('PY-{0:X8}' -f $exitCode) }
+    if ($script:issue) { throw $script:issue }
+    throw 'PY-MISSING'
+}
+function Install {
+    if (!$script:worker) {
+        if ([Environment]::OSVersion.Version.Build -lt 18363 -or $env:PROCESSOR_ARCHITECTURE -notin 'AMD64','ARM64') { throw 'SYSTEM' }
+        foreach ($name in 'windows\source_first.py','windows\source_first_tools.py','windows\source_upgrade.py','source_routes.py','source_download.py','python_dependency_locks.py','source-release.pub','source-python-files.json') {
+            $file = Join-Path $root ('scripts\'+$name)
+            if (![IO.File]::Exists($file)) { throw 'FILES' }
+            LocalFile $file
+        }
+        $python = PreparePython
+        $script:worker = RunProcess $python ('-I -B -S -u -X utf8 '+$quote+$entry+$quote+' --graphical-worker') $true
+        $command = 'start'
+    } else {
+        $command = if ($script:phase -eq 'space') { 'continue' } else { 'retry' }
+    }
+    $script:worker.StandardInput.WriteLine($command)
+    while ($true) {
+        $line = $script:worker.StandardOutput.ReadLineAsync()
+        while (!$line.IsCompleted) { Pump; Start-Sleep -Milliseconds 100 }
+        if ($null -eq $line.Result) { $script:worker.Dispose(); $script:worker = $null; throw 'ENGINE' }
+        if ($line.Result -notmatch '^STELLA\|([1-5]|ready|retry|desktop|space|stop)\|(.+)$') { continue }
+        $mode = $Matches[1]
+        $note = $Matches[2]
+        if ($mode -match '^[1-5]$') { Step ([int]$mode) $note; continue }
+        if ($mode -notin 'space','retry') {
+            $script:worker.StandardInput.Close()
+            $script:worker.Dispose()
+            $script:worker = $null
+        }
+        Finish $mode $note ''
+        return
+    }
+}
+$action.Add_Click({
+    if ($script:busy) { return }
+    if ($script:phase -in 'ready','stop') { $window.Close(); return }
+    if ($script:phase -eq 'desktop') { [void][Diagnostics.Process]::Start([Environment]::GetFolderPath('Desktop')); $window.Close(); return }
+    $script:busy = $true
+    $script:issue = ''
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $action.Enabled = $false
+    $action.Text = '安装中'
+    $secondary.Text = '最小化'
+    $help.Visible = $false
+    try { Install } catch {
+        $code = $_.Exception.Message
+        $message = switch -Regex ($code) {
+            '^NETWORK$' { '目前连不上下载服务。请检查网络，然后点「重试」。'; break }
+            '^PY-WAIT$' { '上一次安装还在进行。请处理任务栏中的系统提示，完成后点「重试」。'; break }
+            '^PY-CANCEL$' { '运行工具安装已取消。想继续安装 Stella，请点「重试」。'; break }
+            '^PY-BUSY$' { 'Windows 正在安装其他软件。请等它完成，再点「重试」。'; break }
+            '^PY-RESTART$' { 'Windows 提示需要重启。请先保存工作，重启电脑后再打开安装程序。'; break }
+            '^PY-MISSING$' { '没有找到刚安装的运行工具。请点「重试」重新检查，仍有问题可复制求助信息。'; break }
+            '^PY-CHECK$' { '电脑上的运行工具暂时无法使用。请复制求助信息，联系支持人员。'; break }
+            '^(HASH|PY-TRUST|LINK)$' { '无法确认安装文件的来源，已停止安装。请保留安全设置，联系支持人员。'; break }
+            '^PY-[A-F0-9]{8}$' { 'Windows 没有完成运行工具安装。请查看系统提示，或复制求助信息给支持人员。'; break }
+            '^FILES$' { '请先右键点击 Stella 压缩包，选择「全部提取」，再从解压后的文件夹打开安装程序。'; break }
+            '^SYSTEM$' { '需要支持 64 位应用的 Windows 10 1909 或更新版本。'; break }
+            '^ENGINE$' { '安装服务未能启动。请确认已完整解压，再点「重试」。'; break }
+            default { $code = 'SETUP'; '安装没有完成。请保留安全设置，点击「复制求助信息」联系支持人员。' }
+        }
+        $state = if ($code -in 'LINK','HASH','PY-TRUST','SYSTEM','PY-RESTART') { 'stop' } else { 'retry' }
+        Finish $state $message $code
+    }
+})
+$secondary.Add_Click({
+    if ($script:busy -and $secondary.Text -eq '结束等待') {
+        $secondary.Text = '最小化'
+        try { $script:worker.StandardInput.WriteLine('stop-wait') } catch {}
+    }
+    elseif ($script:busy) { $window.WindowState = 'Minimized' }
+    elseif ($script:phase -eq 'space') { [void][Diagnostics.Process]::Start('ms-settings:storagesense') }
+    else { $window.Close() }
+})
+$help.Add_Click({
+    try {
+        [Windows.Forms.Clipboard]::SetText(('Stella 安装遇到问题。'+$detail.Text+' '+$script:issue).Trim())
+        $foot.Text = '求助信息已复制，可以发给支持人员。'
+    } catch { $foot.Text = '请将这个窗口截图发给支持人员。' }
+})
+$window.Add_FormClosing({
+    if ($script:busy -and $_.CloseReason -eq 'UserClosing') { $_.Cancel = $true; $window.WindowState = 'Minimized' }
+})
+$timer = New-Object Windows.Forms.Timer
+$timer.Interval = 400
+$timer.Add_Tick({ if ($wake.WaitOne(0)) { WakeWindow } })
+$timer.Start()
+$window.Add_Shown({
+    # Windows applies the host's initial hidden state to its first ShowWindow
+    # call. Synchronize the actual top-level window with the WinForms state.
+    $window.Hide()
+    $window.Show()
+    $window.Activate()
+})
+try {
+    [Windows.Forms.Application]::Run($window)
+} finally {
+    $timer.Stop()
+    if ($script:worker) { $script:worker.StandardInput.Close(); $script:worker.Dispose() }
+    $wake.Dispose()
+    $lock.ReleaseMutex()
+    $lock.Dispose()
+}
+]]></resource>
+<script language="JScript"><![CDATA[
+var shell = new ActiveXObject("WScript.Shell");
+var files = new ActiveXObject("Scripting.FileSystemObject");
+var sys = files.GetSpecialFolder(1).Path;
+var ps = sys + "\\WindowsPowerShell\\v1.0\\powershell.exe";
+shell.CurrentDirectory = sys;
+shell.Environment("Process")("STELLA_SETUP_FOLDER") = files.GetParentFolderName(WScript.ScriptFullName);
+var ui = getResource("Window");
+try {
+    if (ui.indexOf('"') >= 0 || ui.indexOf('%') >= 0 || ui.length > 29000) throw new Error();
+    if (shell.Run('"' + ps + '" -NoProfile -STA -NonInteractive -Command "' + ui + '"', 0, true) !== 0) throw new Error();
+} catch (error) {
+    shell.Popup("Windows 未能打开安装窗口。请完整解压后重试。如系统阻止打开，请保留安全设置并联系管理员。", 0, "安装 Stella", 48);
+    WScript.Quit(1);
+}
+]]></script>
+</job>

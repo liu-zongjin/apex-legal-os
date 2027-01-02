@@ -44,7 +44,8 @@ def run_installer(command, env, server, stop):
     # does. This way the timeout controls our own driver, not a Python wrapper.
     from playwright._impl._driver import compute_driver_executable, get_driver_env
     driver = [*compute_driver_executable(), *command]
-    with subprocess.Popen(driver, env={**get_driver_env(), **env}, stdin=subprocess.DEVNULL) as process:
+    with subprocess.Popen(driver, env={**get_driver_env(), **env}, stdin=subprocess.DEVNULL,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
         try:
             while process.poll() is None:
                 remaining = stop - time.monotonic()
@@ -66,7 +67,8 @@ def install(*, full_only=False, domestic=True):
     command.append('chromium')
     env = dict(os.environ, PLAYWRIGHT_SKIP_BROWSER_GC='1')
     if not domestic:
-        return subprocess.run([sys.executable, '-m', 'playwright', *command], env=env, check=False).returncode
+        return subprocess.run([sys.executable, '-m', 'playwright', *command], env=env, check=False,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).returncode
     # Playwright decides which files are actually missing. Only immutable,
     # allowlisted, verified files can be served to this invocation.
     lock = json.loads(LOCK.read_text(encoding='utf-8'))

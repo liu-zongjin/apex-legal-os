@@ -16,6 +16,9 @@ import sys
 import tempfile
 import time
 
+# A GUI parent does not supply a console for Git or OpenSSL to inherit.
+NO_CONSOLE = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
 GITEE = 'https://gitee.com/liuzongjin/apex-legal-os.git'
 GITHUB = 'https://github.com/liu-zongjin/apex-legal-os.git'
 # A distribution account with write access here must have no source repository rights.
@@ -42,6 +45,7 @@ class Unavailable(Exception):
 
 def read_git(executable, *args, timeout):
     result = subprocess.run([executable, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            creationflags=NO_CONSOLE,
                             stderr=subprocess.DEVNULL, text=True, errors='replace', timeout=timeout,
                             env=dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0'))
     return result.stdout if result.returncode == 0 else ''
@@ -112,6 +116,7 @@ def verified_payload(envelope, key, openssl):
         path = Path(work) / 'signature'
         path.write_bytes(signature)
         subprocess.run([str(openssl), 'dgst', '-sha256', '-verify', str(key), '-signature', str(path)],
+                       creationflags=NO_CONSOLE,
                        input=payload, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=5)
     return payload
 
@@ -180,6 +185,7 @@ def git_bytes(executable, root, *args, timeout=8, env=None):
     return subprocess.run([str(executable), '-C', str(root), '-c', 'credential.helper=',
                            '-c', 'core.hooksPath=' + ('NUL' if os.name == 'nt' else '/dev/null'),
                            '-c', 'fetch.fsckObjects=true', '-c', 'transfer.fsckObjects=true', *args],
+                          creationflags=NO_CONSOLE,
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           env=dict(env if env is not None else os.environ, GIT_TERMINAL_PROMPT='0',
                                    GIT_NO_REPLACE_OBJECTS='1', GIT_OPTIONAL_LOCKS='0'),

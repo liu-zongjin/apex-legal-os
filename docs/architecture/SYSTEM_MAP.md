@@ -1,5 +1,15 @@
 # APEX System Map
 
+## Windows workspace entry
+
+The Windows source download packages `scripts/windows/graphical-setup.wsf` as
+the only top-level file, `安装 Stella.wsf`. Windows Script Host starts a WinForms
+window before checking for Python. The form owns the single-instance lock.
+The isolated Python worker accepts only state-specific button commands on stdin.
+It sends user-facing progress on stdout and keeps the same install on retry.
+Only the final wait for a new browser session can be stopped. System installers
+and security prompts remain under Windows control.
+
 ## Judicial SMS delivery
 
 `backend/phone_sms_gateway.py` handles the dedicated HTTPS LAN path under

@@ -279,10 +279,7 @@ class Installation:
             return 'retry', message
 
 
-def main():
-    import tkinter as tk
-    from tkinter import ttk
-    from ctypes import wintypes
+def prepare_environment():
     # Do not search the download folder for programs or inherit a Git checkout.
     for name in list(os.environ):
         if name.upper().startswith(('STELLA_', 'GIT_')):
@@ -292,6 +289,54 @@ def main():
     sys.path[:0] = [str(SCRIPTS / 'windows'), str(SCRIPTS)]
     from python_dependency_locks import check_python
     check_python()
+
+
+def graphical_worker():
+    """Keep the same installation across retries. Only send user-facing progress."""
+    prepare_environment()
+    task = Installation(Path(os.environ['LOCALAPPDATA']))
+    previous = 'start'
+    running = None
+    waiting = threading.Event()
+
+    def send(kind, text):
+        if kind == 5 and not task.upgrading:
+            waiting.set()
+        print('STELLA|' + str(kind) + '|' + ' '.join(str(text).splitlines())[:300], flush=True)
+
+    def run():
+        nonlocal previous
+        try:
+            previous, message = task.run(send)
+        except Exception:
+            previous, message = 'retry', '安装没有完成。请检查是否已全部解压，再点「重试」。'
+        waiting.clear()
+        send(previous, message)
+
+    # Only the final wait for a new workspace can be interrupted. In particular,
+    # do not interrupt an upgrade transaction when the window is closed.
+    for line in sys.stdin:
+        command = line.strip()
+        if command == 'stop-wait':
+            if waiting.is_set():
+                task.stop.set()
+            continue
+        if running:
+            running.join()
+        if (command, previous) not in {('start', 'start'), ('retry', 'retry'), ('continue', 'space')}:
+            return
+        task.space_confirmed = previous == 'space'
+        running = threading.Thread(target=run)
+        running.start()
+    if running:
+        running.join()
+
+
+def main():
+    import tkinter as tk
+    from tkinter import ttk
+    from ctypes import wintypes
+    prepare_environment()
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.CreateMutexW.restype = kernel.CreateEventW.restype = wintypes.HANDLE
     kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
@@ -441,4 +486,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--graphical-worker']:
+        graphical_worker()
+    else:
+        main()

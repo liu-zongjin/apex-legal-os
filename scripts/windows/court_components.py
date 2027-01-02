@@ -106,7 +106,7 @@ def packages(path):
     subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(ROOT / 'scripts/source_pip_install.py'),
                     '--python', sys.executable, '--', '--only-binary=:all:', '--no-binary=jieba',
                     '--require-hashes', '-r', str(path)], env=dict(os.environ, STELLA_DOWNLOAD_REGION='cn'),
-                   check=True, timeout=900)
+                   check=True, timeout=900, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
 def ocr(repair, progress=lambda text: None):
@@ -278,8 +278,9 @@ def check(repair=False):
 
     def openssl():
         from backend.phone_sync_material import _openssl
-        subprocess.run([str(_openssl()),'version'], check=True, timeout=5,
-                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        subprocess.run([str(_openssl()), 'version'], check=True, timeout=5,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         return '手机局域网证书工具可用'
 
     progress('正在检查手机连接和本地识别。')

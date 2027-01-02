@@ -364,6 +364,7 @@
         "scripts/source_routes.py",
         "scripts/source_download.py",
         "scripts/source_wheels.py",
+        "scripts/windows/graphical-setup.wsf",
         "scripts/windows/source_first.py",
         "scripts/windows/source_first_tools.py",
         "scripts/windows/source_quick.py",
