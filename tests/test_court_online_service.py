@@ -17,6 +17,17 @@ from backend.judicial_automation import add_schema as add_judicial_automation_sc
 from backend.judicial_automation import register_routes as register_judicial_automation_routes
 
 
+class InstallationIsolationTests(unittest.TestCase):
+    def test_trial_never_accesses_live_credentials(self):
+        with patch.dict(os.environ, {'STELLA_SOURCE_ISOLATED_VERIFY': '1'}), patch.object(court, 'run_desktop') as run:
+            self.assertEqual(court._read_secret_store()['accounts'], {})
+            with self.assertRaises(court.CourtOnlineError):
+                court._write_secret_store({})
+            with self.assertRaises(court.CourtOnlineError):
+                court._delete_secret()
+            run.assert_not_called()
+
+
 class LifecycleAppStub:
     def add_event_handler(self, event, callback):
         self.on_event(event)(callback)

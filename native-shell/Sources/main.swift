@@ -636,7 +636,11 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
 #else
         requestCalendarAccess()
 #endif
+#if STELLA_SOURCE
+        if !sourceIsSmokeTest() { configureFrontendMonitor() }
+#else
         configureFrontendMonitor()
+#endif
         loadApplication()
     }
 
@@ -1019,6 +1023,31 @@ final class LegalKBWindowController: NSObject, NSWindowDelegate, WKNavigationDel
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let url = webView.url, (url.scheme == "http" || url.scheme == "https"),
            isLocalApplicationURL(url) {
+#if STELLA_SOURCE
+            if sourceIsSmokeTest(), url.scheme == legalKBHomeURL.scheme,
+               url.host == legalKBHomeURL.host, url.port == legalKBPort, url.path == "/",
+               let runtime = ProcessInfo.processInfo.environment["STELLA_SOURCE_RUNTIME"],
+               let value = ProcessInfo.processInfo.environment["STELLA_SOURCE_TEST_WEBVIEW_TOKEN"],
+               let token = UUID(uuidString: value) {
+                // Confirm the actual local WebKit document, not a server-only probe.
+                let check = "!!(document.getElementById('sidebar') && document.getElementById('tab-page-main'))"
+                webView.evaluateJavaScript(check) { [weak self] result, error in
+                    guard let self = self, error == nil, result as? Bool == true,
+                          !self.window.isVisible, self.webView.url == url else { return }
+                    let directory = URL(fileURLWithPath: runtime, isDirectory: true)
+                    let id = token.uuidString.lowercased()
+                    let ready = directory.appendingPathComponent("webview-ready-" + id)
+                    let done = directory.appendingPathComponent("verify-complete-" + id)
+                    do { try Data(id.utf8).write(to: ready, options: .withoutOverwriting) }
+                    catch { return }
+                    Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
+                        guard FileManager.default.fileExists(atPath: done.path) else { return }
+                        timer.invalidate()
+                        sourceRequestUpdateTermination()
+                    }
+                }
+            }
+#endif
             isWaitingForBackend = false
             backendTimer?.invalidate()
             backendTimer = nil
@@ -1886,26 +1915,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func finishLaunching() {
         ApplicationUpdates.shared.start()
         controller = LegalKBWindowController()
-        buildMainMenu()
-        buildStatusItem()
 #if STELLA_SOURCE
-        if !sourceIsSmokeTest() { configureCourtNotifications() }
-#else
-        configureCourtNotifications()
-#endif
-        controller?.showWindow()
-#if STELLA_SOURCE
-        if let text = ProcessInfo.processInfo.environment["STELLA_SOURCE_TEST_AUTO_QUIT"],
-           let seconds = Double(text), seconds >= 10, seconds <= 120 {
+        if sourceIsSmokeTest(),
+           let text = ProcessInfo.processInfo.environment["STELLA_SOURCE_TEST_AUTO_QUIT"],
+           let seconds = Double(text) {
             Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in
-                if sourceIsSmokeTest() && ProcessInfo.processInfo.environment["STELLA_SOURCE_TEST_UPDATE_QUIT"] == "1" {
+                if ProcessInfo.processInfo.environment["STELLA_SOURCE_TEST_UPDATE_QUIT"] == "1" {
                     DispatchQueue.main.async { sourceRequestUpdateTermination() }
                 } else {
                     NSApp.terminate(nil)
                 }
             }
+            return
         }
 #endif
+        buildMainMenu()
+        buildStatusItem()
+        configureCourtNotifications()
+        controller?.showWindow()
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(syncAutoRefreshMenuItem),
@@ -2215,7 +2242,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 if #available(macOS 11.3, *) {
     let application = NSApplication.shared
     let delegate = AppDelegate()
+#if STELLA_SOURCE
+    application.setActivationPolicy(sourceIsSmokeTest() ? .accessory : .regular)
+#else
     application.setActivationPolicy(.regular)
+#endif
     application.delegate = delegate
     application.run()
 } else {

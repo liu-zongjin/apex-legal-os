@@ -1,17 +1,35 @@
-# macOS 源码部署（试验版）
+# macOS 源码部署
 
-本流程供能操作本机的 AI Agent 和有经验的用户使用。它从同一份源码构建 AppKit 客户端，并将用户资料保存在独立目录；不是正式签名、公证的安装包。请先用空白资料验证，不要声称尚未验证的功能已经可用。
+本流程从同一份源码在本机创建 AppKit 客户端，用户资料保存在独立目录。当前没有正式签名、公证的 Stella 安装包。请在[官网](https://liu-zongjin.github.io/stella-downloads/download.html)获取项目签名的源码引导。若下载尚未开放，请使用官网安装指令。
+
+## 双击安装
+
+首次安装请点击「下载 Mac 版」。已有应用请从原来的图标打开，点「检查更新…」，保留原应用和资料。
+
+1. 双击下载的压缩包。在解压后的文件夹里双击「安装 Stella」。终端窗口会显示进度，无需输入命令。
+2. 如果提示系统版本过低，点「打开软件更新」查看能否升级到 macOS 14 或以上。这个按钮只打开系统设置。请先备份，再按系统提示更新，重启后重新双击「安装 Stella」。也可以点「重新检查」再查一次。如果这台 Mac 没有可用的升级，请取消并保留原有应用和资料。[Apple 更新指南](https://support.apple.com/zh-cn/108382)
+3. 点「开始安装」。提示国内尚未提供版本时，可以关闭窗口等待官网更新。需要 Apple 工具时点「安装工具」，在系统窗口点「安装」，等完成后回来点「重新检查」。若系统窗口没有出现，点「打开软件更新」检查工具更新。[Apple 工具安装指南](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/)
+4. 需要 Python 时点「下载运行工具」，在系统窗口点「继续」，等安装成功再回来点「重新检查」。关掉了安装窗口可点「打开安装器」，本次无需再下载。遇到电脑的安全或单位管理限制，请取消并联系管理员，保留系统保护设置。
+5. 保留进度窗口。Stella 会自动下载和创建应用，在后台用空白资料试开工作台，完成后自动退出测试。出现「安装完成」后点「打开 Stella」。以后可以在访达的个人「应用程序」文件夹里打开 Stella Source。
+6. 下载中断时，恢复网络后在原窗口点「重试」。已核验的缓存会复用。已有应用时可在访达中定位，回到原应用点「检查更新」。只找到旧资料时不要删除资料或重装覆盖。
+
+维护者应一同核验并保留 `安装 Stella.command` 的执行权限、`scripts/macos/source_welcome.py`、`scripts/python_dependency_locks.py`、`scripts/source_routes.py` 和 `scripts/source-release.pub` 的原始文件与目录结构。独立可信的分发入口、系统拦截、缺少工具的新机安装及正式 Gitee 签名清单仍需验收。预检查仅用于提前发现空通道，不能替代签名。新入口将受管源码保存在个人资源库的 `Application Support/StellaSourceCode` 下。不要删除或移动该目录。
+
+若本机没有符合条件的 64 位 CPython 3.12，入口会下载 [Python 3.12.10 官方通用安装文件](https://www.python.org/downloads/release/python-31210/)，核对文件摘要、Python 发布方以及系统安装评估。仅在本次安装缺少默认证书文件且未自定义证书时，使用系统证书文件。对话框不代替用户授权。脚本不更改系统安全设置。
 
 ## 给 AI Agent 的任务
 
-> 请在这台 Mac 上，从 https://github.com/liu-zongjin/apex-legal-os 安装 Stella 源码版。先读取仓库的 `docs/MACOS_SOURCE_DEPLOYMENT.md`，检查本机环境，按说明安装依赖、编译并验证原生客户端能够打开和正常退出。保留已有 Stella 安装和所有用户资料，不要覆盖、重置或删除已有源码、数据库、附件、浏览器资料或设置，也不要关闭系统安全保护。需要安装系统软件、权限或遇到错误时请说明原因；未验证成功时不要说已经安装完成。
+> 请帮我在本机安装或更新 Stella 源码桌面版。先检查实际应用和 Dock 入口。大陆优先走 Gitee 的 stella-stable，独立核对版本再执行。新装请按本页运行 quick，原有客户端先从菜单更新，保留原入口、资料及可恢复备份。正常退出、重开并再次检查更新。
 
 ## 环境与首次安装
 
 - 安装和更新使用 64 位 CPython 3.12。客户端每次启动都会核对源码目录中 `.venv` 的实际解释器。保留 `.venv/bin/python` 路径，直接运行它指向的系统解释器会丢失虚拟环境。候选版本校验失败时保留原应用。
-- Apple 芯片或 Intel Mac，macOS 12 或更新版本；需要 Git、适合本机架构的 Python 3.12、Apple 命令行开发工具、网络及充足的磁盘空间。首次安装 Python、开发工具或浏览器组件可能需要用户按系统提示授权。缺少组件时由 Agent 使用官方来源检查和安装，不更改系统安全设置。
-- 克隆官方仓库的 `stella-stable` 到用户有写入权限的**新目录**，例如 `~/StellaSourceCode`。如果目录或目标应用已经存在，先检查并保留，不要强行覆盖。不要对现有仓库执行 `reset --hard`、`clean` 或覆盖未提交修改。
-- Git 如出现 `HTTP2 framing` 等 HTTP/2 连接错误，可在保持现有代理设置的情况下，仅对该次命令加 `-c http.version=HTTP/1.1`，例如 `git -c http.version=HTTP/1.1 ls-remote https://github.com/liu-zongjin/apex-legal-os.git refs/heads/stella-stable`，克隆时同样在 `clone` 前加该参数。不要为尝试直连而清空 `HTTPS_PROXY` 或其他代理；代理、TLS 证书或网络问题仍需单独排查。
+- 桌面程序基线为 macOS 12，完整新装请使用 macOS 14 或以上的 Apple 芯片或 Intel Mac。Playwright 要求 macOS 14 或更高版本，Chrome 151 起停止支持 macOS 12。[Playwright 系统要求](https://playwright.dev/python/docs/intro#system-requirements) [Google 系统支持说明](https://support.google.com/chrome/blog/404150391/sunsetting-support-for-macos-12-monterey-in-mid-2026?hl=en)
+- 当前锁定的 Playwright 1.64.0 使用 Chromium 156，安装预演在 macOS 12 和 13 的两个架构上都未给出浏览器下载地址。双击入口会在联网前检查系统，已有应用优先从原入口更新。仅在 macOS 13 检测到当前架构的两个浏览器组件（修订号 1248，Apple 芯片需 13.5 或更高版本）时，另提供「尝试已有组件」。这只是缓存提示，不能保证兼容。仍需通过实际运行检查，失败时停止安装，不会降级或跳过验证。升级 Playwright 锁时须同步核对双击入口的版本与缓存路径。
+- 需要 Git、适合本机架构的 Python 3.12、Apple 命令行开发工具、网络及充足的磁盘空间。首次安装 Python、开发工具或浏览器组件可能需要用户按系统提示授权。缺少组件时由 Agent 使用官方来源检查和安装，不更改系统安全设置。
+- 按[稳定通道核验方法](SOURCE_UPDATE_CHANNEL.md)通过核对摘要后的 `source_routes.py --bootstrap` 从 Gitee 取得已签名的 `stella-stable` 到用户有写入权限的**新目录**，例如 `~/StellaSourceCode`。如果目录或目标应用已经存在，先检查并保留，不要强行覆盖。不要对现有仓库执行 `reset --hard`、`clean` 或覆盖未提交修改。
+- Git 如出现 `HTTP2 framing` 等 HTTP/2 连接错误，可在保持现有代理设置的情况下，仅对该次命令加 `-c http.version=HTTP/1.1`，例如 `git -c http.version=HTTP/1.1 ls-remote https://gitee.com/liuzongjin/apex-legal-os.git refs/heads/stella-stable refs/heads/stella-releases`，克隆时同样在 `clone` 前加该参数。不要为尝试直连而清空 `HTTPS_PROXY` 或其他代理；代理、TLS 证书或网络问题仍需单独排查。
+- 新装在通过核验的新目录执行 `bash scripts/macos/source-install.sh quick`。会依次运行下列步骤，下载只使用当前安装进程的国内配置。安装中断时按失败的步骤恢复，国内线路加 `STELLA_DOWNLOAD_REGION=cn` 前缀。
 - 下列步骤在源码根目录执行。首次安装按当前 Python 架构选用带文件校验的依赖锁，依赖只写入由本流程创建的 `.venv`。已有但来源不明或不完整的环境会保留并停止安装。Playwright 浏览器使用当前用户的共享缓存。
 
 ```sh
@@ -24,13 +42,17 @@ bash scripts/macos/source-install.sh verify
 
 默认情况下客户端位于 `~/Applications/Stella Source.app`；使用 `STELLA_SOURCE_APP_DIR` 可放在其他位置，更新时必须找到用户实际使用的入口。客户端与已有 Stella 应用使用不同的身份和目录。首次启动创建 `~/Library/Application Support/StellaSource`；它不会导入其他版本的资料。源码客户端使用本机端口 18866，端口被占用时请先确认占用者，不要结束不明进程。关闭窗口可能保留菜单栏；使用应用菜单“退出 Stella”并等待后台保存结束。启动失败时检查该数据目录中的 `server.log`，分享错误前去除账号、路径和案件信息。
 
-首次安装需要下载 OCR 等大型依赖。若传输暂时中断，请保持安装窗口开启，支持续传的 pip 会尝试接着下载。关闭窗口后可在同一源码目录重跑 `install`，pip 会尽量复用已完成的下载，未下载完的文件可能重新开始。若默认下载源持续较慢，可只为本次命令设置 `PIP_INDEX_URL` 指向自己信任的镜像，或用 `PIP_FIND_LINKS` 指向已下载的 wheel 文件所在目录。首次锁定安装仍按依赖锁校验文件的 SHA-256。
+国内新装先校验下载的文件，再让 pip 离线安装。当前两种 Mac 锁都允许按需获取分词和默认验证码识别文件，保存原包与重组包的校验信息。缺少相应校验信息的旧锁继续使用完整包。按锁定清单估算，含浏览器组件时 Apple 芯片约需 502.51 MB，Intel 约需 528.82 MB，未计入源码、Apple 工具、Python、测速和重试。浏览器缓存已就绪时可以少下载相应文件。
+
+同批主依赖共享测速与 15 分钟下载预算。浏览器另有 15 分钟下载预算及 1 分钟收尾时间。传输和系统调用退出可能另需时间。双击入口的源码核验与下载等待上限为 15 分钟，后续自动安装另有 45 分钟总上限。超时会提示重试。新装先在目标卷的临时目录准备应用，通过空白资料验证后再移到正式入口，不覆盖同时出现的同名文件、目录或链接。
 
 安装时 Playwright 会注册并检查共享浏览器缓存；如果安装或清理锁文件失败，脚本只有在当前 Playwright 对应的 Chromium 完整版可执行文件能运行且无头模式通过启动检查时才继续，否则仍报告失败；该检查不等同于验证有头浏览器和法院登录。`diagnose` 只检查 Python 依赖，并不能单独证明浏览器可用。不要直接删除共享缓存或 `__dirlock`：先确认没有其他 Playwright 安装在运行、检查权限；如仍失败，保留报错并由用户或管理员按本机策略处理。更换缓存目录会使该环境使用独立缓存，后续启动也必须使用同一环境变量。
 
 验证时打开客户端，确认窗口和首页显示，检查案件管理、自动化立案及法院服务入口；退出并确认后台结束，然后重新打开确认资料保留。真实法院登录及外部 AI、邮件服务依赖用户自己的账号和网络，未实际操作时应明确说明。
 
-`verify` 使用当前指定的应用入口和一个临时空白资料目录，在临时端口检查应用与源码对应关系、编译时记录的提交号、内置检查脚本和更新助手、首页、案件接口、版本就绪标记、SQLite `quick_check`、正常退出及端口释放，并输出 JSON 结果。源码必须没有未提交变更；它不需要屏幕录制权限，也不验证真实资料迁移、窗口显示、法院登录或外部服务。不要把空白资料自检通过当作可删除真实资料备份的依据。
+`verify` 使用指定应用入口、临时空白资料和随机端口。它核对编译版本、内置检查脚本和更新助手、首页、案件接口、版本标记、SQLite `quick_check`、客户端退出及端口释放。隐藏的 WebKit 窗口须在本次启动的本机首页找到侧栏和工作区，再返回一次性确认。核对通过就退出，不再等待固定倒计时。试装进程不读取或改动真实法院账号，不启动日历桥接及法院、司法短信和雷达定时任务。日常打开不运行这套试装流程。
+
+源码必须没有未提交变更。验证无需屏幕录制权限，不涵盖真实资料迁移、操作系统首次打开许可、窗口显示、法院登录或外部服务。请保留真实资料备份。
 
 ## 源码更新
 

@@ -50,6 +50,10 @@ def main():
         prepare_runtime(runtime, args.port, revision)
         if os.environ.get('STELLA_SOURCE_TEST_DISABLE_STATISTICS') == '1':
             os.environ['STELLA_SOURCE_STATISTICS'] = '0'
+            if os.environ.get('STELLA_SOURCE_TEST_AUTO_QUIT') and os.environ.get('STELLA_SOURCE_RUNTIME'):
+                os.environ.update(STELLA_SOURCE_ISOLATED_VERIFY='1',
+                                  COURT_ONLINE_SCHEDULER_DISABLED='1', STELLA_DISABLE_CALENDAR_BRIDGE='1',
+                                  JUDICIAL_SMS_SCHEDULER_DISABLED='1', RADAR_SCHEDULER_DISABLED='1')
         os.environ['LEGAL_KB_CORS_ORIGINS'] = f'http://localhost:{args.port},http://127.0.0.1:{args.port}'
         os.chdir(ROOT)
         import uvicorn

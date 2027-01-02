@@ -6,12 +6,14 @@ from pathlib import Path
 import plistlib
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 from source_check import checkout, CheckoutProblem, components_match
 
@@ -20,6 +22,49 @@ def request(url):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(url, timeout=3) as response:
         return response.status, response.read()
+
+
+def confirm_background_webview(runtime, token, child, started_ns, *, timeout=21):
+    """Acknowledge only this launch's native document, then verify a clean exit."""
+    ready = runtime / ('webview-ready-' + token)
+    done = runtime / ('verify-complete-' + token)
+    expected = token.encode('ascii')
+    deadline = time.monotonic() + timeout
+    while True:
+        if child.poll() is not None:
+            raise RuntimeError('测试客户端在工作台确认前提前退出')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError('等待后台工作台载入超时')
+        # The native writer creates a new file before filling it. A partial
+        # prefix can be retried, but never follow a link or block on a FIFO.
+        try:
+            fd = os.open(ready, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            data = b''
+        except OSError as exc:
+            raise RuntimeError('无法核验工作台就绪标记') from exc
+        else:
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_mtime_ns < started_ns:
+                    raise RuntimeError('工作台就绪标记无效或已过期')
+                data = os.read(fd, len(expected) + 1)
+            finally:
+                os.close(fd)
+        if data == expected:
+            if child.poll() is not None:
+                raise RuntimeError('测试客户端在工作台确认前提前退出')
+            try:
+                done.touch(exist_ok=False)
+            except FileExistsError as exc:
+                raise RuntimeError('工作台确认标记已存在') from exc
+            break
+        if not expected.startswith(data):
+            raise RuntimeError('工作台就绪标记与本次验证不一致')
+        time.sleep(min(.1, remaining))
+    if child.wait(timeout=150) != 0:
+        raise RuntimeError('测试客户端未正常退出')
 
 
 def verify(app, root):
@@ -41,12 +86,15 @@ def verify(app, root):
         port = sock.getsockname()[1]
     with tempfile.TemporaryDirectory(prefix='stella-source-verify-') as folder:
         runtime = Path(folder)
+        token = str(uuid.uuid4())
         env = dict(os.environ, STELLA_SOURCE_RUNTIME=folder, STELLA_SOURCE_TEST_PORT=str(port),
                    STELLA_SOURCE_TEST_AUTO_QUIT='20', STELLA_SOURCE_TEST_UPDATE_QUIT='1',
+                   STELLA_SOURCE_TEST_WEBVIEW_TOKEN=token,
                    STELLA_SOURCE_TEST_DISABLE_STATISTICS='1')
         for name in ('PYTHONHOME', 'PYTHONPATH', '__PYVENV_LAUNCHER__', 'VIRTUAL_ENV', 'STELLA_SOURCE_UPDATE_CHECK_TOKEN'):
             env.pop(name, None)
         with (runtime / 'verify.log').open('w') as log:
+            started_ns = time.time_ns()
             child = subprocess.Popen([str(app / 'Contents/MacOS/Stella')], env=env,
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=log)
             try:
@@ -76,8 +124,10 @@ def verify(app, root):
                 if result != [('ok',)]:
                     raise RuntimeError('空白资料数据库完整性检查失败')
                 checks['database_quick_check'] = 'ok'
-                if child.wait(timeout=150) != 0:
-                    raise RuntimeError('测试客户端未正常退出')
+                # Exit promptly after both the native document and server checks
+                # pass. The native auto-quit timer is still the fallback.
+                confirm_background_webview(runtime, token, child, started_ns)
+                checks['background_webview'] = True
                 checks['normal_exit'] = True
                 with socket.socket() as sock:
                     # HTTP connections may leave TIME_WAIT after a clean exit.

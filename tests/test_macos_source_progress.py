@@ -26,6 +26,7 @@ class SourceUpdateProgressTests(unittest.TestCase):
                 'CFBundleExecutable': 'Check', 'CFBundleIdentifier': 'invalid.example.check',
                 'CFBundlePackageType': 'APPL'}))
             shutil.copy(ROOT / 'scripts/macos/source_check.py', app / 'Resources')
+            shutil.copy(ROOT / 'scripts/source_routes.py', app / 'Resources')
             source = ROOT / 'native-shell/Sources/SourceApplicationUpdates.swift'
             main.write_text(source.read_text() + '''
 extension ApplicationUpdates {
@@ -66,6 +67,8 @@ ApplicationUpdates.exercise()
             git('clone', '-q', '--bare', str(root), str(remote))
             git('config', '--global', 'url.' + remote.as_uri() + '.insteadOf',
                 'https://github.com/liu-zongjin/apex-legal-os.git')
+            git('config', '--global', '--add', 'url.' + remote.as_uri() + '.insteadOf',
+                'https://gitee.com/liuzongjin/apex-legal-os.git')
             self.assertIn('已是最新稳定版本', check())
             (root / 'change').write_text('local edit')
             self.assertIn('本地源码包含修改', check())
@@ -91,6 +94,39 @@ ApplicationUpdates.exercise()
             self.assertIn('已恢复本地版本记录', check('repair'))
             self.assertEqual(git('rev-parse', 'HEAD'), revision)
             self.assertIn('已是最新稳定版本', check())
+            # Unmap GitHub, with all network transports still forbidden. The
+            # native Swift menu must validate the bundled public key over Git.
+            from tests.source_record_fixture import fixture_record
+            from scripts import source_routes as routes
+            import time
+            git('config','--global','--unset-all','url.' + remote.as_uri() + '.insteadOf')
+            git('config','--global','url.' + remote.as_uri() + '.insteadOf',routes.GITEE)
+            git('config','--global','--add','url.' + remote.as_uri() + '.insteadOf',routes.METADATA)
+            self.assertIn('暂时无法确认最新版本', check())
+            private = base/'fixture.key'
+            pub = app/'Resources/source-release.pub'
+            subprocess.run(['/usr/bin/openssl', 'genrsa', '-out', private, '2048'],
+                           check=True,stderr=subprocess.PIPE)
+            subprocess.run(['/usr/bin/openssl', 'rsa', '-in', private, '-pubout', '-out', pub],
+                           check=True,stderr=subprocess.PIPE)
+            def author(*args, data=None):
+                return subprocess.check_output(['/usr/bin/git','--git-dir',remote,'-c','user.name=Test',
+                        '-c','user.email=test@example.invalid',*args], input=data, env=env).decode().strip()
+            def announce(target):
+                args = (private, target, 1, dict.fromkeys(routes.INPUTS,'a'*64), int(time.time()))
+                raw = fixture_record(*args, delegated=target != revision, openssl='/usr/bin/openssl')
+                blob = author('hash-object','-w','--stdin',data=raw)
+                tree = author('mktree',data=f'100644 blob {blob}\t{routes.DOCUMENT}\n'.encode())
+                author('update-ref',routes.RELEASES,author('commit-tree',tree,'-m','fixture'))
+            announce(revision)
+            self.assertIn('已是最新稳定版本',check())
+            newer = author('commit-tree',author('rev-parse',revision+'^{tree}'),'-p',revision,'-m','upgrade')
+            author('update-ref',routes.STABLE,newer)
+            self.assertIn('暂时无法确认最新版本',check())
+            announce(newer)
+            self.assertIn('有可用更新',check())
+            pub.write_bytes(b'not a key')
+            self.assertIn('暂时无法确认最新版本',check())
             info['StellaSourceRevision'] = '0' * 40
             (app / 'Info.plist').write_bytes(plistlib.dumps(info))
             self.assertIn('应用构建版本与本地源码不一致', check())

@@ -37,6 +37,12 @@ def components_match(app, root, info, revision):
     catalog = resources / 'source-repair.json.gz'
     helper = app / 'Contents/MacOS/SourceUpdateHelper'
     components = ('source_check.py', 'source_repair.py')
+    for name in ('source_routes.py', 'source-release.pub'):
+        path, bundled = root / 'scripts' / name, resources / name
+        if (path.is_symlink() or bundled.is_symlink() or path.exists() != bundled.exists()
+                or (path.exists() and (not path.is_file() or not bundled.is_file()
+                                       or path.read_bytes() != bundled.read_bytes()))):
+            return False
     return (info.get('StellaManagedSourceUpdate') is True and info.get('StellaSourceRevision') == revision
             and not helper.is_symlink() and helper.is_file() and os.access(helper, os.X_OK)
             and not catalog.is_symlink() and catalog.is_file()

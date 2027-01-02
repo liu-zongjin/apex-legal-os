@@ -239,6 +239,8 @@ def build_candidate(candidate, candidate_app, base, log, current_root):
     base_python = getattr(sys, '_base_executable', None)
     if not env.get('STELLA_PYTHON') and base_python:
         env['STELLA_PYTHON'] = base_python
+    if (candidate / 'scripts/source-browser-files.json').is_file():
+        env['STELLA_DOWNLOAD_REGION'] = 'cn'
     env.pop('STELLA_SOURCE_PIP_LOCK', None)
     lock = base / 'pip-locks' / (uuid.uuid4().hex + '.txt')
     try:

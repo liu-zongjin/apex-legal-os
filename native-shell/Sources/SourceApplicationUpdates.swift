@@ -14,7 +14,7 @@ func sourceRequestUpdateTermination() {
 // Developer and modified checkouts are never replaced automatically.
 final class ApplicationUpdates: NSObject {
     static let shared = ApplicationUpdates()
-    private let updatePrompt = "请按 https://github.com/liu-zongjin/apex-legal-os/blob/stella-stable/docs/MACOS_SOURCE_DEPLOYMENT.md 检查正在运行的 Stella 源码版、Dock 入口、应用构建提交和对应源码的 .git。保留旧源码、案件、附件、数据库和设置。无法核实时在新目录完整克隆 stella-stable，勿用 ZIP 或直接 git init。请从常用入口重开，核对原资料并再次点击检查更新。失败时保留原安装并说明原因。"
+    private let updatePrompt = "请按已核验的 docs/MACOS_SOURCE_DEPLOYMENT.md（国内入口 https://gitee.com/liuzongjin/apex-legal-os ） 检查正在运行的 Stella 源码版、Dock 入口、应用构建提交和对应源码的 .git。优先尝试国内稳定版，自动切换可信线路，禁止修改原 Git 配置。保留旧源码、案件、知识库、附件、账号、数据库和设置。无法核实时在新目录完整克隆 stella-stable，勿用 ZIP 或直接 git init。请从常用入口重开，核对原资料并再次点击检查更新。失败时保留原安装并说明原因。"
     private let lastCheckKey = "StellaSourceStableLastCheck"
     private var checking = false
     private var manualRequested = false
@@ -76,7 +76,7 @@ final class ApplicationUpdates: NSObject {
             let choice = alert.runModal()
             if choice == .alertFirstButtonReturn { beginUpdate(root: root, revision: revision) }
             else if choice == .alertThirdButtonReturn,
-                    let url = URL(string: "https://github.com/liu-zongjin/apex-legal-os/blob/stella-stable/CHANGELOG.md") {
+                    let url = URL(string: "https://gitee.com/liuzongjin/apex-legal-os/blob/stella-stable/CHANGELOG.md") {
                 NSWorkspace.shared.open(url)
             }
         } else if result.offerInstructions {
@@ -207,14 +207,10 @@ final class ApplicationUpdates: NSObject {
         func git(_ arguments: [String], timeout: TimeInterval) -> String? {
             run(executable, ["-c", "core.hooksPath=/dev/null"] + arguments, timeout: timeout)
         }
-        let remoteArgs = ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=15", "ls-remote", "--refs",
-                          "https://github.com/liu-zongjin/apex-legal-os.git", "refs/heads/stella-stable"]
-        let remoteOutput = git(remoteArgs, timeout: 30)
-        let remote = revision(in: remoteOutput?.components(separatedBy: "\t").first)
-            ?? revision(in: git(["-c", "http.version=HTTP/1.1"] + remoteArgs, timeout: 30)?
-                .components(separatedBy: "\t").first)
-        guard let remote = remote else {
-            return problem("无法读取 GitHub 稳定版本", "本地 Git 版本检查已通过，请检查 GitHub 连接或稍后重试。")
+        guard let routes = Bundle.main.path(forResource: "source_routes", ofType: "py"),
+              let remote = revision(in: run("/usr/bin/env",
+                  [root + "/.venv/bin/python", "-I", "-B", "-S", routes, root, executable], timeout: 30)) else {
+            return problem("暂时无法确认最新版本", "请稍后重试。当前版本和资料已保留。")
         }
         guard current != remote else {
             return Result(title: "Stella 已是最新稳定版本",

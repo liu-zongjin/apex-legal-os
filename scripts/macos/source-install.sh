@@ -41,8 +41,47 @@ check_venv() {
     || fail '当前源码的 .venv 未通过 64 位 CPython 3.12 虚拟环境检查。请保留原目录，在新的源码目录中重新安装。'
 }
 case "$ACTION" in
+  quick)
+    [[ ! -e "$APP" && ! -L "$APP" ]] || fail '已有应用，请从原入口检查更新。'
+    xcrun --find swiftc >/dev/null 2>&1 || fail '请先安装 Apple 命令行开发工具。'
+    git --version >/dev/null 2>&1 || fail '请先安装 Git。'
+    [[ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1 ]] || fail '请在 Apple 芯片原生终端运行。'
+    [[ -w "$ROOT" ]] || fail '当前源码目录不可写。'
+    export STELLA_DOWNLOAD_REGION="${STELLA_DOWNLOAD_REGION:-cn}"
+    started=$SECONDS
+    for phase in check install diagnose client verify; do
+      if [[ "$phase" == client ]]; then
+        # Keep the final entry absent until the disposable-profile checks
+        # pass. Failed attempts can reuse the managed environment on retry.
+        parent="$(dirname "$APP")"
+        mkdir -p "$parent"
+        stage="$(mktemp -d "$parent/.stella-first.XXXXXXXX")"
+        trap 'rm -rf "$stage"' EXIT
+        export STELLA_SOURCE_APP_DIR="$stage/Stella Source.app"
+      fi
+      phase_start=$SECONDS
+      echo "正在执行 $phase"
+      bash "$0" "$phase"
+      echo "$phase 完成，用时 $((SECONDS-phase_start)) 秒。"
+    done
+    "$VENV/bin/python" -I -B -S - "$STELLA_SOURCE_APP_DIR" "$APP" <<'PY'
+import ctypes, errno, os, sys
+candidate, destination = map(os.fsencode, sys.argv[1:])
+if os.path.islink(candidate) or not os.path.isdir(candidate):
+    raise SystemExit('待安装的应用已发生变化，请重试。')
+# Darwin RENAME_EXCL protects even an empty directory created during verify.
+# Plain mv could silently nest the app inside that directory.
+rename = ctypes.CDLL(None, use_errno=True).renamex_np
+if rename(candidate, destination, 0x4) != 0:
+    if ctypes.get_errno() == errno.EEXIST:
+        raise SystemExit('已保留同时出现的应用，请从原入口检查更新。')
+    raise SystemExit('未能将应用放入目标文件夹，请检查可用空间和写入权限后重试。')
+PY
+    printf '已安装到：%s\n' "$APP"
+    echo "空白资料验证完成，共 $((SECONDS-started)) 秒。请从实际入口打开并检查更新。"
+    exit 0 ;;
   check|install|diagnose|client|verify) ;;
-  *) fail '使用方式：bash scripts/macos/source-install.sh check|install|diagnose|client|verify' ;;
+  *) fail '使用方式：bash scripts/macos/source-install.sh quick|check|install|diagnose|client|verify' ;;
 esac
 [[ "$(uname -s)" == Darwin ]] || fail '此流程仅适用于 macOS。'
 [[ "$(uname -m)" == arm64 || "$(uname -m)" == x86_64 ]] || fail '需要 Apple 芯片或 Intel Mac。'
@@ -93,6 +132,9 @@ if [[ "$ACTION" == install && ! -e "$VENV" ]]; then
   fi
 fi
 if [[ "$ACTION" == check ]]; then
+  if (( MACOS_MAJOR < 14 )); then
+    printf '当前系统的 Playwright 版本缺少浏览器下载地址。请先确认原有浏览器可通过检查，保留现有应用和资料。\n' >&2
+  fi
   xcrun --find swiftc >/dev/null 2>&1 && printf 'Swift 编译工具可用。\n' || printf '尚未找到 Apple 命令行开发工具。\n'
   exit 0
 fi
@@ -114,13 +156,20 @@ if [[ "$ACTION" == install ]]; then
   "$VENV/bin/python" -m pip check
   # Let Playwright register this environment in its shared-cache registry. If
   # cache cleanup fails, accept it only after testing both required browsers.
-  if ! "$VENV/bin/python" -m playwright install chromium; then
+  browser_args=(-m playwright install chromium)
+  if [[ "${STELLA_DOWNLOAD_REGION:-}" == cn ]]; then
+    browser_args=(-I -B "$ROOT/scripts/source_browser_install.py")
+    printf 'cn\n' > "$VENV/.stella-download-region"
+  fi
+  if ! "$VENV/bin/python" "${browser_args[@]}"; then
     printf 'Playwright 安装或缓存清理失败；正在检查当前版本浏览器是否可用。\n' >&2
     if "$VENV/bin/python" "$ROOT/scripts/macos/check_source_chromium.py"; then
       printf '浏览器已可用；已保留共享缓存，安装继续。\n' >&2
     else
       fail 'Chromium 未通过验证；请检查网络、缓存权限及锁文件后重跑 install。'
     fi
+  elif [[ "${STELLA_DOWNLOAD_REGION:-}" == cn ]]; then
+    "$VENV/bin/python" "$ROOT/scripts/macos/check_source_chromium.py" || fail '浏览器未通过运行检查。'
   fi
   exit 0
 fi
@@ -165,6 +214,10 @@ info.update(CFBundleIdentifier='com.stella.source.native', CFBundleName='Stella 
 path.write_bytes(plistlib.dumps(info))
 PY
 cp "$ROOT/scripts/macos/source_repair.py" "$BUNDLE/Contents/Resources/source_repair.py"
+cp "$ROOT/scripts/source_routes.py" "$BUNDLE/Contents/Resources/"
+if [[ -f "$ROOT/scripts/source-release.pub" ]]; then
+  cp "$ROOT/scripts/source-release.pub" "$BUNDLE/Contents/Resources/"
+fi
 ARCH="$(uname -m)"
 xcrun swiftc -O -whole-module-optimization -D STELLA_SOURCE -target "$ARCH-apple-macosx12.0" \
   -framework Cocoa -framework WebKit -framework LocalAuthentication -framework EventKit -framework UserNotifications \

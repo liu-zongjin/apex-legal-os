@@ -192,6 +192,74 @@ class ChromiumProbeTests(unittest.TestCase):
             self.assertEqual(module.main(), 1)
 
 
+@unittest.skipUnless(sys.platform == 'darwin', 'uses macOS exclusive rename')
+class QuickInstallTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = Path(directory.name).resolve()
+        self.app = base / '应用 目录' / 'Stella Source.app'
+        self.script = base / '源码 目录/scripts/macos/source-install.sh'
+        self.script.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / 'scripts/macos/source-install.sh', self.script)
+        python = self.script.parents[2] / '.venv/bin/python'
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+        tools = base / 'tools'
+        tools.mkdir()
+        for tool in ('xcrun', 'git', 'sysctl'):
+            (tools / tool).symlink_to('/usr/bin/true')
+        # Exercise the real quick coordinator and Darwin move. Its child phases
+        # only make anonymous directories, never compile, download or launch.
+        child = tools / 'bash'
+        child.write_text('''#!/bin/bash
+set -eu
+case "$2" in
+  client) mkdir -p "$STELLA_SOURCE_APP_DIR" ;;
+  verify)
+    test -d "$STELLA_SOURCE_APP_DIR"
+    case "$SCENARIO" in
+      fail) exit 17 ;;
+      concurrent) mkdir "$FINAL" ;;
+      linked) ln -s "$HOME" "$FINAL" ;;
+      success) touch "$STELLA_SOURCE_APP_DIR/verified" ;;
+    esac ;;
+esac
+''')
+        child.chmod(0o700)
+        self.env = dict(PATH=f'{tools}:/usr/bin:/bin', HOME=str(base), TMPDIR=str(base),
+                        STELLA_SOURCE_APP_DIR=str(self.app), FINAL=str(self.app))
+
+    def quick(self, scenario):
+        return subprocess.run(['/bin/bash', self.script, 'quick'], env=dict(self.env, SCENARIO=scenario),
+                              text=True, capture_output=True, timeout=15)
+
+    def test_verify_failure_allows_retry_and_only_verified_app_is_published(self):
+        failed = self.quick('fail')
+        self.assertEqual(failed.returncode, 17, failed.stderr)
+        self.assertFalse(os.path.lexists(self.app))
+        self.assertEqual(list(self.app.parent.iterdir()), [])
+        installed = self.quick('success')
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertTrue((self.app / 'verified').is_file())
+        self.assertEqual(list(self.app.parent.iterdir()), [self.app])
+        self.assertNotEqual(self.quick('success').returncode, 0)
+        self.assertTrue((self.app / 'verified').is_file())
+
+    def test_final_app_created_during_verify_is_never_replaced_or_used_as_a_parent(self):
+        result = self.quick('concurrent')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(list(self.app.iterdir()), [])
+        self.assertEqual(list(self.app.parent.iterdir()), [self.app])
+
+    def test_final_link_created_during_verify_is_preserved(self):
+        result = self.quick('linked')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.app.is_symlink())
+        self.assertEqual(list(self.app.parent.iterdir()), [self.app])
+        self.assertFalse((self.app / self.app.name).exists())
+
+
 @unittest.skipUnless(shutil.which('python3.12') and sys.platform == 'darwin', 'requires macOS and Python 3.12')
 class InstallFallbackTests(unittest.TestCase):
     def install_script_fixture(self, root):

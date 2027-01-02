@@ -361,8 +361,11 @@ def _read_secret_store() -> dict[str, Any]:
     receives a one-way account id, so the two data sets can never overwrite one
     another while the account number itself is not copied into the application DB.
     """
+    # The anonymous installation check also runs schema migrations. Never
+    # associate its disposable database with the user's real court account.
+    if os.environ.get("STELLA_SOURCE_ISOLATED_VERIFY") == "1":
+        return {"version": 2, "active_account_id": "legacy", "accounts": {}, "shared": {}}
     try:
-        import sys
         if sys.platform == 'win32':
             from .windows_secrets import read
             return read(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT) or {"version": 2, "active_account_id": "legacy", "accounts": {}, "shared": {}}
@@ -410,7 +413,8 @@ def _write_secret_store(value: dict[str, Any]) -> None:
 
 
 def _write_keychain_payload(value: dict[str, Any]) -> None:
-    import sys
+    if os.environ.get("STELLA_SOURCE_ISOLATED_VERIFY") == "1":
+        raise CourtOnlineError("试装验证不保存法院账号")
     if sys.platform == 'win32':
         from .windows_secrets import write
         write(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, value)
@@ -493,7 +497,8 @@ def _profile_dir_for_active_account() -> Path:
 
 
 def _delete_secret() -> None:
-    import sys
+    if os.environ.get("STELLA_SOURCE_ISOLATED_VERIFY") == "1":
+        raise CourtOnlineError("试装验证不更改法院账号")
     if sys.platform == 'win32':
         from .windows_secrets import delete
         delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
