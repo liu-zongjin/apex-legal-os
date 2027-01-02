@@ -13,6 +13,25 @@ from scripts import python_dependency_locks as locks, source_constraints
 
 
 class SourceInterpreterTests(unittest.TestCase):
+    def test_windows_uses_python_wheel_abi_even_on_an_arm_host(self):
+        with patch.object(sys, 'platform', 'win32'):
+            for machine in ('ARM64', 'AMD64'):
+                with self.subTest(machine=machine), patch.object(locks.platform, 'machine', return_value=machine), \
+                        patch.object(locks.sysconfig, 'get_platform', return_value='win-amd64'):
+                    self.assertEqual(locks.current_target(), 'windows-x64')
+                    self.assertEqual(locks.verify_lock(locks.current_target()).name, 'windows-x64.txt')
+            for abi in ('win-arm64', 'win32', 'win-unknown'):
+                with self.subTest(abi=abi), patch.object(locks.sysconfig, 'get_platform', return_value=abi), \
+                        self.assertRaisesRegex(ValueError, 'x64'):
+                    locks.current_target()
+
+    def test_windows_abi_selection_does_not_change_mac_targets(self):
+        for machine, target in (('arm64', 'macos-arm64'), ('x86_64', 'macos-x64')):
+            with self.subTest(machine=machine), patch.object(sys, 'platform', 'darwin'), \
+                    patch.object(locks.platform, 'machine', return_value=machine), \
+                    patch.object(locks.sysconfig, 'get_platform', side_effect=AssertionError):
+                self.assertEqual(locks.current_target(), target)
+
     def test_installer_and_service_use_the_release_python(self):
         import tomllib
 

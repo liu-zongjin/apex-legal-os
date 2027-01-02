@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.python_dependency_locks import check_python
+from scripts import source_routes
 from scripts.windows.source_storage import CheckoutError, MissingMetadata, checked_revision, run_git
 
 
@@ -27,18 +28,10 @@ def check_source_update(root):
         return error(str(exc))
 
     try:
-        output = run_git(executable, 'ls-remote', '--refs', 'https://github.com/liu-zongjin/apex-legal-os.git',
-                         'refs/heads/stella-stable', 'refs/heads/main', timeout=30)
-        refs = {}
-        for line in (output or '').splitlines():
-            revision, separator, name = line.partition('\t')
-            if separator:
-                refs[name] = revision
-        remote = refs.get('refs/heads/stella-stable', '')
-    except (OSError, subprocess.SubprocessError):
-        remote = ''
-    if not re.fullmatch(r'[0-9a-f]{40}', remote):
-        return error('无法从 GitHub 读取稳定版本。请检查 GitHub 网络连接或代理设置。')
+        refs = source_routes.discover(root, executable, run=run_git)
+        remote = refs[source_routes.STABLE]
+    except source_routes.Unavailable as exc:
+        return error(str(exc))
     if current != remote:
         if current == refs.get('refs/heads/main'):
             return error('当前源码已是 main 的最新提交，稳定通道与其不同。请继续使用 main 更新，或等待稳定通道追上。')

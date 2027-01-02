@@ -78,6 +78,8 @@ async def collect_gdems_browser_downloads(delivery: JudicialDocuments, session: 
     try:
         async with async_playwright() as playwright:
             options: Dict[str, Any] = {"headless": True}
+            from .windows_components import headless_options
+            options.update(headless_options())
             executable = delivery.browser_executable()
             if executable:
                 options["executable_path"] = executable

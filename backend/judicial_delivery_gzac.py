@@ -268,6 +268,8 @@ async def gzac_browser_materials(
         launch_options: Dict[str, Any] = {
             "args": ["--no-first-run", "--no-default-browser-check"],
         }
+        from .windows_components import headless_options
+        launch_options.update(headless_options())
         executable = delivery.browser_executable()
         if executable:
             launch_options["executable_path"] = executable

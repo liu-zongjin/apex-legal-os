@@ -84,9 +84,10 @@ def _routes(blob):
 async def _render(blob, settings):
     from playwright.async_api import Error, async_playwright
     from .document_editor import MAX_PDF
+    from .windows_components import headless_options
 
     async with async_playwright() as driver:
-        options = dict(headless=True, timeout=10000, args=["--host-resolver-rules=MAP * ~NOTFOUND"])
+        options = dict(**headless_options(), headless=True, timeout=10000, args=["--host-resolver-rules=MAP * ~NOTFOUND"])
         try:
             browser = await driver.chromium.launch(**options)
         except Error as exc:
@@ -94,7 +95,9 @@ async def _render(blob, settings):
                 raise
             if sys.platform != "win32":
                 raise ValueError("缺少 Stella 排版所需的 Playwright Chromium。") from None
-            browser = await driver.chromium.launch(channel="msedge", **options)
+            options.pop("executable_path", None)
+            options["channel"] = "msedge"
+            browser = await driver.chromium.launch(**options)
         async with browser:
             context = await browser.new_context(
                 offline=True, service_workers="block", accept_downloads=False,

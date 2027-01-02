@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from .windows_components import headless_options
 import logging
 import re
 import tempfile
@@ -51,7 +52,7 @@ async def fetch_toutiao_article_async(url: str) -> dict:
         from playwright.async_api import Error as PlaywrightError, async_playwright
 
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
+            browser = await p.chromium.launch(headless=True, **headless_options())
             context = await browser.new_context(
                 user_agent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                 viewport={'width': 1280, 'height': 900}
@@ -381,7 +382,7 @@ def _complete_weixin_content(content: str, url: str, validate: bool = True) -> s
 
 async def _launch_weixin_browser(chromium):
     try:
-        return await chromium.launch(headless=True)
+        return await chromium.launch(headless=True, **headless_options())
     except Exception as exc:
         # Playwright 升级后缓存中的浏览器可能缺失；复用本机 Chrome。
         # 其他启动错误照常抛出，避免掩盖真正的故障。

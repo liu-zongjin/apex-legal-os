@@ -10,6 +10,23 @@ on:
       - backend/case_automation.py
       - tests/test_case_folder_recovery.py
       - scripts/source_checkout.py
+      - scripts/source_routes.py
+      - tests/source_record_fixture.py
+      - tests/test_source_routes.py
+      - scripts/source-release.pub
+      - scripts/source_download.py
+      - scripts/source_wheels.py
+      - scripts/source_captcha.py
+      - scripts/source_jieba.py
+      - scripts/source_wheel_archive.py
+      - '安装 Stella.cmd'
+      - scripts/source-python-files.json
+      - scripts/windows/source-tools.ps1
+      - scripts/source_browser_install.py
+      - scripts/source-browser-files.json
+      - scripts/windows/court_components.py
+      - scripts/windows/requirements-ocr.txt
+      - backend/windows_components.py
       - scripts/court_browser_profiles.py
       - scripts/source_constraints.py
       - scripts/source_pip_install.py
@@ -20,6 +37,7 @@ on:
       - tests/test_source_pip_install.py
       - tests/test_windows_browser_source_update.py
       - tests/test_windows_source_update.py
+      - tests/test_windows_first_tools.py
       - tests/test_windows_source_cleanup.py
       - tests/test_source_checkout.py
       - backend/platform_capabilities.py
@@ -40,6 +58,23 @@ on:
       - backend/case_automation.py
       - tests/test_case_folder_recovery.py
       - scripts/source_checkout.py
+      - scripts/source_routes.py
+      - tests/source_record_fixture.py
+      - tests/test_source_routes.py
+      - scripts/source-release.pub
+      - scripts/source_download.py
+      - scripts/source_wheels.py
+      - scripts/source_captcha.py
+      - scripts/source_jieba.py
+      - scripts/source_wheel_archive.py
+      - '安装 Stella.cmd'
+      - scripts/source-python-files.json
+      - scripts/windows/source-tools.ps1
+      - scripts/source_browser_install.py
+      - scripts/source-browser-files.json
+      - scripts/windows/court_components.py
+      - scripts/windows/requirements-ocr.txt
+      - backend/windows_components.py
       - scripts/court_browser_profiles.py
       - scripts/source_constraints.py
       - scripts/source_pip_install.py
@@ -50,6 +85,7 @@ on:
       - tests/test_source_pip_install.py
       - tests/test_windows_browser_source_update.py
       - tests/test_windows_source_update.py
+      - tests/test_windows_first_tools.py
       - tests/test_windows_source_cleanup.py
       - tests/test_source_checkout.py
       - backend/platform_capabilities.py
@@ -72,14 +108,29 @@ jobs:
       PYTHONUTF8: "1"
       STELLA_SOURCE_TEST_DISABLE_STATISTICS: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           path: 原始 Stella
-      - uses: actions/setup-python@v5
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
           architecture: x64
-      - name: Install and verify the browser shortcut without Chromium
+      - name: Verify signed offline source routes before installation
+        shell: powershell
+        working-directory: 原始 Stella
+        env:
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_REVISION) { throw 'Unexpected test revision' }
+          $tool = python -B -c "from scripts.source_routes import verifier; print(verifier('git'))"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tool)) { throw 'OpenSSL from Git for Windows is required' }
+          $env:PATH = (Split-Path -Parent $tool) + ';' + $env:PATH
+          $env:GIT_ALLOW_PROTOCOL = 'file'
+          python -B -m unittest -v tests.test_source_routes.RouteTests.test_real_signed_git_only_bootstrap_windows_and_mac_checks_and_two_updates
+          if ($LASTEXITCODE -ne 0) { throw 'Signed source transaction failed' }
+      - name: Verify Windows installation, OCR, interactive launch, update and data retention
         shell: powershell
         working-directory: 原始 Stella
         run: |
@@ -89,13 +140,36 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/test_source_update_manual_dispatch.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/test_source_welcome.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'stella-source-browser-cache'
+          $env:GIT_ALLOW_PROTOCOL = 'file'
           $duration = [Diagnostics.Stopwatch]::StartNew()
           ./scripts/windows/source-install.ps1 -Action quick -NoLaunch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (Test-Path $env:PLAYWRIGHT_BROWSERS_PATH) { throw 'Quick installation downloaded Chromium' }
+          $components = Get-Content '.venv/.stella-components.json' -Raw -Encoding utf8 | ConvertFrom-Json
+          if (-not $components.ready -or -not $components.checks.ocr.ok -or -not $components.checks.browser.ok) {
+            $components.checks | ConvertTo-Json -Depth 3
+            throw 'Court browser or OCR self-test failed'
+          }
+          Write-Host ('OCR and browser ready at {0:N1}s, OCR {1}s, browser {2}' -f $duration.Elapsed.TotalSeconds,$components.checks.ocr.seconds,$components.browser)
+          $env:STELLA_TEST_BROWSER_EXECUTABLE = (& .venv/Scripts/python.exe -c "from backend.windows_components import browser_executable; print(browser_executable())")
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot determine tested browser' }
+          $cacheBefore = @(Get-ChildItem $env:PLAYWRIGHT_BROWSERS_PATH -Directory -ErrorAction SilentlyContinue).Name -join ','
           $desktop = [Environment]::GetFolderPath('DesktopDirectory')
-          $link = Join-Path $desktop 'Stella Source (Browser).lnk'
+          $link = Join-Path $desktop 'Stella.lnk'
+          function Stop-Workspace {
+            $base = 'http://127.0.0.1:18865'
+            $h = @{ 'X-Stella-Source-Update' = 'browser-v1'; 'Sec-Fetch-Site' = 'same-origin'; Origin = $base }
+            $session = Invoke-RestMethod -Uri "$base/api/source-update/session" -Headers $h
+            if (-not $session.canQuit) { throw 'Cannot exit from Settings' }
+            $h['X-Stella-Source-Token'] = $session.token
+            $quit = Invoke-RestMethod -Method Post -Uri "$base/api/source-update/quit" -Headers $h -ContentType 'application/json' -Body '{}'
+            if (-not $quit.quitting) { throw 'Graceful quit was not requested' }
+            foreach ($old in @('Stella Source (Browser).lnk', (([string][char]0x9000) + ([char]0x51FA) + ' Stella.lnk'))) {
+              if (Test-Path -LiteralPath (Join-Path $desktop $old)) { throw 'Extra legacy desktop shortcut' }
+            }
+          }
           if (-not (Test-Path -LiteralPath $link)) { throw 'Browser shortcut was not created' }
           $testLink = Join-Path $env:RUNNER_TEMP 'stella-takeover-test.lnk'
           $otherRoot = Join-Path $env:RUNNER_TEMP 'Stella Other Source'
@@ -116,6 +190,9 @@ jobs:
           }
           function Test-BrowserShortcut {
             $shortcut = Get-BrowserShortcut
+            $report = Join-Path $shortcut.root '.venv/.stella-components.json'
+            $checkedAt = (Get-Item -LiteralPath $report).LastWriteTimeUtc
+            $launch = [Diagnostics.Stopwatch]::StartNew()
             if ((Split-Path -Leaf $shortcut.target) -ne 'pythonw.exe') { throw 'Browser shortcut should not open a console' }
             $out = Join-Path $env:RUNNER_TEMP 'stella-browser.out'
             $err = Join-Path $env:RUNNER_TEMP 'stella-browser.err'
@@ -132,20 +209,36 @@ jobs:
               }
               if (-not $ready) { throw 'The shortcut did not start Stella' }
               if (-not (Test-Path (Join-Path $runtime 'legal_kb.db'))) { throw 'Database not initialized' }
+              $interact = @'
+          import os
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser = p.chromium.launch(executable_path=os.environ.get('STELLA_TEST_BROWSER_EXECUTABLE') or None,
+                                          headless=True)
+              try:
+                  page = browser.new_page(viewport={'width': 1440, 'height': 900})
+                  page.add_init_script("localStorage.setItem('stella.welcome.dismissed.v1','1')")
+                  page.goto('http://127.0.0.1:18865/', wait_until='domcontentloaded')
+                  page.locator('#sidebar-settings-btn').click()
+                  page.locator('#settings-modal-overlay.open [role=dialog]').first.wait_for(state='visible')
+              finally:
+                  browser.close()
+          '@
+              $interact | & (Join-Path $shortcut.root '.venv/Scripts/python.exe') -X utf8 -
+              if ($LASTEXITCODE -ne 0) { throw 'Workspace did not respond to a settings click' }
+              Write-Host ('Workspace interactive (settings opened): launch {0:N1}s, elapsed since installation began {1:N1}s' -f $launch.Elapsed.TotalSeconds,$duration.Elapsed.TotalSeconds)
               $arguments = $shortcut.arguments -replace ' --open-browser$', ''
               $duplicate = Start-Process -FilePath $shortcut.target -ArgumentList $arguments -WorkingDirectory $shortcut.root -Wait -PassThru
               if ($duplicate.ExitCode -eq 0) { throw 'Concurrent session was accepted' }
               $reopen = Start-Process -FilePath $shortcut.target -ArgumentList $shortcut.arguments -WorkingDirectory $shortcut.root -Wait -PassThru
               if ($reopen.ExitCode -ne 0) { throw 'Second shortcut activation did not reopen the running workspace' }
-              $stopLink = Join-Path $desktop (([string][char]0x9000) + ([char]0x51FA) + ' Stella.lnk')
-              $stopJson = & .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py read $stopLink --stop
-              if ($LASTEXITCODE -ne 0) { throw 'Could not read stop shortcut' }
-              $stop = $stopJson | ConvertFrom-Json
-              Start-Process -FilePath $stop.target -ArgumentList $stop.arguments -WorkingDirectory $stop.root -Wait
-              if (-not $process.WaitForExit(30000)) { throw 'Stop shortcut did not shut down Stella' }
+              Stop-Workspace
+              if (-not $process.WaitForExit(30000)) { throw 'Settings did not shut down Stella' }
               $process.Refresh()
               if ($null -ne $process.ExitCode -and $process.ExitCode -ne 0) { throw ('Stella exited with code ' + $process.ExitCode) }
               if (-not (Select-String -LiteralPath $err -Pattern 'Application shutdown complete' -SimpleMatch)) { throw 'Stella did not complete application shutdown' }
+              if ((Get-Item -LiteralPath $report).LastWriteTimeUtc -ne $checkedAt) { throw 'Launch repeated the component check' }
+              Write-Host 'Shortcut launch, concurrent session rejection, reopen and stop passed without rewriting component status'
             } finally {
               Get-Content $out,$err -ErrorAction SilentlyContinue
               if (-not $process.HasExited) { taskkill /PID $process.Id /T /F }
@@ -159,7 +252,28 @@ jobs:
           Test-BrowserShortcut
           if ((Get-Content -LiteralPath $marker) -ne 'preserve') { throw 'Restart did not preserve the runtime' }
           if (-not (Get-ChildItem $runtime/data/history_backups -Filter 'before-source-start-*.db')) { throw 'Database backup missing' }
-          if (Test-Path $env:PLAYWRIGHT_BROWSERS_PATH) { throw 'Starting Stella downloaded Chromium' }
+          if ((@(Get-ChildItem $env:PLAYWRIGHT_BROWSERS_PATH -Directory -ErrorAction SilentlyContinue).Name -join ',') -ne $cacheBefore) { throw 'Starting Stella changed the browser cache' }
+          $offlineOcr = @'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from unittest.mock import patch
+          from scripts import source_wheels
+          from scripts.windows import court_components as court
+
+          # Corrupt only a disposable copy. The installed language files stay intact.
+          with TemporaryDirectory(dir=Path('.venv').resolve()) as folder, \
+                  patch.object(court.components, 'TESSDATA', Path(folder)), \
+                  patch.object(court.source_download, 'stream', side_effect=AssertionError('unexpected network request')):
+              lock = Path('scripts/windows/requirements-ocr.txt')
+              with source_wheels.local_links(lock) as args:
+                  assert list(Path(args[args.index('--find-links')+1]).glob('tesserocr-*.whl'))
+              (Path(folder)/'chi_sim.traineddata').write_bytes(b'corrupt')
+              court.ocr(True)
+              court.ocr(False)
+          print('Offline OCR repair: verified wheel reuse, damaged Chinese and missing English data restored, sample recognized')
+          '@
+          $offlineOcr | .venv/Scripts/python.exe -B -X utf8 -
+          if ($LASTEXITCODE -ne 0) { throw 'Offline OCR repair failed' }
           $historicalShortcut = Join-Path $runtime ('shortcut-before-update-' + ('3' * 32) + '.lnk')
           $historicalSwap = Join-Path $desktop ('.Stella-swap-' + ('4' * 32) + '.lnk')
           .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py create $historicalShortcut --root (Get-Location).Path
@@ -178,11 +292,16 @@ jobs:
               db.execute('INSERT INTO case_manager_parties (case_id,name,created_at,updated_at) VALUES (?,?,?,?)', (case,'CI anonymous party',stamp,stamp))
               db.execute('INSERT INTO case_manager_case_numbers (case_id,case_no,created_at,updated_at) VALUES (?,?,?,?)', (case,'CI-001',stamp,stamp))
               db.execute('INSERT OR REPLACE INTO app_preferences (preference_key,value_json,updated_at) VALUES (?,?,?)', ('ci.update.fixture','{"fixture":true}',stamp))
+              db.execute('INSERT INTO articles (title,content,source_type,created_at) VALUES (?,?,?,?)', ('CI article','\u6d4b\u8bd5 Stella','text',stamp))
               db.commit()
           finally:
               db.close()
           (runtime / 'uploads').mkdir(exist_ok=True)
           (runtime / 'uploads' / 'ci-update-fixture.txt').write_text('anonymous attachment', encoding='utf-8')
+          # Legal on an unmodified Windows profile, over MAX_PATH in the nested backup.
+          deep = runtime / 'uploads' / ('x' * 64) / ('y' * 64) / ('z' * 45) / 'sample.pdf'
+          deep.parent.mkdir(parents=True)
+          deep.write_bytes(b'long path fixture')
           '@
           $fixtureScript | .venv/Scripts/python.exe -
           if ($LASTEXITCODE -ne 0) { throw 'Could not prepare anonymous update fixtures' }
@@ -201,10 +320,9 @@ jobs:
           $env:GIT_CONFIG_GLOBAL = Join-Path $env:RUNNER_TEMP 'stella-browser-gitconfig'
           $url = 'file:///' + ($bare -replace '\\','/')
           git config --global ("url." + $url + ".insteadOf") 'https://github.com/liu-zongjin/apex-legal-os.git'
+          git config --global --add ("url." + $url + ".insteadOf") 'https://gitee.com/liuzongjin/apex-legal-os.git'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $before = (Get-BrowserShortcut).root
-          .venv/Scripts/python.exe -m unittest tests.test_windows_browser_source_update tests.test_windows_source_update tests.test_windows_source_cleanup tests.test_source_checkout tests.test_source_constraints tests.test_source_pip_install tests.test_automated_filing tests.test_court_online_service tests.test_platform_files tests.test_windows_source_storage tests.test_case_folder_recovery.NativeFolderTrackingTests -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $edgeCandidates = @(
             (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
             (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
@@ -225,6 +343,7 @@ jobs:
           $headers['X-Stella-Source-Token'] = $session.token
           $state = Invoke-RestMethod -Uri 'http://127.0.0.1:18865/api/source-update/status' -Headers $headers -TimeoutSec 60
           if (-not $state.available -or $state.build -ne $stable) { throw 'Stable browser revision was not offered' }
+          Write-Host 'Browser offered the expected isolated stable revision'
           $headers['Origin'] = 'http://127.0.0.1:18865'
           $body = @{ expectedRevision = $stable } | ConvertTo-Json -Compress
           $started = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18865/api/source-update/install' -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 60
@@ -270,14 +389,39 @@ jobs:
           $cases = Invoke-RestMethod 'http://127.0.0.1:18865/api/case-manager/cases' -TimeoutSec 10
           if (-not ($cases.items | Where-Object { $_.title -eq 'CI anonymous case' })) { throw 'Real-profile case was not readable after restart' }
           if ((Get-Content -LiteralPath (Join-Path $runtime 'uploads/ci-update-fixture.txt') -Raw) -ne 'anonymous attachment') { throw 'Fixture attachment changed during update' }
+          $verifyData = @'
+          import json, os, sqlite3
+          from pathlib import Path
+          database = Path(os.environ['STELLA_FIXTURE_RUNTIME']) / 'legal_kb.db'
+          deep = database.parent / 'uploads' / ('x' * 64) / ('y' * 64) / ('z' * 45) / 'sample.pdf'
+          assert deep.read_bytes() == b'long path fixture'
+          db = sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)
+          try:
+              assert db.execute("SELECT content FROM articles WHERE title='CI article'").fetchall() == [('\u6d4b\u8bd5 Stella',)]
+              assert json.loads(db.execute("SELECT value_json FROM app_preferences WHERE preference_key='ci.update.fixture'").fetchone()[0]) == {'fixture': True}
+              assert db.execute("SELECT p.name,n.case_no FROM case_manager_cases c JOIN case_manager_parties p ON p.case_id=c.id JOIN case_manager_case_numbers n ON n.case_id=c.id WHERE c.title='CI anonymous case'").fetchall() == [('CI anonymous party','CI-001')]
+          finally:
+              db.close()
+          '@
+          $verifyData | & (Join-Path $after '.venv/Scripts/python.exe') -I -B -X utf8 -
+          if ($LASTEXITCODE -ne 0) { throw 'Updated profile data mismatch' }
+          Write-Host 'Update and cleanup verified: case, party, case number, attachment, knowledge article and preferences retained'
           if (-not (Test-Path -LiteralPath (Join-Path $after '.git') -PathType Container)) { throw 'New checkout still depends on the Git cache' }
           if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'StellaSourceVersions/source-cache.git')) { throw 'Unreferenced cache was not cleaned' }
-          $stopLink = Join-Path $desktop (([string][char]0x9000) + ([char]0x51FA) + ' Stella.lnk')
-          $stop = (& .venv/Scripts/python.exe scripts/windows/source_browser_shortcut.py read $stopLink --stop | ConvertFrom-Json)
-          Start-Process -FilePath $stop.target -ArgumentList $stop.arguments -WorkingDirectory $stop.root -Wait
+          Stop-Workspace
           for ($attempt = 0; $attempt -lt 30; $attempt++) {
             try { Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18865/' -TimeoutSec 1 | Out-Null; Start-Sleep -Seconds 1 } catch { break }
           }
           Test-BrowserShortcut
           if ((Get-Content -LiteralPath $marker) -ne 'preserve') { throw 'Update did not preserve the runtime' }
-          if (Test-Path $env:PLAYWRIGHT_BROWSERS_PATH) { throw 'Browser mode update downloaded Chromium' }
+          $upgraded = Get-Content -LiteralPath (Join-Path $after '.venv/.stella-components.json') -Raw -Encoding utf8 | ConvertFrom-Json
+          if (-not $upgraded.ready -or -not $upgraded.checks.ocr.ok -or -not $upgraded.checks.browser.ok) { throw 'Updated court components failed' }
+          Write-Host 'Updated workspace and court components verified in the new checkout'
+      - name: Run Windows regression tests with isolated fixtures
+        shell: powershell
+        working-directory: 原始 Stella
+        run: |
+          $env:GIT_ALLOW_PROTOCOL = 'file'
+          $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'stella-source-browser-cache'
+          .venv/Scripts/python.exe -B -X utf8 -m unittest tests.test_windows_browser_source_update tests.test_windows_source_upgrade tests.test_windows_source_first tests.test_windows_source_quick tests.test_windows_vc_runtime tests.test_windows_source_update tests.test_windows_source_cleanup tests.test_source_checkout tests.test_source_constraints tests.test_source_pip_install tests.test_automated_filing tests.test_court_online_service tests.test_platform_files tests.test_windows_source_storage tests.test_case_folder_recovery.NativeFolderTrackingTests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

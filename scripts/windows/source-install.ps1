@@ -26,6 +26,9 @@ function Confirm-StellaVenv {
     Write-Host "已核实项目虚拟环境：$verified"
 }
 Set-Location $root
+$stellaStarted = [Diagnostics.Stopwatch]::StartNew()
+$componentScript = Join-Path $PSScriptRoot 'court_components.py'
+if ($Action -in @('quick','install-browser') -or $BrowserMode) { $env:STELLA_DOWNLOAD_REGION = 'cn' }
 try {
     if ($TakeoverFrom -and $Action -ne 'quick') { throw '-TakeoverFrom 只能与 -Action quick 一起使用。' }
     if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { throw '仅支持 Intel/AMD 64 位 Windows。' }
@@ -95,7 +98,7 @@ try {
         }
         Write-Host '阶段 2/3：下载并安装运行依赖，速度取决于网络，pip 会显示详细进度。'
         $pipInstallArgs = $pipPreparationArgs + @('--') + $pipRequirements
-        & $venvPython (Join-Path $root 'scripts/source_pip_install.py') @pipInstallArgs
+        & $venvPython -I -B -X utf8 (Join-Path $root 'scripts/source_pip_install.py') @pipInstallArgs
         if ($LASTEXITCODE -ne 0) { throw '依赖安装失败；请检查上方 pip 输出和网络连接后重试。不要删除资料目录。' }
         Write-Host '阶段 3/3：检查已安装的依赖。'
         & $venvPython -m pip check
@@ -104,12 +107,29 @@ try {
             & $venvPython -I -B -X utf8 (Join-Path $PSScriptRoot 'source_recovery.py') $root $sourceRevision
             if ($LASTEXITCODE -ne 0) { throw '无法保存或验证本机离线修复清单，未切换入口。' }
         }
-        Write-Host 'Stella 运行依赖已就绪。'
+        Write-Host ('运行依赖已就绪，累计 {0:N1} 秒。' -f $stellaStarted.Elapsed.TotalSeconds)
+        # Only a fresh interactive launch may finish preparation after opening
+        # the workspace. Updates, takeover and unattended verification must wait.
+        $deferComponents = $Action -eq 'quick' -and -not $NoLaunch -and -not $TakeoverFrom -and
+            -not $BrowserMode -and -not $env:STELLA_SOURCE_PIP_LOCK -and
+            -not (Test-Path -LiteralPath (Join-Path $runtime 'legal_kb.db'))
+        if ($deferComponents) {
+            & $venvPython -I -B -X utf8 $componentScript --queue
+            if ($LASTEXITCODE -ne 0) { throw '无法记录首次安装进度，请重试。' }
+            Write-Host '工作台可以打开了。法院服务和扫描件识别会在后台继续准备。'
+        } elseif ($Action -eq 'quick' -or $BrowserMode) {
+            Write-Host '正在检查一张网受控浏览器和本地识别，可能短暂打开空白测试窗口。'
+            & $venvPython -I -B -X utf8 $componentScript --repair
+            if ($LASTEXITCODE -ne 0) {
+                if ($Action -ne 'quick' -or $TakeoverFrom) { throw '新版组件未就绪，保留原入口。' }
+                Write-Warning '工作台可先使用。一张网尚未就绪，请在工作台点“修复一张网”。'
+            }
+            Write-Host ('组件检查结束，累计 {0:N1} 秒。' -f $stellaStarted.Elapsed.TotalSeconds)
+        }
     }
     if ($Action -eq 'install-browser') {
-        & $venvPython -m playwright install chromium
-        if ($LASTEXITCODE -ne 0) { throw '法院服务浏览器安装失败，请检查网络连接后重试。' }
-        Write-Host '依赖与法院服务浏览器已安装。'
+        & $venvPython -I -B -X utf8 $componentScript --repair
+        if ($LASTEXITCODE -ne 0) { throw '一张网组件自检未通过，请按上方提示修复。' }
     }
     if ($Action -eq 'quick') {
         $readyRevision = & $venvPython -B $storage revision $root
@@ -117,25 +137,13 @@ try {
         $desktop = [Environment]::GetFolderPath('DesktopDirectory')
         if (-not $desktop) { throw '无法定位桌面目录。' }
         if (-not (Test-Path -LiteralPath $desktop)) { New-Item -ItemType Directory -Path $desktop -Force | Out-Null }
-        $link = Join-Path $desktop 'Stella Source (Browser).lnk'
-        $stopLink = Join-Path $desktop '退出 Stella.lnk'
-        $takeoverOptions = @()
-        if ($TakeoverFrom) {
-            $verifiedOld = (Resolve-Path -LiteralPath $TakeoverFrom).Path
-            if (Test-Path -LiteralPath $link) {
-                & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') verify $link --root $verifiedOld
-                if ($LASTEXITCODE -ne 0) { throw '现有浏览器快捷方式不属于指定的旧源码，未切换。' }
-            }
-            if (Test-Path -LiteralPath $stopLink) {
-                & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') verify $stopLink --root $verifiedOld --stop
-                if ($LASTEXITCODE -ne 0) { throw '现有退出快捷方式不属于指定的旧源码，未切换。' }
-            }
-            $takeoverOptions = @('--takeover-from', $verifiedOld)
-        }
-        & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') create $link @takeoverOptions
-        if ($LASTEXITCODE -ne 0) { throw '无法创建浏览器快捷方式，请检查上方错误。' }
-        & $venvPython (Join-Path $PSScriptRoot 'source_browser_shortcut.py') create $stopLink --stop @takeoverOptions
-        if ($LASTEXITCODE -ne 0) { throw '无法创建退出快捷方式，请检查上方错误。' }
+        $link = Join-Path $desktop 'Stella.lnk'
+        $previous = if ($TakeoverFrom) { (Resolve-Path -LiteralPath $TakeoverFrom).Path } else { $root }
+        Push-Location -LiteralPath $root
+        try {
+            & $venvPython -I -B -X utf8 (Join-Path $PSScriptRoot 'source_upgrade.py') --shortcut $previous
+            if ($LASTEXITCODE -ne 0) { throw '无法安全创建 Stella 图标，已保留原入口。' }
+        } finally { Pop-Location }
         Write-Host "桌面快捷方式：$link"
         if (-not $NoLaunch) { Invoke-Item -LiteralPath $link }
     }
@@ -144,6 +152,10 @@ try {
         if ($LASTEXITCODE -ne 0) { throw '依赖检查失败。' }
         & $venvPython -I -B -X utf8 -c 'import fastapi,uvicorn,fitz,docx,openpyxl'
         if ($LASTEXITCODE -ne 0) { throw '核心依赖导入失败。' }
+        if ((Test-Path (Join-Path $venvDir '.stella-components.json')) -and -not $env:STELLA_PREVIOUS_COMPONENTS) {
+            & $venvPython -I -B -X utf8 $componentScript
+            if ($LASTEXITCODE -ne 0) { throw '一张网自检未通过。' }
+        }
     }
     if ($Action -eq 'client') {
         if (-not (Test-Path $venvPython)) { throw '请先执行 install。' }

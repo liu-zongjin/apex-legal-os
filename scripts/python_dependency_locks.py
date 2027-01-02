@@ -6,6 +6,7 @@ import os
 import platform
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from pathlib import Path
 
@@ -62,7 +63,13 @@ def check_python(*, venv=False, root=ROOT):
 
 def current_target():
     check_python()
-    operating_system = {'darwin': 'macos', 'linux': 'linux', 'win32': 'windows'}.get(sys.platform)
+    if sys.platform == 'win32':
+        # Windows on Arm can report ARM64 to an emulated AMD64 interpreter.
+        # The wheel ABI follows the running Python, not the host processor.
+        if sysconfig.get_platform().lower() == 'win-amd64':
+            return 'windows-x64'
+        raise ValueError('当前运行工具无法使用 Windows x64 组件。请使用 64 位 x64 版 Python 3.12。')
+    operating_system = {'darwin': 'macos', 'linux': 'linux'}.get(sys.platform)
     machine = {'arm64': 'arm64', 'aarch64': 'arm64', 'x86_64': 'x64', 'amd64': 'x64'}.get(
         platform.machine().lower()
     )
@@ -93,6 +100,16 @@ def compile_locks(upgrade):
                 command.append('--upgrade')
             subprocess.run(command, cwd=ROOT, env=environment, check=True, stdout=subprocess.DEVNULL)
             contents = lock_header(name) + '\n' + path.read_text(encoding='utf-8')
+            if name in ('windows-x64', 'macos-arm64', 'macos-x64'):
+                if __package__:
+                    from . import source_captcha, source_jieba
+                else:
+                    import source_captcha, source_jieba
+                for package in (source_captcha, source_jieba):
+                    original = '    --hash=sha256:' + package.UPSTREAM
+                    if package.COMPACT not in contents:
+                        contents = contents.replace(original, '    --hash=sha256:' +
+                                                    package.COMPACT + ' \\\n' + original)
             path.write_text(contents, encoding='utf-8', newline='\n')
 
         for path in staged.glob('*.txt'):

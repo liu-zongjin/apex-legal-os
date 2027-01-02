@@ -51,7 +51,7 @@ def main():
         raise RuntimeError('无法读取桌面目录')
     desktop = Path(buffer.value)
     entries = []
-    for name in ('Stella Source (Browser).lnk', '退出 Stella.lnk'):
+    for name in ('Stella.lnk', 'Stella Source (Browser).lnk', '退出 Stella.lnk'):
         path = desktop / name
         if not path.exists():
             entries.append({'path': str(path), 'missing': True})

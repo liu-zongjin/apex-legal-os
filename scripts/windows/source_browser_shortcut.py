@@ -72,7 +72,7 @@ def main():
     shortcut.SetArguments(arguments)
     shortcut.SetWorkingDirectory(str(root))
     shortcut.SetIconLocation(str(root / 'windows-installer' / 'src-tauri' / 'icons' / 'icon.ico'), 0)
-    shortcut.SetDescription('退出 Stella 后台服务' if args.stop else 'Stella 源码工作空间（浏览器）')
+    shortcut.SetDescription('退出 Stella 后台服务' if args.stop else '打开 Stella')
     if takeover:
         backup_dir = Path(os.environ['LOCALAPPDATA']) / 'StellaSourceShortcutBackups'
         backup_dir.mkdir(parents=True, exist_ok=True)

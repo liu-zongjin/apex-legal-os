@@ -163,6 +163,16 @@ class WindowsUpdateCleanupTests(unittest.TestCase):
         self.assertFalse(manual.exists())
         self.assertIn(str(manual), report['removed'])
 
+    def test_gitee_adoption_also_requires_the_exact_previous_revision(self):
+        from scripts.source_routes import GITEE
+        manual = self.local / 'manual-gitee'
+        self.old.rename(manual)
+        self.git(manual, 'remote', 'add', 'origin', GITEE)
+        self.transaction['root'] = str(manual)
+        self.transaction['adopt_previous'] = True
+        report = cleanup.cleanup(self.transaction, restarted=True)
+        self.assertIn(str(manual), report['removed'])
+
     def test_adoption_keeps_manual_checkout_with_extra_files(self):
         manual = self.local / 'manual-old-source'
         self.old.rename(manual)

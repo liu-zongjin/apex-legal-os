@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from .platform_files import run as run_desktop, has_picker
 import time
 import urllib.parse
@@ -729,7 +730,9 @@ def _validate_download_url(url: str) -> str:
 
 
 def _browser_executable() -> str:
+    from .windows_components import browser_executable
     choices = [
+        browser_executable(),
         os.environ.get("LEGAL_KB_BROWSER_EXECUTABLE", ""),
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         str(Path.home() / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
@@ -992,7 +995,13 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                     session_active = True
             except (ValueError, TypeError):
                 pass
+        components_ready = None
+        if sys.platform == 'win32':
+            from .windows_components import status as read_component_status
+            components_ready = read_component_status().get('ready') is True
         return {
+            "components_ready": components_ready,
+            "needs_personal_verification": login_running and bool(scheduler.get("waiting_for_user")),
             **row, "enabled": bool(row["enabled"]), "auto_login_enabled": bool(row["auto_login_enabled"]),
             "ocr_enabled": bool(row["ocr_enabled"]), "account": _display_account(secret.get("account", "")),
             "credentials_configured": bool(secret.get("account") and secret.get("password")),
@@ -1568,7 +1577,9 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
                         log("warning", "验证码自动登录已暂停，请在浮窗点击“打开原生窗口”完成验证")
                         break
             # 等待人工接管或自动登录完成；读取 localStorage 中的 token，不向网页 API 暴露。
-            for _ in range(300):
+            for attempt_index in range(300):
+                if attempt_index == 4 and _court_login_page(page):
+                    scheduler["waiting_for_user"] = True
                 token = await current_browser_token()
                 if token:
                     if await confirm_session(token):
@@ -1581,6 +1592,8 @@ def register_court_online_service_routes(app: Any, get_db: Callable[[], Any], *,
             set_error(str(exc))
             log("error", f"登录失败：{exc}")
             raise
+        finally:
+            scheduler["waiting_for_user"] = False
 
     async def court_json(client: httpx.AsyncClient, path: str, payload: dict[str, Any] | None = None, method: str = "POST") -> Any:
         url = _validate_court_url(f"{COURT_API}{path}")

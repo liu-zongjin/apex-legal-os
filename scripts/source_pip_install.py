@@ -24,8 +24,17 @@ PERMANENT_ERROR = re.compile(
 )
 
 
+DOMESTIC_INDEXES = ('https://pypi.tuna.tsinghua.edu.cn/simple', 'https://mirrors.aliyun.com/pypi/simple')
+
+
 def environment():
     env = dict(os.environ)
+    if env.get('STELLA_DOWNLOAD_REGION') == 'cn':
+        env.update(PIP_INDEX_URL=DOMESTIC_INDEXES[0], PIP_CONFIG_FILE=os.devnull,
+                   PIP_DEFAULT_TIMEOUT='15', PIP_RETRIES='1', PIP_RESUME_RETRIES='2',
+                   PIP_DISABLE_PIP_VERSION_CHECK='1')
+        for key in ('PIP_EXTRA_INDEX_URL', 'PIP_TRUSTED_HOST', 'PIP_FIND_LINKS', 'PIP_TIMEOUT'):
+            env.pop(key, None)
     if cache := env.get('STELLA_SOURCE_PIP_CACHE'):
         env['PIP_CACHE_DIR'] = cache
     if 'PIP_TIMEOUT' not in env:
@@ -51,6 +60,9 @@ def run_with_retries(command, env):
         status, retryable = run_attempt(command, env)
         if status == 0 or not retryable or attempt == 3:
             return status
+        if env.get('STELLA_DOWNLOAD_REGION') == 'cn':
+            env = dict(env, PIP_INDEX_URL=DOMESTIC_INDEXES[attempt % len(DOMESTIC_INDEXES)])
+            print('切换国内依赖源，保留已验证的缓存。', flush=True)
         print(f'依赖下载中断，正在重试（{attempt + 1}/3）。', flush=True)
         time.sleep(2)
 
@@ -61,12 +73,32 @@ def prepare_resumable_pip(python, env):
     if '--resume-retries' in help_result.stdout:
         return
     print('正在为新环境准备支持断点续传的 pip。', flush=True)
-    status, _ = run_attempt(
-        [python, '-m', 'pip', 'install', '--only-binary=:all:', '--require-hashes', '-r', str(BOOTSTRAP)],
-        env,
-    )
+    args = ['--only-binary=:all:', '--require-hashes', '-r', str(BOOTSTRAP)]
+    if env.get('STELLA_DOWNLOAD_REGION') == 'cn':
+        status = install_locked(python,args,env)
+    else:
+        status, _ = run_attempt([python, '-m', 'pip', 'install', *args],env)
     if status:
         print('未能准备支持断点续传的 pip，继续使用现有 pip 安装。', file=sys.stderr, flush=True)
+
+
+def install_locked(python, args, env):
+    # This file can also be invoked with Python -I by the local repair tool.
+    if __package__:
+        from . import source_wheels
+    else:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import source_wheels
+    lock = Path(args[args.index('-r')+1])
+    try:
+        with source_wheels.local_links(lock, args) as arguments:
+            return run_attempt([python, '-m', 'pip', 'install', *arguments], env)[0]
+    except UnicodeError as exc:
+        print('安装时遇到文字编码错误，请用 UTF-8 模式重试。', type(exc).__name__, file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError) as exc:
+        print('依赖下载未完成，缓存已保留。',type(exc).__name__,file=sys.stderr)
+        return 1
 
 
 def main(argv=None):
@@ -83,6 +115,8 @@ def main(argv=None):
     env = environment()
     if args.prepare_resume:
         prepare_resumable_pip(args.python, env)
+    if env.get('STELLA_DOWNLOAD_REGION') == 'cn' and '--require-hashes' in pip_args and '-r' in pip_args:
+        return install_locked(args.python,pip_args,env)
     return run_with_retries([args.python, '-m', 'pip', 'install', *pip_args], env)
 
 

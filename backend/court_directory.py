@@ -175,6 +175,13 @@ def ocr_image_bytes(data: bytes) -> str:
     对表格型通讯录照片自动去表格线、放大、去噪与 Otsu 二值化增强，再以
     psm 6 / psm 4 双模式识别拼接收敛结果；无 OpenCV 时回退为对比度增强直识别。
     """
+    if os.name == 'nt':
+        from .windows_components import local_text
+        try:
+            if result := local_text(data):
+                return result
+        except (ImportError, RuntimeError, ValueError, OSError):
+            pass  # Existing external Tesseract installations still work.
     vision_text = _vision_ocr_image(data)
     vision_phones = len(PHONE_RE.findall(vision_text))
     if vision_phones >= 3:

@@ -1092,7 +1092,7 @@ function renderCourtOnline() {
         <div class="court-status-actions">
           <div class="court-status-wrap" id="courtStatusWrap" onkeydown="if(event.key==='Escape'){closeCourtStatusMenu();$('courtStatusBtn').focus()}"><button class="court-status-btn" id="courtStatusBtn" type="button" aria-controls="courtStatusMenu" onclick="courtToggleStatusMenu(event)" aria-haspopup="true" aria-expanded="false"><span class="court-status-dot" id="courtStatusDot"></span><span id="courtStatusBtnText">正在读取状态…</span><svg class="court-status-caret" width="10" height="10" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <div class="court-status-menu" id="courtStatusMenu" role="menu" aria-label="法院在线状态" hidden><div class="court-status-menu-head"><strong>法院在线状态</strong><span class="court-status-menu-detail" id="csStatusDetail">—</span></div>
-            <dl class="court-status-rows"><dt>登录会话</dt><dd id="csSession">—</dd><dt>最近同步</dt><dd id="csLastSync">—</dd><dt>未读 / 待签收</dt><dd id="csUnread">—</dd><dt>同步间隔</dt><dd id="csInterval">—</dd></dl>
+            <dl class="court-status-rows"><dt id="csComponentsTitle" hidden>本机组件</dt><dd id="csComponents" hidden></dd><dt>登录会话</dt><dd id="csSession">—</dd><dt>最近同步</dt><dd id="csLastSync">—</dd><dt>未读 / 待签收</dt><dd id="csUnread">—</dd><dt>同步间隔</dt><dd id="csInterval">—</dd></dl>
             <div class="court-status-menu-actions"><button class="btn" type="button" data-court-sync onclick="closeCourtStatusMenu();courtSync()">立即同步</button><button class="btn" type="button" onclick="closeCourtStatusMenu();courtLogout()">退出登录</button><button class="btn primary" type="button" onclick="closeCourtStatusMenu();openCourtSettings()">设置</button></div></div></div>
           <button class="btn court-open-service-btn" id="courtOpenServiceBtn" title="打开法院诉讼服务网" aria-label="打开法院诉讼服务网" onclick="courtLogin()">${courtIcon('external')}<span>法院诉讼服务网</span></button>
         </div>
@@ -1143,6 +1143,7 @@ function renderCourtOnline() {
 function courtSelectKind(kind) { state.courtOnline.kind = kind; state.courtOnline.page = 1; loadCourtOnline(); }
 function courtStatusPlain(status) {
   if (!status) return '';
+  if (status.needs_personal_verification) return '需要本人验证';
   if (status.login_in_progress) return '正在登录法院官网…';
   if (status.session_active) return status.session_logged_in_at ? `已登录 · ${fmt(status.session_logged_in_at)}` : '已登录';
   return status.credentials_configured ? '未登录' : '尚未配置登录';
@@ -1164,7 +1165,10 @@ function courtUpdateStatusButton() {
   }
   const detail = $('csStatusDetail'); if (detail) detail.textContent = courtStatusPlain(status) || '—';
   const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
-  set('csSession', status.login_in_progress ? '正在登录' : status.session_active
+  const showComponents = typeof status.components_ready === 'boolean';
+  for (const id of ['csComponentsTitle','csComponents']) if ($(id)) $(id).hidden = !showComponents;
+  if (showComponents) set('csComponents', status.components_ready ? '组件就绪' : '请在工作台查看准备进度或点击「修复一张网」');
+  set('csSession', status.needs_personal_verification ? '需要本人验证' : status.login_in_progress ? '正在登录' : status.session_active
     ? `已登录${status.session_logged_in_at ? ` · ${fmt(status.session_logged_in_at)}` : ''}`
     : (status.credentials_configured ? '未登录，请打开法院诉讼服务网' : '尚未配置登录信息'));
   set('csLastSync', status.last_sync_at ? fmt(status.last_sync_at) : '尚未同步');

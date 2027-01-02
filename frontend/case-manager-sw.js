@@ -1,4 +1,4 @@
-const SHELL_VERSION = '669';
+const SHELL_VERSION = '677';
 const CACHE_PREFIX = 'legal-kb-app-shell-v';
 const CACHE_NAME = `${CACHE_PREFIX}${SHELL_VERSION}`;
 const STAGING_CACHE = `legal-kb-app-shell-staging-v${SHELL_VERSION}`;
@@ -27,11 +27,11 @@ const SHELL_URLS = [
   '/static/dot-grid-loader.css?v=2',
   '/static/dot-grid-loader.js?v=3',
   '/static/case-intake-applying.css?v=2',
-  '/static/case-manager.css?v=669&rev=6be11be69732c6ea',
+  '/static/case-manager.css?v=677&rev=6be11be69732c6ea',
   '/static/apex-reorder.css?v=d7a2fa910630102f',
   '/static/apex-reorder.js?v=bdfdd42548991657',
   '/static/series-table-advanced.js?v=404',
-  '/static/case-manager.js?v=669&rev=4410341084fb81b6',
+  '/static/case-manager.js?v=677&rev=e312b6d518a14b23',
   '/static/case-intake.js?v=22&rev=b5d69a3208d94673',
   '/static/apex-downloads.js?v=658707e71fc0ce71',
   '/static/apex-downloads.css?v=1',
@@ -80,7 +80,7 @@ const HOME_RESOURCES = [
   '/static/apex-case-record-editor.css?v=2026102108',
   '/static/apex-record-typography.css?v=2026121901',
   '/static/apex-platform.js?v=cf640bb11fbc130f',
-  '/static/apex-windows-updates.js?v=20261230repair',
+  '/static/apex-windows-updates.js?v=20270102entry',
   '/static/apex-windows-statistics.js?v=2026112102',
   '/static/task-center-settings.css?v=e828d92ba82f4f6b',
   '/static/task-pin-settings.css?v=0c49589bc7ec2cca',
@@ -115,7 +115,7 @@ const HOME_RESOURCES = [
   '/static/pleading-plan.js?v=cb435ae9e663e4ac',
   '/static/ai-task-center.js?v=d273b79babc6d772',
   '/static/apex-system-messages.js?v=9865915b2df3e295',
-  '/static/apex-system-messages.css?v=2026121301',
+  '/static/apex-system-messages.css?v=20270102entry',
   '/static/apex-appearance.js?v=2026102003',
   '/static/apex-appearance.js?v=20261203contract-review',
   '/static/apex-appearance.css?v=2026102003',

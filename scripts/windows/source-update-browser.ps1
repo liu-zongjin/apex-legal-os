@@ -69,7 +69,7 @@ try {
         throw ("更新未能确认完成（退出码 $exitCode）；资料和旧入口备份已保留。")
     }
     $phase = '核对新版入口'
-    $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Stella Source (Browser).lnk'
+    $shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Stella.lnk'
     $oldPython = Join-Path $CurrentRoot '.venv\Scripts\python.exe'
     $reader = Join-Path $PSScriptRoot 'source_browser_shortcut.py'
     $shortcutInfo = (& $oldPython $reader read $shortcut | ConvertFrom-Json)
@@ -78,9 +78,6 @@ try {
     if (-not $transactionInfo.candidate -or $shortcutInfo.root -ne $transactionInfo.candidate) { throw '新版入口与本次候选源码不一致；旧入口和备份已保留。' }
     & $oldPython $reader verify $shortcut --root $transactionInfo.candidate
     if ($LASTEXITCODE -ne 0) { throw '新版浏览器入口校验失败；旧入口和备份已保留。' }
-    $stopShortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) '退出 Stella.lnk'
-    & $oldPython $reader verify $stopShortcut --root $transactionInfo.candidate --stop
-    if ($LASTEXITCODE -ne 0) { throw '新版退出入口校验失败；旧入口和备份已保留。' }
     $newPython = Join-Path $shortcutInfo.root '.venv\Scripts\python.exe'
     $newPythonw = Join-Path $shortcutInfo.root '.venv\Scripts\pythonw.exe'
     $newServer = Join-Path $shortcutInfo.root 'scripts\windows\source_server.py'
@@ -120,7 +117,7 @@ try {
     if (-not (Wait-UpdatedServer $process)) { throw '新版重启尚未确认；旧入口和完整资料备份已保留。' }
     @{ revision = $ExpectedRevision; channel = $Channel } | ConvertTo-Json -Compress |
         Set-Content -LiteralPath (Join-Path $runtime 'source-ready-channel.json') -Encoding UTF8
-    Write-Host '正在核对真实资料库、案件、附件和设置。上一把源码和备份一起删干净。'
+    Write-Host '正在核对真实资料库、案件、附件和设置。核对通过后，只清理已确认不再使用的旧版本和备份。'
     $phase = '真实资料验收和清理'
     $cleanup = Join-Path $PSScriptRoot 'source_update_cleanup.py'
     & $newPython $cleanup --transaction $transaction --confirmed-restart

@@ -23,12 +23,12 @@ function Find-StellaPython {
     # error. A missing launcher version should still allow the PATH probe.
     $ErrorActionPreference = 'Continue'
     $candidate = Get-Command py.exe -ErrorAction SilentlyContinue
-    if ($candidate) {
+    if ($candidate -and $candidate.Source -notlike '*\Microsoft\WindowsApps\py.exe') {
         $path = & $candidate.Source -3.12-64 -I -B -X utf8 $pythonCheck --check-python 2>$null
         if ($LASTEXITCODE -eq 0 -and $path) { return $path }
     }
     $candidate = Get-Command python.exe -ErrorAction SilentlyContinue
-    if ($candidate) {
+    if ($candidate -and $candidate.Source -notlike '*\Microsoft\WindowsApps\python.exe') {
         $path = & $candidate.Source -I -B -X utf8 $pythonCheck --check-python 2>$null
         if ($LASTEXITCODE -eq 0 -and $path) { return $path }
     }
@@ -50,6 +50,19 @@ function Has-WebView2 {
 
 if ($FindPython) { Find-StellaPython; return }
 Refresh-ToolPath
+if ($BrowserMode -and $env:STELLA_DOWNLOAD_REGION -eq 'cn') {
+    $missingGit = -not (Get-Command git.exe -ErrorAction SilentlyContinue)
+    $missingPython = -not (Find-StellaPython)
+    if ($missingGit -or $missingPython) {
+        & (Join-Path $PSScriptRoot 'source-tools.ps1') -NeedGit:$missingGit -NeedPython:$missingPython
+        Refresh-ToolPath
+    }
+    if (-not (Get-Command git.exe -ErrorAction SilentlyContinue) -or -not (Find-StellaPython)) {
+        throw '尚未找到 Git 和 64 位 CPython 3.12。请重开终端后再试。'
+    }
+    Write-Host '国内在线安装工具已就绪。'
+    return
+}
 if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { Invoke-Winget 'Git.Git' @('--silent') }
 if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { throw '未检测到 Git；请检查安装结果并重启终端。' }
 if (-not (Find-StellaPython)) {

@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import time
 from playwright.sync_api import sync_playwright
 
 script = Path('frontend/apex-windows-updates.js').read_text(encoding='utf-8')
@@ -57,10 +58,17 @@ with sync_playwright() as playwright:
         request = route.request
         path = request.url.split('stella.invalid', 1)[-1]
         if path == '/':
-            route.fulfill(status=200, content_type='text/html', body='<div class="tab-bar-actions"></div>')
+            route.fulfill(status=200, content_type='text/html', body='<div class="tab-bar-actions"></div><div id="settings-modal-overlay"><div class="settings-quick-actions"></div></div>')
         elif path == '/api/source-update/session':
             requests.append(('session', None))
-            route.fulfill(status=200, content_type='application/json', body=json.dumps({'enabled': True, 'token': 'fixture-token'}))
+            route.fulfill(status=200, json={'enabled': True, 'token': 'fixture-token', 'canQuit': True,
+                                            'firstInstallCheckedAt': checked_at})
+        elif path == '/api/source-update/components':
+            assert request.headers.get('x-stella-source-token') == 'fixture-token'
+            ok = request.method == 'POST'
+            if ok:
+                assert request.headers.get('prefer') == 'respond-async'
+            route.fulfill(status=200,json={'ready':ok,'message':'模拟组件已通过' if ok else '模拟缺项'})
         elif path == '/api/source-update/status':
             requests.append(('status', None))
             assert request.headers.get('x-stella-source-token') == 'fixture-token'
@@ -74,19 +82,34 @@ with sync_playwright() as playwright:
             requests.append(('repair', request.post_data_json))
             recovery['missing'] = False
             route.fulfill(status=200, json={'restored': revision})
+        elif path == '/api/source-update/quit':
+            assert request.method == 'POST' and request.headers.get('x-stella-source-token') == 'fixture-token'
+            assert request.headers['origin'] == 'http://stella.invalid'
+            requests.append(('quit', request.post_data_json))
+            route.fulfill(status=200, json={'quitting': True})
         elif path == '/api/source-update/install':
             requests.append(('install', request.post_data_json))
             assert request.headers.get('x-stella-source-token') == 'fixture-token'
             route.fulfill(status=200, content_type='application/json', body='{"started":true}')
         else:
             route.fulfill(status=404, body='missing')
+    checked_at = int(time.time() * 1000)
     browser_page.route('**/*', fake_service)
     browser_page.goto('http://stella.invalid/')
     browser_page.evaluate("() => { window.StellaPlatformReady=Promise.resolve({platform:'windows',source_revision:'" + 'a' * 40 + "'}); }")
     browser_page.add_script_tag(content=script)
-    browser_page.get_by_role('button', name='更新至 源码 bbbbbbbb').click()
+    browser_page.get_by_role('button', name='修复一张网').click()
+    browser_page.get_by_role('button', name='检查并修复').click()
+    browser_page.get_by_text('模拟组件已通过').wait_for()
+    browser_page.get_by_role('button', name='关闭').click()
+    browser_page.get_by_role('button', name='一张网已就绪').wait_for()
+    browser_page.wait_for_timeout(3500)
+    assert not any(kind == 'status' for kind, _ in requests)
+    checked_at = 0
+    browser_page.get_by_role('button', name='检查更新', exact=True).click()
     browser_dialog = browser_page.get_by_role('dialog', name='Stella 源码 bbbbbbbb 已可用')
     browser_dialog.wait_for()
+    assert sum(kind == 'status' for kind, _ in requests) == 1
     assert browser_dialog.get_by_text('完成后将重新打开', exact=False).is_visible()
     assert browser_dialog.get_by_text('删除后不能再用于回退', exact=False).is_visible()
     assert browser_dialog.get_by_role('button', name='查看更新记录').is_visible()
@@ -121,6 +144,54 @@ with sync_playwright() as playwright:
     assert requests[-2:] == [('repair', {'expectedRevision': revision}), ('status', None)]
     assert all(kind != 'install' for kind, _ in requests)
 
+    # A long first preparation never opens a modal on its own. Close it,
+    # continue working, recover with a click and stop polling after success.
+    progress = browser.new_page()
+    progress.set_content('<div class="tab-bar-actions"></div><input aria-label="案号">')
+    progress.add_style_tag(content=Path('frontend/apex-system-messages.css').read_text(encoding='utf-8'))
+    progress.evaluate("""() => {
+      window.reads=0; window.runs=0;
+      window.state={preparing:true,seconds:7,message:'正在准备中文识别。'};
+      window.StellaBrowserUpdates={source:true,browser:true,invoke:async name=>{
+        if(name==='component_status'){++window.reads;return window.state;}
+        if(name==='repair_components'){
+          ++window.runs;return window.state={preparing:true,seconds:0,message:'正在重试。'};
+        }
+        return {available:false};
+      }};
+    }""")
+    progress.add_script_tag(content=script)
+    progress.get_by_role('button', name='一张网准备中').wait_for()
+    assert not progress.get_by_role('dialog').count()
+    progress.get_by_role('button', name='一张网准备中').click()
+    assert progress.get_by_text('已用 7 秒', exact=False).is_visible()
+    assert not progress.get_by_role('button', name='检查并修复').count()
+    progress.get_by_role('button', name='关闭').click()
+    progress.get_by_label('案号').fill('73025')
+    progress.evaluate("window.state={ready:false,message:'准备中断。'}")
+    progress.get_by_role('button', name='修复一张网').click()
+    progress.get_by_role('button', name='检查并修复').click()
+    progress.get_by_text('正在重试。', exact=False).wait_for()
+    progress.evaluate("window.state={ready:true,message:'已就绪。'}")
+    progress.get_by_text('已就绪。').wait_for()
+    progress.get_by_role('button', name='关闭').click()
+    assert progress.get_by_label('案号').input_value() == '73025'
+    progress.get_by_role('button', name='一张网已就绪').click()
+    assert progress.get_by_text('正常使用时不需要重复检查', exact=False).is_visible()
+    progress.get_by_role('button', name='稍后').click()
+    reads = progress.evaluate('window.reads')
+    progress.wait_for_timeout(2700)
+    assert progress.evaluate('[window.reads,window.runs]') == [reads, 1]
+
+    browser_dialog.get_by_role('button', name='稍后').click()
+    quit_button = browser_page.get_by_role('button', name='退出 Stella', exact=True)
+    quit_button.click()
+    browser_page.get_by_role('button', name='取消').click()
+    assert not any(kind == 'quit' for kind, _ in requests)
+    quit_button.click()
+    browser_page.get_by_role('button', name='已保存，退出').click()
+    browser_page.get_by_text('可以关闭这个页面了。', exact=False).wait_for()
+    assert requests.count(('quit', {})) == 1
     narrow = browser.new_page(viewport={'width': 320, 'height': 640})
     narrow.set_content('<div class="tab-bar-actions"></div>')
     narrow.add_style_tag(content=Path('frontend/apex-system-messages.css').read_text(encoding='utf-8'))

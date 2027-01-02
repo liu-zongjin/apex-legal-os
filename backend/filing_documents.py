@@ -135,6 +135,9 @@ def _vision_ocr_text(image_bytes: bytes, *, prose: bool = False) -> str:
     preferred engine for core filing documents.  The Swift helper is compiled
     once into .swift-bin so repeated page OCR stays fast; nothing is uploaded.
     """
+    if os.name == 'nt':
+        from .windows_components import local_text
+        return local_text(image_bytes)
     global _VISION_OCR_BIN
     from .native_helpers import macos_helper
     binary = macos_helper('APEXVisionOCR')

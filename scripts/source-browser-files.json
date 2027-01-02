@@ -1,0 +1,42 @@
+{
+  "/builds/ffmpeg/1013/ffmpeg-win64.zip": [
+    1663577,
+    "0c4ee6c694e9bffea27128ab543ae573466c5245d7d16c054e40115d7d743874"
+  ],
+  "/builds/cft/156.0.8078.4/mac-arm64/chrome-mac-arm64.zip": [
+    194831853,
+    "987d2f8499c87d21676f78178550cfcbfb1bb53786821e2cff46c5a7e99b58be"
+  ],
+  "/builds/ffmpeg/1013/ffmpeg-mac-arm64.zip": [
+    1430308,
+    "63e48ce8d4a6d9d496383e5ac557b26466e719fa29126bbbd5f5f7016ac9229c"
+  ],
+  "/builds/ffmpeg/1013/ffmpeg-mac.zip": [
+    1549708,
+    "ffdf08ab13def2b63e81ed9782e39debc5bd498220e8e134f9a36e984db6d9db"
+  ],
+  "/builds/winldd/1007/winldd-win64.zip": [
+    128684,
+    "0069f0d11d4ad6df068a068c003d22fe7dbec192a47bba64b2e115e9c8ce41d8"
+  ],
+  "/builds/cft/156.0.8078.4/win64/chrome-win64.zip": [
+    207073013,
+    "220021ecfdad08c116fc71a153e65e3861ba841c531afc4f7acc7bd5d44b41db"
+  ],
+  "/builds/cft/156.0.8078.4/mac-x64/chrome-mac-x64.zip": [
+    205332100,
+    "4e75da96830224185ddddc80012ad3732d6a29a4f92bac728c84c8e8ebd66c34"
+  ],
+  "/builds/cft/156.0.8078.4/mac-arm64/chrome-headless-shell-mac-arm64.zip": [
+    103778487,
+    "94e4337b70cbc5638f0935fbc46b9f242bc7416f657e3fbe924baf348404b53d"
+  ],
+  "/builds/cft/156.0.8078.4/win64/chrome-headless-shell-win64.zip": [
+    123826519,
+    "5af4c82cf4b351ec4bad4c71dcf938af14fccea8a0eb0d5c2a7b49ccc922698c"
+  ],
+  "/builds/cft/156.0.8078.4/mac-x64/chrome-headless-shell-mac-x64.zip": [
+    109130614,
+    "8a9e4a32ba5b1a796f8b16d01896e355cf6662544d9743296394fd999d782331"
+  ]
+}

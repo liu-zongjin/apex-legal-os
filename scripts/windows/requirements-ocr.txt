@@ -1,0 +1,2 @@
+# CPython 3.12 Windows x64. Tesseract + Leptonica, no system PATH changes.
+tesserocr==2.13.0 --hash=sha256:2659f0ebd5b203e976a738140e1f9ccb25bb22cb672aa6a6efb809ae348551fd

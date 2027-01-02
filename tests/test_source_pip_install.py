@@ -1,17 +1,99 @@
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from scripts import source_pip_install
 
 
 class SourcePipInstallTests(unittest.TestCase):
+    def test_court_package_installer_writes_utf8_even_with_a_legacy_output_pipe(self):
+        from scripts.windows import court_components
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / '原始 Stella'
+            (root / 'scripts').mkdir(parents=True)
+            lock = root / '识别 依赖.txt'
+            (root / 'scripts/source_pip_install.py').write_text(
+                'import os, sys\n'
+                'assert sys.flags.isolated and os.environ["STELLA_DOWNLOAD_REGION"] == "cn"\n'
+                'assert "--require-hashes" in sys.argv and "--only-binary=:all:" in sys.argv\n'
+                'if "utf8" not in sys._xoptions:\n'
+                '    sys.stdout.reconfigure(encoding="cp1252", errors="strict")\n'
+                'print("正在校验", sys.argv[-1])\n', encoding='utf-8')
+            run = subprocess.run
+            output = io.BytesIO()
+
+            def run_piped(command, **kwargs):
+                result = run(command, capture_output=True, **kwargs)
+                output.write(result.stdout)
+                return result
+
+            with patch.object(court_components, 'ROOT', root), \
+                    patch.dict(os.environ, PYTHONUTF8='0', PYTHONIOENCODING='ascii'), \
+                    patch.object(court_components.subprocess, 'run', side_effect=run_piped):
+                court_components.packages(lock)
+            self.assertEqual(output.getvalue().decode('utf-8').strip(), f'正在校验 {lock}')
+
+    def test_encoding_error_is_not_reported_as_a_mirror_failure(self):
+        from scripts import source_wheels
+        error = UnicodeEncodeError('cp1252', '匿名测试', 0, 1, 'fixture')
+        with patch.object(source_wheels, 'local_links', side_effect=error), \
+                redirect_stderr(io.StringIO()) as log:
+            self.assertEqual(source_pip_install.install_locked('python', ['-r', 'test.txt'], {}), 1)
+        self.assertIn('编码', log.getvalue())
+        self.assertNotIn('下载未完成', log.getvalue())
+        self.assertNotIn('匿名测试', log.getvalue())
+
+    def test_court_ocr_sample_requires_chinese_english_and_digits_without_system_fonts(self):
+        from scripts.windows import court_components
+
+        with patch.dict(sys.modules, tesserocr=SimpleNamespace()), \
+                patch.object(court_components, 'language') as language, \
+                patch.object(court_components.components, 'local_text') as read:
+            read.return_value = '法 院 Stella 73025'
+            self.assertIn('正常', court_components.ocr(False))
+            self.assertEqual([c.args for c in language.call_args_list], [('chi_sim', False), ('eng', False)])
+            self.assertTrue(read.call_args.args[0].startswith(b'\x89PNG\r\n\x1a\n'))
+            for incomplete in ('Stella 73025', '法院 73025', '法院 Stella'):
+                read.return_value = incomplete
+                with self.subTest(incomplete=incomplete), self.assertRaises(RuntimeError):
+                    court_components.ocr(False)
+
+    def test_native_ocr_uses_managed_language_directory_below_chinese_checkout(self):
+        from backend import windows_components
+
+        sample = Path(__file__).resolve().parents[1] / 'scripts/windows/ocr-sample.png'
+        engine = MagicMock()
+        engine.PyTessBaseAPI.return_value.__enter__.return_value.GetUTF8Text.return_value = '法院 Stella 73025'
+        # Image.open lazily imports native extensions. Only restore the engine,
+        # leaving unrelated modules loaded for subsequent tests.
+        if 'tesserocr' in sys.modules:
+            self.addCleanup(sys.modules.__setitem__, 'tesserocr', sys.modules['tesserocr'])
+        else:
+            self.addCleanup(sys.modules.pop, 'tesserocr', None)
+        sys.modules['tesserocr'] = engine
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / '原始 Stella'
+            languages = root / '.venv' / 'stella-tessdata'
+            languages.mkdir(parents=True)
+            with patch.object(windows_components, 'TESSDATA', languages), \
+                    patch.object(windows_components, 'sys', SimpleNamespace(platform='win32')):
+                for cwd in (root, root.parent):
+                    with patch.object(Path, 'cwd', return_value=cwd):
+                        self.assertEqual(windows_components.local_text(sample.read_bytes()), '法院 Stella 73025')
+                    path = engine.PyTessBaseAPI.call_args.kwargs['path']
+                    self.assertEqual(cwd / path, languages)
+                    if cwd == root:
+                        self.assertTrue(path.isascii())
+                    self.assertEqual(engine.PyTessBaseAPI.call_args.kwargs['lang'], 'chi_sim+eng')
+
     def test_defaults_leave_pip_caching_enabled_and_preserve_index(self):
         with patch.dict(os.environ, {
             'PIP_CACHE_DIR': 'caller cache',

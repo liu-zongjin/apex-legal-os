@@ -3,7 +3,7 @@
 <head>
   <script src="/static/native-overlay-stability.js?v=99cb66cf8ca755e7"></script>
   <script defer src="/static/apex-platform.js?v=cf640bb11fbc130f"></script>
-  <script defer src="/static/apex-windows-updates.js?v=20261230repair"></script>
+  <script defer src="/static/apex-windows-updates.js?v=20270102entry"></script>
   <script defer src="/static/apex-windows-statistics.js?v=2026112102"></script>
   <meta charset="UTF-8" />
   <script data-accent-only src="/static/color-theme.js?v=10"></script>
@@ -239,7 +239,7 @@
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
 <script src="/static/apex-downloads.js?v=658707e71fc0ce71"></script>
 <meta name="stella-system-messages" content="https://stella-admin.pages.dev/v1/messages">
-<link rel="stylesheet" href="/static/apex-system-messages.css?v=2026121301">
+<link rel="stylesheet" href="/static/apex-system-messages.css?v=20270102entry">
 <script src="/static/apex-system-messages.js?v=9865915b2df3e295" defer></script>
 <link rel="stylesheet" href="/static/apex-appearance.css?v=2026102003">
 <script src="/static/apex-appearance.js?v=20261203contract-review" defer></script>
@@ -3803,7 +3803,7 @@
     }
     const isLegalKBNativeShell = /LegalKB-NativeShell/.test(navigator.userAgent || '');
     if ('serviceWorker' in navigator && window.isSecureContext && !isLegalKBNativeShell && document.documentElement.dataset.phoneSync !== 'lan') {
-      navigator.serviceWorker.register('/case-manager-sw.js?v=669', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('/case-manager-sw.js?v=677', { updateViaCache: 'none' })
         .then(function(reg) { if (reg && reg.update) return reg.update(); })
         .catch(function() {});
     } else if ('serviceWorker' in navigator && isLegalKBNativeShell) {

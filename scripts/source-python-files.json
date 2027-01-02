@@ -1,0 +1,959 @@
+{
+  "bootstrap": {
+    "pip==26.2.1": [
+      "f3/6e/1736e5b4ae2b778ef2f81c47d797de9f891d4d8acb047a24ca37a60294dd/pip-26.2.1-py3-none-any.whl",
+      1816632,
+      "71138adf1f4ca900cdb7d289c21b7494329f2332b6d85f0e1c42108c0384ed3e"
+    ]
+  },
+  "build": {
+    "setuptools==80.9.0": [
+      "a3/dc/17031897dae0efacfea57dfd3a82fdd2a2aeb58e0ff71b77b87e44edc772/setuptools-80.9.0-py3-none-any.whl",
+      1201486,
+      "062d34222ad13e0cc312a4c02d73f059e86a4acbfbdea8f8f76b28c99f306922"
+    ],
+    "wheel==0.45.1": [
+      "0b/2c/87f3254fd8ffd29e4c02732eee68a83a1d3c346ae39bc6822dcbcb697f2b/wheel-0.45.1-py3-none-any.whl",
+      72494,
+      "708e7481cc80179af0e556bbf0cc00b8444c7321e2700b8d8580231d13017248"
+    ]
+  },
+  "macos-arm64": {
+    "aiofiles==25.1.0": [
+      "bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl",
+      14668,
+      "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695"
+    ],
+    "annotated-doc==0.0.7": [
+      "5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl",
+      5286,
+      "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+    ],
+    "annotated-types==0.8.0": [
+      "99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl",
+      13427,
+      "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+    ],
+    "anyio==4.16.0": [
+      "a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl",
+      134521,
+      "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+    ],
+    "beautifulsoup4==4.15.0": [
+      "88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl",
+      109924,
+      "d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9"
+    ],
+    "certifi==2026.11.20": [
+      "6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
+      127913,
+      "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+    ],
+    "charset-normalizer==3.5.3": [
+      "c6/3b/df144a2ee54de30605fb046b80c5948dca47499383e5efecfbca3c46c2f7/charset_normalizer-3.5.3-cp312-cp312-macosx_10_13_universal2.whl",
+      388675,
+      "92bf85ecec3ad6374ae50d870bd1deb34de12bc1158b5fd09036d4c435c6f58c"
+    ],
+    "click==8.5.1": [
+      "31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+      126163,
+      "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+    ],
+    "coloredlogs==15.0.1": [
+      "a7/06/3d6badcf13db419e25b07041d9c7b4a2c331d3f4e7134445ec5df57714cd/coloredlogs-15.0.1-py2.py3-none-any.whl",
+      46018,
+      "612ee75c546f53e92e70049c9dbfcc18c935a2b9a53b66085ce9ef6a6e5c0934"
+    ],
+    "ddddocr==1.5.6": [
+      "54/74/418c1c0be49463799f9eeb307a8aa4013ff5fca5e0387f0ef2762fcdb4e2/ddddocr-1.5.6-py3-none-any.whl",
+      75868010,
+      "f13865b00e42de5c2507c1889ba73c2bacd218a49d15b928c2a5c82667062ac5"
+    ],
+    "et-xmlfile==2.0.0": [
+      "c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+      18059,
+      "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"
+    ],
+    "fastapi==0.124.4": [
+      "3e/57/aa70121b5008f44031be645a61a7c4abc24e0e888ad3fc8fda916f4d188e/fastapi-0.124.4-py3-none-any.whl",
+      113281,
+      "6d1e703698443ccb89e50abe4893f3c84d9d6689c0cf1ca4fad6d3c15cf69f15"
+    ],
+    "filelock==4.3.2": [
+      "d7/4f/6429bb372197194e65bb33885cd112c7008c2b9cf7496285874aa274e506/filelock-4.3.2-py3-none-any.whl",
+      244905,
+      "02a8801bc6b2a80921bf3d7895c63084d53bae2a3c86783adce5ae2b89a1825b"
+    ],
+    "flatbuffers==25.12.19": [
+      "e8/2d/d2a548598be01649e2d46231d151a6c56d10b964d94043a335ae56ea2d92/flatbuffers-25.12.19-py2.py3-none-any.whl",
+      26661,
+      "7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4"
+    ],
+    "fsspec==2026.9.0": [
+      "6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl",
+      221738,
+      "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f"
+    ],
+    "greenlet==3.5.6": [
+      "72/18/3fc6d951466ae9a2a688edcddde3b2e388da0a8244e0caf7117bbeb0eb95/greenlet-3.5.6-cp312-cp312-macosx_11_0_universal2.whl",
+      295668,
+      "a5876d0a60355af98d535c47f6cd6eb0f8a432396dab26845d380b92f8412422"
+    ],
+    "h11==0.16.0": [
+      "04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl",
+      37515,
+      "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+    ],
+    "hf-xet==1.8.0": [
+      "d4/f2/ef25e2085e92dcaeaa675331e443923aed2006f6fe2d984e15d8b8d40766/hf_xet-1.8.0-cp38-abi3-macosx_11_0_arm64.whl",
+      3600947,
+      "3e8934784425781f0f779b91044df441f3a7af4dab47375d7e3aeaecbb8eecb4"
+    ],
+    "httpcore==1.0.9": [
+      "7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/httpcore-1.0.9-py3-none-any.whl",
+      78784,
+      "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55"
+    ],
+    "httptools==0.9.0": [
+      "da/ed/0916b8b7ebd1deeaf22acba71b68c57b4b6b69aa1918f3812dea208b4276/httptools-0.9.0-cp312-cp312-macosx_11_0_arm64.whl",
+      119039,
+      "f9ccc9884241efceb4547a92955d128574c864681f11b7ea3ecbde295fafbe8b"
+    ],
+    "httpx==0.28.1": [
+      "2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl",
+      73517,
+      "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad"
+    ],
+    "huggingface-hub==0.36.2": [
+      "a8/af/48ac8483240de756d2438c380746e7130d1c6f75802ef22f3c6d49982787/huggingface_hub-0.36.2-py3-none-any.whl",
+      566395,
+      "48f0c8eac16145dfce371e9d2d7772854a4f591bcb56c9cf548accf531d54270"
+    ],
+    "humanfriendly==10.0": [
+      "f0/0f/310fb31e39e2d734ccaa2c0fb981ee41f7bd5056ce9bc29b2248bd569169/humanfriendly-10.0-py2.py3-none-any.whl",
+      86794,
+      "1697e1a8a8f550fd43c2865cd84542fc175a61dcb779b6fee18cf6b6ccba1477"
+    ],
+    "idna==3.20": [
+      "58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl",
+      69583,
+      "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c"
+    ],
+    "jieba==0.42.1": [
+      "c6/cb/18eeb235f833b726522d7ebed54f2278ce28ba9438e3135ab0278d9792a2/jieba-0.42.1.tar.gz",
+      19214172,
+      "055ca12f62674fafed09427f176506079bc135638a14e23e25be909131928db2"
+    ],
+    "lxml==6.0.2": [
+      "f3/c8/8ff2bc6b920c84355146cd1ab7d181bc543b89241cfb1ebee824a7c81457/lxml-6.0.2-cp312-cp312-macosx_10_13_universal2.whl",
+      8661887,
+      "a59f5448ba2ceccd06995c95ea59a7674a10de0810f2ce90c9006f3cbc044456"
+    ],
+    "mpmath==1.3.0": [
+      "43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl",
+      536198,
+      "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c"
+    ],
+    "numpy==1.26.4": [
+      "75/5b/ca6c8bd14007e5ca171c7c03102d17b4f4e0ceb53957e8c44343a9546dcc/numpy-1.26.4-cp312-cp312-macosx_11_0_arm64.whl",
+      13685868,
+      "03a8c78d01d9781b28a6989f6fa1bb2c4f2d51201cf99d3dd875df6fbd96b23b"
+    ],
+    "onnxruntime==1.19.2": [
+      "f2/a5/2a02687a88fc8a2507bef65876c90e96b9f8de5ba1f810acbf67c140fc67/onnxruntime-1.19.2-cp312-cp312-macosx_11_0_universal2.whl",
+      16790434,
+      "68e7051bef9cfefcbb858d2d2646536829894d72a4130c24019219442b1dd2ed"
+    ],
+    "opencv-python-headless==4.10.0.84": [
+      "1c/9b/583c8d9259f6fc19413f83fd18dd8e6cbc8eefb0b4dc6da52dd151fe3272/opencv_python_headless-4.10.0.84-cp37-abi3-macosx_11_0_arm64.whl",
+      54835657,
+      "a4f4bcb07d8f8a7704d9c8564c224c8b064c63f430e95b61ac0bffaa374d330e"
+    ],
+    "openpyxl==3.1.5": [
+      "c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+      250910,
+      "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"
+    ],
+    "packaging==26.4": [
+      "ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+      140049,
+      "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
+    ],
+    "pillow==10.4.0": [
+      "e7/cf/5c558a0f247e0bf9cec92bff9b46ae6474dd736f6d906315e60e4075f737/pillow-10.4.0-cp312-cp312-macosx_11_0_arm64.whl",
+      3374980,
+      "866b6942a92f56300012f5fbac71f2d610312ee65e22f1aa2609e491284e5597"
+    ],
+    "playwright==1.64.0": [
+      "b4/b3/99f6c07a7f59adb3830e42cda2e2093dc1c2cbd1f69fe4393ead30c88257/playwright-1.64.0-py3-none-macosx_11_0_arm64.whl",
+      43014183,
+      "8de42430e9a7c8b04ec963856d484d36ffd452882318ebad2df3e6fb49a8197a"
+    ],
+    "protobuf==7.36.2": [
+      "32/72/98342feb672507c8f3a69e34b4fa8961f608edba5c1a48a6f47156d92cb5/protobuf-7.36.2-cp310-abi3-macosx_10_9_universal2.whl",
+      456039,
+      "cbc70b17ee27e28894c7fee8bb04be1abead49e936bc70eb60052531eee2079e"
+    ],
+    "psutil==7.1.0": [
+      "38/61/f76959fba841bf5b61123fbf4b650886dc4094c6858008b5bf73d9057216/psutil-7.1.0-cp36-abi3-macosx_11_0_arm64.whl",
+      246682,
+      "5d007560c8c372efdff9e4579c2846d71de737e4605f611437255e81efcca2c5"
+    ],
+    "pydantic-core==2.27.2": [
+      "d3/f3/c97e80721735868313c58b89d2de85fa80fe8dfeeed84dc51598b92a135e/pydantic_core-2.27.2-cp312-cp312-macosx_11_0_arm64.whl",
+      1811340,
+      "83097677b8e3bd7eaa6775720ec8e0405f1575015a463285a92bfdfe254529ef"
+    ],
+    "pydantic==2.10.6": [
+      "f4/3c/8cc1cc84deffa6e25d2d0c688ebb80635dfdbf1dbea3e30c541c8cf4d860/pydantic-2.10.6-py3-none-any.whl",
+      431696,
+      "427d664bf0b8a2b34ff5dd0f5a18df00591adcee7198fbd71981054cef37b584"
+    ],
+    "pyee==14.0.0": [
+      "81/12/5347938b1f9a6453f0dbdfcc3e2388a1320ef9b9ec17fbefbc4ab647ea98/pyee-14.0.0-py3-none-any.whl",
+      15553,
+      "3ac2d3229a9677f7de2c33d7f52fe25b638a46b19c413fea2edc8c6d0a644e4d"
+    ],
+    "pymupdf==1.24.11": [
+      "16/f8/8396ca7218622cb3600c919b320a24f05b7c14bd81eea03f3f2182844a06/PyMuPDF-1.24.11-cp38-abi3-macosx_11_0_arm64.whl",
+      18152689,
+      "20c8eb65b855a33411246d6697a3f3166727fe2d8585753cf0db648730104be6"
+    ],
+    "pypdf2==3.0.1": [
+      "8e/5e/c86a5643653825d3c913719e788e41386bee415c2b87b4f955432f2de6b2/pypdf2-3.0.1-py3-none-any.whl",
+      232572,
+      "d16e4205cfee272fbdc0568b68d82be796540b1537508cef59388f839c191928"
+    ],
+    "pypdf==5.9.0": [
+      "48/d9/6cff57c80a6963e7dd183bf09e9f21604a77716644b1e580e97b259f7612/pypdf-5.9.0-py3-none-any.whl",
+      313193,
+      "be10a4c54202f46d9daceaa8788be07aa8cd5ea8c25c529c50dd509206382c35"
+    ],
+    "pytesseract==0.3.13": [
+      "7a/33/8312d7ce74670c9d39a532b2c246a853861120486be9443eebf048043637/pytesseract-0.3.13-py3-none-any.whl",
+      14705,
+      "7a99c6c2ac598360693d83a416e36e0b33a67638bb9d77fdcac094a3589d4b34"
+    ],
+    "python-docx==1.1.2": [
+      "3e/3d/330d9efbdb816d3f60bf2ad92f05e1708e4a1b9abe80461ac3444c83f749/python_docx-1.1.2-py3-none-any.whl",
+      244315,
+      "08c20d6058916fb19853fcf080f7f42b6270d89eac9fa5f8c15f691c0017fabe"
+    ],
+    "python-dotenv==1.2.4": [
+      "60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl",
+      23266,
+      "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc"
+    ],
+    "python-multipart==0.0.20": [
+      "45/58/38b5afbc1a800eeea951b9285d3912613f2603bdf897a4ab0f4bd7f405fc/python_multipart-0.0.20-py3-none-any.whl",
+      24546,
+      "8a62d3a8335e06589fe01f2a3e178cdcc632f3fbe0d492ad9ee0ec35aab1f104"
+    ],
+    "pyyaml==6.0.4": [
+      "c7/30/efaabf2d135d11f32cbd4752f3b7df0d592894ee3ca252bbba013a7d5891/pyyaml-6.0.4-cp312-cp312-macosx_11_0_arm64.whl",
+      179510,
+      "4d30c2f186612bd2f9f07c08a4c96721af59cfc8da3ec7cb27dfa2834e8bb019"
+    ],
+    "requests==2.34.2": [
+      "a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
+      73075,
+      "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
+    ],
+    "send2trash==1.8.3": [
+      "40/b0/4562db6223154aa4e22f939003cb92514c79f3d4dccca3444253fd17f902/Send2Trash-1.8.3-py3-none-any.whl",
+      18072,
+      "0c31227e0bd08961c7665474a3d1ef7193929fedda4233843689baa056be46c9"
+    ],
+    "soupsieve==4.1.4": [
+      "e6/50/3ff53ec2d16bac3a7b21def7c2773a32a5aebe45d01c6adf96b685cb6504/soupsieve-4.1.4-py3-none-any.whl",
+      62119,
+      "03bbb16915c1e13a4746fdc84a97e5999888aae3208516604d7bfc786aba0aef"
+    ],
+    "starlette==0.44.0": [
+      "b6/c5/7ae467eeddb57260c8ce17a3a09f9f5edba35820fc022d7c55b7decd5d3a/starlette-0.44.0-py3-none-any.whl",
+      73412,
+      "19edeb75844c16dcd4f9dd72f22f9108c1539f3fc9c4c88885654fef64f85aea"
+    ],
+    "sympy==1.14.0": [
+      "a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl",
+      6299353,
+      "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5"
+    ],
+    "tokenizers==0.20.3": [
+      "ec/9a/e17a352f0bffbf415cf7d73756f5c73a3219225fc5957bc2f39d52c61684/tokenizers-0.20.3-cp312-cp312-macosx_11_0_arm64.whl",
+      2555167,
+      "282848cacfb9c06d5e51489f38ec5aa0b3cd1e247a023061945f71f41d949d73"
+    ],
+    "tqdm==4.70.1": [
+      "a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl",
+      80199,
+      "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73"
+    ],
+    "typing-extensions==4.16.0": [
+      "49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+      45571,
+      "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+    ],
+    "urllib3==2.8.0": [
+      "92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl",
+      135717,
+      "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3"
+    ],
+    "uvicorn==0.33.0": [
+      "98/79/2e2620337ef1e4ef7a058b351603b765f59ac28e6e3ac7c5e7cdee9ea1ab/uvicorn-0.33.0-py3-none-any.whl",
+      62297,
+      "2c30de4aeea83661a520abab179b24084a0019c0c1bbe137e5409f741cbde5f8"
+    ],
+    "uvloop==0.23.0": [
+      "05/98/04e766a6de99e6f7f955ecb7829e8d5a557de3427cb85be2236de54dda0c/uvloop-0.23.0-cp312-cp312-macosx_10_13_universal2.whl",
+      1393055,
+      "93935ab27b6eaef4c3e5489aebc84284f0644592f7ab516df60ee1b27eaf5eb3"
+    ],
+    "watchfiles==1.3.0": [
+      "c7/8a/894799b485fe9473ad10422a0d9668e53fb78e3a2b5cc6061159572844ad/watchfiles-1.3.0-cp310-abi3-macosx_11_0_arm64.whl",
+      397647,
+      "bbc1198edfdc90fda0600f825aa94150f428dfcbf8138746f55998e0e660d64c"
+    ],
+    "websockets==17.4": [
+      "74/b6/cff249107473f149c6c916a49cba967379fa63b0a7d2dce6896d6848f0a3/websockets-17.4-cp312-cp312-macosx_11_0_arm64.whl",
+      216726,
+      "bcad49104711f88b2b7c3ba166de172857d837248205e541b044a552558fecc3"
+    ],
+    "xlrd==2.0.2": [
+      "1a/62/c8d562e7766786ba6587d09c5a8ba9f718ed3fa8af7f4553e8f91c36f302/xlrd-2.0.2-py2.py3-none-any.whl",
+      96555,
+      "ea762c3d29f4cca48d82df517b6d89fbce4db3107f9d78713e48cd321d5c9aa9"
+    ]
+  },
+  "macos-x64": {
+    "aiofiles==25.1.0": [
+      "bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl",
+      14668,
+      "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695"
+    ],
+    "annotated-doc==0.0.7": [
+      "5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl",
+      5286,
+      "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+    ],
+    "annotated-types==0.8.0": [
+      "99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl",
+      13427,
+      "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+    ],
+    "anyio==4.16.0": [
+      "a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl",
+      134521,
+      "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+    ],
+    "beautifulsoup4==4.15.0": [
+      "88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl",
+      109924,
+      "d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9"
+    ],
+    "certifi==2026.11.20": [
+      "6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
+      127913,
+      "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+    ],
+    "charset-normalizer==3.5.3": [
+      "c6/3b/df144a2ee54de30605fb046b80c5948dca47499383e5efecfbca3c46c2f7/charset_normalizer-3.5.3-cp312-cp312-macosx_10_13_universal2.whl",
+      388675,
+      "92bf85ecec3ad6374ae50d870bd1deb34de12bc1158b5fd09036d4c435c6f58c"
+    ],
+    "click==8.5.1": [
+      "31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+      126163,
+      "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+    ],
+    "coloredlogs==15.0.1": [
+      "a7/06/3d6badcf13db419e25b07041d9c7b4a2c331d3f4e7134445ec5df57714cd/coloredlogs-15.0.1-py2.py3-none-any.whl",
+      46018,
+      "612ee75c546f53e92e70049c9dbfcc18c935a2b9a53b66085ce9ef6a6e5c0934"
+    ],
+    "ddddocr==1.5.6": [
+      "54/74/418c1c0be49463799f9eeb307a8aa4013ff5fca5e0387f0ef2762fcdb4e2/ddddocr-1.5.6-py3-none-any.whl",
+      75868010,
+      "f13865b00e42de5c2507c1889ba73c2bacd218a49d15b928c2a5c82667062ac5"
+    ],
+    "et-xmlfile==2.0.0": [
+      "c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+      18059,
+      "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"
+    ],
+    "fastapi==0.124.4": [
+      "3e/57/aa70121b5008f44031be645a61a7c4abc24e0e888ad3fc8fda916f4d188e/fastapi-0.124.4-py3-none-any.whl",
+      113281,
+      "6d1e703698443ccb89e50abe4893f3c84d9d6689c0cf1ca4fad6d3c15cf69f15"
+    ],
+    "filelock==4.3.2": [
+      "d7/4f/6429bb372197194e65bb33885cd112c7008c2b9cf7496285874aa274e506/filelock-4.3.2-py3-none-any.whl",
+      244905,
+      "02a8801bc6b2a80921bf3d7895c63084d53bae2a3c86783adce5ae2b89a1825b"
+    ],
+    "flatbuffers==25.12.19": [
+      "e8/2d/d2a548598be01649e2d46231d151a6c56d10b964d94043a335ae56ea2d92/flatbuffers-25.12.19-py2.py3-none-any.whl",
+      26661,
+      "7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4"
+    ],
+    "fsspec==2026.9.0": [
+      "6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl",
+      221738,
+      "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f"
+    ],
+    "greenlet==3.5.6": [
+      "72/18/3fc6d951466ae9a2a688edcddde3b2e388da0a8244e0caf7117bbeb0eb95/greenlet-3.5.6-cp312-cp312-macosx_11_0_universal2.whl",
+      295668,
+      "a5876d0a60355af98d535c47f6cd6eb0f8a432396dab26845d380b92f8412422"
+    ],
+    "h11==0.16.0": [
+      "04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl",
+      37515,
+      "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+    ],
+    "hf-xet==1.8.0": [
+      "97/74/d89d5235524bc14d8519e12ca8bc5204f45009ae83d63a410f52c29eb4a8/hf_xet-1.8.0-cp38-abi3-macosx_10_12_x86_64.whl",
+      3875002,
+      "e00d8f60170cd3dd55d98306e41dbaf28b27ff1bcfefbfa84279d197221be83e"
+    ],
+    "httpcore==1.0.9": [
+      "7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/httpcore-1.0.9-py3-none-any.whl",
+      78784,
+      "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55"
+    ],
+    "httptools==0.9.0": [
+      "c2/0b/9b6de4a01a563a904d0826c9069c824b330e1816df26c9bdf93f60b50857/httptools-0.9.0-cp312-cp312-macosx_11_0_x86_64.whl",
+      115051,
+      "45b3002392948dcf578029c89f6318e1289a993a1a5ec38a4161560fab60f811"
+    ],
+    "httpx==0.28.1": [
+      "2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl",
+      73517,
+      "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad"
+    ],
+    "huggingface-hub==0.36.2": [
+      "a8/af/48ac8483240de756d2438c380746e7130d1c6f75802ef22f3c6d49982787/huggingface_hub-0.36.2-py3-none-any.whl",
+      566395,
+      "48f0c8eac16145dfce371e9d2d7772854a4f591bcb56c9cf548accf531d54270"
+    ],
+    "humanfriendly==10.0": [
+      "f0/0f/310fb31e39e2d734ccaa2c0fb981ee41f7bd5056ce9bc29b2248bd569169/humanfriendly-10.0-py2.py3-none-any.whl",
+      86794,
+      "1697e1a8a8f550fd43c2865cd84542fc175a61dcb779b6fee18cf6b6ccba1477"
+    ],
+    "idna==3.20": [
+      "58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl",
+      69583,
+      "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c"
+    ],
+    "jieba==0.42.1": [
+      "c6/cb/18eeb235f833b726522d7ebed54f2278ce28ba9438e3135ab0278d9792a2/jieba-0.42.1.tar.gz",
+      19214172,
+      "055ca12f62674fafed09427f176506079bc135638a14e23e25be909131928db2"
+    ],
+    "lxml==6.0.2": [
+      "37/6f/9aae1008083bb501ef63284220ce81638332f9ccbfa53765b2b7502203cf/lxml-6.0.2-cp312-cp312-macosx_10_13_x86_64.whl",
+      4667818,
+      "e8113639f3296706fbac34a30813929e29247718e88173ad849f57ca59754924"
+    ],
+    "mpmath==1.3.0": [
+      "43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl",
+      536198,
+      "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c"
+    ],
+    "numpy==1.26.4": [
+      "95/12/8f2020a8e8b8383ac0177dc9570aad031a3beb12e38847f7129bacd96228/numpy-1.26.4-cp312-cp312-macosx_10_9_x86_64.whl",
+      20335901,
+      "b3ce300f3644fb06443ee2222c2201dd3a89ea6040541412b8fa189341847218"
+    ],
+    "onnxruntime==1.19.2": [
+      "f2/a5/2a02687a88fc8a2507bef65876c90e96b9f8de5ba1f810acbf67c140fc67/onnxruntime-1.19.2-cp312-cp312-macosx_11_0_universal2.whl",
+      16790434,
+      "68e7051bef9cfefcbb858d2d2646536829894d72a4130c24019219442b1dd2ed"
+    ],
+    "opencv-python-headless==4.10.0.84": [
+      "c0/7b/b4c67f5dad7a9a61c47f7a39e4050e8a4628bd64b3c3daaeb755d759f928/opencv_python_headless-4.10.0.84-cp37-abi3-macosx_12_0_x86_64.whl",
+      56475470,
+      "5ae454ebac0eb0a0b932e3406370aaf4212e6a3fdb5038cc86c7aea15a6851da"
+    ],
+    "openpyxl==3.1.5": [
+      "c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+      250910,
+      "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"
+    ],
+    "packaging==26.4": [
+      "ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+      140049,
+      "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
+    ],
+    "pillow==10.4.0": [
+      "05/cb/0353013dc30c02a8be34eb91d25e4e4cf594b59e5a55ea1128fde1e5f8ea/pillow-10.4.0-cp312-cp312-macosx_10_10_x86_64.whl",
+      3509350,
+      "673655af3eadf4df6b5457033f086e90299fdd7a47983a13827acf7459c15d94"
+    ],
+    "playwright==1.64.0": [
+      "ed/f4/e0ddecd32342cac462777ef9123de833486743709bd437458c49e004d750/playwright-1.64.0-py3-none-macosx_11_0_universal2.whl",
+      44347915,
+      "61e4e0801bfd76b30e04635aaec45647df707881ccf14382471fcb0eaeb1d16f"
+    ],
+    "protobuf==7.36.2": [
+      "32/72/98342feb672507c8f3a69e34b4fa8961f608edba5c1a48a6f47156d92cb5/protobuf-7.36.2-cp310-abi3-macosx_10_9_universal2.whl",
+      456039,
+      "cbc70b17ee27e28894c7fee8bb04be1abead49e936bc70eb60052531eee2079e"
+    ],
+    "psutil==7.1.0": [
+      "46/62/ce4051019ee20ce0ed74432dd73a5bb087a6704284a470bb8adff69a0932/psutil-7.1.0-cp36-abi3-macosx_10_9_x86_64.whl",
+      245242,
+      "76168cef4397494250e9f4e73eb3752b146de1dd950040b29186d0cce1d5ca13"
+    ],
+    "pydantic-core==2.27.2": [
+      "d6/74/51c8a5482ca447871c93e142d9d4a92ead74de6c8dc5e66733e22c9bba89/pydantic_core-2.27.2-cp312-cp312-macosx_10_12_x86_64.whl",
+      1893127,
+      "9e0c8cfefa0ef83b4da9588448b6d8d2a2bf1a53c3f1ae5fca39eb3061e2f0b0"
+    ],
+    "pydantic==2.10.6": [
+      "f4/3c/8cc1cc84deffa6e25d2d0c688ebb80635dfdbf1dbea3e30c541c8cf4d860/pydantic-2.10.6-py3-none-any.whl",
+      431696,
+      "427d664bf0b8a2b34ff5dd0f5a18df00591adcee7198fbd71981054cef37b584"
+    ],
+    "pyee==14.0.0": [
+      "81/12/5347938b1f9a6453f0dbdfcc3e2388a1320ef9b9ec17fbefbc4ab647ea98/pyee-14.0.0-py3-none-any.whl",
+      15553,
+      "3ac2d3229a9677f7de2c33d7f52fe25b638a46b19c413fea2edc8c6d0a644e4d"
+    ],
+    "pymupdf==1.24.11": [
+      "f5/75/b059d603530d99926de2b6a64314f3534e2149ee5496142de550c66907ac/PyMuPDF-1.24.11-cp38-abi3-macosx_10_9_x86_64.whl",
+      18895391,
+      "24c35ba9e731027ff24566b90d4986e9aac75e1ce47589b25de51e3c687ddb73"
+    ],
+    "pypdf2==3.0.1": [
+      "8e/5e/c86a5643653825d3c913719e788e41386bee415c2b87b4f955432f2de6b2/pypdf2-3.0.1-py3-none-any.whl",
+      232572,
+      "d16e4205cfee272fbdc0568b68d82be796540b1537508cef59388f839c191928"
+    ],
+    "pypdf==5.9.0": [
+      "48/d9/6cff57c80a6963e7dd183bf09e9f21604a77716644b1e580e97b259f7612/pypdf-5.9.0-py3-none-any.whl",
+      313193,
+      "be10a4c54202f46d9daceaa8788be07aa8cd5ea8c25c529c50dd509206382c35"
+    ],
+    "pytesseract==0.3.13": [
+      "7a/33/8312d7ce74670c9d39a532b2c246a853861120486be9443eebf048043637/pytesseract-0.3.13-py3-none-any.whl",
+      14705,
+      "7a99c6c2ac598360693d83a416e36e0b33a67638bb9d77fdcac094a3589d4b34"
+    ],
+    "python-docx==1.1.2": [
+      "3e/3d/330d9efbdb816d3f60bf2ad92f05e1708e4a1b9abe80461ac3444c83f749/python_docx-1.1.2-py3-none-any.whl",
+      244315,
+      "08c20d6058916fb19853fcf080f7f42b6270d89eac9fa5f8c15f691c0017fabe"
+    ],
+    "python-dotenv==1.2.4": [
+      "60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl",
+      23266,
+      "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc"
+    ],
+    "python-multipart==0.0.20": [
+      "45/58/38b5afbc1a800eeea951b9285d3912613f2603bdf897a4ab0f4bd7f405fc/python_multipart-0.0.20-py3-none-any.whl",
+      24546,
+      "8a62d3a8335e06589fe01f2a3e178cdcc632f3fbe0d492ad9ee0ec35aab1f104"
+    ],
+    "pyyaml==6.0.4": [
+      "86/df/5aec8a8c65e4c11fab31b55d53029d8013e5ccfcf409c20f8175e3e267c7/pyyaml-6.0.4-cp312-cp312-macosx_10_15_x86_64.whl",
+      187835,
+      "1088ad740f50c13178dad16fbc2fa1f634c791d42c7009fdb390e38e5b90b788"
+    ],
+    "requests==2.34.2": [
+      "a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
+      73075,
+      "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
+    ],
+    "send2trash==1.8.3": [
+      "40/b0/4562db6223154aa4e22f939003cb92514c79f3d4dccca3444253fd17f902/Send2Trash-1.8.3-py3-none-any.whl",
+      18072,
+      "0c31227e0bd08961c7665474a3d1ef7193929fedda4233843689baa056be46c9"
+    ],
+    "soupsieve==4.1.4": [
+      "e6/50/3ff53ec2d16bac3a7b21def7c2773a32a5aebe45d01c6adf96b685cb6504/soupsieve-4.1.4-py3-none-any.whl",
+      62119,
+      "03bbb16915c1e13a4746fdc84a97e5999888aae3208516604d7bfc786aba0aef"
+    ],
+    "starlette==0.44.0": [
+      "b6/c5/7ae467eeddb57260c8ce17a3a09f9f5edba35820fc022d7c55b7decd5d3a/starlette-0.44.0-py3-none-any.whl",
+      73412,
+      "19edeb75844c16dcd4f9dd72f22f9108c1539f3fc9c4c88885654fef64f85aea"
+    ],
+    "sympy==1.14.0": [
+      "a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl",
+      6299353,
+      "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5"
+    ],
+    "tokenizers==0.20.3": [
+      "07/00/92a08af2a6b0c88c50f1ab47d7189e695722ad9714b0ee78ea5e1e2e1def/tokenizers-0.20.3-cp312-cp312-macosx_10_12_x86_64.whl",
+      2667951,
+      "49d12a32e190fad0e79e5bdb788d05da2f20d8e006b13a70859ac47fecf6ab2f"
+    ],
+    "tqdm==4.70.1": [
+      "a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl",
+      80199,
+      "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73"
+    ],
+    "typing-extensions==4.16.0": [
+      "49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+      45571,
+      "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+    ],
+    "urllib3==2.8.0": [
+      "92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl",
+      135717,
+      "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3"
+    ],
+    "uvicorn==0.33.0": [
+      "98/79/2e2620337ef1e4ef7a058b351603b765f59ac28e6e3ac7c5e7cdee9ea1ab/uvicorn-0.33.0-py3-none-any.whl",
+      62297,
+      "2c30de4aeea83661a520abab179b24084a0019c0c1bbe137e5409f741cbde5f8"
+    ],
+    "uvloop==0.23.0": [
+      "33/8a/499e7b863a848ede009539bce39806b66205da5f8779354228e785601144/uvloop-0.23.0-cp312-cp312-macosx_10_13_x86_64.whl",
+      768909,
+      "4448e9124537620f9c25d004c227bb5104440b58955c19bbd312d910af919a63"
+    ],
+    "watchfiles==1.3.0": [
+      "68/fa/c0b840d5d8bafe640925408ce11095948c8945bb61be1e67d0ab629b872a/watchfiles-1.3.0-cp310-abi3-macosx_10_12_x86_64.whl",
+      399703,
+      "000b9688fc8133037a8b075c8ebf98f32844ff8964dda61e85c1db547dafc441"
+    ],
+    "websockets==17.4": [
+      "8e/84/1c372ae7c032021a84e5c9e9b76b0dddefb354e9b4af783a97efd4d80ab3/websockets-17.4-cp312-cp312-macosx_10_13_x86_64.whl",
+      216457,
+      "7390e060f830b3d132f484b21ac2783a2d227b682ef62bb8146e1c1b4ca0e45a"
+    ],
+    "xlrd==2.0.2": [
+      "1a/62/c8d562e7766786ba6587d09c5a8ba9f718ed3fa8af7f4553e8f91c36f302/xlrd-2.0.2-py2.py3-none-any.whl",
+      96555,
+      "ea762c3d29f4cca48d82df517b6d89fbce4db3107f9d78713e48cd321d5c9aa9"
+    ]
+  },
+  "ocr": {
+    "tesserocr==2.13.0": [
+      "29/85/a830f1af6c24f8bf11d6ef6c650a8b4bd4536af2a93f1f082489189dd1b7/tesserocr-2.13.0-cp312-cp312-win_amd64.whl",
+      23168383,
+      "2659f0ebd5b203e976a738140e1f9ccb25bb22cb672aa6a6efb809ae348551fd"
+    ]
+  },
+  "windows-x64": {
+    "aiofiles==25.1.0": [
+      "bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl",
+      14668,
+      "abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695"
+    ],
+    "annotated-doc==0.0.7": [
+      "5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl",
+      5286,
+      "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+    ],
+    "annotated-types==0.8.0": [
+      "99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl",
+      13427,
+      "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+    ],
+    "anyio==4.16.0": [
+      "a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl",
+      134521,
+      "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+    ],
+    "beautifulsoup4==4.15.0": [
+      "88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl",
+      109924,
+      "d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9"
+    ],
+    "certifi==2026.11.20": [
+      "6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
+      127913,
+      "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+    ],
+    "charset-normalizer==3.5.3": [
+      "82/78/7913aa5816c1606298274f47caf208efdd4245a0da1e309a13e518cc007b/charset_normalizer-3.5.3-cp312-cp312-win_amd64.whl",
+      214472,
+      "40b2ba91f0851aa864994b3c7022e4d96d09026717e6a72e44410d6fb3a74a13"
+    ],
+    "click==8.5.1": [
+      "31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+      126163,
+      "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+    ],
+    "colorama==0.4.6": [
+      "d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl",
+      25335,
+      "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6"
+    ],
+    "coloredlogs==15.0.1": [
+      "a7/06/3d6badcf13db419e25b07041d9c7b4a2c331d3f4e7134445ec5df57714cd/coloredlogs-15.0.1-py2.py3-none-any.whl",
+      46018,
+      "612ee75c546f53e92e70049c9dbfcc18c935a2b9a53b66085ce9ef6a6e5c0934"
+    ],
+    "ddddocr==1.5.6": [
+      "54/74/418c1c0be49463799f9eeb307a8aa4013ff5fca5e0387f0ef2762fcdb4e2/ddddocr-1.5.6-py3-none-any.whl",
+      75868010,
+      "f13865b00e42de5c2507c1889ba73c2bacd218a49d15b928c2a5c82667062ac5"
+    ],
+    "et-xmlfile==2.0.0": [
+      "c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+      18059,
+      "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"
+    ],
+    "fastapi==0.124.4": [
+      "3e/57/aa70121b5008f44031be645a61a7c4abc24e0e888ad3fc8fda916f4d188e/fastapi-0.124.4-py3-none-any.whl",
+      113281,
+      "6d1e703698443ccb89e50abe4893f3c84d9d6689c0cf1ca4fad6d3c15cf69f15"
+    ],
+    "filelock==4.3.2": [
+      "d7/4f/6429bb372197194e65bb33885cd112c7008c2b9cf7496285874aa274e506/filelock-4.3.2-py3-none-any.whl",
+      244905,
+      "02a8801bc6b2a80921bf3d7895c63084d53bae2a3c86783adce5ae2b89a1825b"
+    ],
+    "flatbuffers==25.12.19": [
+      "e8/2d/d2a548598be01649e2d46231d151a6c56d10b964d94043a335ae56ea2d92/flatbuffers-25.12.19-py2.py3-none-any.whl",
+      26661,
+      "7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4"
+    ],
+    "fsspec==2026.9.0": [
+      "6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl",
+      221738,
+      "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f"
+    ],
+    "greenlet==3.5.6": [
+      "c3/71/d79f1791f824f8ff15c2978746640467ae932a2365e0201069f7f272395f/greenlet-3.5.6-cp312-cp312-win_amd64.whl",
+      324203,
+      "7ac4abb3877c43af320392c664774eef6fa2cc063c79a55fc02d844a3cbe7395"
+    ],
+    "h11==0.16.0": [
+      "04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl",
+      37515,
+      "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+    ],
+    "hf-xet==1.8.0": [
+      "97/4d/2c76a992b370ff77d0b5219275779f8c9a7dabb8ee649deb265dfed84d0f/hf_xet-1.8.0-cp38-abi3-win_amd64.whl",
+      3911559,
+      "92188598dedc1e1f5609bd718d4db8687a6c89915553912571e2f587892eecec"
+    ],
+    "httpcore==1.0.9": [
+      "7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/httpcore-1.0.9-py3-none-any.whl",
+      78784,
+      "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55"
+    ],
+    "httptools==0.9.0": [
+      "8b/69/813f1bf90be507d4166c437be1a413574d0e0abf36e2fec10c266661b0ee/httptools-0.9.0-cp312-cp312-win_amd64.whl",
+      92446,
+      "7e32b83bd8c2f8b6fa726ef34e63e21c4d7eddc277d40d4ef7245ea3ed28e5b6"
+    ],
+    "httpx==0.28.1": [
+      "2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl",
+      73517,
+      "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad"
+    ],
+    "huggingface-hub==0.36.2": [
+      "a8/af/48ac8483240de756d2438c380746e7130d1c6f75802ef22f3c6d49982787/huggingface_hub-0.36.2-py3-none-any.whl",
+      566395,
+      "48f0c8eac16145dfce371e9d2d7772854a4f591bcb56c9cf548accf531d54270"
+    ],
+    "humanfriendly==10.0": [
+      "f0/0f/310fb31e39e2d734ccaa2c0fb981ee41f7bd5056ce9bc29b2248bd569169/humanfriendly-10.0-py2.py3-none-any.whl",
+      86794,
+      "1697e1a8a8f550fd43c2865cd84542fc175a61dcb779b6fee18cf6b6ccba1477"
+    ],
+    "idna==3.20": [
+      "58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl",
+      69583,
+      "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c"
+    ],
+    "jieba==0.42.1": [
+      "c6/cb/18eeb235f833b726522d7ebed54f2278ce28ba9438e3135ab0278d9792a2/jieba-0.42.1.tar.gz",
+      19214172,
+      "055ca12f62674fafed09427f176506079bc135638a14e23e25be909131928db2"
+    ],
+    "lxml==6.0.2": [
+      "f7/d7/0cdfb6c3e30893463fb3d1e52bc5f5f99684a03c29a0b6b605cfae879cd5/lxml-6.0.2-cp312-cp312-win_amd64.whl",
+      4011793,
+      "72c87e5ee4e58a8354fb9c7c84cbf95a1c8236c127a5d1b7683f04bed8361e1f"
+    ],
+    "mpmath==1.3.0": [
+      "43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl",
+      536198,
+      "a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c"
+    ],
+    "numpy==1.26.4": [
+      "16/2e/86f24451c2d530c88daf997cb8d6ac622c1d40d19f5a031ed68a4b73a374/numpy-1.26.4-cp312-cp312-win_amd64.whl",
+      15517754,
+      "08beddf13648eb95f8d867350f6a018a4be2e5ad54c8d8caed89ebca558b2818"
+    ],
+    "onnxruntime==1.19.2": [
+      "44/c0/59768846533786a82cafb38d8d2f900ad666bc91f0ae634774d286fa3c47/onnxruntime-1.19.2-cp312-cp312-win_amd64.whl",
+      11086411,
+      "190103273ea4507638ffc31d66a980594b237874b65379e273125150eb044857"
+    ],
+    "opencv-python-headless==4.11.0.86": [
+      "86/8a/69176a64335aed183529207ba8bc3d329c2999d852b4f3818027203f50e6/opencv_python_headless-4.11.0.86-cp37-abi3-win_amd64.whl",
+      39402386,
+      "6c304df9caa7a6a5710b91709dd4786bf20a74d57672b3c31f7033cc638174ca"
+    ],
+    "openpyxl==3.1.5": [
+      "c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+      250910,
+      "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"
+    ],
+    "packaging==26.4": [
+      "ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+      140049,
+      "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
+    ],
+    "pillow==10.4.0": [
+      "74/0a/d4ce3c44bca8635bd29a2eab5aa181b654a734a29b263ca8efe013beea98/pillow-10.4.0-cp312-cp312-win_amd64.whl",
+      2554951,
+      "1d846aea995ad352d4bdcc847535bd56e0fd88d36829d2c90be880ef1ee4668a"
+    ],
+    "playwright==1.64.0": [
+      "e9/be/1dd8a65e3713c50c64b2580f50494ece90a4a9ede6e23788ef120e54c1f2/playwright-1.64.0-py3-none-win_amd64.whl",
+      38675591,
+      "2c14d105548876b15bea5e7eca77bf0d8ff4ba0c607c1ae931067f3d1b010369"
+    ],
+    "protobuf==7.36.2": [
+      "8a/55/b77bda4e5e5f5971fb51b07663694690e9afdb9402136c16a522bd621cad/protobuf-7.36.2-cp310-abi3-win_amd64.whl",
+      456514,
+      "a300819d441e078a5608c0d3c709796bb548136058fda017ae51d425b44fd353"
+    ],
+    "psutil==7.1.0": [
+      "bf/e9/b44c4f697276a7a95b8e94d0e320a7bf7f3318521b23de69035540b39838/psutil-7.1.0-cp37-abi3-win_amd64.whl",
+      247965,
+      "57f5e987c36d3146c0dd2528cd42151cf96cd359b9d67cfff836995cc5df9a3d"
+    ],
+    "pydantic-core==2.27.2": [
+      "1f/ea/cd7209a889163b8dcca139fe32b9687dd05249161a3edda62860430457a5/pydantic_core-2.27.2-cp312-cp312-win_amd64.whl",
+      1989046,
+      "cc3f1a99a4f4f9dd1de4fe0312c114e740b5ddead65bb4102884b384c15d8bc9"
+    ],
+    "pydantic==2.10.6": [
+      "f4/3c/8cc1cc84deffa6e25d2d0c688ebb80635dfdbf1dbea3e30c541c8cf4d860/pydantic-2.10.6-py3-none-any.whl",
+      431696,
+      "427d664bf0b8a2b34ff5dd0f5a18df00591adcee7198fbd71981054cef37b584"
+    ],
+    "pyee==14.0.0": [
+      "81/12/5347938b1f9a6453f0dbdfcc3e2388a1320ef9b9ec17fbefbc4ab647ea98/pyee-14.0.0-py3-none-any.whl",
+      15553,
+      "3ac2d3229a9677f7de2c33d7f52fe25b638a46b19c413fea2edc8c6d0a644e4d"
+    ],
+    "pymupdf==1.24.11": [
+      "f6/03/99895f003d7ff59c83d524aeccecff4e1ee1f39a7724f88acfda4f67b8bc/PyMuPDF-1.24.11-cp38-abi3-win_amd64.whl",
+      15984328,
+      "745ce77532702d6ddeeecb47306d3669629aa5ff82708318cd652881f493b0ba"
+    ],
+    "pypdf2==3.0.1": [
+      "8e/5e/c86a5643653825d3c913719e788e41386bee415c2b87b4f955432f2de6b2/pypdf2-3.0.1-py3-none-any.whl",
+      232572,
+      "d16e4205cfee272fbdc0568b68d82be796540b1537508cef59388f839c191928"
+    ],
+    "pypdf==5.9.0": [
+      "48/d9/6cff57c80a6963e7dd183bf09e9f21604a77716644b1e580e97b259f7612/pypdf-5.9.0-py3-none-any.whl",
+      313193,
+      "be10a4c54202f46d9daceaa8788be07aa8cd5ea8c25c529c50dd509206382c35"
+    ],
+    "pyreadline3==3.5.6": [
+      "f7/5e/35c856e186b74678c24927847ad9895a51f1bc02a0c6126477a6c6040064/pyreadline3-3.5.6-py3-none-any.whl",
+      85243,
+      "8449b734232e42a5dcd74048e39b60db2839a4c38cf3ae2bf7707d58b5389c0d"
+    ],
+    "pytesseract==0.3.13": [
+      "7a/33/8312d7ce74670c9d39a532b2c246a853861120486be9443eebf048043637/pytesseract-0.3.13-py3-none-any.whl",
+      14705,
+      "7a99c6c2ac598360693d83a416e36e0b33a67638bb9d77fdcac094a3589d4b34"
+    ],
+    "python-docx==1.1.2": [
+      "3e/3d/330d9efbdb816d3f60bf2ad92f05e1708e4a1b9abe80461ac3444c83f749/python_docx-1.1.2-py3-none-any.whl",
+      244315,
+      "08c20d6058916fb19853fcf080f7f42b6270d89eac9fa5f8c15f691c0017fabe"
+    ],
+    "python-dotenv==1.2.4": [
+      "60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl",
+      23266,
+      "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc"
+    ],
+    "python-multipart==0.0.20": [
+      "45/58/38b5afbc1a800eeea951b9285d3912613f2603bdf897a4ab0f4bd7f405fc/python_multipart-0.0.20-py3-none-any.whl",
+      24546,
+      "8a62d3a8335e06589fe01f2a3e178cdcc632f3fbe0d492ad9ee0ec35aab1f104"
+    ],
+    "pywin32==311": [
+      "d1/a8/a0e8d07d4d051ec7502cd58b291ec98dcc0c3fff027caad0470b72cfcc2f/pywin32-311-cp312-cp312-win_amd64.whl",
+      9495040,
+      "b8c095edad5c211ff31c05223658e71bf7116daa0ecf3ad85f3201ea3190d067"
+    ],
+    "pyyaml==6.0.4": [
+      "a3/95/307a6ceafbad9a08300743d19329c31726224e583e05c4fe5358522ba283/pyyaml-6.0.4-cp312-cp312-win_amd64.whl",
+      154452,
+      "131d11bd9b60d705a6388366d77ed67850995a4d2be85fe149785a257c17e531"
+    ],
+    "requests==2.34.2": [
+      "a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl",
+      73075,
+      "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
+    ],
+    "send2trash==1.8.3": [
+      "40/b0/4562db6223154aa4e22f939003cb92514c79f3d4dccca3444253fd17f902/Send2Trash-1.8.3-py3-none-any.whl",
+      18072,
+      "0c31227e0bd08961c7665474a3d1ef7193929fedda4233843689baa056be46c9"
+    ],
+    "soupsieve==4.1.4": [
+      "e6/50/3ff53ec2d16bac3a7b21def7c2773a32a5aebe45d01c6adf96b685cb6504/soupsieve-4.1.4-py3-none-any.whl",
+      62119,
+      "03bbb16915c1e13a4746fdc84a97e5999888aae3208516604d7bfc786aba0aef"
+    ],
+    "starlette==0.44.0": [
+      "b6/c5/7ae467eeddb57260c8ce17a3a09f9f5edba35820fc022d7c55b7decd5d3a/starlette-0.44.0-py3-none-any.whl",
+      73412,
+      "19edeb75844c16dcd4f9dd72f22f9108c1539f3fc9c4c88885654fef64f85aea"
+    ],
+    "sympy==1.14.0": [
+      "a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl",
+      6299353,
+      "e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5"
+    ],
+    "tokenizers==0.20.3": [
+      "bd/68/61d85ae7ae96dde7d0974ff3538db75d5cdc29be2e4329cd7fc51a283e22/tokenizers-0.20.3-cp312-none-win_amd64.whl",
+      2380725,
+      "44def74cee574d609a36e17c8914311d1b5dbcfe37c55fd29369d42591b91cf2"
+    ],
+    "tqdm==4.70.1": [
+      "a7/03/921a3d3c75785aca9ebfbfcabfbc3a1be12e2ab5265deb026d55a5a3f83e/tqdm-4.70.1-py3-none-any.whl",
+      80199,
+      "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73"
+    ],
+    "typing-extensions==4.16.0": [
+      "49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+      45571,
+      "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+    ],
+    "urllib3==2.8.0": [
+      "92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl",
+      135717,
+      "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3"
+    ],
+    "uvicorn==0.33.0": [
+      "98/79/2e2620337ef1e4ef7a058b351603b765f59ac28e6e3ac7c5e7cdee9ea1ab/uvicorn-0.33.0-py3-none-any.whl",
+      62297,
+      "2c30de4aeea83661a520abab179b24084a0019c0c1bbe137e5409f741cbde5f8"
+    ],
+    "watchfiles==1.3.0": [
+      "48/a1/1c4a1b3c8030cd03206232612be8a6e8799093490c220b0fcb935d02b75a/watchfiles-1.3.0-cp310-abi3-win_amd64.whl",
+      290643,
+      "1acabde19b67e673274e89a04d613b7fb1f122e2c4b8ec9a581e59c149264b61"
+    ],
+    "websockets==17.4": [
+      "59/31/d1636ba67ee9232a60033d90483e48686aa3856014e59110f29015f97bd2/websockets-17.4-cp312-cp312-win_amd64.whl",
+      219561,
+      "dde9cd67f18803949ebf96de8aba12b8ec5ee3115e34c75a2db85a3b0a6c20d5"
+    ],
+    "xlrd==2.0.2": [
+      "1a/62/c8d562e7766786ba6587d09c5a8ba9f718ed3fa8af7f4553e8f91c36f302/xlrd-2.0.2-py2.py3-none-any.whl",
+      96555,
+      "ea762c3d29f4cca48d82df517b6d89fbce4db3107f9d78713e48cd321d5c9aa9"
+    ]
+  }
+}

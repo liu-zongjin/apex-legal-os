@@ -18,7 +18,7 @@ def source_chromium_install_hint(error: Exception) -> str:
         and os.environ.get("STELLA_SOURCE_BROWSER_MODE") == "1"
         and "executable doesn't exist" in str(error).lower()
     ):
-        return "此功能需要法院服务浏览器。请让 AI 助手按 Windows 源码部署文档执行 install-browser，再重试。"
+        return "请在工作台查看「一张网准备中」。如果显示「修复一张网」，点开后选择「检查并修复」。"
     return ""
 
 

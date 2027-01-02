@@ -82,22 +82,26 @@ def inspect_checkout(root):
     if any(name in os.environ for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
                                            'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES')):
         raise CheckoutError('当前环境指定了其他 Git 仓库或索引。请在普通终端重新检查。')
-    problem = 'Stella 无法运行 Git。请检查 Git for Windows 是否可用。'
+    git_error = 'Stella 无法运行 Git。请检查 Git for Windows 是否可用。'
+    problem = '无法读取本地源码版本。请检查源码目录权限和 Git 仓库是否完整。'
     try:
-        if not run_git(executable, '--version'):
-            raise CheckoutError(problem)
-        problem = '无法读取本地源码版本。请检查源码目录权限和 Git 仓库是否完整。'
         pointer = root / '.git'
         if not os.path.lexists(pointer):
+            if not run_git(executable, '--version'):
+                raise CheckoutError(git_error)
             raise MissingMetadata('源码目录缺少 Git 仓库信息（.git）。请保留原安装，在新目录完整克隆源码后再恢复入口。')
         if not ordinary(pointer) or not (pointer.is_file() or pointer.is_dir()):
             raise CheckoutError(problem)
         args = (executable, '-C', str(root))
-        top = run_git(*args, 'rev-parse', '--show-toplevel')
+        identity = run_git(*args, 'rev-parse', '--show-toplevel', '--verify', 'HEAD^{commit}')
+        if not identity:
+            if not run_git(executable, '--version'):
+                raise CheckoutError(git_error)
+            raise CheckoutError(problem)
+        top, _, revision = identity.rpartition('\n')
         if not top or not root.samefile(top):
             raise CheckoutError('源码目录与 Git 仓库根目录不匹配。请检查实际安装位置和 .git。')
-        revision = run_git(*args, 'rev-parse', '--verify', 'HEAD^{commit}')
-        if not re.fullmatch(r'[0-9a-f]{40}', revision or ''):
+        if not re.fullmatch(r'[0-9a-f]{40}', revision):
             raise CheckoutError(problem)
         problem = '无法检查本地源码修改。请保留现有安装并检查 Git 仓库。'
         changes = run_git(*args, 'status', '--porcelain', '--untracked-files=normal', timeout=30)

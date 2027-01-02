@@ -42,9 +42,29 @@ def browser_is_running(runtime):
     return False
 
 
+def tree_path(path):
+    """Allow deep attachments and browser profiles even when the backup prefix grows."""
+    if os.name != 'nt':
+        return path
+    value = str(path)
+    if value.startswith('\\\\?\\'):
+        return path
+    if not path.is_absolute() or '..' in path.parts or value.startswith('\\\\.\\'):
+        raise BackupError('资料目录或备份位置无效。')
+    if value.startswith('\\\\'):
+        return Path('\\\\?\\UNC\\' + value[2:])
+    return Path('\\\\?\\' + value)
+
+
+def walk_error(error):
+    # os.walk otherwise silently drops inaccessible folders from both totals.
+    raise error
+
+
 def snapshot(runtime, include_inode=True):
     total, entries = 0, {}
-    for parent, dirs, files in os.walk(runtime, followlinks=False):
+    runtime = tree_path(runtime)
+    for parent, dirs, files in os.walk(runtime, followlinks=False, onerror=walk_error):
         for name in dirs + files:
             path = Path(parent) / name
             relative = path.relative_to(runtime)
@@ -82,10 +102,12 @@ def backup(runtime, destination):
     container.mkdir()
     target = container / 'profile'
 
-    def ignore(directory, names):
-        return {'source.lock'} if Path(directory) == runtime and 'source.lock' in names else set()
+    source = tree_path(runtime)
 
-    shutil.copytree(runtime, target, symlinks=True, copy_function=shutil.copy2, ignore=ignore)
+    def ignore(directory, names):
+        return {'source.lock'} if Path(directory) == source and 'source.lock' in names else set()
+
+    shutil.copytree(source, tree_path(target), symlinks=True, copy_function=shutil.copy2, ignore=ignore)
     if browser_is_running(runtime):
         raise BackupError('备份期间法院服务浏览器开始使用资料，已停止更新。')
     after_size, after = snapshot(runtime)

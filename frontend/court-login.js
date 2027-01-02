@@ -102,7 +102,11 @@ async function courtPollLoginFloat() {
   }
   if (status.login_in_progress) {
     if (dot) dot.className = 'court-status-dot pending';
-    if (note) note.textContent = '自动登录中';
+    if (note) note.textContent = status.needs_personal_verification ? '需要本人验证' : '自动登录中';
+    if (status.needs_personal_verification) {
+      if (stage) stage.textContent = '请在法院官网窗口完成验证，Stella 会继续等待登录结果。';
+      return;
+    }
     let stageText = '';
     try {
       const logs = await api(`${CO_API}/logs`);

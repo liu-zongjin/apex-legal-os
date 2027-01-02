@@ -42,6 +42,20 @@ def create(current, candidate, python, platform, output):
         packages = result.stdout.splitlines()
         if not packages or any(not PIN.fullmatch(line) for line in packages):
             raise ConstraintError('当前环境包含非常规依赖，已暂停更新，请让 AI 协助检查。')
+        # A managed fresh environment can use the new hash-locked path if
+        # doing so preserves every installed runtime version.
+        if marker.read_text(encoding='utf-8').strip() == 'fresh-lock-v1' and (candidate/'scripts/source-python-files.json').is_file():
+            import platform as host
+            target = 'windows-x64' if platform=='windows' else ('macos-arm64' if host.machine()=='arm64' else 'macos-x64')
+            source_lock = candidate / 'requirements/locks' / (target+'.txt')
+            if source_lock.is_file():
+                def normalized(row):
+                    return re.sub('[-_.]+', '-', row.split('==')[0].lower()) + '==' + row.split('==')[1]
+                pins={normalized(line.split()[0]) for line in source_lock.read_text(encoding='utf-8').splitlines()
+                      if '==' in line and not line.startswith('#')}
+                runtime={normalized(line) for line in packages if not line.lower().startswith(('pip==','tesserocr=='))}
+                if runtime == pins:
+                    return False
         descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
         with os.fdopen(descriptor, 'w', encoding='utf-8', newline='\n') as stream:
             stream.write('\n'.join(packages) + '\n')

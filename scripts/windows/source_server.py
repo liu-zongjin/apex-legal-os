@@ -91,7 +91,7 @@ def prepare_runtime(path, port, revision=None):
 
 def open_workspace(port):
     url = f'http://127.0.0.1:{port}/'
-    print(f'Stella 已就绪。若浏览器没有打开，请访问 {url} 。可使用桌面的“退出 Stella”快捷方式停止后台服务。', flush=True)
+    print(f'Stella 已就绪。若浏览器没有打开，请访问 {url} 。要完全退出，请在设置中点“退出 Stella”。', flush=True)
     try:
         webbrowser.open(url)
     except (OSError, webbrowser.Error):
@@ -130,9 +130,10 @@ def serve(runtime, port, open_browser, listener):
     from backend.main import app
     from backend.phone_sync import install_phone_sync
     install_phone_sync(app, runtime, port)
+    finish_install = None
     if os.name == 'nt' and (ROOT / '.venv/.stella-source-managed').is_file():
         from scripts.windows.browser_source_updates import install_routes
-        install_routes(app, ROOT, runtime, port)
+        finish_install = install_routes(app, ROOT, runtime, port)
 
     class Server(uvicorn.Server):
         async def startup(self, sockets=None):
@@ -140,6 +141,8 @@ def serve(runtime, port, open_browser, listener):
             if self.started:
                 asyncio.create_task(self.watch_stop_request())
                 mark_source_ready(runtime, revision)
+                if finish_install and revision:
+                    finish_install()
                 if open_browser:
                     await asyncio.get_running_loop().run_in_executor(None, open_workspace, port)
 

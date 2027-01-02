@@ -16,7 +16,13 @@ import threading
 import time
 import uuid
 
-OFFICIAL = 'https://github.com/liu-zongjin/apex-legal-os.git'
+if __package__:
+    from . import source_routes
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import source_routes
+
+OFFICIAL = source_routes.GITHUB
 STABLE_REF = 'refs/heads/stella-stable'
 CHANNELS = {'stable': STABLE_REF, 'main': 'refs/heads/main'}
 
@@ -87,15 +93,20 @@ def _stop_fetch_group(process):
             raise
 
 
-def network_fetch(*arguments, executable=None, timeout=3600, attempts=3, progress=None, http1_fallback=False):
+def network_fetch(*arguments, proxy=None, executable=None, timeout=3600, attempts=3, progress=None, http1_fallback=False):
     """Fetch with bounded retries and progress without exposing credentials."""
     executable = executable or shutil.which('git')
     if not executable:
         raise CheckoutError('找不到 Git。')
     command = [executable, '-c', 'core.hooksPath=' + ('NUL' if os.name == 'nt' else '/dev/null'),
                *arguments]
-    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_HTTP_LOW_SPEED_LIMIT='1024',
-               GIT_HTTP_LOW_SPEED_TIME='180')
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_HTTP_LOW_SPEED_LIMIT='65536' if source_routes.GITEE in arguments else '1024',
+               GIT_HTTP_LOW_SPEED_TIME='15' if source_routes.GITEE in arguments or OFFICIAL in arguments else '180')
+    if proxy is not None:
+        # Pass through a repository-specific proxy to the staging cache
+        # without exposing it in argv, progress or persistent Git config.
+        value = ('http.proxy=' + proxy).replace("'", "'\\''")
+        env['GIT_CONFIG_PARAMETERS'] = (env.get('GIT_CONFIG_PARAMETERS', '') + " '" + value + "'").strip()
     transient = re.compile(r'early eof|unexpected (?:disconnect|eof)|timed? out|connection (?:was )?(?:reset|refused)|'
                            r'failed to connect|could not resolve host|operation too slow|http (?:429|5\d\d)|'
                            r'http/?2|curl 92|network|unable to access', re.I)
@@ -204,19 +215,44 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
                 stream.write(message + '\n')
         if progress:
             progress(message)
-    def fetch(*options):
-        if progress_path or progress:
+    managed = channel == 'stable' and official == source_routes.GITHUB
+    try:
+        urls, manifest = (source_routes.transports(root, executable or shutil.which('git'), expected)
+                          if managed else ((official,), None))
+    except source_routes.Unavailable as exc:
+        raise CheckoutError(str(exc)) from exc
+
+    def fetch_from(url, options):
+        if progress_path or progress or managed:
             try:
                 timeout = int(os.environ.get('STELLA_SOURCE_FETCH_TIMEOUT', '3600'))
             except ValueError as exc:
                 raise CheckoutError('下载等待时间必须是秒数。') from exc
             if not 60 <= timeout <= 14400:
                 raise CheckoutError('下载等待时间必须在 60 到 14400 秒之间。')
-            network_fetch('--git-dir', str(cache), 'fetch', '--progress', '--no-tags', *options,
-                          official, refspec, executable=executable, timeout=timeout, progress=report,
-                          http1_fallback=os.name != 'nt')
+            proxy = None
+            if managed:
+                local = run('-C', str(root), 'config', '--local', '--get-urlmatch', 'http.proxy', url, allow_failure=True)
+                if local.returncode == 0:
+                    proxy = local.stdout.rstrip('\r\n')
+            network_fetch('-c', 'fetch.fsckObjects=true', '-c', 'credential.helper=',
+                          '--git-dir', str(cache), 'fetch', '--progress', '--no-tags', *options,
+                          url, refspec, executable=executable, timeout=timeout, progress=report, proxy=proxy,
+                          attempts=1 if url == source_routes.GITEE else 3, http1_fallback=os.name != 'nt')
         else:
-            run('--git-dir', str(cache), 'fetch', '--no-tags', *options, official, refspec, timeout=1200)
+            run('--git-dir', str(cache), 'fetch', '--no-tags', *options, url, refspec, timeout=1200)
+
+    def fetch(*options):
+        nonlocal urls
+        for url in urls:
+            try:
+                fetch_from(url, options)
+                urls = urls[urls.index(url):]
+                return
+            except CheckoutError:
+                if url == urls[-1]:
+                    raise
+                report('当前线路未能取回源码，正在切换可信线路，目标版本不变。')
     fetch('--depth=1')
 
     def check_remote():
@@ -244,6 +280,13 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
     if not verified:
         raise CheckoutError(f'无法确认 {channel} 通道目标位于当前源码之后，已停止以避免降级。'
                             '如果当前安装来自较新的 main，请继续使用 main 通道或等待稳定通道追上。')
+    if manifest:
+        try:
+            source_routes.verify_tree(executable or shutil.which('git'), cache, expected, manifest)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise CheckoutError('发布清单与安装依赖不一致，已停止更新。') from exc
+        if time.time() >= manifest['expires']:
+            raise CheckoutError('签名清单已过期，请重新检查更新。')
     candidate = versions / ('candidate-' + uuid.uuid4().hex)
     if independent:
         # A worktree depends on the cache's metadata. A self-contained clone can
@@ -256,7 +299,7 @@ def _prepare(versions, root, current, expected, *, official=OFFICIAL, executable
             run('-C', str(candidate), 'fetch', '--update-shallow', '--no-tags', str(cache), expected, timeout=600)
             run('-C', str(candidate), 'cat-file', '-e', expected + '^{commit}')
             run('-C', str(candidate), 'checkout', '--detach', expected, timeout=600)
-            run('-C', str(candidate), 'remote', 'add', 'origin', official)
+            run('-C', str(candidate), 'remote', 'add', 'origin', urls[0])
         except Exception:
             if candidate.is_dir() and not is_link(candidate):
                 try:

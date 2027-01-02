@@ -3,6 +3,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -31,8 +33,8 @@ class BrowserUpdateRoutesTests(unittest.TestCase):
                                           'version': '源码 bbbbbbbb', 'build': REVISION})
         self.verifier, self.launcher = Mock(), Mock()
         app = FastAPI()
-        install_routes(app, self.root, self.runtime, checker=self.checker,
-                       verifier=self.verifier, launcher=self.launcher)
+        self.finish_install = install_routes(app, self.root, self.runtime, checker=self.checker,
+                                             verifier=self.verifier, launcher=self.launcher)
         self.client = TestClient(app, base_url='http://127.0.0.1:18865', client=('127.0.0.1', 1234))
         self.addCleanup(self.client.close)
 
@@ -41,6 +43,118 @@ class BrowserUpdateRoutesTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.headers['cache-control'], 'no-store')
         return result.json()['token']
+
+    def test_quit_needs_current_session_origin_and_idle_workspace(self):
+        url = '/api/source-update/quit'
+        stop = self.runtime/'stop-request'
+        headers = {**HEADER, 'Origin': 'http://127.0.0.1:18865', 'X-Stella-Source-Token': self.token()}
+        for bad in ({'Origin': 'http://other.invalid'}, {'X-Stella-Source-Token': 'old'},
+                    {'Sec-Fetch-Site': 'cross-site'}, {'Host': 'outside.invalid'}):
+            self.assertEqual(self.client.post(url, headers={**headers, **bad}).status_code, 403)
+            self.assertFalse(stop.exists())
+        stop.write_text('other')
+        self.assertEqual(self.client.post(url, headers=headers).status_code, 503)
+        self.assertEqual(stop.read_text(), 'other')
+        stop.unlink()
+        self.assertEqual(self.client.post(url, headers=headers).json(), {'quitting': True})
+        self.assertEqual([p.name for p in self.runtime.iterdir()], ['stop-request'])
+        self.assertEqual(self.client.post(url, headers=headers).status_code, 409)
+        self.assertEqual(self.client.post('/api/source-update/install', headers=headers,
+                                         json={'expectedRevision': REVISION}).status_code, 409)
+        self.launcher.assert_not_called()
+
+    def test_fresh_session_only_marks_the_verified_revision_and_keeps_manual_check(self):
+        for expected in (REVISION, 'c' * 40, ''):
+            app = FastAPI()
+            with patch.dict(os.environ, STELLA_FIRST_INSTALL_REVISION=expected, STELLA_SOURCE_REVISION=REVISION):
+                install_routes(app, self.root, self.runtime, checker=self.checker)
+                self.assertNotIn('STELLA_FIRST_INSTALL_REVISION', os.environ)
+            with TestClient(app, base_url='http://127.0.0.1:18865', client=('127.0.0.1', 1234)) as client:
+                data = client.get('/api/source-update/session', headers=HEADER).json()
+                self.assertEqual(data['firstInstallCheckedAt'] > 0, expected == REVISION)
+                self.checker.reset_mock()
+                headers = dict(HEADER, **{'X-Stella-Source-Token': data['token']})
+                self.assertEqual(client.get('/api/source-update/status', headers=headers).status_code, 200)
+                self.checker.assert_called_once_with(self.root)
+
+    def test_components_authorization_and_repair(self):
+        from backend import windows_components
+        endpoint = '/api/source-update/components'
+        headers = dict(HEADER, **{'X-Stella-Source-Token': self.token()})
+        self.assertEqual(self.client.get(endpoint, headers=HEADER).status_code, 403)
+        self.assertEqual(self.client.post(endpoint, headers=headers).status_code, 403)
+        headers['Origin'] = 'http://127.0.0.1:18865'
+        tool = self.root / 'scripts/windows/court_components.py'
+        tool.parent.mkdir(parents=True)
+        tool.touch()
+        with patch.object(windows_components, 'status', return_value={'ready':True}), \
+                patch('scripts.windows.browser_source_updates.subprocess.run',return_value=SimpleNamespace(returncode=0)) as run:
+            self.assertTrue(self.client.get(endpoint, headers=headers).json()['ready'])
+            run.assert_not_called()
+            self.assertTrue(self.client.post(endpoint, headers=headers).json()['ready'])
+            self.assertEqual(run.call_args.args[0][-2:], [str(tool), '--repair'])
+            self.launcher.assert_not_called()
+
+    def test_new_install_runs_once_in_background_and_manual_retry_is_explicit(self):
+        from backend import windows_components as local
+        endpoint = '/api/source-update/components'
+        headers = {**HEADER, 'X-Stella-Source-Token': self.token(),
+                   'Origin': 'http://127.0.0.1:18865', 'Prefer': 'respond-async'}
+        tool = self.root / 'scripts/windows/court_components.py'
+        tool.parent.mkdir(parents=True)
+        tool.touch()
+        started, resume = threading.Event(), threading.Event()
+        def prepare(*args, **kwargs):
+            local.save(local.PROGRESS, '正在准备中文识别。')
+            started.set()
+            if not resume.wait(5):
+                raise OSError('test worker timed out')
+            raise subprocess.TimeoutExpired('test', kwargs['timeout'])
+        def finished():
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                data = self.client.get(endpoint, headers=headers).json()
+                if not data.get('preparing'):
+                    return data
+                time.sleep(.01)
+            self.fail('component worker did not finish')
+        def succeed(*args, **kwargs):
+            local.save(local.STATUS, {'ready': True, 'checks': {}, 'message': 'ok'})
+            return SimpleNamespace(returncode=0)
+        with patch.object(local, 'STATUS', self.root/'status'), patch.object(local, 'PROGRESS', self.root/'stage'), \
+                patch('scripts.windows.browser_source_updates.subprocess.run', side_effect=prepare) as run:
+            self.finish_install()
+            run.assert_not_called()
+            self.assertFalse(local.STATUS.exists())
+            local.queue_first_install()
+            self.finish_install()
+            try:
+                self.assertTrue(started.wait(1))
+                self.assertNotIn('pending', local.status())
+                data = self.client.get(endpoint, headers=headers).json()
+                self.assertTrue(data['preparing'])
+                self.assertEqual(data['message'], '正在准备中文识别。')
+                self.assertEqual(self.client.post(endpoint, headers=headers).status_code, 409)
+                self.assertEqual(self.client.post('/api/source-update/install', headers=headers,
+                                                   json={'expectedRevision': REVISION}).status_code, 409)
+                self.finish_install()
+                self.assertEqual(run.call_count, 1)
+            finally:
+                resume.set()
+            self.assertIn('检查并修复', finished()['message'])
+            local.queue_first_install()
+            self.finish_install()
+            self.assertEqual(run.call_count, 1)
+            run.side_effect = succeed
+            self.assertEqual(self.client.post(endpoint, headers=headers).status_code, 202)
+            self.assertTrue(finished()['ready'])
+            saved = local.STATUS.read_bytes()
+            for _ in range(3):
+                self.finish_install()
+                self.assertTrue(self.client.get(endpoint, headers=headers).json()['ready'])
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(saved, local.STATUS.read_bytes())
+            self.launcher.assert_not_called()
 
     def test_cross_site_invalid_host_and_remote_peers_cannot_get_token(self):
         self.assertEqual(self.client.get('/api/source-update/session').status_code, 403)

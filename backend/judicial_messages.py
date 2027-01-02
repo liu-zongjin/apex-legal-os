@@ -112,8 +112,9 @@ REPLAYABLE_IRRELEVANT_DISPOSITIONS = ("irrelevant", "irrelevant-v2", "irrelevant
 def _browser_executable() -> str:
     """Prefer an installed system browser over Playwright's bundled Chromium."""
     configured = os.environ.get("LEGAL_KB_BROWSER_EXECUTABLE", "").strip()
+    from .windows_components import browser_executable
     candidates = [
-        configured,
+        browser_executable(), configured,
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         str(Path.home() / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
         "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",

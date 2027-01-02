@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from .windows_components import headless_options
 import datetime
 import re
 from typing import Any, Callable
@@ -178,7 +179,7 @@ async def fetch_with_playwright(url: str, max_items: int = 60) -> list | None:
     try:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
+            browser = await p.chromium.launch(headless=True, **headless_options())
             context = await browser.new_context(
                 user_agent='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
             )

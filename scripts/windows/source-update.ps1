@@ -34,7 +34,8 @@ $installOptions = @()
 $currentPython = Join-Path $root '.venv\Scripts\python.exe'
 $browserShortcut = Join-Path $PSScriptRoot 'source_browser_shortcut.py'
 if ($BrowserMode) {
-    $link = Join-Path $desktop 'Stella Source (Browser).lnk'
+    $link = Join-Path $desktop 'Stella.lnk'
+    if (-not (Test-Path -LiteralPath $link)) { $link = Join-Path $desktop 'Stella Source (Browser).lnk' }
     $installOptions += '-BrowserMode'
 }
 if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) { throw '缺少 Git，请先安装官方 Git for Windows。' }
@@ -96,10 +97,12 @@ try {
     $constraintResult = @(& $currentPython $constraintTool --current $root --candidate $folder --python $currentPython --platform windows --output $pipLock)
     if ($LASTEXITCODE -ne 0 -or $constraintResult.Count -ne 1 -or $constraintResult[0] -notin @('locked', 'changed')) { throw '无法核对依赖版本，旧版本未变。' }
     if ($constraintResult[0] -eq 'locked') { $env:STELLA_SOURCE_PIP_LOCK = $pipLock }
+    if ($BrowserMode) { $env:STELLA_PREVIOUS_COMPONENTS = Join-Path $root '.venv\.stella-components.json' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Action install @installOptions
     if ($LASTEXITCODE -ne 0) { throw '新版本依赖准备失败，旧版本未变。' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Action diagnose
     if ($LASTEXITCODE -ne 0) { throw '新版本依赖检查失败，旧版本未变。' }
+    Remove-Item Env:STELLA_PREVIOUS_COMPONENTS -ErrorAction SilentlyContinue
     $newExe = Join-Path $folder 'windows-installer\src-tauri\target\release\Stella.exe'
     if (-not $BrowserMode) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Action client -BuildOnly
@@ -121,14 +124,59 @@ try {
     } catch { Write-Warning '无法记录新环境，后续将保留该环境。' }
     $backup = Join-Path $runtime ('shortcut-before-update-' + [guid]::NewGuid().ToString('N') + '.lnk')
     Copy-Item -LiteralPath $link -Destination $backup
-    $tempLink = Join-Path $desktop ('.Stella-update-' + [guid]::NewGuid().ToString('N') + '.lnk')
+    if ((Get-StellaSourceRevision $root) -ne $currentRevision -or (Get-StellaSourceRevision $folder) -ne $ExpectedRevision) {
+        throw '原源码或候选源码发生变化，未切换入口。'
+    }
     if ($BrowserMode) {
-        & $currentPython (Join-Path $folder 'scripts\windows\source_browser_shortcut.py') create $tempLink --root $folder
-        if ($LASTEXITCODE -ne 0) { throw '未能创建候选浏览器快捷方式，旧版本未变。' }
-        $tempStopLink = Join-Path $desktop ('.Stella-stop-' + [guid]::NewGuid().ToString('N') + '.lnk')
-        & $currentPython (Join-Path $folder 'scripts\windows\source_browser_shortcut.py') create $tempStopLink --root $folder --stop
-        if ($LASTEXITCODE -ne 0) { throw '未能创建退出快捷方式，旧版本未变。' }
+        & $currentPython $browserShortcut verify $link --root $root
+        if ($LASTEXITCODE -ne 0) { throw '原快捷方式发生变化，未切换。' }
+        $transaction = @{
+            runtime = $runtime; versions = $versions; desktop = $desktop; root = $root; candidate = $folder
+            expected = $ExpectedRevision; previous_revision = $currentRevision; channel = $Channel; backup = $profileBackup
+            bootstrap = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+            adopt_previous = [bool]$AdoptPrevious
+            shortcut_backups = @($backup)
+        }
+        $single = (Split-Path -Leaf $link) -eq 'Stella.lnk' -and
+            -not (Test-Path -LiteralPath $stopLink) -and
+            -not (Test-Path -LiteralPath (Join-Path $desktop 'Stella Source (Browser).lnk'))
+        if ($single) {
+            # A normal update already has a verified target and a complete backup.
+            # Keep the same-volume replacement inside the cleanup transaction.
+            $swapBackup = Join-Path $desktop ('.Stella-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
+            $transaction.shortcut_backups += $swapBackup
+        }
+        $transaction | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $TransactionPath -Encoding UTF8
+        if ($single) {
+            $stage = Join-Path $desktop ('.Stella-update-' + [guid]::NewGuid().ToString('N'))
+            $pending = New-Item -ItemType Directory -Path $stage -ErrorAction Stop
+            $pending.Attributes = $pending.Attributes -bor [IO.FileAttributes]::Hidden
+            $nextLink = Join-Path $stage 'Stella.lnk'
+            try {
+                & $currentPython $browserShortcut create $nextLink --root $folder
+                if ($LASTEXITCODE -ne 0) { throw '无法创建新版入口，原图标已保留。' }
+                & $currentPython $browserShortcut verify $nextLink --root $folder
+                if ($LASTEXITCODE -ne 0) { throw '无法核对新版入口，原图标已保留。' }
+                if ((Get-FileHash -Algorithm SHA256 -LiteralPath $link).Hash -ne
+                    (Get-FileHash -Algorithm SHA256 -LiteralPath $backup).Hash) {
+                    throw '原快捷方式发生变化，未切换。'
+                }
+                Replace-StellaEntry -Candidate $nextLink -Current $link -Backup $swapBackup
+            } finally {
+                if (Test-Path -LiteralPath $nextLink) { [IO.File]::Delete($nextLink) }
+                [IO.Directory]::Delete($stage)
+            }
+        } else {
+            Push-Location -LiteralPath $folder
+            try {
+                & (Join-Path $folder '.venv\Scripts\python.exe') -I -B -X utf8 (Join-Path $folder 'scripts\windows\source_upgrade.py') --shortcut $root
+                if ($LASTEXITCODE -ne 0) { throw '无法安全迁移旧图标，已保留原入口。' }
+            } finally { Pop-Location }
+        }
+        $link = Join-Path $desktop 'Stella.lnk'
     } else {
+        $tempLink = Join-Path $desktop ('.Stella-update-' + [guid]::NewGuid().ToString('N') + '.lnk')
+        $swapBackup = Join-Path $desktop ('.Stella-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
         $next = $shell.CreateShortcut($tempLink)
         $next.TargetPath = $newExe
         $next.IconLocation = $newExe + ',0'
@@ -136,58 +184,9 @@ try {
         $next.WorkingDirectory = $folder
         $next.Description = 'Stella 源码工作空间'
         $next.Save()
+        Replace-StellaEntry -Candidate $tempLink -Current $link -Backup $swapBackup
     }
-    $previousStop = $null
-    $stopSwapBackup = $null
-    $swapBackup = Join-Path $desktop ('.Stella-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
-    if ((Get-StellaSourceRevision $root) -ne $currentRevision -or (Get-StellaSourceRevision $folder) -ne $ExpectedRevision) {
-        throw '原源码或候选源码发生变化，未切换入口。'
-    }
-    if ($BrowserMode) {
-        & $currentPython $browserShortcut verify $link --root $root
-        if ($LASTEXITCODE -ne 0) { throw '原快捷方式发生变化，未切换。' }
-        if (Test-Path -LiteralPath $stopLink) {
-            & $currentPython $browserShortcut verify $stopLink --root $root --stop
-            if ($LASTEXITCODE -ne 0) { throw '退出快捷方式发生变化，未切换。' }
-            $previousStop = Join-Path $runtime ('stop-shortcut-before-update-' + [guid]::NewGuid().ToString('N') + '.lnk')
-            Copy-Item -LiteralPath $stopLink -Destination $previousStop
-            $stopSwapBackup = Join-Path $desktop ('.Stella-stop-swap-' + [guid]::NewGuid().ToString('N') + '.lnk')
-            Replace-StellaEntry -Candidate $tempStopLink -Current $stopLink -Backup $stopSwapBackup
-        } else {
-            [IO.File]::Move($tempStopLink, $stopLink)
-            Write-Host '原来没有退出快捷方式，已创建“退出 Stella”。'
-        }
-    }
-    if ($TransactionPath -and $BrowserMode) {
-        $transaction = @{
-            runtime = $runtime; versions = $versions; desktop = $desktop; root = $root; candidate = $folder
-            expected = $ExpectedRevision; previous_revision = $currentRevision; channel = $Channel; backup = $profileBackup
-            bootstrap = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
-            adopt_previous = [bool]$AdoptPrevious
-            shortcut_backups = @(@($backup, $previousStop, $swapBackup, $stopSwapBackup) | Where-Object { $_ })
-        }
-        try { $transaction | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $TransactionPath -Encoding UTF8 }
-        catch {
-            if ($BrowserMode) {
-                if ($previousStop) { Copy-Item -LiteralPath $previousStop -Destination $stopLink -Force }
-                else { Remove-Item -LiteralPath $stopLink -Force -ErrorAction SilentlyContinue }
-            }
-            throw '无法记录更新事务，原入口和备份已保留。'
-        }
-    }
-    try { Replace-StellaEntry -Candidate $tempLink -Current $link -Backup $swapBackup }
-    catch {
-        $detail = $_.Exception.Message
-        if ($BrowserMode) {
-            & $currentPython (Join-Path $folder 'scripts\windows\source_browser_shortcut.py') verify $stopLink --root $folder --stop
-            if ($LASTEXITCODE -eq 0) {
-                if ($previousStop) { Copy-Item -LiteralPath $previousStop -Destination $stopLink -Force }
-                else { Remove-Item -LiteralPath $stopLink -Force }
-            }
-        }
-        throw ('切换快捷方式失败，原入口和备份已保留：' + $detail)
-    }
-    Write-Host "更新已准备完成。请打开桌面快捷方式：$link。旧入口备份：$backup"
+    Write-Host "更新已准备完成。桌面入口：$link。原入口备份：$backup"
     Write-Host '首次启动会在迁移前备份数据库；只有完成真实资料验证和退出重启后才能清理备份。'
 } catch {
     if ($folder) { Write-Warning "本次候选源码保留在：$folder；失败时旧源码和资料备份不会自动删除。" }

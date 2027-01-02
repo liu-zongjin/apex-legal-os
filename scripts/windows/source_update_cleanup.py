@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.macos.source_cleanup import critical_files
 from scripts.source_checkout import OFFICIAL, remove_tree
+from scripts.source_routes import GITEE
+from scripts.windows.source_profile_backup import tree_path, walk_error
 from scripts.windows.source_storage import NAME, clean_source, inventory, ordinary
 
 BACKUP = re.compile(r'\d{8}-\d{6}-[0-9a-f]{32}\Z')
@@ -26,7 +28,8 @@ HISTORY = re.compile(r'before-source-start-\d{8}-\d{6}-[0-9a-f]{32}\.db\Z')
 SHORTCUT = re.compile(r'(?:shortcut-before-update-|stop-shortcut-before-update-)[0-9a-f]{32}\.lnk\Z')
 SWAP = re.compile(r'\.Stella-(?:stop-)?swap-[0-9a-f]{32}\.lnk\Z')
 KEY_TABLES = {'case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers',
-              'case_manager_files', 'app_preferences'}
+              'case_manager_files', 'app_preferences', 'articles', 'knowledge_nodes', 'knowledge_issues',
+              'knowledge_claims', 'case_manager_judicial_messages'}
 COUNT_TABLES = ('case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers')
 
 
@@ -53,14 +56,14 @@ def database_summary(path):
 def validate_files(root):
     """Reject Windows junctions and other special files before hashing data."""
     for name in ('uploads', 'userdata', 'article_images', 'data', 'fada-wang',
-                 'local_ai_prefs.json', 'local_ai_secrets.py'):
+                 'local_ai_prefs.json', 'local_ai_secrets.py', '.phone-sync'):
         path = root / name
         if not path.exists() and not path.is_symlink():
             continue
         if not ordinary(path):
             raise ValueError('关键资料包含链接或重解析点：' + str(path))
         if path.is_dir():
-            for parent, dirs, files in os.walk(path, followlinks=False):
+            for parent, dirs, files in os.walk(path, followlinks=False, onerror=walk_error):
                 directory = Path(parent)
                 dirs[:] = [item for item in dirs if (directory / item).relative_to(root) != Path('data/history_backups')]
                 for name in dirs + files:
@@ -120,6 +123,7 @@ def confirm(runtime, backup, expected, restarted):
     if old_counts != new_counts:
         raise ValueError('迁移前后关键表记录数不一致')
     tables = compare_rows(before, after)
+    backup, runtime = tree_path(backup), tree_path(runtime)
     validate_files(backup)
     validate_files(runtime)
     if critical_files(backup) != critical_files(runtime):
@@ -246,7 +250,7 @@ def safe_adopt_source(root, candidate, versions, runtime, desktop, excluded, pre
     if not clean_source(root):
         return '旧源码有修改或无法核对'
     origin = subprocess.check_output(['git', '-C', str(root), 'config', '--local', '--get', 'remote.origin.url'], text=True, timeout=30).strip()
-    if repository_url(origin) != repository_url(OFFICIAL):
+    if repository_url(origin) not in {repository_url(OFFICIAL), repository_url(GITEE)}:
         return '旧源码并非官方仓库'
     current = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
     if not re.fullmatch(r'[0-9a-f]{40}', previous_revision or '') or current != previous_revision:
@@ -292,7 +296,7 @@ def safe_bootstrap(path, candidate, root, runtime, versions, expected, desktop, 
         return '仍有快捷方式引用：' + reference
     actual = subprocess.check_output(['git', '-C', str(path), 'rev-parse', '--verify', 'HEAD'], text=True, timeout=30).strip()
     origin = subprocess.check_output(['git', '-C', str(path), 'config', '--local', '--get', 'remote.origin.url'], text=True, timeout=30).strip()
-    if actual != expected or repository_url(origin) != repository_url(OFFICIAL):
+    if actual != expected or repository_url(origin) not in {repository_url(OFFICIAL), repository_url(GITEE)}:
         return '引导源码版本或来源不匹配'
     refs = subprocess.check_output(['git', '-C', str(path), 'for-each-ref', '--format=%(refname) %(objectname)'], text=True, timeout=30).splitlines()
     allowed = {'refs/heads/main', 'refs/heads/stella-stable', 'refs/remotes/origin/main',
@@ -378,11 +382,10 @@ def historical_backup_reason(path):
 
 def validate_active_shortcuts(candidate, desktop):
     script = ROOT / 'scripts/windows/source_browser_shortcut.py'
-    for name, options in (('Stella Source (Browser).lnk', []), ('退出 Stella.lnk', ['--stop'])):
-        result = subprocess.run([sys.executable, str(script), 'verify', str(desktop / name),
-                                 '--root', str(candidate), *options], capture_output=True, text=True, timeout=30)
-        if result.returncode:
-            raise ValueError('新版快捷方式校验失败：' + name + ' ' + result.stderr[-2000:])
+    result = subprocess.run([sys.executable, str(script), 'verify', str(desktop / 'Stella.lnk'),
+                             '--root', str(candidate)], capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise ValueError('新版快捷方式校验失败：' + result.stderr[-2000:])
 
 
 def historical_shortcut_reason(path):
@@ -446,7 +449,7 @@ def cleanup(transaction, restarted=False):
                 return
             size = None
             try:
-                size = directory_size(path)
+                size = directory_size(tree_path(path))
                 if cleanup_errors:
                     retained.append(str(path))
                     totals['retained_bytes'] += size
@@ -540,7 +543,7 @@ def cleanup(transaction, restarted=False):
         backup_root = backup.parent.parent
         for path in sorted(backup_root.iterdir()):
             if path != backup.parent and BACKUP.fullmatch(path.name):
-                remove(path, lambda path=path: historical_backup_reason(path), lambda path=path: remove_tree(path))
+                remove(path, lambda path=path: historical_backup_reason(path), lambda path=path: remove_tree(tree_path(path)))
         bootstrap_value = transaction.get('bootstrap')
         if bootstrap_value:
             bootstrap = Path(bootstrap_value)
@@ -552,7 +555,7 @@ def cleanup(transaction, restarted=False):
         # Delete the verified full backup last. An actual cleanup error, unlike
         # an intentionally retained unknown artifact, keeps this recovery copy.
         remove(backup.parent, lambda: '其他清理步骤失败，本次完整资料备份已保留' if cleanup_errors else '',
-               lambda: remove_tree(backup.parent))
+               lambda: remove_tree(tree_path(backup.parent)))
         log('complete', reason='已删除的副本不能再用于回退；未能确认归属的文件已保留')
         log('summary', reason=json.dumps({'removed': len(removed), 'retained': len(retained), **totals}, ensure_ascii=True))
         print('清理汇总：已删除 {} 项 / {:.2f} MiB；保留 {} 项 / {:.2f} MiB；大小未知 {} 项。'.format(

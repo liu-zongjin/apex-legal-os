@@ -1,6 +1,7 @@
 import os
 import json
 import sqlite3
+import shutil
 import subprocess
 import sys
 from contextlib import closing
@@ -16,6 +17,24 @@ from scripts.windows.proactor_shutdown import _close_with_reset_recovery
 
 
 class SourceBackupTests(unittest.TestCase):
+    def test_long_browser_cache_path_is_copied_but_root_lock_is_not(self):
+        from scripts.windows import source_profile_backup as profile
+        base = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, profile.tree_path(base), ignore_errors=True)
+        runtime = base / 'StellaSource'
+        relative = Path('fada-wang') / ('d' * 64) / ('c' * 64) / ('v' * 64) / 'cache.bin'
+        file = profile.tree_path(runtime) / relative
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b'fixture')
+        (runtime / 'source.lock').touch()
+        with patch.object(profile, 'browser_is_running', return_value=False):
+            backup = profile.backup(runtime, base / 'StellaSourceBackups')
+        self.assertGreater(len(str(backup / relative)), 260)
+        self.assertEqual((profile.tree_path(backup) / relative).read_bytes(), b'fixture')
+        self.assertFalse((backup / 'source.lock').exists())
+        self.assertTrue((backup.parent / 'backup-complete').is_file())
+        self.assertTrue((runtime / 'source.lock').is_file())
+
     def test_channel_marker_does_not_describe_a_later_manual_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime = Path(directory)
@@ -145,6 +164,7 @@ class SourceEnvironmentCleanupTests(unittest.TestCase):
             revision = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
             with patch('scripts.windows.source_server.ROOT', root), patch('subprocess.run', wraps=subprocess.run) as git:
                 self.assertEqual(source_revision(), revision)
+                self.assertEqual(git.call_count, 2)
                 self.assertIn('--porcelain', git.call_args_list[-1].args[0])
                 (root / 'local.txt').write_text('local')
                 self.assertIsNone(source_revision())
