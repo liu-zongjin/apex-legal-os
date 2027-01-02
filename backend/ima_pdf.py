@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import difflib
 import http.client
 import io
 import ipaddress
@@ -10,12 +11,13 @@ import re
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import time
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
-from .case_source_preview import _citation_pixmap, _FULLWIDTH_ASCII, _recognize_ocr_lines
+from .case_source_preview import _FULLWIDTH_ASCII, _recognize_ocr_lines
 from .ima_client import MEDIA_HEADERS
 
 
@@ -48,7 +50,8 @@ def _connect(host):
 class _Ranges:
     """Seekable, operation-local block reader. Never fall back to a full-body GET."""
 
-    def __init__(self, media, cancelled):
+    def __init__(self, media, cancelled, *, reading=False):
+        self.reading = reading
         self.cancelled = cancelled
         self.deadline = time.monotonic() + 120
         self.check()
@@ -72,14 +75,36 @@ class _Ranges:
         if time.monotonic() > self.deadline:
             raise PdfError('核对超时，请缩小页码范围。')
 
-    def block(self, index):
+    def block(self, index, through=None):
         if index in self.blocks:
             return self.blocks[index]
         self.check()
         if len(self.blocks) >= _LIMIT // _BLOCK:
             raise PdfError('已达 2 MiB 读取上限，请缩小范围或在 ima 查看。')
-        start = index * _BLOCK
-        end = start + _BLOCK - 1
+        # The parser reads the trailer backwards, xref records a few bytes
+        # at a time and page streams in longer runs. Coalesce adjacent blocks
+        # on one TLS connection. Never fetch a gap between distant objects.
+        first = last = index
+        room = min(8, _LIMIT // _BLOCK - len(self.blocks))
+        if self.size:
+            eof = (self.size - 1) // _BLOCK
+            last = min(eof, index + room - 1, through if through is not None else index)
+            if self.reading and self.size >= 2 * _LIMIT and len(self.blocks) < 24 and last == index:
+                if index == eof:
+                    first = max(0, index - 5)
+                elif index >= max(eof - 64, eof * 0.90):
+                    first = max(0, index - 7)
+                else:
+                    last = min(eof, index + 3)
+            for i in range(first, index):
+                if i in self.blocks:
+                    first = i + 1
+            for i in range(index + 1, last + 1):
+                if i in self.blocks:
+                    last = i - 1
+                    break
+        start = first * _BLOCK
+        end = (last + 1) * _BLOCK - 1
         self.client.request('GET', self.path, headers={**self.headers, 'Range': f'bytes={start}-{end}'})
         with self.client.getresponse() as response:
             if response.status in (401, 403):
@@ -101,8 +126,9 @@ class _Ranges:
             if len(data) != length:
                 raise PdfError('未完整取得指定文件分段。')
             self.bytes += length
-            self.blocks[index] = data
-            return data
+            for offset in range(0, length, _BLOCK):
+                self.blocks[first + offset // _BLOCK] = data[offset:offset + _BLOCK]
+            return self.blocks[index]
 
     def tell(self):
         return self.pos
@@ -119,7 +145,7 @@ class _Ranges:
         chunks = []
         while self.pos < stop:
             index, offset = divmod(self.pos, _BLOCK)
-            chunk = self.block(index)[offset:offset + stop - self.pos]
+            chunk = self.block(index, (stop - 1) // _BLOCK)[offset:offset + stop - self.pos]
             if not chunk:
                 raise EOFError
             chunks.append(chunk)
@@ -241,7 +267,7 @@ def _check_bookmark(sheet, printed):
             raise PdfError('数字书签与原页页脚不一致，请改用 PDF 页序核对。')
 
 
-def _page_by_footer(reader, root, count, requested, check):
+def _page_by_footer(reader, root, count, requested, check, companion=None):
     """Confirm an isolated printed number on the target and an adjacent page.
 
     Read at most three pages through the same bounded stream. A single observed
@@ -249,7 +275,7 @@ def _page_by_footer(reader, root, count, requested, check):
     """
     import fitz
 
-    def footer(number):
+    def footer(number, neighbor=False):
         check()
         if not 1 <= number <= count:
             raise PdfError(_UNMAPPED)
@@ -258,6 +284,15 @@ def _page_by_footer(reader, root, count, requested, check):
             label = _footer_label(doc[0])
             if not label:
                 raise PdfError(_UNMAPPED)
+            # This sheet was already required for the two-footer check. Never
+            # issue another media read or delay a page turn for speculative I/O.
+            if neighbor and companion is not None:
+                try:
+                    companion.update(page=number, total=count, printed=str(label[0]),
+                                     image=_reader_image(doc[0]).tobytes('png'), ocr=False,
+                                     highlights=[], matched=False, warning='')
+                except (RuntimeError, ValueError, MemoryError):
+                    pass
             return entry, *label
 
     anchor, initial, position = footer(requested)
@@ -269,7 +304,7 @@ def _page_by_footer(reader, root, count, requested, check):
     if label != requested or abs(position - y) > 0.025:
         raise PdfError(_UNMAPPED)
     step = 1 if candidate < count else -1
-    _, adjacent, y_other = footer(candidate + step)
+    _, adjacent, y_other = footer(candidate + step, neighbor=True)
     if adjacent != requested + step or abs(y_other - y) > 0.025:
         raise PdfError(_UNMAPPED)
     return target
@@ -299,7 +334,10 @@ def _ocr_rows(page):
     import fitz
     scale = min(2.5, 2400 / max(page.rect.width, page.rect.height))
     pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csGRAY)
-    png = pix.tobytes('png')
+    return _recognize_page(pix.tobytes('png'), pix.width, pix.height), pix.width, pix.height
+
+
+def _recognize_page(png, width, height):
     binary = shutil.which('tesseract') or next((p for p in ('/opt/homebrew/bin/tesseract', '/usr/local/bin/tesseract')
                                                if os.access(p, os.X_OK)), None)
     if binary:
@@ -317,10 +355,10 @@ def _ocr_rows(page):
                 x0, y0, x1, y1 = line['rect']
                 line['rect'] = (min(x, x0), min(y, y0), max(x + w, x1), max(y + h, y1))
                 line['text'] += row['text']
-            return list(lines.values()), pix.width, pix.height
+            return list(lines.values())
         except (subprocess.SubprocessError, UnicodeError, OSError, ValueError, KeyError, csv.Error):
-            return [], pix.width, pix.height
-    return _recognize_ocr_lines(png, pix.width, pix.height) or [], pix.width, pix.height
+            return []
+    return _recognize_ocr_lines(png, width, height) or []
 
 
 def _ocr(page, match):
@@ -469,7 +507,7 @@ def _needs_ocr(page, has_text):
 
 
 @contextmanager
-def _document(media, start, end, numbering, cancelled, *, allow_footer=False):
+def _document(media, start, end, numbering, cancelled, *, allow_footer=False, companion=None):
     if (type(start) is not int or type(end) is not int or not 1 <= start <= end
             or end - start >= 10 or numbering not in ('pdf', 'print')):
         raise PdfError('请指定连续 1 至 10 页。')
@@ -481,7 +519,7 @@ def _document(media, start, end, numbering, cancelled, *, allow_footer=False):
         raise PdfError('本机缺少 PDF 阅读组件，请在 ima 查看原文。') from None
     stream = None
     try:
-        stream = _Ranges(media, cancelled)
+        stream = _Ranges(media, cancelled, reading=allow_footer)
         if not stream.block(0).startswith(b'%PDF-'):
             raise PdfError('该文件不是可读取的 PDF。')
         try:
@@ -499,7 +537,7 @@ def _document(media, start, end, numbering, cancelled, *, allow_footer=False):
         except _MissingBookmark:
             if not allow_footer or start != end:
                 raise
-            chosen = [_page_by_footer(reader, root, count, start, stream.check)]
+            chosen = [_page_by_footer(reader, root, count, start, stream.check, companion)]
         yield reader, count, chosen, stream
         stream.check()
     except PdfError:
@@ -630,6 +668,51 @@ def _locate_quote(page, needle, check, *, allow_ocr=True):
     return boxes, ocr, warning
 
 
+def _reader_image(page):
+    import fitz
+    # Use the OCR resolution for display too. A single render serves both the
+    # Retina reader and, only when needed, the deferred local OCR pass.
+    scale = min(2.5, 2400 / max(page.rect.width, page.rect.height))
+    return page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False, annots=True)
+
+
+def _fragment(page, needle, check):
+    # This is a reading aid only. Never promote a substring to an exact hit,
+    # use it to correct page numbers, or join distant blocks to manufacture it.
+    if len(needle) < 16:
+        return [], ''
+    text = _literal(page.get_text('text', sort=True))
+    if not text or len(text) > 12000:
+        return [], ''
+    part = difflib.SequenceMatcher(None, needle, text, autojunk=False).find_longest_match()
+    if part.size < max(14, len(needle) * 2 / 3) or part.size == len(needle):
+        return [], ''
+    literal = needle[part.a:part.a + part.size]
+    boxes, _, warning = _locate_quote(page, literal, check, allow_ocr=False)
+    if not boxes or warning:
+        return [], ''
+    return boxes, f'仅部分匹配，已标出连续 {part.size} 字，请核对整句。'
+
+
+def finish_marks(view, query):
+    # Only a PNG rendered here, never a caller-supplied image or URL.
+    png = view['image']
+    width, height = struct.unpack('>II', png[16:24])
+    lines = _recognize_page(png, width, height)
+    boxes, _, more = _quote_boxes(([(line['text'], line['rect'])] for line in lines),
+                                   _literal(query), width, height)
+    if boxes:
+        note = '本机 OCR 按行标出候选文字，请对照原页。'
+        if more:
+            note += '本页有多处命中，已定位第一处。'
+        return dict(view, pending=False, highlights=boxes, matched=True, ocr=True,
+                    warning=view.get('footer', '') + note)
+    warning = view['warning']
+    if not view['highlights']:
+        warning += '本页 OCR 未定位到引文，请对照原页。' if lines else '本机 OCR 未读出文字，请核对原页。'
+    return dict(view, pending=False, ocr=True, warning=warning)
+
+
 def _adjacent_quote(reader, count, stream, number, sheet, page, needle):
     """Correct a misplaced footer citation only with a unique literal on a neighboring sheet."""
     import fitz
@@ -650,39 +733,58 @@ def _adjacent_quote(reader, count, stream, number, sheet, page, needle):
             footer = _footer_label(neighbor)
             if found or warning or not footer or footer[0] != page + step or abs(y - footer[1]) > 0.025:
                 return None
-            found = other, str(footer[0]), boxes, _citation_pixmap(neighbor)[0]
+            found = other, str(footer[0]), boxes, _reader_image(neighbor)
     return found
 
 
-def reader_page(media, page, numbering, query, cancelled=None):
+def reader_page(media, page, numbering, query, cancelled=None, *, defer_ocr=False):
     """Render one authorized page. Navigation without a query never runs OCR."""
     if not isinstance(query, str) or len(query) > 256:
         raise PdfError('核对引文不能超过 256 字。')
     needle = _literal(query)
-    with _document(media, page, page, numbering, cancelled, allow_footer=True) as (reader, count, chosen, stream):
+    companion = {} if defer_ocr and numbering == 'print' else None
+    with _document(media, page, page, numbering, cancelled, allow_footer=True,
+                   companion=companion) as (reader, count, chosen, stream):
         import fitz
         number, printed, ref, attrs = chosen[0]
         with fitz.open(stream=_single_page(reader, ref, attrs), filetype='pdf') as doc:
             stream.check()
             sheet = doc[0]
             _check_bookmark(sheet, printed)
-            boxes, ocr, warning = _locate_quote(sheet, needle, stream.check) if needle else ([], False, '')
+            boxes, ocr, warning = [], False, ''
+            if needle:
+                boxes, ocr, warning = _locate_quote(sheet, needle, stream.check, allow_ocr=not defer_ocr)
+            pending = bool(needle and not boxes and defer_ocr and _needs_ocr(sheet, bool(sheet.get_text())))
+            footer = ''
             if numbering == 'print' and not printed:
                 printed = str(page)
-                warning = '依据本页和相邻页的页脚定位，请核对印刷页码。' + warning
-                # Some ima chunks attach the preceding page's footer. Do not
-                # adjust a manual jump, a short phrase or a numeric bookmark.
+                footer = '依据本页和相邻页的页脚定位，请核对印刷页码。'
+                # Check a possible competing OCR match before changing pages.
                 if not boxes and len(needle) >= 12:
                     adjacent = _adjacent_quote(reader, count, stream, number, sheet, page, needle)
-                    if adjacent:
+                    if adjacent and pending:
+                        boxes, ocr, warning = _locate_quote(sheet, needle, stream.check)
+                        pending = False
+                    if adjacent and not boxes:
                         number, printed, boxes, image = adjacent
                         return dict(image=image.tobytes('png'), page=number, total=count, printed=printed,
+                                    version=stream.version,
                                     highlights=boxes, ocr=False, matched=True,
                                     warning=f'回答标注印刷页 {page}，连续引文实际命中相邻的印刷页 {printed}。')
             stream.check()
-            image, _ = _citation_pixmap(sheet)
-            return dict(image=image.tobytes('png'), page=number, total=count, printed=printed,
-                        highlights=boxes, ocr=ocr, matched=bool(boxes), warning=warning)
+            matched = bool(boxes)
+            if pending:
+                warning = ''
+            if not matched and needle:
+                boxes, fragment = _fragment(sheet, needle, stream.check)
+                warning = fragment or warning
+            result = dict(image=_reader_image(sheet).tobytes('png'), page=number, total=count, printed=printed,
+                          highlights=boxes, ocr=ocr, matched=matched, warning=footer + warning)
+            if defer_ocr:
+                result.update(version=stream.version, companion=companion)
+            if pending:
+                result.update(pending=True, footer=footer)
+            return result
 
 
 def preview(media, page, cancelled=None):

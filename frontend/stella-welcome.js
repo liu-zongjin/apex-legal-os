@@ -203,7 +203,7 @@
           page.openManualJudicialImport();
         }), drawer], ['打开司法短信设置', smsSettings, drawer]]},
       {icon:'sync', label:'同步司法短信', title:'从 Mac 的「信息」同步短信', menu:'前往设置', mac:true, clip:'sync-setup',
-        actions:[['打开同步助手', () => openCaseGuide(page => page.openJudicialSyncGuide()), drawer],
+        actions:[['打开同步助手', openSmsSync, drawer],
           ['打开司法短信设置', smsSettings, drawer]]},
       {icon:'contacts', label:'同步联系人', title:'把案件联系人存到通讯录', mac:true,
         actions:[['选择案件', () => openCaseGuide(page => page.openContactSyncGuide()), drawer]]},
@@ -320,6 +320,10 @@
   function openCaseGuide(openTarget) {
     openCaseManagerTab();
     return atWorkspaceFrame('/case-manager', openTarget);
+  }
+
+  function openSmsSync() {
+    return openCaseGuide(page => page.openJudicialSyncGuide());
   }
 
   const paths = {
@@ -750,7 +754,7 @@
     if (initial) nav[initial].scrollIntoView({block:'nearest'});
   }
 
-  window.StellaWelcome = {open, openSmsSetup: () => open('sync-setup')};
+  window.StellaWelcome = {open, openSmsSync, openSmsSetup: () => open('sync-setup')};
   window.addEventListener('load', () => {
     try {
       if (!localStorage.getItem(key) && !document.getElementById('stella-welcome')) launchTimer = setTimeout(open, 800);

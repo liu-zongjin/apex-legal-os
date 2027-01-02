@@ -26,3 +26,9 @@ psutil==7.1.0
 numpy>=1.24
 onnxruntime>=1.17,<2
 tokenizers==0.20.3
+
+# Authenticated, local-only iPhone delivery.
+PyNaCl==1.6.2
+
+# Isolated, receive-only transport for Apple Shortcuts.
+asyncssh==2.25.0

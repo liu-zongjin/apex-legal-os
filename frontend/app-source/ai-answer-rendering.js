@@ -445,7 +445,7 @@ function _renderOneMessage(chatArea, record) {
           ref = bubble.querySelector(`.ask-file-ref[data-file-kind="DB"][data-file-n="${citedIdx + 1}"]`);
           if (!ref && fileIndex) ref = bubble.querySelector(`.ask-file-ref[data-file-kind="FILE"][data-file-n="${fileIndex}"]`);
         }
-        openAskCitationSource(cs, ref ? getAskCitationClaim(ref) : null);
+        openAskCitationSource(cs, ref ? getAskCitationClaim(ref) : null, record.ts);
       };
       const wikiSource = getWikiCaseSource(cs.url || (cs.source_type === 'public_web' ? cs.source : ''));
       if (wikiSource || caseFile || source.source_type === 'public_case') {
@@ -494,7 +494,7 @@ function _renderOneMessage(chatArea, record) {
           openAskWebSource(s.url);
           return;
         }
-        if (localFile || s.source_type === 'case_database') { openAskCitationSource(s); return; }
+        if (localFile || s.source_type === 'case_database') { openAskCitationSource(s, null, record.ts); return; }
         closeAskPanel();
         openDetailWithHighlight(s.id, s.excerpt || '');
       };
@@ -531,7 +531,7 @@ function _renderOneMessage(chatArea, record) {
       const citation = cited[Number(target.dataset.citeIndex)];
       if ((citation?.source_type === 'local_file' && /\.docx$/i.test(citation.source)) ||
           getWikiCaseSource(citation?.url || (citation?.source_type === 'public_web' ? citation.source : ''))) {
-        openAskCitationSource(citation, getAskCitationClaim(ref));
+        openAskCitationSource(citation, getAskCitationClaim(ref), record.ts);
         return;
       }
       const group = target.closest('.ask-cited-sources');
@@ -646,7 +646,7 @@ function openAskWebSource(rawUrl, excerpt = '', claim = null) {
   }
 }
 
-function openAskCitationSource(citation, claim = null) {
+function openAskCitationSource(citation, claim = null, recordedAt = 0) {
   if (citation?.source_type === 'fada' || /^fada-[a-f0-9]{8}$/.test(String(citation?.id || ''))) {
     if (/^fada-[a-f0-9]{8}$/.test(String(citation.id || ''))) openFadaNoteInTab(citation.id);
     return;
@@ -664,7 +664,7 @@ function openAskCitationSource(citation, claim = null) {
   if (citation?.source_type === 'local_file') {
     const contextCaseId = Number(citation.case_id || askContext?.caseId || 0);
     if (!contextCaseId || !citation.source) return;
-    openAskCaseCitationPreview(contextCaseId, citation, claim);
+    openAskCaseCitationPreview(contextCaseId, citation, claim, recordedAt);
     return;
   }
   if (citation?.source_type === 'local_attachment') {
@@ -723,9 +723,9 @@ function openAskCitationSource(citation, claim = null) {
   if (articleTab) askCitationReturnByTabId.set(articleTab.id, returnState);
 }
 
-async function openAskCaseCitationPreview(caseId, citation, claim = null) {
+async function openAskCaseCitationPreview(caseId, citation, claim = null, recordedAt = 0) {
   const previousFocus = document.activeElement;
-  const path = citation.source;
+  let path = citation.source;
   const filename = path.split(/[\\/]/).pop() || path;
   const locator = String(citation.locator || citation.heading || '');
   const savedQuote = String(citation.quote || citation.excerpt || '');
@@ -735,7 +735,6 @@ async function openAskCaseCitationPreview(caseId, citation, claim = null) {
   const pageNumber = Number(pageMatch?.[1] || pageMatch?.[2]);
   const recordedPage = Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : null;
   const endpoint = `/api/case-manager/cases/${caseId}/local-files`;
-  const originalUrl = `${endpoint}/preview-content?path=${encodeURIComponent(path)}`;
   const controller = new AbortController();
   let pageImageUrl = '';
 
@@ -783,6 +782,24 @@ async function openAskCaseCitationPreview(caseId, citation, claim = null) {
     }
     return response;
   }
+
+  if (Number.isSafeInteger(recordedAt) && recordedAt > 0) {
+    const opener = dialog.querySelector('[data-open]');
+    opener.disabled = true;
+    try {
+      const data = await (await readPreview('citation-location', {recorded_at_ms:recordedAt})).json();
+      if (!dialog.open) return;
+      if (!data.current_path) throw Error('未找到引文原件，请核对来源');
+      path = data.current_path;
+      heading.title = path;
+      heading.textContent = path.split('/').pop();
+      opener.disabled = false;
+    } catch (error) {
+      if (dialog.open) note.textContent = error.message || '无法核对原件位置';
+      return;
+    }
+  }
+  const originalUrl = `${endpoint}/preview-content?path=${encodeURIComponent(path)}`;
 
   if (/\.pdf$/i.test(path)) {
     body.dataset.paper = '';

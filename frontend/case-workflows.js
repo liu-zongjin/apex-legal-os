@@ -36,7 +36,7 @@
   function busy(value) {
     state.busy = value;
     for (const id of ['visualizationMode', 'agentMode', 'researchMode', 'caseSearch', 'caseTitleSwitch',
-      'factMode', 'bookMode', 'timelineMode', 'knowledgeMode', 'pleadingsMode', 'knowledgePosition', 'knowledgeFocus',
+      'factMode', 'bookMode', 'timelineMode', 'knowledgeMode', 'pleadingsMode', 'organizeCase', 'caseMultiView', 'knowledgePosition', 'knowledgeFocus',
       'draft', 'ocrConsent', 'chooseSources', 'closeMaterials', 'clearDraftFile', 'workflowBack', 'workflowNew']) {
       $(id).disabled = value;
     }
@@ -64,6 +64,14 @@
     picker.setValue(state.caseId);
     if (open && restoreFocus) $('caseTitleSwitch').focus({preventScroll:true});
   }
+  $('caseMultiView').addEventListener('click', () => {
+    if (!state.caseId || !state.caseTitle) return $('caseTitleSwitch').click();
+    window.StellaOrganizerEntry.openView(state.caseId, 'kinds', '', {title:state.caseTitle});
+  });
+  $('organizeCase').addEventListener('click', () => {
+    if (!state.caseId || !state.caseTitle) return $('caseTitleSwitch').click();
+    window.StellaOrganizerEntry.open({caseId:state.caseId, title:state.caseTitle});
+  });
   $('caseTitleSwitch').addEventListener('click', () => {
     if (!$('casePickerPopover').hidden) return closeCasePicker();
     $('casePickerPopover').hidden = false;
@@ -1279,6 +1287,7 @@
     const message = !binding.bound ? '尚未绑定案件文件夹，请选择本案材料所在的文件夹。'
       : recovery.parent_available === false ? '原位置暂时无法访问，请检查磁盘连接，或重新选择文件夹。'
       : candidates.length ? '原文件夹无法访问。以下文件夹可能是原来的案件文件夹，请核对后确认。'
+      : binding.status === 'replaced' ? '原路径的文件夹标识已变化，无法自动确认。请核对文件内容后，重新选择本案文件夹。'
       : '原文件夹无法访问，请检查磁盘连接或重新选择文件夹。';
     panel.dataset.state='folder';
     panel.innerHTML=`<div class="timeline-folder-layout"><div class="timeline-folder-heading"><span class="workflow-icon-tile timeline-folder-icon">${icon('folder')}</span><div><h2>绑定案件文件夹</h2><p>${esc(message)}</p></div></div>

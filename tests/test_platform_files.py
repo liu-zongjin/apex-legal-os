@@ -24,6 +24,31 @@ class DesktopFilesTests(unittest.TestCase):
                 start.assert_called_once_with(str(path.resolve()))
                 self.assertEqual(result.returncode,0)
 
+    def test_windows_opens_verified_shell_path_for_resolved_mapped_drives(self):
+        for resolved, expected in (
+            (r'\\?\UNC\mac\Home\Downloads\#材料 （一）', r'\\mac\Home\Downloads\#材料 （一）'),
+            (r'\\?\unc\server\share\案件 & 文书', r'\\server\share\案件 & 文书'),
+            (r'\\?\D:\案件\文书', r'D:\案件\文书'),
+        ):
+            with self.subTest(resolved=resolved), patch.object(files.sys, 'platform', 'win32'), \
+                    patch.object(files.Path, 'resolve', return_value=resolved) as resolve, \
+                    patch.object(files.os.path, 'samefile', return_value=True) as same, \
+                    patch.object(files.os, 'startfile', create=True) as start:
+                files.run(['open', r'Z:\目录\材料'], check=True)
+                resolve.assert_called_once_with(strict=True)
+                same.assert_called_once_with(resolved, expected)
+                start.assert_called_once_with(expected)
+
+    def test_windows_never_opens_a_different_folder_or_device_for_an_extended_path(self):
+        for resolved in (r'\\?\UNC\server\share\folder.', r'\\?\GLOBALROOT\Device\Other'):
+            with self.subTest(resolved=resolved), patch.object(files.sys, 'platform', 'win32'), \
+                    patch.object(files.Path, 'resolve', return_value=resolved), \
+                    patch.object(files.os.path, 'samefile', return_value=False), \
+                    patch.object(files.os, 'startfile', create=True) as start:
+                with self.assertRaises(OSError):
+                    files.run(['open', resolved])
+                start.assert_not_called()
+
     def test_windows_picker_cancellation_is_not_an_error_or_saved_binding(self):
         with patch.object(files.sys,'platform','win32'), patch.object(windows_picker,'select_path',return_value=None), patch.object(files.subprocess,'run') as run:
             result=files.run(['osascript','-e','POSIX path of (choose folder)'],text=True,capture_output=True,timeout=10)

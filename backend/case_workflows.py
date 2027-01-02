@@ -236,6 +236,12 @@ def plain(value, limit=1000):
     return value.strip()
 
 
+def _source_time(job, item):
+    """Inherited materials retain the parent's path at the time it selected them."""
+    return (item.get('source_recorded_at') or job.get('source_times', {}).get(item.get('path'))
+            or job.get('created_at'))
+
+
 def public_job(job):
     """Never expose absolute paths of manually linked external files in job APIs."""
     if not job or job.get('kind') != 'timeline':
@@ -651,17 +657,20 @@ class CaseWorkflowService:
                 raise HTTPException(409, f'材料已变化，请创建新任务：{relative}')
         return resolved, {'path': _safe_relative(path, allow_root=False).as_posix(), 'sha256': sha}
 
-    def manual_case_source(self, root, path, expected=None):
+    def manual_case_source(self, root, path, expected=None, recorded_at=None):
         """A user may bind a case file or folder without analyzing its contents."""
         with case_folder_lock:
-            resolved, relative = self._source_path(root, path)
+            # A hand-added link may be much newer than the original timeline.
+            resolved, relative = self._source_path(root, path, recorded_at)
+            recorded_at = recorded_at or dt.datetime.now(dt.timezone.utc).isoformat()
             if relative.parts[0] == self.output_name(root) or not (resolved.is_file() or resolved.is_dir()):
                 raise HTTPException(422, '请选择案件原始文件或文件夹')
             kind = 'case_folder' if resolved.is_dir() else 'case_file'
             sha = '' if kind == 'case_folder' else digest(resolved)
             if expected is not None and expected != sha:
                 raise HTTPException(409, '关联的文件已变化，请重新选择')
-        return resolved, {'path': _safe_relative(path, allow_root=False).as_posix(), 'sha256': sha, 'source_kind': kind}
+        return resolved, {'path': _safe_relative(path, allow_root=False).as_posix(), 'sha256': sha, 'source_kind': kind,
+                          'source_recorded_at': recorded_at}
 
     def manual_external_source(self, path, expected=None):
         try:
@@ -679,25 +688,26 @@ class CaseWorkflowService:
         return resolved, {'path': '本机文件/' + resolved.name, 'external_path': str(resolved),
                           'sha256': sha, 'source_kind': 'external_file'}
 
-    def reference_source(self, root, ref):
+    def reference_source(self, root, ref, recorded_at=None):
         if ref.get('verified') is False and not ref.get('sha256'):
             raise HTTPException(404, '本次引句未关联可核验的原件')
         kind = ref.get('source_kind')
         if kind == 'external_file':
             return self.manual_external_source(ref.get('external_path'), ref.get('sha256'))[0]
         if kind in ('case_file', 'case_folder'):
-            path, item = self.manual_case_source(root, ref['path'], ref.get('sha256'))
+            path, item = self.manual_case_source(root, ref['path'], ref.get('sha256'),
+                                                ref.get('source_recorded_at') or recorded_at)
             if item['source_kind'] != kind:
                 raise HTTPException(409, '关联材料类型已变化，请重新选择')
             return path
-        return self.source(root, ref['path'], ref['sha256'])[0]
+        return self.source(root, ref['path'], ref['sha256'], recorded_at)[0]
 
     def input_path(self, root, job, item):
         """Read a hash-verified private copy; legacy tasks retain live-file checks."""
         if item.get('verified') is False and not item.get('sha256'):
             raise HTTPException(404, '本次引句未关联可核验的原件')
         if not item.get('snapshot'):
-            return self.source(root, item['path'], item['sha256'], job.get('created_at'))[0]
+            return self.source(root, item['path'], item['sha256'], _source_time(job, item))[0]
         folder = self.directory(root, job['id'])
         path = _resolve_inside(folder, item['snapshot'], allow_root=False)
         if any(p.is_symlink() for p in [path, path.parent, path.parent.parent]) or not path.is_file() or digest(path) != item['sha256']:
@@ -793,6 +803,7 @@ class CaseWorkflowService:
             raise HTTPException(409, '案件文件夹绑定已变化，请重新检查材料')
         paths = body.get('paths')
         parent_timeline = None
+        source_times = {}
         regenerated_timeline = None
         if kind == 'timeline' and body.get('reselect_timeline_id'):
             if body.get('parent_timeline_id') or body.get('regenerate_from_timeline_id'):
@@ -824,7 +835,8 @@ class CaseWorkflowService:
             if not any(path not in prior_paths for path in paths):
                 raise HTTPException(422, '请选择尚未加入时间轴的新材料')
             for item in parent_timeline['sources']:
-                self.source(root, item['path'], item['sha256'])
+                source_times[item['path']] = _source_time(parent_timeline, item)
+                self.source(root, item['path'], item['sha256'], source_times[item['path']])
             paths = list(dict.fromkeys(prior_paths + paths))
         if kind == 'knowledge_match' and isinstance(paths, list):
             paths = list(paths)
@@ -853,10 +865,32 @@ class CaseWorkflowService:
             raise HTTPException(422, '材料来源方无效')
         if parent_timeline and any(path in prior_paths for path in overrides):
             raise HTTPException(422, '已有时间轴材料不能在追加时更改来源方')
+        parent_plan = None
+        if kind == 'evidence_book' and body.get('plan_id'):
+            _, parent_plan = self.load(case_id, body['plan_id'])
+            if parent_plan['kind'] != 'evidence_plan' or parent_plan['status'] != 'completed' or body.get('plan_revision') != parent_plan['revision']:
+                raise HTTPException(409, '编排方案已变化，请重新载入')
+            for item in parent_plan['sources'] + ([parent_plan['draft_source']] if parent_plan.get('draft_source') else []):
+                source_times[item['path']] = _source_time(parent_plan, item)
+                self.source(root, item['path'], item['sha256'], source_times[item['path']])
+        timeline_materials = body.get('timeline_materials') if kind == 'fact_check' else None
+        if timeline_materials is not None:
+            if not isinstance(timeline_materials, dict):
+                raise HTTPException(422, '时间轴材料来源无效')
+            _, timeline = self.load(case_id, timeline_materials.get('id'))
+            if (timeline.get('kind') != 'timeline' or timeline.get('status') != 'completed'
+                    or timeline.get('revision') != timeline_materials.get('revision')):
+                raise HTTPException(409, '原时间轴已变化，请重新带入本案材料')
+            selected = timeline_materials.get('paths')
+            prior = {item['path']: item['sha256'] for item in timeline['sources']}
+            if isinstance(selected, list):
+                for item in timeline['sources']:
+                    if item['path'] in selected:
+                        source_times[item['path']] = _source_time(timeline, item)
         snapshots = []
         fact_source_paths = set()
         for path in paths:
-            source, item = self.source(root, path)
+            source, item = self.source(root, path, recorded_at=source_times.get(path))
             if kind == 'fact_check':
                 fact_source_paths.add(source)
             if kind in {'fact_check', 'evidence_plan','timeline','knowledge_match', 'material_analysis'} and source.suffix.lower() == '.xls':
@@ -878,16 +912,7 @@ class CaseWorkflowService:
             snapshots.append(item)
         if expected_sources is not None and [(item['path'], item['sha256']) for item in snapshots] != expected_sources:
             raise HTTPException(409, '材料在任务创建后发生变化，请建立后继任务')
-        timeline_materials = body.get('timeline_materials') if kind == 'fact_check' else None
         if timeline_materials is not None:
-            if not isinstance(timeline_materials, dict):
-                raise HTTPException(422, '时间轴材料来源无效')
-            _, timeline = self.load(case_id, timeline_materials.get('id'))
-            if (timeline.get('kind') != 'timeline' or timeline.get('status') != 'completed'
-                    or timeline.get('revision') != timeline_materials.get('revision')):
-                raise HTTPException(409, '原时间轴已变化，请重新带入本案材料')
-            selected = timeline_materials.get('paths')
-            prior = {item['path']: item['sha256'] for item in timeline['sources']}
             current = {item['path']: item['sha256'] for item in snapshots}
             if not isinstance(selected, list) or not selected or any(
                 not isinstance(path, str) or path not in prior or path not in current for path in selected
@@ -895,13 +920,7 @@ class CaseWorkflowService:
                 raise HTTPException(422, '带入的材料不属于本次核对范围')
             if any(prior[path] != current[path] for path in selected):
                 raise HTTPException(409, '带入的原文件已变化，请移除已变化的材料，再从案件文件选择当前版本')
-        parent_plan = None
-        if kind == 'evidence_book' and body.get('plan_id'):
-            _, parent_plan = self.load(case_id, body['plan_id'])
-            if parent_plan['kind'] != 'evidence_plan' or parent_plan['status'] != 'completed' or body.get('plan_revision') != parent_plan['revision']:
-                raise HTTPException(409, '编排方案已变化，请重新载入')
-            for item in parent_plan['sources'] + ([parent_plan['draft_source']] if parent_plan.get('draft_source') else []):
-                self.source(root, item['path'], item['sha256'])
+        if parent_plan:
             if {i['path'] for i in snapshots} != {i['path'] for i in parent_plan['sources']}:
                 raise HTTPException(422, '编册材料与编排方案不一致')
             if {(item['path'], item['sha256']) for item in snapshots} != {(item['path'], item['sha256']) for item in parent_plan['sources']}:
@@ -944,7 +963,8 @@ class CaseWorkflowService:
         from .ai_capabilities import document_model
         chosen_model = document_model(plain(body.get('model', ''), 150))
         job = {'id': job_id or uuid.uuid4().hex, 'case_id': case_id, 'kind': kind, 'status': 'queued',
-               'created_at': stamp(), 'revision': 1, 'sources': snapshots, 'draft': draft,
+               'created_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='microseconds'),
+               'revision': 1, 'sources': snapshots, 'draft': draft,
                'entries': entries, 'claims': claims, 'results': [], 'artifacts': [], 'versions': [],
                'draft_source': draft_source, 'plan_id':parent_plan['id'] if parent_plan else '',
                'plan_revision':parent_plan['revision'] if parent_plan else 0, 'plan_entries':[],
@@ -955,9 +975,8 @@ class CaseWorkflowService:
                'message': '等待办理', 'steps': [], 'error': ''}
         if timeline_materials:
             job['timeline_materials'] = {'id': timeline['id'], 'paths': selected}
-        if kind == 'fact_check':
-            # Order repeated checks even when the next draft arrives in the same second.
-            job['created_at'] = dt.datetime.now(dt.timezone.utc).isoformat(timespec='microseconds')
+        if source_times:
+            job['source_times'] = source_times
         if kind in {'timeline', 'material_analysis'}:job['export_options']=export_options
         if kind == 'timeline':
             # Preserve creation ordering even if an older timeline is reviewed later.
@@ -1007,13 +1026,13 @@ class CaseWorkflowService:
         folder = final_folder.parent / ('.preparing-' + uuid.uuid4().hex) if owner_task else final_folder
         folder.mkdir()
         try:
-            total_bytes = sum(self.source(root, item['path'], item['sha256'])[0].stat().st_size for item in snapshots)
+            total_bytes = sum(self.source(root, item['path'], item['sha256'], source_times.get(item['path']))[0].stat().st_size for item in snapshots)
             if shutil.disk_usage(folder).free < total_bytes + 32 * 1024 * 1024:
                 raise HTTPException(507, '空间不足，未复制任务材料')
             inputs = folder / 'inputs'
             inputs.mkdir()
             for index, item in enumerate(snapshots + ([draft_source] if draft_source else [])):
-                original, _ = self.source(root, item['path'], item['sha256'])
+                original, _ = self.source(root, item['path'], item['sha256'], source_times.get(item['path']))
                 target = inputs / (str(index) + original.suffix.lower())
                 shutil.copyfile(original, target)
                 if digest(target) != item['sha256']:
@@ -1247,7 +1266,7 @@ class CaseWorkflowService:
                 job['error'] = ''
                 self.event(root, job, '读取研究问题' if job.get('knowledge_question_only') else '核对原件版本', 2)
                 for item in inputs:
-                    await _run_in_thread(self.source, root, item['path'], item['sha256'], job.get('created_at'))
+                    await _run_in_thread(self.source, root, item['path'], item['sha256'], _source_time(job, item))
                 staging.mkdir()
                 if job['kind']=='knowledge_match':
                     from .case_knowledge import run
@@ -1269,7 +1288,7 @@ class CaseWorkflowService:
                 if self.root(job['case_id']) != root:
                     raise HTTPException(409, '案件文件夹绑定已变化，未发布成果')
                 for item in inputs:
-                    await _run_in_thread(self.source, root, item['path'], item['sha256'], job.get('created_at'))
+                    await _run_in_thread(self.source, root, item['path'], item['sha256'], _source_time(job, item))
                 # Version names are unique; files become downloadable only via task.json.
                 final = self.directory(root, job['id']) / ('v' + str(job['revision']) + '-' + uuid.uuid4().hex[:8])
                 staging.rename(final)
@@ -2065,7 +2084,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     # A competing confirmation already created this case's timeline.
                     return root, existing, None, False, ''
                 scan = discover(root, service.parties(case_id), output_name=service.output_name(root))
-                prior_paths = {service.relative_source(root, item['path'], existing.get('created_at')).as_posix()
+                prior_paths = {service.relative_source(root, item['path'], _source_time(existing, item)).as_posix()
                                for item in existing.get('sources', [])} if existing else set()
                 excluded_paths = {service.relative_source(root, path, existing.get('created_at')).as_posix()
                                   for path in existing.get('auto_discovery', {}).get('excluded_paths', [])} if existing else set()
@@ -2147,7 +2166,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         if job['status'] not in {'cancelled', 'failed', 'interrupted'}:
             raise HTTPException(409, '该任务无需继续')
         for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
-            await _run_in_thread(service.source, root, item['path'], item['sha256'], job.get('created_at'))
+            await _run_in_thread(service.source, root, item['path'], item['sha256'], _source_time(job, item))
         service.launch(root, job)
         return public_job(job)
 
@@ -2165,7 +2184,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             if 'correction' in result:
                 # On demand only. Re-read the selected versions, never the entire case folder.
                 for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
-                    service.source(root, item['path'], item['sha256'], job['created_at'])
+                    service.source(root, item['path'], item['sha256'], _source_time(job, item))
                 if service.root(case_id) != root:
                     raise HTTPException(409, '案件文件夹绑定已变化')
             return result
@@ -2201,7 +2220,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     set_review_reminder(job, row, update, status, note, reviewed_at)
                     row['review_status'], row['review_note'] = status, note
                 for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
-                    service.source(root, item['path'], item['sha256'])
+                    service.source(root, item['path'], item['sha256'], _source_time(job, item))
                 job['revision'] += 1
                 folder = service.directory(root, job_id) / ('v' + str(job['revision']) + '-' + uuid.uuid4().hex[:8])
                 folder.mkdir()
@@ -2209,7 +2228,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     service.fact_artifacts(job, folder)
                     if service.root(case_id)!=root:raise HTTPException(409,'案件文件夹绑定已变化')
                     for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
-                        service.source(root,item['path'],item['sha256'])
+                        service.source(root,item['path'],item['sha256'], _source_time(job, item))
                     job['artifacts'] = [{'name': p.name, 'path': str(p.relative_to(service.directory(root, job_id))), 'sha256': digest(p)} for p in sorted(folder.iterdir())]
                     version = {'revision': job['revision'], 'artifacts': job['artifacts'], 'at': stamp()}
                     choices = {key: value['enabled'] for key, value in job.get('review_reminders', {}).items()
@@ -2333,7 +2352,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 if job['kind']!='timeline' or job['status']!='completed' or body.get('revision')!=job['revision']:
                     raise HTTPException(409,'时间轴尚未完成或版本已变化，请重新载入')
                 for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):
-                    service.source(root,source['path'],source['sha256'])
+                    service.source(root,source['path'],source['sha256'], _source_time(job, source))
                 from .timeline_presentation import options
                 try:job['export_options']=options(body.get('export_options',job.get('export_options')))
                 except ValueError as error:raise HTTPException(422,str(error))
@@ -2381,9 +2400,9 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     artifacts(job,folder)
                     for event in job['timeline_events']:
                         if event.get('manual_unverified') and event.get('review_status') != 'excluded':
-                            for ref in event['evidence']:service.reference_source(root,ref)
+                            for ref in event['evidence']:service.reference_source(root, ref, _source_time(job, ref))
                     for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):
-                        service.source(root,source['path'],source['sha256'])
+                        service.source(root,source['path'],source['sha256'], _source_time(job, source))
                     if service.root(case_id)!=root:raise HTTPException(409,'案件文件夹绑定已变化')
                     job['artifacts']=[{'name':p.name,'path':str(p.relative_to(service.directory(root,job_id))),'sha256':digest(p)} for p in sorted(folder.iterdir())]
                     job['versions'].append({'revision':job['revision'],'artifacts':job['artifacts'],'at':stamp()})
@@ -2452,10 +2471,10 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 root,job=service.load(case_id,job_id)
                 if job['kind']!='timeline' or job['status']!='completed' or body['revision']!=job['revision']:
                     raise HTTPException(409,'请先载入当前已保存的时间轴')
-                for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):service.source(root,source['path'],source['sha256'])
+                for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):service.source(root,source['path'],source['sha256'], _source_time(job, source))
                 for event in job['timeline_events']:
                     if event.get('manual_unverified') and event.get('review_status') != 'excluded':
-                        for ref in event['evidence']:service.reference_source(root,ref)
+                        for ref in event['evidence']:service.reference_source(root, ref, _source_time(job, ref))
                 scope=body.get('filter','all');party=body.get('party','');category=body.get('category','')
                 if scope not in ('all','unknown','pending') or not isinstance(party,str) or len(party)>100 or not isinstance(category,str) or len(category)>100:
                     raise HTTPException(422,'请先选择要导出的时间轴事件')
@@ -2469,7 +2488,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 fd,tmp=tempfile.mkstemp(prefix='.时间轴-',suffix='.pdf',dir=output);os.close(fd);target=None
                 try:
                     fishbone_pdf(selected,sides,tmp,include_evidence=True,conflict_ids=conflicts)
-                    for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):service.source(root,source['path'],source['sha256'])
+                    for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):service.source(root,source['path'],source['sha256'], _source_time(job, source))
                     if service.root(case_id,writable=True)!=root:raise HTTPException(409,'案件文件夹绑定已变化')
                     date=dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S')
                     target=publish_product(tmp,output,f'案件事实时间轴 {date}.pdf')
@@ -2504,10 +2523,10 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 if job['kind'] != 'timeline' or job['status'] != 'completed' or job['revision'] != body['revision']:
                     raise HTTPException(409, '请先载入当前已保存的时间轴')
                 sources = job['sources'] + ([job['draft_source']] if job.get('draft_source') else [])
-                for source in sources: service.source(root, source['path'], source['sha256'])
+                for source in sources: service.source(root, source['path'], source['sha256'], _source_time(job, source))
                 for event in job['timeline_events']:
                     if event.get('manual_unverified') and event.get('review_status') != 'excluded':
-                        for ref in event['evidence']: service.reference_source(root, ref)
+                        for ref in event['evidence']: service.reference_source(root, ref, _source_time(job, ref))
                 sides = timeline_party_sides(service.parties(case_id)) if style == 'dual' else {}
                 events = (timeline_selected_events(job['timeline_events'], body.get('filter', 'all'), body.get('party', ''), body.get('category', ''), sides)
                           if style == 'dual' else ordered(job['timeline_events']))
@@ -2524,10 +2543,10 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                         copy = json.loads(json.dumps(job, ensure_ascii=False))
                         copy['export_options'] = {'style': style, 'include_evidence': include}
                         artifacts(copy, staging, formats=set(formats))
-                    for source in sources: service.source(root, source['path'], source['sha256'])
+                    for source in sources: service.source(root, source['path'], source['sha256'], _source_time(job, source))
                     for event in events:
                         if event.get('manual_unverified') and event.get('review_status') != 'excluded':
-                            for ref in event['evidence']: service.reference_source(root, ref)
+                            for ref in event['evidence']: service.reference_source(root, ref, _source_time(job, ref))
                     if service.root(case_id, writable=True) != root: raise HTTPException(409, '案件文件夹绑定已变化')
                     date = dt.datetime.now().strftime('%Y-%m-%d %H-%M-%S')
                     for file in sorted(staging.iterdir()):
@@ -2547,14 +2566,14 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         from .case_timeline import conflict_event_ids, ordered
         root,job=service.load(case_id,job_id)
         if job['kind']!='timeline' or job['status']!='completed' or job['revision']!=revision:raise HTTPException(409,'请载入当前已保存的时间轴版本')
-        for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):service.source(root,source['path'],source['sha256'])
+        for source in job['sources']+([job['draft_source']] if job.get('draft_source') else []):service.source(root,source['path'],source['sha256'], _source_time(job, source))
         if style == 'dual':
             import fitz
             from .timeline_presentation import fishbone_pdf
             if orientation not in ('landscape', 'portrait'): raise HTTPException(422, '请选择横版或竖版')
             for event in job['timeline_events']:
                 if event.get('manual_unverified') and event.get('review_status') != 'excluded':
-                    for ref in event['evidence']: service.reference_source(root, ref)
+                    for ref in event['evidence']: service.reference_source(root, ref, _source_time(job, ref))
             with tempfile.TemporaryDirectory(prefix='timeline-preview-') as temp:
                 path = Path(temp)/'preview.pdf'
                 sides = timeline_party_sides(service.parties(case_id))
@@ -2581,7 +2600,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         if ref.get('source_kind') == 'external_file':
             from .matter_local_links import local
             local(request)
-        source=service.reference_source(root,ref)
+        source=service.reference_source(root, ref, _source_time(job, ref))
         if source.is_dir():raise HTTPException(422,'请使用打开关联文件夹')
         return FileResponse(source,filename=source.name,headers={'Cache-Control':'no-store'})
 
@@ -2598,7 +2617,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         if ref.get('source_kind') in ('external_file', 'case_folder'):
             from .matter_local_links import local
             local(request)
-        source=service.reference_source(root,ref)
+        source=service.reference_source(root, ref, _source_time(job, ref))
         from .platform_files import run,has_opener
         if not has_opener(): raise HTTPException(501,'当前系统不支持打开原件')
         await _run_in_thread(lambda:run(['open',str(source)],check=True,timeout=15))
@@ -2608,7 +2627,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
     def timeline_fragments(case_id: int,job_id: str):
         root,job=service.load(case_id,job_id)
         if job['kind']!='timeline' or job['status']!='completed':raise HTTPException(409,'请等待时间轴提取完成')
-        for item in job['sources']:service.source(root,item['path'],item['sha256'])
+        for item in job['sources']:service.source(root,item['path'],item['sha256'], _source_time(job, item))
         cache=service.directory(root,job_id)/'parsed-sources.json'
         if digest(cache)!=job['parsed_sha256']:raise HTTPException(409,'解析底稿已变化')
         fragments = json.loads(cache.read_text(encoding='utf-8'))['sources']
@@ -2628,7 +2647,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 if job['kind']!='evidence_plan' or job['status']!='completed' or job['revision']!=body.get('revision'):
                     raise HTTPException(409,'编排草案已变化或尚未完成，请重新载入')
                 for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
-                    service.source(root,item['path'],item['sha256'])
+                    service.source(root,item['path'],item['sha256'], _source_time(job, item))
                 job['plan_entries']=normalize_entries(body.get('entries'),job['sources']+job.get('plan_materials',[]),job['claims'])
                 for entry in job['plan_entries']:
                     paths={material['path'] for material in entry['materials']}
@@ -2642,7 +2661,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                     service.plan_artifacts(job,folder)
                     if service.root(case_id)!=root:raise HTTPException(409,'案件文件夹绑定已变化')
                     for item in job['sources'] + ([job['draft_source']] if job.get('draft_source') else []):
-                        service.source(root,item['path'],item['sha256'])
+                        service.source(root,item['path'],item['sha256'], _source_time(job, item))
                     job['artifacts']=[{'name':p.name,'path':str(p.relative_to(service.directory(root,job_id))),'sha256':digest(p)} for p in sorted(folder.iterdir())]
                     job['versions'].append({'revision':job['revision'],'artifacts':job['artifacts'],'at':stamp()})
                     service.save(root,job)
@@ -2661,10 +2680,10 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
                 raise HTTPException(403, '请在本机打开文件')
             local(request)
         if item.get('source_kind'):
-            return service.reference_source(root, item)
+            return service.reference_source(root, item, _source_time(job, item))
         original = service.input_path(root, job, item)
         if item.get('snapshot'):
-            service.source(root, item['path'], item['sha256'])
+            service.source(root, item['path'], item['sha256'], _source_time(job, item))
         return original
 
     def preview_material(case_id,job_id,path,event_id='',request=None):
@@ -2752,7 +2771,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
         root, job = service.load(case_id, job_id)
         if job.get('owner_task'):
             for source in job['sources']:
-                service.source(root, source['path'], source['sha256'], job.get('created_at'))
+                service.source(root, source['path'], source['sha256'], _source_time(job, source))
         artifacts = job['artifacts'] if not revision else next((v['artifacts'] for v in job['versions'] if v['revision'] == revision), [])
         if not 0 <= artifact_index < len(artifacts):
             raise HTTPException(404, '成果不存在')
@@ -2813,7 +2832,7 @@ def register_case_workflow_routes(app, get_db, frontend_dir, *, parse_file, call
             if hashlib.sha256(job['draft'].encode()).hexdigest() != ref['sha256']:
                 raise HTTPException(409, '引用对应的粘贴文字已变化，不能作为旧引用打开')
             return Response(job['draft'], media_type='text/plain', headers={'Cache-Control':'no-store'})
-        path, _ = service.source(root, ref['path'], ref['sha256'], job.get('created_at'))
+        path, _ = service.source(root, ref['path'], ref['sha256'], _source_time(job, ref))
         return FileResponse(path, headers={'Cache-Control': 'no-store'})
 
     @app.get('/api/case-workflows/cases/{case_id}/tasks/{job_id}/knowledge-articles/{article_id}')

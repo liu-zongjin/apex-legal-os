@@ -125,7 +125,7 @@
     catch { return fallback; }
   }
   const save = (field,value)=>persist(()=>localStorage.setItem('stella.tasks.'+agent+'.'+field,JSON.stringify(value)));
-  function connect(id) {
+  function connect(id, quick = false) {
     const tasks=document.querySelector('iframe.workbuddy-frame')?.contentWindow.StellaWorkBuddy?.tasks;
     if (tasks?.hasDraft() || tasks?.busy()) {
       inform('任务中心有未完成的操作，请先在原窗口处理，再管理连接。',true);
@@ -135,6 +135,7 @@
     const frame=document.querySelector('iframe.workbuddy-frame');
     if (!frame) return;
     frame.dataset.configureAgent=id;
+    frame.connectCodex=quick;
     frame.contentWindow.dispatchEvent(new Event('apex:configure-agent'));
   }
   function display() {
@@ -152,10 +153,11 @@
       only.hidden=shown&&visible.length===1;
       const enabled=toggle('显示 '+name,shown,on=>choose(Object.keys(center.agents).filter(k=>k===id?on:visible.includes(k))));
       enabled.dataset.showAgent=id;
-      const setup=button(center[id]?'管理权限':'去连接',()=>connect(id));
+      const quick=id==='codex' && !center[id] && center.codexQuickConnect;
+      const setup=button(center[id]?'管理权限':quick?'一键连接':'去连接',()=>connect(id,quick));
       setup.hidden=!shown;
       setup.setAttribute('aria-label',name+' · '+setup.textContent);
-      const info=copy(name,!center.checked?'待检查':center[id]?'已连接':'未连接');
+      const info=copy(name,!center.checked?'待检查':center[id]?'已连接':quick?'首次连接不开放资料':'未连接');
       info.classList.toggle('tcp-connected',!!center[id]);
       const item=row(mark(id),info,box('tcp-agent-actions',only,setup),enabled);
       item.classList.toggle('tcp-inactive',!shown);

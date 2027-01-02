@@ -1,40 +1,52 @@
 // Scoped to one local editor. Title embeddings are local. No clipboard reads or automatic cloud generation.
 (() => {
   const wb = window.StellaWorkBuddy, entry = document.getElementById('wb-ima');
-  if (!wb || !entry) return;
+  // A case opens just the reader in a same-origin frame. Leave the task centre and its draft alone.
+  const note = window.frameElement?.stellaImaNote;
+  if (!wb || (!entry && !note)) return;
   const {node, icon} = wb;
-  entry.hidden = false;
+  if (entry) entry.hidden = false;
   const dialog = node('dialog', '', 'ima-search');
   dialog.setAttribute('aria-labelledby','ima-title');
   dialog.innerHTML = `
     <header><span class="ima-brand" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 6Q7 3 2.5 5v14q5-2 9.5 1 4.5-3 9.5-1V5q-4.5-2-9.5 1v14"/></svg></span><h2 id="ima-title">ima 知识检索</h2><small id="ima-destination"></small>
       <button id="ima-compose" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M19 2l3 3-11 11-4 1 1-4z"/></svg>提问</button>
       <button id="ima-focus" hidden aria-pressed="false">专注阅读</button>
+      <div class="ima-row ima-view-title">
+        <button id="ima-return"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg>返回检索</button>
+        <strong id="ima-book-title"></strong>
+        <button id="ima-solo" aria-pressed="false" title="切换原文与双栏对照"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg><span>只看原文</span></button>
+      </div>
       <button id="ima-open-settings" aria-haspopup="dialog" aria-label="ima 设置" title="连接与检索偏好"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/></svg><span>设置</span></button>
       <button type="button" aria-label="关闭 ima 检索" id="ima-close"><i class="apex-close-icon" aria-hidden="true"></i></button>
     </header>
     <div class="ima-layout">
       <section id="ima-view" hidden aria-label="原文阅读">
-        <div class="ima-row ima-view-title">
-          <button id="ima-return">‹ 返回检索</button><strong id="ima-book-title"></strong>
-        </div>
-        <div class="ima-row ima-tools">
-          <button id="ima-prev" aria-label="上一页" title="上一页">‹</button>
-          <form id="ima-jump" class="ima-row">
-            <button type="button" id="ima-page-kind" title="切换 PDF 页序或印刷页">PDF 页序</button>
-            <input id="ima-page" inputmode="numeric" maxlength="6" aria-label="跳转页码">
-            <span id="ima-total-pages"></span><button>前往</button>
-          </form>
-          <button id="ima-next" aria-label="下一页" title="下一页">›</button>
+        <div class="ima-row ima-tools" role="group" aria-label="翻页与缩放">
+          <div class="ima-row ima-turn">
+            <button id="ima-prev" aria-label="上一页" title="上一页 (←)">‹</button>
+            <form id="ima-jump" class="ima-row">
+              <button type="button" id="ima-page-kind" title="切换 PDF 页序或印刷页">PDF 页序</button>
+              <input id="ima-page" inputmode="numeric" maxlength="6" aria-label="跳转页码" title="输入页码，按回车跳转">
+              <span id="ima-total-pages"></span><button title="前往指定页">前往</button>
+            </form>
+            <button id="ima-next" aria-label="下一页" title="下一页 (→)">›</button>
+          </div>
+          <button id="ima-origin" title="回到这条引文所在的位置" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></svg><span>回到引文</span></button>
           <div class="ima-row ima-zoom">
-            <button id="ima-minus" aria-label="缩小原页">−</button><button id="ima-fit">适宽</button><button id="ima-plus" aria-label="放大原页">＋</button>
+            <button id="ima-minus" aria-label="缩小原页">−</button><button id="ima-fit" title="恢复适宽 · 在原文上双指捏合缩放">适宽</button><button id="ima-plus" aria-label="放大原页">＋</button>
+            <button id="ima-whole-page" title="整页显示" aria-pressed="false">整页</button>
           </div>
         </div>
         <div id="ima-related" hidden aria-label="本机原文核对"></div>
-        <div id="ima-location" role="status"></div>
+        <div class="ima-row ima-status">
+          <div id="ima-location" role="status"></div>
+          <button id="ima-reload" aria-label="重新读取原页" title="跳过本机缓存，重新从 ima 读取" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9a8 8 0 1 0 0 6m0-12v6h-6"/></svg></button>
+        </div>
         <div id="ima-page-dots" class="ima-dots" hidden aria-hidden="true"></div>
-        <div id="ima-scroll" tabindex="0" aria-label="PDF 原页">
-          <div id="ima-sheet" hidden><img alt="PDF 原页"><div id="ima-marks" aria-hidden="true"></div></div>
+        <div id="ima-divider" role="separator" tabindex="0" aria-label="调整原文和回答宽度" aria-orientation="vertical" aria-valuemin="40" aria-valuemax="70" aria-valuenow="56" title="拖动调整宽度，双击复位"></div>
+        <div id="ima-scroll" tabindex="0" aria-label="PDF 原文，可连续滚动翻页和双指缩放">
+          <div id="ima-paper"></div>
         </div>
       </section>
       <aside aria-label="资料范围">
@@ -58,6 +70,7 @@
           <div id="ima-confirm-clear" hidden>
             <strong id="ima-confirm-title"></strong>
             <span id="ima-remove-summary"></span>
+            <small>如已关联案件，对应的阅读笔记入口也会移除。</small>
             <small id="ima-remove-followups" hidden>所选记录中的 WorkBuddy 后续对话也会一并删除。</small>
             <small>永久删除 Stella 保存的问答，不影响原书。任务到期前仍可在任务中心查看临时记录。</small>
             <div class="ima-row"><button id="ima-keep">取消</button><button id="ima-delete" class="btn-primary">确认删除</button></div>
@@ -176,7 +189,7 @@
   const q = el('query'), main = dialog.querySelector('.ima-main'), output=el('results');
   const manual = el('manual').querySelector('textarea');
   const sessions = new Map();
-  let target, state, pending, imageURL, epoch=0, catalogRequest, pageRequest, reading;
+  let target, state, pending, epoch=0, catalogRequest, pageRequest, markRequest, reading;
   const key = t => t.agent + '/' + t.id;
   const current = () => dialog.open && target?.current();
   const chosen = () => [...state.chosen.values()];
@@ -220,7 +233,7 @@
     }
     showDots('flow-dots',show);
     showDots('catalog-dots',!!(visible && catalogRequest && !reading && el('history').hidden));
-    showDots('page-dots',visible && !!pageRequest);
+    showDots('page-dots',visible && !!pageRequest && !viewer.active);
   }
   function cancel() {
     epoch++;
@@ -894,6 +907,80 @@
     field.focus();
     field.setSelectionRange(field.value.length,field.value.length);
   }
+  const caseEvents=!note && window.BroadcastChannel ? new BroadcastChannel('apex:ima-case-notes') : null;
+  if(caseEvents) caseEvents.onmessage=event=>{
+    if(event.data!=='refresh') return;
+    for(const view of sessions.values()) for(const r of view.results) delete r.caseCount;
+    for(const button of output.querySelectorAll('.ima-case-action')) button.textContent='关联案件';
+    if(el('message').textContent.startsWith('已关联至「')) message();
+  };
+  const caseLabel=count=>count?'已关联 '+count+' 个案件':'关联案件';
+  let casePanel;
+  async function linkAnswer(r,button) {
+    if(casePanel || !current()) return;
+    const owner=target, controller=new AbortController();
+    const panel=casePanel=node('dialog','','ima-case-picker');
+    panel.setAttribute('aria-labelledby','ima-case-heading');
+    panel.innerHTML=`<header><h3 id="ima-case-heading">关联到案件</h3>
+      <button type="button" aria-label="关闭关联案件"><i class="apex-close-icon" aria-hidden="true"></i></button></header>
+      <p class="ima-case-question"></p><small>选择案件，即可从「阅读笔记」打开本条问答。仅保存在本机。</small>
+      <div class="ima-case-linked" hidden></div>
+      <input type="search" aria-label="搜索本地案件" placeholder="搜索案件名称、案号或当事人" autocomplete="off" autofocus>
+      <div class="ima-case-options"></div><small role="status"></small>`;
+    panel.querySelector('p').textContent=r.question;
+    const input=panel.querySelector('input'), menu=panel.querySelector('.ima-case-options');
+    const hint=panel.querySelector('[role=status]'), linked=panel.querySelector('.ima-case-linked');
+    const active=()=>panel.open && current() && target===owner;
+    const send=(op,case_id)=>owner.workbuddy('ima-cases',{op,record_id:r.record,case_id},controller.signal);
+    let items=[],saving=false,ready=false;
+    function update(rows) {
+      items=rows;
+      r.caseCount=items.length;
+      button.textContent=caseLabel(r.caseCount);
+      linked.hidden=!items.length;
+      linked.textContent=items.length?'已关联 · '+items.map(i=>i.title).join('、'):'';
+      picker.syncSelection();
+    }
+    const picker=ApexCasePicker.attach({input,menu,inline:true,detailed:true,layout:'association',
+      filter:item=>item.case_kind!=='series', selected:()=>items.map(i=>i.id),
+      async onSelect(item,checked) {
+        if(!ready || !active() || saving) return;
+        if(!checked) { hint.textContent='此案件已关联，可在案件的阅读笔记中解除关联。';return; }
+        saving=true;
+        input.disabled=menu.inert=true;
+        hint.textContent='正在关联…';
+        try {
+          const data=await send('link',Number(item.id));
+          caseEvents?.postMessage('refresh');
+          if(!active()) return;
+          update(data.items);
+          panel.close();
+          message('已关联至「'+ApexCasePicker.caseName(item)+'」的阅读笔记。');
+        } catch(error) {
+          if(active()) hint.textContent=error.message||'关联失败，请重试。';
+        } finally { saving=false;input.disabled=menu.inert=false; }
+      }});
+    panel.querySelector('header button').onclick=()=>panel.close();
+    panel.onclose=()=>{
+      controller.abort();picker.destroy();panel.remove();
+      if(casePanel===panel) casePanel=null;
+    };
+    document.body.append(panel);
+    panel.showModal();
+    menu.inert=true;
+    picker.open();
+    try {
+      const data=await send('cases');
+      if(!active()) return;
+      update(data.items);
+      ready=true;menu.inert=false;
+    } catch(error) {
+      if(active()) {
+        hint.textContent=error.message||'无法读取本机记录，请重新打开。';
+        input.disabled=true;picker.close();
+      }
+    }
+  }
   function renderResults() {
     output.replaceChildren();
     el('focus').hidden=el('compose').hidden=!state.results.length;
@@ -906,7 +993,13 @@
       const line=node('div','','ima-row');
       line.append(node('strong',r.receipt?'ima 回答':r.source));
       if(r.receipt) line.append(node('small','WorkBuddy · 待核对'));
-      if(r.text && !r.incomplete) {
+      if(!note && r.receipt && r.saved && r.record) {
+        const link=control(caseLabel(r.caseCount),()=>linkAnswer(r,link),'ima-case-action');
+        link.title='关联本地案件或查看已关联案件';
+        link.setAttribute('aria-haspopup','dialog');
+        line.append(link);
+      }
+      if(!note && r.text && !r.incomplete) {
         const use=control('选用',()=>{r.use=!r.use;press(use,r.use);use.textContent=r.use?'已选':'选用';count();});
         press(use,r.use); use.textContent=r.use?'已选':'选用';
         line.append(use);
@@ -926,12 +1019,7 @@
       }
       if(r.receipt && r.scope && !r.bound) {
         const paths=(r.paths||[]).filter(p=>/\.pdf$/i.test(p) && p.includes(' / '));
-        for(const path of paths.filter(p=>!r.books?.some(b=>b.path===p))) {
-          const action=control('',()=>findOriginal(r,path,sources),'ima-doc');
-          action.append(node('span','找回原文'),node('span',path));
-          sources.append(action);
-        }
-        if(!paths.length) {
+        if(!paths.length || (note && !r.books?.length)) {
           sources.append(node('small',r.scope,'ima-question'));
           const find=control('选择原书核对',()=>{
             previewClose();focusReading(false);hideRecent();
@@ -939,7 +1027,7 @@
             if(lib.length===1) browse(lib[0]);else browse(null);
             el('filter').focus();
           },'ima-open-source');
-          sources.append(find);
+          if(!note) sources.append(find);
         }
       }
       if(sources.childElementCount) card.append(sources);
@@ -1146,7 +1234,7 @@
     return direct.concat(inline,sections);
   }
   function primarySource(result,book) {
-    const options=(result.citations||[]).filter(c=>c.book.ref===book.ref);
+    const options=(result.citations||[]).filter(c=>c.book===book);
     const direct=options.find(c=>!c.inline && !c.chapter && c.query);
     if(direct) return direct;
     const lines=result.text?.split(/\r?\n/)||[];
@@ -1159,42 +1247,130 @@
       !/中断|截断|检索不到|索引不完整|解析终止|未进入|只解析|无关章节/.test(lines[c.lineNo]));
     return usable.find(c=>c.query) || usable[0];
   }
-  // A legacy receipt may have a scope but no live book handles. Let the user
-  // choose an authorized copy explicitly. Do not treat a filename as a grant.
-  function findOriginal(result,path,host) {
-    const parts=path.split(' / '), name=parts.at(-1);
-    const libs=state.libraries.filter(lib=>lib.title===parts[0]);
-    stopCatalog();
-    host.querySelector('.ima-resolve')?.remove();
-    const panel=node('div','','ima-resolve');
-    host.append(panel);
-    if(!libs.length || libs.length>8) {
-      panel.append(node('small','请在资料范围查找原知识库，核对书名和版本后打开原文。'));
-      return;
-    }
-    panel.append(node('small','正在原知识库中查找同名 PDF…'));
-    perform(async()=>{
-      let data;
-      try {data=await call('titles',{libraries:libs.map(b=>b.ref),query:name.slice(0,120)});}
-      catch(error) {panel.remove();throw error;}
-      const options=data.items.filter(b=>b.pdf && b.title===name);
-      panel.replaceChildren(node('small',options.length?'原关联已失效。请核对以下来源和版本后打开。':'本次未找到同名 PDF，请在资料范围核对书名及版本。'));
-      for(const [idx,b] of options.entries()) {
-        const lib=libs.find(l=>l.ref===b.library);
-        if(!lib) continue;
-        const book={...b,lib,path:lib.title+' / '+name};
-        const pick=control('打开此版本 · '+sourceType(lib)+' · '+book.path+(options.length>1?' · '+(idx+1):''),()=>{
-          book.path=path;
-          result.books=[...(result.books||[]),book].sort((a,b)=>result.paths.indexOf(a.path)-result.paths.indexOf(b.path));
-          result.citations=citations(result.text,result.books,result.paths?.length===1);
-          renderResults();
-          const card=[...output.children].find(c=>c.dataset.record===result.record);
-          openBook(book,primarySource(result,book),card);
-        },'ima-open-source');
-        panel.append(pick);
+  // Only the verified original request supplies paths. An answer alone never
+  // authorizes a source. Restore clickable citations even with an empty sidebar.
+  function historyBooks(job) {
+    return (job.paths||[]).filter(p=>/\.pdf$/i.test(p) && p.includes(' / ')).map(path=>({
+      title:path.split(' / ').at(-1),path,pdf:true,history:job.session
+    }));
+  }
+  let directoryLookup;
+  function cancelDirectory() {
+    directoryLookup?.controller.abort();
+    directoryLookup=null;
+  }
+  function prepareDirectory(record) {
+    // Only an explicit click in history starts a directory read. No PDF,
+    // keyword search, subscription search or task is ever started here.
+    if(!state.configured || !onScreen() || state.viewRecord!==record) return;
+    const books=state.results.find(r=>r.record===record)?.books||[];
+    const book=books.find(b=>b.history && !b.ref && b.path.split(' / ').length>2);
+    if(!book) return;
+    const relatives=books.filter(b=>b.history===book.history && !b.ref &&
+      b.path.slice(0,-b.title.length)===book.path.slice(0,-book.title.length));
+    const controller=new AbortController();
+    const work=directoryLookup={controller,relatives};
+    work.promise=originalCandidates(book,controller.signal,relatives).then(options=>{
+      if(directoryLookup===work && !controller.signal.aborted && current() && state.viewRecord===record) {
+        for(const b of relatives) {
+          const hits=options.filter(o=>o.file.title===b.title);
+          if(hits.length===1) Object.assign(b,{ref:hits[0].file.ref,lib:hits[0].lib,restored:true});
+        }
       }
-      message();
-    },'正在查找原书…',true);
+      return {options};
+    },error=>({error})).finally(()=>{if(directoryLookup===work) directoryLookup=null;});
+  }
+  async function originalCandidates(book,signal,relatives=[book]) {
+    const [library,...parts]=book.path.split(' / ');
+    const title=parts.pop(), agent=target.agent;
+    if(!library || !title || parts.length>16 || parts.some(x=>!x))
+      fail('这条记录没有完整的资料路径。');
+    const check=async()=>{
+      const status=await call('status',{},'workbuddy',signal);
+      if(status.session!==book.history) fail('WorkBuddy 连接已变更，请从最近提问重新打开。');
+    };
+    await check();
+    // Do not depend on a partially loaded, filtered or stale sidebar. Only
+    // traverse the named library and folders. Refuse a truncated unique hit.
+    let budget=32;
+    const names=new Set(relatives.map(b=>b.title));
+    async function list(op,data,kind,name) {
+      const matches=new Map(),seen=new Set();
+      let cursor='';
+      for(;;) {
+        if(!budget-- || seen.has(cursor)) fail('目录未能完整加载，暂时无法确认唯一原书。');
+        seen.add(cursor);
+        const page=await call(op,{...data,cursor},agent,signal);
+        for(const row of page.items)
+          if(row.kind===kind && (kind==='file'?row.pdf && names.has(row.title):row.title===name)) matches.set(row.ref,row);
+        if(!page.more) return [...matches.values()];
+        cursor=page.cursor;
+      }
+    }
+    const libs=await list('libraries',{query:library.slice(0,120)},'library',library);
+    if(!libs.length) fail('当前 ima 账号无法访问「'+library+'」，请检查授权或知识库名称。');
+    const options=new Map();
+    for(const lib of libs) {
+      let parents=[lib];
+      for(const name of parts) {
+        const next=[];
+        for(const parent of parents)
+          next.push(...await list('browse',{ref:parent.ref},'folder',name));
+        parents=next;
+      }
+      const add=file=>options.set(file.ref,{file,lib});
+      for(const parent of parents) {
+        for(const file of await list('browse',{ref:parent.ref},'file',title)) add(file);
+      }
+      // Cross-library title search saves library / file, without subfolders.
+      // Never spend a subscription keyword request on an unrelated library.
+      if(![...options.values()].some(o=>o.lib===lib) && !parts.length) {
+        for(const file of await list('search',{ref:lib.ref,query:title.slice(0,120)},'file',title)) add(file);
+      }
+    }
+    await check();
+    return [...options.values()];
+  }
+  async function resolveOriginal(book,citation,card,quoteRow) {
+    const prepared=directoryLookup?.relatives.includes(book)?directoryLookup:null;
+    if(prepared) directoryLookup=null;
+    const controller=pageRequest=prepared?.controller||new AbortController(), {signal}=controller;
+    const host=el('related'),status=el('location');
+    status.textContent='正在按原知识库和文件名定位书页…';
+    el('view').setAttribute('aria-busy','true');
+    el('jump').inert=true;el('prev').disabled=el('next').disabled=true;
+    showActivity();
+    const choose=({file,lib})=>{
+      if(signal.aborted || !current() || reading?.book!==book || pageRequest) return;
+      Object.assign(book,{ref:file.ref,lib,restored:true});
+      openBook(book,citation,card,quoteRow);
+    };
+    let options;
+    try {
+      if(prepared) {
+        const lookup=await prepared.promise;
+        if(lookup.error) throw lookup.error;
+        options=lookup.options.filter(o=>o.file.title===book.title);
+      } else options=await originalCandidates(book,signal);
+      if(!options.length) fail('当前目录未找到同一文件名的 PDF，文件可能已移动或更名。');
+    } catch(error) {
+      if(signal.aborted || !current() || reading?.book!==book) return;
+      status.textContent=error.message || '暂时无法读取原知识库。';
+      host.hidden=false;
+      host.append(node('small',book.path),control('重新查找',()=>openBook(book,citation,card,quoteRow)));
+      return;
+    } finally {
+      if(pageRequest===controller) {
+        pageRequest=null;showActivity();
+        el('view').removeAttribute('aria-busy');el('jump').inert=false;
+      }
+    }
+    if(signal.aborted || !current() || reading?.book!==book) return;
+    if(options.length===1) return choose(options[0]);
+    host.hidden=false;
+    status.textContent='同名资料有多个来源，请选择要查看的版本。';
+    for(const [i,o] of options.entries())
+      host.append(control('打开此版本 · '+sourceType(o.lib)+' · '+book.path+'（'+(i+1)+'）',()=>choose(o)));
   }
   function verify() {
     return perform(async()=>{
@@ -1283,6 +1459,7 @@
     el('history-refresh').setAttribute('aria-busy',String(!!text && !error));
   }
   function hideRecent() {
+    cancelDirectory();
     historyStatus();
     if(state) state.journal=null;
     manageHistory(false);
@@ -1354,6 +1531,7 @@
       await recheckJob(journal);
       const data=await storage({op:'clear',filters,confirmation},pending);
       // The same WorkBuddy result may be visible in multiple task editors.
+      caseEvents?.postMessage('refresh');
       const removed=new Set(filters.ids.map(id=>id.slice(0,32)));
       for(const item of sessions.values()) {
         item.results=item.results.filter(r=>!removed.has(r.record));
@@ -1557,7 +1735,9 @@
           press(button,button.getAttribute('aria-pressed')!=='true');
           updateSelection();return;
         }
-        perform(()=>resumeJob(row,session,binding),'正在读取原检索…');
+        perform(()=>resumeJob(row,session,binding),'正在读取原检索…').then(ok=>{
+          if(ok && current() && !pending) prepareDirectory(row.record_id);
+        });
       });
       if(row.archived && !row.star && !row.pending_id) button.dataset.saved=row.id;
       button.dataset.bytes=String(row.bytes||0);
@@ -1575,6 +1755,7 @@
     filterRecent();box.scrollTop=offset;
   }
   async function resumeJob(row,session,binding) {
+    cancelDirectory();
     const local=state,request=pending,job={id:row.id,record:row.record_id,session};
     await recheckJob(job);
     const task=await target.workbuddy(row.archived?'saved':'details',{id:row.id},request.signal);
@@ -1643,7 +1824,7 @@
         catch(error) {
           if(run!==epoch || !current()) return;
           // The task already exists. Do not submit it twice for a failed bookmark.
-          local.job.bookmarkWarning='本页可查看原文，重载后需重新选书。';
+          local.job.bookmarkWarning='本页可查看原文，重载后将按原路径查找。';
         }
       }
     }
@@ -1662,8 +1843,9 @@
   const hostTab=window.frameElement?.closest('.tab-page');
   const onScreen=()=>!document.hidden && (!hostTab || hostTab.classList.contains('active'));
   function wakeJob() {
-    if(!onScreen()) {stopCatalog();clearTimeout(receiptTimer);showActivity();return;}
+    if(!onScreen()) {stopCatalog();cancelDirectory();clearTimeout(receiptTimer);showActivity();return;}
     showActivity();
+    if(reading) viewer.schedule();
     if(state?.catalog?.quota && !isPaused()) updateProgress();
     const job=state?.job;
     if(job && !readingReceipt) watchJob(Math.max(200,1500-(Date.now()-(job.checkedAt||0))));
@@ -1750,9 +1932,9 @@
       const prior=!job.selected?.length && job.binding && state.results.find(r=>
         r.receipt && !r.bound && r.binding===job.binding && r.record===task.record_id &&
         r.text===answer.slice(0,24000) && JSON.stringify(r.paths)===JSON.stringify(job.paths));
-      const sources=job.selected?.length?job.selected:prior?.books;
+      const sources=job.selected?.length?job.selected:prior?.books||historyBooks(job);
       if(!el('history').hidden) {state.viewRecord=task.record_id;filterRecent();}
-      push([{receipt:true,source:'WorkBuddy · ima 检索回执，待核对'+(job.scope?' · 指定范围 '+job.scope:''),text:answer.slice(0,24000),
+      push([{receipt:true,saved:task.archived || (!!task.keep && !task.save_error && task.title===historyType),source:'WorkBuddy · ima 检索回执，待核对'+(job.scope?' · 指定范围 '+job.scope:''),text:answer.slice(0,24000),
         record:task.record_id,question:job.query,binding:job.binding,bound:!!job.selected?.length,books:sources,scope:job.scope,paths:job.paths,
         citations:citations(answer.slice(0,24000),sources,job.paths?.length===1),
         info:'提问 · '+job.query+(answer.length>24000?' · 长回答仅展示前 24000 字，请到原任务核对。':'')}]);
@@ -1784,33 +1966,101 @@
     await showLibrary();
     if(owner===target && current() && el('history').hidden && !pending) q.focus({preventScroll:true});
   };
+  const scrollPage=el('scroll'),divider=el('divider');
+  const clampZoom=value=>Math.min(400,Math.max(reading.minZoom||35,value));
+  const viewer=window.StellaImaReader(scrollPage,{
+    ready:()=>current() && onScreen() && !!reading && !pageRequest,
+    prefetch:()=>state.preferences?.cache!==false,
+    change:showSheet,load:readNeighbor,reject:rejectPage,
+    scale:()=>reading.zoom,clamp:clampZoom,
+    zoom,
+    refit:()=>zoom(reading.zoom,undefined,reading.whole)
+  });
+  function savePosition() {
+    if(!viewer.active?.img || !reading?.position || !scrollPage.clientWidth) return;
+    const positions=state.positions,pin=viewer.point();
+    // Reopening an explicit citation must never land on a different page.
+    if(pin.page!==reading.page) return;
+    positions.delete(reading.position);
+    positions.set(reading.position,{zoom:reading.zoom,whole:reading.whole,pin});
+    while(positions.size>32) positions.delete(positions.keys().next().value);
+  }
+  function stopMarks() {
+    markRequest?.abort();markRequest=null;
+    el('view').classList.remove('ima-verifying');
+  }
   function releasePage() {
-    const img=el('sheet').querySelector('img');
-    img.onload=null;img.removeAttribute('src');
-    el('sheet').hidden=true;el('marks').replaceChildren();
-    if(imageURL) URL.revokeObjectURL(imageURL);
-    imageURL=null;
+    stopMarks();
+    viewer.clear();
+    el('origin').hidden=el('reload').hidden=true;
   }
   function previewClose() {
     pageRequest?.abort();pageRequest=null;
-    releasePage();
-    el('view').hidden=true;showActivity();
+    savePosition();releasePage();
+    el('view').hidden=true;
     el('view').removeAttribute('aria-busy');el('jump').inert=false;
-    dialog.classList.remove('ima-reading','ima-compare');
+    dialog.classList.remove('ima-reading','ima-compare','ima-solo');
+    dialog.setAttribute('aria-labelledby','ima-title');
+    dialog.querySelector('.ima-current-cite')?.classList.remove('ima-current-cite');
     if(reading) {
       main.scrollTop=reading.top;
       reading.from?.focus({preventScroll:true});
       reading=null;
     }
+    showActivity();
     el('related').hidden=true;el('related').replaceChildren();
-    el('location').textContent=el('book-title').textContent='';
+    el('location').textContent=el('book-title').textContent=el('book-title').title='';
   }
-  function zoom(value) {
-    reading.zoom=Math.min(240,Math.max(60,value));
-    el('sheet').style.width=reading.zoom+'%';
-    el('fit').textContent=reading.zoom===100?'适宽':reading.zoom+'%';
-    el('minus').disabled=reading.zoom<=60;el('plus').disabled=reading.zoom>=240;
+  function contentSize() {
+    const css=getComputedStyle(scrollPage);
+    return [scrollPage.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight),
+      scrollPage.clientHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom)];
   }
+  function zoom(value,pin,whole=false) {
+    if(!reading) return;
+    if(whole) {
+      const [width,height]=contentSize(),img=viewer.active?.img;
+      if(!width || !height || !img?.naturalHeight) return;
+      value=Math.max(1,Math.min(100,100*height*img.naturalWidth/(width*img.naturalHeight)));
+      // A whole page can be narrower than 35% in the full-width reader.
+      reading.minZoom=Math.min(35,value*.8);
+    }
+    reading.whole=whole;
+    reading.zoom=whole?value:clampZoom(value);
+    viewer.resize(reading.zoom,pin);
+    const percent=Math.round(reading.zoom);
+    el('fit').textContent=percent===100?'适宽':percent+'%';
+    el('minus').disabled=reading.zoom<=(reading.minZoom||35);el('plus').disabled=reading.zoom>=400;
+    press(el('whole-page'),whole);
+  }
+  function anchorLayout(change) {
+    const pin=viewer.active && viewer.point();
+    change();
+    if(pin) zoom(reading.zoom,pin,reading.whole);
+  }
+  function solo(on) {
+    anchorLayout(()=>dialog.classList.toggle('ima-solo',on));
+    press(el('solo'),on);
+    el('solo').querySelector('span').textContent=on?'显示回答':'只看原文';
+  }
+  el('solo').onclick=()=>solo(!dialog.classList.contains('ima-solo'));
+  function resizeSplit(percent) {
+    const width=Math.min(70,Math.max(40,Math.round(percent)));
+    divider.setAttribute('aria-valuenow',width);
+    anchorLayout(()=>dialog.style.setProperty('--ima-page-share',width+'%'));
+  }
+  divider.onpointerdown=e=>{if(e.button===0) divider.setPointerCapture(e.pointerId);};
+  divider.onpointermove=e=>{
+    if(!divider.hasPointerCapture(e.pointerId)) return;
+    const box=el('view').parentElement.getBoundingClientRect();
+    resizeSplit((e.clientX-box.left)/box.width*100);
+  };
+  divider.ondblclick=()=>resizeSplit(56);
+  divider.onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+    e.preventDefault();
+    resizeSplit(({Home:40,End:70})[e.key]??Number(divider.getAttribute('aria-valuenow'))+(e.key==='ArrowLeft'?-3:3));
+  };
   function pageKind(print) {
     reading.print=print;
     el('page-kind').textContent=print?'印刷页':'PDF 页序';
@@ -1821,21 +2071,38 @@
   function openBook(book,citation,card,quoteRow) {
     if(!current() || !book?.pdf || pending || pageRequest) return;
     stopCatalog();
+    if(!directoryLookup?.relatives.includes(book)) cancelDirectory();
     const top=reading?.top??main.scrollTop;
-    reading={book,from:document.activeElement,top,zoom:100,actual:state.preferences?.zoom==='actual'};
+    const comparing=!!reading && reading.card===card;
+    const from=card?.contains(document.activeElement)?document.activeElement:reading?.from||document.activeElement;
+    const keep=!!(viewer.active && book.ref && reading?.book.ref===book.ref && !citation?.chapter);
+    if(keep) {
+      Object.assign(reading,{book,card,from});
+    } else {
+      savePosition();releasePage();
+      reading={book,card,from,top,zoom:100,actual:state.preferences?.zoom==='actual'};
+    }
     dialog.classList.add('ima-reading');
+    dialog.setAttribute('aria-labelledby','ima-book-title');
     dialog.classList.toggle('ima-compare',!!card);
     el('view').hidden=false;
     el('book-title').textContent=book.title;
     el('book-title').title=book.path;
     el('return').focus({preventScroll:true});
-    if(card) main.scrollTop=Math.max(0,card.offsetTop-16);
+    dialog.querySelector('.ima-current-cite')?.classList.remove('ima-current-cite');
+    quoteRow?.classList.add('ima-current-cite');
+    if(!comparing) {
+      solo(false);
+      if(card) main.scrollTop=Math.max(0,card.offsetTop-16);
+    }
     if(quoteRow) quoteRow.scrollIntoView({block:'nearest'});
-    releasePage();pageKind(false);zoom(100);
+    if(!keep) {pageKind(false);zoom(100);}
     el('related').hidden=true;el('related').replaceChildren();
+    el('prev').disabled=el('next').disabled=true;
+    if(book.history && !book.ref) return resolveOriginal(book,citation,card,quoteRow);
     const at=!citation || citation.label==='PDF页序'?'pdf':'print';
     if(citation?.chapter) return findChapter(book,citation,at);
-    loadPage(citation?.page||1,at,citation?.query||'',citation?.label||'');
+    loadPage(citation?.page||1,at,citation?.query||'',citation?.label||'',{source:true});
   }
   async function findChapter(book,source,numbering) {
     const {page:start,end,question:query}=source;
@@ -1875,88 +2142,211 @@
     if(hits.length) return loadPage(hits[0].page,'pdf',hits[0].quote);
     return loadPage(start,numbering,'',source.label);
   }
-  async function loadPage(page,numbering='pdf',query='',label='') {
-    const book=reading?.book;
-    if(!book || !current() || pageRequest) return;
+  function describePage(data,request,extra='') {
+    const label=request.numbering==='print' && request.label?request.label:'印刷页';
+    const text=[data.printed?label+' '+data.printed:'','PDF 第 '+data.page+' 页',
+      data.matched?(data.ocr?'OCR 候选':'文字命中'):'',data.warning,
+      data.pending?'正在本机核对整句…':'',extra,request.cached?'本机缓存':'',
+      reading.book.restored?'按历史路径匹配':''].filter(Boolean).join(' · ');
+    el('location').textContent=text;
+    const marks=el('marks');
+    marks.replaceChildren();
+    marks.classList.toggle('ima-partial',!data.matched);
+    for(const [x,y,w,h] of data.highlights) {
+      const mark=node('span');
+      Object.assign(mark.style,{left:x*100+'%',top:y*100+'%',width:w*100+'%',height:h*100+'%'});
+      marks.append(mark);
+    }
+  }
+  function positionKey({payload},page) {
+    return JSON.stringify([payload.ref,payload.numbering,payload.page,page,payload.query]);
+  }
+  function showSheet(slot) {
+    stopMarks();
+    const {page,data,note}=slot;
+    const request=slot.request||{numbering:'pdf',payload:{ref:reading.book.ref,page,numbering:'pdf',query:''}};
+    Object.assign(reading,{page,printed:data?.printed,position:positionKey(request,page),request});
+    const origin=reading.origin,originLabel=origin.payload.query?'回到引文':'回到原页';
+    el('origin').querySelector('span').textContent=originLabel;
+    el('origin').setAttribute('aria-label',originLabel);
+    el('origin').hidden=!origin.payload.query && origin===request;
+    el('reload').hidden=false;
+    if(!pageRequest) {
+      el('prev').disabled=page<=1;
+      el('next').disabled=page>=reading.total;
+    }
+    pageKind(false);
+    for(const b of el('related').querySelectorAll('button')) press(b,Number(b.dataset.page)===page);
+    if(!data) {
+      el('location').textContent='PDF 第 '+page+' 页 · '+(slot.failed?'读取失败，可重试':'正在读取…');
+      return;
+    }
+    describePage(data,request,note);
+    if(data.pending && !pageRequest) finishMarks(request,data.pending);
+  }
+  // The backend has one PDF reader lock. A click can replace a queued
+  // neighbour, but must not race a page already being read.
+  let rasterJob=Promise.resolve();
+  async function readSheet(payload,signal) {
+    const run=async()=>{
+      if(signal.aborted || !current()) fail('已结束阅读。');
+      return call('read-page',payload,target.agent,signal);
+    };
+    const result=rasterJob.then(run);
+    rasterJob=result.then(()=>{},()=>{});
+    const {blob,...data}=await result;
+    const img=new Image();
+    img.alt='PDF 第 '+data.page+' 页';img.draggable=false;
+    const url=URL.createObjectURL(blob);
+    try {
+      img.src=url;
+      await img.decode();
+      return {img,data};
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  async function readNeighbor(page,signal) {
+    // An evicted source page needs its own verified marks again. Don't
+    // copy them onto another page or infer a print number from an offset.
+    const origin=reading.origin;
+    const source=origin?.resolved===page && origin.payload.query;
+    const payload=source?{...origin.payload,refresh:false}:
+      {ref:reading.book.ref,page,numbering:'pdf',query:'',progressive:true};
+    const entry=await readSheet(payload,signal);
+    return {...entry,request:{payload,label:source?origin.label:'',numbering:payload.numbering,
+      cached:entry.data.cached,restored:true}};
+  }
+  function rejectPage(error) {
+    if(![401,403,409].includes(error.status) && error.code!=='changed' && Date.now()<state.until) return false;
+    if(reading.book.history) delete reading.book.ref;
+    invalidatePage();
+    el('location').textContent=error.message||'原件已不可用，请重新打开。';
+    return true;
+  }
+  function invalidatePage() {
+    releasePage();
+    Object.assign(reading,{page:null,printed:null,total:null,position:null,request:null,origin:null});
+    el('related').replaceChildren();el('related').hidden=true;
+    el('prev').disabled=el('next').disabled=true;pageKind(false);
+  }
+  async function finishMarks(request,stamp) {
+    const controller=markRequest=new AbortController(),{signal}=controller;
+    const scroll=[scrollPage.scrollTop,scrollPage.scrollLeft,reading.zoom];
+    const active=()=>!signal.aborted && current() && reading?.request===request;
+    el('view').classList.add('ima-verifying');
+    try {
+      const data=await call('read-marks',{...request.payload,stamp},target.agent,signal);
+      if(!active() || data.page!==reading.page || !viewer.active) return;
+      const initial=!el('marks').childElementCount;
+      viewer.active.data=data;
+      describePage(data,request);
+      if(initial && data.highlights.length && !request.restored && scroll[0]===scrollPage.scrollTop &&
+          scroll[1]===scrollPage.scrollLeft && scroll[2]===reading.zoom) viewer.reveal();
+    } catch(error) {
+      if(!active()) return;
+      if([401,403,409].includes(error.status)) {
+        invalidatePage();el('location').textContent=error.message;
+      } else {
+        el('location').textContent=el('location').textContent.replace('正在本机核对整句…','文字核对未完成，可直接查阅原页。');
+      }
+    } finally {
+      if(markRequest===controller) stopMarks();
+    }
+  }
+  async function loadPage(page,numbering='pdf',query='',label='',{refresh=false,reset=false,source=false}={}) {
+    const reader=reading,book=reader?.book;
+    if(!book?.ref || !current() || pageRequest) return;
     const status=el('location');
-    if(!Number.isInteger(page) || page<1 || page>100000 || (numbering==='pdf' && page>reading.total)) {
-      pageKind(!!reading.print);
+    if(!Number.isInteger(page) || page<1 || page>100000 || (numbering==='pdf' && reader.total && page>reader.total)) {
+      pageKind(!!reader.print);
       status.textContent='页码超出范围，请检查页码和页序类型。';return;
     }
-    const controller=pageRequest=new AbortController();
-    const {signal}=controller;
-    // Keep the last successful page of this book until a turn succeeds.
-    // A new book always starts with an empty sheet and page counter.
+    viewer.finish();
+    const controller=pageRequest=new AbortController(),{signal}=controller;
+    stopMarks();
+    el('related').querySelector('[data-page-retry]')?.remove();
     el('view').setAttribute('aria-busy','true');showActivity();
-    el('prev').disabled=el('next').disabled=true;
+    el('prev').disabled=el('next').disabled=el('reload').disabled=true;
     el('jump').inert=true;
     status.textContent=query?'正在打开原页并定位引文…':'正在打开原页…';
-    const request=(page,numbering,query)=>call('read-page',{ref:book.ref,page,numbering,query},target.agent,signal);
+    let payload={ref:book.ref,page,numbering,query,progressive:true,refresh};
+    const fetchPage=()=>readSheet(payload,signal);
     try {
-      let data, note='';
-      try {data=await request(page,numbering,query);}
+      let entry,note='';
+      try {entry=await fetchPage();}
       catch(error) {
-        if(signal.aborted || imageURL || numbering!=='print' || error.status!==422 ||
+        if(signal.aborted || viewer.active || numbering!=='print' || error.status!==422 ||
            !error.message.includes('书签')) throw error;
         note='未定位印刷第 '+page+' 页，当前为首页。'+error.message;
-        data=await request(1,'pdf','');
+        payload={...payload,page:1,numbering:'pdf',query:''};
+        entry=await fetchPage();
       }
-      if(signal.aborted || !current() || reading?.book!==book) return;
-      releasePage();
-      Object.assign(reading,{page:data.page,total:data.total,printed:data.printed});
-      pageKind(false);
-      for(const b of el('related').querySelectorAll('button')) press(b,Number(b.dataset.page)===data.page);
-      const printLabel=numbering==='print' && !note && label?label:'印刷页';
-      const location=[data.printed?printLabel+' '+data.printed:'','PDF 第 '+data.page+' 页',
-        data.matched?(data.ocr?'OCR 候选':'文字命中'):'',data.warning,note].filter(Boolean);
-      status.textContent=location.join(' · ');
-      const img=el('sheet').querySelector('img');
-      for(const [x,y,w,h] of data.highlights) {
-        const mark=node('span');
-        Object.assign(mark.style,{left:x*100+'%',top:y*100+'%',width:w*100+'%',height:h*100+'%'});
-        el('marks').append(mark);
-      }
-      img.onload=()=>{
-        if(img.src!==imageURL) return;
-        const scroll=el('scroll'), hit=el('marks').firstElementChild;
-        if(reading?.actual && img.naturalWidth && scroll.clientWidth>0) {
-          reading.actual=false;
-          const css=getComputedStyle(scroll);
-          const width=scroll.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);
-          if(width>0) zoom(Math.round(100*img.naturalWidth/width));
-        }
-        scroll.scrollTop=hit?Math.max(0,hit.offsetTop-scroll.clientHeight*0.32):0;
-        scroll.scrollLeft=0;
-      };
-      imageURL=URL.createObjectURL(data.blob);
-      el('sheet').hidden=false;
-      img.src=imageURL;
+      if(signal.aborted || !current() || reading!==reader) return;
+      savePosition();
+      const {img,data}=entry;
+      const request={payload,label,numbering:payload.numbering,cached:data.cached,resolved:data.page};
+      const saved=!reset && !refresh && state.positions.get(positionKey(request,data.page));
+      request.restored=!!saved;
+      if(!reader.origin || source) reader.origin=request;
+      reader.total=data.total;
+      viewer.show({...entry,request,note});
+      if(saved) zoom(saved.zoom,saved.pin,saved.whole);
+      else if(reader.actual && contentSize()[0]>0) zoom(100*img.naturalWidth/contentSize()[0]);
+      else if(reader.whole) zoom(100,null,true);
+      else viewer.reveal();
+      reader.actual=false;
+      if(data.pending) finishMarks(request,data.pending);
     } catch(error) {
-      if(!signal.aborted && reading?.book===book) {
-        if([401,403,409].includes(error.status) || error.code==='changed' || Date.now()>=state.until) {
-          releasePage();
-          Object.assign(reading,{page:null,printed:null,total:null});
-          el('related').replaceChildren();el('related').hidden=true;
-        }
+      if(!signal.aborted && reading===reader) {
+        rejectPage(error);
         status.textContent=(error.message||'无法读取该页，请返回重试。')+
-          (imageURL?' 仍显示 PDF 第 '+reading.page+' 页。':'');
-        pageKind(imageURL?!!reading.print:false);
+          (viewer.active?' 仍显示 PDF 第 '+reader.page+' 页。':'');
+        pageKind(viewer.active?!!reader.print:false);
+        if(!viewer.active && ![401,403,409].includes(error.status) && book.ref) {
+          const retry=control('重新读取此页',()=>{
+            if(!el('related').querySelector('[data-page]')) el('related').hidden=true;
+            loadPage(page,numbering,query,label,{source,refresh:true});
+          });
+          retry.dataset.pageRetry='';
+          el('related').hidden=false;el('related').append(retry);
+        }
       }
     } finally {
       if(pageRequest===controller) {
         pageRequest=null;showActivity();
         el('view').removeAttribute('aria-busy');
-        el('jump').inert=false;
-        el('prev').disabled=!(reading.page>1);
-        el('next').disabled=!(reading.page<reading.total);
+        el('jump').inert=false;el('reload').disabled=false;
+        el('prev').disabled=!(reader.page>1);
+        el('next').disabled=!(reader.page<reader.total);
+        viewer.schedule();
       }
     }
   }
+  function reopen(request,refresh=false) {
+    if(!request || pageRequest) return;
+    if(!refresh && reading.request===request) return viewer.reveal();
+    const {page,numbering,query}=request.payload;
+    loadPage(page,numbering,query,request.label,{refresh,reset:true,source:request===reading.origin});
+  }
+  el('reload').onclick=()=>reopen(reading.request,true);
+  el('origin').onclick=()=>reopen(reading.origin);
   el('prev').onclick=()=>loadPage(reading.page-1);
   el('next').onclick=()=>loadPage(reading.page+1);
   el('minus').onclick=()=>zoom(reading.zoom-20);
   el('plus').onclick=()=>zoom(reading.zoom+20);
   el('fit').onclick=()=>zoom(100);
+  el('whole-page').onclick=()=>{
+    if(reading.whole) zoom(100);
+    else zoom(100,null,true);
+  };
+  dialog.addEventListener('keydown',e=>{
+    if(!reading || !viewer.active || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey ||
+       e.target.closest('input,textarea,[contenteditable],.ima-main,[role=separator]')) return;
+    const action=({ArrowLeft:'prev',ArrowRight:'next',PageUp:'prev',PageDown:'next',
+      '-':'minus','+':'plus','=':'plus','0':'fit'})[e.key];
+    if(action) {e.preventDefault();el(action).click();}
+  });
   el('page-kind').onclick=()=>{pageKind(!reading.print);el('page').select();};
   el('jump').onsubmit=e=>{
     e.preventDefault();
@@ -1964,6 +2354,7 @@
     loadPage(/^\d+$/.test(input)?Number(input):NaN,reading.print?'print':'pdf');
   };
   function close() {
+    casePanel?.close();
     stopCatalog();clearTimeout(receiptTimer);cancel();previewClose();focusReading(false);
     hideRecent();
     el('reader').open=false;
@@ -1977,9 +2368,10 @@
     q.value=manual.value=el('prompt').textContent=el('filter').value=el('text-copy').value='';
     el('text-copy').hidden=true;
     el('job').hidden=el('handoff').hidden=true;
+    if(note) note.close();
   }
   function fresh() {
-    return {semantic:true,seen:new Map(),rows:[],parents:[],previous:[],filter:'',group:'source',libraries:[],catalog:null,moreLibraries:'',folded:new Set(),chosen:new Map(),proofs:new Map(),results:[],mode:'ask',match:'phrase',numbering:'pdf'};
+    return {positions:new Map(),semantic:true,seen:new Map(),rows:[],parents:[],previous:[],filter:'',group:'source',libraries:[],catalog:null,moreLibraries:'',folded:new Set(),chosen:new Map(),proofs:new Map(),results:[],mode:'ask',match:'phrase',numbering:'pdf'};
   }
   function restore() {
     q.value=state.query||''; manual.value=state.manual||'';
@@ -1993,7 +2385,7 @@
   // never a query, answer, file handle, task ID or an instruction to resubmit.
   const viewKey='stella.ima.openView';
   let reloadView;
-  try {
+  if(!note) try {
     const raw=sessionStorage.getItem(viewKey);
     sessionStorage.removeItem(viewKey);
     if(raw) {
@@ -2005,7 +2397,7 @@
     }
   } catch {}
   window.addEventListener('pagehide',()=>{
-    if(!current() || (hostTab && !hostTab.classList.contains('active'))) return;
+    if(note || !current() || (hostTab && !hostTab.classList.contains('active'))) return;
     try {
       sessionStorage.setItem(viewKey,JSON.stringify({agent:target.agent,detail:!!target.id,
         history:!el('history').hidden,focus:dialog.classList.contains('ima-focused'),
@@ -2067,10 +2459,11 @@
   }
   function settingsChanged(change) {
     if(change.auth) {sessions.clear();forgetReceipts();}
-    else if(change.clear) for(const item of sessions.values()) item.seen.clear();
+    else if(change.clear) for(const item of sessions.values()) {item.seen.clear();item.positions.clear();}
   }
   function settings() {
     if(!current() || pending || pageRequest) return;
+    cancelDirectory();
     stopCatalog();
     const local=state,context=target;
     wb.imaSettings.open({agent:target.agent,session:state.session,locked:!!state.job,
@@ -2121,6 +2514,7 @@
   dialog.oncancel=e=>{
     e.preventDefault();
     if(reading) previewClose();
+    else if(note) close();
     else if(dialog.classList.contains('ima-focused')) focusReading(false);
     else if(!el('sub-picker').hidden) el('sub-cancel').click();
     else close();
@@ -2232,4 +2626,32 @@
     restore();message();
     if(configured) void browse(null);
   };
+
+  if(note) {
+    target={agent:'workbuddy',id:'',current:()=>window.frameElement?.stellaImaNote===note};
+    state=fresh();
+    state.wb=true;
+    state.until=Date.now()+7200000;
+    dialog.classList.add('ima-case-reader');
+    el('destination').textContent='案件阅读笔记';
+    el('return').lastChild.textContent='返回问答';
+    el('close').setAttribute('aria-label','关闭问答，返回案件');
+    focusReading(true);
+    dialog.showModal();
+    void perform(async()=>{
+      const request=pending;
+      const [row,flags]=await Promise.all([note.read(request.signal),call('status').catch(()=>null)]);
+      if(request.signal.aborted || !current()) return;
+      if(flags) Object.assign(state,flags);
+      const paths=row.ima_paths, query=row.ima_question, text=row.result;
+      const sources=flags?.configured?historyBooks({paths,session:flags.session}):[];
+      state.viewRecord=row.record_id;
+      push([{receipt:true,record:row.record_id,question:query,info:'提问 · '+query,text,
+        paths,scope:paths.join('、'),books:sources,citations:citations(text,sources,paths.length===1)}]);
+      if(!sources.length && paths.some(p=>/\.pdf$/i.test(p)) && !flags?.configured)
+        message('ima 直连暂不可用，已显示本机保存的问答和书目。',true);
+      else message();
+      main.scrollTop=0;
+    },'正在打开案件中的提问…');
+  }
 })();

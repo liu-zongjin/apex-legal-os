@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="/static/color-theme.js?v=10"></script>
+<link rel="stylesheet" href="/static/apex-design-tokens.css?v=4069aedb52d7d507">
+<title>司法短信 · Stella</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f7;color:#182f3a;font:16px/1.6 var(--apex-font-sans,system-ui)}
+main{max-width:36rem;padding:clamp(16px,5vw,36px);margin:auto}h1{font-size:25px;margin:4px 0}
+small{color:#486674}p{margin:10px 0}section,article{border-radius:18px;padding:18px;background:white;margin:16px 0}
+article{padding:14px;background:#f4f6f7}button,input,textarea{font:inherit;max-width:100%;border-radius:10px;padding:10px;border:1px solid #cad6dc}
+button{background:#921e24;color:white;cursor:pointer;min-height:44px;border:0;margin:6px 4px 4px 0}
+button:disabled{opacity:.6}button.secondary{color:#921e24;background:#f8eeef}textarea{width:100%;min-height:130px}input{width:100%}
+label{display:block;margin:8px 0}#status{color:#921e24;font-weight:600}#error{color:#9e4125}#address{overflow-wrap:anywhere}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #298bce;outline-offset:2px}
+input::file-selector-button{border:0;border-radius:7px;padding:7px 10px;background:#f8eeef;color:#921e24}
+@media(prefers-color-scheme:dark){body,article{background:#172025;color:#ecf4f4}section,input,textarea{background:#233036;color:#ecf4f4}small,#status{color:#a8dcd4}#error{color:#ffb39b}}
+</style>
+<script defer src="/phone-sms.js"></script>
+</head>
+<body><main>
+<small>Stella · 仅限局域网</small>
+<h1>司法短信</h1>
+<small id="address"></small>
+<p id="status" role="status">正在核对电脑…</p>
+<p id="error" role="alert"></p>
+<section id="pair" hidden>
+<p>请与电脑上的地址核对。仅授权发送司法通知，不会读取你的收件箱。</p>
+<button id="confirm">连接并发送测试通知</button>
+</section>
+<section id="send" hidden>
+<small id="device"></small>
+<p>一次可选 6 张，每张只保留一条完整通知。请先裁掉其他对话和验证码。</p>
+<input type="file" aria-label="选择司法通知截图" id="pictures" accept="image/jpeg,image/png,image/webp" multiple>
+<button id="preview">在电脑本地识别</button>
+<button id="add" class="secondary">录入文字</button>
+<div id="review"></div>
+</section>
+<section id="queue" hidden>
+<strong id="pending"></strong>
+<p>离线时保留已确认的文字。回到原网络后，请在此浏览器打开本页补发。请勿清除浏览器数据。</p>
+<button id="retry" class="secondary">重试投递</button>
+<button id="test" class="secondary">发送测试通知</button>
+</section>
+</main></body></html>

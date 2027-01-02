@@ -5,6 +5,7 @@ import datetime as dt
 import hashlib
 import hmac
 import ipaddress
+from itertools import combinations
 import json
 import mimetypes
 import os
@@ -20,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
 from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -83,6 +85,7 @@ from .judicial_judgment_reminders import (
 )
 from .judicial_message_outputs import JudicialMessageOutputs, default_destinations, refresh_saved_schedule
 from .judicial_sms_parsing import (
+    IPHONE_MESSAGE_WORDS,
     CATEGORY_RULES,
     _datetime_candidates,
     _norm,
@@ -227,6 +230,10 @@ def register_judicial_message_routes(
     callbacks: Dict[str, Callable[..., Any]],
 ) -> None:
     _ensure_schema(get_db)
+    from . import phone_sms
+    if hasattr(app, "state"):
+        app.state.save_phone_sms = lambda workspace, device, item, delivery=None: phone_sms.save(
+            get_db, workspace, device, item, delivery)
     outputs = JudicialMessageOutputs(get_db, callbacks)
     JUDICIAL_STAGING_DIR.mkdir(parents=True, exist_ok=True)
     scheduler: Dict[str, Any] = {"task": None, "scan_lock": None}
@@ -844,6 +851,35 @@ def register_judicial_message_routes(
 
     @app.get("/api/case-manager/judicial-messages/status")
     def message_status(): return health()
+
+    @app.get("/api/case-manager/judicial-messages/setup/iphone-switches")
+    def iphone_switches(request: Request):
+        require_local_matter_request(request)
+        if (request.scope.get('stella.phone') or request.headers.get('x-stella-desktop') != '1'
+                or request.headers.get('origin') not in (None, str(request.base_url).rstrip('/'))):
+            raise HTTPException(403, "仅限本机 Stella 操作。")
+        # Keep bodies inside SQLite. Don't recommend a subset based on
+        # messages already selected by that phone's own enabled switches.
+        checks = ','.join('instr(raw_body, ?) > 0' for _ in IPHONE_MESSAGE_WORDS)
+        with get_db() as conn:
+            rows = conn.execute(f"""SELECT {checks} FROM (
+                SELECT raw_body FROM case_manager_judicial_messages
+                WHERE is_deleted=0 AND workflow_status<>'ignored' AND raw_body<>''
+                  AND service NOT LIKE 'manual-iphone-shortcut%'
+                  AND service<>'manual-phone'
+                ORDER BY id DESC LIMIT 200)""", IPHONE_MESSAGE_WORDS).fetchall()
+        # At most 127 choices. Prefer the first rows in the editor on ties.
+        # If even one notice falls outside the hints, avoid recommending a subset.
+        matches = [frozenset(i for i, hit in enumerate(row) if hit) for row in rows]
+        positions = ()
+        if matches and all(matches):
+            indices = range(len(IPHONE_MESSAGE_WORDS))
+            positions = next(choice for size in range(1, len(indices) + 1)
+                             for choice in combinations(indices, size)
+                             if all(not hits.isdisjoint(choice) for hits in matches))
+        return JSONResponse({"total": len(matches), "matched": sum(map(bool, matches)),
+                             "positions": [i + 1 for i in positions]},
+                            headers={"Cache-Control": "private, no-store"})
 
     @app.post("/api/case-manager/judicial-messages/setup/{action}")
     def message_setup(action: str, request: Request):

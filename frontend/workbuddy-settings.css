@@ -1407,36 +1407,43 @@ main.workbuddy-page {
 #wb-guide h3 { overflow-wrap: anywhere; }
 #wb-journal .wb-record-toggle .wb-row-body :is(strong,small) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #wb-journal .wb-saved-row > .wb-compose-tools { justify-content:flex-end; }
-#wb-journal > .wb-saved-row:has(> :is(.wb-edit-draft,.wb-open-filing)) {
+#wb-journal .wb-journal-item > .wb-saved-row { position:relative; display:block; padding:0; border:0; }
+#wb-journal .wb-journal-item > .wb-saved-row:has(> :is(.wb-edit-draft,.wb-open-filing)) {
   display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0; align-items:center;
 }
 #wb-journal :is(.wb-edit-draft,.wb-open-filing) { margin-inline-end:var(--apex-space-3); }
 #wb-journal .wb-documents { grid-column:1/-1; min-width:0; padding:var(--apex-space-3); }
 #wb-journal .wb-documents > .wb-link { display:block; margin-left:auto; }
 @container wb-activity (max-width:680px) {
-  #wb-journal > .wb-saved-row:has(> :is(.wb-edit-draft,.wb-open-filing)) { grid-template-columns:minmax(0,1fr); }
+  #wb-journal .wb-journal-item > .wb-saved-row:has(> :is(.wb-edit-draft,.wb-open-filing)) { grid-template-columns:minmax(0,1fr); }
   #wb-journal :is(.wb-edit-draft,.wb-open-filing) { justify-self:end; margin-bottom:var(--apex-space-2); }
   #wb-journal .wb-saved-row > .wb-compose-tools { justify-content:flex-start; }
 }
-#wb-journal > .wb-saved-row:not(:has(> [aria-expanded=true]),.wb-sheet:not([hidden]) + .wb-saved-row)::before {
+#wb-journal .wb-journal-item:not(:has(> .wb-sheet:not([hidden]))) + .wb-journal-item > .wb-saved-row:not(:has(> [aria-expanded=true]))::before {
   content:''; position:absolute; top:0; inset-inline:var(--apex-space-4);
   border-top:1px solid var(--extension-line); pointer-events:none;
 }
-#wb-journal > .wb-saved-row:has(> [aria-expanded=true]) {
+#wb-journal .wb-journal-item > .wb-saved-row:has(> [aria-expanded=true]) {
   margin-top:var(--apex-space-2); background:var(--wb-selection);
   border-radius:var(--apex-radius-lg) var(--apex-radius-lg) 0 0;
   box-shadow:inset 0 1px var(--wb-outline),inset 1px 0 var(--wb-outline),inset -1px 0 var(--wb-outline);
+}
+/* Only inline conversations share a containing block with their heading. */
+#wb-journal .wb-journal-item > .wb-saved-row:has(+ .wb-sheet:not([hidden])) {
+  position:sticky; top:0; z-index:1;
+  background:linear-gradient(var(--wb-selection),var(--wb-selection)),var(--extension-surface);
+  border-bottom:1px solid var(--extension-line);
 }
 /* Join the live detail to its heading just like an expanded saved conversation.
    Keep it outside the journal's query container for viewport-wide fullscreen. */
 .wb-latest-only:has(.wb-task-row[aria-expanded=true]) + #wb-recent #wb-detail:not(.wb-focus) {
   border-top:0; border-top-left-radius:0; border-top-right-radius:0;
 }
-#wb-journal > .wb-saved-row:first-child:has(> [aria-expanded=true]) { margin-top:0; }
+#wb-journal .wb-journal-item:first-child > .wb-saved-row:has(> [aria-expanded=true]) { margin-top:0; }
 #wb-journal .wb-record-toggle[aria-expanded=true] .wb-row-symbol {
   background:var(--extension-surface); color:var(--kb-theme-ink);
 }
-#wb-journal > .wb-sheet:has(.wb-history-turns) {
+#wb-journal .wb-journal-item > .wb-sheet:has(.wb-history-turns) {
   margin:0 0 var(--apex-space-2); border:1px solid var(--wb-outline); border-top:0;
   border-radius:0 0 var(--apex-radius-lg) var(--apex-radius-lg);
   background:var(--extension-surface); box-shadow:var(--apex-shadow-sm);
@@ -1982,8 +1989,6 @@ main.workbuddy-page {
 }
 #wb-journal .wb-result {max-width:100%;overflow:auto;user-select:text;-webkit-user-select:text;}
 #wb-journal .wb-sheet p {white-space:pre-wrap;user-select:text;-webkit-user-select:text;}
-#wb-journal > .wb-saved-row { position:relative; display:block; padding:0; border:0; }
-#wb-journal > .wb-saved-row:first-child::before { display:none; }
 #wb-journal .wb-record-toggle { grid-template-columns: auto minmax(0,1fr) auto minmax(5em,max-content); }
 #wb-journal .wb-row-action {
   color: var(--kb-theme-ink); text-align: right; font-size: 13px; font-weight: 550;
@@ -1991,13 +1996,13 @@ main.workbuddy-page {
 #wb-journal .wb-record-toggle[data-state=pending] small { color: var(--kb-theme-ink); }
 #wb-journal .wb-saved-row > .wb-compose-tools { margin: 0 var(--apex-space-3) var(--apex-space-2); }
 #wb-journal .wb-sheet { margin-top: var(--apex-space-2); }
-#wb-journal > .wb-sheet:has(.wb-history-turns) {
+#wb-journal .wb-journal-item > .wb-sheet:has(.wb-history-turns) {
   padding: var(--apex-space-3) var(--apex-space-4) var(--apex-space-4);
 }
 #wb-journal .wb-record-toggle[aria-expanded=true] { border-radius: var(--apex-radius-lg) var(--apex-radius-lg) 0 0; }
 #wb-journal .wb-history-turns .cx-user { border-bottom-right-radius: var(--apex-space-1); }
 @container wb-activity (max-width: 680px) {
-  #wb-journal > .wb-sheet:has(.wb-history-turns) { padding: var(--apex-space-2); }
+  #wb-journal .wb-journal-item > .wb-sheet:has(.wb-history-turns) { padding: var(--apex-space-2); }
   #wb-journal .wb-record-toggle { grid-template-columns: minmax(0,1fr) auto; gap: var(--apex-space-1) var(--apex-space-2); }
   #wb-journal .wb-record-toggle .wb-row-symbol { display: none; }
   #wb-journal .wb-record-toggle time { grid-area: 2 / 1; }

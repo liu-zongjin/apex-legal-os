@@ -6,6 +6,7 @@ const root = path.resolve(__dirname, '..');
 const engine = process.env.CASE_FOLDER_ENGINE === 'webkit' ? webkit : chromium;
 const candidate = {name:'匿名案例新名称（需要核对）', path:'/匿名父目录/匿名案例新名称（需要核对）', device_id:'14', inode:'99', reason:'名称相近，请核对'};
 const cases = {
+  41: {bound:true,available:false,status:'replaced',real_path:'/匿名父目录/原案件',recovery:{parent_available:true,candidates:[]}},
   42: {bound:true, available:false, real_path:'/匿名父目录/匿名案例原名称', recovery:{parent_available:true,truncated:false,candidates:[candidate]}},
   43: {bound:true, available:true, real_path:'/新位置/自动恢复的新名称', recovery_notice:{token:'once',old_path:'/匿名父目录/原名称',new_path:'/新位置/自动恢复的新名称'}},
   44: {bound:true, available:false, real_path:'/匿名父目录/匿名案例原名称', recovery:{parent_available:true,truncated:false,candidates:[candidate]}},
@@ -39,6 +40,23 @@ async function checkCaseNavigation(page) {
     }))
   }));
   await page.locator('#caseAutomationPanel .case-folder-status').waitFor();
+  const browseFiles = page.locator('#caseAutomationPanel').getByRole('button',{name:'案件文件',exact:true});
+  await browseFiles.waitFor();
+  assert.deepEqual(await browseFiles.evaluate(button=>{
+    const saved=window.openCaseFiles;
+    let args;
+    try { window.openCaseFiles=(...values)=>args=values; button.click(); } finally { window.openCaseFiles=saved; }
+    return args;
+  }), [7,'甲方工程公司与乙方建设公司建设工程施工合同纠纷']);
+  const openFolder = page.locator('#caseAutomationPanel .case-folder-finder-btn');
+  assert.equal(await openFolder.innerText(), '在资源管理器中打开');
+  assert(await openFolder.evaluate(button => button.scrollWidth <= button.clientWidth + 1));
+  const [request] = await Promise.all([
+    page.waitForRequest('**/api/case-manager/cases/7/folder-binding/open'),
+    openFolder.click(),
+  ]);
+  assert.equal(request.method(), 'POST');
+  assert.equal(request.postData(), null);
   const nav = page.getByRole('navigation',{name:'案件详情分区'});
   const current = nav.locator('[aria-current="location"]');
   const body = page.locator('#drawerBody');
@@ -213,6 +231,7 @@ async function checkCaseNavigation(page) {
   const context = await browser.newContext({viewport:{width:1440,height:900}, serviceWorkers:'block', reducedMotion:'reduce'});
   await context.route('**/*', async route => {
     const url = new URL(route.request().url()), pathname = url.pathname;
+    if (pathname === '/api/platform-capabilities') return route.fulfill({json:{platform:'windows'}});
     if (pathname === '/case-manager') return route.fulfill({contentType:'text/html; charset=utf-8',body:fs.readFileSync(path.join(root,'frontend/case-manager.html'))});
     if (pathname.startsWith('/static/')) {
       const file = path.join(root,'frontend',pathname.slice(8));
@@ -248,14 +267,19 @@ async function checkCaseNavigation(page) {
   await page.goto('http://stella.test/case-manager', {waitUntil:'domcontentloaded'});
   await page.waitForFunction(() => window.__apexCaseManagerInteractive === true && typeof openCaseDetailDrawer === 'function');
   await page.waitForTimeout(500);
+  await page.evaluate(() => window.StellaPlatformReady);
   await checkCaseNavigation(page);
   const open = id => page.evaluate(id => openCaseDetailDrawer({id,title:'匿名案件',parties:[],case_numbers:[],todos:[],hearings:[],preservations:[],appeals:[],audit_logs:[]}), id);
-  await open(42);
   const panel = page.locator('#caseAutomationPanel');
+  await open(41);
+  await panel.getByText('原路径的文件夹标识已变化', {exact:false}).waitFor();
+  assert.equal(await panel.getByRole('button',{name:'确认绑定'}).count(),0);
+  assert(await panel.getByRole('button',{name:'手动选择文件夹'}).isVisible());
+  await open(42);
   await panel.getByText('以下文件夹可能是原来的案件文件夹', {exact:false}).waitFor();
   await page.waitForTimeout(700);
   assert.equal(await panel.locator('.case-folder-status').innerText(), '待确认');
-  assert.equal(await panel.getByRole('button',{name:'在 Finder 中打开'}).count(), 0);
+  assert.equal(await panel.locator('button[onclick^="openCaseFolder("]').count(), 0);
   for (const [width,height] of [[1440,900],[1024,768],[600,850]]) {
     await page.setViewportSize({width,height});
     await page.waitForTimeout(150);
@@ -294,6 +318,12 @@ async function checkCaseNavigation(page) {
   await series.getByRole('button',{name:'确认绑定'}).waitFor();
   await series.getByRole('button',{name:'确认绑定'}).click();
   await series.getByText('已连接').waitFor();
+  assert(await series.getByRole('button',{name:'在资源管理器中打开'}).isVisible());
+  await page.evaluate(async () => {
+    window.StellaPlatform = {platform:'darwin'};
+    await renderSeriesChildFolderPanel(44);
+  });
+  assert(await series.getByRole('button',{name:'在 Finder 中打开'}).isVisible());
   assert.equal(confirmations[1].id,44);
   assert.deepEqual(errors,[]);
   await browser.close();

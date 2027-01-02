@@ -11680,6 +11680,28 @@ html.dark-mode #content .jm-seg.glass-ready::after, body.dark-mode #content .jm-
   }
 }
 
+/* Linked ima questions share the article notes list and its keyboard actions. */
+.case-ima-note { position:relative; }
+.case-ima-note .case-research-entry-head { align-items:center; margin-bottom:var(--apex-space-2); }
+.case-ima-note .case-research-entry-head span {
+  padding:2px var(--apex-space-2); color:var(--case-accent-ink); background:var(--primary-weak);
+  border-radius:var(--apex-radius-sm); font-size:11px; font-weight:600;
+}
+.case-ima-note > strong, .case-ima-note > p {
+  display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; overflow-wrap:anywhere; -webkit-line-clamp:2;
+}
+.case-ima-note > strong { font-size:13px; line-height:1.55; -webkit-line-clamp:3; }
+.case-ima-note .case-ima-open { color:var(--case-accent-ink); font-weight:600; }
+.case-ima-open::after { content:""; position:absolute; inset:0; border-radius:var(--apex-radius-md); }
+.case-ima-open:focus-visible::after { outline:2px solid var(--case-accent-ink); }
+.case-ima-open + button { position:relative; }
+.case-ima-note:hover { border-color:color-mix(in srgb,var(--case-accent-ink) 25%,var(--border)); }
+#caseImaReader {
+  box-sizing:border-box; width:100vw; height:100dvh; max-width:none; max-height:none;
+  margin:0; padding:0; border:0; background:var(--panel); overflow:hidden;
+}
+#caseImaReader iframe { display:block; width:100%; height:100%; border:0; }
+
 /* 案件信息列表 */
 .case-list-table-wrap {
   --case-list-secondary: color-mix(in srgb, var(--muted) 74%, var(--text));

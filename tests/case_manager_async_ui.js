@@ -70,6 +70,36 @@ function setup(tab = 'todos') {
 }
 
 const tests = {
+  async 'arrival coalesces notices and waits for selections and in-flight edits'() {
+    const {context, state, requests} = setup('judicialMessages');
+    const jm = state.judicialMessages = {page: 1, pageSize: 50, selectedIds: [3], q:'模拟'};
+    const timers = [], renders = [];
+    Object.assign(context, {
+      JM_API:'/sms', document:{hidden:false, querySelector:()=>null}, window:{}, $:()=>null,
+      setTimeout:fn=>timers.push(fn), renderJudicialMessages:keep=>renders.push(keep),
+    });
+    state.editing = null;
+    context.scheduleJudicialArrival();
+    context.scheduleJudicialArrival();
+    assert.equal(timers.length,1);
+    timers.shift()();
+    assert.equal(requests.length,0);
+    jm.selectedIds = [];
+    timers.shift()();
+    assert.equal(new URL(requests[1].url,'http://localhost').searchParams.get('q'),'模拟');
+    state.editing = {mode:'import'};
+    requests[0].resolve({new_count:1});
+    requests[1].resolve({items:[{id:4}],total:1});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(renders,[]);
+    state.editing = null;
+    timers.shift()();
+    requests[2].resolve({new_count:2});
+    requests[3].resolve({items:[{id:5},{id:4}],total:2});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(renders,[true]);
+    assert.equal(jm.items[0].id,5);
+  },
   async 'the latest SMS filter wins over slower results and errors'() {
     const {context, state, requests, messages} = setup('judicialMessages');
     const jm = state.judicialMessages = {page: 1, pageSize: 50, status: 'pending'};

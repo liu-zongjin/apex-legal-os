@@ -20,6 +20,23 @@ def has_opener():
     return sys.platform == 'win32' or bool(shutil.which('open'))
 
 
+def _windows_shell_path(path: str) -> str:
+    """Explorer may reject the extended path returned for a mapped drive."""
+    if not path.startswith('\\\\?\\'):
+        return path
+    tail = path[4:]
+    if tail[:4].upper() == 'UNC\\':
+        candidate = '\\\\' + tail[4:]
+    elif len(tail) >= 3 and tail[0].isascii() and tail[0].isalpha() and tail[1:3] == ':\\':
+        candidate = tail
+    else:
+        raise OSError('无法用资源管理器打开此设备路径')
+    # Win32 normalization (e.g. trailing periods) must not select a different item.
+    if candidate.startswith(('\\\\.\\', '\\\\?\\')) or not os.path.samefile(path, candidate):
+        raise OSError('无法确认资源管理器中的目标位置')
+    return candidate
+
+
 def run(command, **kwargs):
     if sys.platform != 'win32' or not command or command[0] not in ('open', 'osascript'):
         return subprocess.run(command, **kwargs)
@@ -27,7 +44,7 @@ def run(command, **kwargs):
         args = [p for p in command[1:] if p not in ('--', '-R')]
         if len(args) != 1:
             raise OSError('不支持的文件操作')
-        path = str(Path(args[0]).resolve(strict=True))
+        path = _windows_shell_path(str(Path(args[0]).resolve(strict=True)))
         if '-R' in command:
             return subprocess.run(['explorer.exe', '/select,' + path], creationflags=0x08000000, **kwargs)
         os.startfile(path)

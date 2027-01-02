@@ -1815,7 +1815,9 @@
       const state = current;
       const source = active(state)?.document.sources?.find(item => item.id === id);
       if (!source || source.verified===false && !source.bound) return;
-      const path = reviewSource?.preview_path || source.path;
+      let path = reviewSource?.preview_path || source.path;
+      const diagram = active(state);
+      const recordedAt = Date.parse(diagram.source_times?.[id] || diagram.updated_at);
       const versionState = reviewSource?.version_state;
       if (options.openSource) return options.openSource(path,source.locator);
       const dialog = get('dialog');
@@ -1910,9 +1912,16 @@
         body.textContent = '原件缺失或不可读取。请核对上方保留的引句。';
         return;
       }
-      // A known PDF can start locating the quote while the original is being checked.
-      const earlyLocation = hasQuote && /\.pdf$/i.test(path) ? locatePdf().catch(() => null) : null;
       try {
+        if (Number.isFinite(recordedAt) && recordedAt > 0) {
+          const currentSource = await request(sourceEndpoint + '/citation-location', 'POST',
+            {path:source.path, recorded_at_ms:recordedAt}, controller.signal);
+          if (!activePreview()) return;
+          if (!currentSource.current_path) throw new Error('无法核对图稿引文原件的位置');
+          path = currentSource.current_path;
+          dialog.querySelector('h3').textContent = fileName(path);
+        }
+        const earlyLocation = hasQuote && /\.pdf$/i.test(path) ? locatePdf().catch(() => null) : null;
         let result;
         if (/\.docx$/i.test(path)) {
           try {

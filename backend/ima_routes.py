@@ -227,6 +227,123 @@ def _page(n):
     return n
 
 
+def _page_meta(view):
+    meta = {k: view[k] for k in ("page", "total", "printed", "ocr", "matched", "warning")}
+    meta["highlights"] = view["highlights"][:32]
+    return meta
+
+
+class _ReaderPages:
+    """Short, absolute lifetime for authorized raster pages. No URL, raw PDF, OCR text or query."""
+    limit = 24 * 1024 * 1024
+    ttl = 300
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pages = OrderedDict()
+        self.generation = 0
+        self.timer = None
+
+    @staticmethod
+    def key(owner, ref, numbering, page, query):
+        return owner, ref, numbering, page, hashlib.sha256(query.encode()).digest() if query else None
+
+    def clear(self, book=None):
+        with self.lock:
+            self.generation += 1  # a late render must not undo a clear
+            for key in list(self.pages):
+                if book is None or key[:2] == book:
+                    del self.pages[key]
+            if not self.pages and self.timer:
+                self.timer.cancel()
+                self.timer = None
+
+    def _purge(self):
+        now = time.monotonic()
+        for key, entry in list(self.pages.items()):
+            if entry["until"] <= now:
+                del self.pages[key]
+        if self.pages and self.timer is None:
+            delay = min(e["until"] for e in self.pages.values()) - now
+            self.timer = threading.Timer(delay, self._expire)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def _expire(self):
+        with self.lock:
+            if self.timer is threading.current_thread():
+                self.timer = None
+                self._purge()
+
+    def get(self, key):
+        with self.lock:
+            self._purge()
+            entry = self.pages.get(key)
+            if entry:
+                self.pages.move_to_end(key)
+            elif key[4] is None:
+                # Back/forward may show the identical raster, never another
+                # citation's mark or a corrected print-to-PDF mapping.
+                for other, hit in reversed(self.pages.items()):
+                    v = hit["view"]
+                    same_page = (v["page"] == key[3] if key[2] == "pdf"
+                                 else other[2:4] == key[2:4] and v["printed"] == str(key[3]))
+                    if other[:2] == key[:2] and same_page:
+                        entry = dict(hit, view=dict(v, highlights=[], warning="", pending=False,
+                                                   ocr=False, matched=False))
+                        break
+            return self.generation, entry
+
+    def put(self, key, generation, view):
+        version = hashlib.sha256(repr(view.get("version")).encode()).digest()
+        rows = []
+        other = view.get("companion")
+        if other:
+            rows.append((self.key(*key[:2], "pdf", other["page"], ""), other))
+        rows.append((key, view))
+        with self.lock:
+            if generation != self.generation:
+                return None
+            for k, entry in list(self.pages.items()):
+                if k[:2] == key[:2] and entry["version"] != version:
+                    del self.pages[k]
+            for k, v in rows:
+                if len(v["image"]) > self.limit:
+                    continue
+                # Keep only fields needed to display the page and finish a pending match.
+                clean = dict(_page_meta(v), image=v["image"], pending=bool(v.get("pending")),
+                             footer=v.get("footer", ""))
+                self.pages[k] = dict(view=clean, version=version, stamp=secrets.token_hex(16),
+                                     until=time.monotonic() + self.ttl)
+                self.pages.move_to_end(k)
+            while len(self.pages) > 16 or sum(len(e["view"]["image"]) for e in self.pages.values()) > self.limit:
+                self.pages.popitem(last=False)
+            self._purge()
+            return self.pages.get(key)
+
+    def complete(self, key, entry, result):
+        with self.lock:
+            self._purge()
+            if self.pages.get(key) is not entry:
+                return False
+            # Replace, rather than mutate a result under a concurrent page read.
+            self.pages[key] = dict(entry, view=dict(_page_meta(result), image=entry["view"]["image"]))
+            return True
+
+
+def _page_response(view, entry=None, cached=False):
+    meta = _page_meta(view)
+    if cached:
+        meta["cached"] = True
+    if view.get("pending"):
+        if entry:
+            meta["pending"] = entry["stamp"]
+        else:
+            meta["warning"] += "本次未完成 OCR，请核对原页。"
+    return Response(view["image"], media_type="image/png", headers={
+        **_HEADERS, "X-Stella-Page": json.dumps(meta, separators=(",", ":"))})
+
+
 class _Shelf:
     """Only previously listed objects can reach file and native operations."""
 
@@ -310,6 +427,8 @@ def register(router, local_port, read_grant):
     verified = None
     session_key = secrets.token_bytes(32)
     pdf_busy = threading.Lock()
+    pages = _ReaderPages()
+    ocr_busy = threading.BoundedSemaphore(2)
     native_busy = threading.Lock()
     catalog_busy = threading.BoundedSemaphore(2)
     hints_busy = threading.Lock()
@@ -386,6 +505,7 @@ def register(router, local_port, read_grant):
             revision += 1
             verified = None
             keywords.clear()
+            pages.clear()
             with shelf.lock:
                 shelf.refs.clear()
                 shelf.receipts.clear()
@@ -577,6 +697,7 @@ def register(router, local_port, read_grant):
                 options = preferences.save(changes)
                 if not options["cache"]:
                     keywords.clear()
+                    pages.clear()
                 return {"preferences": options}
             if operation == "favorite":
                 library = selected(("library",))
@@ -589,6 +710,7 @@ def register(router, local_port, read_grant):
             if operation == "clear-cache":
                 before_save()
                 keywords.clear()
+                pages.clear()
                 return {"cleared": True}
             if operation in ("libraries", "browse", "search"):
                 return listing()
@@ -598,7 +720,7 @@ def register(router, local_port, read_grant):
                 return title_hints()
             if operation in ("remember-books", "recall-books"):
                 return receipt_books()
-            if operation in ("preview", "read-page", "verify", "prefill", "goto", "capture"):
+            if operation in ("preview", "read-page", "read-marks", "verify", "prefill", "goto", "capture"):
                 item = selected(("file",))
                 if not item["pdf"]:
                     raise HTTPException(422, "请先选择一本 PDF。")
@@ -619,8 +741,9 @@ def register(router, local_port, read_grant):
                     return dict(native.prefill(item["title"], question), proof=proof)
                 finally:
                     native_busy.release()
-            if operation not in ("verify", "preview", "read-page"):
+            if operation not in ("verify", "preview", "read-page", "read-marks"):
                 raise HTTPException(404, "没有这项 ima 操作。")
+            progressive = False
             if operation == "verify":
                 start, end = _page(data.get("start")), _page(data.get("end"))
                 numbering, match = data.get("numbering"), data.get("match")
@@ -629,13 +752,39 @@ def register(router, local_port, read_grant):
                     raise HTTPException(422, "请选择匹配方式和连续的 1 至 10 页。")
             else:
                 page = _page(data.get("page"))
-                if operation == "read-page":
+                if operation in ("read-page", "read-marks"):
                     numbering = data.get("numbering", "pdf")
                     query = _text(data.get("query", ""), 256, True)
                     if numbering not in ("print", "pdf"):
                         raise HTTPException(422, "请选择 PDF 页序或印刷页。")
-            if not item["media"] or not pdf_busy.acquire(False):
-                raise HTTPException(409, "原件暂不可用或正在核对其他书页，请稍后再试。")
+                    key = pages.key(owner, data["ref"], numbering, page, query)
+                    progressive = data.get("progressive") is True and preferences.read()["cache"]
+                    if progressive and operation == "read-page" and data.get("refresh") is True:
+                        pages.clear(key[:2])
+                    generation, entry = pages.get(key) if progressive else (None, None)
+                    if operation == "read-marks":
+                        if not entry or entry["stamp"] != data.get("stamp"):
+                            raise HTTPException(410, "书页已过期，请重新读取原文。")
+                        if not entry["view"].get("pending"):
+                            return _page_meta(entry["view"])
+                        if not ocr_busy.acquire(False):
+                            raise HTTPException(429, "文字识别正在忙，请直接核对原页。")
+                        try:
+                            result = pdf.finish_marks(entry["view"], query)
+                            before_save()
+                            selected(("file",))
+                            if not pages.complete(key, entry, result):
+                                raise HTTPException(410, "书页已更新，请重新读取原文。")
+                            return _page_meta(result)
+                        finally:
+                            ocr_busy.release()
+                    if entry:
+                        return _page_response(entry["view"], entry, cached=True)
+            if not item["media"]:
+                raise HTTPException(409, "原件暂不可用。")
+            if not pdf_busy.acquire(False):
+                raise HTTPException(429 if operation == "read-page" and progressive else 409,
+                                    "正在核对其他书页，请稍后再试。")
             try:
                 media = client.media(item["media"])
                 if stopped.is_set() or account() != owner:
@@ -644,11 +793,13 @@ def register(router, local_port, read_grant):
                 if operation == "preview":
                     return Response(pdf.preview(media, page, stopped.is_set), media_type="image/png", headers=_HEADERS)
                 if operation == "read-page":
-                    view = pdf.reader_page(media, page, numbering, query, stopped.is_set)
-                    meta = {k: view[k] for k in ("page", "total", "printed", "ocr", "matched", "warning")}
-                    meta["highlights"] = view["highlights"][:32]
-                    return Response(view["image"], media_type="image/png", headers={
-                        **_HEADERS, "X-Stella-Page": json.dumps(meta, separators=(",", ":"))})
+                    options = {"defer_ocr": True} if progressive else {}
+                    view = pdf.reader_page(media, page, numbering, query, stopped.is_set, **options)
+                    if progressive and preferences.read()["cache"]:
+                        before_save()
+                        selected(("file",))
+                        entry = pages.put(key, generation, view)
+                    return _page_response(view, entry)
                 return pdf.verify(media, start, end, numbering, query, match, stopped.is_set)
             finally:
                 pdf_busy.release()
@@ -658,7 +809,7 @@ def register(router, local_port, read_grant):
                 result = run()
             if account() != owner:
                 raise HTTPException(409, "账号已变化，结果未带入。")
-            if operation in ("verify", "preview", "read-page"):
+            if operation in ("verify", "preview", "read-page", "read-marks"):
                 selected(("file",))
             if operation == "libraries":
                 verified = (owner[-1], time.monotonic() + 300)
@@ -667,6 +818,9 @@ def register(router, local_port, read_grant):
             if exc.code in ("auth", "missing") and operation != "configure":
                 verified = None
                 keywords.clear()
+                pages.clear()
+            elif exc.code in ("restricted", "changed"):
+                pages.clear()
             error = {"detail": str(exc), "code": exc.code}
             if exc.code == "quota":
                 error["subscriptionPaused"] = keywords.pause_day(owner[-1])
@@ -674,6 +828,8 @@ def register(router, local_port, read_grant):
                                 status_code={"auth": 401, "restricted": 403, "changed": 409, "query": 422,
                                              "rate_limit": 429, "quota": 429}.get(exc.code, 502))
         except (pdf.PdfError, native.NativeError) as exc:
+            if operation in ("verify", "preview", "read-page"):
+                pages.clear((owner, data.get("ref")))
             raise HTTPException(422, str(exc), headers=_HEADERS) from None
 
     @router.post("/api/ima/{operation}")

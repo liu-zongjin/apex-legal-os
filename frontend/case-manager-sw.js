@@ -27,11 +27,11 @@ const SHELL_URLS = [
   '/static/dot-grid-loader.css?v=2',
   '/static/dot-grid-loader.js?v=3',
   '/static/case-intake-applying.css?v=2',
-  '/static/case-manager.css?v=677&rev=6be11be69732c6ea',
+  '/static/case-manager.css?v=677&rev=3a7cae24617d39c4',
   '/static/apex-reorder.css?v=d7a2fa910630102f',
   '/static/apex-reorder.js?v=bdfdd42548991657',
   '/static/series-table-advanced.js?v=404',
-  '/static/case-manager.js?v=677&rev=e312b6d518a14b23',
+  '/static/case-manager.js?v=677&rev=a182e141042b6e75',
   '/static/case-intake.js?v=22&rev=b5d69a3208d94673',
   '/static/apex-downloads.js?v=658707e71fc0ce71',
   '/static/apex-downloads.css?v=1',
@@ -88,14 +88,14 @@ const HOME_RESOURCES = [
   '/static/task-pin-settings.js?v=fbbbb4aeda6fdfc0',
   '/static/task-model-settings.js?v=e61f11db84bd3446',
   '/static/task-pleading-settings.js?v=835416839ed80e0f',
-  '/static/task-center-settings.js?v=1f61159f3f6bd3a9',
-  '/static/workbuddy-settings.css?v=ff799e0b54e3c5ce',
+  '/static/task-center-settings.js?v=2659a7bbcb9bc1a1',
+  '/static/workbuddy-settings.css?v=3fc0126b7b3e781f',
   '/static/workbuddy-guide.js?v=86130897956aceb3',
   '/static/task-workspace-pins.js?v=52209435d6bbe3e0',
-  '/static/workbuddy-quick.js?v=747250603da656ec',
+  '/static/workbuddy-quick.js?v=97ca84d97aebf47f',
   '/static/case-question-presets.js?v=e9eeeb45bf937725',
-  '/static/task-case-picker.js?v=6c6e080e6c2f425f',
-  '/static/task-workspace.js?v=4b5ff0a150b597a7',
+  '/static/task-case-picker.js?v=68e5f234b31f7718',
+  '/static/task-workspace.js?v=683621fdcf942199',
   '/static/task-progress.css?v=cd738ea81ae89c7a',
   '/static/task-progress.js?v=f54f8eb905f7d38a',
   '/static/filing-review.js?v=d93d8b66e7e70c98',
@@ -103,26 +103,26 @@ const HOME_RESOURCES = [
   '/static/pleading-composer.css?v=2a7dacad8ac00626',
   '/static/pleading-goals.js?v=6c741bd01ea60a8d',
   '/static/pleading-composer.js?v=61b43f914074103e',
-  '/static/workbuddy-tasks.js?v=c5407ad21a0f123b',
-  '/static/workbuddy-settings.js?v=2d8f739f3a5d3081',
+  '/static/workbuddy-tasks.js?v=ae0aef46c1315b17',
+  '/static/workbuddy-settings.js?v=79f64bbdab89ad7c',
   '/static/workbuddy-entry.css?v=1ae5a31c86bdeea4',
-  '/static/workbuddy-entry.js?v=c31fcd1f7db47004',
+  '/static/workbuddy-entry.js?v=b49a0028e03c6988',
   '/static/workbuddy-brand.png',
   '/static/codex-brand.png',
   '/static/kimi-brand.png',
   '/static/harness-brand.png',
   '/static/harness-tasks.js?v=1fccee8de522f46f',
   '/static/pleading-plan.js?v=cb435ae9e663e4ac',
-  '/static/ai-task-center.js?v=d273b79babc6d772',
+  '/static/ai-task-center.js?v=d2048b62306fc592',
   '/static/apex-system-messages.js?v=9865915b2df3e295',
   '/static/apex-system-messages.css?v=20270102entry',
   '/static/apex-appearance.js?v=2026102003',
   '/static/apex-appearance.js?v=20261203contract-review',
   '/static/apex-appearance.css?v=2026102003',
   '/static/apex-design-tokens.css?v=4069aedb52d7d507',
-  '/static/apex-feature-loader.js?v=dc8ea47c0f303b73',
+  '/static/apex-feature-loader.js?v=de49ecfeee181c63',
   '/static/ask-reasoning-slider.js?v=20261217depth1',
-  '/static/app-bootstrap.js?v=f6ea9437c72ef698',
+  '/static/app-bootstrap.js?v=9cd627a35505af02',
   '/static/search-shortcut.js?v=2',
   '/static/work-sidebar.css?v=e617003a5e90e9c2',
   '/static/work-sidebar.js?v=a0987d176c03d162',
@@ -136,7 +136,7 @@ const HOME_RESOURCES = [
   '/static/task-result-storage.js?v=2ca07403d779c1a2',
   '/static/task-result-storage.css?v=93990a13de926ee1',
   '/static/judicial-delivery-settings.js?v=1',
-  '/static/stella-welcome.js?v=f53e042579c0490c',
+  '/static/stella-welcome.js?v=488df35841147b72',
   '/static/stella-welcome.css?v=92af364dbab4777d',
   '/static/welcome-videos/book.mp4?v=2',
   '/static/welcome-videos/contacts.mp4?v=2',
@@ -156,7 +156,7 @@ const HOME_RESOURCES = [
   '/static/native-overlay-stability.js?v=99cb66cf8ca755e7',
   '/static/article-tables.js?v=2026102801',
   '/static/article-tables.css?v=2026102801',
-  '/static/app-ai-lazy.js?v=812479516573773c',
+  '/static/app-ai-lazy.js?v=a2b62ac0f38ac79f',
   '/static/style.min.css?v=31a7341f4dcd7681',
   '/static/summary-generation-glow.css?v=1',
   '/static/summary-generation-glow.js?v=1',
@@ -309,20 +309,25 @@ async function caseManagerNavigation(event) {
     return Response.redirect(new URL('/?workspace=cases', location.origin).href, 302);
   }
   const cached = await findVerifiedShell();
-  if (cached) {
+  // A Windows source update can change the JS revision without changing the
+  // offline shell version. The first case tab must use the running local build.
+  const localWindowsFrame = event.request.destination === 'iframe'
+    && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+    && /^win/i.test(self.navigator?.userAgentData?.platform || self.navigator?.platform || '');
+  if (cached && !localWindowsFrame) {
     event.waitUntil(refreshCurrentShell().catch(() => undefined));
     return cached;
   }
   try {
     const response = await fetchWithTimeout(new Request(SHELL_URL, {
       cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'text/html' },
-    }), 1500);
+    }), cached ? 500 : 1500);
     assertValidShellResponse(SHELL_URL, response);
-    const cache = await caches.open(CACHE_NAME);
-    await cache.put(SHELL_URL, response.clone());
+    const copy = response.clone();
+    event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(SHELL_URL, copy)).catch(() => undefined));
     return response;
   } catch (_) {
-    return offlineFallback();
+    return cached || offlineFallback();
   }
 }
 

@@ -433,6 +433,35 @@ class CaseAutomationTests(unittest.TestCase):
 
         return JsonRequest()
 
+    def test_open_case_folder_uses_current_binding_and_blocks_unbound_cases(self):
+        app = self._route_app()
+        register_case_automation_routes(app, self.get_db)
+        open_folder = app.routes[("POST", "/api/case-manager/cases/{case_id}/folder-binding/open")]
+        with patch("backend.case_automation.has_opener", return_value=True), \
+                patch("backend.case_automation.run_desktop") as launch:
+            self.assertEqual(open_folder(1), {"ok": True})
+            with self.assertRaises(HTTPException) as caught:
+                open_folder(999)
+            self.assertEqual(caught.exception.status_code, 409)
+            launch.assert_called_once_with(["open", str(self.case_folder.resolve())], check=True)
+
+    def test_open_case_folder_reports_shared_folder_error_without_path(self):
+        app = self._route_app()
+        register_case_automation_routes(app, self.get_db)
+        open_folder = app.routes[("POST", "/api/case-manager/cases/{case_id}/folder-binding/open")]
+        binding = {"real_path": r"\\?\UNC\mac\Home\private-case"}
+        for error, status, hint in ((FileNotFoundError("private-case"), 409, "共享文件夹"),
+                                    (PermissionError("private-case"), 403, "访问权限")):
+            with self.subTest(status=status), patch("backend.case_automation.has_opener", return_value=True), \
+                    patch("backend.case_automation.get_folder_binding", return_value=binding) as lookup, \
+                    patch("backend.case_automation.run_desktop", side_effect=error):
+                with self.assertRaises(HTTPException) as caught:
+                    open_folder(1)
+                lookup.assert_called_once_with(self.get_db, 1, required=True)
+                self.assertEqual(caught.exception.status_code, status)
+                self.assertIn(hint, caught.exception.detail)
+                self.assertNotIn("private-case", caught.exception.detail)
+
     def test_series_child_folder_is_created_and_bound_inside_series_folder(self):
         self._seed_series_cases()
         app = self._route_app()

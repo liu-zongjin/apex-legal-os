@@ -74,6 +74,42 @@ class JudicialSetupBrowser(unittest.TestCase):
             page.locator("#jmSetup").wait_for()
         return page
 
+    def test_windows_shows_new_phone_notice_without_refresh_or_manual_upload(self):
+        page = self.browser.new_page(locale='zh-CN', service_workers='block', reduced_motion='reduce')
+        self.addCleanup(page.close)
+        page.set_default_timeout(6000)
+        page.on('pageerror', lambda error: self.errors.append(str(error)))
+        page.route("**/*", self.serve)
+        page.route("**/api/platform-capabilities", lambda r: r.fulfill(json={
+            'platform':'windows','judicial_message_input':'manual'}))
+        rows = []
+        replies = []
+        def phone_updates(route):
+            if not replies:
+                replies.append('baseline')
+                return route.fulfill(json={'enabled':True,'areas':[],'revision':'local:0'})
+            if len(replies) == 1:
+                replies.append(route)
+                return
+            return route.fulfill(json={'enabled':True,'areas':[],'revision':'local:1'})
+        page.route("**/api/phone-sync/changes*", phone_updates)
+        page.route("**/api/case-manager/judicial-messages?*", lambda r: r.fulfill(json={
+            'items':rows,'total':len(rows)}))
+        page.goto("http://localhost:9876/case-manager?tab=judicialMessages")
+        page.get_by_role('button',name='连接手机收司法短信',exact=True).wait_for()
+        self.assertIn('iPhone 用自带的「快捷指令」', page.locator('.jm-status-strip').inner_text())
+        page.add_script_tag(path=str(FRONTEND/'phone-sync-refresh.js'))
+        for _ in range(40):
+            if len(replies) > 1:
+                break
+            page.wait_for_timeout(50)
+        self.assertEqual(len(replies),2)
+        rows.append(dict(id=42,service='manual-phone',sender='12368',received_at='',is_new=1,
+                         workflow_status='pending',raw_body_preview='【模拟法院】开庭通知，自动到达'))
+        replies[1].fulfill(json={'enabled':True,'areas':['judicial'],'revision':'local:1'})
+        page.locator('.jm-card.is-new').get_by_text('【模拟法院】开庭通知，自动到达').wait_for()
+        self.assertEqual(self.writes,[])
+
     def test_windows_manual_import_after_late_platform_reply_and_rerender(self):
         self.settings = {"enabled": True, "poll_interval_seconds": 300, "backfill_days": 90}
         page = self.browser.new_page(locale="zh-CN", service_workers="block", reduced_motion="reduce")
@@ -129,6 +165,61 @@ class JudicialSetupBrowser(unittest.TestCase):
         expect(page.locator("#stella-welcome")).to_be_hidden()
         expect(frame.locator("#jmSetupPrimary")).to_have_text("打开设置并找到程序")
         self.assertEqual(self.writes, [])
+
+    def test_mac_automatic_setup_requires_one_explicit_enable_and_no_extra_scan(self):
+        from playwright.sync_api import expect
+
+        page = self.visit(setup=False)
+        health = self.status()
+        health.update(ai_ready=True, automation={"sms_write": True, "sms_downloads": True})
+        health["settings"].update(enabled=0, ai_enabled=True, poll_interval_seconds=420, backfill_days=30)
+        page.route("**/judicial-messages/status", lambda r: r.fulfill(json=health))
+        page.evaluate("openJudicialSyncGuide()")
+        primary = page.locator("#jmSetupPrimary")
+        expect(primary).to_have_text("打开设置并找到程序")
+        health.update(source_status="ready", permission_granted=True)
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(primary).to_have_text("开启自动收件")
+        guide = page.locator("#jmSetup")
+        for words in ("7 分钟", "30 天", "AI 模型", "签收回执", "无需在 iPhone 上设置快捷指令"):
+            self.assertIn(words, guide.inner_text())
+        expect(page.locator("#jmSetupPage button:visible")).to_have_count(0)
+        self.assertEqual(self.writes, [])
+        def enable(route):
+            self.writes.append((route.request.method, "/setup/enable"))
+            health["settings"]["enabled"] = 1
+            return route.fulfill(json={"ok": True})
+        page.route("**/setup/enable", enable)
+        with page.expect_request("**/setup/enable"):
+            primary.click()
+        expect(primary).to_have_text("查看司法短信")
+        expect(guide.locator("h3")).to_have_text("已开启自动收件")
+        primary.click()
+        expect(guide).to_be_hidden()
+        expect(page.locator(".jm-list .empty")).to_contain_text("自动收件已开启")
+        expect(page.locator("#jmStartSetup")).to_have_count(0)
+        page.evaluate("openJudicialSyncGuide()")
+        expect(primary).to_have_text("查看司法短信")
+        self.assertEqual(self.writes, [("POST", "/setup/enable")])
+
+    def test_mac_automatic_setup_never_guesses_confirmation_or_silently_enables(self):
+        from playwright.sync_api import expect
+
+        page = self.visit(setup=False)
+        health = self.status()
+        health.update(source_status="ready", permission_granted=True)
+        health["settings"]["enabled"] = 0
+        page.route("**/judicial-messages/status", lambda r: r.fulfill(json=health))
+        page.route("**/setup/enable", lambda r: r.fulfill(json={"ok": False}))
+        page.evaluate("openJudicialSyncGuide()")
+        primary = page.locator("#jmSetupPrimary")
+        primary.click()
+        expect(page.locator("#jmSetupStatus")).to_contain_text("没有确认开启成功")
+        expect(primary).to_have_text("开启自动收件")
+        page.locator("#jmMoreActions summary").click()
+        page.get_by_role("button", name="只扫描这一次").click()
+        expect(primary).to_have_text("返回短信列表")
+        self.assertEqual(self.writes, [("POST", "/scan")])
 
     def test_rechecks_do_not_start_a_scan(self):
         from playwright.sync_api import expect

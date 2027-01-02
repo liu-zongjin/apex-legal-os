@@ -8,6 +8,7 @@ import queue
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -32,7 +33,21 @@ def desktop_path():
     return Path(path.value)
 
 
-def channel_ready():
+def channel_ready(progress=None):
+    for delay in (2, 5, 10, 0):
+        try:
+            return _channel_ready()
+        except ssl.SSLCertVerificationError:
+            raise
+        except (OSError, http.client.HTTPException):
+            if not delay:
+                raise
+            if progress:
+                progress(1, f'连接中断，{delay} 秒后自动重试，请保留安装窗口。')
+            time.sleep(delay)
+
+
+def _channel_ready():
     # A negative preflight only. No executable or authorization comes from this reply.
     connection = http.client.HTTPSConnection('gitee.com', timeout=8)
     try:
@@ -215,7 +230,7 @@ class Installation:
                 return 'space', '可用空间不足 2 GB，解压时可能不够用。可点「查看存储」先整理，或继续安装。'
             message = '连不上下载服务，请确认电脑联网后重试。'
             progress(1, '正在确认国内下载服务是否就绪。')
-            if not channel_ready():
+            if not channel_ready(progress):
                 return 'stop', '下载服务还未提供可安装的版本，请等待官网更新。已有资料和程序不受影响。'
             from source_first_tools import ensure_git
             import source_routes
@@ -231,7 +246,8 @@ class Installation:
                     root, previous = self.versions / ('candidate-' + uuid.uuid4().hex), None
                 self.resume = None
                 try:
-                    revision = source_routes.bootstrap(root, git, resume_revision=previous)
+                    revision = source_routes.bootstrap(root, git, resume_revision=previous,
+                                                       progress=lambda text: progress(3, text))
                 except source_routes.Unavailable:
                     return 'retry', message
             self.resume = (root, revision)

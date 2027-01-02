@@ -2,10 +2,181 @@
   "schema_version": 1,
   "capabilities": [
     {
+      "id": "case-folder-organizer",
+      "kind": "service",
+      "source": [
+        "backend/folder_organizer.py",
+        "backend/folder_organizer_io.py",
+        "backend/folder_organizer_plan.py",
+        "backend/folder_organizer_classification.py",
+        "backend/folder_organizer_party.py",
+        "backend/folder_organizer_store.py",
+        "backend/folder_organizer_filing.py",
+        "backend/folder_organizer_routing.py",
+        "backend/folder_organizer_context.py",
+        "backend/folder_organizer_images.py",
+        "backend/folder_organizer_views.py",
+        "backend/folder_organizer_facets.py",
+        "backend/task_organizer.py",
+        "frontend/case-organizer-entry.js",
+        "frontend/app-source/legal-tools.js",
+        "frontend/case-directory.js",
+        "frontend/case-file-scroll.js",
+        "frontend/case-organizer.js",
+        "frontend/case-organizer-reader.js",
+        "frontend/case-file-views.js",
+        "frontend/organizer-agents.js"
+      ],
+      "data_source": [
+        "case_manager_folder_bindings",
+        "folder_organizer_drafts",
+        "folder_organizer_choices",
+        "folder_organizer_batches",
+        "folder_organizer_operations",
+        "folder_organizer_views",
+        "case_manager_folder_path_changes",
+        "case_manager_parties",
+        "case_manager_hearings",
+        "case_manager_files"
+      ],
+      "consumers": [
+        "frontend/case-organizer.html",
+        "frontend/case-files.html",
+        "frontend/case-workflows.html",
+        "frontend/workbuddy-manager.html",
+        "frontend/case-manager/case-folders.js",
+        "backend/workbuddy_connector.py",
+        "backend/workbuddy_tasks.py",
+        "backend/codex_tasks.py",
+        "backend/workbuddy_quick.py",
+        "backend/case_files.py",
+        "backend/case_workflows.py",
+        "backend/case_visualization.py"
+      ],
+      "tests": [
+        "tests/test_folder_organizer.py",
+        "tests/test_folder_organizer_io.py",
+        "tests/test_organizer_classification.py",
+        "tests/test_folder_organizer_party.py",
+        "tests/test_organizer_bundles.py",
+        "tests/test_organizer_preview.py",
+        "tests/test_organizer_context.py",
+        "tests/test_folder_organizer_images.py",
+        "tests/test_folder_organizer_native.py",
+        "tests/test_task_organizer.py",
+        "tests/test_codex_tasks.py",
+        "tests/workbuddy_entries_ui.py",
+        "tests/test_case_file_move_conflicts.py",
+        "tests/test_organizer_views.py",
+        "tests/test_case_file_views_browser.py",
+        "tests/case_folder_recovery_ui.js"
+      ],
+      "rules": [
+        {
+          "id": "case-folder-filing-evidence",
+          "when": "按时间、提交方、材料性质或专项整理文件夹，或采用 AI 交回的分类",
+          "requirement": "区分提交者与所涉对象、材料日期与实际收件或提交日期。保留同组证据。授权后按需识别时，内置 AI 对疑难 PDF 最多取前两页有效内容。经说明并确认后，本机可在本次范围内比对证据册可见图像及页脚，按本案主体和阶段核对对应页。无法定位或有冲突时保留原位，等待核对。旧预览须重新分类。",
+          "pitfall": "追加被告、聊天对象或测绘权利人均不能推出提交方。不得跨批次套用证据清单。起诉材料中的保全申请不应继承起诉目录。委托代理合同也可能是另一争议的证据。",
+          "anchors": [
+            "backend/folder_organizer_party.py#infer_party",
+            "backend/folder_organizer_classification.py#review_reason",
+            "backend/folder_organizer_plan.py#apply_result",
+            "backend/folder_organizer_routing.py#expand",
+            "backend/folder_organizer_routing.py#apply"
+          ],
+          "tests": [
+            "tests/test_task_organizer.py::test_fast_folders_no_research_or_original_writes",
+            "tests/test_task_organizer.py::test_fast_folders_coverage_and_safe_paths",
+            "tests/test_task_organizer.py::test_fast_folders_keep_clashes_and_contradictions_out_of_moves",
+            "tests/test_task_organizer.py::test_fast_folders_reconcile_mixed_procedures_without_sweeping_in_neighbors",
+            "tests/test_task_organizer.py::test_series_hints_are_optional_and_stay_out_of_the_plan",
+            "tests/test_folder_organizer.py::FolderOrganizer::test_reopen_smart_preview_saves_review_once_and_keeps_raw_revision",
+            "tests/test_task_organizer.py::test_paged_manifest_requires_exact_batches_before_preview",
+            "tests/test_task_organizer.py::test_organizer_retry_identifies_error_without_echoing_rejected_content",
+            "tests/test_organizer_context.py::test_registration_requires_a_unique_edition_and_aligned_printed_pages",
+            "tests/test_organizer_context.py::test_unsigned_proof_and_preparation_clues_are_separate_from_filings",
+            "tests/test_task_organizer.py::test_large_manifest_resumes_at_first_missing_batch_and_preserves_order",
+            "tests/test_organizer_context.py::test_reused_historical_document_keeps_book_role_separate_from_submission",
+            "tests/test_task_organizer.py::test_cross_batch_sources_have_readable_ids_without_rewriting_the_draft",
+            "tests/test_organizer_context.py::test_chat_compilation_only_hints_for_unmatched_pictures",
+            "tests/test_codex_tasks.py::CodexTests::test_organizer_continues_on_same_thread_only_after_new_batches",
+            "tests/test_organizer_classification.py::test_mixed_packs_all_dimensions",
+            "tests/test_organizer_classification.py::test_ai_cannot_reverse_roles_or_reintroduce_mixed_specials",
+            "tests/test_organizer_classification.py::test_same_packet_register_needs_a_stable_title_and_number",
+            "tests/test_organizer_context.py::test_agent_links_to_only_the_matching_exhibit",
+            "tests/test_organizer_context.py::test_native_keeps_book_match_and_shares_approved_sources_across_batches",
+            "tests/test_organizer_classification.py::test_content_anchors_keep_historical_appeals_and_unsupported_actors_out",
+            "tests/test_organizer_classification.py::test_old_preview_cannot_apply_and_review_never_moves",
+            "tests/test_organizer_bundles.py::test_chat_packet_stays_together_without_a_receipt_date",
+            "tests/test_folder_organizer_native.py::test_smart_reads_first_two_effective_pdf_pages_not_the_back_of_the_file",
+            "tests/test_folder_organizer_native.py::test_smart_screens_all_titles_before_opening_only_requested_files"
+          ]
+        },
+        {
+          "id": "case-folder-views-and-cleanup",
+          "when": "打开已整理的案件、展示关联当事人和时间轴、核对实盘或撤销连续整理",
+          "requirement": "默认展示完整去向，完成后进入对应版本的文件管理。中台和文件页按批次恢复视图。关联与提交分列，日期线索不计入收件次数。仅在确认的原地移动完成后清理本批腾空的目录，按逆序撤销时核对并恢复目录身份。",
+          "pitfall": "快速整理可能只更新目录。沿用旧标签会把证据册目录日期误报为整批收件。只写年月的报表没有具体日期。按性质移动后，明确的收件或提交线索可能只留在原路径。后一次整理可能腾空前一批的目标目录，原路径出现同名目录时必须保留现状。",
+          "anchors": [
+            "backend/folder_organizer_facets.py#project",
+            "backend/folder_organizer_io.py#cleanup",
+            "backend/folder_organizer.py#_verify_layout"
+          ],
+          "tests": [
+            "tests/test_organizer_views.py::OrganizerClassification::test_existing_views_use_confirmed_directory_without_inventing_a_filing_or_receipt",
+            "tests/test_organizer_views.py::OrganizerClassification::test_monthly_reports_have_no_fictitious_day_in_saved_views",
+            "tests/test_organizer_classification.py::test_month_only_never_becomes_a_day_or_a_filing",
+            "tests/test_organizer_classification.py::test_unfinished_actions_are_not_filing_events",
+            "tests/test_folder_organizer.py::FolderOrganizer::test_dates_survive_a_move_out_of_a_named_filing_folder",
+            "tests/test_folder_organizer_io.py::OrganizerIOTests::test_move_twice_then_undo_both_batches",
+            "tests/test_folder_organizer_io.py::OrganizerIOTests::test_shared_source_in_two_moves_and_reused_name",
+            "tests/test_folder_organizer.py::FolderOrganizer::test_old_result_folder_and_explicit_cleanup_preserve_other_directories",
+            "tests/test_case_file_views_browser.py::CaseFileViews::test_completed_case_reopens_views_and_separates_hints_from_receipts"
+          ]
+        }
+      ],
+      "compatibility": "Explicit local confirmation of a revision is required for file changes. A recipient may submit a proposal only for the authorized case and file IDs. Verified originals and independent copies have distinct view targets. Editing or switching classifications never moves or deletes a file."
+    },
+    {
       "id": "local-phone-sync",
       "kind": "service",
       "source": [
+        "backend/phone_android.py",
         "backend/phone_sync.py",
+        "backend/phone_shortcut.py",
+        "backend/phone_iphone.py",
+        "backend/phone_apple.py",
+        "backend/judicial_sms_parsing.py",
+        "phone-companion/shortcuts/build_apple.py",
+        "phone-companion/shortcuts/StellaApple.shortcut",
+        "phone-companion/shortcuts/StellaCheck.shortcut",
+        "phone-companion/shortcuts/StellaRepair.shortcut",
+        "phone-companion/shortcuts/build_inbox.py",
+        "phone-companion/shortcuts/iphone.js",
+        "phone-companion/shortcuts/scriptable.js",
+        "phone-companion/shortcuts/vendor/nacl-fast.min.js",
+        "phone-companion/shortcuts/StellaInbox.shortcut",
+        "phone-companion/shortcuts/build_trial.py",
+        "phone-companion/shortcuts/StellaSMS.shortcut",
+        "backend/phone_sms.py",
+        "backend/phone_sms_gateway.py",
+        "phone-companion/android/app/src/main/AndroidManifest.xml",
+        "phone-companion/android/app/src/main/java/org/stella/notices/CourtReceiver.java",
+        "phone-companion/android/app/src/main/java/org/stella/notices/DeliveryJob.java",
+        "phone-companion/android/app/src/main/java/org/stella/notices/InboxJob.java",
+        "phone-companion/android/app/src/main/java/org/stella/notices/LocalClient.java",
+        "phone-companion/android/app/src/main/java/org/stella/notices/Outbox.java",
+        "phone-companion/android/app/src/main/java/org/stella/notices/PairActivity.java",
+        "phone-companion/android/app/src/main/java/org/stella/notices/ScanActivity.java",
+        "phone-companion/android/app/src/main/java/org/stella/notices/Policy.java",
+        "phone-companion/ios/Shared/LocalSession.swift",
+        "phone-companion/ios/Shared/Inbox.swift",
+        "phone-companion/ios/Shared/NoticeQueue.swift",
+        "phone-companion/ios/Shared/PhoneAction.swift",
+        "phone-companion/ios/App/Automation.swift",
+        "phone-companion/ios/App/AssistantApp.swift",
+        "frontend/phone-sms.html",
+        "frontend/phone-sms.js",
         "backend/brand_routes.py",
         "backend/mobile_brand.py",
         "frontend/mobile-install.js",
@@ -30,6 +201,10 @@
         "Local TLS grants, in-memory change cursor, browser IndexedDB outbox, case records, phone_case_receipts, article import receipts"
       ],
       "consumers": [
+        "backend/judicial_messages.py",
+        "backend/judicial_inbox.py",
+        "frontend/case-manager/judicial.js",
+        "frontend/case-manager/judicial-setup.js",
         "backend/main.py",
         "backend/access_routes.py",
         "frontend/user-manual-links.js",
@@ -60,6 +235,20 @@
         "tests/test_phone_settings_browser.py",
         "tests/user_manual_ui.js",
         "tests/test_phone_sync.py",
+        "tests/phone_sms_browser.py",
+        "tests/test_judicial_messages.py",
+        "tests/test_judicial_setup_browser.py",
+        "tests/phone_sms_adapters/PolicyTest.java",
+        "tests/phone_sms_adapters/lan.py",
+        "tests/phone_sms_adapters/emulator.py",
+        "tests/phone_sms_adapters/shortcut_files.py",
+        "tests/test_iphone_shortcuts.py",
+        "tests/test_apple_notices.py",
+        "tests/test_apple_listener_retry.py",
+        "tests/test_apple_delivery.py",
+        "tests/test_apple_trial.py",
+        "tests/phone_sms_adapters/iphone.cjs",
+        "tests/phone_sms_adapters/Loopback.swift",
         "tests/test_phone_sync_material.py",
         "tests/test_phone_case_inbox.py",
         "tests/test_phone_article_inbox.py",
@@ -70,23 +259,80 @@
         "tests/test_phone_offline_browser.py",
         "tests/phone_sync_refresh.js"
       ],
-      "compatibility": "Opt-in on direct source desktop windows only. Pairing grants apply only on the separate mobile gateway. While enabled, phone sync follows eligible LAN addresses and checks each peer against the receiving socket’s subnet, including a phone providing its own hotspot. Its exact local name can retain a stable browser origin across Wi-Fi changes. IP bookmarks remain supported. Single-use invitations are origin-bound and device grants remain revocable per browser. Repeat scans can reuse a binding after a fresh invitation, never by device name or IP alone. On trusted LANs an iPhone can reuse a unique active browser grant via its registered host, peer, neighbor and screen digest, with no additional timer or use counter. Without a neighbor entry, the approved QR or authenticated browser registers the direct peer, listener address, host and screen in memory for the current listener. Address reuse can misidentify phones. An unmatched installation can request explicit approval and a one-time claim. The desktop duration setting defaults to permanent and supports 360 or 90 days. A zero deadline means permanent. Expiry and revocation apply to both cookies and propagate to offline storage on contact. A standalone phone shell caches only its assets. Workspace-scoped IndexedDB stores case summaries and allowlisted text details for active and archived cases. Legacy summaries remain readable. Reconnect submits add-only operations with transactional receipts scoped to the original installation. Desktop UI and private server PWA paths retain their existing storage."
+      "rules": [
+        {
+          "id": "iphone-message-wakeup",
+          "when": "调整 iPhone 司法收件触发词、本机内容判断、已签名模板、开关建议或 Mac 收件引导",
+          "requirement": "每条应收短信至少能唤起一项信息规则。先在手机检查完整正文和实际号码，普通短信、验证码不得落盘和投递。定时补发不能代替来信触发。Mac 优先用系统信息，由用户确认开启。仅本机根据独立来源的历史短信提示最少栏目，不推断手机开关状态，不承诺新来信覆盖率。",
+          "pitfall": "共同的短信签名括号会掩盖漏收。不带签名的通知和分隔书写的债权人会议也须覆盖。不能将空字符串可导出当成匹配所有短信。",
+          "anchors": [
+            "phone-companion/shortcuts/build_apple.py#triggers",
+            "phone-companion/shortcuts/build_apple.py#content_predicate"
+          ],
+          "tests": [
+            "tests/test_judicial_messages.py::JudicialAutomationWorkflowTests::test_iphone_switches_cover_independent_history_without_disclosing_messages",
+            "tests/test_phone_settings_browser.py::PhoneSettingsBrowser::test_apple_switch_guide_uses_only_local_counts_and_never_treats_a_hint_as_delivery",
+            "tests/test_phone_settings_browser.py::PhoneSettingsBrowser::test_mac_iphone_opens_real_sms_assistant_without_creating_an_invite",
+            "tests/test_judicial_setup_browser.py::JudicialSetupBrowser::test_mac_automatic_setup_requires_one_explicit_enable_and_no_extra_scan",
+            "tests/test_iphone_shortcuts.py::ShortcutTemplateTests::test_apple_native_workflow_uses_explicit_triggers_and_private_files",
+            "tests/test_apple_notices.py::AppleNoticeTests::test_native_screen_matches_shared_judicial_inbox_before_storage",
+            "tests/test_apple_notices.py::AppleNoticeTests::test_compact_wakeup_alone_never_saves_or_transmits_text",
+            "tests/test_apple_notices.py::AppleNoticeTests::test_content_sender_is_not_a_permission_or_a_source_of_score"
+          ]
+        },
+        {
+          "id": "iphone-explicit-rebind",
+          "when": "iPhone 从 Stella 扫码连接、重装快捷指令、解绑或更换 Wi-Fi 后重新连接",
+          "requirement": "下载页仅允许用固定指令扫码或按固定名称打开收件设置。打开设置不得运行指令、授权或宣称已启用自动化。新绑定只联系本次连接码中的电脑，读回新授权并收到同一次确认才显示已连接。旧授权下的待发短信不能改投。连接错误和脚本权限提示分别引导。",
+          "pitfall": "删除指令或在电脑解除授权后，手机仍可能保留连接文件。按文件是否存在决定要不要扫码，会再次尝试已失效的连接。确认旧设备在线也不能证明新绑定成功。",
+          "anchors": [
+            "backend/phone_shortcut.py#_apple_page",
+            "phone-companion/shortcuts/build_apple.py#workflow",
+            "frontend/phone-sync-settings.js#showAppleConnection"
+          ],
+          "tests": [
+            "tests/test_apple_notices.py::AppleNoticeTests::test_main_reconnect_is_explicit_isolated_and_never_tries_the_previous_host",
+            "tests/test_apple_delivery.py::AppleDeliveryTests::test_unbound_reinstall_and_new_delivery_do_not_move_old_messages",
+            "tests/test_phone_settings_browser.py::PhoneSettingsBrowser::test_apple_confirmation_follows_network_and_pause_without_repairing",
+            "tests/test_phone_settings_browser.py::PhoneSettingsBrowser::test_apple_mobile_launch_keeps_editor_and_scanner_separate",
+            "tests/test_phone_settings_browser.py::PhoneSettingsBrowser::test_apple_native_guide_is_distinct_and_waits_for_the_same_attempt",
+            "tests/test_phone_settings_browser.py::PhoneSettingsBrowser::test_apple_reinstall_keeps_the_two_codes_and_the_final_check_separate",
+            "tests/test_phone_settings_browser.py::PhoneSettingsBrowser::test_repair_from_failed_scan_closes_only_the_current_invite"
+          ]
+        }
+      ],
+      "compatibility": "The local Android installer can offer a verified single-APK ZIP through the system Bluetooth picker, without a network, device grant or transfer claim. USB and explicitly requested trusted LAN downloads use the same APK. Request new SMS permission before pairing, keep inbox recovery optional and require separate approval for history. The Mac entry opens the existing Messages assistant. Explicit downloads serve a pinned Apple-verified file using a two-minute ticket, never a grant. For automatic and repair shortcuts, prefer the local name. Pin the page and file to one origin and expire the previous ticket on address switch. Count page views and file requests separately from pairing. Only the constant scanner link may run a shortcut. A separate editor link may only open the named shortcut, without input. Neither carries a destination or credential. Pairing does not confirm automation or receipt. Reinstall and rebind must use the newly scanned S27 code even when a profile survives. Verify an exact PAIR host, unchanged prior state and local readback before checking that attempt. A setup run never sends queued messages. Existing messages stay with their grant. Only an explicit manual check can reuse an older still-valid profile. Retain the separately pinned repair file for older clients. The script-free test ticket alone also accepts a fixed local HTTPS probe. A test response gives no grant or SMS access. Preserve the legacy trial for older clients. The iOS 27 workflow requests no folder selection. The content workflow requires its own durable confirmation, filters before local queueing, and reuses judicial SMS text scoring without a sender bonus. Both ends suppress common location and parcel coincidences. Previously queued NOTICE frames keep their narrower sender rule and original receipt identity. Use device-local storage only. Its dedicated SSH listener accepts a fixed label and uses one-time enrollment and separate confirmation. Only the local desktop can resume a pending attempt or retry a failed receiver. A scoped cancel cannot remove a replacement invitation. Delivery requires a durably saved first confirmation. A repeat check requires a newer confirmation on the chosen device. No shell or desktop session is available. Scriptable uses a separate expiring QR to pin a desktop public key. Per-device authenticated boxes hold only sender-filtered notices. A local encrypted queue waits for the exact workspace, device, nonce and event receipt. A link confirmation never counts as a received notice. The iOS 27 workflow uses independent message-contains triggers and the existing outbox. A saved CHECK-CONTENT-3 enables LIVE and BACKLOG on that automatic grant. Only committed new inbox rows update the two route times. Keep an event's original iPhone service label on replay. Checks, legacy trial frames and Mac Messages imports are separate. A dedicated automatic SMS invitation pins the LAN endpoint. Only desktop listeners receive judicial invalidations after commit, never message content. A separate SMS-only ticket, device credential and receipt table cannot authorize case access. Only reviewed notices or filtered, explicitly authorized senders can enter the pending inbox. No analysis or model calls on receipt. Opt-in on direct source and private desktop windows only. The existing private login protects the desktop listener and pairing grants only apply on the separate mobile gateway. While enabled, phone sync follows eligible LAN addresses and checks each peer against the receiving socket’s subnet, including a phone providing its own hotspot. Its exact local name can retain a stable browser origin across Wi-Fi changes. IP bookmarks remain supported. Single-use invitations are origin-bound and device grants remain revocable per browser. Repeat scans can reuse a binding after a fresh invitation, never by device name or IP alone. On trusted LANs an iPhone can reuse a unique active browser grant via its registered host, peer, neighbor and screen digest, with no additional timer or use counter. Without a neighbor entry, the approved QR or authenticated browser registers the direct peer, listener address, host and screen in memory for the current listener. Address reuse can misidentify phones. An unmatched installation can request explicit approval and a one-time claim. The desktop duration setting defaults to permanent and supports 360 or 90 days. A zero deadline means permanent. Expiry and revocation apply to both cookies and propagate to offline storage on contact. A standalone phone shell caches only its assets. Workspace-scoped IndexedDB stores case summaries and allowlisted text details for active and archived cases. Legacy summaries remain readable. Reconnect submits add-only operations with transactional receipts scoped to the original installation. Desktop UI and private server PWA paths retain their existing storage."
     },
     {
       "id": "manual-list-order",
       "kind": "component",
-      "source": ["frontend/apex-reorder.js", "frontend/apex-reorder.css"],
-      "data_source": ["data-reorder-list children and apex:reorder"],
+      "source": [
+        "frontend/apex-reorder.js",
+        "frontend/apex-reorder.css"
+      ],
+      "data_source": [
+        "data-reorder-list children and apex:reorder"
+      ],
       "consumers": [
-        "frontend/task-workspace-pins.js", "frontend/pleading-composer.js",
-        "frontend/task-pin-settings.js", "frontend/task-center-settings.js",
-        "frontend/case-workflow-evidence.js", "frontend/case-visualization.js",
-        "frontend/case-manager/series.js", "frontend/series-table-advanced.js",
-        "frontend/case-archive.js", "frontend/app-source/ai-capabilities-and-source-selection.js"
+        "frontend/task-workspace-pins.js",
+        "frontend/pleading-composer.js",
+        "frontend/task-pin-settings.js",
+        "frontend/task-center-settings.js",
+        "frontend/case-workflow-evidence.js",
+        "frontend/case-visualization.js",
+        "frontend/case-manager/series.js",
+        "frontend/series-table-advanced.js",
+        "frontend/case-archive.js",
+        "frontend/app-source/ai-capabilities-and-source-selection.js"
       ],
       "tests": [
-        "tests/task_center_settings_ui.py", "tests/task_workspace_pins_ui.py", "tests/pleadings_ui.py", "tests/case_workflows_browser.py",
-        "tests/case_visualization_browser.py", "tests/test_case_home_browser.py", "tests/series_table_advanced_browser.js",
+        "tests/task_center_settings_ui.py",
+        "tests/task_workspace_pins_ui.py",
+        "tests/pleadings_ui.py",
+        "tests/case_workflows_browser.py",
+        "tests/case_visualization_browser.py",
+        "tests/test_case_home_browser.py",
+        "tests/series_table_advanced_browser.js",
         "tests/test_offline_app_shell.py"
       ],
       "compatibility": "Preview leaves form and persisted order untouched. Each drop or keyboard move emits one apex:reorder with {row, from, to}. Indexes are zero-based. The owner handles focus, cancellation of edits and persistence."
@@ -189,7 +435,12 @@
           "when": "安装源码版、从旧版升级、缺少 .git 或从常用入口重新检查更新",
           "requirement": "核对实际入口、源码根和提交。新版应能脱离下载缓存，恢复缺失记录须经用户确认并逐文件核验，再单独检查稳定版本。",
           "pitfall": "仅恢复旧版本的一次检查无法证明已切换入口。不能用父目录、就绪记录或远端最新提交替代本地版本，也不能覆盖已有 Git 信息。",
-          "anchors": ["scripts/macos/source_candidate.py#isolate_staged_checkout", "scripts/macos/source_repair.py#rebuild", "scripts/windows/source_recovery.py#restore", "scripts/windows/browser_source_updates.py#repair"],
+          "anchors": [
+            "scripts/macos/source_candidate.py#isolate_staged_checkout",
+            "scripts/macos/source_repair.py#rebuild",
+            "scripts/windows/source_recovery.py#restore",
+            "scripts/windows/browser_source_updates.py#repair"
+          ],
           "tests": [
             "tests/test_macos_one_click_update.py::UpdateFixture::test_first_upgrade_from_a_linked_updater_survives_cache_loss",
             "tests/test_macos_one_click_update.py::UpdateFixture::test_reuses_private_git_objects_and_only_updates_to_a_descendant",
@@ -203,7 +454,11 @@
           "when": "源码版选择 Python、安装依赖、更新候选版本或启动本机服务",
           "requirement": "安装和验证使用 64 位 CPython 3.12。候选版本和正式服务在打开用户数据库前还须核对当前项目的虚拟环境。",
           "pitfall": "优化模式会跳过 assert。系统解释器和其他安装的同版本 Python 均不能代替本项目的虚拟环境。",
-          "anchors": ["scripts/python_dependency_locks.py#check_python", "scripts/windows/source_server.py#main", "scripts/macos/source_server.py#main"],
+          "anchors": [
+            "scripts/python_dependency_locks.py#check_python",
+            "scripts/windows/source_server.py#main",
+            "scripts/macos/source_server.py#main"
+          ],
           "tests": [
             "tests/test_source_constraints.py::SourceInterpreterTests::test_installer_and_service_use_the_release_python",
             "tests/test_source_constraints.py::SourceInterpreterTests::test_optimized_interpreter_requires_own_environment",
@@ -253,6 +508,8 @@
       "source": [
         "backend/case_folder_recovery.py",
         "backend/case_folder_native.py",
+        "backend/case_folder_migration.py",
+        "frontend/case-manager/case-folders.js",
         "backend/case_automation.py",
         "frontend/case-manager.js",
         "frontend/case-manager.css"
@@ -260,10 +517,12 @@
       "data_source": [
         "case_manager_folder_bindings",
         "case_manager_folder_recovery_notices",
+        "case_manager_folder_migrations",
         "case_manager_files"
       ],
       "consumers": [
         "backend/case_files.py",
+        "backend/pleading_delivery.py",
         "backend/case_archive.py",
         "backend/case_workflows.py",
         "backend/court_online_service.py",
@@ -282,7 +541,25 @@
         "tests/test_offline_app_shell.py",
         "tests/timeline_confirmation_browser.py"
       ],
-      "compatibility": "Existing binding remains the source for case file consumers. Only a missing original can recover. Cross-parent moves require a native macOS bookmark or Windows file ID lookup with volume, device, inode and birth time rechecked. Private references remain in SQLite. Same-parent renames require a complete bounded scan and a unique device and inode match. No symlinks, trash destinations or automatic matches from names. Inaccessible, replaced, ambiguous, changed-device or over-limit directories require review or manual selection. Suggestions are bounded, escape displayed paths and are revalidated by identity and old binding before confirmation. An atomic change updates owned archive file paths, preserves relative indexes for verified identity matches, clears them for manually confirmed candidates, and stores a single-use notice until the case is opened. Competing reads cannot restore stale identities. Offline volumes stay disconnected. Shell 428 refreshes both ordinary and series child panels. Filesystem identifiers may be unstable on network filesystems; when identity cannot be established users confirm manually. The case hub offers the same candidate recovery and folder-binding routes, including manual path entry when the native picker is unavailable. The hub presents binding and recovery in a compact, responsive card with a clear gap below the case navigation."
+      "rules": [
+        {
+          "id": "mac-case-folder-migration",
+          "when": "迁移到新 Mac 后本机原路径仍可访问，但卷和目录标识变化",
+          "requirement": "核对原生书签、原路径、创建时间和本机用户目录所属卷。用已归档文件或其他同步迁移目录交叉核实，在写锁内复查后更新目录标识。",
+          "pitfall": "旧书签可能按名称解析。不能仅凭路径、相似名称或同一文件夹的多条绑定认定迁移，也不能让旧任务继承新目录权限。",
+          "anchors": [
+            "backend/case_folder_migration.py#recover_mac_home",
+            "backend/case_automation.py#_get_folder_binding"
+          ],
+          "tests": [
+            "tests/test_case_folder_recovery.py::NativeFolderTrackingTests::test_migrated_home_restores_verified_originals_and_reissues_bookmarks",
+            "tests/test_case_folder_recovery.py::NativeFolderTrackingTests::test_single_migrated_folder_needs_its_archive_and_rechecks_native_identity",
+            "tests/test_case_folder_recovery.py::NativeFolderTrackingTests::test_migration_declines_shared_root_wrong_birth_and_name_only_suggestions",
+            "tests/test_case_folder_recovery.py::NativeFolderTrackingTests::test_migration_rolls_back_group_if_another_binding_changed"
+          ]
+        }
+      ],
+      "compatibility": "Existing binding remains the source for case file consumers. Only a missing original can change paths automatically. A macOS home migration can refresh the identity at the unchanged original path after independent verification. An occupied original suppresses name-only suggestions. Cross-parent moves require a native macOS bookmark or Windows file ID lookup with volume, device, inode and birth time rechecked. Private references remain in SQLite. Same-parent renames require a complete bounded scan and a unique device and inode match. No symlinks, trash destinations or automatic matches from names. Inaccessible, unverified, ambiguous or over-limit directories require review or manual selection. Suggestions are bounded, escape displayed paths and are revalidated by identity and old binding before confirmation. An atomic change updates owned archive file paths, preserves relative indexes for verified identity matches, clears them for manually confirmed candidates, and stores a single-use notice until the case is opened. Competing reads cannot restore stale identities. Offline volumes stay disconnected. Shell 428 refreshes both ordinary and series child panels. Filesystem identifiers may be unstable on network filesystems; when identity cannot be established users confirm manually. The case hub offers the same candidate recovery and folder-binding routes, including manual path entry when the native picker is unavailable. The hub presents binding and recovery in a compact, responsive card with a clear gap below the case navigation."
     },
     {
       "id": "calculator-case-memos",
@@ -501,8 +778,14 @@
           "when": "依据合同、确认书等材料识别建案信息",
           "requirement": "按交易内容建议案由，合同称谓与诉讼地位分开。案名随选择生成，保留人工修改。核对摘录不写入案件备注。",
           "pitfall": "原样接受材料标题和甲乙方称谓会把确认书编号和签约身份写入案名或诉讼地位。",
-          "anchors": ["backend/intake_materials.py#separate_intake_role", "frontend/case-intake.js#intakeSuggestedTitle"],
-          "tests": ["tests/test_case_intake.py::IntakeTests::test_contract_labels_and_numbers_stay_out_of_procedure", "tests/test_case_intake.py::IntakeTests::test_contract_hint_requires_unambiguous_content"]
+          "anchors": [
+            "backend/intake_materials.py#separate_intake_role",
+            "frontend/case-intake.js#intakeSuggestedTitle"
+          ],
+          "tests": [
+            "tests/test_case_intake.py::IntakeTests::test_contract_labels_and_numbers_stay_out_of_procedure",
+            "tests/test_case_intake.py::IntakeTests::test_contract_hint_requires_unambiguous_content"
+          ]
         },
         {
           "id": "case-stage-empty",
@@ -657,6 +940,7 @@
         "GET /api/storage/uploads and POST /api/storage/cleanup types files or uploads with preview revisions",
         "GET /api/storage/files?manage=true and POST /api/storage/cleanup types manual_files and rebuildable with revisions",
         "GET /api/storage/preview",
+        "POST /api/case-manager/cases/{case_id}/organizer/preview",
         "POST /api/storage/reveal",
         "GET /api/storage/history-backups",
         "POST /api/{codex,workbuddy}/tasks/storage (summary, preview, clear)",
@@ -905,6 +1189,7 @@
       ],
       "consumers": [
         "frontend/workbuddy-manager.html",
+        "frontend/ima-search.js",
         "frontend/workbuddy-tasks.js",
         "frontend/index.html",
         "frontend/app.js",
@@ -940,6 +1225,10 @@
       ],
       "data_source": [],
       "consumers": [
+        "frontend/case-organizer.html",
+        "frontend/case-files.html",
+        "frontend/case-workflows.html",
+        "frontend/workbuddy-manager.html",
         "frontend/index.html",
         "frontend/case-manager.html",
         "frontend/suohan-generator.html",
@@ -1081,6 +1370,8 @@
         "POST /api/case-manager/cases/{case_id}/local-files/finder-tags"
       ],
       "consumers": [
+        "frontend/case-organizer.js",
+        "frontend/organizer-agents.js",
         "frontend/app-source/ai-file-selection.js",
         "frontend/app-source/ai-source-and-skill-menus.js",
         "frontend/mcp-manager.html",
@@ -1227,10 +1518,12 @@
       "consumers": [
         "frontend/qq-mail.html",
         "frontend/app-source/storage-cleanup-dialogs.js",
+        "frontend/case-organizer-reader.js",
         "frontend/case-manager/court.js"
       ],
       "tests": [
         "tests/test_attachment_preview.py",
+        "tests/test_organizer_preview.py",
         "tests/test_storage_manual.py",
         "tests/test_storage_dashboard.py",
         "tests/test_authentication_boundary.py",
@@ -1498,7 +1791,7 @@
         "tests/display_layout_review_ui.js",
         "tests/test_frontend_asset_cache.py"
       ],
-      "compatibility": "Shell 436 refreshes case-manager assets without clearing offline data. Shell 290 refreshes case reminder chronology and date-only status wording; offline todo due filters include remind_at. Existing snapshot schemas and mutation queues remain unchanged. The public shell contains no case data. Keep the Service Worker scope and /case-manager entry stable, preserve the legal-kb-case-manager IndexedDB schema and pending case-operation queue, validate shell responses before caching, and never clear user data during shell repair. Verified top-level /case-manager navigation enters /?workspace=cases, reusing the existing main tab host and mobile floating navigation; iframe case navigation is never redirected. The public /app-shell endpoint exposes only source UI markup, and its required static assets are public; business APIs remain authenticated. Shell installation must finish preparing the main host even for a fresh signed-out standalone data store. Manifest start_url is / while its identity remains /case-manager. Standalone legacy case HTML enters /?workspace=cases even before a worker controls the page. A same-origin case iframe with expired authentication navigates its parent app to login. The main shell and its versioned assets are prepared independently of browser cookies, and a home-ready marker is published only after every asset succeeds. Offline root navigation ignores query parameters and uses a verified home cache; online login responses remain authoritative. Shell 257 uses the existing Efficiency Center registry in a full-viewport mobile dialog with category shortcuts, one content scroller, focus containment, reversible background inert state and viewport/keyboard resizing. Touch devices through 1024px also use this layout in landscape; desktop retains an anchored menu. Ordering and subtitle preference contracts stay unchanged. Shell 256 fixes the sidebar-directory asset version mismatch that interrupted offline startup and aligns the case script worker registration with the host to prevent WebKit update races. Entry-page script and stylesheet URLs are checked against the worker cache manifest. Phone case-detail actions wrap within the drawer, titles clamp to two lines, toasts clear host navigation, and the shell uses dynamic viewport height. Tabbed AI panels use their containing pane width, wrap tools, and overlay history on narrow tablets. Shell 255 publishes versioned generated bootstrap, lazy AI chunk, feature loader and minified CSS; offline installation includes the lazy chunk. Source app.js/style.css remain compatible public artifacts. Case snapshots hydrate details in batches within one query-only snapshot; duplicate client requests share one Promise. Regular native navigation revalidates HTML without clearing caches or user data. Shell 281 refreshes dismissal styles, tag candidate icons, list request ordering and editor acknowledgement handling. Case/reminder list responses may render only for the latest request and original tab; article saves use the acknowledged title as the next conflict baseline and refresh their owning reading surface. Shell 282 restores desktop/mobile efficiency header visibility, right-aligned edit actions and mobile close typography. Model/source/skill popups share a panel-scoped containing block, visible-viewport bounds, resize handling and compatible delegated selection/outside-click behavior. Narrow AI workspaces start with overlay history closed; welcome cards are bounded to their chat pane. Direct settings navigation scrolls the selected category into view using layout rather than scaled animation pixels. Static authentication/error responses, redirects and HTML never receive immutable asset caching; successful versioned assets retain their prior cache policy."
+      "compatibility": "Windows loopback case frames prefer the running verified page, falling back to the verified cache after 500 ms or on failure. Remote and mobile case navigation remains cache-first. Shell 436 refreshes case-manager assets without clearing offline data. Shell 290 refreshes case reminder chronology and date-only status wording; offline todo due filters include remind_at. Existing snapshot schemas and mutation queues remain unchanged. The public shell contains no case data. Keep the Service Worker scope and /case-manager entry stable, preserve the legal-kb-case-manager IndexedDB schema and pending case-operation queue, validate shell responses before caching, and never clear user data during shell repair. Verified top-level /case-manager navigation enters /?workspace=cases, reusing the existing main tab host and mobile floating navigation; iframe case navigation is never redirected. The public /app-shell endpoint exposes only source UI markup, and its required static assets are public; business APIs remain authenticated. Shell installation must finish preparing the main host even for a fresh signed-out standalone data store. Manifest start_url is / while its identity remains /case-manager. Standalone legacy case HTML enters /?workspace=cases even before a worker controls the page. A same-origin case iframe with expired authentication navigates its parent app to login. The main shell and its versioned assets are prepared independently of browser cookies, and a home-ready marker is published only after every asset succeeds. Offline root navigation ignores query parameters and uses a verified home cache; online login responses remain authoritative. Shell 257 uses the existing Efficiency Center registry in a full-viewport mobile dialog with category shortcuts, one content scroller, focus containment, reversible background inert state and viewport/keyboard resizing. Touch devices through 1024px also use this layout in landscape; desktop retains an anchored menu. Ordering and subtitle preference contracts stay unchanged. Shell 256 fixes the sidebar-directory asset version mismatch that interrupted offline startup and aligns the case script worker registration with the host to prevent WebKit update races. Entry-page script and stylesheet URLs are checked against the worker cache manifest. Phone case-detail actions wrap within the drawer, titles clamp to two lines, toasts clear host navigation, and the shell uses dynamic viewport height. Tabbed AI panels use their containing pane width, wrap tools, and overlay history on narrow tablets. Shell 255 publishes versioned generated bootstrap, lazy AI chunk, feature loader and minified CSS; offline installation includes the lazy chunk. Source app.js/style.css remain compatible public artifacts. Case snapshots hydrate details in batches within one query-only snapshot; duplicate client requests share one Promise. Regular native navigation revalidates HTML without clearing caches or user data. Shell 281 refreshes dismissal styles, tag candidate icons, list request ordering and editor acknowledgement handling. Case/reminder list responses may render only for the latest request and original tab; article saves use the acknowledged title as the next conflict baseline and refresh their owning reading surface. Shell 282 restores desktop/mobile efficiency header visibility, right-aligned edit actions and mobile close typography. Model/source/skill popups share a panel-scoped containing block, visible-viewport bounds, resize handling and compatible delegated selection/outside-click behavior. Narrow AI workspaces start with overlay history closed; welcome cards are bounded to their chat pane. Direct settings navigation scrolls the selected category into view using layout rather than scaled animation pixels. Static authentication/error responses, redirects and HTML never receive immutable asset caching; successful versioned assets retain their prior cache policy."
     },
     {
       "id": "article-domain-taxonomy",
@@ -2298,8 +2591,21 @@
         "runtime bound case folder/<work products>/过程文件/visualizations-<case_id>.json",
         "runtime bound case folder/<work products>/诉讼可视化"
       ],
-      "consumers": ["backend/case_workflows.py", "frontend/case-workflows.html", "frontend/case-workflows.js", "frontend/case-files.html"],
-      "tests": ["tests/test_case_visualization.py", "tests/test_case_citation_localization.py", "tests/test_citation_preview_cache.py", "tests/test_citation_prewarm.py", "tests/case_visualization_browser.py", "tests/case_visualization_renderer_browser.py", "tests/test_workbench_asset_versions.py"],
+      "consumers": [
+        "backend/case_workflows.py",
+        "frontend/case-workflows.html",
+        "frontend/case-workflows.js",
+        "frontend/case-files.html"
+      ],
+      "tests": [
+        "tests/test_case_visualization.py",
+        "tests/test_case_citation_localization.py",
+        "tests/test_citation_preview_cache.py",
+        "tests/test_citation_prewarm.py",
+        "tests/case_visualization_browser.py",
+        "tests/case_visualization_renderer_browser.py",
+        "tests/test_workbench_asset_versions.py"
+      ],
       "compatibility": "The visualization mode reuses the case-files workflow picker with an additive AI-supported-files filter. It shares case binding, vision-first material reading and downloads with the workbench. The model returns evidence-linked elements and bounded revision operations. Dense relation rows and editable connected views use the same saved document and export their current presentation. Optional graph node types, edge directions, emphasis styles, and pending claims with their reported status survive edits and export. Omitted fields retain display inference and layout defaults. Manual and AI edits are revision-checked and stored per case without a database migration. Table citations resolve stored row associations without interpreting excerpt IDs as pages. Source previews share bounded text and local OCR PDF localization with the timeline; partial and OCR matches require review."
     },
     {
@@ -2718,7 +3024,12 @@
           "when": "申请执行的一份财产线索材料对应一名或多名被执行人",
           "requirement": "按材料版本和被执行人证件号分别保存可核对的正文。写入独立线索时核对被执行人、正文和附件，恢复和复核同样检查三者。",
           "pitfall": "附件名不能充当线索内容。仅按文件名或正文匹配会把缺失或串人的明细误报为成功，不能覆盖或重复登记已有线索。",
-          "anchors": ["backend/workbuddy_filing.py#checked_draft", "backend/execution_filing.py#property_clue_details", "backend/execution_court.py#_read_property_write", "backend/execution_court.py#execution_official_check"],
+          "anchors": [
+            "backend/workbuddy_filing.py#checked_draft",
+            "backend/execution_filing.py#property_clue_details",
+            "backend/execution_court.py#_read_property_write",
+            "backend/execution_court.py#execution_official_check"
+          ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_execution_property_details_require_matching_respondents_and_real_content",
             "tests/test_execution_court.py::ExecutionDraftWorkflowTests::test_property_clue_requires_content_before_writing_and_rejects_filename_readback",
@@ -2731,16 +3042,31 @@
           "when": "一审立案核对稿缺少案件名称或身份证号疑似误填电话",
           "requirement": "外部任务仅使用本次完整当事人及案由生成空白案名。旧任务仅在未确认且无官网草稿的核对页补空。纯数字案名及居民身份证栏内的手机号必须核对。",
           "pitfall": "不能用其他案件的案名、事实段金额或代理人手机号填空。不得覆盖用户编辑或在读取任务时改写原记录。",
-          "anchors": ["backend/filing_documents.py#_civil_case_name", "backend/filing_payloads.py#_civil_document_option", "backend/workbuddy_filing.py#checked_draft"],
-          "tests": ["tests/test_workbuddy_tasks.py::HandoffTests::test_objection_complaint_uses_civil_template_and_review", "tests/test_workbuddy_tasks.py::HandoffTests::test_previous_civil_review_title_preserves_user_values", "tests/test_automated_filing.py::AutomatedFilingTests::test_civil_review_rejects_phone_in_representative_id"]
+          "anchors": [
+            "backend/filing_documents.py#_civil_case_name",
+            "backend/filing_payloads.py#_civil_document_option",
+            "backend/workbuddy_filing.py#checked_draft"
+          ],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_objection_complaint_uses_civil_template_and_review",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_previous_civil_review_title_preserves_user_values",
+            "tests/test_automated_filing.py::AutomatedFilingTests::test_civil_review_rejects_phone_in_representative_id"
+          ]
         },
         {
           "id": "filing-material-selection",
           "when": "用户选择立案材料目录或重新扫描",
           "requirement": "按所选路径递归列出普通文件，明确区分扫描总数、可选、勾选及未纳入原因。重新扫描只保留版本键未变的勾选项。",
           "pitfall": "子目录不可读时须明确报错。不能用文件名猜测范围、去除同名原件或把新出现的文件静默加入已选清单。",
-          "anchors": ["backend/automated_filing.py#_filing_folder_files", "backend/workbuddy_filing.py#inventory", "frontend/workbuddy-tasks.js#filingScope"],
-          "tests": ["tests/test_workbuddy_tasks.py::HandoffTests::test_filing_inventory_includes_entire_selected_tree", "tests/test_workbuddy_tasks.py::HandoffTests::test_filing_inventory_reports_inaccessible_subfolder"]
+          "anchors": [
+            "backend/automated_filing.py#_filing_folder_files",
+            "backend/workbuddy_filing.py#inventory",
+            "frontend/workbuddy-tasks.js#filingScope"
+          ],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_filing_inventory_includes_entire_selected_tree",
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_filing_inventory_reports_inaccessible_subfolder"
+          ]
         },
         {
           "id": "filing-opponent-phone",
@@ -2906,8 +3232,11 @@
       "id": "case-recognition-agents",
       "kind": "service",
       "source": [
-        "backend/case_recognition_agents.py", "backend/workbuddy_connector.py",
-        "backend/codex_tasks.py", "backend/codex_client.py",
+        "backend/case_recognition_agents.py",
+        "backend/workbuddy_connector.py",
+        "backend/codex_tasks.py",
+        "backend/codex_client.py",
+        "backend/codex_windows.py",
         "backend/kimi_tasks.py",
         "backend/harness_profile.py",
         "backend/harness_setup.py",
@@ -2915,18 +3244,33 @@
         "backend/harness_transport.py",
         "backend/harness_client.py",
         "backend/harness_tasks.py",
-        "backend/pleading_plan.py", "backend/kimi_client.py", "backend/kimi_profile.py", "backend/kimi_runtime.py",
-        "frontend/case-manager/records.js", "frontend/styles/cases/reminder-editor.css"
+        "backend/pleading_plan.py",
+        "backend/kimi_client.py",
+        "backend/kimi_profile.py",
+        "backend/kimi_runtime.py",
+        "frontend/case-manager/records.js",
+        "frontend/styles/cases/reminder-editor.css"
       ],
       "consumers": [
-        "backend/main.py", "backend/case_manager.py", "backend/case_notice_recognition.py",
-        "backend/reminder_recognition.py", "backend/case_contacts.py", "backend/case_party_directory.py", "backend/judicial_messages.py",
+        "backend/main.py",
+        "backend/case_manager.py",
+        "backend/case_notice_recognition.py",
+        "backend/reminder_recognition.py",
+        "backend/case_contacts.py",
+        "backend/case_party_directory.py",
+        "backend/judicial_messages.py",
         "backend/document_revision.py",
-        "frontend/case-manager/workspace.js", "frontend/case-manager/contacts.js", "frontend/case-manager/judicial.js"
+        "frontend/case-manager/workspace.js",
+        "frontend/case-manager/contacts.js",
+        "frontend/case-manager/judicial.js"
       ],
       "tests": [
-        "tests/test_case_recognition_agents.py", "tests/test_codex_tasks.py", "tests/test_kimi_tasks.py",
-        "tests/case_recognition_agents_ui.py", "tests/test_reminder_recognition.py", "tests/test_document_revision.py"
+        "tests/test_case_recognition_agents.py",
+        "tests/test_codex_tasks.py",
+        "tests/test_kimi_tasks.py",
+        "tests/case_recognition_agents_ui.py",
+        "tests/test_reminder_recognition.py",
+        "tests/test_document_revision.py"
       ],
       "compatibility": "Case forms opt in with X-Stella-Recognition-Agent. Optional model enhancement of reminder, contact and opponent drafts has a total time limit and reports local fallback on timeout. Selection runs one tool-free call and fails closed on a grant change or provider failure. Five forms return drafts. For manual SMS only the confirmation button selects an agent. Preview is local, case candidates stay local and the confirmed message and analysis are saved together. The DOCX editor explicitly selects Codex or WorkBuddy in its JSON request and reuses the same grant checks and tool-free call."
     },
@@ -2934,73 +3278,165 @@
       "id": "pleading-document-editor",
       "kind": "service",
       "source": [
-        "backend/article_word.py", "backend/article_editor.py", "backend/article_store.py", "backend/article_notes.py",
-        "backend/article_document_import.py", "backend/article_import_routes.py", "backend/article_catalog.py",
-        "frontend/app-source/statistics-navigation-and-shared-ui.js", "frontend/document-editor/ribbon.css",
-        "scripts/document_editor/word-ribbon.jsx", "scripts/document_editor/ribbon-icons.jsx",
-        "scripts/document_editor/tool-strip.jsx", "scripts/document_editor/zoom-controls.css",
-        "scripts/document_editor/command-search.jsx", "scripts/document_editor/command-search.css",
-        "scripts/document_editor/editor-dialog.jsx", "scripts/document_editor/engine-dialog.js",
-        "scripts/document_editor/page-view.js", "scripts/document_editor/spread-engine.cjs",
-        "scripts/document_editor/resource-engine.cjs", "scripts/document_editor/picture-size.jsx",
-        "scripts/document_editor/table-position.cjs", "scripts/document_editor/table-position.js",
-        "scripts/document_editor/table-position.jsx", "scripts/document_editor/table-menu.css",
-        "scripts/document_editor/table-layout.js", "scripts/document_editor/table-design.js",
-        "scripts/document_editor/table-design.jsx", "scripts/document_editor/table-design.css",
-        "scripts/document_editor/tracked-edits.js", "scripts/document_editor/layout-check.css",
-        "scripts/document_editor/document-count.jsx", "scripts/document_editor/document-count.css",
-        "scripts/document_editor/revision-pane.css", "scripts/document_editor/revision-options.jsx",
-        "scripts/document_editor/deletion-balloons.jsx", "scripts/document_editor/deletion-balloons.css",
-        "scripts/document_editor/reload-view.js", "scripts/document_editor/file-output.js", "scripts/document_editor/docx-zip.js",
-        "scripts/document_editor/toc.jsx", "scripts/document_editor/toc-engine.cjs",
-        "scripts/document_editor/toc-options.js", "scripts/document_editor/toc.css",
-        "scripts/document_editor/page-numbers.jsx", "scripts/document_editor/page-numbers.css",
+        "backend/article_word.py",
+        "backend/article_editor.py",
+        "backend/article_store.py",
+        "backend/article_notes.py",
+        "backend/article_document_import.py",
+        "backend/article_import_routes.py",
+        "backend/article_catalog.py",
+        "frontend/app-source/statistics-navigation-and-shared-ui.js",
+        "frontend/document-editor/ribbon.css",
+        "scripts/document_editor/word-ribbon.jsx",
+        "scripts/document_editor/ribbon-icons.jsx",
+        "scripts/document_editor/tool-strip.jsx",
+        "scripts/document_editor/zoom-controls.css",
+        "scripts/document_editor/command-search.jsx",
+        "scripts/document_editor/command-search.css",
+        "scripts/document_editor/editor-dialog.jsx",
+        "scripts/document_editor/engine-dialog.js",
+        "scripts/document_editor/page-view.js",
+        "scripts/document_editor/spread-engine.cjs",
+        "scripts/document_editor/resource-engine.cjs",
+        "scripts/document_editor/picture-size.jsx",
+        "scripts/document_editor/table-position.cjs",
+        "scripts/document_editor/table-position.js",
+        "scripts/document_editor/table-position.jsx",
+        "scripts/document_editor/table-menu.css",
+        "scripts/document_editor/table-layout.js",
+        "scripts/document_editor/table-design.js",
+        "scripts/document_editor/table-design.jsx",
+        "scripts/document_editor/table-design.css",
+        "scripts/document_editor/tracked-edits.js",
+        "scripts/document_editor/layout-check.css",
+        "scripts/document_editor/document-count.jsx",
+        "scripts/document_editor/document-count.css",
+        "scripts/document_editor/revision-pane.css",
+        "scripts/document_editor/revision-options.jsx",
+        "scripts/document_editor/deletion-balloons.jsx",
+        "scripts/document_editor/deletion-balloons.css",
+        "scripts/document_editor/reload-view.js",
+        "scripts/document_editor/file-output.js",
+        "scripts/document_editor/docx-zip.js",
+        "scripts/document_editor/toc.jsx",
+        "scripts/document_editor/toc-engine.cjs",
+        "scripts/document_editor/toc-options.js",
+        "scripts/document_editor/toc.css",
+        "scripts/document_editor/page-numbers.jsx",
+        "scripts/document_editor/page-numbers.css",
         "native-shell/Sources/main.swift",
-        "scripts/document_editor/find-pane.jsx", "scripts/document_editor/find-pane.css", "scripts/document_editor/find-batch.js",
-        "scripts/document_editor/page-setup.jsx", "scripts/document_editor/insert-menus.jsx",
-        "scripts/document_editor/paragraph-format.js", "scripts/document_editor/paragraph-settings.jsx",
-        "scripts/document_editor/paragraph-settings.css", "scripts/document_editor/header-fields.js",
-        "scripts/document_editor/header-footer.jsx", "scripts/document_editor/header-footer.css",
-        "scripts/document_editor/word-home.jsx", "scripts/document_editor/word-home.css", "scripts/document_editor/word-selection.js", "scripts/document_editor/word-package.js",
-        "scripts/document_editor/word-review.jsx", "scripts/document_editor/layout-check.js",
-        "frontend/app-source/note-quote-context.js", "frontend/app-source/reader-format-and-notes.js",
-        "scripts/document_editor/note-ranges.js", "scripts/document_editor/review-links.jsx",
+        "scripts/document_editor/find-pane.jsx",
+        "scripts/document_editor/find-pane.css",
+        "scripts/document_editor/find-batch.js",
+        "scripts/document_editor/page-setup.jsx",
+        "scripts/document_editor/insert-menus.jsx",
+        "scripts/document_editor/paragraph-format.js",
+        "scripts/document_editor/paragraph-settings.jsx",
+        "scripts/document_editor/paragraph-settings.css",
+        "scripts/document_editor/header-fields.js",
+        "scripts/document_editor/header-footer.jsx",
+        "scripts/document_editor/header-footer.css",
+        "scripts/document_editor/word-home.jsx",
+        "scripts/document_editor/word-home.css",
+        "scripts/document_editor/word-selection.js",
+        "scripts/document_editor/word-package.js",
+        "scripts/document_editor/word-review.jsx",
+        "scripts/document_editor/layout-check.js",
+        "frontend/app-source/note-quote-context.js",
+        "frontend/app-source/reader-format-and-notes.js",
+        "scripts/document_editor/note-ranges.js",
+        "scripts/document_editor/review-links.jsx",
         "scripts/document_editor/review-links.css",
-        "backend/pleading_local.py", "backend/pleading_rewrite.py", "backend/pleading_tasks.py",
-        "backend/document_editor.py", "backend/document_fonts.py", "backend/document_revision.py", "backend/document_preview_local.py", "backend/editor_paper.py",
-        "backend/task_document_preview.py", "backend/pleading_actions.py", "backend/pleading_delivery.py",
-        "frontend/document-editor-host.js", "frontend/document-editor/index.html", "frontend/document-editor/design.css",
-        "scripts/document_editor/editor-chrome.jsx", "scripts/document_editor/ruler.css",
+        "backend/pleading_local.py",
+        "backend/pleading_rewrite.py",
+        "backend/pleading_tasks.py",
+        "backend/document_editor.py",
+        "backend/document_fonts.py",
+        "backend/document_revision.py",
+        "backend/document_preview_local.py",
+        "backend/editor_paper.py",
+        "backend/task_document_preview.py",
+        "backend/pleading_actions.py",
+        "backend/pleading_delivery.py",
+        "frontend/document-editor-host.js",
+        "frontend/document-editor/index.html",
+        "frontend/document-editor/design.css",
+        "scripts/document_editor/editor-chrome.jsx",
+        "scripts/document_editor/ruler.css",
         "scripts/document_editor/character-indents.js",
-        "scripts/document_editor/font-size.jsx", "scripts/document_editor/font-size.css", "scripts/document_editor/font-sizes.js",
-        "scripts/document_editor/article-context-menu.jsx", "scripts/document_editor/word-shortcuts.js",
-        "scripts/private_reload.py", "frontend/app-source/tab-workspace.js", "frontend/app-source/workspace-startup.js",
-        "frontend/app-source/open-pages-and-tab-reordering.js", "frontend/app-source/keyboard-shortcuts.js",
+        "scripts/document_editor/caret-geometry.js",
+        "scripts/document_editor/font-size.jsx",
+        "scripts/document_editor/font-size.css",
+        "scripts/document_editor/font-sizes.js",
+        "scripts/document_editor/article-context-menu.jsx",
+        "scripts/document_editor/word-shortcuts.js",
+        "scripts/private_reload.py",
+        "frontend/app-source/tab-workspace.js",
+        "frontend/app-source/workspace-startup.js",
+        "frontend/app-source/open-pages-and-tab-reordering.js",
+        "frontend/app-source/keyboard-shortcuts.js",
         "frontend/document-editor/article.css",
-        "scripts/document_editor/article-document.js", "scripts/document_editor/article-images.js",
-        "scripts/document_editor/quick-format.js", "scripts/document_editor/article-zoom.js", "frontend/document-editor/quick-format.css",
-        "scripts/document_editor/main.jsx", "scripts/document_editor/paper.jsx", "scripts/document_editor/build.cjs", "scripts/document_editor/local-fonts.js", "scripts/document_editor/local-fonts.css",
-        "frontend/document-editor/main.js", "frontend/document-editor/main.css", "frontend/document-editor/harfbuzz.wasm"
+        "scripts/document_editor/article-document.js",
+        "scripts/document_editor/article-images.js",
+        "scripts/document_editor/quick-format.js",
+        "scripts/document_editor/article-zoom.js",
+        "frontend/document-editor/quick-format.css",
+        "scripts/document_editor/main.jsx",
+        "scripts/document_editor/paper.jsx",
+        "scripts/document_editor/build.cjs",
+        "scripts/document_editor/local-fonts.js",
+        "scripts/document_editor/local-fonts.css",
+        "frontend/document-editor/main.js",
+        "frontend/document-editor/main.css",
+        "frontend/document-editor/harfbuzz.wasm"
       ],
       "consumers": [
-        "frontend/index.html", "frontend/styles/workspace/article-editor.css",
-        "frontend/app-source/knowledge-import.js", "frontend/app-source/reader-position-and-search.js",
-        "frontend/app-source/article-editor.js", "frontend/app-source/article-editor-layout-and-save.js",
-        "frontend/app-source/article-html.js", "frontend/app-source/tab-navigation.js",
-        "backend/main.py", "frontend/pleading-composer.js", "frontend/workbuddy-manager.html", "frontend/case-manager-sw.js"
+        "frontend/index.html",
+        "frontend/styles/workspace/article-editor.css",
+        "frontend/app-source/knowledge-import.js",
+        "frontend/app-source/reader-position-and-search.js",
+        "frontend/app-source/article-editor.js",
+        "frontend/app-source/article-editor-layout-and-save.js",
+        "frontend/app-source/article-html.js",
+        "frontend/app-source/tab-navigation.js",
+        "backend/main.py",
+        "frontend/pleading-composer.js",
+        "frontend/workbuddy-manager.html",
+        "frontend/case-manager-sw.js"
       ],
       "tests": [
-        "tests/test_article_word.py", "tests/document_editor_layout_ui.py",
-        "tests/document_editor_toc_ui.py", "tests/document_editor_stress_ui.py", "tests/document_editor_font_cache.js", "tests/test_native_shell_contract.py",
-        "tests/document_editor_note_ranges.js", "tests/document_editor_images.js",
-        "tests/document_editor_proofing.js", "tests/document_editor_table_design.js", "tests/document_editor_find.js",
-        "tests/document_editor_views_ui.py", "tests/document_editor_page_view.js",
-        "tests/document_editor_table_position_ui.py", "tests/document_editor_table_menu_ui.py", "tests/document_editor_table_keys_ui.py",
-        "tests/test_pleading_local.py", "tests/test_pleading_rewrite.py", "tests/pleadings_ui.py",
-        "tests/test_pleading_references.py", "tests/test_pleading_download.py", "tests/document_editor_font_size_ui.py",
-        "tests/test_pleadings.py", "tests/test_document_editor.py", "tests/test_document_revision.py",
-        "tests/document_editor_navigation_ui.py", "tests/test_private_reload.py",
-        "tests/test_document_preview_local.py", "tests/document_editor_ui.py", "tests/article_word_editor_ui.py", "tests/test_article_editor_save.py",
+        "tests/test_article_word.py",
+        "tests/document_editor_layout_ui.py",
+        "tests/document_editor_caret_ui.py",
+        "tests/document_editor_toc_ui.py",
+        "tests/document_editor_stress_ui.py",
+        "tests/document_editor_font_cache.js",
+        "tests/test_native_shell_contract.py",
+        "tests/document_editor_note_ranges.js",
+        "tests/document_editor_images.js",
+        "tests/document_editor_proofing.js",
+        "tests/document_editor_table_design.js",
+        "tests/document_editor_find.js",
+        "tests/document_editor_views_ui.py",
+        "tests/document_editor_page_view.js",
+        "tests/document_editor_table_position_ui.py",
+        "tests/document_editor_table_menu_ui.py",
+        "tests/document_editor_table_keys_ui.py",
+        "tests/test_pleading_local.py",
+        "tests/test_pleading_rewrite.py",
+        "tests/pleadings_ui.py",
+        "tests/test_pleading_references.py",
+        "tests/test_pleading_download.py",
+        "tests/document_editor_font_size_ui.py",
+        "tests/test_pleadings.py",
+        "tests/test_document_editor.py",
+        "tests/test_document_revision.py",
+        "tests/document_editor_navigation_ui.py",
+        "tests/test_private_reload.py",
+        "tests/test_document_preview_local.py",
+        "tests/document_editor_ui.py",
+        "tests/article_word_editor_ui.py",
+        "tests/test_article_editor_save.py",
         "tests/web_article_fidelity_browser.py"
       ],
       "compatibility": "The on-demand editor frame opens a local DOCX or a draft from the existing pleading workflow. Standalone DOCX files keep revisions in memory until export or close. Task documents support owner-scoped local versions and explicit handoff of a saved version to the original agent. Temporary outputs require a manual save. Saved case drafts use the existing revision workflow with a snapshot digest and create a new version. Manual edits and explicit acceptance of selected-text suggestions remain separate. Screen-only spreads project page origins for interaction. Table placement uses native table properties and the document undo history. Sizing follows the selected grid range unless the user selects the full table. Search replacements are limited to the confirmed editable matches and invalidate on changes to the document or review mode. Export, preview and print share a ticketed PDF from the same editor engine in an isolated offline context. Check the active review view, full layout signature and PDF page count before delivery. External Office proofs have their own cache. On macOS and Windows, the font response lists available Word and WPS targets for temporary read-only comparison. Both editors use the same Chinese font size picker. Both Word surfaces handle their own context menus. In document mode, formatting shortcuts use the current editor selection. Verified source names are display-only. Single-document download may opt into saving to the originally bound case folder, preserving existing versions and external edits. Articles and task drafts share the same ribbon, page setup and review commands. Local WPS checks compare loaded lines against a ticketed PDF for one document revision. Only an explicit action opens an office window. Articles retain the Word package on import and save, with the original preserved on first edit. Reader HTML reflects pending text edits while indexing and AI use confirmed content. Imported comments become notes only upon request. Export includes comments by default and can omit them independently of revisions. Switching tabs preserves the live draft and undo history. Reload uses a window-local reference to the foreground saved article or task version and its paper position, never a stored document body. System printing requires a ticketed preview and an interactive print panel. Contents and page numbers use editable Word fields. The DOCX uses computed article typography and heading levels for the outline, while unchanged paragraphs retain their source HTML. Only the pleading workflow offers AI rewrites. The local font picker uses the existing loopback endpoints with font IDs, without exposing filesystem paths. New and existing articles enter Word directly. The editor follows Stella appearance without changing source or exported ink. Saving checks the bound article and checks the acknowledged title, content and Word revision in one transaction. Unsupported structures block editing or saving without replacing the original.",
@@ -3010,7 +3446,10 @@
           "when": "在任务成果中下载单份 Word 文稿，或读取历史待核事项",
           "requirement": "仅对原绑定目录的所选文稿执行存案，已有文件保持原样。历史编号只用明确且唯一的来源对应关系显示名称。",
           "pitfall": "不能按调阅顺序推断材料编号，也不能复制同批其他文稿或覆盖外部修改。",
-          "anchors": ["backend/pleading_actions.py#_case_document", "backend/pleading_delivery.py#_reference_names"],
+          "anchors": [
+            "backend/pleading_actions.py#_case_document",
+            "backend/pleading_delivery.py#_reference_names"
+          ],
           "tests": [
             "tests/test_pleading_download.py::test_reuse_saved_version_after_rename_keep_manual_edits_and_offer_browser_copy",
             "tests/test_pleading_download.py::test_temporary_batch_publishes_only_requested_file_and_preserves_evidence_source",
@@ -3040,7 +3479,10 @@
           "when": "从文书结果打开副本，或将编辑后的 DOCX 存回本案",
           "requirement": "只读取授权版本登记的文书，保存前复核底稿摘要，另存新版本并保留原稿。临时文稿可主动单份存入本机文稿，普通外部文件仍在内存暂存并导出 DOCX。",
           "pitfall": "不能接受任意文件路径、覆盖外部修改过的底稿或在修改证据清单时重新编排表格。",
-          "anchors": ["backend/pleading_delivery.py#editor_copy", "frontend/document-editor-host.js#session"],
+          "anchors": [
+            "backend/pleading_delivery.py#editor_copy",
+            "frontend/document-editor-host.js#session"
+          ],
           "tests": [
             "tests/test_pleadings.py::DraftTests::test_editor_snapshot_and_save_new_version_without_rewriting_other_files",
             "tests/test_pleadings.py::DraftTests::test_editor_rejects_conflict_invalid_kind_and_combined_revision",
@@ -3053,7 +3495,10 @@
           "when": "用户请求 Codex 或 WorkBuddy 修改同一段内的选区",
           "requirement": "仅发送选区和修改要求，复核所选智能体授权，禁用工具。只返回单段建议，由用户对照原文决定是否替换。",
           "pitfall": "不可附带整份文件或案件上下文，不得因失败切换智能体，也不得在活动摘要或错误回显中保留选区。",
-          "anchors": ["backend/document_revision.py#_selection", "backend/document_revision.py#_suggest"],
+          "anchors": [
+            "backend/document_revision.py#_selection",
+            "backend/document_revision.py#_suggest"
+          ],
           "tests": [
             "tests/test_document_revision.py::DocumentRevisionTests::test_codex_ephemeral_tool_free_final_only",
             "tests/test_document_revision.py::DocumentRevisionTests::test_workbuddy_selection_only_and_no_content_in_receipt",
@@ -3066,7 +3511,13 @@
           "when": "预览、导出或打印当前编辑稿，或单独核对外部软件的排版",
           "requirement": "校验 DOCX 后，定稿预览、导出和打印在本机复用同一个编辑器排版结果，核对修订视图、布局摘要和页数。外部样稿标明实际转换程序。用 Word 或 WPS 打开核对时仅调用用户选择的本机软件，使用独立且限时清理的只读副本。",
           "pitfall": "不能把外部软件重排的 PDF 当作 Stella 定稿，也不可直接打开案件原文。",
-          "anchors": ["backend/editor_paper.py#render_paper", "backend/document_preview_local.py#render_editor_pdf", "backend/document_preview_local.py#render_pdf", "backend/document_preview_local.py#open_wps_copy", "backend/document_preview_local.py#open_word_copy"],
+          "anchors": [
+            "backend/editor_paper.py#render_paper",
+            "backend/document_preview_local.py#render_editor_pdf",
+            "backend/document_preview_local.py#render_pdf",
+            "backend/document_preview_local.py#open_wps_copy",
+            "backend/document_preview_local.py#open_word_copy"
+          ],
           "tests": [
             "tests/test_document_editor.py::DocumentEditorTests::test_editor_print_is_office_independent_and_checks_pagination",
             "tests/test_document_editor.py::DocumentEditorTests::test_read_and_write_require_local_stella_context",
@@ -3089,8 +3540,10 @@
         "frontend/case-manager.js",
         "backend/case_notice_recognition.py",
         "backend/case_notice_matching.py",
-        "frontend/case-manager/records.js", "frontend/case-manager/workspace.js",
-        "backend/case_recognition_agents.py", "backend/reminder_recognition.py",
+        "frontend/case-manager/records.js",
+        "frontend/case-manager/workspace.js",
+        "backend/case_recognition_agents.py",
+        "backend/reminder_recognition.py",
         "backend/case_text_matching.py",
         "frontend/case-manager.css",
         "native-shell/Sources/main.swift"
@@ -3111,7 +3564,8 @@
       "tests": [
         "tests/test_reminder_recognition.py",
         "tests/test_case_text_matching.py",
-        "tests/case_manager_api_errors_ui.js", "tests/case_recognition_agents_ui.py",
+        "tests/case_manager_api_errors_ui.js",
+        "tests/case_recognition_agents_ui.py",
         "tests/reminder_recognition_browser.py",
         "tests/test_case_manager_page_state.py"
       ]
@@ -3447,17 +3901,65 @@
       "kind": "service",
       "rules": [
         {
+          "id": "ima-case-reading-links",
+          "when": "关联本地案件、从阅读笔记查看已保存的 ima 问答或单独解除关联",
+          "requirement": "同源本机页面按 WorkBuddy 当前账号和原始提问定位独立检索。关系只保存在会话库，验证案件和创建时间。打开问答不创建任务。解除关联保留会话和其他案件入口，删除会话级联移除入口。",
+          "pitfall": "按书名或问题找最新回答会串记录。把案件写入原任务会污染检索范围和授权，复制到普通笔记还会进入手机同步和导出。",
+          "anchors": [
+            "backend/ima_case_links.py#manage",
+            "backend/workbuddy_connector.py#task_action",
+            "frontend/ima-search.js#linkAnswer",
+            "frontend/case-manager/case-details-and-research.js#refreshCaseImaNotes",
+            "frontend/case-manager/case-details-and-research.js#openCaseImaNote"
+          ],
+          "tests": [
+            "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_case_notes_point_to_one_saved_answer_without_changing_the_task"
+          ]
+        },
+        {
           "id": "ima-selected-sources",
           "when": "在任务中心使用 ima 查资料、预填提问、核对书页、查看最近提问或刷新后恢复检索",
           "requirement": "仅本机同源编辑器可用。四个任务中心共用 ima 设置，分别核对智能体授权。新凭证验证通过后才保存，切换后旧选材失效。选材与本次连接、账号和资料绑定，文件只分段读取。最近提问从当前 WorkBuddy 账号的本机副本和有效任务中读取多行问题和完整选材路径，刷新后核对编辑器、连接和原记录再恢复。追加前核对原会话，不代用户发送。",
           "pitfall": "不能用截断摘要还原完整问题和书目，或把问题、答案和选材凭据写入网页存储。不能用同名资料扩大检索范围，不能把标题、同页或阅读器当前页当作已核实的引文和出处。",
           "anchors": [
-            "backend/ima_client.py#bound_account","backend/ima_routes.py#_Shelf","backend/ima_native.py#prefill","backend/ima_native.py#capture",
-            "frontend/ima-search.js#searchTitles","frontend/ima-search.js#loadPage","backend/ima_pdf.py#_check_bookmark",
-            "backend/ima_routes.py#ima_tool","backend/ima_client.py#find_titles","backend/ima_client.py#rank_titles","backend/ima_routes.py#receipt_books","backend/ima_routes.py#_KeywordPages","backend/ima_pdf.py#verify","backend/ima_pdf.py#_page_match","frontend/ima-search.js#primarySource","backend/ima_pdf.py#reader_page","frontend/ima-search.js#open","backend/ima_credentials.py#resolve","backend/ima_client.py#configure","backend/ima_routes.py#_Preferences","frontend/ima-settings.js#inspect",
-            "backend/workbuddy_connector.py#_ima_history_fields","frontend/workbuddy-tasks.js#readJournal","frontend/workbuddy-tasks.js#openIma",
-            "frontend/ima-search.js#loadHistory","frontend/ima-search.js#recentJobs","frontend/ima-search.js#renderRecent","frontend/ima-search.js#filterRecent",
-            "frontend/ima-search.js#editorBinding","frontend/ima-search.js#lastReceipt","frontend/ima-search.js#resume","frontend/ima-search.js#resumeJob"
+            "backend/ima_client.py#bound_account",
+            "backend/ima_routes.py#_Shelf",
+            "backend/ima_native.py#prefill",
+            "backend/ima_native.py#capture",
+            "frontend/ima-search.js#searchTitles",
+            "frontend/ima-search.js#loadPage",
+            "backend/ima_pdf.py#_check_bookmark",
+            "frontend/ima-reader.js#createImaReader",
+            "frontend/ima-search.js#readNeighbor",
+            "frontend/ima-search.js#originalCandidates",
+            "frontend/ima-search.js#prepareDirectory",
+            "backend/ima_routes.py#_ReaderPages",
+            "backend/ima_pdf.py#finish_marks",
+            "backend/ima_routes.py#ima_tool",
+            "backend/ima_client.py#find_titles",
+            "backend/ima_client.py#rank_titles",
+            "backend/ima_routes.py#receipt_books",
+            "backend/ima_routes.py#_KeywordPages",
+            "backend/ima_pdf.py#verify",
+            "backend/ima_pdf.py#_page_match",
+            "frontend/ima-search.js#primarySource",
+            "backend/ima_pdf.py#reader_page",
+            "frontend/ima-search.js#open",
+            "backend/ima_credentials.py#resolve",
+            "backend/ima_client.py#configure",
+            "backend/ima_routes.py#_Preferences",
+            "frontend/ima-settings.js#inspect",
+            "backend/workbuddy_connector.py#_ima_history_fields",
+            "frontend/workbuddy-tasks.js#readJournal",
+            "frontend/workbuddy-tasks.js#openIma",
+            "frontend/ima-search.js#loadHistory",
+            "frontend/ima-search.js#recentJobs",
+            "frontend/ima-search.js#renderRecent",
+            "frontend/ima-search.js#filterRecent",
+            "frontend/ima-search.js#editorBinding",
+            "frontend/ima-search.js#lastReceipt",
+            "frontend/ima-search.js#resume",
+            "frontend/ima-search.js#resumeJob"
           ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_history_includes_searchable_question_and_all_paths_only_for_ima",
@@ -3491,6 +3993,11 @@
             "tests/test_ima_native.py::test_replaced_inline_composer_stops_prefill_before_writing",
             "tests/test_ima_native.py::test_inline_recheck_rejects_unanswered_or_replaced_turn",
             "tests/test_ima_routes.py::ImaRouteTests::test_read_page_checks_input_and_only_returns_display_metadata",
+            "tests/test_ima_routes.py::ImaRouteTests::test_deferred_marks_need_exact_page_stamp_and_never_download_again",
+            "tests/test_ima_routes.py::ImaRouteTests::test_cached_page_never_renews_or_replaces_selected_file_access",
+            "tests/test_ima_routes.py::ImaRouteTests::test_raster_cache_is_scoped_bounded_and_expires_without_renewal",
+            "tests/test_ima_pdf.py::ImaPdfTests::test_reader_groups_sparse_requests_but_stays_within_the_byte_ceiling",
+            "tests/test_ima_pdf.py::ImaPdfTests::test_fragment_highlight_is_unique_and_never_claims_a_full_match",
             "tests/test_ima_routes.py::ImaRouteTests::test_browse_and_search_scope_by_library_parent_and_media_id_not_title",
             "tests/test_ima_routes.py::ImaRouteTests::test_limits_checked_before_requesting_media_and_preview_is_private_png",
             "tests/test_ima_routes.py::ImaRouteTests::test_recheck_account_before_using_grant_and_after_results_arrive"
@@ -3502,11 +4009,18 @@
           "requirement": "新交办的 ima 检索沿用 Stella 的 WorkBuddy 本机会话库和记录归属，默认长期保留。按问题和书名过滤后再分页，详情核对记录归属。勾选删除和按日期清理都须预览并复核范围及版本，跳过收藏和使用中的记录。",
           "pitfall": "不能把临时任务到期当成问答删除时间，也不能从本机历史恢复原件权限、误收普通任务或清理其他账号的副本。",
           "anchors": [
-            "backend/workbuddy_connector.py#create_task", "backend/workbuddy_connector.py#task_action",
-            "backend/task_results.py#IMA_TITLE", "backend/task_results.py#IMA_PREFIX", "backend/task_results.py#search",
-            "backend/task_result_storage.py#_conditions", "backend/task_result_storage.py#manage",
-            "frontend/ima-search.js#loadHistory", "frontend/ima-search.js#renderRecent",
-            "frontend/ima-search.js#manageHistory", "frontend/ima-search.js#previewRemoval", "frontend/ima-search.js#removeQuestions"
+            "backend/workbuddy_connector.py#create_task",
+            "backend/workbuddy_connector.py#task_action",
+            "backend/task_results.py#IMA_TITLE",
+            "backend/task_results.py#IMA_PREFIX",
+            "backend/task_results.py#search",
+            "backend/task_result_storage.py#_conditions",
+            "backend/task_result_storage.py#manage",
+            "frontend/ima-search.js#loadHistory",
+            "frontend/ima-search.js#renderRecent",
+            "frontend/ima-search.js#manageHistory",
+            "frontend/ima-search.js#previewRemoval",
+            "frontend/ima-search.js#removeQuestions"
           ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_ima_archive_keeps_original_question_after_expiry_and_restart",
@@ -3566,7 +4080,11 @@
           "when": "WorkBuddy 预填后刷新页面或本机服务重启",
           "requirement": "仅在原授权和有效期内接续，写入中断不得自动重放。第一次成功领取后尝试切回发起窗口。",
           "pitfall": "预填不代表发送。只保存在进程内会丢失任务，刷新不得续期或重复触发审批。",
-          "anchors": ["backend/workbuddy_recovery.py#load", "backend/workbuddy_return.py#return_to_stella", "frontend/workbuddy-settings.js#takeClaim"],
+          "anchors": [
+            "backend/workbuddy_recovery.py#load",
+            "backend/workbuddy_return.py#return_to_stella",
+            "frontend/workbuddy-settings.js#takeClaim"
+          ],
           "tests": [
             "tests/test_workbuddy_recovery.py::NativeRecoveryTests::test_relaunch_keeps_id_pickup_and_result",
             "tests/test_workbuddy_recovery.py::NativeRecoveryTests::test_expiry_revoke_and_replacing_connection_fail_closed",
@@ -3576,11 +4094,35 @@
           ]
         },
         {
+          "id": "windows-codex-quick-connect",
+          "when": "Windows 版 Codex 一键连接、查找桌面端组件或复用上次连接",
+          "requirement": "从当前用户运行的程序和安装记录定位 Codex，校验动态位置的组件及签名。用户主动点击后核对登录和隔离会话，首次仅建立空资料授权，已有授权与账号保持不变。",
+          "pitfall": "只找 PATH 或固定目录会漏掉自定义安装。进程名不能证明发布者，检测到客户端或登录不能自动授予资料权限。",
+          "anchors": [
+            "backend/codex_windows.py#verified",
+            "backend/codex_client.py#_windows_candidates",
+            "backend/codex_tasks.py#save",
+            "frontend/workbuddy-settings.js#connectCodex"
+          ],
+          "tests": [
+            "tests/test_codex_tasks.py::WindowsCodexTests::test_running_portable_desktop_no_path_one_click_and_remember_verified_component",
+            "tests/test_codex_tasks.py::WindowsCodexTests::test_closed_desktop_installed_in_other_drive_and_retry_denied_launch",
+            "tests/test_codex_tasks.py::WindowsCodexTests::test_discovery_checks_console_binary_trust_and_leaf_publisher",
+            "tests/test_codex_tasks.py::WindowsCodexTests::test_connect_never_widens_or_replaces_a_grant_or_uses_a_different_login",
+            "tests/test_codex_tasks.py::WindowsCodexTests::test_sign_in_after_first_click_uses_new_desktop_login_and_rechecks_it"
+          ]
+        },
+        {
           "id": "kimi-independent-grant",
           "when": "在 AI 扩展任务中心接入 Kimi、切换账号、审批或撤销授权",
           "requirement": "仅在独立授权有效时展示其他页面的 Kimi 选项。每次任务使用独立的 Kimi Code ACP 会话，仅提供本次获准的 Stella 工具，识别不提供工具。切换账号需重新授权。",
           "pitfall": "已安装和已登录都不等于已授权。不同智能体不得互用任务、审批和历史，Kimi 不得沿用 Codex 原生权限。",
-          "anchors": ["backend/kimi_tasks.py#KimiTasks", "backend/kimi_profile.py#prepare_profile", "backend/kimi_client.py#Session", "backend/workbuddy_connector.py#provider_for"],
+          "anchors": [
+            "backend/kimi_tasks.py#KimiTasks",
+            "backend/kimi_profile.py#prepare_profile",
+            "backend/kimi_client.py#Session",
+            "backend/workbuddy_connector.py#provider_for"
+          ],
           "tests": [
             "tests/test_kimi_tasks.py::KimiTests::test_independent_grants_and_history",
             "tests/test_kimi_tasks.py::KimiTests::test_revoke_pending_approval",
@@ -3597,7 +4139,11 @@
           "when": "在任务与历史查找原对话、接续工作或打开操作涉及的文件和页面",
           "requirement": "按智能体和账号绑定任务及副本，先去重再翻页。用户发送追问时核对原线程和副本版本，跨期仅沿用可见问答，另行核验本轮引用的文稿。WorkBuddy 仍由用户确认发送。沿用原保存键和期限。文件位置仅按原回执标识和当前权限复核。",
           "pitfall": "同名和相近时间不能作为正文或文件的关联依据。工具参数、授权和原件不进入历史摘要。只在用户请求时读取正文和核对文件。",
-          "anchors": ["backend/workbuddy_activity.py#file_target", "backend/workbuddy_connector.py#_task_api", "frontend/task-workspace.js#journalPage"],
+          "anchors": [
+            "backend/workbuddy_activity.py#file_target",
+            "backend/workbuddy_connector.py#_task_api",
+            "frontend/task-workspace.js#journalPage"
+          ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_history_omits_bound_tasks_before_paging_and_restores_expired_copies",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_continue_workbuddy_only_with_visible_text_and_one_journal_entry",
@@ -3620,7 +4166,11 @@
           "when": "在文书任务或历史问答中追问已保存文稿的字数、段落和内容",
           "requirement": "只读引用追问框显示的单份文稿。未发送草稿保留指定版本或不引用的选择，版本无法恢复时取消引用并提示。按原任务、账号、智能体、案件、系列、版本和文件摘要核对，提供本机统计和本轮可分段读取的正文。历史只保留引用标签，不保存引用正文，原件权限不随引用恢复。",
           "pitfall": "旧回答只能反映交回时的摘要，不能用它推算字数。不能一律读取最新版，或把同批其他文稿、批注和证据发给智能体。",
-          "anchors": ["backend/pleading_rewrite.py#followup_draft", "backend/workbuddy_connector.py#reply_scope", "frontend/pleading-composer.js#quoteFields"],
+          "anchors": [
+            "backend/pleading_rewrite.py#followup_draft",
+            "backend/workbuddy_connector.py#reply_scope",
+            "frontend/pleading-composer.js#quoteFields"
+          ],
           "tests": [
             "tests/test_pleading_rewrite.py::RewriteTests::test_followup_reads_selected_saved_document_not_siblings_or_evidence",
             "tests/test_pleading_rewrite.py::EmbeddedRewriteTests::test_live_saved_draft_read_to_end_with_no_access_to_another_version",
@@ -3632,7 +4182,12 @@
           "when": "快捷操作下方与侧栏展示任务与历史",
           "requirement": "两个入口共用同一数据源。快捷操作只展示当前智能体和账号最近一组对话，独立于历史筛选和页码。任务与历史保留完整搜索、筛选和去重分页。仅有操作记录的任务留在操作明细。最近任务索引仍用于跟踪和恢复。",
           "pitfall": "跨期追问仍按原案、材料和任务类型查找。筛选须在分页前生效。不能按同名合并任务，也不能把临时正文复制到持久索引。",
-          "anchors": ["backend/workbuddy_activity.py#remember_handoff", "backend/workbuddy_activity.py#handoff_steps", "frontend/task-workspace.js#journalPage", "frontend/workbuddy-tasks.js#markCurrent"],
+          "anchors": [
+            "backend/workbuddy_activity.py#remember_handoff",
+            "backend/workbuddy_activity.py#handoff_steps",
+            "frontend/task-workspace.js#journalPage",
+            "frontend/workbuddy-tasks.js#markCurrent"
+          ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_journal_filters_follow_original_case_type_files_and_favorite_after_expiry",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_journal_draft_filter_before_paging_and_only_visible_followup_context",
@@ -3645,7 +4200,13 @@
           "when": "Codex 任务中心显示执行进度和多轮对话",
           "requirement": "只展示公开消息和工具状态，区分收到完成事件与结果未知。连续调用在页面分组，普通答复保留在交回处，聊天导出沿用原始下标。每轮末尾展示该轮交回的文稿版本和有效临时文件。原生工具摘要只随本机副本保存，限固定类别和动作、位置、已知状态与耗时，排除在分享、检索和导出之外。",
           "pitfall": "工具启动不代表成功。把正文置于对话之外会打乱追问顺序，原始命令、工具参数和输出不得复制到进度记录。",
-          "anchors": ["backend/codex_tasks.py#_end_tool", "backend/task_results.py#snapshot", "backend/workbuddy_tasks.py#conversation_turn", "frontend/workbuddy-tasks.js#chatLines", "frontend/workbuddy-tasks.js#renderTranscript"],
+          "anchors": [
+            "backend/codex_tasks.py#_end_tool",
+            "backend/task_results.py#snapshot",
+            "backend/workbuddy_tasks.py#conversation_turn",
+            "frontend/workbuddy-tasks.js#chatLines",
+            "frontend/workbuddy-tasks.js#renderTranscript"
+          ],
           "tests": [
             "tests/test_codex_tasks.py::CodexTests::test_public_tool_activity_and_message_phases",
             "tests/test_codex_tasks.py::CodexTests::test_command_summaries_use_action_types_without_paths_or_arguments",
@@ -3661,7 +4222,11 @@
           "when": "Codex 交回立案草稿，用户尚未确认保存",
           "requirement": "校验通过立即确认收到，预览保留至决定或任务失效。仅凭本机对应审批键和明确同意保存，重验授权、账号及原件。未收到草稿时支持原会话重试。",
           "pitfall": "工具阻塞等待人工审批会令模型反复等待回执。回合结束不得覆盖待核对状态，文字答复不能充当保存凭证。",
-          "anchors": ["backend/codex_tasks.py#_tool", "backend/codex_tasks.py#control", "frontend/task-progress.js#retryFiling"],
+          "anchors": [
+            "backend/codex_tasks.py#_tool",
+            "backend/codex_tasks.py#control",
+            "frontend/task-progress.js#retryFiling"
+          ],
           "tests": [
             "tests/test_codex_tasks.py::CodexTests::test_execution_judgments_attachment_only",
             "tests/test_codex_tasks.py::CodexTests::test_filing_retry_without_new_materials_and_recheck_before_save"
@@ -3672,7 +4237,10 @@
           "when": "Codex 或 WorkBuddy 交回本地立案草稿",
           "requirement": "先跨文件合并信息。Codex 在请求保存批准前校验，保存时重验原件。只在本地匹配唯一且有佐证的档案，再检查必填字段，保留实质冲突与用户决定。",
           "pitfall": "不能按同名套用身份信息、复用对方旧电话或返回档案给外部模型。普通缺项、识别来源与已处理事项不重复要求人工确认。",
-          "anchors": ["backend/workbuddy_filing.py#checked_draft", "backend/execution_filing.py#complete_filing_profiles"],
+          "anchors": [
+            "backend/workbuddy_filing.py#checked_draft",
+            "backend/execution_filing.py#complete_filing_profiles"
+          ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_external_filing_profile_completion",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_external_filing_rejects_ambiguous_profiles",
@@ -3684,7 +4252,11 @@
           "when": "Codex 或 WorkBuddy 通过执行申请书提取立案数据，所选材料含明确命名的裁判文书",
           "requirement": "先确定申请执行。只作附件的裁判文书不加入模型清单和识别段数。按原文件编号恢复并预选，审批及保存仍检查源文件版本。缺项时只允许本地匹配首页原生文字。",
           "pitfall": "保全与续封裁定可能包含财产线索，不能统按附件跳过。不能因缺少编号就把裁判附件遗漏、重新编号或当成已读。",
-          "anchors": ["backend/workbuddy_filing.py#_basis_attachment", "backend/workbuddy_filing.py#include_basis_attachments", "backend/workbuddy_filing.py#_complete_basis_from_headers"],
+          "anchors": [
+            "backend/workbuddy_filing.py#_basis_attachment",
+            "backend/workbuddy_filing.py#include_basis_attachments",
+            "backend/workbuddy_filing.py#_complete_basis_from_headers"
+          ],
           "tests": [
             "tests/test_codex_tasks.py::CodexTests::test_execution_judgments_attachment_only",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_execution_attachments_skip_pdf_and_recheck_version",
@@ -3696,7 +4268,11 @@
           "when": "Codex 自动化立案需要连续核对多份长文书和扫描页图",
           "requirement": "建案与立案按传输大小尽量一轮送齐，长裁判文书保留正文与关键页图，支持原段号调图。启动回执后记录交付。超限分批只确认收到，全部提供后才接受交回。保留委托人选择与立案本地保存审批。",
           "pitfall": "将整批页图塞入工具输出会截断。依赖模型逐段领取时可能仅取两段就提前报告失败。未送达的批次不得记入进度。",
-          "anchors": ["backend/codex_tasks.py#_material_turns", "backend/workbuddy_tasks.py#_text_layer_pages", "backend/workbuddy_tasks.py#mark_read"],
+          "anchors": [
+            "backend/codex_tasks.py#_material_turns",
+            "backend/workbuddy_tasks.py#_text_layer_pages",
+            "backend/workbuddy_tasks.py#mark_read"
+          ],
           "tests": [
             "tests/test_codex_tasks.py::CodexTests::test_filing_searchable_judgment_single_turn",
             "tests/test_codex_tasks.py::CodexTests::test_filing_wire_limit_counts_escaped_text_and_images",
@@ -3712,7 +4288,11 @@
           "when": "在新建案件或自动化立案页显示任务中心的智能体进度",
           "requirement": "按实际交付的材料片段去重，复用原任务的委托人确认和立案审批。只用本次回执打开案件或回填本地草稿。",
           "pitfall": "目录和检索命中不能视为已读。读取完毕不等于交回草稿。新任务不得覆盖已有表单或写入官网。",
-          "anchors": ["backend/workbuddy_tasks.py#mark_read", "frontend/case-intake.js#openTaskIntake", "frontend/automation-filing.html#watchFilingTask"],
+          "anchors": [
+            "backend/workbuddy_tasks.py#mark_read",
+            "frontend/case-intake.js#openTaskIntake",
+            "frontend/automation-filing.html#watchFilingTask"
+          ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_native_progress_tracks_actual_parts_and_reuses_confirmation",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_reviewed_intake_persists_only_checked_fields",
@@ -3727,7 +4307,12 @@
           "when": "任务中心切换 Codex 终端、插件、网络和文件访问权限",
           "requirement": "新界面默认原生，旧请求保持隔离，完全访问逐任务确认。材料交接前核对会话策略，临时成果按任务下载。",
           "pitfall": "提示词不能授予原生工具。审批不能跨任务或沿用到新线程，完全访问不能由模板或旧客户端开启。",
-          "anchors": ["backend/codex_modes.py#open_native", "backend/codex_tasks.py#tools_for", "backend/codex_approvals.py#describe", "frontend/task-progress.js#approvalInfo"],
+          "anchors": [
+            "backend/codex_modes.py#open_native",
+            "backend/codex_tasks.py#tools_for",
+            "backend/codex_approvals.py#describe",
+            "frontend/task-progress.js#approvalInfo"
+          ],
           "tests": [
             "tests/test_codex_tasks.py::CodexTests::test_only_explained_permission_scopes_can_be_granted",
             "tests/test_codex_tasks.py::CodexTests::test_native_tools_approvals_and_files",
@@ -3740,7 +4325,12 @@
           "when": "Codex 请求排版检查、读取已缓存的长文后续段落或重查归档回执",
           "requirement": "只在原任务权限内自动处理。文书按快照核对并区分页图、缩略图和结构。外访、实际写入和额外权限仍由用户决定，任务详情与原生进度共用操作、风险和拒绝影响说明。",
           "pitfall": "本机预览不能批准模型提供的终端命令。不可依赖操作理由、跨任务缓存、复用写入许可或把仅有的首页当作完整分页。",
-          "anchors": ["backend/codex_modes.py#local_preview_request", "backend/task_document_preview.py#preview", "backend/codex_tasks.py#_tool", "frontend/task-progress.js#approvalPreview"],
+          "anchors": [
+            "backend/codex_modes.py#local_preview_request",
+            "backend/task_document_preview.py#preview",
+            "backend/codex_tasks.py#_tool",
+            "frontend/task-progress.js#approvalPreview"
+          ],
           "tests": [
             "tests/test_codex_tasks.py::CodexTests::test_preview_substitutes_for_local_command_without_shell_grant",
             "tests/test_task_document_preview.py::DocumentPreviewTests::test_rejects_inputs_invalid_paths_and_links",
@@ -3755,7 +4345,10 @@
           "when": "任务中心向两个智能体交接普通分析或研究任务",
           "requirement": "提供目录和按需调阅，完整保留答复。写入前核对随附材料，限定来源的任务只按授权开放正文。",
           "pitfall": "强制逐页读取或逐库检索妨碍自主判断。把进度与正文一起裁剪会丢失早期问答。",
-          "anchors": ["backend/workbuddy_tasks.py#attachment_view", "backend/codex_tasks.py#tools_for"],
+          "anchors": [
+            "backend/workbuddy_tasks.py#attachment_view",
+            "backend/codex_tasks.py#tools_for"
+          ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_agent_attachment_directory_and_long_result_roundtrip",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_jump_does_not_fake_complete_write_review",
@@ -3819,7 +4412,10 @@
           "when": "通过任务中心交办诉讼图稿",
           "requirement": "按明确的模板编号校验交付图稿并复用原生画布，区分原件核验和智能体给出的引文。",
           "pitfall": "仅传模板名称会得到普通长文和字符画。扩展任务不能称为已核验的原生草稿。",
-          "anchors": ["backend/task_visualization.py#checked_result", "frontend/case-task-diagram.js#StellaCaseTaskDiagram"],
+          "anchors": [
+            "backend/task_visualization.py#checked_result",
+            "frontend/case-task-diagram.js#StellaCaseTaskDiagram"
+          ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_native_visualization_contract",
             "tests/test_codex_tasks.py::CodexTests::test_codex_native_visualization"
@@ -3845,14 +4441,18 @@
         {
           "id": "pleading-saved-folder-identity",
           "when": "从任务历史查看、下载或续改已存入案件的文稿",
-          "requirement": "重新挂载导致设备号变化时，原生身份与保存的目录摘要须一致。旧记录要求绑定早于文稿，所有已存文件内容一致，读取后再次核对绑定。",
+          "requirement": "重新挂载导致设备号变化时，原生身份与保存的目录摘要须一致。换机后的历史文稿可用经核实的原目录标识比对摘要，手动改绑清除关联。旧记录要求绑定早于文稿，所有已存文件内容一致，读取后再次核对绑定。",
           "pitfall": "临时设备号会在重启后改变。新目录即使含同名同内容的副本也不能继承旧稿，当前任务的选材和写入仍须严格校验。",
-          "anchors": ["backend/pleading_delivery.py#_folder_identity", "backend/pleading_delivery.py#Delivery"],
+          "anchors": [
+            "backend/pleading_delivery.py#_folder_identity",
+            "backend/pleading_delivery.py#Delivery"
+          ],
           "tests": [
             "tests/test_pleadings.py::DraftTests::test_legacy_draft_after_remount_loads_latest_and_keeps_originals",
             "tests/test_pleadings.py::DraftTests::test_legacy_remount_requires_original_files_and_no_later_rebind",
             "tests/test_pleadings.py::DraftTests::test_legacy_remount_without_native_identity_stays_closed",
-            "tests/test_pleadings.py::DraftTests::test_saved_draft_after_remount_keeps_manual_edits_and_rejects_other_binding"
+            "tests/test_pleadings.py::DraftTests::test_saved_draft_after_remount_keeps_manual_edits_and_rejects_other_binding",
+            "tests/test_pleadings.py::DraftTests::test_saved_draft_uses_only_the_verified_migration_to_the_current_binding"
           ]
         },
         {
@@ -3893,7 +4493,11 @@
           "when": "在任务中心新建任意任务时选择或拖入本地文件夹",
           "requirement": "选择只接受本机选择器回执，拖入仅暂存实际提供的文件。保留相对路径，发送后按编号调阅，独立核验原有任务权限。归档目录原件需明确勾选，立案及拆分的补充目录仅供参考。",
           "pitfall": "只读首批目录项会遗漏材料。把本地文件名当成案件绑定路径会打开同名的其他文件。",
-          "anchors": ["backend/task_local_folders.py#combine", "backend/task_folder_drop.py#stage", "frontend/workbuddy-tasks.js#readDrop"],
+          "anchors": [
+            "backend/task_local_folders.py#combine",
+            "backend/task_folder_drop.py#stage",
+            "frontend/workbuddy-tasks.js#readDrop"
+          ],
           "tests": [
             "tests/test_workbuddy_tasks.py::HandoffTests::test_local_folder_ticket_and_selection_without_case_grants",
             "tests/test_workbuddy_tasks.py::HandoffTests::test_dropped_folder_lifetime_and_bad_manifests",
@@ -3937,13 +4541,24 @@
         }
       ],
       "source": [
-        "backend/ima_routes.py", "backend/ima_client.py", "backend/ima_credentials.py", "backend/ima_native.py", "backend/ima_pdf.py",
-        "frontend/ima-search.js", "frontend/ima-search.css", "frontend/ima-settings.js", "frontend/ima-settings.css",
+        "backend/ima_routes.py",
+        "backend/ima_client.py",
+        "backend/ima_credentials.py",
+        "backend/ima_native.py",
+        "backend/ima_pdf.py",
+        "backend/ima_case_links.py",
+        "frontend/ima-case-reader.html",
+        "frontend/ima-reader.js",
+        "frontend/ima-search.js",
+        "frontend/ima-search.css",
+        "frontend/ima-settings.js",
+        "frontend/ima-settings.css",
         "backend/task_case_context.py",
         "backend/task_case_evidence.py",
         "backend/task_legal_tools.py",
         "backend/workbuddy_connector.py",
         "backend/codex_client.py",
+        "backend/codex_windows.py",
         "backend/codex_modes.py",
         "backend/codex_approvals.py",
         "backend/task_document_preview.py",
@@ -4088,6 +4703,7 @@
         "POST /api/ima/{operation} from the local editor only",
         "GET/POST /api/workbuddy/tasks",
         "POST /api/workbuddy/tasks/{operation}",
+        "POST /api/workbuddy/tasks/ima-cases",
         "POST /api/workbuddy/call",
         "POST /api/workbuddy/embedding-model",
         "GET /api/workbuddy/activity",
@@ -4099,6 +4715,7 @@
       ],
       "consumers": [
         "frontend/index.html",
+        "frontend/case-manager/case-details-and-research.js",
         "frontend/case-manager.html",
         "frontend/case-workflows.js",
         "frontend/case-visualization.js",
@@ -4110,8 +4727,12 @@
         "backend/main.py"
       ],
       "tests": [
-        "tests/test_ima_routes.py", "tests/test_ima_client.py", "tests/test_ima_native.py",
-        "tests/test_ima_pdf.py", "tests/test_ima_storage.py", "tests/ima_search_ui.py",
+        "tests/test_ima_routes.py",
+        "tests/test_ima_client.py",
+        "tests/test_ima_native.py",
+        "tests/test_ima_pdf.py",
+        "tests/test_ima_storage.py",
+        "tests/ima_search_ui.py",
         "tests/test_task_case_context.py",
         "tests/test_task_case_isolation.py",
         "tests/test_task_legal_dispatch.py",

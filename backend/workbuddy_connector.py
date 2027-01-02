@@ -29,7 +29,7 @@ from .database import read_snapshot
 from .workbuddy_stdio import MAX_MESSAGE, MAX_SUBMISSION, RECORD_KINDS, MCP_TOOLS as TOOLS, TASK_READS, WRITE_SCOPES, TASK_TOOLS
 from .workbuddy_return import return_target, return_to_stella
 from .workbuddy_recovery import Recovery
-from .workbuddy_quick import CASE_WORKFLOWS, CENTER_TASKS, SHORTCUTS, handoff_models, task_url
+from .workbuddy_quick import CASE_WORKFLOWS, CENTER_TASKS, SHORTCUTS, handoff_models, task_prompt, task_url
 from .workbuddy_tasks import (ACTIVE, Tasks, MAX_FILES, MAX_REQUEST, MAX_UPLOAD, attachment_view,
                               find_attachments, prepare_files)
 from .workbuddy_activity import Activity, DESKTOP, ERRORS, MCP, READ_LABELS, WRITE_LABELS, _digest, _search_text
@@ -747,6 +747,9 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
     def task_center(request: Request, response: Response):
         port = _local_port(request, browser=True)
         response.headers["Cache-Control"] = "no-store"
+        # Keep capability information separate from the four actual grants.
+        if sys.platform == "win32":
+            response.headers["X-Stella-Codex-Quick-Connect"] = "1"
         return {"workbuddy": bool(workbuddy_grant(port)), "codex": codex.configured(port),
                 "kimi": kimi.configured(port), "harness": harness.configured(port)}
 
@@ -857,8 +860,13 @@ def create_router(runtime, get_db, list_articles, plain_text, search_cards=None,
     @router.put("/api/codex/settings")
     def save_codex(request: Request, permissions: CodexPermissions):
         provider = provider_for(request)
-        return with_defaults(provider, provider.save(_local_port(request, browser=True),
-                                                     {scope: getattr(permissions, scope) for scope in SCOPES}))
+        port = _local_port(request, browser=True)
+        selected = {scope: getattr(permissions, scope) for scope in SCOPES}
+        if request.query_params.get("connect") == "1":
+            if provider is not codex or sys.platform != "win32":
+                raise HTTPException(400, "请在 Windows 版 Stella 中连接 Codex。")
+            return with_defaults(codex, codex.save(port, selected, connect_only=True))
+        return with_defaults(provider, provider.save(port, selected))
 
     @router.delete("/api/harness/settings")
     @router.delete("/api/kimi/settings")
@@ -977,6 +985,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
     # Only the local composer can preview an exact allowlist. Tickets are single-use,
     # short lived and separate for each agent. PDF tickets retain only the chosen path and version.
     reviews = {}
+    organizer_reviews = {}
     full_access = {}
     pdf_choices = {}
     # A draft can be resumed after plan review. Retain only the picker root and
@@ -1003,7 +1012,8 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
 
     def can_continue(task):
         # A running turn can be steered, but cannot start a new reply yet.
-        return bool(embedded and task.get("thread") and not task["running"] and not task.get("approval") and not task.get("question")
+        return bool(embedded and task.get("thread") and not task.get("organizer_id")
+                    and not task["running"] and not task.get("approval") and not task.get("question")
                     and not (task.get("draft_result") or {}).get("review_key")
                     and task["state"] not in ("review", "cancelled", "failed"))
 
@@ -1103,6 +1113,8 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             if live and (live["state"] in ACTIVE or live.get("running") or live.get("thread") or live["writing"]):
                 raise HTTPException(409, "任务仍在当前会话，请从原对话继续。")
 
+        if saved.get("organizer_id"):
+            raise HTTPException(409, "请在整理预览中微调或重新分析。")
         history, prompt, clipped = continuation(saved, agent.lower(), text)
         task = tasks.add(grant["token"], "custom", saved["request"], saved["case"], [] if embedded else [{}], {}, [])
         task.update(account=owner, title=saved["title"], subject=saved.get("subject"), created_at=saved["created_at"],
@@ -1720,6 +1732,69 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                     pending["timer"].cancel()
                     embedded.desktop.expire(key)
 
+    def organizer_action(request, port, body, *, sending):
+        from . import task_organizer
+        if (request.scope.get("stella.phone") or request.headers.get("x-stella-tasks") != "1"
+                or request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")):
+            raise HTTPException(403, "请在本机 Stella 核对本次整理范围。")
+        recipient = "DeepSeek Harness" if agent == "Harness" else agent
+        keep = request.headers.get("x-stella-retention", "always")
+        if keep not in (*RETENTION, "temporary"):
+            raise HTTPException(422, "请重新核对任务保存期限。")
+        with lock:
+            grant = task_settings("custom", port, ("case_materials",))
+            model = _model_defaults(activity).get("organize_folder", "")
+        case, assignment, materials, fingerprint = task_organizer.prepare(
+            get_db, body, agent.lower(), model, sending=sending)
+        if sending and model:
+            if embedded:
+                embedded.validate_selection(model, "", require_listed=True)
+            else:
+                choice = next((m for m in handoff_models(workbuddy_dir) if m["model"] == model), None)
+                if not choice:
+                    raise HTTPException(409, "WorkBuddy 默认模型不可用，请重新选择。")
+        with lock:
+            check_grant(grant, port)
+            owner = grant.get("account", "")
+            binding = (grant["token"], owner, fingerprint, keep)
+            if not sending:
+                while len(organizer_reviews) >= 12:
+                    organizer_reviews.pop(next(iter(organizer_reviews)))
+                key = secrets.token_urlsafe(24)
+                organizer_reviews[key] = (time.monotonic() + 300, binding)
+                return dict(review_id=key, recipient=recipient, model=model, title=case["title"],
+                            files=assignment["files"], mode=assignment["mode"])
+            key = body["review_id"]
+            ticket = organizer_reviews.pop(key, None) if isinstance(key, str) else None
+            if (not ticket or ticket[0] <= time.monotonic() or ticket[1] != binding
+                    or body["approved_for"] != recipient):
+                raise HTTPException(409, "授权已失效，或接收方、清单、预览已改变，请重新核对。")
+            tasks.prune(grant)
+            if any(t.get("organizer_id") == body["draft_id"] and t["state"] in ACTIVE
+                   and t["organizer"]["revision"] == body["revision"] for t in tasks.items.values()):
+                raise HTTPException(409, "本次整理已交办，请在任务与历史中查看。")
+            title = task_organizer.TITLE
+            text = title + " · " + task_organizer.MODES[assignment["mode"]]
+            pages = [{} for _ in range(0, len(assignment["files"]), assignment["page_size"])]
+            task = tasks.add(grant["token"], "custom", text, case, pages, {}, [])
+            task.update(title=title, organizer_id=body["draft_id"], organizer=assignment, case_only=True,
+                        prompt=task_prompt("organize_folder", task["id"]),
+                        scopes=["case_materials"], mode="isolated", documents=True, whole=False,
+                        keep="" if keep == "temporary" else keep)
+            if materials:
+                tasks.attach_materials(task, materials, 0)
+            if embedded:
+                embedded.start(task, port, grant, model, "")
+            else:
+                task["_owner"] = owner
+                if model:
+                    task["handoff_model"] = {"model": choice["model"], "name": choice["name"]}
+                tasks.results.checkpoint(task)
+                tasks.checkpoint(task["id"])
+            view = tasks.view(task, True)
+        activity.remember_handoff(view, owner)
+        return view
+
     def task_action(operation: str, request: Request, response: Response, body: dict):
         if operation == "search":
             query = body.get("query")
@@ -1728,6 +1803,8 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             return task_list(request, response, query)
         port = _local_port(request, browser=True)
         response.headers["Cache-Control"] = "no-store"
+        if operation in ("organizer-review", "organizer-start"):
+            return organizer_action(request, port, body, sending=operation == "organizer-start")
         if operation.startswith("pleading-"):
             if request.headers.get("x-stella-tasks") != "1":
                 raise HTTPException(403, "请在本机任务中心操作。")
@@ -1739,7 +1816,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 raise HTTPException(403, "请在本机任务中心操作。")
             key, model = body.get("shortcut"), body.get("model")
             if (not isinstance(key, str) or not isinstance(model, str)
-                    or key not in (*SHORTCUTS, *CASE_WORKFLOWS, "filing", "pdf_split", "pleadings")
+                    or key not in (*SHORTCUTS, *CASE_WORKFLOWS, "filing", "pdf_split", "pleadings", "organize_folder")
                     or key in ("phone", "find_case") or (embedded and key in ("brief", "digest"))):
                 raise HTTPException(422, "请重新选择快捷操作和模型。")
             record = task_settings("custom", port)
@@ -1982,6 +2059,15 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 return {"items": items[:20]}
         show_process = operation == "saved" and body.get("process") is True
         ima_history = operation == "history" and "ima" in body
+        if operation == "ima-cases":
+            if (embedded or request.scope.get("stella.phone") or request.headers.get("x-stella-tasks") != "1"
+                    or request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")):
+                raise HTTPException(403, "请从本机 ima 检索或案件阅读笔记操作。")
+            from .ima_case_links import manage
+            with lock:
+                owner = task_settings("custom", port).get("account", "")
+                with get_db() as cases:
+                    return manage(tasks.results, owner, cases, ACTIVE_CASES, body, _ima_history_fields)
         if show_process or ima_history or operation in ("trace", "activity-file"):
             if (request.headers.get("x-stella-tasks") != "1" or
                     request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none") or
@@ -2177,7 +2263,7 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                     else:
                         return {k: saved[k] for k in ("id", "kind", "request", "result", "case", "workflow",
                                                        "names", "archived", "expires", "state", "interrupted",
-                                                       "drafting", "draft_result", "draft_version", "draft_temporary") if k in saved}
+                                                       "drafting", "draft_result", "draft_version", "draft_temporary", "organizer_id") if k in saved}
                 raise HTTPException(404, "此任务已无可用的对话正文，仍可核对操作记录。")
         if operation == "details":
             with lock:
@@ -2281,10 +2367,11 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 task.update(return_target=return_target(), launched_at=stamp)
                 tasks.checkpoint(key)
             route = {"workflow": task["workflow"]} if task.get("workflow") else {}
+            shortcut = "organize_folder" if task.get("organizer_id") else kind
             if task.get("handoff_model"):
-                _open_workbuddy(kind, key, model=task["handoff_model"]["model"], before_prefill=verify_waiting, **route)
+                _open_workbuddy(shortcut, key, model=task["handoff_model"]["model"], before_prefill=verify_waiting, **route)
             else:
-                _open_workbuddy(kind, key, **route)
+                _open_workbuddy(shortcut, key, **route)
         except (OSError, subprocess.SubprocessError):
             with lock:
                 task.pop("return_target", None)
@@ -2310,6 +2397,11 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             if (not task.get("materials") or not (task["state"] == "reading" or embedded and task["state"] == "done")
                     or embedded and (not task["running"] or task["stopped"].is_set())):
                 raise HTTPException(409, "请先领取任务，仅能在有效会话中调阅。")
+            if task.get("organizer"):
+                from .task_organizer import check_live
+                if record.get("account", "") != task.get("account", task.get("_owner", "")):
+                    raise HTTPException(403, "本次整理授权已失效。")
+                check_live(get_db, task)
             return task
 
         with lock:
@@ -2327,6 +2419,13 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 result["workspace_file"] = str(Path(work.name) / result["workspace_file"])
         else:
             result = access(scope, arguments, get_db, parse_file)
+            if task.get("organizer") and arguments["action"] == "read":
+                from .task_organizer import needs_page_image
+                if needs_page_image(result):
+                    # Keep the original text and continuation. Only render the same authorized PDF page.
+                    image_args = dict(task_id=arguments["task_id"], action="image",
+                                      file_id=result["file_id"], page=result["source_page"])
+                    result["image_jpeg"] = access(scope, image_args, get_db, parse_file)["image_jpeg"]
         with lock:
             if granted() is not task:
                 raise HTTPException(409, "任务已变化。")
@@ -2335,6 +2434,9 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                 from .task_case_output import mark_page_read
                 number = result["file_id"]
                 mark_page_read(task, action, result)
+                if task.get("organizer"):
+                    from .task_organizer import mark_delivery
+                    mark_delivery(task, action, result)
                 if number not in task["opened"]:
                     task["opened"][number] = result["filename"]
                     if embedded:
@@ -2502,6 +2604,15 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
             with lock:
                 task = tasks.get(arguments.get("task_id"), token)
                 grant = task_settings(task["kind"], port, task["scopes"])
+                if task.get("organizer_id"):
+                    if (grant["token"] != token or task.get("account", task.get("_owner", "")) != grant.get("account", "")
+                            or embedded and (not task["running"] or task["stopped"].is_set())):
+                        raise HTTPException(403, "本次整理授权已失效。")
+                    if task.get("organizer"):
+                        from .task_organizer import check_live
+                        check_live(get_db, task)
+                    if name == "stella_read_task" and set(arguments) - {"task_id", "page", "overview"}:
+                        raise HTTPException(403, "整理任务仅可领取本次清单。")
                 if name == "stella_read_task" and "find" in arguments:
                     if (set(arguments) - {"task_id", "find", "page"} or
                             not (task["state"] == "reading" or embedded and task["state"] == "done" and task["running"])):
@@ -2565,6 +2676,9 @@ def _task_api(tasks, lock, current, activity, runtime, get_db, list_articles, pl
                         activity.log(source, "read", "交回建案草稿", "草稿已交回，等待选择委托人并确认", task=task)
                     elif before == "reading" and task["state"] == "failed":
                         activity.log(source, "read", "交回 · " + task["title"], agent + " 报告任务未完成", "failed", task=task)
+                    elif before == "reading" and task.get("organizer_id") and task["state"] == "reading":
+                        activity.log(source, "read", "分批交回 · " + task["title"],
+                                     f"已收到 {len(task['organizer_batches'])} 批建议", task=task)
                     elif before == "reading" and task["kind"] != "filing":
                         activity.log(source, "read", "交回 · " + task["title"],
                                      f"已交回 {len(task['result'])} 字", task=task)

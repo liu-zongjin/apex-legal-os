@@ -719,6 +719,103 @@ class ImaRouteTests(unittest.TestCase):
         self.assertNotIn("X-Stella-Page", error.headers)
         self.assertEqual(self.reader.call_count, 2)
 
+    def test_raster_cache_is_scoped_bounded_and_expires_without_renewal(self):
+        clock = SimpleNamespace(monotonic=lambda: 0)
+        with patch.object(ima_routes, "time", clock):
+            self.select()
+            request = dict(ref=self.first, page=12, numbering="print", query="短引", progressive=True)
+
+            def read(**changes):
+                response = self.post("read-page", **{**request, **changes})
+                self.assertEqual(response.content, b"test-page")
+                header = response.headers["X-Stella-Page"]
+                self.assertNotIn("secret-", header)
+                return json.loads(header)
+
+            self.assertNotIn("cached", read())
+            clock.monotonic = lambda: 299
+            self.assertTrue(read()["cached"])
+            self.assertTrue(read(query="")["cached"])
+            plain = read(page=18, numbering="pdf", query="")
+            self.assertTrue(plain["cached"])
+            self.assertFalse(plain["matched"] or plain["highlights"] or plain["warning"])
+            self.media.assert_called_once()
+            clock.monotonic = lambda: 300
+            self.assertNotIn("cached", read())
+            self.assertNotIn("cached", read(ref=self.second))  # same title, different file
+            self.assertNotIn("cached", read(query="另一段"))
+            self.assertNotIn("cached", read(refresh=True))
+            self.assertNotIn("cached", read(query="另一段"))
+            self.post("clear-cache")
+            self.assertNotIn("cached", read())
+            self.post("preferences", preferences={"cache": False})
+            self.assertNotIn("cached", read())
+            self.assertNotIn("cached", read())
+            self.assertEqual(self.media.call_count, 9)
+            self.fingerprint.return_value = "another"
+            self.post("read-page", 409, **request)
+
+    def test_deferred_marks_need_exact_page_stamp_and_never_download_again(self):
+        self.select()
+        args = dict(ref=self.first, page=12, numbering="print", query="短引", progressive=True)
+        view = self.reader.return_value
+        view.update(pending=True, matched=False, ocr=False, footer="页脚")
+        original = self.post("read-page", **args)
+        stamp = json.loads(original.headers["X-Stella-Page"])["pending"]
+        with patch.object(ima_pdf, "finish_marks", return_value=dict(view, matched=True, ocr=True)) as finish:
+            for changes in (dict(ref=self.second), dict(page=18), dict(query="伪造"), dict(stamp="other")):
+                self.post("read-marks", 410, **{**args, "stamp": stamp, **changes})
+            finish.assert_not_called()
+            marked = self.post("read-marks", **args, stamp=stamp, image="ignored").json()
+            self.assertTrue(marked["matched"] and marked["ocr"])
+            self.assertNotIn("image", marked)
+            stored, query = finish.call_args.args
+            self.assertEqual((stored["image"], query), (b"test-page", "短引"))
+            self.assertFalse({"private", "url", "headers", "query"} & stored.keys())
+            repeat = self.post("read-page", **args)
+            hit = json.loads(repeat.headers["X-Stella-Page"])
+            self.assertTrue(hit["matched"] and hit["cached"])
+            self.assertNotIn("pending", hit)
+            self.assertEqual(self.post("read-marks", **args, stamp=stamp).json(), marked)
+            self.post("clear-cache")
+            self.post("read-marks", 410, **args, stamp=stamp)
+            finish.assert_called_once()
+            self.media.assert_called_once()
+
+    def test_cached_page_never_renews_or_replaces_selected_file_access(self):
+        clock = SimpleNamespace(monotonic=lambda: 0)
+        with patch.object(ima_routes, "time", clock):
+            self.select()
+            clock.monotonic = lambda: 7199
+            args = dict(ref=self.first, page=18, progressive=True)
+            self.post("read-page", **args)
+            clock.monotonic = lambda: 7200
+            self.post("read-page", 409, **args)
+            self.media.assert_called_once()
+
+    def test_reader_eviction_version_and_clear_fence(self):
+        cache = ima_routes._ReaderPages()
+        self.addCleanup(cache.clear)
+        key = cache.key("agent", "ref", "print", 12, "text")
+        other = cache.key("agent", "ref", "pdf", 19, "")
+        neighbor = dict(self.reader.return_value, page=19, image=b"neighbor")
+        view = dict(self.reader.return_value, version="v1", companion=neighbor)
+        generation, _ = cache.get(key)
+        entry = cache.put(key, generation, view)
+        self.assertEqual(cache.get(other)[1]["view"]["image"], b"neighbor")
+        self.assertIsNone(cache.get(cache.key("other", "ref", "pdf", 19, ""))[1])
+        cache.put(other, generation, dict(neighbor, version="v2"))
+        self.assertIsNone(cache.get(key)[1])
+        self.assertFalse(cache.complete(key, entry, view))
+        cache.clear()
+        self.assertIsNone(cache.put(key, generation, view))
+        cache.limit = 10
+        cache.put(key, cache.generation, view)
+        self.assertIsNone(cache.get(other)[1])
+        self.assertIsNotNone(cache.get(key)[1])
+        cache.clear()
+        self.assertEqual(len(cache.pages), 0)
+
     def test_titles_and_page_discard_results_when_account_changes(self):
         self.select()
 

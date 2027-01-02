@@ -415,13 +415,24 @@ def _folder_identity(db, root, info):
             "FROM case_manager_folder_bindings WHERE case_id=? AND real_path=? AND status='active'",
             (info["date"], info["case_id"], str(root)),
         ).fetchone()
-    if not row:
-        return None, False
-    inode, locator, predates_version = row
-    if not inode or not locator:
-        return None, False
-    identity = key(repr((info["case_id"], str(root), inode, locator, info["binding"])))
-    return identity, bool(predates_version)
+        if not row:
+            return None, False
+        inode, locator, predates_version = row
+        if not inode or not locator:
+            return None, False
+        identity = key(repr((info["case_id"], str(root), inode, locator, info["binding"])))
+        saved = info.get("folder_identity")
+        if saved and saved != identity:
+            # Only an independently verified home migration can link two native
+            # identities. A rebind, even at the same path, severs that link.
+            for old_inode, old_locator in conn.execute(
+                    "SELECT previous_inode,previous_locator FROM case_manager_folder_migrations "
+                    "WHERE case_id=? AND current_inode=? AND current_locator=?",
+                    (info["case_id"], inode, locator)):
+                previous = key(repr((info["case_id"], str(root), old_inode, old_locator, info["binding"])))
+                if previous == saved:
+                    return previous, bool(predates_version)
+        return identity, bool(predates_version)
 
 
 class Delivery:

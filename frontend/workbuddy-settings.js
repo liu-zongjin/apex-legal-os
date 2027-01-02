@@ -54,12 +54,21 @@
       if (!tab || !event.source || document.getElementById(tab.id)?.querySelector('iframe')?.contentWindow !== event.source) return;
       const {draft} = event.data;
       const allowed = {
-        [TAB_TYPES.CASE_WORKFLOWS]: ['study','case_workflow'], [TAB_TYPES.CASE_FILES]: ['inventory'],
+        [TAB_TYPES.CASE_WORKFLOWS]: ['study','case_workflow'], [TAB_TYPES.CASE_FILES]: ['inventory','custom'],
         [TAB_TYPES.CASE_ARCHIVE]: ['archive','inventory'], [TAB_TYPES.AUTOMATED_FILING]: ['filing'],
         [TAB_TYPES.CASE_MANAGER]: ['create_case','find_case','add_todo','today','deadlines']
       };
-      if (!allowed[tab.type]?.includes(draft?.kind)) return;
+      if (tab.data?.organizer || !allowed[tab.type]?.includes(draft?.kind)) return;
       if (tab.type !== TAB_TYPES.CASE_MANAGER && Number(tab.data?.caseId || 0) !== draft.caseId) return;
+      if (tab.type === TAB_TYPES.CASE_FILES && draft.kind === 'custom') {
+        const {caseId,caseTitle,paths} = draft;
+        if (!Number.isSafeInteger(caseId) || caseId <= 0 || draft.limited !== true || !Array.isArray(paths) ||
+            !paths.length || paths.length > 200 || paths.some(path => typeof path !== 'string' || path.length > 2048 ||
+              path === '__CASE_ROOT__' || /[\\:\x00-\x1f]/.test(path) ||
+              path.split('/').some(part => !part || /^\s|^\.|^~\$|\s$/.test(part)))) return;
+        return window.StellaOpenWorkBuddyDraft({kind:'custom', limited:true, caseId,
+          caseTitle:typeof caseTitle === 'string' ? caseTitle : '', paths:[...new Set(paths)]});
+      }
       // An empty hub may open the blank editor. Do not import any other fields without a case.
       if (draft.kind === 'case_workflow' && draft.workflow === 'pleadings' && draft.caseId === 0) {
         return window.StellaOpenWorkBuddyDraft({kind:'case_workflow',workflow:'pleadings',paths:[]});
@@ -663,6 +672,7 @@
   const progress = panel.querySelector('.wb-progress');
   const reviewKey = 'stella.workbuddy.permissionsReviewed';
   let registered = false, state = '', shortcuts = [], currentPage = '';
+  let quickCodex = false;
   const checked = el => el.getAttribute('aria-checked') === 'true';
   const saved = el => savedPermissions[el.dataset.workbuddyScope] === true;
   const changed = el => checked(el) !== saved(el);
@@ -781,7 +791,9 @@
     showPage(link.hash.slice(1));
     if (location.hash) history.replaceState(history.state, '', location.pathname + location.search);
   });
-  window.addEventListener('hashchange', () => {
+  window.addEventListener('hashchange', event => {
+    // The inline organizer owns this transition. Preserve the draft and task detail on return.
+    if ([event.oldURL,event.newURL].some(url=>url && new URL(url).hash==='#organizer')) return;
     if (loaded) showPage(location.hash.slice(1) || home());
   });
 
@@ -818,6 +830,7 @@
     delete permissionsDraft[agent];
     enabled = Boolean(data.enabled);
     registered = data.registered ?? enabled;
+    quickCodex = agent === 'codex' && center.codexQuickConnect === true && !enabled;
     state = data.connection_state || (registered ? 'registered' : 'missing');
     if (!enabled) reviewed(false);
     savedPermissions = data.permissions || {};
@@ -839,6 +852,11 @@
     renderHeading();
     for (const link of nav.querySelectorAll('a[href="#wb-phone-title"],a[href="#workbuddy-guide-title"]')) link.hidden = cx;
     get('ai-welcome').hidden = !welcome;
+    if (welcome && center.codexQuickConnect) {
+      const entry = get('ai-welcome').querySelector('[data-setup="codex"]');
+      entry.querySelector('strong').textContent = '一键连接 Codex';
+      entry.querySelector('small').textContent = '使用本机登录，默认不开放案件和知识库';
+    }
     get('wb-quick').classList.toggle('ai-preview',welcome);
     get('wb-note').hidden = cx || welcome || !!(data.task_handoff && ready);
     get('ai-all-note').textContent = cx
@@ -865,20 +883,25 @@
     get('cx-usage').textContent = '';
     if (cx) {
       const kimi = agent === 'kimi';
-      const name = agentName(), product = kimi ? 'Kimi Code CLI' : name;
+      const name = agentName(), product = kimi ? 'Kimi Code CLI' : agent === 'codex' ? 'Codex CLI' : name;
       get('cx-steps').hidden = get('cx-intro').hidden = kimi || agent === 'harness';
+      if (agent === 'codex' && center.codexQuickConnect) get('cx-steps').hidden = true;
       get('kimi-steps').hidden = get('kimi-intro').hidden = !kimi;
       get('cx-connect-title').textContent = '连接 ' + name;
       panel.querySelector('.cx-heading img').src = center.agents[agent].icon;
-      get('cx-check').textContent = '检查 ' + name + ' 连接';
+      get('cx-check').textContent = quickCodex ? '一键连接 Codex' : '检查 ' + name + ' 连接';
       get('cx-check').className = ready || !get('kimi-install').hidden ? 'btn-secondary' : 'btn-primary';
       get('cx-login').textContent = kimi ? (data.signed_in ? '重新登录 Kimi' : '登录 Kimi 账号') : '使用 ChatGPT 登录';
-      accessState.textContent = ready ? '本机已配置' : data.changed_account ? '账号已变更' : data.installed ? '尚未授权' : '未检测到 ' + product;
+      accessState.textContent = ready ? '本机已配置' : data.changed_account ? '账号已变更' : quickCodex ? '尚未连接' :
+        data.installed ? '尚未授权' : '未检测到 ' + product;
       get('cx-status').textContent = data.changed_account ? '登录已变化，请先撤销原授权，再重新连接。' :
         ready && kimi ? '本机已授权。检查连接可核对登录和模型列表，测试默认模型可验证实际调用。' :
         ready ? '本机已授权，可检查账号和可用模型。' :
-        data.installed ? `已检测到 ${product}，检查登录后选择权限。` : `未检测到本机 ${product}，安装后请重新检查。`;
-      get('cx-access').hidden = !data.installed || (kimi && !ready);
+        quickCodex ? '使用这台电脑上已登录的 Codex。首次连接不开放 Stella 资料，可随时在「权限设置」中选择。' :
+        data.installed ? `已检测到 ${product}，检查登录后选择权限。` :
+        agent === 'codex' ? 'Stella 通过本机的 Codex 命令行组件连接，无需保持桌面窗口打开。' :
+        `未检测到本机 ${product}，安装后请重新检查。`;
+      get('cx-access').hidden = quickCodex || !data.installed || (kimi && !ready);
       get('cx-check').hidden = false;
       get('cx-access').className = 'btn-secondary';
       if (agent === 'harness') window.StellaWorkBuddy.harness.connection(data,ready);
@@ -929,6 +952,10 @@
     try {
       await operation();
     } catch (error) {
+      if (window.frameElement?.dataset.configureAgent) {
+        delete window.frameElement.dataset.configureAgent;
+        delete window.frameElement.connectCodex;
+      }
       if (!loaded) {
         get('wb-loading').hidden = connect.hidden = true;
         get(connection).textContent = '无法读取连接状态';
@@ -946,6 +973,7 @@
       for (const el of controls) el.disabled = !loaded && el !== check && !el.dataset.agent;
       if (!loaded) renderHeading();
       updateSelection();
+      if (loaded && window.frameElement?.dataset.configureAgent) showConfiguration();
       if(composerPending) {
         composerPending=false;
         openComposer();
@@ -1032,8 +1060,8 @@
       render(data, loaded && enabled && data.enabled ? switches : []);
       const focus = loaded || !!target;
       loaded = true;
-      if (window.frameElement?.dataset.configureAgent) showConfiguration();
-      else if (pendingDraft()) openComposer();
+      if (window.frameElement?.dataset.configureAgent) return;
+      if (pendingDraft()) openComposer();
       else showPage(target ? location.hash.slice(1) : home(), focus);
       recentTasks();
     });
@@ -1041,14 +1069,17 @@
   function showConfiguration() {
     const frame=window.frameElement;
     const id=frame?.dataset.configureAgent;
-    if (!id || !loaded) return;
-    if (id!==agent && !busy) return switchAgent(id);
+    if (!id || !loaded || busy) return;
+    if (id!==agent) return switchAgent(id);
     delete frame.dataset.configureAgent;
-    if (id===agent) showPage(enabled && registered ? access : connection);
+    const connect = frame.connectCodex;
+    delete frame.connectCodex;
+    showPage(enabled && registered ? access : connection);
+    if (connect && quickCodex) return run('正在连接本机 Codex…', connectCodex);
   }
   window.addEventListener('apex:configure-agent',showConfiguration);
   const switchDialog=get('wb-confirm-switch');
-  async function switchAgent(next, historySearch = false) {
+  async function switchAgent(next, historySearch = false, connectFromWelcome = false) {
     if (busy || switchDialog.open || !validAgent(next) ||
         window.StellaWorkBuddy.opening() || window.StellaWorkBuddy.tasks?.busy()) return;
     if (next === agent && loaded && !welcome) return showPage(home());
@@ -1065,7 +1096,10 @@
           delete frame.dataset.recentTasks;
           delete frame.recentTaskId;
         }
-        if (frame?.dataset.configureAgent===next) delete frame.dataset.configureAgent;
+        if (frame?.dataset.configureAgent===next) {
+          delete frame.dataset.configureAgent;
+          delete frame.connectCodex;
+        }
         return;
       }
     }
@@ -1084,15 +1118,17 @@
       loaded = true;
       if (data.enabled && data.registered) center.choose(agent);
       render(data);
-      if (window.frameElement?.dataset.configureAgent) showConfiguration();
-      else if (pendingDraft()) openComposer();
+      if (window.frameElement?.dataset.configureAgent) return;
+      if (pendingDraft()) openComposer();
       else if (historySearch && enabled && registered) showPage(activity,true,true);
       else showPage(currentPage===activity && enabled ? activity : home());
+      if (connectFromWelcome && quickCodex) await connectCodex();
       recentTasks();
     });
   }
   for (const button of [...switchers, ...document.querySelectorAll('[data-setup]')]) {
-    button.addEventListener('click', () => switchAgent(button.dataset.agent || button.dataset.setup));
+    button.addEventListener('click', () => switchAgent(button.dataset.agent || button.dataset.setup, false,
+      welcome && button.dataset.setup === 'codex'));
   }
   Object.assign(window.StellaWorkBuddy, {switchAgent, showPage, updateWorkspaceNav, readActivity, activityRow, historyTime, expireResults});
   function updated() {
@@ -1116,7 +1152,23 @@
       get(data.registered ? 'cx-check' : 'cx-login').focus();
     });
   };
+  async function connectCodex() {
+    message.textContent = '正在连接本机 Codex…';
+    const data = await request('PUT', '/api/codex/settings?connect=1', {});
+    render(data, switches);
+    if (data.signed_in === false) {
+      message.textContent = '';
+      get('cx-status').textContent = '暂未读到 Codex 登录状态。请在桌面版完成登录后重试，或使用下方登录入口。';
+      get('cx-login').hidden = false;
+      return;
+    }
+    if (!enabled || !registered) throw new Error('连接尚未完成，请重新打开 Codex 后再试。');
+    updated();
+    showPage(quick);
+    message.textContent = '已连接 Codex。';
+  }
   get('cx-check').onclick = () => run('正在检查 ' + agentName() + '…', async () => {
+    if (quickCodex) return connectCodex();
     if (agent === 'kimi' && !enabled) get('cx-access').hidden = true;
     const data = await request('POST',base() + '/check');
     render(data,switches);
@@ -1132,7 +1184,7 @@
       data.installed === false ? '未找到命令行工具，请安装后重新检查。' :
       data.signed_in && agent === 'kimi' ? 'Kimi Code 本机已登录。本次检查未调用模型。' + (enabled ? '换账号前请先撤销授权。' : '授权后可测试默认模型。') :
       data.signed_in ? '已通过 ' + data.method + ' 登录' :
-      agent === 'kimi' ? '请登录 Kimi 账号，完成官网授权后重新检查。' : '尚未登录。请在桌面端登录，或使用下方登录入口。';
+      agent === 'kimi' ? '请登录 Kimi 账号，完成官网授权后重新检查。' : 'Codex CLI 尚未登录。若桌面版已登录，请使用下方登录入口。';
     get('cx-usage').textContent = (data.usage || []).map(w =>
       (w.minutes ? w.minutes / 60 + ' 小时' : '本周期') + '已用 ' + w.percent + '%').join(' · ');
     window.StellaWorkBuddy.tasks.models(data.changed_account ? [] : data.model_options || []);

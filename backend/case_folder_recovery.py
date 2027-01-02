@@ -120,6 +120,8 @@ def find_candidates(binding: dict[str, Any]) -> dict[str, Any]:
                     continue
                 same_inode = bool(inode and int(stat.st_ino) == inode)
                 same_device = bool(device and int(stat.st_dev) == device)
+                if binding.get('status') == 'replaced' and not (same_inode and same_device):
+                    continue
                 identity_match = same_inode and same_device and not _created_after_binding(
                     stat, binding.get('updated_at') or binding.get('created_at'))
                 name = _normalized(entry.name)
@@ -202,6 +204,7 @@ def recover_binding(get_db: Callable, binding: dict[str, Any], candidate: dict[s
                      status='active',native_locator=?,last_verified_at=?,updated_at=? WHERE case_id=?''',
                      (str(new), str(new), _db_identity(int(stat.st_dev)), _db_identity(int(stat.st_ino)),
                       fresh, stamp, stamp, binding['case_id']))
+        conn.execute("DELETE FROM case_manager_folder_migrations WHERE case_id=?", (binding['case_id'],))
         has_files = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='case_manager_files'").fetchone()
         if has_files:
             # Only a verified rename can move an SMS reference. Explicitly

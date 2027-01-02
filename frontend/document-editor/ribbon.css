@@ -28,7 +28,7 @@
 #word-ribbon .wr-quick button{padding-inline:7px}
 #word-ribbon .wr-quick .wh-drop{margin-right:8px;position:relative;gap:6px}
 #word-ribbon .wr-quick .wh-drop::after,.wr-collapse::before{
-  content:"";position:absolute;right:-6px;width:1px;height:15px;background:var(--line)
+  content:"";position:absolute;right:-6px;width:1px;height:15px;background:var(--line);pointer-events:none
 }
 #word-ribbon .wr-quick .wh-drop svg:last-child{display:none}
 #word-ribbon .wr-extra button{font-size:12px;padding:3px 7px;font-variant-numeric:tabular-nums}
@@ -211,11 +211,8 @@
   .wr-quiet header #article-actions .bar-proof button::before{display:none}
 }
 @media(min-width:1190px){
-  .wr-quiet{--wr-side:max(34%,50% - 288px);--wr-quick-size:208px;--wr-files-size:212px}
-  .wr-quiet:has(.wr-quick>.wr-tracking){--wr-quick-size:282px}
+  .wr-quiet{--wr-side:max(34%,50% - 288px,var(--wr-files-width,224px) + 174px)}
   @media(max-width:1420px){
-    .wr-quiet{--wr-quick-size:162px}
-    .wr-quiet:has(.wr-quick>.wr-tracking){--wr-quick-size:232px}
     .wr-quiet #word-ribbon .wr-quick button:not(.wh-drop){padding-inline:4px}
     .wr-quiet #word-ribbon .wr-quick .wh-drop{font-size:0;gap:0}
   }
@@ -234,7 +231,7 @@
     grid-template-columns:var(--wr-side) 1fr var(--wr-side);gap:0;background:none
   }
   .wr-quiet header.bar .bar-identity{
-    grid-column:1;grid-row:1;margin-left:var(--wr-quick-size);margin-right:8px;
+    grid-column:1;grid-row:1;margin-left:calc(var(--wr-quick-width,208px) + 8px);margin-right:8px;
     padding-left:8px;border-left:1px solid var(--line)
   }
   .wr-quiet header.bar .bar-meta{max-width:max-content}
@@ -242,7 +239,8 @@
   .wr-quiet header.bar:has(.bar-writing>button:not([hidden])) .bar-identity{margin-right:46px}
   .wr-quiet header.bar:has(#continue:not([hidden])) .bar-identity{margin-right:78px}
   .wr-quiet header.bar :is(.bar-identity,.bar-files,.bar-writing){pointer-events:auto}
-  .wr-quiet header .bar-files{padding-right:8px}
+  .wr-quiet header .bar-files{padding-right:8px;width:max-content}
+  .wr-quiet header.bar #close{height:28px;min-width:28px}
   .wr-quiet header.bar :is(#assistant,#continue){padding:0;gap:0;font-size:0;width:31px;min-width:31px}
   .wr-quiet header.bar .wr-workspace{padding:0;min-width:26px}
   .wr-quiet header .wr-workspace span,.wr-quiet header .wr-workspace::after,.wr-quiet header #image-note span{display:none}
@@ -251,8 +249,10 @@
   .wr-quiet #word-ribbon .wr-quick button{padding-inline:6px}
   .wr-quiet .wr-pages{justify-self:center;max-width:100%;box-sizing:border-box}
   .wr-quiet #word-ribbon .wr-pages button{min-width:clamp(48px,4.18vw,70px);padding-inline:7px}
-  .wr-quiet .wr-extra{margin-right:var(--wr-files-size);padding-right:6px;border-right:1px solid var(--line)}
-  .wr-quiet #word-ribbon .wr-extra button{padding-inline:6px}
+  .wr-quiet .wr-extra{margin-right:calc(var(--wr-files-width,224px) + 13px)}
+  .wr-quiet #word-ribbon .wr-extra button{padding-inline:6px;min-width:28px}
+  .wr-quiet #word-ribbon .wr-extra .wr-collapse{margin-left:0}
+  .wr-quiet .wr-collapse::before{left:calc(100% + 6px)}
   .wr-quiet #word-ribbon .wr-extra .wc-open{background:none;color:inherit;box-shadow:none;margin:0}
   .wr-quiet .wr-extra :is(span,kbd){display:none}
 }

@@ -181,6 +181,272 @@ def settings_ui(page, origin, shot):
     el('#ima-close').click()
 
 
+def continuous_reader_ui(page, frame, capture):
+    """Exercise the same reader in an embedded note, with real page images."""
+    view=frame.locator('#ima-scroll')
+    number=frame.locator('#ima-page')
+    source=frame.locator('#ima-origin')
+    fit=frame.locator('#ima-fit')
+    marks=frame.locator('#ima-marks span')
+    answer=frame.locator('.ima-main')
+    saved=answer.evaluate('a=>[a.scrollTop,a.clientWidth,getComputedStyle(a).fontSize]')
+    expect(marks).to_have_count(2)
+    # A wheel gesture should straddle a seam, leave both sheets on screen,
+    # and then advance the indicator without replacing the previous image.
+    view.hover()
+    height=view.evaluate('s=>s.querySelector("#ima-sheet").offsetHeight')
+    page.mouse.wheel(0,round(height*.56))
+    expect(view.locator('[data-pdf-page="3"] img')).to_be_visible()
+    visible=view.evaluate("""s=>{
+        const box=s.getBoundingClientRect();
+        return [...s.querySelectorAll(".ima-leaf img")].filter(img=>{
+            const r=img.getBoundingClientRect();
+            return r.top<box.bottom && r.bottom>box.top;
+        }).map(img=>+img.parentNode.dataset.pdfPage).sort();
+    }""")
+    assert visible==[2,3],visible
+    capture('seam')
+    page.mouse.wheel(0,round(height*.44))
+    expect(number).to_have_value('3')
+    expect(marks).to_have_count(0)
+    expect(view.locator('#ima-sheet img')).to_have_attribute('alt','PDF 第 3 页')
+    page.mouse.wheel(0,-height)
+    expect(number).to_have_value('2')
+    expect(marks).to_have_count(2)
+    # Test the WKWebView gesture stream, Chromium trackpad ctrl-wheel
+    # deltas and a two-contact touch stream at an off-centre focal point.
+    zooms=view.evaluate("""async s=>{
+        const pause=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const img=s.querySelector('#ima-sheet img'), v=s.getBoundingClientRect();
+        const clientX=v.left+s.clientWidth*.37, clientY=v.top+s.clientHeight*.57;
+        const before=img.getBoundingClientRect();
+        const x=(clientX-before.left)/before.width,y=(clientY-before.top)/before.height;
+        const scales=[],errors=[];
+        const read=()=>{
+            const r=img.getBoundingClientRect();
+            scales.push(r.width/before.width);
+            errors.push(Math.max(Math.abs(r.left+x*r.width-clientX),Math.abs(r.top+y*r.height-clientY)));
+        };
+        function send(name,props) {
+            const event=new Event(name,{bubbles:true,cancelable:true});
+            Object.assign(event,{clientX,clientY},props);
+            img.dispatchEvent(event);
+        }
+        send('gesturestart',{scale:1});
+        for(const scale of [1.29,1.517]) {
+            send('gesturechange',{scale});await pause();read();
+        }
+        send('gestureend',{scale:1.517});
+        const wheel=new WheelEvent('wheel',{bubbles:true,cancelable:true,clientX,clientY,ctrlKey:true,deltaY:12});
+        img.dispatchEvent(wheel);
+        await pause();read();
+        await new Promise(r=>setTimeout(r,180));
+        const fingers=dx=>[-dx,dx].map(d=>({clientX:clientX+d,clientY}));
+        send('touchstart',{touches:fingers(50)});
+        send('touchmove',{touches:fingers(41)});
+        send('touchend',{touches:[]});
+        await pause();read();
+        return {scales,errors,cancelled:wheel.defaultPrevented};
+    }""")
+    a,b,c,d=zooms['scales']
+    assert abs(a-1.29)<.004 and abs(b-1.517)<.004 and 1<c<b and abs(d/c-.82)<.005,zooms
+    assert max(zooms['errors'])<2 and zooms['cancelled'],zooms
+    assert answer.evaluate('a=>[a.scrollTop,a.clientWidth,getComputedStyle(a).fontSize]')==saved
+    capture('zoom')
+    fit.click()
+    expect(fit).to_have_text('适宽')
+    image=view.locator('#ima-sheet img')
+    image.dblclick()
+    expect(fit).to_have_text('160%')
+    image.dblclick()
+    expect(fit).to_have_text('适宽')
+    view.evaluate('s=>s.scrollTop=s.scrollHeight')
+    expect(number).to_have_value('4')
+    expect(view.locator('#ima-sheet img')).to_have_attribute('alt','PDF 第 4 页')
+    expect(frame.locator('#ima-next')).to_be_disabled()
+    view.evaluate('s=>s.scrollTop=0')
+    expect(number).to_have_value('1')
+    expect(view.locator('#ima-sheet img')).to_have_attribute('alt','PDF 第 1 页')
+    expect(frame.locator('#ima-prev')).to_be_disabled()
+    source.click()
+    expect(number).to_have_value('2')
+    expect(marks).to_have_count(2)
+    print('Continuous PDF',zooms,flush=True)
+    # Keep the sparse PDF reader and image renderer. Only the remote peer
+    # is mocked. Exercise a long book with a landscape insert on page 182.
+    with test_ima_pdf.fitz.open() as doc:
+        for n in range(1,616):
+            size=(842,595) if n==182 else (595,842)
+            p=doc.new_page(width=size[0],height=size[1])
+            p.insert_text((50,70),'Sample page '+str(n),fontsize=18)
+            if n==2:
+                p.insert_text((45,800),'附加条件\n需要核实',fontname='china-s')
+        doc.set_toc([[1,"41",2],[1,"42",3]])
+        peer=test_ima_pdf.Peer(doc.tobytes())
+    with patch.object(ima_pdf,'_connect',return_value=peer):
+        requests=[]
+        def pages(route):
+            data=route.request.post_data_json
+            requests.append(data['page'])
+            if data['page']==183 and requests.count(183)==1:
+                route.fulfill(status=503,json={'detail':'示例加载失败'})
+            else:
+                route.continue_()
+        page.route('**/api/ima/read-page',pages)
+        frame.locator('#ima-reload').click()
+        expect(frame.locator('#ima-total-pages')).to_have_text('/ 615')
+        expect(number).to_have_value('2')
+        expect(marks).to_have_count(2)
+        number.fill('181')
+        number.press('Enter')
+        expect(view.locator('#ima-sheet img')).to_have_attribute('alt','PDF 第 181 页')
+        view.evaluate('s=>s.scrollTop+=s.querySelector("#ima-sheet").offsetHeight*.6')
+        wide=view.locator('[data-pdf-page="182"] img')
+        expect(wide).to_be_visible()
+        assert wide.evaluate('img=>img.clientWidth>img.clientHeight')
+        capture('landscape')
+        # Hide and restore the frame like a background workspace. A zero
+        # width measurement should not reset the reader to the first page.
+        displacement=view.evaluate("""async s=>{
+            const pause=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            const pane=s.closest('#ima-view'), img=s.querySelector('#ima-sheet img');
+            const top=img.getBoundingClientRect().top;
+            pane.hidden=true;await pause();
+            pane.hidden=false;await pause();
+            return Math.abs(img.getBoundingClientRect().top-top);
+        }""")
+        assert displacement<2,displacement
+        expect(number).to_have_value('181')
+        view.evaluate("""s=>s.scrollTop=s.querySelector('[data-pdf-page="183"]').offsetTop""")
+        expect(number).to_have_value('183')
+        expect(view).to_contain_text('示例加载失败')
+        expect(view.locator('#ima-marks span')).to_have_count(0)
+        view.get_by_role('button',name='重新读取').click()
+        expect(view.locator('#ima-sheet img')).to_have_attribute('alt','PDF 第 183 页')
+        assert requests.count(183)==2
+        view.evaluate('s=>s.scrollTop=s.scrollHeight')
+        expect(number).to_have_value('615')
+        expect(view.locator('#ima-sheet img')).to_have_attribute('alt','PDF 第 615 页')
+        assert view.locator('.ima-leaf').count()<=7
+        expect(view.locator('[data-pdf-page="181"]')).to_have_count(0)
+        assert len(requests)<12 and not any(190<=n<=610 for n in requests),requests
+        source.click()
+        expect(number).to_have_value('2')
+        expect(marks).to_have_count(2)
+        expect(view.locator('#ima-sheet img')).to_have_attribute('alt','PDF 第 2 页')
+        print('Long book page requests',requests,flush=True)
+        page.unroute('**/api/ima/read-page',pages)
+        # Losing permission while a scrolled page is being read must remove
+        # the entire window of originals without losing the saved answer.
+        page.route('**/api/ima/read-page',lambda r:r.fulfill(status=409,json={'detail':'选材已变化'}),times=1)
+        view.evaluate('s=>s.scrollTop=s.scrollHeight')
+        expect(frame.locator('#ima-location')).to_contain_text('选材已变化')
+        expect(view.locator('.ima-leaf')).to_have_count(0)
+        expect(number).to_have_value('')
+        expect(frame.locator('#ima-results')).to_contain_text('示例两册回复')
+
+
+def case_notes_ui(page, origin, engine, errors):
+    """Two real pages with one isolated results DB and a small synthetic case."""
+    case = dict(id=1,title='示例合同争议',case_type='合同',current_stage='一审',case_kind='ordinary',
+                clients=[],parties=[],case_numbers=[dict(case_no='（2099）示例01号')],contacts=[],
+                created_at='2026-12-01',updated_at='2026-12-01')
+    notes = [dict(id=9,article_id=4,title='文章笔记',content='既有文章批注',selected_text='',created_at='2026-12-01')]
+    page.route('**/api/case-manager/case-lookup?*',lambda r:r.fulfill(json={'items':[case]}))
+    cases=page.context.new_page()
+    cases.set_default_timeout(6000)
+    cases.on('pageerror', lambda e:errors.append(str(e)))
+    def serve(route):
+        url=route.request.url
+        if not url.startswith((origin+'/','blob:'+origin+'/')):
+            return route.abort()
+        if '/api/ima/' in url or url.endswith('/workbuddy/tasks/ima-cases') or '/api/' not in url:
+            return route.continue_()
+        fixture={'items':[],'total':0}
+        if 'session-status' in url:
+            fixture=dict(authenticated=True,server_reachable=True)
+        elif '/cases?case_id=1' in url:
+            fixture=case
+        elif '/case-reading-notes/1' in url:
+            fixture=notes
+        return route.fulfill(json=fixture)
+    cases.route('**/*',serve)
+    def capture(name,which=cases):
+        folder=os.getenv('STELLA_UI_CAPTURE')
+        if folder:
+            which.screenshot(path=str(Path(folder)/('ima-'+engine+'-case-'+name+'.png')))
+    try:
+        cases.goto(origin+'/case-manager?case_id=1')
+        cases.locator('#drawerFoot [data-research="notes"]').click()
+        expect(cases.locator('.case-reading-note')).to_contain_text('文章笔记')
+        draft=page.locator('#wb-request').input_value()
+        action=page.locator('#ima-results article').filter(has_text='示例两册回复').locator('.ima-case-action')
+        action.click()
+        picker=page.locator('.ima-case-picker')
+        picker.get_by_role('combobox').fill('示例合同')
+        option=picker.get_by_role('option').filter(has_text='示例合同争议')
+        expect(option).to_be_visible()
+        rect=picker.bounding_box()
+        assert abs(rect['x']+rect['width']/2-page.viewport_size['width']/2)<2
+        capture('picker',page)
+        option.click()
+        expect(picker).to_have_count(0)
+        expect(action).to_have_text('已关联 1 个案件')
+        card=cases.locator('.case-ima-note')
+        expect(card).to_have_count(1)
+        # A reload discards all browser-side objects. Only the stored relationship survives.
+        cases.reload()
+        cases.locator('#drawerFoot [data-research="notes"]').click()
+        expect(card).to_contain_text('比较两个版本')
+        capture('notes')
+        cases.locator('#caseResearchSearch').fill('示例著作')
+        expect(cases.locator('.case-reading-note')).to_have_count(0)
+        card.get_by_role('button',name=re.compile('打开问答')).click()
+        frame=cases.frame_locator('#caseImaReader iframe')
+        expect(frame.locator('#ima-results')).to_contain_text('示例两册回复')
+        expect(frame.locator('#ima-results')).not_to_contain_text('示例检索回复')
+        expect(frame.locator('#ima-ask')).not_to_be_visible()
+        expect(frame.locator('.ima-case-action')).to_have_count(0)
+        expect(frame.locator('#ima-results .ima-doc')).to_have_count(2)
+        capture('answer')
+        frame.get_by_role('button',name=re.compile('打开原文')).first.click()
+        expect(frame.locator('#ima-location')).to_contain_text('PDF 第 2 页')
+        capture('original')
+        continuous_reader_ui(cases,frame,capture)
+        frame.locator('#ima-return').click()
+        expect(frame.locator('#ima-paper img')).to_have_count(0)
+        frame.locator('#ima-close').click()
+        expect(cases.locator('#caseImaReader')).to_have_count(0)
+        expect(cases.locator('#caseResearchSearch')).to_have_value('示例著作')
+        # Losing the optional ima PDF connection must not hide the saved answer or its book list.
+        cases.route('**/api/ima/status',lambda r:r.fulfill(status=503,json={'detail':'断开直连'}))
+        card.get_by_role('button',name=re.compile('打开问答')).click()
+        expect(frame.locator('#ima-results')).to_contain_text('示例两册回复')
+        expect(frame.locator('#ima-results')).to_contain_text('示例著作（上册）.pdf')
+        expect(frame.locator('#ima-message')).to_contain_text('已显示本机保存')
+        expect(frame.locator('.ima-doc')).to_have_count(0)
+        frame.locator('#ima-close').click()
+        cases.unroute('**/api/ima/status')
+        card.get_by_text('解除关联').click()
+        cases.locator('#caseResearchTimelineModal .primary').click()
+        expect(card).to_have_count(0)
+        cases.locator('#caseResearchSearch').fill('')
+        expect(cases.locator('.case-reading-note')).to_contain_text('既有文章批注')
+        expect(page.locator('#wb-request')).to_have_value(draft)
+        expect(action).to_have_text('关联案件')
+        action.click()
+        expect(picker.get_by_role('option').first).to_have_attribute('aria-selected','false')
+        picker.locator('header button').click()
+        expect(page.locator('#ima-results')).to_contain_text('示例两册回复')
+        assert not errors,errors
+    except Exception:
+        capture('failed')
+        capture('picker-failed',page)
+        raise
+    finally:
+        cases.close()
+
+
 def ui(p, engine, origin, test, launch, media):
     assert engine in ('chromium','webkit')
     webkit = os.getenv('STELLA_TEST_BROWSER_PATH') if engine=='webkit' else None
@@ -189,7 +455,7 @@ def ui(p, engine, origin, test, launch, media):
     browser = getattr(p, engine).launch(headless=True, executable_path=webkit)
     errors, creates = [], []
     def fresh_page():
-        page = browser.new_page(viewport={'width':1320,'height':840}, reduced_motion='reduce')
+        page = browser.new_context(viewport={'width':1320,'height':840}, reduced_motion='reduce', service_workers='block').new_page()
         page.set_default_timeout(6000)
         page.on('pageerror', lambda e:errors.append(str(e)))
         page.on('request', lambda r: creates.append(r.post_data) if r.method == 'POST' and r.url.endswith('/workbuddy/tasks') else None)
@@ -205,6 +471,24 @@ def ui(p, engine, origin, test, launch, media):
     def by_id(name):
         return page.locator('#ima-'+name)
     try:
+        if os.getenv('STELLA_IMA_CASE_ONLY')=='1':
+            headers={**test.headers,'X-Stella-Ima':'1','X-Stella-Retention':'always'}
+            request=('仅在腾讯 ima 检索。范围为 ["示例共享库 / 示例文件夹 / 示例著作（上册）.pdf",'
+                     '"示例共享库 / 示例文件夹 / 示例著作（下册）.pdf"]\n比较两个版本的观点\n请查找相关内容。\n请逐项标明真实书名。')
+            task=test.client.post('/api/workbuddy/tasks',headers=headers,data={'kind':'custom','text':request}).json()
+            key=task['id']
+            assert test.fixture.call('stella_read_task',dict(task_id=key,page=1)).status_code==200
+            answer='示例两册回复\n出处：｜示例著作（上册）.pdf｜PDF 页序：第 2 页｜“附加条件需要核实”'
+            assert test.fixture.call('stella_submit_task',dict(task_id=key,result=answer)).status_code==200
+            page.goto(origin+'/workbuddy-manager')
+            page.locator('#wb-request').fill('原草稿')
+            page.locator('#wb-ima').click()
+            by_id('recent').click()
+            by_id('receipts').get_by_text('比较两个版本的观点').click()
+            case_notes_ui(page,origin,engine,errors)
+            assert not creates and not errors,errors
+            print(engine,'case OK')
+            return
         if os.getenv('STELLA_IMA_SETTINGS_ONLY')=='1':
             settings_ui(page,origin,shot)
             assert not errors and not creates,errors
@@ -469,7 +753,7 @@ def ui(p, engine, origin, test, launch, media):
         expect(by_id('results')).to_contain_text('书签 41')
         card=by_id('results').locator('article').filter(has_text='书签 41')
         card.get_by_text('查看原页').click()
-        page.wait_for_function('document.querySelector("#ima-view img").naturalWidth > 100')
+        page.wait_for_function('document.querySelector("#ima-sheet img")?.naturalWidth > 100')
         expect(by_id('marks').locator('span')).to_have_count(1)
         shot('preview')
         by_id('plus').click()
@@ -540,6 +824,7 @@ def ui(p, engine, origin, test, launch, media):
         page.locator('#wb-ima').click()
         expect(by_id('results')).to_contain_text('示例检索回复',timeout=10000)
         answer=by_id('results').locator('article').filter(has_text='示例检索回复')
+        expect(answer.locator('.ima-case-action')).to_be_visible()
         answer.get_by_role('button',name=re.compile('查看原文.*从首页打开')).click()
         expect(by_id('location')).to_contain_text('PDF 第 1 页')
         by_id('return').click()
@@ -631,8 +916,115 @@ def ui(p, engine, origin, test, launch, media):
         expect(by_id('location')).to_contain_text('推算印刷页 41 · PDF 第 2 页 · 文字命中')
         expect(by_id('marks').locator('span')).to_have_count(2)
         expect(by_id('results')).to_be_visible()
-        page.wait_for_function('document.querySelector("#ima-view img").naturalWidth > 100')
+        page.wait_for_function('document.querySelector("#ima-sheet img")?.naturalWidth > 100')
         shot('compare')
+        # Compare modes, keyboard access and position restoration on a decoded warm page.
+        by_id('divider').press('ArrowRight')
+        expect(by_id('divider')).to_have_attribute('aria-valuenow','59')
+        by_id('divider').dblclick()
+        expect(by_id('divider')).to_have_attribute('aria-valuenow','56')
+        by_id('solo').click()
+        expect(by_id('results')).to_be_hidden()
+        assert by_id('view').bounding_box()['width']>1300
+        by_id('whole-page').click()
+        expect(by_id('whole-page')).to_have_attribute('aria-pressed','true')
+        assert by_id('scroll').evaluate('''s=>{
+            const box=s.getBoundingClientRect(), r=s.querySelector("#ima-sheet").getBoundingClientRect();
+            return r.top>=box.top-1 && r.bottom<=box.bottom+1;
+        }''')
+        by_id('fit').click()
+        by_id('solo').click()
+        expect(by_id('results')).to_be_visible()
+        by_id('plus').click()
+        # Scroll within the cited page. Its absolute offset now includes earlier pages.
+        within_page='s=>s.scrollTop-s.querySelector("#ima-sheet").offsetTop'
+        by_id('scroll').evaluate('s=>s.scrollTop=s.querySelector("#ima-sheet").offsetTop+180')
+        before_return=media.call_count
+        by_id('return').click()
+        def timed_click(element):
+            return element.evaluate("""button=>new Promise((resolve,reject)=>{
+              const timeout=setTimeout(()=>reject(new Error('page paint timeout')),6000);
+              const start=performance.now(),loc=document.getElementById('ima-location');
+              const done=new MutationObserver(()=>{
+                if (!loc.textContent.includes('PDF 第')) return;
+                clearTimeout(timeout);done.disconnect();
+                requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(Math.round(performance.now()-start))));
+              });
+              done.observe(loc,{childList:true});
+              button.click();
+            })""")
+        warm_ms=timed_click(originals.first)
+        print(engine,'warm click to paint (fixture, ms)',warm_ms,flush=True)
+        expect(by_id('location')).to_contain_text('本机缓存')
+        assert media.call_count==before_return
+        expect(by_id('fit')).to_have_text('120%')
+        assert abs(by_id('scroll').evaluate(within_page)-180)<2
+        by_id('origin').click()
+        assert abs(by_id('scroll').evaluate(within_page))<30
+        by_id('fit').click()
+        by_id('scroll').press('ArrowRight')
+        expect(by_id('location')).to_contain_text('PDF 第 3 页')
+        by_id('origin').click()
+        expect(by_id('location')).to_contain_text('推算印刷页 41 · PDF 第 2 页')
+        expect(by_id('marks').locator('span')).to_have_count(2)
+        # The previous page stays visible during an in-flight same-book citation.
+        page.evaluate("""()=>{
+          const original=window.fetch;
+          window.fetch=(url,opts)=>{
+            if(!String(url).endsWith('/ima/read-page')) return original(url,opts);
+            window.fetch=original;
+            return new Promise(resolve=>window.turnPage=()=>resolve(original(url,opts)));
+          };
+        }""")
+        links.nth(1).click()
+        page.wait_for_function("!!window.turnPage")
+        expect(by_id('view')).to_have_attribute('aria-busy','true')
+        expect(by_id('sheet')).to_be_visible()
+        expect(by_id('page')).to_have_value('2')
+        page.evaluate('window.turnPage()')
+        expect(by_id('location')).to_contain_text('PDF 第 3 页')
+        links.first.click()
+        expect(by_id('location')).to_contain_text('推算印刷页 41 · PDF 第 2 页')
+        # Refresh must re-fetch. A stale OCR completion must never mark a new page.
+        before_refresh=media.call_count
+        page.evaluate("""()=>{
+          const original=window.fetch;
+          window.fetch=async (url,opts)=>{
+            if(String(url).endsWith('/ima/read-page')){
+              const response=await original(url,opts),headers=new Headers(response.headers);
+              const meta=JSON.parse(headers.get('X-Stella-Page'));
+              headers.set('X-Stella-Page',JSON.stringify({...meta,matched:false,pending:'test',highlights:[]}));
+              return new Response(await response.blob(),{headers});
+            }
+            if(String(url).endsWith('/ima/read-marks')){
+              window.fetch=original;
+              window.ocrSignal=opts.signal;
+              return new Promise(resolve=>window.finishOcr=()=>resolve(Response.json({page:2,matched:true,
+                highlights:[[0,0,0.2,0.1]],warning:'旧页'})));
+            }
+            return original(url,opts);
+          };
+        }""")
+        by_id('reload').click()
+        expect(by_id('location')).to_contain_text('正在本机核对')
+        expect(by_id('sheet')).to_be_visible()
+        assert media.call_count==before_refresh+1
+        by_id('next').click()
+        expect(by_id('location')).to_contain_text('PDF 第 3 页')
+        assert page.evaluate('window.ocrSignal.aborted')
+        page.evaluate('window.finishOcr()')
+        expect(by_id('location')).not_to_contain_text('旧页')
+        expect(by_id('marks').locator('span')).to_have_count(0)
+        by_id('origin').click()
+        expect(by_id('marks').locator('span')).to_have_count(2)
+        page.set_viewport_size({'width':390,'height':780})
+        page.evaluate("document.body.classList.add('dark-mode')")
+        expect(by_id('divider')).to_be_hidden()
+        assert by_id('view').evaluate('s=>s.scrollWidth<=s.clientWidth+1')
+        shot('compare-mobile-dark')
+        page.evaluate("document.body.classList.remove('dark-mode')")
+        page.set_viewport_size({'width':1320,'height':840})
+        page.emulate_media(color_scheme='light')
         assert media.call_args.args[0]=='上'
         links.nth(1).click()
         expect(by_id('location')).to_contain_text('推算印刷页 42 · PDF 第 3 页')
@@ -648,6 +1040,7 @@ def ui(p, engine, origin, test, launch, media):
         assert draft.input_value()==before
         by_id('close').click()
         page.reload()
+        expect(page.locator('#wb-quick')).to_have_class(re.compile('wb-enhanced'))
         page.locator('#wb-ima').click()
         expect(by_id('results')).to_contain_text('示例两册回复',timeout=9000)
         expect(links).to_have_count(3)
@@ -657,31 +1050,65 @@ def ui(p, engine, origin, test, launch, media):
         by_id('return').click()
         expect(by_id('results')).to_contain_text('比较两个版本的观点')
         expect(by_id('results')).not_to_contain_text('示例检索回复')
-        # An older answer with a path and no binding needs an explicit version choice.
+        # A cold history needs no loaded sidebar, live bookmark or manual re-selection.
         by_id('close').click()
         page.route('**/api/ima/recall-books',lambda r:r.fulfill(json={'items':[]}))
         page.reload()
+        expect(page.locator('#wb-quick')).to_have_class(re.compile('wb-enhanced'))
         page.locator('#wb-ima').click()
         expect(by_id('results')).to_contain_text('示例两册回复',timeout=9000)
-        expect(links).to_have_count(0)
+        expect(links).to_have_count(3)
+        expect(originals.filter(has_text='查看原文')).to_have_count(2)
         before_lookup=media.call_count
-        originals.filter(has_text='找回原文').first.click()
-        choose=by_id('results').get_by_role('button',name=re.compile('打开此版本'))
-        expect(choose).to_be_visible()
-        assert media.call_count==before_lookup
-        choose.click()
+        pages=[]
+        def directory(route):
+            pages.append(route.request.post_data_json)
+            route.continue_()
+        page.route('**/api/ima/browse',directory)
+        links.first.click()
         expect(by_id('location')).to_contain_text('PDF 第 2 页')
+        expect(by_id('location')).to_contain_text('按历史路径匹配')
+        assert len(pages)==2 and media.call_count<=before_lookup+1
+        shot('history-source')
+        page.unroute('**/api/ima/browse')
         by_id('return').click()
-        # Returning to this receipt keeps the one version explicitly confirmed
-        # in this editor. The other book still needs an explicit choice.
+        case_notes_ui(page,origin,engine,errors)
+        # A duplicate on the next directory page must block automatic opening.
+        def duplicates(route):
+            data=route.request.post_data_json
+            title='示例著作（下册）.pdf'
+            if data.get('cursor'):
+                route.fulfill(json={'items':[dict(kind='file',pdf=True,title=title,ref='B')]})
+            elif data.get('ref')=='nested':
+                route.fulfill(json={'items':[dict(kind='file',pdf=True,title=title,ref='A')],'more':True,'cursor':'more'})
+            else:
+                route.fulfill(json={'items':[dict(kind='folder',title='示例文件夹',ref='nested')]})
+        page.route('**/api/ima/browse',duplicates)
+        before_choice=media.call_count
+        links.last.click()
+        expect(by_id('related').get_by_role('button',name=re.compile('打开此版本'))).to_have_count(2)
+        assert media.call_count==before_choice
+        by_id('return').click()
+        page.unroute('**/api/ima/browse',duplicates)
+        # Interruption is recoverable in the reader. It cannot fall back to
+        # a different folder or open the first fuzzy title.
+        page.route('**/api/ima/browse',lambda route:route.fulfill(json={'items':[]}))
+        links.last.click()
+        expect(by_id('location')).to_contain_text('未找到同一文件名')
+        assert media.call_count==before_choice
+        page.unroute('**/api/ima/browse')
+        by_id('related').get_by_text('重新查找').click()
+        expect(by_id('location')).to_contain_text('PDF 第 3 页')
+        by_id('return').click()
+        # Opening another history row and coming back does not lose source links.
         by_id('recent').click()
         recent=by_id('receipts').locator('button')
         recent.filter(has_text='附加条件').click()
         expect(by_id('results')).to_contain_text('示例检索回复')
         recent.filter(has_text='比较两个版本').click()
-        expect(originals.filter(has_text='查看原文')).to_have_count(1)
-        expect(originals.filter(has_text='找回原文')).to_have_count(1)
-        expect(links).to_have_count(2)
+        expect(originals.filter(has_text='查看原文')).to_have_count(2)
+        expect(originals.filter(has_text='找回原文')).to_have_count(0)
+        expect(links).to_have_count(3)
         by_id('compose').click()
         page.unroute('**/api/ima/recall-books')
         by_id('clear').click()
@@ -734,6 +1161,25 @@ def ui(p, engine, origin, test, launch, media):
         expect(by_id('results')).to_contain_text('示例检索回复')
         assert media.call_count==count_before and len(creates)==2
         page.unroute('**/api/ima/libraries')
+        # Empty sidebar + expired handles, the same path as a restart into Recent.
+        # Only directory metadata may be requested before clicking Original.
+        page.route('**/api/ima/recall-books',lambda r:r.fulfill(json={'items':[]}))
+        pages.clear()
+        page.route('**/api/ima/browse',directory)
+        recent.filter(has_text='比较两个版本').click()
+        expect(links).to_have_count(3)
+        for _ in range(100):
+            if len(pages)>=2:
+                break
+            page.wait_for_timeout(30)
+        assert len(pages)==2 and media.call_count==count_before
+        links.first.click()
+        expect(by_id('location')).to_contain_text('PDF 第 2 页')
+        expect(by_id('location')).to_contain_text('按历史路径匹配')
+        assert len(pages)==2
+        by_id('return').click()
+        page.unroute('**/api/ima/browse')
+        page.unroute('**/api/ima/recall-books')
         by_id('compose').click()
         expect(by_id('query')).to_be_focused()
         assert len(creates)==2 and '示例检索回复' not in draft.input_value()
@@ -908,6 +1354,10 @@ def run():
         app=test.client.app
         app.mount('/static',StaticFiles(directory=FRONT))
         app.get('/workbuddy-manager')(lambda: FileResponse(FRONT/'workbuddy-manager.html'))
+        app.get('/case-manager')(lambda: FileResponse(FRONT/'case-manager.html'))
+        with test.fixture.get_db() as db:
+            db.execute("ALTER TABLE case_manager_cases ADD COLUMN deleted_at TEXT DEFAULT ''")
+            db.execute("ALTER TABLE case_manager_cases ADD COLUMN created_at TEXT DEFAULT '2026-12-01'")
         sock.bind(('127.0.0.1',0))
         origin='http://127.0.0.1:'+str(sock.getsockname()[1])
         test.fixture.origin=origin

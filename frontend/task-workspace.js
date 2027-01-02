@@ -373,8 +373,8 @@
         actions(out,task); void wb.tasks.refresh();
       }
     }
-    if (task.request || task.kind!=='custom') bar.append(button(task.drafting?'复用起草要求':'复用任务',()=>reuse(task)));
-    if (agent()==='codex' && !task.drafting && !task.interrupted && (task.request || task.result || task.chat?.length)) {
+    if (!task.organizer_id && (task.request || task.kind!=='custom')) bar.append(button(task.drafting?'复用起草要求':'复用任务',()=>reuse(task)));
+    if (agent()==='codex' && !task.organizer_id && !task.drafting && !task.interrupted && (task.request || task.result || task.chat?.length)) {
       bar.append(button('在 Codex 中继续',()=>handoff(opts,task)));
     }
     if(task.save_error) bar.append(node('small','未能保存，临时内容仍在，请重试。'));
@@ -514,7 +514,7 @@
   // Follow-ups stay in this page only. Reopening a row or refreshing the list keeps unsent text.
   const historyDrafts=new Map();
   function continueSaved(out,data,source,documents=out.draftHost||out) {
-    if(wb.harness.readOnly()) return;
+    if(wb.harness.readOnly() || data.organizer_id) return;
     const recipient=agent(), desktop=recipient==='workbuddy';
     if(!data.archived && (data.snapshot_id || data.saved_id) && (!desktop || data.interrupted)) {
       // An interrupted/live task uses a different id and revision from its retained checkpoint.
@@ -605,6 +605,7 @@
     out.append(form);
   }
   function reuseConversation(bar,data,includeCopy=false) {
+    if(data.organizer_id) return;
     if((data.interrupted || data.drafting) && data.request) {
       const again=button(data.drafting?'复用起草要求':'复用要求新建',()=>reuse(data));
       again.title='只带入任务要求，核对后自行发送。原附件和授权不会带入。';
@@ -870,7 +871,7 @@
     const ticket=++editRequest;
     return ()=>ticket===editRequest;
   }
-  function journalRow(item,title,subtitle,action,run) {
+  function journalRow(entry,item,title,subtitle,action,run) {
     const row=node('div','','wb-saved-row');
     const toggle=node('button','','wb-record-toggle');
     toggle.onclick=async event=>{
@@ -932,10 +933,10 @@
         row.append(edit);
       }
     }
-    table.append(row);
+    entry.append(row);
     return toggle;
   }
-  function liveRow(item) {
+  function liveRow(entry,item) {
     const state=taskState(item);
     const label=wb.tasks.stateLabel(item);
     let action='查看详情';
@@ -954,24 +955,28 @@
       '已提供 '+item.pdf_read+' / '+item.pdf_pages+' 页'):item.count && item.count+(item.case_total?' 份附件':' 份材料');
     const subtitle=[heading!==item.title && item.title,label,item.case_total && '已调阅 '+item.case_opened+' / '+item.case_total+' 份原件',
       materials,save,item.subject && item.brief].filter(Boolean).join(' · ');
-    const toggle=journalRow(item,(item.star?'★ ':'')+heading,subtitle,action,b=>openConversation(item.id,b));
+    const toggle=journalRow(entry,item,(item.star?'★ ':'')+heading,subtitle,action,b=>openConversation(item.id,b));
     toggle.classList.add('wb-task-row');
     toggle.dataset.state=state;toggle.dataset.id=item.id;
     if(item.record_id) toggle.dataset.record=item.record_id;
     toggle.setAttribute('aria-controls','wb-detail');
   }
-  function savedRow(item) {
+  function savedRow(entry,item) {
     const details=node('section','','wb-sheet');
     details.hidden=true;
     const text=item.subject||item.brief||item.title;
     const days=item.star?'收藏期间保留':item.expires?new Date(item.expires*1000).toLocaleDateString()+' 到期':'长期保留';
     const canReply=item.can_followup && !wb.harness.readOnly();
     const action=canReply?'继续对话':!item.workflow && (item.has_chat || ['custom','study','research'].includes(item.kind))?'查看对话':'查看成果';
-    const toggle=journalRow(item,(item.star?'★ ':'')+text,[text!==item.title && item.title,item.interrupted && '已中断','已存本机',days,item.subject && item.brief].filter(Boolean).join(' · '),action,async (b,act,userInitiated)=>{
+    const toggle=journalRow(entry,item,(item.star?'★ ':'')+text,[text!==item.title && item.title,item.interrupted && '已中断','已存本机',days,item.subject && item.brief].filter(Boolean).join(' · '),action,async (b,act,userInitiated)=>{
       const label=b.querySelector('.wb-row-action');
       if (!details.hidden) {
         details.hidden=true;details.replaceChildren();label.textContent=action;
-        b.setAttribute('aria-expanded','false');return;
+        b.setAttribute('aria-expanded','false');
+        // Once unstuck, keep the collapsed row in view even deep into a long conversation.
+        const top=entry.getBoundingClientRect().top;
+        if(top<0) window.scrollBy({top,behavior:'instant'});
+        return;
       }
       const focused=document.activeElement, top=window.scrollY;
       const data=await api('saved',{id:item.id,process:true});
@@ -1008,8 +1013,9 @@
         return change('star',!data.star);
       }),more);
       reuseConversation(extra,data,true);
-      if(!data.drafting && !data.interrupted) extra.append(button('复用任务',()=>reuse(data)));
-      if (agent()==='codex' && !data.interrupted) {
+      if(data.organizer_id && data.interrupted) buttons.append(wb.tasks.resultLink(data,'wb-link'));
+      if(!data.organizer_id && !data.drafting && !data.interrupted) extra.append(button('复用任务',()=>reuse(data)));
+      if (agent()==='codex' && !data.organizer_id && !data.interrupted) {
         const out=node('div','','wb-sheet');out.hidden=true;
         extra.append(button('在 Codex 中继续',()=>handoff(out,data)));
         if(data.desktop) extra.append(button(data.shared?'停止客户端读取':'允许客户端读取此成果',b=>{
@@ -1034,7 +1040,7 @@
     details.id='wb-saved-'+item.id;
     toggle.setAttribute('aria-expanded','false');
     toggle.setAttribute('aria-controls',details.id);
-    table.append(details);
+    entry.append(details);
   }
   function validDate(value) {
     if(!value) return true;
@@ -1197,32 +1203,28 @@
           t.has_draft,t.draft_source_id,t.has_split,t.split_source_id,t.can_followup,t.case_opened,t.pdf_read,t.recovery_error,t.kind,t.history_kind,t.workflow,
           t.has_chat,t.receipt?.filing_id,t.question?.key,t.goal?.paused])]));
         const held=new Map();
-        for(const row of table.querySelectorAll(':scope > .wb-saved-row')) {
-          const b=row.firstElementChild;
-          const id=b.dataset.id;
-          if(keys.has(id) && (keys.get(id)===rowKeys.get(row) || row.querySelector('.wb-documents,.wb-edit-draft:disabled'))) {
-            held.set(id,row);
+        for(const entry of table.querySelectorAll(':scope > .wb-journal-item')) {
+          const row=entry.firstElementChild;
+          const id=row.firstElementChild.dataset.id;
+          if(keys.has(id) && (keys.get(id)===rowKeys.get(entry) || row.querySelector('.wb-documents,.wb-edit-draft:disabled'))) {
+            held.set(id,entry);
           } else {
-            if(!b.dataset.state) row.nextElementSibling?.remove();
-            row.remove();
+            entry.remove();
           }
         }
         let anchor=table.firstElementChild;
         for(const item of data.items) {
           const existing=held.get(item.id);
           if(existing) {
-            anchor=(item.archived?existing.nextElementSibling:existing).nextElementSibling;
+            anchor=existing.nextElementSibling;
             continue;
           }
-          if(item.archived) savedRow(item);
-          else liveRow(item);
-          const last=table.lastElementChild;
-          const row=item.archived?last.previousElementSibling:last;
-          rowKeys.set(row,keys.get(item.id));
-          if(anchor) {
-            anchor.before(row);
-            if(item.archived) anchor.before(last);
-          }
+          // Keep the heading and its details together for refresh and sticky positioning.
+          const entry=node('div','','wb-journal-item');
+          if(item.archived) savedRow(entry,item);
+          else liveRow(entry,item);
+          rowKeys.set(entry,keys.get(item.id));
+          table.insertBefore(entry,anchor);
         }
         wb.tasks.markCurrent();
         if(focused && !table.contains(document.activeElement)) {

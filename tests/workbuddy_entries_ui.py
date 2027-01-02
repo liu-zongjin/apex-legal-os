@@ -70,6 +70,12 @@ def check_entries(browser, engine):
             return route.fulfill(json=dict(skills=[],presets={},documents=DOCS))
         if path == "/api/workbuddy/tasks/pleading-history":
             return route.fulfill(json=dict(items=[]))
+        # The quick page compares live tasks with the latest saved conversation.
+        # Only this metadata query may bypass the unexpected-write assertion below.
+        if (path == "/api/workbuddy/tasks/history" and request.method == "POST"
+                and request.headers.get("x-stella-tasks") == "1"
+                and request.post_data_json == {"omit_active": True, "offset": 0}):
+            return route.fulfill(json={"items": [], "next_offset": None})
         if path == "/api/workbuddy/tasks/case-review":
             reviewed.append(request.post_data_json)
             return route.fulfill(json=dict(review_id="review",recipient="WorkBuddy",summary="1 份原件",names=["材料/付款.pdf"]))
@@ -85,6 +91,20 @@ def check_entries(browser, engine):
                         permissions={k:True for a in SHORTCUTS.values() for k in a["scopes"]} | {"case_materials":True})
         elif path == "/api/case-manager/cases/1/folder-binding" and "_picker=1" not in request.frame.url:
             data = dict(real_path="/example", available=True, bound=True)
+        elif path in ("/api/case-manager/cases/1/organizer/home", "/api/case-manager/cases/2/organizer/home"):
+            data = dict(title=names[int(path.split("/")[4])], bound="/example",
+                        history=[dict(id="finished",state="complete",updated=1,count=1,strategy="time")],
+                        models=dict(items=[], default_model=""))
+        elif path == "/api/case-manager/cases/1/organizer/draft" and request.method == "GET":
+            data = dict(id="finished",revision=2,state="complete",target="original",copy="",skipped=[],
+                        files=[dict(id="1",src="对账单.pdf",dst="一审/对账单.pdf",result="moved",action="move")])
+        elif path == "/api/case-manager/cases/1/organizer/views" and request.method == "GET":
+            data = dict(target="original",batch="finished",targets=[dict(id="original",label="原件",copy=False)],revision=2,
+                        items=[dict(id="1",name="对账单.pdf",path="一审/对账单.pdf",stages=["一审"],events=[],
+                                    parties=[],kinds=["证据"],specials=[],size=321,available=True)])
+        elif path.startswith(("/api/case-manager/cases/1/organizer/", "/api/case-manager/cases/2/organizer/")):
+            writes.append(path)
+            return route.abort()
         elif path == "/api/case-manager/cases/1/local-files/list":
             data = dict(path="", items=[dict(name=name, path=name, is_directory=False, ai_supported=True)
                                         for name in ("模拟答辩稿.docx", "对账单.pdf")])
@@ -109,7 +129,7 @@ def check_entries(browser, engine):
         elif path.startswith("/api/case-research/") and path.endswith("/articles"):
             data = dict(articles=[],recommendations=[])
         elif path == "/api/case-manager/case-lookup":
-            data = {"items": cases}
+            data = {"items": [dict(case, folder_bound=True) for case in cases]}
         elif path in ("/api/case-archive/cases/1", "/api/case-archive/cases/1/scan"):
             data = {"case": {"display_name":names[1]}, "bound":False}
         elif path == "/api/ai-ask/history":
@@ -401,6 +421,19 @@ def check_entries(browser, engine):
         assert not center.locator("#wb-case-review").count() and not writes and not native
         center.locator("#wb-filing-back").click()
         center.locator("#wb-categories [data-group=案件]").click()
+        origin_tab=page.evaluate("tabState.activeTabId")
+        start_organizer=center.locator('#wb-grid [data-wb-start="organize_folder"]')
+        start_organizer.click()
+        center.locator(".organizer-agent-panel [data-case-index]").first.click()
+        agent_page=page.frame_locator(".tab-page.active > iframe.case-organizer-frame")
+        agent_page.locator("main#organizerPage [data-cmd=scan]").wait_for()
+        assert agent_page.locator("body").evaluate("""()=>
+          new URLSearchParams(location.search).get('agent') === 'workbuddy' &&
+          StellaOrganizerEntry.taskCenter() === parent.document.querySelector('iframe.workbuddy-frame').contentWindow""")
+        agent_page.locator("[data-cmd=close]").click()
+        start_organizer.wait_for()
+        assert page.evaluate("tabState.activeTabId") == origin_tab
+        assert not center.locator(".organizer-agent-panel").count()
         for key in ("timeline","case_visualization","material_analysis","knowledge_match","fact_check","evidence_book","case_research"):
             card = center.locator(f'#wb-grid [data-wb-start="{key}"]')
             card.click()
@@ -531,11 +564,61 @@ def check_entries(browser, engine):
         original = page.evaluate("()=>{openCaseWorkflowsTab(1, '', 'fact');return tabState.activeTabId}")
         frame.locator("#draftOptions summary").click()
         frame.locator("#draft").fill("正在修改的文书")
+        # The organizer owns a separate tab without unloading the workbench.
+        frame.locator("#organizeCase").click()
+        organizer = page.frame_locator(".tab-page.active > iframe.case-organizer-frame")
+        organizer.locator("main#organizerPage [data-cmd=scan]").wait_for()
+        assert not organizer.locator("dialog.stella-organizer").count()
+        assert organizer.locator("main#organizerPage").evaluate("""el=>{
+          const r=el.getBoundingClientRect();
+          return r.x===0 && r.y===0 && Math.abs(r.width-innerWidth)<1 && Math.abs(r.height-innerHeight)<1
+        }""")
+        organizing = page.evaluate("tabState.activeTabId")
+        assert organizing != original
+        organizer.locator(".org-history").first.click()
+        for view in ("stages", "kinds"):
+            organizer.locator(f'[data-cmd="view:{view}"]').click()
+            frame.locator(f'[data-view="{view}"][aria-pressed=true]').wait_for()
+            frame.locator("#cfvFiles .apf-open").first.wait_for()
+            assert page.locator("iframe.case-files-frame").count() == 1
+            frame.locator("[data-view=disk]").click()
+            page.evaluate("id=>switchTab(id)", organizing)
+        organizer.locator("header [data-cmd=home]").click()
+        organizer.locator("[data-cmd=close]").click()
+        frame.locator("#draft").wait_for()
+        assert page.evaluate("tabState.activeTabId") == original
+        assert frame.locator("#draft").input_value() == "正在修改的文书"
+        # A completed handoff should leave the manager active, with no stale result tab.
+        frame.locator("body").evaluate("""() => StellaOrganizerEntry.open({
+            caseId:1,title:'示例',agent:'native',draftId:'finished'
+        })""")
+        frame.locator("[data-view=kinds][aria-pressed=true]").wait_for()
+        frame.locator("#cfvFiles .apf-open").first.wait_for()
+        page.locator('iframe.case-organizer-frame[src*="draft_id=finished"]').wait_for(state="detached")
+        frame.locator("[data-view=stages]").click()
+        page.evaluate("id=>switchTab(id)", original)
+        assert frame.locator("#draft").input_value() == "正在修改的文书"
+        frame.locator("#caseMultiView").click()
+        frame.locator("[data-view=stages][aria-pressed=true]").wait_for()
+        frame.locator("#cfvFiles .apf-open").first.wait_for()
+        assert frame.locator("[data-view=stages][aria-pressed=true]").is_visible()
+        frame.locator("[data-view=disk]").click()
         source = page.evaluate("()=>{openCaseFilesTab(1);return tabState.activeTabId}")
+        assert source not in (organizing, original)
         document = frame.locator('.file-row[data-path="模拟答辩稿.docx"]')
         document.click()
         check = frame.get_by_role("button", name="核对文书事实", exact=True)
         check.wait_for()
+        frame.locator("#cfvOrganize").click()
+        organizer.locator("[data-cmd=scan]").wait_for()
+        assert page.evaluate("tabState.activeTabId") == organizing
+        labels = page.locator("#case-files-tab-floating-menu .workspace-tab-menu-meta").all_text_contents()
+        assert {"文件整理", "文件整理 · WorkBuddy", "文件管理与多视图"} <= set(labels)
+        assert page.locator("iframe.case-organizer-frame[src*='agent=native']").count() == 1
+        organizer.locator("[data-cmd=close]").click()
+        document.wait_for()
+        assert page.evaluate("tabState.activeTabId") == source
+        assert document.locator(".disk-check").is_checked()
         frame.locator('.file-row[data-path="对账单.pdf"]').click(modifiers=["Shift"])
         assert check.is_hidden()
         document.click()
@@ -551,7 +634,9 @@ def check_entries(browser, engine):
         assert page.evaluate("tabState.activeTabId") == source
         page.evaluate("id=>switchTab(id)", original)
         assert frame.locator("#draft").input_value() == "正在修改的文书"
-        page.goto(origin+"/workbuddy-manager")
+        # Let WebKit finish the initial history fetch before replacing the whole document.
+        with page.expect_event("requestfinished", predicate=lambda req:req.url.endswith("/workbuddy/tasks/history")):
+            page.goto(origin+"/workbuddy-manager")
         with page.expect_navigation():
             page.evaluate("""()=>StellaWorkBuddy.tasks.resultLink({id:'study-fixture',archived:true,kind:'study'}).click()""")
         answer.get_by_text("由 WorkBuddy 生成", exact=True).wait_for()

@@ -34,7 +34,7 @@ function judicialSetupWelcome() {
 
 function openJudicialSyncGuide() {
   switchTab('judicialMessages');
-  return openJudicialPermissionGuide();
+  return openJudicialPermissionGuide({automatic:true});
 }
 
 function judicialPhoneHelp(expanded) {
@@ -78,7 +78,7 @@ function judicialPermissionHelp(target, name) {
   </details>`;
 }
 
-function judicialSetupContent(health, result) {
+function judicialSetupContent(health, result, automatic = false) {
   const source = judicialSourceStatus(health);
   const settings = health.settings || {};
   const target = health.python_executable || '';
@@ -104,6 +104,24 @@ function judicialSetupContent(health, result) {
     body = '<p>点下方「打开 Mac 信息」。如果提示登录，请使用 iPhone 上的 Apple 账户。看一下手机收到的短信有没有出现在里面。</p>';
     help = judicialPhoneHelp(source === 'empty');
     action = 'messages'; label = '打开 Mac 信息';
+  } else if (source === 'ready' && automatic && local && !result &&
+      [0, 1, true, false].includes(settings.enabled) && !settings.last_error) {
+    // The Mac can use its existing Messages reader. Keep a one-off import
+    // separate from consenting to future scans, even after granting access.
+    const enabled = !!settings.enabled;
+    title = enabled ? '已开启自动收件' : '这台 Mac 可以自动收件';
+    body = `<p>Stella 运行时，每 ${judicialInterval(health)} 分钟从 Mac 的「信息」里查找司法短信。无需在 iPhone 上设置快捷指令。</p>`;
+    if (!settings.initial_scan_completed) body += `<p>首次会检查最近 ${Number(settings.backfill_days || 90)} 天的短信。</p>`;
+    if (processing) body += `<p class="jm-setup-note">${processing}</p>`;
+    body += `<details class="matter-block" id="jmMoreActions"><summary>其他操作</summary>
+      <div class="jm-setup-tools">
+        <button type="button" class="btn" data-setup="scan">${enabled ? '立即扫描并导入' : '只扫描这一次'}</button>
+        <button type="button" class="btn" data-setup="settings">调整短信设置</button>
+        <button type="button" class="btn" data-setup="messages">查看 Mac 信息</button>
+      </div></details>`;
+    help = judicialPhoneHelp(false);
+    action = enabled ? 'done' : 'enable';
+    label = enabled ? '查看司法短信' : '开启自动收件';
   } else if (source === 'ready') {
     title = result ? (result.candidates ? `已导入 ${Number(result.candidates)} 条新司法短信` : '扫描完成，没有新的司法短信') : 'Stella 可以读取 Mac 上的短信了';
     body = `<p>${schedule}${!result && !settings.initial_scan_completed ? `首次扫描会查找最近 ${Number(settings.backfill_days || 90)} 天的司法短信。` : ''}</p>`;
@@ -136,7 +154,7 @@ function judicialSetupContent(health, result) {
     </section>${help}${info}` };
 }
 
-async function openJudicialPermissionGuide() {
+async function openJudicialPermissionGuide({automatic: autoSetup = false} = {}) {
   if (judicialManualOnly()) return openManualJudicialImport();
   if (!requireOnlineAction()) return;
   const editor = state.editing = { tab:'judicialMessages', mode:'smsSetup' };
@@ -161,7 +179,7 @@ async function openJudicialPermissionGuide() {
   const current = () => state.editing === editor && page.isConnected && $('drawer').classList.contains('show');
   let health, result, busy = false, checking = false, actionId = 0;
   function render(reset = false) {
-    const view = judicialSetupContent(health, result);
+    const view = judicialSetupContent(health, result, autoSetup);
     const opened = reset ? [] : Array.from(page.querySelectorAll('details[open]'), item => item.id);
     page.innerHTML = view.html;
     if (reset) $('drawerBody').scrollTop = 0;
@@ -183,7 +201,9 @@ async function openJudicialPermissionGuide() {
     try {
       const data = await api(JM_API + '/status', {bypassOffline:true});
       if (!current() || priorAction !== actionId) return;
-      const changed = judicialSourceStatus(data) !== judicialSourceStatus(health);
+      const changed = judicialSourceStatus(data) !== judicialSourceStatus(health) ||
+        (autoSetup && (data.settings?.enabled !== health?.settings?.enabled ||
+          !!data.settings?.last_error !== !!health?.settings?.last_error));
       if (!judicialSourceStatus(data)) throw new Error('没有收到检测结果');
       health = data;
       if (changed) result = null;
@@ -228,11 +248,12 @@ async function openJudicialPermissionGuide() {
         render(true);
         status.textContent = '';
       } else if (action === 'enable') {
-        await launch('enable');
+        const enabled = await launch('enable');
         if (!current()) return;
+        if (!enabled?.ok) throw new Error('未能开启自动收件');
         health.settings.enabled = 1;
         render();
-        status.textContent = '已开启定时读取。';
+        status.textContent = autoSetup ? '开启成功。以后到「司法短信」查看即可。' : '已开启定时读取。';
         if (activeTab === 'judicialMessages') await loadJudicialMessages(true);
       } else {
         status.textContent = '切回 Stella 后会自动检查，也可以点「重新检测」。';
@@ -257,7 +278,9 @@ async function openJudicialPermissionGuide() {
       }
     } catch (error) {
       if (!current()) return;
-      if (action === 'scan') {
+      if (action === 'enable') {
+        status.textContent = '没有确认开启成功，请点「重新检测」。';
+      } else if (action === 'scan') {
         status.textContent = '扫描未完成，请重新检测。也可以先手动导入短信。';
       } else if ($('jmAccessHelp')) {
         $('jmAccessHelp').open = true;

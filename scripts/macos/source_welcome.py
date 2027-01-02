@@ -14,7 +14,7 @@ ROUTES = Path(__file__).resolve().parents[1] / 'source_routes.py'
 SYSTEM_APP = Path('/Applications/Stella Source.app')
 STEPS = {
     'check': '正在检查电脑和可用工具',
-    'install': '正在下载并安装所需文件，网络中断可重试',
+    'install': '正在下载并安装所需文件，连接中断会自动重试',
     'diagnose': '正在检查文件是否齐全',
     'client': '正在创建 Stella 应用，这一步需要几分钟',
     'verify': '正在后台用空白资料试开工作台，完成后会自动退出',
@@ -53,8 +53,9 @@ def run_stage(args, env, title, timeout):
     previous = None
     answer = None
     message = title
-    with tempfile.TemporaryFile() as log:
-        child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+    with tempfile.TemporaryFile() as log, tempfile.TemporaryFile() as revision:
+        output = revision if '--bootstrap' in args else log
+        child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output, stderr=log,
                                  env=env, start_new_session=True)
         try:
             while True:
@@ -63,6 +64,8 @@ def run_stage(args, env, title, timeout):
                 stages = re.findall(r'^正在执行 (\w+)\s*$', tail, re.M)
                 if stages:
                     message = STEPS.get(stages[-1], message)
+                if output is revision and '秒后自动重试' in tail:
+                    message = '网络不稳定，正在自动重连并核对版本'
                 if '下载未完成' in tail and message == STEPS['install']:
                     message = '正在更换下载线路，已保留进度'
                 if '依赖取件和校验完成' in tail and message in (STEPS['install'], '正在更换下载线路，已保留进度'):
@@ -74,7 +77,7 @@ def run_stage(args, env, title, timeout):
                     previous = state
                 if child.poll() is not None:
                     if child.returncode == 0:
-                        answer = os.pread(log.fileno(), 128, 0).strip()
+                        answer = os.pread(output.fileno(), 128, 0).strip()
                     return answer, message
                 if elapsed >= timeout:
                     return None, message + '，等待超时'

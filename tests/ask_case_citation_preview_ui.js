@@ -260,6 +260,36 @@ async function checkCitationReview(page) {
  });
  assert.match(await preview.locator('[data-note]').innerText(),/已在文字层定位引用片段/);
  await dismiss();
+ // A conversation rendered before a move still resolves the original on click.
+ await page.evaluate(()=>{
+   window.requests=[];
+   window.movedRecord={id:'moved',role:'ai',content:'旧出处[FILE:1]。',ts:1700000000000,
+      citedSources:[{source_type:'local_file',case_id:3,id:'file-1',source:'原来.docx',quote:'核对原件'}]};
+   window.fetch=async(url,options)=>{
+     requests.push(JSON.parse(options.body));
+     if(url.endsWith('/citation-location')){
+       if(window.replaced) return Response.json({detail:'引文原件已被替换'},{status:409});
+       return Response.json({current_path:'一审/现址.docx'});
+     }
+     return Response.json({kind:'docx',paragraphs:[{number:1,text:'核对原件'}]});
+   };
+   _renderOneMessage(document.querySelector('#ask-chat-area'),movedRecord);
+ });
+ const moved=page.locator('[data-msg-id="moved"] .ask-cited-card');
+ await moved.click();
+ await dialog.locator('.match').waitFor();
+ assert.equal(await dialog.locator('h2').innerText(),'现址.docx');
+ await dialog.locator('[data-open]').click();
+ assert.deepEqual(await page.evaluate(()=>requests.map(req=>req.path)),['原来.docx','一审/现址.docx','一审/现址.docx']);
+ assert.equal(await page.evaluate(()=>requests[0].recorded_at_ms),1700000000000);
+ assert.equal(await page.evaluate(()=>movedRecord.citedSources[0].source),'原来.docx');
+ await dismiss();
+ await page.evaluate(()=>{window.replaced=true;});
+ await moved.click();
+ await dialog.locator('[data-note]').filter({hasText:'已被替换'}).waitFor();
+ assert(await dialog.locator('[data-open]').isDisabled());
+ assert.equal(await page.evaluate(()=>requests.length),4);
+ await dismiss();
  await checkCitationReview(page);
  console.log('case citation preview, correction and preset collapse passed');
  } finally {

@@ -323,6 +323,27 @@ export function Ribbon({ed,revisionStyle,rulers,columns,article,hasComments,tell
     el.classList.toggle('wr-quiet',flags.quiet);
     return ()=>{delete el.dataset.wordTab;el.classList.remove('wr-fold','wr-preview','wr-grid','wr-quiet','wr-cell-guides')};
   },[active,hidden,previewTab,flags]);
+  // The compact title and the ribbon share a row but live in separate roots.
+  // Office availability, revision controls and the save label all change width.
+  React.useLayoutEffect(()=>{
+    if(!flags.quiet)return;
+    const work=document.querySelector('.work');
+    const sizes=new Map([
+      [work.querySelector('header .bar-files'),'--wr-files-width'],
+      [work.querySelector('.wr-quick'),'--wr-quick-width']
+    ]);
+    const observer=new ResizeObserver(entries=>{
+      for(const entry of entries){
+        const width=entry.borderBoxSize?.[0]?.inlineSize??entry.target.offsetWidth;
+        if(width>0)work.style.setProperty(sizes.get(entry.target),Math.ceil(width)+'px');
+      }
+    });
+    for(const element of sizes.keys())observer.observe(element,{box:'border-box'});
+    return ()=>{
+      observer.disconnect();
+      for(const key of sizes.values())work.style.removeProperty(key);
+    };
+  },[flags.quiet]);
   function toggleFind(force=false,replace=false){
     if(rail==='查找替换'){
       if(force)search.current?.(replace);

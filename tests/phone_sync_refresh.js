@@ -39,7 +39,7 @@ function fixture({ host = '127.0.0.1', phone = false, embedded = false } = {}) {
   });
   const state = {};
   vm.runInNewContext(script, {
-    document, window, location, state, console, AbortController,
+    document, window, location, state, console, AbortController, Event,
     MutationObserver: class {},
     pendingCaseOps: () => [], caseHomeHasOverlay: () => !!state.editing,
     activeTab: 'todos', loadDashboard: () => events.push('counts'), loadList: () => events.push('todos'),
@@ -62,9 +62,9 @@ function fixture({ host = '127.0.0.1', phone = false, embedded = false } = {}) {
       next[0]();
       await settle();
     },
-    message(origin) {
+    message(origin, type='apex:phone-cases-changed') {
       window.dispatchEvent(Object.assign(new Event('message'), {
-        origin, source: window.parent, data: { type: 'apex:phone-cases-changed', version: 1 },
+        origin, source: window.parent, data: { type, version: 1 },
       }));
     },
   };
@@ -72,6 +72,13 @@ function fixture({ host = '127.0.0.1', phone = false, embedded = false } = {}) {
 
 async function run() {
   await checkOfflineNavigation();
+  const frameSMS = fixture({embedded:true});
+  let arrivals = 0;
+  frameSMS.window.addEventListener('stella:judicial-arrival', () => arrivals++);
+  frameSMS.message('https://untrusted.invalid','apex:phone-judicial-changed');
+  assert.equal(arrivals,0);
+  frameSMS.message('https://127.0.0.1','apex:phone-judicial-changed');
+  assert.equal(arrivals,1);
   assert.equal(fixture({ host: 'private.example.test' }).requests.length, 0);
   const desktop = fixture();
   assert.equal(desktop.requests[0].headers['X-Stella-Desktop'], '1');

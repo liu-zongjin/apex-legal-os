@@ -162,6 +162,18 @@ const wordIndent = {
         throw Error('Review the DOCX scoped replacement integration.');
       const find = JSON.stringify(path.join(__dirname,'find-batch.js'));
       const selection = JSON.stringify(path.join(__dirname,'word-selection.js'));
+      const geometry = JSON.stringify(path.join(__dirname,'caret-geometry.js'));
+      // Reuse the surface's preferred line at soft wraps and its DOM mapper.
+      // Keep composition, rotated text, notes and drawing hosts on their native paths.
+      const typingGuard='if(O&&N&&C){';
+      const lineLookup='let{pageIndex:$,lineId:X}=K,Q=rb(_,D.head.paragraphId)?.find(q=>q.pageIndex===$&&q.line.id===X),Y=Q?.line;';
+      const caretLeft='return {host:T,left:(K.x-(L?.x??0))*V,';
+      const bodyHit='tg$1(J,ee,{x:B.x-se.contentBox.x-e.pageOffsetX(ee),y:B.y-se.contentBox.y},ne?{measurer:ne}:{})';
+      const bodyDrag='function D(j,G){let J=i;if(!J)return;let B=y(j,G);';
+      const fontReady='L.onFonts("loadingdone",()=>{lr||!wa$1(P)||(E$1+=1,Se.flushPendingInput(),hD());';
+      if([typingGuard+lineLookup,caretLeft,'return '+bodyHit,bodyDrag,fontReady,'let q$1=Fee(H,','function ME(e,t){let{spans:n,spacers:r}=BV(e,t.paragraphId)'].some(h=>src.split(h).length!==2)){
+        throw Error('Review the DOCX rendered caret and pointer integration.');
+      }
       const dialogs = JSON.stringify(path.join(__dirname,'engine-dialog.js'));
       const controls = ['f.showModal(),f.querySelector("select")','i.showModal(),u.focus()','s.showModal(),f.focus()'];
       if (controls.some(anchor=>src.split(anchor).length!==2)||src.split('.showModal()').length!==4) {
@@ -172,7 +184,17 @@ const wordIndent = {
       }
       const helper = JSON.stringify(path.join(__dirname,'paragraph-format.js'));
       indentWriter = true;
-      return {contents:'import {confirmedFind,confirmedSubset} from '+find+';\nimport {paragraphProperties} from '+helper+';\nimport {bindSelectionDrag} from '+selection+';\nimport {showEngineDialog} from '+dialogs+';\n'+src
+      return {contents:'import {textCaretLeft,textHit} from '+geometry+';\nimport {confirmedFind,confirmedSubset} from '+find+';\nimport {paragraphProperties} from '+helper+';\nimport {bindSelectionDrag} from '+selection+';\nimport {showEngineDialog} from '+dialogs+';\n'+src
+        .replace(typingGuard+lineLookup,()=>lineLookup+typingGuard)
+        .replace(caretLeft,'const left=(K.x-(L?.x??0))*V;return {host:T,left:O&&!M&&!Qf(K)?textCaretLeft(T,Y,D.head,left,V,ME):left,')
+        // A display face can finish loading without invalidating the layout
+        // measurer. Refresh the existing insertion point through the editor's
+        // managed listener, including when the user hasn't pressed a key.
+        .replace(fontReady,()=>fontReady+'if(!lr&&!qe.isComposing()&&H.contains(H.ownerDocument.activeElement)&&H.ownerDocument.getSelection()?.isCollapsed)q$1.update();')
+        .replace('return '+bodyHit,()=>`const hit=${bodyHit};
+          if(!hit?.caret||!hit.position||Qf(hit.caret))return hit;
+          const line=rb(J,hit.position.paragraphId)?.find(q=>q.pageIndex===ee&&q.line.id===hit.lineId)?.line;
+          return textHit(n,hit,j,G,line,!!i,position=>_g$1(J,position,{measurer:ne,preferredPageIndex:ee,preferredLineId:hit.lineId}))`)
         .replace(validateFind,'case "replaceAllMatches":return jm(P3(e$1[confirmedFind]?{...e$1,query:e$1[confirmedFind].query}:e$1))')
         .replace(planFind,'function R3(e,t){const requested=t[confirmedFind];let n=e.session.findText(requested?.query??t.query,')
         .replace(checkFind,'stories:WT(e,"editing")});if(requested){n=confirmedSubset(n,requested.hits);if(!n)return {ok:false,code:"notFound",reason:"Confirmed matches changed"}}if(n.truncated)return')

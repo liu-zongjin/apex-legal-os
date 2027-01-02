@@ -13,7 +13,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
-from .platform_files import run as run_desktop, has_picker
+from .platform_files import run as run_desktop, has_opener, has_picker
 import sys
 import tempfile
 import unicodedata
@@ -38,6 +38,7 @@ from .contract_builtin import (
 )
 from .contract_document import contract_preview_anchors, render_reading_preview
 from . import case_folder_native as native
+from .case_folder_migration import recover_mac_home
 from .case_folder_recovery import (
     find_candidates, recover_binding, pending_notice, consume_notice, missing_original, moved_candidate,
 )
@@ -337,6 +338,13 @@ def ensure_case_automation_schema(get_db: Callable[[], Any]) -> None:
                 new_path TEXT NOT NULL,
                 FOREIGN KEY(case_id) REFERENCES case_manager_cases(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS case_manager_folder_migrations (
+                case_id INTEGER NOT NULL REFERENCES case_manager_folder_bindings(case_id) ON DELETE CASCADE,
+                previous_inode INTEGER NOT NULL,
+                previous_locator TEXT NOT NULL,
+                current_inode INTEGER NOT NULL,
+                current_locator TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS case_manager_folder_path_changes (
                 id INTEGER PRIMARY KEY,
                 root_path TEXT NOT NULL,
@@ -615,7 +623,7 @@ def bind_case_folder(
     stamp = _now()
     with case_folder_lock, get_db() as conn:
         previous = conn.execute(
-            "SELECT real_path FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)
+            "SELECT real_path,device_id,inode FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)
         ).fetchone()
         same_root = conn.execute(
             "SELECT subdirs_json FROM case_manager_folder_bindings WHERE real_path=? ORDER BY updated_at DESC LIMIT 1",
@@ -644,7 +652,10 @@ def bind_case_folder(
                 _json(subdirs), stamp, stamp, stamp, native.capture(real, stat_result),
             ),
         )
-        if previous and str(previous["real_path"] or "") != str(real):
+        conn.execute("DELETE FROM case_manager_folder_migrations WHERE case_id=?", (case_id,))
+        if previous and (str(previous["real_path"] or "") != str(real)
+                         or _folder_identity_from_db(previous["inode"]) != stat_result.st_ino
+                         or _folder_identity_from_db(previous["device_id"]) != stat_result.st_dev):
             try:
                 conn.execute("DELETE FROM case_manager_local_file_index WHERE case_id=?", (case_id,))
             except sqlite3.OperationalError:
@@ -725,7 +736,7 @@ def _get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool,
         internal = dict(item, native_locator=locator)
         candidate = moved_candidate(internal)
         if candidate is None:
-            recovery = find_candidates(item)
+            recovery = find_candidates(dict(item, status=status))
             if recovery['parent_available'] and not recovery['truncated'] and len(recovery['exact']) == 1:
                 candidate = recovery['exact'][0]
         if candidate:
@@ -740,7 +751,15 @@ def _get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool,
                     current = conn.execute("SELECT real_path FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)).fetchone()
                 if current and current['real_path'] != item['real_path']:
                     return get_folder_binding(get_db, case_id, required=required, _retry=False)
-    elif not available and (status == 'replaced' or not os.path.lexists(path)):
+    elif status == 'replaced':
+        if retry and locator:
+            try:
+                if recover_mac_home(get_db, dict(row)):
+                    return get_folder_binding(get_db, case_id, required=required, _retry=False)
+            except sqlite3.Error:
+                _LOG.warning("Could not verify migrated case folder bindings", exc_info=True)
+        recovery = find_candidates(dict(item, status=status))
+    elif not available and not os.path.lexists(path):
         recovery = find_candidates(item)
     stamp = _now()
     try:
@@ -788,6 +807,8 @@ def _get_folder_binding(get_db: Callable[[], Any], case_id: int, required: bool,
     elif names != desired or changes:
         item["folder_name_issues"] = ["案件文件夹当前不可访问"]
     if required and not available:
+        if status == 'replaced':
+            raise HTTPException(status_code=409, detail="原路径的文件夹标识已变化，请在案件详情核对文件夹后重新绑定")
         raise HTTPException(status_code=409, detail="案件文件夹当前不可访问，请在案件详情检查候选文件夹或重新绑定")
     return item
 
@@ -805,6 +826,11 @@ def _unique_destination(directory: Path, filename: str, *, reserved: AbstractSet
 
 def resolve_moved_case_path(conn: Any, path: str, recorded_at: str | None = None) -> str:
     """Resolve historical references stored outside the managed file tables."""
+    return moved_case_reference(conn, path, recorded_at)[0]
+
+
+def moved_case_reference(conn: Any, path: str, recorded_at: str | None) -> tuple[str, str]:
+    """Follow the ordered history, retaining the identity of a moved file only."""
     candidate = Path(path)
     try:
         recorded = dt.datetime.fromisoformat((recorded_at or "").replace("Z", "+00:00")).timestamp()
@@ -813,20 +839,22 @@ def resolve_moved_case_path(conn: Any, path: str, recorded_at: str | None = None
     if (not candidate.is_absolute() or (recorded is None and candidate.exists()) or not conn.execute(
         "SELECT 1 FROM sqlite_master WHERE name='case_manager_folder_path_changes'",
     ).fetchone()):
-        return path
-    change_id = 0
+        return path, ""
+    change_id, file_id = 0, ""
     while True:
         prefixes = [str(part) for part in (candidate, *candidate.parents)]
         markers = ",".join("?" for _ in prefixes)
         change = conn.execute(
-            f"SELECT id,old_path,new_path FROM case_manager_folder_path_changes "
+            f"SELECT id,old_path,new_path,source_inode FROM case_manager_folder_path_changes "
             f"WHERE id>? AND completed_at>? AND old_path IN ({markers}) ORDER BY id LIMIT 1",
             (change_id, recorded or 0, *prefixes),
         ).fetchone()
         if not change:
-            return str(candidate) if change_id else path
-        change_id, old, new = change
+            return (str(candidate) if change_id else path), file_id
+        change_id, old, new, identity = change
         suffix = candidate.relative_to(old)
+        if not suffix.parts and not file_id:
+            file_id = str(identity or "")
         candidate = Path(new) / suffix
 
 
@@ -857,50 +885,62 @@ def _move_managed_folder(
     _complete_managed_folder_move(get_db, change, source, target, bindings, applied)
 
 
+def _rewrite_managed_paths(conn: Any, source: Path, target: Path, bindings: list) -> None:
+    """Update live file references in the same transaction as the move journal."""
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for row in bindings:
+        case_id, bound_path = row
+        bound_root = Path(bound_path)
+        if bound_root not in source.parents:
+            continue
+        old, new = source.relative_to(bound_root).as_posix(), target.relative_to(bound_root).as_posix()
+        if "case_manager_local_file_index" in tables:
+            if source.name != target.name:
+                conn.execute(
+                    "UPDATE case_manager_local_file_index SET display_name=? WHERE case_id=? AND relative_path=?",
+                    (target.name, case_id, old),
+                )
+            _rewrite_path_prefix(conn, "case_manager_local_file_index", "relative_path", old, new, case_id)
+        if "case_archive_exports" in tables:
+            _rewrite_path_prefix(conn, "case_archive_exports", "relative_directory", old, new, case_id)
+        if "case_archive_materials" in tables:
+            _rewrite_path_prefix(conn, "case_archive_materials", "relative_path", old, new, case_id)
+        if "case_manager_files" not in tables:
+            continue
+        old_relative = str(source.relative_to(bound_root))
+        rows = conn.execute(
+            "SELECT id,absolute_path FROM case_manager_files WHERE case_id=? "
+            "AND (relative_path=? OR substr(relative_path,1,?)=?)",
+            (case_id, old_relative, len(old_relative) + 1, old_relative + os.sep),
+        )
+        for file in rows.fetchall():
+            previous = Path(file["absolute_path"])
+            try:
+                suffix = (previous.parent.resolve() / previous.name).relative_to(source)
+            except ValueError:
+                continue  # A former binding may retain files with the same relative path.
+            destination = target / suffix
+            conn.execute(
+                "UPDATE case_manager_files SET relative_path=?,absolute_path=? WHERE id=?",
+                (str(destination.relative_to(bound_root)), str(destination), file["id"]),
+            )
+    if "case_manager_court_online_attachments" in tables:
+        _rewrite_path_prefix(conn, "case_manager_court_online_attachments", "staging_path", str(source), str(target))
+    if "case_manager_matter_local_links" in tables:
+        _rewrite_path_prefix(conn, "case_manager_matter_local_links", "path", str(source), str(target))
+        conn.execute(
+            "UPDATE case_manager_matter_local_links SET name=? WHERE path=? AND name=?",
+            (target.name, str(target), source.name),
+        )
+
+
 def _complete_managed_folder_move(
     get_db: Callable[[], Any], change: int, source: Path, target: Path, bindings: list,
     applied: dict[str, str] | None, *, already_moved: bool = False,
 ) -> None:
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for row in bindings:
-            case_id, bound_path = row
-            bound_root = Path(bound_path)
-            if bound_root not in source.parents:
-                continue
-            old, new = source.relative_to(bound_root).as_posix(), target.relative_to(bound_root).as_posix()
-            if "case_manager_local_file_index" in tables:
-                _rewrite_path_prefix(conn, "case_manager_local_file_index", "relative_path", old, new, case_id)
-            if "case_archive_exports" in tables:
-                _rewrite_path_prefix(conn, "case_archive_exports", "relative_directory", old, new, case_id)
-            if "case_archive_materials" in tables:
-                _rewrite_path_prefix(conn, "case_archive_materials", "relative_path", old, new, case_id)
-            old_relative = str(source.relative_to(bound_root))
-            rows = conn.execute(
-                "SELECT id,absolute_path FROM case_manager_files WHERE case_id=? "
-                "AND (relative_path=? OR substr(relative_path,1,?)=?)",
-                (case_id, old_relative, len(old_relative) + 1, old_relative + os.sep),
-            )
-            for file in rows.fetchall():
-                previous = Path(file["absolute_path"])
-                try:
-                    suffix = (previous.parent.resolve() / previous.name).relative_to(source)
-                except ValueError:
-                    continue  # A former binding may retain files with the same relative path.
-                destination = target / suffix
-                conn.execute(
-                    "UPDATE case_manager_files SET relative_path=?,absolute_path=? WHERE id=?",
-                    (str(destination.relative_to(bound_root)), str(destination), file["id"]),
-                )
-        if "case_manager_court_online_attachments" in tables:
-            _rewrite_path_prefix(conn, "case_manager_court_online_attachments", "staging_path", str(source), str(target))
-        if "case_manager_matter_local_links" in tables:
-            _rewrite_path_prefix(conn, "case_manager_matter_local_links", "path", str(source), str(target))
-            conn.execute(
-                "UPDATE case_manager_matter_local_links SET name=? WHERE path=? AND name=?",
-                (target.name, str(target), source.name),
-            )
+        _rewrite_managed_paths(conn, source, target, bindings)
         conn.execute(
             "UPDATE case_manager_folder_path_changes SET completed_at=? WHERE id=?",
             (dt.datetime.now().timestamp(), change),
@@ -2739,9 +2779,18 @@ def register_case_automation_routes(
     @app.post("/api/case-manager/cases/{case_id}/folder-binding/open")
     def open_folder_binding(case_id: int):
         binding = get_folder_binding(get_db, case_id, required=True)
-        if sys.platform != 'win32' and shutil.which("open") is None:
-            raise HTTPException(status_code=501, detail="当前系统不支持 Finder")
-        run_desktop(["open", binding["real_path"]], check=True)
+        if not has_opener():
+            raise HTTPException(status_code=501, detail="当前系统不支持打开本地文件夹")
+        try:
+            run_desktop(["open", binding["real_path"]], check=True)
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail="没有权限打开案件文件夹，请检查文件夹的访问权限。") from exc
+        except (OSError, subprocess.SubprocessError) as exc:
+            detail = "无法打开案件文件夹，请确认文件夹仍在原位置。"
+            path = binding["real_path"]
+            if path.startswith("\\\\") and (not path.startswith("\\\\?\\") or path[:8].upper() == "\\\\?\\UNC\\"):
+                detail = "无法打开案件文件夹，请检查共享文件夹是否已连接，再试一次。"
+            raise HTTPException(status_code=409, detail=detail) from exc
         return {"ok": True}
 
     @app.get("/api/case-manager/cases/{case_id}/files")

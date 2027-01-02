@@ -100,6 +100,7 @@
         const res = await fetch('/api/ai-task-center', {cache:'no-store'});
         if (res.ok) {
           const data = await res.json();
+          this.codexQuickConnect = res.headers.get('X-Stella-Codex-Quick-Connect') === '1';
           if (version === revision) this.update(data);
         }
       } catch { /* Preserve the last known labels while reconnecting. */ }

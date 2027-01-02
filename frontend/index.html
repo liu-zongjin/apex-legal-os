@@ -250,7 +250,7 @@
   <script defer src="/static/navigation-glass.js?v=20261218inbox"></script>
 <link rel="stylesheet" href="/static/summary-generation-glow.css?v=1">
   <link rel="stylesheet" href="/static/workbuddy-entry.css?v=1ae5a31c86bdeea4">
-  <script defer src="/static/workbuddy-entry.js?v=c31fcd1f7db47004"></script>
+  <script defer src="/static/workbuddy-entry.js?v=b49a0028e03c6988"></script>
   <script defer src="/static/mobile-layout.js?v=2026122703" data-page="index" data-sheet="workspace"></script>
   <link rel="stylesheet" href="/static/mobile-install.css?v=a7f2c2774e70c8f1">
   <script defer src="/static/mobile-install.js?v=0d9739995e40ca77"></script>
@@ -2900,7 +2900,7 @@
         <template id="phone-sync-panel">
           <div class="settings-group-intro" id="settings-group-intro-phone-sync" data-settings-group-intro="phone-sync" hidden>
             <h2 tabindex="-1" id="phone-sync-title">手机同步</h2>
-            <p>手机和电脑接入同一局域网，或让电脑连接手机热点。首次扫码授权后，打开手机端 Stella 即可自动同步。</p>
+            <p>想在手机上看案件，请让手机和电脑连上同一个 Wi-Fi，或让电脑连接手机热点。想收法院短信，请看下方「司法短信」。</p>
           </div>
           <section class="settings-section" data-settings-static data-settings-group="phone-sync" id="settings-section-phone-sync" aria-labelledby="phone-sync-title" hidden>
             <div class="phone-sync-card phone-sync-overview" data-settings-search="手机同步 · 扫码连接和设备授权">
@@ -2964,6 +2964,253 @@
               <button type="button" class="settings-switch" id="phone-sync-switch" role="switch" aria-label="手机同步" aria-checked="false" disabled>
                 <span class="settings-switch-thumb" aria-hidden="true"></span>
               </button>
+            </div>
+            <div class="phone-sync-card" id="phone-sync-sms" data-settings-search="司法短信 · 安卓短信助手、扫码安装、自动收件、截图识别、只发授权和 iPhone 快捷指令">
+              <h3>司法短信 <small>内测</small></h3>
+              <p id="phone-sync-sms-state" role="status"></p>
+              <div class="sms-platforms" role="group" aria-label="选择手机系统">
+                <button type="button" data-sms-os="android" aria-pressed="true">安卓</button>
+                <button type="button" data-sms-os="ios" aria-pressed="false">iPhone</button>
+                <button type="button" data-sms-os="harmony" aria-pressed="false">原生鸿蒙</button>
+              </div>
+              <div class="sms-steps" data-sms-steps="android">
+                <div class="android-setup">
+                  <div id="phone-sync-sms-android-intro">
+                    <strong>第 1 步　把短信助手装到手机</strong>
+                    <p id="phone-sync-sms-android-start">先安装助手，允许接收新短信。看到「扫描自动收件码」后，再点下面的「显示自动收件码」。</p>
+                  </div>
+                  <div id="phone-sync-sms-android-send" hidden>
+                    <strong>在蓝牙窗口选择自己的手机</strong>
+                    <ol>
+                      <li>手机点「接收」，打开 <b>Stella-Android.zip</b>，点「解压」。</li>
+                      <li>打开解压后的 <b>Stella-0.4-internal.apk</b>，点「安装 → 打开」。</li>
+                      <li>在助手里允许接收新短信。看到「扫描自动收件码」后，在电脑点「显示自动收件码」。</li>
+                    </ol>
+                    <p>若没有「解压」，长按里面的文件，点「⋮ → 解压到」，选「下载」。</p>
+                  </div>
+                  <div id="phone-sync-sms-android-ready" hidden>
+                    <strong>安卓短信助手已连接过这台电脑</strong>
+                    <p>无需重复扫码。新通知请到「案件系统 → 司法短信」查看。担心锁屏漏收，可在助手里点「开启自动补漏」。</p>
+                  </div>
+                  <div id="phone-sync-sms-android-panel" hidden>
+                    <img id="phone-sync-sms-android-image" width="225" height="225" draggable="false" alt="Stella 短信助手安装码">
+                    <div>
+                      <strong>用手机相机扫码安装</strong>
+                      <p>只在手机已信任这台电脑时使用。打开下载的文件，点「安装 → 打开」，按提示允许接收新短信。</p>
+                      <p id="phone-sync-sms-android-progress"></p>
+                      <small id="phone-sync-sms-android-countdown"></small>
+                      <p>如果提示证书无效或连接不安全，请停止下载，改用蓝牙或数据线。无需安装证书。</p>
+                    </div>
+                  </div>
+                  <div id="phone-sync-sms-android-connect" hidden>
+                    <strong>第 2 步　用短信助手扫码连接</strong>
+                    <p>手机和电脑连上同一个 Wi-Fi。打开「Stella 短信助手」，点「扫描自动收件码」，允许使用相机，扫下面的码。</p>
+                  </div>
+                  <div class="phone-sync-actions">
+                    <button type="button" class="btn-primary" data-action="sms-android-bluetooth" aria-controls="phone-sync-sms-android-send" hidden>用蓝牙发安装包</button>
+                    <button type="button" class="btn-secondary" data-action="sms-auto" aria-controls="phone-sync-sms-invite" disabled>显示自动收件码</button>
+                    <button type="button" class="btn-secondary" data-action="sms-android-close" hidden>关闭安装码</button>
+                    <button type="button" class="btn-secondary" data-action="sms-android-pair-close" hidden>还没装助手，返回安装</button>
+                  </div>
+                  <details id="phone-sync-sms-android-options">
+                    <summary>用数据线或扫码安装</summary>
+                    <p>点「保存到电脑」，用数据线传到手机，再点开安装。只有手机浏览器已信任这台电脑时，才用局域网安装码。</p>
+                    <div class="phone-sync-actions">
+                      <button type="button" class="btn-secondary" data-action="sms-android-file">保存到电脑</button>
+                      <button type="button" class="btn-secondary" data-action="sms-android" aria-controls="phone-sync-sms-android-panel" disabled>扫码安装短信助手</button>
+                    </div>
+                  </details>
+                  <p id="phone-sync-sms-android-status" role="status"></p>
+                </div>
+                <details class="android-help">
+                  <summary>装不上或收不到短信？</summary>
+                  <p><b>手机让你确认安装来源</b>　只安装自己电脑提供的「Stella 短信助手」。若临时允许浏览器或下载管理器安装应用，装完请关闭这项权限。</p>
+                  <p><b>无法安装</b>　请使用安卓 9 或更新版本的测试手机。若系统拦截安装，请保留安全防护。原生鸿蒙无法安装此助手。</p>
+                  <p><b>收不到安装包</b>　先在系统蓝牙设置里配对。如果手机不支持蓝牙传文件，或窗口里没有安装包，请改用数据线。</p>
+                  <p><b>显示“已拒绝短信权限”</b>　不用重装。点「打开助手设置」，核对页面顶部是「Stella 短信助手」。</p>
+                  <p>仅当你信任这份安装包，并愿意让助手读取短信时，才在这个应用的右上角点「⋮ → 允许受限制的设置」。回到助手点「再试一次」，按系统提示确认。也可以在「权限 → 短信」里允许。这可能同时允许读取以前的短信。助手只在你另行开启补漏后检查收件箱。</p>
+                  <p>回到助手继续。收件码过期时，点电脑上的「显示自动收件码」再扫一次。没有以上选项或仍被拦截时请停下，不要关闭手机安全防护。</p>
+                  <p><b>没看到授权按钮</b>　在手机上长按「Stella 短信助手」，点「应用信息 → 权限 → 短信」。如果没有「短信」，当前安装方式或手机可能不支持。无需更换默认短信应用。</p>
+                  <p><b>锁屏后漏收</b>　打开助手，点「锁屏收件检查」。如需找回之前的通知，开启自动补漏，再点「补漏设置与历史补查 → 补查以前的短信」。</p>
+                </details>
+              </div>
+              <div class="sms-steps" data-sms-steps="ios" hidden>
+                <div id="phone-sync-sms-ios-start">
+                  <div id="phone-sync-sms-mac" class="ios-main" hidden>
+                    <div><strong>让司法短信自动出现在 Stella</strong>
+                      <p>直接从这台 Mac 的「信息」收件。不用扫码，不用设置快捷指令，也不用打开上方的手机同步。</p>
+                    </div>
+                    <button type="button" class="btn-primary" data-action="sms-mac">设置自动收件</button>
+                  </div>
+                  <div class="ios-intro" id="phone-sync-sms-apple-resume">
+                    <strong id="phone-sync-sms-apple-title">用 iPhone 直连这台电脑</strong>
+                    <p id="phone-sync-sms-apple-note" role="status"></p>
+                    <div class="phone-sync-actions">
+                      <button type="button" class="btn-primary" data-action="sms-apple-update" aria-controls="phone-sync-sms-shortcut" hidden>更新收件指令</button>
+                      <button type="button" class="btn-secondary" data-action="sms-apple-repair" aria-controls="phone-sync-sms-shortcut" hidden>扫码连接 iPhone</button>
+                      <button type="button" class="btn-secondary" data-action="sms-apple-added" aria-controls="phone-sync-sms-ios-guide" hidden disabled>继续连接</button>
+                    </div>
+                  </div>
+                  <details id="phone-sync-sms-trial" class="ios-help">
+                    <summary id="phone-sync-sms-direct-title">其他方式</summary>
+                    <p id="phone-sync-sms-ios-limit" hidden></p>
+                    <div class="ios-intro" id="phone-sync-sms-probe-panel" hidden>
+                      <strong>iOS 27 · 仅测试连接</strong>
+                      <p>让 iPhone 和电脑连上同一个 Wi-Fi。不用打开脚本权限。这里只测试连接，不读取短信。</p>
+                      <div class="phone-sync-actions">
+                        <button type="button" class="btn-primary" data-action="sms-probe" aria-controls="phone-sync-sms-shortcut">测试连接</button>
+                      </div>
+                    </div>
+                    <details id="phone-sync-sms-legacy" class="ios-help">
+                    <summary>添加或更新「Stella 司法收件」</summary>
+                    <div class="ios-intro">
+                      <p>按内容收件，不限发件号码。手机先筛选新信息，再把疑似司法通知的正文和号码发给这台电脑。可能误收或漏收，请保留原短信。</p>
+                      <p>直连需要打开「允许运行脚本」。开关也影响其他快捷指令，请只运行可信的指令。</p>
+                      <div class="phone-sync-actions">
+                        <button type="button" class="btn-primary" data-action="sms-apple">扫码添加「Stella 司法收件」</button>
+                        <button type="button" class="btn-secondary" data-action="sms-apple-new" aria-controls="phone-sync-sms-ios-guide">已添加「Stella 司法收件」，直接扫码</button>
+                      </div>
+                    </div>
+                    </details>
+                    <details id="phone-sync-sms-older" class="ios-help">
+                    <summary>旧版 iPhone 或已在使用 Scriptable</summary>
+                    <div class="ios-intro">
+                      <p id="phone-sync-sms-direct-note">只收 12368 发来的法院通知。第一次需要在手机上安装免费工具 Scriptable，并允许「快捷指令」自动运行。</p>
+                      <div class="phone-sync-actions">
+                        <button type="button" class="btn-primary" data-action="sms-start">连接 iPhone</button>
+                        <button type="button" class="btn-secondary" data-action="sms-added">已添加「Stella 法院短信」</button>
+                      </div>
+                      <details class="ios-help">
+                        <summary>之前装过收件测试，还需要重新添加吗？</summary>
+                        <p>「Stella 收件测试」和「Stella 试收短信」只能在手机上测试。请点「连接 iPhone」添加新版，不用修改旧指令。<span id="phone-sync-sms-old-mac" hidden>如果 Mac 已经能收信，不用再设置。</span></p>
+                      </details>
+                    </div>
+                    </details>
+                  </details>
+                </div>
+                <div id="phone-sync-sms-shortcut" class="ios-main" hidden>
+                  <img id="phone-sync-sms-shortcut-image" width="225" height="225" draggable="false" alt="用 iPhone 相机扫码添加「Stella 法院短信」">
+                  <div>
+                    <strong id="phone-sync-sms-shortcut-state" role="status"></strong>
+                    <p id="phone-sync-sms-shortcut-tip"></p>
+                    <p id="phone-sync-sms-shortcut-countdown"></p>
+                    <div class="phone-sync-actions" id="phone-sync-sms-shortcut-actions">
+                      <button type="button" class="btn-primary" data-action="sms-qr-updated" hidden>已更新，检查连接</button>
+                      <button type="button" class="btn-primary" data-action="sms-qr-added">我已添加</button>
+                      <button type="button" class="btn-secondary" data-action="sms-shortcut-refresh">刷新添加码</button>
+                      <button type="button" class="btn-secondary" data-action="sms-shortcut-close">关闭添加码</button>
+                    </div>
+                    <details class="ios-help" id="phone-sync-sms-download-help" hidden>
+                      <summary>扫码后白屏，或打不开文件？</summary>
+                      <p id="phone-sync-sms-shortcut-help"></p>
+                      <div class="phone-sync-actions" id="phone-sync-sms-download-actions"></div>
+                    </details>
+                  </div>
+                </div>
+                <div id="phone-sync-sms-ios-guide" class="ios-main" hidden>
+                  <div class="ios-step-copy">
+                    <span id="phone-sync-sms-step"></span>
+                    <h4 id="phone-sync-sms-step-title" tabindex="-1" aria-live="polite"></h4>
+                    <p id="phone-sync-sms-step-text"></p>
+                    <div class="ios-scan-row">
+                      <img id="phone-sync-sms-step-code" width="240" height="240" draggable="false" alt="用这台 iPhone 扫码" hidden>
+                      <details class="ios-help" id="phone-sync-sms-run-help" hidden>
+                        <summary>找不到 ▶？</summary>
+                        <p>选刚添加的「Stella 司法收件」，名字后面有数字也可以。也可以回到 Safari，点「打开扫码」。</p>
+                      <div id="phone-sync-sms-run-examples" hidden>
+                        <div>
+                          <span class="ios-run-card" aria-hidden="true"><span id="phone-sync-sms-card-name">Stella 司法收件</span><i></i></span>
+                          <span>看到蓝色卡片<br><b>点卡片右上角 ▶</b></span>
+                        </div>
+                        <div>
+                          <span class="ios-run-editor" aria-hidden="true"><span id="phone-sync-sms-editor-label">我收到信息时</span><i></i></span>
+                          <span>看到指令详情<br><b>点屏幕右下角 ▶</b></span>
+                        </div>
+                      </div>
+                      </details>
+                    </div>
+                    <div id="phone-sync-sms-switch-guide" hidden>
+                      <div id="phone-sync-sms-switch-plan" role="status">
+                        <strong id="phone-sync-sms-switch-title"></strong>
+                        <p id="phone-sync-sms-switch-reason"></p>
+                      </div>
+                      <div id="phone-sync-sms-switch-example">
+                        <b>照图设置 · 适用于第一栏写「法」的版本</b>
+                        <p>我收到符合以下条件的信息时 <span aria-hidden="true">❯</span></p>
+                        <p>信息 包含 <b id="phone-sync-sms-switch-word">法</b></p>
+                        <div>自动化<span>打开<i aria-hidden="true"></i></span></div>
+                        <div>运行前确认<span>关闭<i aria-hidden="true"></i></span></div>
+                      </div>
+                    </div>
+                    <p id="phone-sync-sms-step-note"></p>
+                    <details class="ios-help" id="phone-sync-sms-repair-help" hidden>
+                      <summary>指令删了，或提示「无法与 SSH 服务器连接」？</summary>
+                      <p>如果有弹窗就点「好」，不用改设置。连上同一个 Wi-Fi，点下方按钮重新下载。旧指令删了或留着都可以。</p>
+                      <button type="button" class="btn-secondary" data-action="sms-apple-fix" aria-controls="phone-sync-sms-shortcut">重新扫码连接</button>
+                    </details>
+                    <details class="ios-help" id="phone-sync-sms-script-help" hidden>
+                      <summary>手机明确提示「脚本操作已停用」？</summary>
+                      <p>只有手机提示不允许运行脚本时才需要这一步。这个开关也影响其他快捷指令，请只运行可信的指令。</p>
+                      <p>1. 点「好」。回到 iPhone 主屏幕，点灰色齿轮「设置」。</p>
+                      <p>2. 搜索「快捷指令」，点进去。点「高级」，开启「允许运行脚本」。</p>
+                      <p id="phone-sync-sms-script-return"></p>
+                      <p>不用输入电脑密码或开启远程登录。关闭这个开关后，收件和补发会暂停。</p>
+                    </details>
+                    <details class="ios-help" id="phone-sync-sms-verify" hidden>
+                      <summary>手机问是否信任这台电脑？</summary>
+                      <p>请核对手机和下方的地址、识别码。看不到、对不上或提示电脑身份已变化，请取消连接。</p>
+                      <p id="phone-sync-sms-verify-code" dir="ltr"></p>
+                    </details>
+                    <details class="ios-help" id="phone-sync-sms-rescan" hidden>
+                      <summary>需要重新扫码？</summary>
+                      <p>如果已经换了手机或想重新绑定，可在这里重新开始。</p>
+                      <button type="button" class="btn-secondary" data-action="sms-apple-rescan">显示新连接码</button>
+                    </details>
+                    <p id="phone-sync-sms-step-time"></p>
+                  </div>
+                  <div class="phone-sync-actions">
+                    <button type="button" class="btn-primary" data-action="sms-next"></button>
+                    <button type="button" class="btn-primary" data-action="sms-shortcut" aria-controls="phone-sync-sms-shortcut" aria-expanded="false" hidden disabled>装好了，下一步</button>
+                    <button type="button" class="btn-secondary" data-action="sms-back">上一步</button>
+                    <button type="button" class="btn-secondary" data-action="sms-exit">退出引导</button>
+                  </div>
+                  <details id="phone-sync-sms-trouble" class="ios-help">
+                    <summary></summary><p></p>
+                  </details>
+                </div>
+                <details id="phone-sync-sms-automation" class="ios-help" hidden>
+                  <summary>还要收仲裁、破产等通知，或设置离线补发？</summary>
+                  <p><b>打开收件设置</b>　在「快捷指令」里点「Stella 司法收件」卡片中间。第一项是「信息包含 法」的新版，点蓝色 ❯ 展开。无需选发件人。</p>
+                  <p><b>想尽量收全？</b>　把前 7 项「我收到符合以下条件的信息时」都设成上绿下灰。遇到「上午 10:00」就停。</p>
+                  <p>依次是「法」「仲裁」「债」「平台」「审判流程」「12368」「号」。只开第一项可能漏收仲裁、债权人会议等通知。「12368」指正文里的数字。</p>
+                  <p><b>需要每天补发？</b>　点「上午 10:00」旁的蓝色 ❯，打开「自动化」，关闭「运行前确认」。手机只补发已暂存的通知。电脑要开着 Stella，并和手机连同一个 Wi-Fi。</p>
+                  <p><b>锁屏时没收到？</b> 点指令底部 ⓘ →「隐私」，检查「锁定时允许运行」。收到新短信后，请在「案件系统 → 司法短信」核对。电脑看不到手机是否锁屏。</p>
+                  <p><b>第一项写着「法院」？</b>　这是旧版，可以继续用。更新时扫码添加新版，再点「沿用已有连接」。不用解绑。</p>
+                  <button type="button" class="btn-secondary" data-action="sms-apple-compact" aria-controls="phone-sync-sms-shortcut" disabled>更新收件指令</button>
+                </details>
+                <details id="phone-sync-sms-ios-options" class="ios-help">
+                  <summary>扫码没反应，或手机提示连接不安全？</summary>
+                  <p>先让手机和电脑连上同一个 Wi-Fi。若只是下载不了，可以把文件保存到电脑，再传到 iPhone。</p>
+                  <p>如果出现安全警告，请停下，不要安装证书。已添加指令仍提示连接不安全，重新下载也无法解决。</p>
+                  <p id="phone-sync-sms-probe-help" hidden>如果提示要打开脚本权限，点「好」退出旧指令。请点「Stella 连接测试」右上角的 ▶。</p>
+                  <div class="phone-sync-actions" id="phone-sync-sms-file-actions"><button type="button" class="btn-secondary" data-action="sms-shortcut-file">保存到电脑</button></div>
+                </details>
+                <p id="phone-sync-sms-ios-status" role="status"></p>
+                <button type="button" class="btn-secondary" data-action="sms-show-again" hidden>重新显示添加码</button>
+              </div>
+              <div class="sms-steps" data-sms-steps="harmony" hidden>
+                <strong>原生鸿蒙尚未支持自动收件</strong>
+                <p>目前可通过网页补录。安卓安装包不适用于原生鸿蒙。</p>
+              </div>
+              <div class="phone-sync-actions">
+                <button type="button" class="btn-secondary" data-action="sms-pair">网页手动补录</button>
+              </div>
+              <div id="phone-sync-sms-invite" hidden>
+                <img id="phone-sync-sms-image" width="196" height="196" draggable="false" alt="司法短信专用配对码">
+                <p id="phone-sync-sms-hint"></p>
+              </div>
+              <div id="phone-sync-sms-list"></div>
+              <p class="sms-privacy">安卓助手在手机上按内容识别各号码发来的司法通知，过滤常见验证码。提到法院的私信也可能匹配。匹配的短信只发给配对电脑，请保留原件。短信授权不能查看案件，与手机同步共用授权期限。</p>
             </div>
             <div class="phone-sync-card phone-sync-duration" data-settings-search="手机同步 · 设备授权期限 永久 360 天 90 天">
               <div>
@@ -3757,7 +4004,7 @@
   <link rel="stylesheet" href="/static/task-result-storage.css?v=93990a13de926ee1">
   <link rel="stylesheet" href="/static/stella-welcome.css?v=92af364dbab4777d">
   <script defer src="/static/workbuddy-guide.js?v=86130897956aceb3"></script>
-  <script defer src="/static/stella-welcome.js?v=f53e042579c0490c"></script>
+  <script defer src="/static/stella-welcome.js?v=488df35841147b72"></script>
   <script defer src="/static/settings-accordion.js?v=20261215settings"></script>
   <script defer src="/static/contract-template-settings.js?v=20261203contract-upload"></script>
   <script defer src="/static/case-folder-settings.js?v=1"></script>
@@ -3765,23 +4012,23 @@
   <script defer src="/static/judicial-delivery-settings.js?v=1"></script>
   <script defer src="/static/home-workbench.js?v=2b30b9d266455cee"></script>
   <script defer src="/static/mail-cache.js?v=1"></script>
-  <script src="/static/apex-feature-loader.js?v=dc8ea47c0f303b73"></script>
+  <script src="/static/apex-feature-loader.js?v=de49ecfeee181c63"></script>
   <script src="/static/ask-reasoning-slider.js?v=20261217depth1"></script>
   <script src="/static/search-shortcut.js?v=2" data-workspace-host></script>
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=ff799e0b54e3c5ce">
-  <script defer src="/static/ai-task-center.js?v=d273b79babc6d772"></script>
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=3fc0126b7b3e781f">
+  <script defer src="/static/ai-task-center.js?v=d2048b62306fc592"></script>
   <link rel="stylesheet" href="/static/task-center-settings.css?v=e828d92ba82f4f6b">
   <link rel="stylesheet" href="/static/task-pin-settings.css?v=0c49589bc7ec2cca">
   <link rel="stylesheet" href="/static/task-model-settings.css?v=7467ec4b03b4c744">
-  <script defer src="/static/workbuddy-quick.js?v=747250603da656ec"></script>
+  <script defer src="/static/workbuddy-quick.js?v=97ca84d97aebf47f"></script>
   <script defer src="/static/task-workspace-pins.js?v=52209435d6bbe3e0"></script>
   <script defer src="/static/task-pin-settings.js?v=fbbbb4aeda6fdfc0"></script>
   <script defer src="/static/task-model-settings.js?v=e61f11db84bd3446"></script>
   <script defer src="/static/task-pleading-settings.js?v=835416839ed80e0f"></script>
-  <script defer src="/static/task-center-settings.js?v=1f61159f3f6bd3a9"></script>
-  <script defer src="/static/workbuddy-settings.js?v=2d8f739f3a5d3081"></script>
+  <script defer src="/static/task-center-settings.js?v=2659a7bbcb9bc1a1"></script>
+  <script defer src="/static/workbuddy-settings.js?v=79f64bbdab89ad7c"></script>
   <script src="/static/summary-generation-glow.js?v=1"></script>
-  <script src="/static/app-bootstrap.js?v=f6ea9437c72ef698"></script>
+  <script src="/static/app-bootstrap.js?v=9cd627a35505af02"></script>
   <script src="/static/article-tables.js?v=2026102801"></script>
   <script src="/static/user-memory.js?v=770bee2d6eac7d66"></script>
   <script src="/static/sidebar-directory.js?v=9b18cdccd02dd05a"></script>

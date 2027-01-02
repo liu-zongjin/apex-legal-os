@@ -41,21 +41,22 @@ function shellResponse(version, body = 'shell') {
   });
 }
 
-function runWorker(caches, fetchImpl) {
+function runWorker(caches, fetchImpl, { host = origin, platform = '' } = {}) {
   const listeners = {};
   let skipped = false;
   const self = {
+    navigator: { platform },
     addEventListener(type, callback) { listeners[type] = callback; },
     async skipWaiting() { skipped = true; },
     clients: { async claim() {} },
   };
   class WorkerRequest extends Request {
     constructor(input, init) {
-      super(typeof input === 'string' ? new URL(input, origin) : input, init);
+      super(typeof input === 'string' ? new URL(input, host) : input, init);
     }
   }
   const context = vm.createContext({
-    self, caches, fetch: fetchImpl, location: new URL(`${origin}/case-manager-sw.js`),
+    self, caches, fetch: fetchImpl, location: new URL(`${host}/case-manager-sw.js`),
     URL, Request: WorkerRequest, Response, Headers, AbortController, setTimeout, clearTimeout, console,
   });
   vm.runInContext(source, context, { filename: 'case-manager-sw.js' });
@@ -118,6 +119,36 @@ async function testPreviousVerifiedVersionIsFallback() {
   const worker = runWorker(caches, () => Promise.reject(new Error('offline')));
   const response = await worker.context.findVerifiedShell();
   assert.equal(await response.text(), 'previous-shell');
+}
+
+async function testWindowsCaseFrameAfterLocalUpdate() {
+  const version = /SHELL_VERSION = '(\d+)'/.exec(source)[1];
+  const caches = makeCaches({
+    [`legal-kb-app-shell-v${version}`]: {
+      '/case-manager': shellResponse(version, 'old Finder button'),
+      [`/__apex_shell_ready__/${version}`]: new Response(version),
+    },
+  });
+  const host = 'http://127.0.0.1:18865';
+  const worker = runWorker(caches, async request => {
+    assert.equal(request.url, host + '/case-manager');
+    assert.equal(request.cache, 'no-store');
+    return shellResponse(version, 'new Explorer button');
+  }, {host, platform:'Win32'});
+  const pending = [];
+  const open = async () => {
+    const response = await worker.context.caseManagerNavigation({
+      request:{destination:'iframe'}, waitUntil(promise) { pending.push(promise); },
+    });
+    await Promise.all(pending);
+    return response.text();
+  };
+  assert.equal(await open(), 'new Explorer button');
+  worker.context.fetch = async () => {throw new Error('local service stopped');};
+  assert.equal(await open(), 'new Explorer button');
+  worker.context.fetch = async () => new Response('login', {headers:{'Content-Type':'text/html'}});
+  assert.equal(await open(), 'new Explorer button');
+  assert.equal(await (await worker.context.findVerifiedShell()).text(), 'new Explorer button');
 }
 
 async function testOfflineHomeAndOnlineLogin() {
@@ -185,6 +216,7 @@ async function testIncompleteHomeNeverOpens() {
   await testIncompleteHomeNeverOpens();
   await testLoginPageCannotInstall();
   await testCachedNavigationDoesNotWaitForNetwork();
+  await testWindowsCaseFrameAfterLocalUpdate();
   await testPreviousVerifiedVersionIsFallback();
   process.stdout.write('service worker runtime scenarios passed\n');
 })().catch(error => {

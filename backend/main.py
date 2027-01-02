@@ -1316,6 +1316,24 @@ def _agent_task_models():
 register_agent_task_routes(app, get_db, case_workflow_service,
                            require_action=require_remote_management_enabled, models=_agent_task_models)
 
+from . import folder_organizer
+from .ocr_service import recognize as _organizer_ocr
+
+
+async def _organizer_ai(model, messages):
+    response, actual = await _call_ai_with_fallback(
+        model, messages, temperature=0.0, max_tokens=6200, single_attempt=True,
+    )
+    answer, _, finish = _extract_ai_choice(response)
+    if finish in ('length', 'max_tokens'):
+        raise HTTPException(422, '模型未能完整返回本批内容，请减少材料后重试。')
+    return answer, '', actual
+
+
+folder_organizer.register(app, lambda: get_db(), models=_agent_task_models, parse_file=_parse_case_local_file,
+                          call_ai=_organizer_ai, require_action=require_remote_management_enabled,
+                          ocr_config=ocr_settings, ocr_page=_organizer_ocr)
+
 from .download_center import register_download_center_routes
 register_download_center_routes(app, get_db)
 

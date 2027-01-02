@@ -17,8 +17,11 @@ from scripts.court_browser_profiles import is_chromium_bookkeeping_link
 from scripts.macos import source_check
 
 TABLES = ('case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers')
+OPTIONAL_TABLES = ('articles', 'knowledge_nodes', 'knowledge_claims', 'knowledge_issues',
+                   'case_manager_court_online_settings', 'case_manager_message_settings',
+                   'case_manager_judicial_messages', 'phone_sms_receipts', 'case_manager_calendar_settings')
 DATA_PATHS = ('uploads', 'userdata', 'article_images', 'data', 'fada-wang',
-              'local_ai_prefs.json', 'local_ai_secrets.py')
+              'local_ai_prefs.json', 'local_ai_secrets.py', '.phone-sync')
 BACKUP_NAME = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{32}$')
 CANDIDATE_NAME = re.compile(r'^candidate-[0-9a-f]{32}$')
 OLD_APP_NAME = re.compile(r'^\.Stella-update-[0-9a-f]{32}\.app$')
@@ -86,7 +89,8 @@ def compare_database_rows(before, after):
          sqlite3.connect(after.resolve().as_uri() + '?mode=ro', uri=True, timeout=10) as new:
         old.execute('BEGIN')
         new.execute('BEGIN')
-        for table in TABLES:
+        existing = {row[0] for row in old.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for table in (*TABLES, *(item for item in OPTIONAL_TABLES if item in existing)):
             old_cols = [row[1] for row in old.execute('PRAGMA table_info("' + table + '")')]
             new_cols = {row[1] for row in new.execute('PRAGMA table_info("' + table + '")')}
             if not old_cols or not set(old_cols).issubset(new_cols):

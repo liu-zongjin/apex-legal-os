@@ -32,7 +32,14 @@ from bs4 import BeautifulSoup
 from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 
-from .case_automation import CASE_FOLDER_NAMES, case_folder_lock, case_work_product_names, get_case_folder_names, get_folder_binding
+from .case_automation import (
+    CASE_FOLDER_NAMES,
+    _folder_name_key,
+    case_folder_lock,
+    case_work_product_names,
+    get_case_folder_names,
+    get_folder_binding,
+)
 from .ask_cancel import register_current_task
 from .ask_context import DEFER_COMPLETION as _ASK_DEFER_COMPLETION, progress_error as _ask_progress_error
 from . import ask_intent
@@ -208,7 +215,7 @@ def _relative(root: Path, path: Path) -> str:
     return "" if value == "." else value
 
 
-def _copy_destination(source: Path, target_dir: Path) -> Path:
+def _copy_destination(source: Path, target_dir: Path, *, occupied: set[str] | None = None) -> Path:
     """Choose a Finder-like destination without replacing an existing item."""
     destination = target_dir / source.name
     if not destination.exists() and not destination.is_symlink():
@@ -220,9 +227,45 @@ def _copy_destination(source: Path, target_dir: Path) -> Path:
     for index in range(1, 10000):
         marker = " 副本" if index == 1 else f" 副本 {index}"
         candidate = target_dir / f"{stem}{marker}{suffix}"
+        if occupied is not None and _folder_name_key(candidate.name) in occupied:
+            continue
         if not candidate.exists() and not candidate.is_symlink():
             return candidate
     raise HTTPException(status_code=409, detail=f"无法为“{source.name}”生成副本名称")
+
+
+def _transfer_plan(root: Path, body: dict, *, copy: bool) -> list[tuple[Path, Path]]:
+    """Validate the entire selection, including generated copy names, before any write."""
+    action = "复制" if copy else "移动"
+    target = _resolve_inside(root, body.get("target_directory"))
+    if not target.is_dir():
+        raise HTTPException(400, f"{action}目标不是文件夹")
+    paths = body.get("paths")
+    if not isinstance(paths, list) or not paths:
+        raise HTTPException(400, f"请选择要{action}的项目")
+    sources = dict.fromkeys(_resolve_inside(root, path, allow_root=False) for path in paths)
+    try:
+        occupied = {_folder_name_key(name) for name in os.listdir(target)}
+    except OSError as exc:
+        raise HTTPException(409, "无法核对目标文件夹，请检查访问权限后重试") from exc
+
+    planned = set()
+    transfers = []
+    for source in sources:
+        # The same selection can arrive child-first from search results.
+        if any(parent in sources for parent in source.parents):
+            continue
+        if source == target or source in target.parents:
+            raise HTTPException(400, f"不能把“{source.name}”{action}到自身内部")
+        destination = _copy_destination(source, target, occupied=occupied) if copy else target / source.name
+        key = _folder_name_key(destination.name)
+        if key in planned:
+            raise HTTPException(409, f"多个项目将使用同一名称“{destination.name}”，请先改名或分开{action}")
+        if key in occupied or os.path.lexists(destination):
+            raise HTTPException(409, f"目标文件夹中已存在“{destination.name}”")
+        planned.add(key)
+        transfers.append((source, destination))
+    return transfers
 
 
 def _copy_path(source: Path, destination: Path) -> None:
@@ -1581,6 +1624,135 @@ async def collect_ai_file_rows(get_db, parse_file, *, case_id=None, paths=None, 
     return text_rows, images, warnings
 
 
+async def preview_path(target: Path, relative_path: str, content_url: str):
+    stat = target.stat()
+    common = {
+        "ok": True,
+        "name": target.name,
+        "path": relative_path,
+        "size": None if target.is_dir() else stat.st_size,
+        "modified_at": _iso_timestamp(stat.st_mtime),
+        "modified_ns": str(stat.st_mtime_ns),
+        "created_at": _iso_timestamp(getattr(stat, "st_birthtime", stat.st_ctime)),
+    }
+    if target.is_dir():
+        return {**common, "preview_kind": "folder", "item_count": sum(1 for _ in target.iterdir())}
+    suffix = target.suffix.lower()
+    try:
+        with target.open("rb") as source:
+            signature = source.read(8)
+    except OSError:
+        signature = b""
+    if suffix == ".pdf" or signature.startswith(b"%PDF-"):
+        return {**common, "preview_kind": "pdf", "url": content_url}
+    if suffix in IMAGE_SUFFIXES:
+        return {**common, "preview_kind": "image", "url": content_url}
+    if suffix in {"", ".txt", ".md", ".csv", ".log", ".json", ".xml", ".yaml", ".yml"}:
+        with target.open("rb") as stream:
+            raw = stream.read(2_000_001)
+        if b"\x00" not in raw:
+            text = raw[:2_000_000].decode("utf-8", errors="replace")
+            return {**common, "preview_kind": "text", "content": text, "truncated": len(raw) > 2_000_000}
+    if suffix in {".doc", ".docx", ".odt", ".rtf"}:
+        quicklook = shutil.which("qlmanage")
+        if quicklook:
+            temporary_dir = Path(tempfile.mkdtemp(prefix="legal-kb-office-preview-"))
+            try:
+                completed = await _run_in_thread(
+                    run_desktop,
+                    [quicklook, "-p", "-o", str(temporary_dir), str(target)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                preview_html = next(temporary_dir.glob("*.qlpreview/Preview.html"), None)
+                if completed.returncode == 0 and preview_html:
+                    _PREVIEW_CACHE.mkdir(parents=True, exist_ok=True)
+                    for old in _PREVIEW_CACHE.iterdir():
+                        try:
+                            if dt.datetime.now().timestamp() - old.stat().st_mtime <= 86_400:
+                                continue
+                            if old.is_dir() and not old.is_symlink():
+                                shutil.rmtree(old)
+                            else:
+                                old.unlink()
+                        except OSError:
+                            pass
+                    token = uuid.uuid4().hex
+                    cached_dir = _PREVIEW_CACHE / token
+                    shutil.move(str(preview_html.parent), cached_dir)
+                    return {
+                        **common,
+                        "preview_kind": "html_url",
+                        "url": f"/api/case-manager/local-files/generated-preview/{token}/Preview.html",
+                    }
+            except (OSError, subprocess.SubprocessError):
+                pass
+            finally:
+                shutil.rmtree(temporary_dir, ignore_errors=True)
+        textutil = shutil.which("textutil")
+        if textutil:
+            try:
+                completed = await _run_in_thread(
+                    run_desktop,
+                    [textutil, "-convert", "html", "-stdout", str(target)],
+                    capture_output=True,
+                    timeout=30,
+                )
+                if completed.returncode == 0 and completed.stdout:
+                    return {
+                        **common,
+                        "preview_kind": "html",
+                        "content": completed.stdout.decode("utf-8", errors="replace"),
+                    }
+            except (OSError, subprocess.SubprocessError):
+                pass
+    executable = shutil.which("qlmanage")
+    if executable is None:
+        return {**common, "preview_kind": "unsupported"}
+    temporary_dir = Path(tempfile.mkdtemp(prefix="legal-kb-quicklook-"))
+    try:
+        try:
+            completed = await _run_in_thread(
+                run_desktop,
+                [executable, "-t", "-s", "1800", "-o", str(temporary_dir), str(target)],
+                capture_output=True,
+                timeout=12,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return {**common, "preview_kind": "unsupported"}
+        previews = sorted(temporary_dir.glob("*.png"))
+        if completed.returncode != 0 or not previews:
+            return {**common, "preview_kind": "unsupported"}
+        encoded = base64.b64encode(previews[0].read_bytes()).decode("ascii")
+        return {**common, "preview_kind": "thumbnail", "data_url": f"data:image/png;base64,{encoded}"}
+    finally:
+        shutil.rmtree(temporary_dir, ignore_errors=True)
+
+
+def preview_content(target: Path):
+    suffix = target.suffix.lower()
+    media_types = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+    try:
+        with target.open("rb") as source:
+            signature = source.read(8)
+    except OSError:
+        signature = b""
+    media_type = "application/pdf" if signature.startswith(b"%PDF-") else media_types.get(suffix)
+    if not target.is_file() or not media_type:
+        raise HTTPException(status_code=400, detail="该文件不能直接嵌入预览")
+    filename = quote(target.name, safe="")
+    return FileResponse(
+        str(target),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{filename}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 def register_case_file_routes(
     app: Any,
     get_db: Callable[[], Any],
@@ -2106,6 +2278,36 @@ def register_case_file_routes(
             raise HTTPException(status_code=500, detail=completed.stderr.strip() or "无法在访达中定位该项目")
         return {"ok": True}
 
+    @app.post("/api/case-manager/cases/{case_id}/local-files/citation-location")
+    async def current_citation_location(case_id: int, request: Request):
+        """Keep saved answers and review anchors intact. Resolve on each click."""
+        from .case_automation import moved_case_reference
+
+        require_action(request)
+        body = await request.json()
+        stamp = body.get("recorded_at_ms") if isinstance(body, dict) else None
+        if type(stamp) is not int or not 0 < stamp < 253402300799000:
+            raise HTTPException(422, "问答记录时间无效")
+        recorded = dt.datetime.fromtimestamp(stamp / 1000, dt.timezone.utc).isoformat()
+        relative = _safe_relative(body.get("path"), allow_root=False)
+
+        def locate():
+            with case_folder_lock:
+                root = _bound_root(get_db, case_id)
+                with get_db() as conn:
+                    moved, file_id = moved_case_reference(conn, str(root / relative), recorded)
+                try:
+                    current = Path(moved).relative_to(root).as_posix()
+                except ValueError as exc:
+                    raise HTTPException(409, "引文原件已不在当前案件目录") from exc
+                target = _resolve_inside(root, current, allow_root=False)
+                if (target != Path(moved) or not target.is_file()
+                        or file_id and str(target.stat().st_ino) != file_id):
+                    raise HTTPException(409, "引文原件已被替换，请核对来源")
+                return {"current_path": current}
+
+        return await _run_in_thread(locate)
+
     @app.post("/api/case-manager/cases/{case_id}/local-files/citation-preview")
     async def preview_case_citation(case_id: int, request: Request):
         require_action(request)
@@ -2208,111 +2410,11 @@ def register_case_file_routes(
         root = _bound_root(get_db, case_id)
         target = _resolve_inside(root, body.get("path"), allow_root=False)
         relative_path = _relative(root, target)
-        stat = target.stat()
-        common = {
-            "ok": True,
-            "name": target.name,
-            "path": relative_path,
-            "size": None if target.is_dir() else stat.st_size,
-            "modified_at": _iso_timestamp(stat.st_mtime),
-            "modified_ns": str(stat.st_mtime_ns),
-            "created_at": _iso_timestamp(getattr(stat, "st_birthtime", stat.st_ctime)),
-        }
-        if target.is_dir():
-            return {**common, "preview_kind": "folder", "item_count": sum(1 for _ in target.iterdir())}
-        suffix = target.suffix.lower()
-        try:
-            signature = target.open("rb").read(8)
-        except OSError:
-            signature = b""
         content_url = (
             f"/api/case-manager/cases/{case_id}/local-files/preview-content"
             f"?path={quote(relative_path, safe='')}"
         )
-        if suffix == ".pdf" or signature.startswith(b"%PDF-"):
-            return {**common, "preview_kind": "pdf", "url": content_url}
-        if suffix in IMAGE_SUFFIXES:
-            return {**common, "preview_kind": "image", "url": content_url}
-        if suffix in {"", ".txt", ".md", ".csv", ".log", ".json", ".xml", ".yaml", ".yml"}:
-            raw = target.read_bytes()[:2_000_001]
-            if b"\x00" not in raw:
-                text = raw[:2_000_000].decode("utf-8", errors="replace")
-                return {**common, "preview_kind": "text", "content": text, "truncated": len(raw) > 2_000_000}
-        if suffix in {".doc", ".docx", ".odt", ".rtf"}:
-            quicklook = shutil.which("qlmanage")
-            if quicklook:
-                temporary_dir = Path(tempfile.mkdtemp(prefix="legal-kb-office-preview-"))
-                try:
-                    completed = await _run_in_thread(
-                        run_desktop,
-                        [quicklook, "-p", "-o", str(temporary_dir), str(target)],
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    preview_html = next(temporary_dir.glob("*.qlpreview/Preview.html"), None)
-                    if completed.returncode == 0 and preview_html:
-                        _PREVIEW_CACHE.mkdir(parents=True, exist_ok=True)
-                        for old in _PREVIEW_CACHE.iterdir():
-                            try:
-                                if dt.datetime.now().timestamp() - old.stat().st_mtime <= 86_400:
-                                    continue
-                                if old.is_dir() and not old.is_symlink():
-                                    shutil.rmtree(old)
-                                else:
-                                    old.unlink()
-                            except OSError:
-                                pass
-                        token = uuid.uuid4().hex
-                        cached_dir = _PREVIEW_CACHE / token
-                        shutil.move(str(preview_html.parent), cached_dir)
-                        return {
-                            **common,
-                            "preview_kind": "html_url",
-                            "url": f"/api/case-manager/local-files/generated-preview/{token}/Preview.html",
-                        }
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                finally:
-                    shutil.rmtree(temporary_dir, ignore_errors=True)
-            textutil = shutil.which("textutil")
-            if textutil:
-                try:
-                    completed = await _run_in_thread(
-                        run_desktop,
-                        [textutil, "-convert", "html", "-stdout", str(target)],
-                        capture_output=True,
-                        timeout=30,
-                    )
-                    if completed.returncode == 0 and completed.stdout:
-                        return {
-                            **common,
-                            "preview_kind": "html",
-                            "content": completed.stdout.decode("utf-8", errors="replace"),
-                        }
-                except (OSError, subprocess.SubprocessError):
-                    pass
-        executable = shutil.which("qlmanage")
-        if executable is None:
-            return {**common, "preview_kind": "unsupported"}
-        temporary_dir = Path(tempfile.mkdtemp(prefix="legal-kb-quicklook-"))
-        try:
-            try:
-                completed = await _run_in_thread(
-                    run_desktop,
-                    [executable, "-t", "-s", "1800", "-o", str(temporary_dir), str(target)],
-                    capture_output=True,
-                    timeout=12,
-                )
-            except (OSError, subprocess.SubprocessError):
-                return {**common, "preview_kind": "unsupported"}
-            previews = sorted(temporary_dir.glob("*.png"))
-            if completed.returncode != 0 or not previews:
-                return {**common, "preview_kind": "unsupported"}
-            encoded = base64.b64encode(previews[0].read_bytes()).decode("ascii")
-            return {**common, "preview_kind": "thumbnail", "data_url": f"data:image/png;base64,{encoded}"}
-        finally:
-            shutil.rmtree(temporary_dir, ignore_errors=True)
+        return await preview_path(target, relative_path, content_url)
 
     @app.get("/api/case-manager/local-files/generated-preview/{token}")
     def generated_local_file_preview(token: str):
@@ -2347,25 +2449,7 @@ def register_case_file_routes(
         require_action(request)
         root = _bound_root(get_db, case_id)
         target = _resolve_inside(root, path, allow_root=False)
-        suffix = target.suffix.lower()
-        media_types = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
-        try:
-            signature = target.open("rb").read(8)
-        except OSError:
-            signature = b""
-        media_type = "application/pdf" if signature.startswith(b"%PDF-") else media_types.get(suffix)
-        if not target.is_file() or not media_type:
-            raise HTTPException(status_code=400, detail="该文件不能直接嵌入预览")
-        filename = quote(target.name, safe="")
-        return FileResponse(
-            str(target),
-            media_type=media_type,
-            headers={
-                "Content-Disposition": f"inline; filename*=UTF-8''{filename}",
-                "X-Content-Type-Options": "nosniff",
-                "Cache-Control": "no-store",
-            },
-        )
+        return preview_content(target)
 
     @app.post("/api/case-manager/cases/{case_id}/local-files/rename")
     async def rename_local_file(case_id: int, request: Request):
@@ -2400,28 +2484,10 @@ def register_case_file_routes(
         require_action(request)
         body = await request.json()
         root = _bound_root(get_db, case_id, writable=True)
-        target_dir = _resolve_inside(root, body.get("target_directory"), allow_root=True)
-        if not target_dir.is_dir():
-            raise HTTPException(status_code=400, detail="移动目标不是文件夹")
-        raw_paths = body.get("paths") if isinstance(body.get("paths"), list) else []
-        sources = [_resolve_inside(root, value, allow_root=False) for value in raw_paths]
-        unique = []
-        for source in sources:
-            if source not in unique and not any(parent in unique for parent in source.parents):
-                unique.append(source)
-        if not unique:
-            raise HTTPException(status_code=400, detail="请选择要移动的项目")
-        destinations = []
-        for source in unique:
-            if source.is_dir() and (target_dir == source or source in target_dir.parents):
-                raise HTTPException(status_code=400, detail=f"不能把“{source.name}”移入自身")
-            destination = target_dir / source.name
-            if destination.exists() or destination.is_symlink():
-                raise HTTPException(status_code=409, detail=f"目标文件夹中已存在“{source.name}”")
-            destinations.append(destination)
+        transfers = _transfer_plan(root, body, copy=False)
         completed: list[tuple[Path, Path]] = []
         try:
-            for source, destination in zip(unique, destinations):
+            for source, destination in transfers:
                 source.rename(destination)
                 completed.append((source, destination))
         except OSError as exc:
@@ -2444,24 +2510,10 @@ def register_case_file_routes(
         require_action(request)
         body = await request.json()
         root = _bound_root(get_db, case_id, writable=True)
-        target_dir = _resolve_inside(root, body.get("target_directory"), allow_root=True)
-        if not target_dir.is_dir():
-            raise HTTPException(status_code=400, detail="复制目标不是文件夹")
-        raw_paths = body.get("paths") if isinstance(body.get("paths"), list) else []
-        sources = [_resolve_inside(root, value, allow_root=False) for value in raw_paths]
-        unique = []
-        for source in sources:
-            if source not in unique and not any(parent in unique for parent in source.parents):
-                unique.append(source)
-        if not unique:
-            raise HTTPException(status_code=400, detail="请选择要复制的项目")
-        for source in unique:
-            if source.is_dir() and (target_dir == source or source in target_dir.parents):
-                raise HTTPException(status_code=400, detail=f"不能把“{source.name}”复制到自身内部")
-        destinations = [_copy_destination(source, target_dir) for source in unique]
+        transfers = _transfer_plan(root, body, copy=True)
         completed: list[tuple[Path, Path]] = []
         try:
-            for source, destination in zip(unique, destinations):
+            for source, destination in transfers:
                 _copy_path(source, destination)
                 completed.append((source, destination))
         except OSError as exc:

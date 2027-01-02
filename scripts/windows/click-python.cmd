@@ -27,8 +27,16 @@ if not exist "%~dp0scripts\windows\source_upgrade.py" goto stop
 if exist "%LOCALAPPDATA%\StellaSource\legal_kb.db" goto auto
 if exist "%LOCALAPPDATA%\StellaSource-Restore\legal_kb.db" goto auto
 set "tip=暂时连不上下载服务，或当前版本还未开放下载。请稍后再双击「安装 Stella」。"
+set "tries=0"
+:channel
 "%sys%\curl.exe" -q -fsS --max-time 10 --max-filesize 65536 "https://gitee.com/liuzongjin/stella-releases.git/info/refs?service=git-upload-pack" | "%ps%" -NoProfile -NonInteractive -Command "if ([Console]::In.ReadToEnd() -notmatch ' refs/heads/stella-releases(?:\x00|\s|$)|version 2') {exit 1}"
-if errorlevel 1 goto stop
+if not errorlevel 1 goto channel_ready
+set /a tries+=1 >nul
+if %tries% GEQ 4 goto stop
+echo 正在自动重连，请保留安装窗口。
+"%ps%" -NoProfile -NonInteractive -Command "Start-Sleep -Seconds (2 * [int]$env:tries)"
+goto channel
+:channel_ready
 set "tip=Windows 没有允许安装所需的工具。请保留系统防护，联系管理员核对权限。"
 "%ps%" -NoProfile -NonInteractive -STA -Command "Add-Type -AssemblyName System.Windows.Forms; if ([Windows.Forms.MessageBox]::Show('先为当前用户安装官方 Python（约 27 MB）。如缺少 Git，会同时下载约 75 MB 的安装文件。点「确定」继续，等 Stella 窗口出现后再点「开始安装」。','安装 Stella','OKCancel','Information') -ne 'OK') {exit 2}"
 if errorlevel 2 exit /b 0
@@ -44,12 +52,18 @@ if errorlevel 1 goto stop
 call :cached
 if not errorlevel 1 goto check
 set "tip=下载没有完成。请检查网络和磁盘空间，再双击「安装 Stella」。已下载的部分会保留。"
+set "tries=0"
+:download_python
 for %%S in (cdn.npmmirror.com/binaries mirrors.huaweicloud.com mirrors.tuna.tsinghua.edu.cn) do (
   "%sys%\curl.exe" -q -f --progress-bar --connect-timeout 6 --speed-limit 131072 --speed-time 10 --max-time 120 --max-filesize 26964224 -C - -o "%part%" "https://%%S/python/3.12.10/python-3.12.10-amd64.exe"
   call :cached
   if not errorlevel 1 goto check
 )
-goto stop
+set /a tries+=1 >nul
+if %tries% GEQ 3 goto stop
+echo 连接中断，正在自动重试并续传运行工具。
+"%ps%" -NoProfile -NonInteractive -Command "Start-Sleep -Seconds (3 * [int]$env:tries)"
+goto download_python
 :check
 set "tip=官方工具没有通过安全检查，已停止。请检查系统日期，联系支持人员核对文件，请勿自行运行。"
 echo 正在验证 Python 发布者，请留意任务栏中的系统提示。

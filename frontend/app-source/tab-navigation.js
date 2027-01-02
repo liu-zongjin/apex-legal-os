@@ -54,7 +54,7 @@ function renderTabs() {
   tabsHtml += renderWorkspaceTabGroupMarkup('case-files', caseFileTabs, {
     label: '案件文件',
     icon: TAB_ICONS[TAB_TYPES.CASE_FILES],
-    unit: '个案件'
+    unit: '个页面'
   });
 
   tabsHtml += renderWorkspaceTabGroupMarkup('research', researchTabs, {
@@ -127,7 +127,11 @@ function renderTabs() {
   syncWorkspaceTabFloatingMenu('case-files', caseFileTabs, {
     label: '案件文件',
     itemLabel: tab => tab.data?.caseTitle || tab.title || '案件文件',
-    itemMeta: () => '文件管理系统',
+    itemMeta: tab => {
+      if (!tab.data?.organizer) return '文件管理与多视图';
+      const agent = {workbuddy:'WorkBuddy',codex:'Codex',harness:'DeepSeek Harness',kimi:'Kimi'}[tab.data.agent];
+      return agent ? '文件整理 · ' + agent : '文件整理';
+    },
     addable: false
   });
   syncWorkspaceTabFloatingMenu('tools', toolTabs, {

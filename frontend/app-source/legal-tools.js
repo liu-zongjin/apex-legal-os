@@ -313,10 +313,66 @@ function openPersonalCenterTab() {
   if (existing) document.getElementById(existing.id)?.querySelector('iframe')?.contentWindow?.postMessage({ type: 'apex:personal-center-open' }, location.origin);
 }
 
+// Organizer pages share the file-management tab group. Keep the opened
+// directory and the source workbench mounted, including unsent edits.
+function openCaseOrganizerTab(source, {caseId, title, agent, draftId, audit = false}) {
+  const from = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
+  if (!from || !source || document.getElementById(from.id)?.querySelector('iframe')?.contentWindow !== source ||
+      ![TAB_TYPES.CASE_FILES, TAB_TYPES.CASE_WORKFLOWS, TAB_TYPES.WORKBUDDY_MANAGER].includes(from.type) ||
+      from.data?.organizer || !Number.isSafeInteger(caseId) || caseId <= 0 ||
+      (from.type !== TAB_TYPES.WORKBUDDY_MANAGER && Number(from.data?.caseId) !== caseId) ||
+      !['native','workbuddy','codex','kimi','harness'].includes(agent) ||
+      typeof draftId !== 'string' || draftId.length > 128) return;
+  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_FILES &&
+    tab.data?.organizer && tab.data.caseId === caseId && tab.data.agent === agent && tab.data.draftId === draftId &&
+    !!tab.data.audit === !!audit);
+  if (existing) {
+    existing.data.returnTabId = from.id;
+    switchTab(existing.id);
+    document.getElementById(existing.id)?.querySelector('iframe')?.contentWindow.StellaOrganizer?.resume?.();
+    saveTabsState();
+    return;
+  }
+  const caseTitle = typeof title === 'string' && title.trim() ? title : '案件';
+  openTab(TAB_TYPES.CASE_FILES, caseTitle + ' · 文件整理', {
+    organizer:true, caseId, caseTitle, agent, draftId, audit:!!audit, returnTabId:from.id
+  });
+}
+
+function returnFromCaseOrganizer(source) {
+  const tab = getCaseFilesTabForMessageSource(source);
+  if (!tab?.data?.organizer || tab.id !== tabState.activeTabId) return;
+  const original = tabState.tabs.find(other => other.id === tab.data.returnTabId && other !== tab);
+  if (original) switchTab(original.id);
+  else openCaseFilesTab(tab.data.caseId,tab.data.caseTitle);
+}
+
+function openCaseOrganizerView(source, view, target, {caseId,title,automatic=false}={}) {
+  const tab = tabState.tabs.find(t => t.id === tabState.activeTabId);
+  if (!tab || !source || document.getElementById(tab.id)?.querySelector('iframe')?.contentWindow !== source) return;
+  const hub = tab.type === TAB_TYPES.CASE_WORKFLOWS && caseId > 0 && Number(tab.data?.caseId) === caseId;
+  if ((!hub && !(tab.type === TAB_TYPES.CASE_FILES && tab.data?.organizer)) ||
+      !['events','stages','parties','kinds','specials'].includes(view) ||
+      !(hub && target === '') && !/^(original|copy-[a-f0-9]{24})$/.test(target)) return;
+  const returnId = !hub && automatic ? tab.data.returnTabId : tab.id;
+  const prior = tabState.tabs.find(t => t.id === returnId);
+  openCaseFilesTab(tab.data.caseId, hub ? title : tab.data.caseTitle,
+    prior?.type === TAB_TYPES.CASE_FILES && !prior.data?.organizer ? '' : returnId);
+  const frame = document.getElementById(tabState.activeTabId)?.querySelector('iframe.case-files-frame');
+  if (!frame) return;
+  const request = {caseId:Number(tab.data.caseId), view, target, automatic};
+  // One-shot handoff, also when the files frame is still loading. Do not
+  // reload a mounted directory or persist this selection in workspace tabs.
+  if (frame.contentWindow.StellaFileViews?.openResult) frame.contentWindow.StellaFileViews.openResult(request);
+  else frame.stellaOrganizerView = request;
+  if (automatic && !hub && tabState.activeTabId !== tab.id) closeTab(tab.id);
+  return true;
+}
+
 function openCaseFilesTab(caseId, caseTitle = '案件', returnTabId = '') {
   const id = Number(caseId || 0);
   if (!id) return showToast('无法识别案件信息', 'error');
-  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_FILES && Number(tab.data?.caseId || 0) === id);
+  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_FILES && !tab.data?.organizer && Number(tab.data?.caseId || 0) === id);
   if (existing) {
     existing.data = { ...(existing.data || {}), caseId: id, caseTitle, returnTabId: returnTabId || existing.data?.returnTabId || '' };
     existing.title = `${caseTitle} · 案件文件`;

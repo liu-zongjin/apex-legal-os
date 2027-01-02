@@ -20,6 +20,26 @@ EVENT_TERMS = (
     "债权人会议",
 )
 
+# The iPhone workflow compiles these same features into on-device predicates.
+# Order in the distributed shortcut. These hints can wake it, never authorize delivery.
+IPHONE_MESSAGE_WORDS = ("法", "仲裁", "债", "平台", "审判流程", "12368", "号")
+CASE_NUMBER_PATTERN = r"[（(]\s*\d{4}\s*[）)]\s*[\u4e00-\u9fffA-Za-z0-9第#\-\s]{1,70}?号"
+BANKRUPTCY_TERMS = ("管理人", "投票表决", "破产", "重整")
+
+# A trigger without a sender filter can also see personal conversations.
+# Veto obvious location/parcel coincidences before forwarding. Keep this
+# narrower than the relevance score and preserve independent judicial cues.
+# The iPhone and its receiver both apply this at the start of the original
+# message, with DOTALL. The original text is never rewritten.
+PHONE_CONTEXT_COLLISION = (
+    r"(?!.*?(?:" + CASE_NUMBER_PATTERN +
+    r"|【[^】\n]{0,48}(?:法院|法庭|仲裁委员会|仲裁院|电子送达平台|12368)】"
+    r"|开庭|传票|庭询|听证|案号|立案|裁定书|判决书|举证|仲裁费|诉讼费|电子送达|债权人会议))"
+    r"(?=.*?(?:(?:法院|法庭|仲裁院|仲裁委员会)\s*(?:的)?(?:[东南西北正侧大后]?门口?|附近|对面|旁边|楼下|停车场|公交站|地铁站)"
+    r"|(?:快递|包裹|外卖|取件|取货|提货|驿站|订单|骑手).{0,36}12368"
+    r"|12368.{0,36}(?:快递|包裹|外卖|取件|取货|提货|驿站|订单|骑手)))"
+)
+
 
 CATEGORY_RULES: Sequence[Tuple[str, Sequence[str]]] = (
     ("变更/取消", ("取消开庭", "开庭取消", "取消", "延期", "改期", "变更", "撤销通知")),
@@ -58,8 +78,8 @@ def normalize_case_no(value: Any) -> str:
 def extract_case_numbers(text: str) -> List[str]:
     found: List[str] = []
     patterns = (
-        r"(?:案\s*号|编号|原审案号)\s*[：:]?\s*([（(]\s*\d{4}\s*[）)]\s*[\u4e00-\u9fffA-Za-z0-9第#\-\s]{1,70}?号)",
-        r"([（(]\s*\d{4}\s*[）)]\s*[\u4e00-\u9fffA-Za-z0-9第#\-\s]{1,70}?号)",
+        r"(?:案\s*号|编号|原审案号)\s*[：:]?\s*(" + CASE_NUMBER_PATTERN + ")",
+        "(" + CASE_NUMBER_PATTERN + ")",
     )
     for pattern in patterns:
         for match in re.finditer(pattern, text or ""):
@@ -81,7 +101,7 @@ def classify_text(text: str) -> str:
 
 def is_bankruptcy_meeting_notice(text: str) -> bool:
     compact = re.sub(r"\s+", "", text or "")
-    return "债权人会议" in compact and any(term in compact for term in ("管理人", "投票表决", "破产", "重整"))
+    return "债权人会议" in compact and any(term in compact for term in BANKRUPTCY_TERMS)
 
 
 def is_verification_code_text(text: str) -> bool:
@@ -145,6 +165,9 @@ def _datetime_candidates(
         r"(20\d{2})\s*[年\-/]\s*(\d{1,2})\s*[月\-/]\s*(\d{1,2})(?!\d)\s*日?" + clock,
         r"(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日" + clock,
     )
+    # A delayed notice may be processed in a different year. The shorter
+    # month/day pattern must not infer another date inside an explicit one.
+    year_qualified_months = set()
     for index, pattern in enumerate(patterns):
         if index == 1 and not allow_inferred_year:
             continue
@@ -152,8 +175,11 @@ def _datetime_candidates(
         for match in matches:
             groups = match.groups()
             if index == 0:
+                year_qualified_months.add(match.start(2))
                 year, month, day = map(int, groups[:3])
             else:
+                if match.start(1) in year_qualified_months:
+                    continue
                 year = base.year
                 month, day = map(int, groups[:2])
             meridiem, hour_text, minute_text = groups[-3:]

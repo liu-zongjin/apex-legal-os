@@ -837,6 +837,17 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false, edito
       break;
 
     case TAB_TYPES.CASE_FILES:
+      if (tab.data?.organizer) {
+        const frame = document.createElement('iframe');
+        frame.className = 'tab-iframe case-organizer-frame';
+        frame.title = '整理案件文件夹';
+        const params = new URLSearchParams({case_id:tab.data.caseId, agent:tab.data.agent || 'native'});
+        if (tab.data.draftId) params.set('draft_id',tab.data.draftId);
+        if (tab.data.audit) params.set('audit','1');
+        frame.src = '/static/case-organizer.html?' + params;
+        pageEl.replaceChildren(frame);
+        break;
+      }
       pageEl.innerHTML = `<iframe src="/case-files?case_id=${encodeURIComponent(tab.data?.caseId || '')}&title=${encodeURIComponent(tab.data?.caseTitle || '案件')}" class="tab-iframe case-files-frame" frameborder="0" title="案件文件"></iframe>`;
       break;
 
@@ -6186,7 +6197,7 @@ function renderTabs() {
   tabsHtml += renderWorkspaceTabGroupMarkup('case-files', caseFileTabs, {
     label: '案件文件',
     icon: TAB_ICONS[TAB_TYPES.CASE_FILES],
-    unit: '个案件'
+    unit: '个页面'
   });
 
   tabsHtml += renderWorkspaceTabGroupMarkup('research', researchTabs, {
@@ -6259,7 +6270,11 @@ function renderTabs() {
   syncWorkspaceTabFloatingMenu('case-files', caseFileTabs, {
     label: '案件文件',
     itemLabel: tab => tab.data?.caseTitle || tab.title || '案件文件',
-    itemMeta: () => '文件管理系统',
+    itemMeta: tab => {
+      if (!tab.data?.organizer) return '文件管理与多视图';
+      const agent = {workbuddy:'WorkBuddy',codex:'Codex',harness:'DeepSeek Harness',kimi:'Kimi'}[tab.data.agent];
+      return agent ? '文件整理 · ' + agent : '文件整理';
+    },
     addable: false
   });
   syncWorkspaceTabFloatingMenu('tools', toolTabs, {
@@ -7532,7 +7547,7 @@ function initOpenPagesOverview() {
     [TAB_TYPES.COURT_ONLINE]: ['刷新', '新增'],
     [TAB_TYPES.AUTOMATED_FILING]: ['新建立案任务', '绑定本地文件夹', '刷新材料分类'],
     [TAB_TYPES.MINGSI_MEETING]: ['今天', '检查可用性', '刷新时段'],
-    [TAB_TYPES.CASE_FILES]: ['在访达中打开', '打开', 'AI增强'],
+    [TAB_TYPES.CASE_FILES]: ['在资源管理器中打开', '在访达中打开', '打开', 'AI增强'],
     [TAB_TYPES.CASE_ARCHIVE]: ['重新扫描', '保存归档清单', '生成电子案卷'],
     [TAB_TYPES.AI_API_MANAGER]: ['刷新状态', '保存默认设置', '保存各功能设置'],
     [TAB_TYPES.OCR_SETTINGS]: ['保存配置', '打开 AI API 管理'],
@@ -8267,10 +8282,66 @@ function openPersonalCenterTab() {
   if (existing) document.getElementById(existing.id)?.querySelector('iframe')?.contentWindow?.postMessage({ type: 'apex:personal-center-open' }, location.origin);
 }
 
+// Organizer pages share the file-management tab group. Keep the opened
+// directory and the source workbench mounted, including unsent edits.
+function openCaseOrganizerTab(source, {caseId, title, agent, draftId, audit = false}) {
+  const from = tabState.tabs.find(tab => tab.id === tabState.activeTabId);
+  if (!from || !source || document.getElementById(from.id)?.querySelector('iframe')?.contentWindow !== source ||
+      ![TAB_TYPES.CASE_FILES, TAB_TYPES.CASE_WORKFLOWS, TAB_TYPES.WORKBUDDY_MANAGER].includes(from.type) ||
+      from.data?.organizer || !Number.isSafeInteger(caseId) || caseId <= 0 ||
+      (from.type !== TAB_TYPES.WORKBUDDY_MANAGER && Number(from.data?.caseId) !== caseId) ||
+      !['native','workbuddy','codex','kimi','harness'].includes(agent) ||
+      typeof draftId !== 'string' || draftId.length > 128) return;
+  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_FILES &&
+    tab.data?.organizer && tab.data.caseId === caseId && tab.data.agent === agent && tab.data.draftId === draftId &&
+    !!tab.data.audit === !!audit);
+  if (existing) {
+    existing.data.returnTabId = from.id;
+    switchTab(existing.id);
+    document.getElementById(existing.id)?.querySelector('iframe')?.contentWindow.StellaOrganizer?.resume?.();
+    saveTabsState();
+    return;
+  }
+  const caseTitle = typeof title === 'string' && title.trim() ? title : '案件';
+  openTab(TAB_TYPES.CASE_FILES, caseTitle + ' · 文件整理', {
+    organizer:true, caseId, caseTitle, agent, draftId, audit:!!audit, returnTabId:from.id
+  });
+}
+
+function returnFromCaseOrganizer(source) {
+  const tab = getCaseFilesTabForMessageSource(source);
+  if (!tab?.data?.organizer || tab.id !== tabState.activeTabId) return;
+  const original = tabState.tabs.find(other => other.id === tab.data.returnTabId && other !== tab);
+  if (original) switchTab(original.id);
+  else openCaseFilesTab(tab.data.caseId,tab.data.caseTitle);
+}
+
+function openCaseOrganizerView(source, view, target, {caseId,title,automatic=false}={}) {
+  const tab = tabState.tabs.find(t => t.id === tabState.activeTabId);
+  if (!tab || !source || document.getElementById(tab.id)?.querySelector('iframe')?.contentWindow !== source) return;
+  const hub = tab.type === TAB_TYPES.CASE_WORKFLOWS && caseId > 0 && Number(tab.data?.caseId) === caseId;
+  if ((!hub && !(tab.type === TAB_TYPES.CASE_FILES && tab.data?.organizer)) ||
+      !['events','stages','parties','kinds','specials'].includes(view) ||
+      !(hub && target === '') && !/^(original|copy-[a-f0-9]{24})$/.test(target)) return;
+  const returnId = !hub && automatic ? tab.data.returnTabId : tab.id;
+  const prior = tabState.tabs.find(t => t.id === returnId);
+  openCaseFilesTab(tab.data.caseId, hub ? title : tab.data.caseTitle,
+    prior?.type === TAB_TYPES.CASE_FILES && !prior.data?.organizer ? '' : returnId);
+  const frame = document.getElementById(tabState.activeTabId)?.querySelector('iframe.case-files-frame');
+  if (!frame) return;
+  const request = {caseId:Number(tab.data.caseId), view, target, automatic};
+  // One-shot handoff, also when the files frame is still loading. Do not
+  // reload a mounted directory or persist this selection in workspace tabs.
+  if (frame.contentWindow.StellaFileViews?.openResult) frame.contentWindow.StellaFileViews.openResult(request);
+  else frame.stellaOrganizerView = request;
+  if (automatic && !hub && tabState.activeTabId !== tab.id) closeTab(tab.id);
+  return true;
+}
+
 function openCaseFilesTab(caseId, caseTitle = '案件', returnTabId = '') {
   const id = Number(caseId || 0);
   if (!id) return showToast('无法识别案件信息', 'error');
-  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_FILES && Number(tab.data?.caseId || 0) === id);
+  const existing = tabState.tabs.find(tab => tab.type === TAB_TYPES.CASE_FILES && !tab.data?.organizer && Number(tab.data?.caseId || 0) === id);
   if (existing) {
     existing.data = { ...(existing.data || {}), caseId: id, caseTitle, returnTabId: returnTabId || existing.data?.returnTabId || '' };
     existing.title = `${caseTitle} · 案件文件`;
@@ -31951,6 +32022,15 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-workflows' && e.data.version === 1) {
       if (!getCaseManagerTabForMessageSource(e.source)) return;
       openCaseWorkflowsTab(e.data.caseId, e.data.caseTitle || '');
+    } else if (e.origin === location.origin && e.data?.type === 'apex:organizer-updated' && e.data.version === 1) {
+      const source = getCaseFilesTabForMessageSource(e.source);
+      const id = e.data.caseId;
+      if (!source?.data?.organizer || !Number.isSafeInteger(id) || id !== source.data.caseId) return;
+      for (const tab of tabState.tabs) {
+        if (tab.type !== TAB_TYPES.CASE_FILES || tab.data?.organizer || tab.data?.caseId !== id) continue;
+        document.getElementById(tab.id)?.querySelector('iframe.case-files-frame')?.contentWindow?.postMessage(
+          {type:'apex:organizer-updated', version:1, caseId:id}, location.origin);
+      }
     } else if (e.origin === location.origin && e.data?.type === 'apex:check-case-document' && e.data.version === 1) {
       const source = getCaseFilesTabForMessageSource(e.source);
       const {caseId, path} = e.data;
@@ -37717,7 +37797,7 @@ function _renderOneMessage(chatArea, record) {
           ref = bubble.querySelector(`.ask-file-ref[data-file-kind="DB"][data-file-n="${citedIdx + 1}"]`);
           if (!ref && fileIndex) ref = bubble.querySelector(`.ask-file-ref[data-file-kind="FILE"][data-file-n="${fileIndex}"]`);
         }
-        openAskCitationSource(cs, ref ? getAskCitationClaim(ref) : null);
+        openAskCitationSource(cs, ref ? getAskCitationClaim(ref) : null, record.ts);
       };
       const wikiSource = getWikiCaseSource(cs.url || (cs.source_type === 'public_web' ? cs.source : ''));
       if (wikiSource || caseFile || source.source_type === 'public_case') {
@@ -37766,7 +37846,7 @@ function _renderOneMessage(chatArea, record) {
           openAskWebSource(s.url);
           return;
         }
-        if (localFile || s.source_type === 'case_database') { openAskCitationSource(s); return; }
+        if (localFile || s.source_type === 'case_database') { openAskCitationSource(s, null, record.ts); return; }
         closeAskPanel();
         openDetailWithHighlight(s.id, s.excerpt || '');
       };
@@ -37803,7 +37883,7 @@ function _renderOneMessage(chatArea, record) {
       const citation = cited[Number(target.dataset.citeIndex)];
       if ((citation?.source_type === 'local_file' && /\.docx$/i.test(citation.source)) ||
           getWikiCaseSource(citation?.url || (citation?.source_type === 'public_web' ? citation.source : ''))) {
-        openAskCitationSource(citation, getAskCitationClaim(ref));
+        openAskCitationSource(citation, getAskCitationClaim(ref), record.ts);
         return;
       }
       const group = target.closest('.ask-cited-sources');
@@ -37918,7 +37998,7 @@ function openAskWebSource(rawUrl, excerpt = '', claim = null) {
   }
 }
 
-function openAskCitationSource(citation, claim = null) {
+function openAskCitationSource(citation, claim = null, recordedAt = 0) {
   if (citation?.source_type === 'fada' || /^fada-[a-f0-9]{8}$/.test(String(citation?.id || ''))) {
     if (/^fada-[a-f0-9]{8}$/.test(String(citation.id || ''))) openFadaNoteInTab(citation.id);
     return;
@@ -37936,7 +38016,7 @@ function openAskCitationSource(citation, claim = null) {
   if (citation?.source_type === 'local_file') {
     const contextCaseId = Number(citation.case_id || askContext?.caseId || 0);
     if (!contextCaseId || !citation.source) return;
-    openAskCaseCitationPreview(contextCaseId, citation, claim);
+    openAskCaseCitationPreview(contextCaseId, citation, claim, recordedAt);
     return;
   }
   if (citation?.source_type === 'local_attachment') {
@@ -37995,9 +38075,9 @@ function openAskCitationSource(citation, claim = null) {
   if (articleTab) askCitationReturnByTabId.set(articleTab.id, returnState);
 }
 
-async function openAskCaseCitationPreview(caseId, citation, claim = null) {
+async function openAskCaseCitationPreview(caseId, citation, claim = null, recordedAt = 0) {
   const previousFocus = document.activeElement;
-  const path = citation.source;
+  let path = citation.source;
   const filename = path.split(/[\\/]/).pop() || path;
   const locator = String(citation.locator || citation.heading || '');
   const savedQuote = String(citation.quote || citation.excerpt || '');
@@ -38007,7 +38087,6 @@ async function openAskCaseCitationPreview(caseId, citation, claim = null) {
   const pageNumber = Number(pageMatch?.[1] || pageMatch?.[2]);
   const recordedPage = Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : null;
   const endpoint = `/api/case-manager/cases/${caseId}/local-files`;
-  const originalUrl = `${endpoint}/preview-content?path=${encodeURIComponent(path)}`;
   const controller = new AbortController();
   let pageImageUrl = '';
 
@@ -38055,6 +38134,24 @@ async function openAskCaseCitationPreview(caseId, citation, claim = null) {
     }
     return response;
   }
+
+  if (Number.isSafeInteger(recordedAt) && recordedAt > 0) {
+    const opener = dialog.querySelector('[data-open]');
+    opener.disabled = true;
+    try {
+      const data = await (await readPreview('citation-location', {recorded_at_ms:recordedAt})).json();
+      if (!dialog.open) return;
+      if (!data.current_path) throw Error('未找到引文原件，请核对来源');
+      path = data.current_path;
+      heading.title = path;
+      heading.textContent = path.split('/').pop();
+      opener.disabled = false;
+    } catch (error) {
+      if (dialog.open) note.textContent = error.message || '无法核对原件位置';
+      return;
+    }
+  }
+  const originalUrl = `${endpoint}/preview-content?path=${encodeURIComponent(path)}`;
 
   if (/\.pdf$/i.test(path)) {
     body.dataset.paper = '';

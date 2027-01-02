@@ -34,6 +34,9 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from . import brand_routes, mobile_brand
 from .biometric_bridge import is_direct_local_request
 from .phone_sync_material import ensure_named_tls, ensure_tls, is_local_hostname, qr_data_uri
+from .phone_sms_gateway import SMSChannel
+from .phone_apple import AppleInbox
+from . import phone_android, phone_shortcut
 from .phone_sync_routes import allowed_request, change_areas
 
 PORT = 18867
@@ -216,6 +219,13 @@ class PhoneSync:
         self.networks = {}
         self.interfaces = {}
         self.devices = {}
+        self.sms = SMSChannel(self)
+        self.apple = AppleInbox(self)
+        self.shortcut = phone_shortcut.ShortcutDownload()
+        self.android_installer = phone_android.BluetoothInstaller()
+        # The shipped self-signed listener is rejected by iOS Shortcuts. Only
+        # an isolated test run should serve this no-data diagnostic workflow.
+        self.shortcut_probe = os.environ.get('STELLA_RUN_IPHONE_PROBE') == '1'
         self.grant_days = self.grant_since = 0
         self.pairing = None
         self.home_requests = {}
@@ -256,8 +266,8 @@ class PhoneSync:
         return response
 
     def save(self):
-        # Only digests go to disk. The pairing ticket never survives a restart.
-        state = dict(ip=self.ip, enabled=self.enabled, devices=self.devices, workspace=self.workspace,
+        # Only digests or device public keys go here. Never persist invitations.
+        state = dict(ip=self.ip, enabled=self.enabled, devices=self.devices, sms_devices=self.sms.devices, workspace=self.workspace,
                      grant_days=self.grant_days, grant_since=self.grant_since)
         tmp = self.path.with_suffix('.tmp')
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
@@ -281,6 +291,7 @@ class PhoneSync:
             self.grant_days, self.grant_since = days, since
             now = time.time()
             self.devices = {k: d for k, d in state['devices'].items() if self.valid(d, now)}
+            self.sms.devices = {k: d for k, d in state.get('sms_devices', {}).items() if self.valid(d, now)}
             self.enabled = state['enabled'] is True
             if legacy:
                 self.grant_days = self.grant_since = 0
@@ -297,7 +308,7 @@ class PhoneSync:
             self.watcher = asyncio.create_task(self.watch_network())
 
     async def watch_network(self):
-        while self.enabled:
+        while self.enabled or (self.shortcut.only and self.shortcut.ticket):
             await asyncio.sleep(NETWORK_INTERVAL)
             async with self.lock:
                 await self.follow_network()
@@ -306,6 +317,8 @@ class PhoneSync:
         # Called at startup or under the desktop lock. Never create a ticket
         # or change device grants in response to a network event.
         if not self.enabled:
+            if self.shortcut.ticket and self.interfaces != lan_addresses():
+                await self.shortcut.close(self)
             return
         try:
             networks = lan_addresses()
@@ -317,6 +330,7 @@ class PhoneSync:
             previous = self.ip
             ip = previous if previous in networks else next(iter(networks))
             if self.running and networks == self.interfaces:
+                await self.apple.reconcile()
                 return
             await self.resume_listener(ip)
             if previous != ip:
@@ -327,6 +341,7 @@ class PhoneSync:
     async def resume_listener(self, ip):
         previous = self.server
         await self.listen(ip)
+        await self.apple.reconcile()
         if self.server is not previous:
             # Desktop writes are not published while paused or disconnected.
             # Reset cursors on a real restart, not on every new invitation.
@@ -405,6 +420,7 @@ class PhoneSync:
         async with self.lock:
             await self.stop_watching()
             await self.stop()
+            self.android_installer.close()
         if self.path.is_file() and not self.error:
             try:
                 self.save()  # Persist last use once, never on every poll.
@@ -418,6 +434,10 @@ class PhoneSync:
             self.watcher = None
 
     async def stop(self):
+        self.apple.stop()
+        self.apple.failed = False
+        self.shortcut.clear()
+        self.sms.invite = None
         self.pairing = None
         self.home_requests.clear()
         self.browser_sessions.clear()
@@ -468,6 +488,8 @@ class PhoneSync:
             revision = int(seq) if re.fullmatch(r'[0-9]{1,18}', seq) else -1
             if epoch != self.epoch or not self.sequence - len(self.history) <= revision <= self.sequence:
                 areas.update(('cases', 'articles', 'notes', 'reminders', 'files'))
+                if not device and self.sms.devices:
+                    areas.add('judicial')
             else:
                 for nr, names, source in self.history:
                     if nr <= revision:
@@ -476,6 +498,8 @@ class PhoneSync:
                         areas.update(names)
                     elif device and 'cases' in names:
                         update_index = True
+        if device:
+            areas.discard('judicial')
         output = dict(enabled=self.running if device else self.enabled, revision=f'{self.epoch}:{self.sequence}', areas=sorted(areas))
         if device:
             output['workspace'] = self.workspace
@@ -491,6 +515,7 @@ class PhoneSync:
 
     def expire(self):
         now = time.time()
+        self.sms.expire(now)
         for key in [k for k, d in self.devices.items() if not self.valid(d, now)]:
             del self.devices[key]
             self.browser_sessions.pop(key, None)
@@ -502,7 +527,18 @@ class PhoneSync:
         def public(entry):
             return {k: v for k, v in entry.items() if not k.endswith('digest')}
         url = self.pairing['url'] if self.pairing else self.url
-        return _json(dict(enabled=self.enabled, running=self.running, url=url,
+        temporary = self.shortcut.only and not self.enabled
+        download = self.shortcut.status(time.time())
+        sms = dict(self.sms.status(), shortcut=None if self.shortcut.android else download)
+        sms['apple_scanner'] = True
+        sms['bluetooth_install'] = sys.platform in ('darwin', 'win32')
+        if self.shortcut.android:
+            sms['android'] = download
+        if self.shortcut_probe:
+            sms['probe_available'] = True
+        if self.apple.failed:
+            sms['apple_error'] = True
+        return _json(dict(enabled=self.enabled, running=self.running and not temporary, url='' if temporary else url, sms=sms,
                           addresses=list(self.networks if self.running else lan_addresses()),
                           ip=self.ip, hostname=self.hostname, error=self.error,
                           fingerprint=self.fingerprint if url == self.url else self.ip_fingerprint,
@@ -523,43 +559,179 @@ class PhoneSync:
                     return self.status()
             if action == 'changes':
                 return await self.changes(request)
+            if action == 'sms-iphone-store':
+                try:
+                    return _json(dict(qr=await asyncio.to_thread(qr_data_uri, phone_shortcut.STORE)))
+                except (RuntimeError, ImportError):
+                    return _error('请打开 App Store，搜索 Scriptable。', 503)
+            if action == 'sms-android-file':
+                try:
+                    return await asyncio.to_thread(phone_android.attachment)
+                except RuntimeError as exc:
+                    return _error(str(exc), 503)
+            if action in ('sms-shortcut-file', 'sms-inbox-file', 'sms-apple-file', 'sms-probe-file', 'sms-repair-file'):
+                if action == 'sms-probe-file' and not self.shortcut_probe:
+                    return _error('本机未开放连接测试。无需下载或修改安全设置。', 404)
+                try:
+                    return phone_shortcut.attachment(inbox=action == 'sms-inbox-file',
+                                                     apple=action in ('sms-apple-file', 'sms-repair-file'),
+                                                     probe=action == 'sms-probe-file', repair=action == 'sms-repair-file')
+                except RuntimeError as exc:
+                    return _error(str(exc), 503)
             return _error('未知操作', 404)
         data = await _body(request)
         if data is None:
             return _error('参数格式不正确')
+        if action == 'sms-android-bluetooth':
+            if data:
+                return _error('请直接点击发送安装包。', 400)
+            async with self.lock:
+                try:
+                    await asyncio.to_thread(self.android_installer.offer)
+                except RuntimeError as exc:
+                    return _error(str(exc), 503)
+                if self.shortcut.android:
+                    await self.shortcut.close(self)
+                return self.status()
         async with self.lock:
             self.expire()
             identity = data.get('id')
             try:
-                if action in ('enable', 'pair'):
+                if action == 'sms-android':
+                    if data:
+                        return _error('请直接点击扫码安装。', 400)
+                    await self.shortcut.issue(self, android=True)
+                elif action == 'sms-android-close':
+                    if self.shortcut.android and data.get('attempt') == self.shortcut.ticket['attempt']:
+                        await self.shortcut.close(self)
+                elif action == 'sms-shortcut':
+                    if 'use_ip' in data and (type(data['use_ip']) is not bool or data.get('apple') is not True
+                                             or set(data) - {'apple', 'repair', 'use_ip'}):
+                        return _error('请在电脑上重新显示添加码。', 400)
+                    repair = data.get('repair') is True
+                    if 'repair' in data and (not repair or data.get('apple') is not True
+                                             or set(data) - {'apple', 'repair', 'use_ip'}):
+                        return _error('请单独选择「重新连接」。', 400)
+                    probe = data.get('probe') is True
+                    if probe and not self.shortcut_probe:
+                        return _error('此连接测试已暂停。请勿重复扫码或更改手机安全设置。', 409)
+                    apple = not probe and data.get('apple') is True
+                    await self.shortcut.issue(self, inbox=not (probe or apple) and data.get('inbox') is True,
+                                              apple=apple, probe=probe, repair=repair, use_ip=data.get('use_ip', False))
+                elif action == 'sms-shortcut-close':
+                    if not self.shortcut.android:
+                        await self.shortcut.close(self)
+                elif action == 'sms-android-pair-close':
+                    ticket = self.sms.invite
+                    if (ticket and ticket.get('automatic') and not ticket.get('iphone')
+                            and ticket.get('attempt') and data.get('attempt') == ticket['attempt']):
+                        self.sms.invite = None
+                elif action == 'sms-iphone-close':
+                    ticket = self.sms.invite
+                    # Older desktops sent {}. Scoped closes must never cancel
+                    # a replacement code, even if the phone type also changed.
+                    if ticket and ticket.get('iphone') and (not data or (
+                            data.get('attempt') == ticket['attempt']
+                            and data.get('apple') is bool(ticket.get('apple')))):
+                        self.sms.invite = None
+                        await self.apple.reconcile()
+                elif action == 'sms-apple-retry':
+                    if self.enabled and self.running and self.apple.failed:
+                        self.apple.failed = False
+                        await self.apple.reconcile()
+                    return self.status()
+                elif action == 'sms-apple-trial':
+                    if problem := self.apple.trial_action(data):
+                        return _error(problem, 409)
+                    return self.status()
+                elif action == 'sms-apple-pair':
+                    if not self.enabled and (self.devices or self.sms.devices):
+                        return _error('请先恢复手机同步。', 409)
+                    was_enabled = self.enabled
+                    try:
+                        await self.resume_listener(self.ip if self.ip in lan_addresses() else next(iter(lan_addresses()), ''))
+                        self.sms.invite = None
+                        self.pairing = None
+                        self.sms.invite = await self.apple.invite(self.ip)
+                        self.enabled = True
+                        self.save()
+                        # The explicit connect action replaces the file-only QR.
+                        self.shortcut.clear()
+                        self.shortcut.only = False
+                    except (OSError, RuntimeError, ValueError):
+                        self.sms.invite = None
+                        if not was_enabled:
+                            self.enabled = False
+                            await self.stop()
+                        else:
+                            await self.apple.reconcile()
+                        raise
+                    self.start_watching()
+                    self.signal()
+                elif action in ('enable', 'pair', 'sms-pair'):
+                    sms_only = action == 'sms-pair'
+                    automatic = sms_only and data.get('automatic') is True
+                    iphone = automatic and data.get('iphone') is True
+                    if sms_only and not self.enabled and (self.devices or self.sms.devices):
+                        return _error('检测到已授权设备，请先确认恢复手机同步。', 409)
                     ip = data.get('ip') or next(iter(lan_addresses()), '')
                     if not isinstance(ip, str):
                         return _error('请选择当前网络地址')
                     await self.resume_listener(ip)
+                    self.sms.invite = None
                     self.pairing = None
-                    invite = action == 'pair' or not self.devices
+                    invite = action in ('pair','sms-pair') or not (self.devices or self.sms.devices)
                     was_enabled = self.enabled
                     try:
                         if invite:
                             token = secrets.token_urlsafe(32)
-                            if data.get('use_ip') is True or not self.hostname:
+                            if automatic or data.get('use_ip') is True or not self.hostname:
                                 if ip not in self.networks:
                                     ip = self.ip
                                 url = f'https://{ip}:{PORT}'
                             else:
                                 url = self.url
-                            qr = await asyncio.to_thread(qr_data_uri, f'{url}/phone-pair#{token}')
+                            path = '/phone-sms' if sms_only else '/phone-pair'
+                            payload = f'{url}{path}#{token}'
+                            if iphone:
+                                from .phone_iphone import invitation
+                                token, qr = await asyncio.to_thread(invitation, self, ip)
+                            elif automatic:
+                                pin = self.ip_fingerprint.replace(':', '').lower()
+                                if not re.fullmatch('[0-9a-f]{64}', pin) or ip not in self.networks:
+                                    raise ValueError('missing local certificate')
+                                # Deliberately not a URL. Never send a pairing grant to a browser or cloud scanner.
+                                # Keep the QR within version 6 at medium error correction.
+                                # Exactly 4 address bytes + the full 32-byte certificate digest.
+                                packed = ipaddress.IPv4Address(ip).packed + bytes.fromhex(pin)
+                                payload = 'STELLA-SMS-1|' + base64.urlsafe_b64encode(packed).decode('ascii') + '|' + token
+                            if not iphone:
+                                qr = await asyncio.to_thread(qr_data_uri, payload)
                         self.enabled = True
                         self.save()
+                        if self.shortcut.android:
+                            self.shortcut.clear()
+                            self.shortcut.only = False
                     except (OSError, RuntimeError, ValueError):
                         if not was_enabled:
                             self.enabled = False
                             await self.stop()
                         raise
                     if invite:
-                        self.pairing = dict(qr=qr, url=url, digest=_digest(token), expires_at=int(time.time()) + 120)
+                        ticket = dict(qr=qr, url=url, digest=_digest(token), expires_at=int(time.time()) + 120)
+                        if sms_only:
+                            if iphone:
+                                ticket.update(automatic=True, iphone=True, address=ip, attempt=secrets.token_hex(8))
+                            elif automatic:
+                                ticket.update(automatic=True, pin_hint=pin[:12], address=ip, attempt=secrets.token_hex(8))
+                            self.sms.invite = ticket
+                        else:
+                            self.pairing = ticket
                     self.start_watching()
                     self.signal()
+                elif action == 'sms-revoke' and isinstance(identity, str):
+                    self.sms.revoke(identity)
+                    await self.apple.reconcile()
                 elif action == 'duration':
                     days = data.get('days')
                     if type(days) is not int or days not in GRANT_DAYS:
@@ -916,10 +1088,26 @@ class PhoneSync:
         hosts = {f'{local_ip}:{PORT}'}
         if self.hostname:
             hosts.add(f'{self.hostname}:{PORT}')
+        sms = path in ('/phone-sms','/phone-sms.js') or path.startswith('/phone-sms/')
+        shortcut = path.startswith((phone_shortcut.PREFIX, phone_android.PREFIX))
+        head = shortcut and request.method == 'HEAD' and 'origin' not in request.headers
+        probe = (shortcut and request.method == 'POST' and 'origin' not in request.headers
+                 and 'sec-fetch-site' not in request.headers and self.shortcut.ticket
+                 and self.shortcut.ticket['probe'] and self.shortcut.ticket['path'] == path)
+        native_sms = (sms and request.method == 'POST' and 'origin' not in request.headers
+                      and 'sec-fetch-site' not in request.headers
+                      and request.headers.get('x-stella-sms') == 'send-v1'
+                      and request.headers.get('host', '').lower() in hosts)
         if (not self.running or scope['scheme'] != 'https' or not client
                 or network is None or ipaddress.ip_address(client) not in network
-                or not _same_site(request, hosts, 'https', public_icon=public_icon)):
+                or (not native_sms and not _same_site(request, hosts, 'https', public_icon=public_icon or head or probe))):
             response = _error('仅允许当前局域网内的同源连接。', 403)
+        elif shortcut:
+            response = await self.shortcut.fetch(request, time.time())
+        elif self.shortcut.only and not self.enabled:
+            response = _error('此连接仅用于下载安装文件。', 403)
+        elif sms:
+            response = await self.sms.gateway(request, native_sms)
         elif path == '/phone-pair/home':
             response = await self.home_screen(request)
         elif path in ('/phone-pair', '/phone-pair/confirm'):
@@ -1025,7 +1213,7 @@ def render_page(content, request, *, workspace=False):
     elif not is_direct_local_request(request):
         return content
     elif workspace:
-        settings = ('<link rel="stylesheet" href="/static/phone-sync-settings.css?v=4">\n'
-                    '  <script defer src="/static/phone-sync-settings.js?v=6"></script>\n  ')
+        settings = ('<link rel="stylesheet" href="/static/phone-sync-settings.css?v=19">\n'
+                    '  <script defer src="/static/phone-sync-settings.js?v=45"></script>\n  ')
         content = content.replace('<script defer src="/static/settings-accordion.js', settings + '<script defer src="/static/settings-accordion.js', 1)
-    return content.replace('</head>', '  <script defer src="/static/phone-sync-refresh.js?v=7"></script>\n</head>', 1)
+    return content.replace('</head>', '  <script defer src="/static/phone-sync-refresh.js?v=8"></script>\n</head>', 1)

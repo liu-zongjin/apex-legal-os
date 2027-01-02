@@ -169,6 +169,10 @@ CASE_WORKFLOWS = {
 
 
 def task_prompt(key, task_id, workflow=""):
+    if key == "organize_folder":
+        return (f"整理案件文件夹。请用 stella-local 的 stella_read_task 仅传 task_id={task_id} 领取任务，"
+                "快速准确地给材料选好文件夹，用 stella_submit_task 交回建议 JSON。若返回 state=reading，"
+                "用 stella_read_task 传 task_id 和 page=next_page 继续领取并交回，直到 done。禁止修改或归档文件。")
     if key == "create_case":
         return (f"从材料建案。请用 stella-local 的 stella_read_task 仅传 task_id={task_id} 领取任务，"
                 "按返回说明核对材料，用 stella_submit_task 交回草稿。")

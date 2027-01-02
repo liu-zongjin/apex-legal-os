@@ -906,6 +906,9 @@
   }
   function resultLink(task,style='btn-primary') {
     const agent=activeAgent;
+    if (task.organizer_id) return button('打开整理预览', () => window.StellaOrganizerEntry.open({
+      caseId:task.case?.case_id || task.case_id, title:task.case?.title || task.subject, agent, draftId:task.organizer_id
+    }),style);
     if (caseRecord(task)) return button('在案件中台查看',()=>StellaCaseTaskResults.navigate(task,agent),'wb-primary');
     if (!nativeAnswer(task)) return null;
     return button('在 AI 增强查看',async ()=>{
@@ -971,7 +974,7 @@
     if (index===null) {
       const link=resultLink(task,'wb-tool wb-open-answer');
       if (link) tools.append(link);
-      if (caseRecord(task)) {
+      if (caseRecord(task) || task.organizer_id) {
         tools.setAttribute('aria-label','打开成果');
         return tools;
       }
@@ -1958,6 +1961,7 @@
   function prefill(draft) {
     if (!active) return;
     if (busy) return notice('正在准备上一项任务，请稍后从原页面重新打开。');
+    if (draft.kind === 'organize_folder') return select('organize_folder');
     if (draft.kind === 'case_workflow' && !wb.action(draft.workflow)?.workflow) return notice('未找到对应的案件操作，请刷新任务中心。');
     if (draft.workflow==='pleadings' && detail.classList.contains('wb-focus')) detail.querySelector('.wb-fullscreen')?.click();
     if (draft.rewrite && workflow?.rewrite?.base===draft.rewrite.base && workflow.rewrite.kind===draft.rewrite.kind &&
@@ -2058,14 +2062,19 @@
     if (kind === 'case_workflow') {
       if (draft.attachment) files.push(new File([draft.attachment.text], draft.attachment.name, {type:'text/plain'}));
       useWorkflow(wb.action(draft.workflow), draft.text, draft);
-      if (target && draft.paths.length && workflow.id!=='pleadings') {
-        const scope = target.scope = {paths:draft.paths};
-        questionScope.bindingFor(target.case_id).then(binding => {
-          if (!scope.binding) Object.assign(scope,binding);
-        }, error => {
-          if (target?.scope === scope && !scope.binding) notice(error.message);
-        });
+    }
+    if (target && draft.paths?.length && ((draft.kind === 'case_workflow' && workflow.id !== 'pleadings') ||
+        (draft.kind === 'custom' && draft.limited))) {
+      const scope = target.scope = {paths:draft.paths};
+      if (draft.kind === 'custom' && draft.limited) {
+        target.onlySelected = true;
+        if (selectableMode()) executionMode = 'isolated';
       }
+      questionScope.bindingFor(target.case_id).then(binding => {
+        if (!scope.binding) Object.assign(scope,binding);
+      }, error => {
+        if (target?.scope === scope && !scope.binding) notice(error.message);
+      });
     }
     if (target && !draft.caseTitle) {
       const linked = target;
@@ -2133,6 +2142,10 @@
   }
   function select(id,fromWorkspace=false) {
     if (!active || busy) return;
+    if (id === 'organize_folder') {
+      if (wb.check(wb.action(id),send)) window.StellaFolderTasks.pickCase(activeAgent);
+      return;
+    }
     if (fromWorkspace) {
       if (id===shortcut()) {
         clearChoice();
@@ -3097,7 +3110,7 @@
             button('重新交回草稿',()=>control('reply',StellaTaskProgress.retryFiling(item)),'btn-primary'));
         }
       }
-      input.hidden = submit.hidden = (!item.can_reply && !item.running) || !!approval || !!question || !!item.draft_result?.review_key;
+      input.hidden = submit.hidden = !!item.organizer_id || (!item.can_reply && !item.running) || !!approval || !!question || !!item.draft_result?.review_key;
       if (item.mode==='full') input.placeholder = '追问仍使用完全访问权限…';
       else if (item.draft_result?.saved || item.draft_version) input.placeholder =
         '在这里追问。如需修改已保存的文稿，请点文稿旁的「让 '+agentName()+' 续改」。';
@@ -3269,9 +3282,10 @@
     screen.prepend(icon('expand'));
     screen.classList.add('wb-fullscreen');
     header.lastChild.before(screen);
-    if (wb.ima && !task.past && !task.archived)
+    if (wb.ima && !task.organizer_id && !task.past && !task.archived)
       header.insertBefore(button('ima 检索',()=>openIma(task.id),'wb-link'),screen);
     wb.workspace.historyBack(header,task);
+    if (task.organizer_id && task.state !== 'done') header.insertBefore(resultLink(task,'wb-link'),screen);
     if (hasProgress(task)) header.append(button(task.kind === 'filing' ? '在自动化立案中查看' : '在新建案件中查看',
       () => openProgress(task),'wb-link'));
     const output = thread ? renderChat(task,header,msg) : receiptChat(task,header);

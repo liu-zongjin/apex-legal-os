@@ -104,7 +104,7 @@ function judicialStatusBadge(status) {
 }
 
 let judicialListLoadSequence = 0;
-async function loadJudicialMessages(preserveScroll = false) {
+async function loadJudicialMessages(preserveScroll = false, background = false) {
   const sequence = ++judicialListLoadSequence;
   if (state.offlineMode) {
     state.judicialMessages.statusData = null;
@@ -125,6 +125,10 @@ async function loadJudicialMessages(preserveScroll = false) {
     const hadPreviousStatus = Boolean(jm.statusData);
     const [statusData, listData] = await Promise.all([api(`${JM_API}/status`), api(`${JM_API}?${params}`)]);
     if (sequence !== judicialListLoadSequence || state.offlineMode) return;
+    if (background && !judicialRefreshAllowed()) {
+      scheduleJudicialArrival();
+      return;
+    }
     jm.loadedFilters = {page, q, status, category, dateFrom, dateTo, newOnly};
     jm.statusData = statusData;
     jm.items = listData.items || [];
@@ -145,12 +149,32 @@ async function loadJudicialMessages(preserveScroll = false) {
     }
   } catch (e) {
     if (sequence !== judicialListLoadSequence) return;
+    if (background) return; // Keep current rows through a temporary outage. The next heartbeat retries.
     // If the query failed, keep the controls consistent with the rows still on screen.
     if (jm.loadedFilters) Object.assign(jm, jm.loadedFilters);
     toast(e.message || '司法短信加载失败');
   }
   if (activeTab === 'judicialMessages') renderJudicialMessages(preserveScroll);
   if (activeTab === 'home') await caseHomeRefreshSMS();
+}
+
+// The desktop changes stream contains only an invalidation. Coalesce a backlog
+// and defer during edits, including if typing starts while the read is in flight.
+let judicialArrivalTimer;
+function judicialRefreshAllowed() {
+  return activeTab === 'judicialMessages' && !document.hidden && window.ApexLifecycle?.active !== false &&
+    !state.offlineMode && !state.editing && !state.judicialMessages.selectedIds?.length &&
+    !document.querySelector('.jm-dd.open, .jm-page :is(input, textarea, select, [contenteditable=true]):focus');
+}
+function scheduleJudicialArrival() {
+  if (judicialArrivalTimer || activeTab !== 'judicialMessages') return;
+  const refresh = () => {
+    judicialArrivalTimer = null;
+    if (activeTab !== 'judicialMessages' || document.hidden || window.ApexLifecycle?.active === false) return;
+    if (judicialRefreshAllowed()) void loadJudicialMessages(true, true);
+    else judicialArrivalTimer = setTimeout(refresh, 1000);
+  };
+  judicialArrivalTimer = setTimeout(refresh, 200);
 }
 
 function setJudicialFilter(key, value) {
@@ -336,8 +360,14 @@ async function bulkIgnoreJudicialMessages() {
   } catch (e) { toast(e.message || '批量处理失败'); }
 }
 
+function judicialOpenPhoneInbox() {
+  if (window.parent !== window && ['localhost','127.0.0.1'].includes(location.hostname)) {
+    window.parent.postMessage({type:'apex:open-phone-sms',version:1}, location.origin);
+  } else toast('请在电脑工作台打开「设置」中的「手机同步」。');
+}
+
 function judicialHealthHtml() {
-  if(window.StellaPlatform?.judicial_message_input==='manual')return '<div class="jm-status-strip"><div class="jm-status-item ok"><span>支持粘贴短信、文本文件和截图导入；核对后沿用分析与案件关联流程。</span></div></div>';
+  if(judicialManualOnly())return '<div class="jm-status-strip"><button type="button" class="btn" onclick="judicialOpenPhoneInbox()">连接手机收司法短信</button><div class="jm-status-item"><span>iPhone 用自带的「快捷指令」，安卓用短信助手。收到新通知后，列表自动刷新。</span></div></div>';
   const health = state.judicialMessages.statusData;
   if (!health) return `<div class="jm-status-strip"><div class="jm-status-item error"><i class="jm-dot"></i><span class="jm-status-label">运行状态</span><strong>${state.offlineMode ? '离线模式不可读取短信' : '正在检查…'}</strong></div></div>`;
   const source = judicialSourceStatus(health);
@@ -366,8 +396,11 @@ function renderJudicialMessages(preserveScroll = false) {
   const newCount = Number(jm.statusData?.new_count || 0);
   const source = judicialSourceStatus(jm.statusData);
   const manual = judicialManualOnly();
+  const settings = jm.statusData?.settings;
+  const awaitingFirstScan = !manual && !state.offlineMode && source === 'ready' &&
+    [1, true].includes(settings?.enabled) && !settings.last_success_at && !settings.last_error;
   const unfiltered = !jm.q && !jm.category && !jm.status && !jm.dateFrom && !jm.dateTo && !jm.newOnly;
-  if (!manual && !state.offlineMode && source && !jm.items.length && !jm.total && unfiltered &&
+  if (!manual && !state.offlineMode && source && !awaitingFirstScan && !jm.items.length && !jm.total && unfiltered &&
       (source !== 'ready' || !jm.statusData.settings?.last_success_at)) {
     content.innerHTML = judicialSetupWelcome();
     return;
@@ -382,18 +415,22 @@ function renderJudicialMessages(preserveScroll = false) {
   const selectablePageIds = jm.items.map(item => Number(item.id));
   const allPageSelected = selectablePageIds.length > 0 && selectablePageIds.every(id => selectedIds.has(id));
   const cards = jm.items.length ? jm.items.map(item => {
+    const fromPhone = item.service === 'manual-iphone-shortcut' ? 'iPhone 直送'
+      : item.service === 'manual-iphone-shortcut-retry' ? 'iPhone 补发' : '';
     const action = item.workflow_status === 'auto_written'
       ? `<button class="btn" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">查看</button>`
       : item.workflow_status === 'pending' || item.workflow_status === 'suggested'
         ? `<button class="btn primary" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">确认关联</button><button class="btn" title="仅忽略本条，不影响后续短信" onclick="event.stopPropagation(); ignoreJudicialMessage(${item.id})">忽略本条</button>`
         : `<button class="btn" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">查看</button>`;
     return `<article class="jm-card ${Number(item.is_new||0) ? 'is-new' : ''} ${selectedIds.has(Number(item.id)) ? 'selected' : ''}" onclick="openJudicialMessage(${item.id})">
-      <div><div class="jm-card-head"><input class="jm-card-select" type="checkbox" aria-label="选择短信" ${selectedIds.has(Number(item.id))?'checked':''} onclick="event.stopPropagation()" onchange="toggleJudicialSelection(${item.id},this.checked,this)">${Number(item.is_new||0) ? '<span class="jm-new-badge">本次新增</span>' : ''}${judicialStatusBadge(item.workflow_status)}${item.category ? `<span class="tag">${esc(item.category)}</span>` : ''}<strong>${esc(item.institution || item.sender || '疑似司法机构')}</strong></div>
+      <div><div class="jm-card-head"><input class="jm-card-select" type="checkbox" aria-label="选择短信" ${selectedIds.has(Number(item.id))?'checked':''} onclick="event.stopPropagation()" onchange="toggleJudicialSelection(${item.id},this.checked,this)">${Number(item.is_new||0) ? '<span class="jm-new-badge">本次新增</span>' : ''}${judicialStatusBadge(item.workflow_status)}${fromPhone ? `<span class="tag">${fromPhone}</span>` : ''}${item.category ? `<span class="tag">${esc(item.category)}</span>` : ''}<strong>${esc(item.institution || item.sender || '疑似司法机构')}</strong></div>
       <p class="jm-card-body">${linkifyJudicialMessageText(item.raw_body_preview || '正文已按隐私规则清除', item.raw_body || item.raw_body_preview || '')}</p>
-      <div class="jm-card-meta"><span>收到：${esc(fmt(item.received_at))}</span><span>案号：${esc((JSON.parse(item.case_numbers_json || '[]')).join('、') || '未识别')}</span><span>${item.workflow_status === 'suggested' ? '建议关联' : '关联'}：${esc(item.case_title || '待关联')}</span><span>类别/案件置信：${Number(item.category_confidence||0)}% / ${Number(item.case_confidence||0)}%</span></div></div>
+      <div class="jm-card-meta"><span>收到：${(fromPhone || item.service==='manual-phone') && !item.received_at ? '原时间未知' : esc(fmt(item.received_at))}</span><span>案号：${esc((JSON.parse(item.case_numbers_json || '[]')).join('、') || '未识别')}</span><span>${item.workflow_status === 'suggested' ? '建议关联' : '关联'}：${esc(item.case_title || '待关联')}</span><span>类别/案件置信：${Number(item.category_confidence||0)}% / ${Number(item.case_confidence||0)}%</span></div></div>
       <div class="jm-actions">${action}</div>
     </article>`;
-  }).join('') : `<div class="empty">${unfiltered && !manual && source === 'ready'
+  }).join('') : `<div class="empty">${unfiltered && awaitingFirstScan
+    ? '自动收件已开启。第一次检查完成后，找到的司法短信会出现在这里。'
+    : unfiltered && !manual && source === 'ready'
     ? '还没有识别到司法短信。手机上有、这里没有？请打开「同步助手」。'
     : '当前筛选条件下没有司法短信'}</div>`;
   const totalPages = Math.max(1, Math.ceil(jm.total / jm.pageSize));

@@ -310,6 +310,15 @@ async function initApp() {
     } else if (e.origin === location.origin && e.data?.type === 'apex:open-case-workflows' && e.data.version === 1) {
       if (!getCaseManagerTabForMessageSource(e.source)) return;
       openCaseWorkflowsTab(e.data.caseId, e.data.caseTitle || '');
+    } else if (e.origin === location.origin && e.data?.type === 'apex:organizer-updated' && e.data.version === 1) {
+      const source = getCaseFilesTabForMessageSource(e.source);
+      const id = e.data.caseId;
+      if (!source?.data?.organizer || !Number.isSafeInteger(id) || id !== source.data.caseId) return;
+      for (const tab of tabState.tabs) {
+        if (tab.type !== TAB_TYPES.CASE_FILES || tab.data?.organizer || tab.data?.caseId !== id) continue;
+        document.getElementById(tab.id)?.querySelector('iframe.case-files-frame')?.contentWindow?.postMessage(
+          {type:'apex:organizer-updated', version:1, caseId:id}, location.origin);
+      }
     } else if (e.origin === location.origin && e.data?.type === 'apex:check-case-document' && e.data.version === 1) {
       const source = getCaseFilesTabForMessageSource(e.source);
       const {caseId, path} = e.data;

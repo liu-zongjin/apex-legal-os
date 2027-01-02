@@ -88,6 +88,12 @@
   function changed(areas) {
     // The offline entry has its own view and no desktop tabs or case frame.
     if (offlineShell) return;
+    if (!phone && areas.includes('judicial')) {
+      if (!home) window.dispatchEvent(new Event('stella:judicial-arrival'));
+      else document.querySelectorAll('iframe[src*="case-manager"]').forEach(frame => {
+        frame.contentWindow?.postMessage({type:'apex:phone-judicial-changed', version:1}, location.origin);
+      });
+    }
     if (areas.includes('cases') || areas.includes('reminders')) {
       if (!home) dirty.add('cases');
       else {
@@ -120,6 +126,8 @@
 
   if (embedded) {
     window.addEventListener('message', event => {
+      if (event.origin === location.origin && event.source === window.parent
+          && event.data?.type === 'apex:phone-judicial-changed' && event.data.version === 1) changed(['judicial']);
       if (event.origin === location.origin && event.source === window.parent
           && event.data?.type === 'apex:phone-cases-changed' && event.data.version === 1) changed(['cases']);
     });

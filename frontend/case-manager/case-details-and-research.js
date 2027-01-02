@@ -315,6 +315,8 @@ function openNewCaseDetail() {
 }
 
 function resetCaseResearchWorkspace() {
+  state.caseResearch?.imaLoad?.abort();
+  $('caseImaReader')?.close();
   state.caseResearch = { caseId: 0, section: '', projectId: 0, data: null, loading: false, query: '', sideExpanded: true };
 }
 
@@ -322,22 +324,157 @@ function caseResearchLabel(section) {
   return section === 'notes' ? '阅读笔记' : section === 'memo' ? '案件备忘录' : '案件台账';
 }
 
+// Keep local answer references out of article notes, phone snapshots and Excel exports.
+const caseImaLocal = !phoneLan && ['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+const caseImaEvents = caseImaLocal && window.BroadcastChannel ? new BroadcastChannel('apex:ima-case-notes') : null;
+if (caseImaEvents) caseImaEvents.onmessage = event => {
+  if (event.data === 'refresh') refreshCaseImaNotes();
+};
+
+async function caseImaRequest(op, caseId, recordId, signal) {
+  const response = await fetch('/api/workbuddy/tasks/ima-cases', {
+    method:'POST', cache:'no-store', signal,
+    headers:{'X-Stella-Tasks':'1','Content-Type':'application/json'},
+    body:JSON.stringify({op,case_id:caseId,record_id:recordId})
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw Object.assign(new Error(data?.detail || '暂时无法读取本机 ima 问答。'), {status:response.status});
+  return data;
+}
+
+async function refreshCaseImaNotes() {
+  const research = state.caseResearch;
+  if (!caseImaLocal || isOfflineReadonly() || research.section !== 'notes' || !research.data) return;
+  research.imaLoad?.abort();
+  const hadLinks = !!(research.imaNotes?.length || research.imaError);
+  const request = research.imaLoad = new AbortController();
+  try {
+    const data = await caseImaRequest('list', research.caseId, undefined, request.signal);
+    if (request.signal.aborted || state.caseResearch !== research) return;
+    research.imaNotes = data.items.map(row => ({
+      imaRecord:row.record_id, title:row.ima_question || 'ima 知识检索',
+      content:row.ima_paths.join('、'), books:row.ima_paths.map(p => p.split(' / ').at(-1)).join('、'), created_at:row.created_at
+    }));
+    research.imaError = '';
+  } catch (error) {
+    if (request.signal.aborted || state.caseResearch !== research) return;
+    research.imaNotes = [];
+    research.imaError = error.status === 403 ? '' : 'ima 问答加载失败';
+  }
+  if (!hadLinks && !research.imaNotes.length && !research.imaError) return;
+  const results = $('caseResearchTimelineResults');
+  if (!results) return;
+  const html = caseResearchEntriesHtml();
+  if (html !== results.innerHTML) results.innerHTML = html;
+  const exportBtn = $('caseResearchFloatHost')?.querySelector('[data-notes-export]');
+  if (exportBtn) {
+    exportBtn.disabled = !!research.imaNotes.length && !research.data.notes.length;
+    exportBtn.title = research.imaNotes.length ? '仅导出文章笔记，ima 问答保留在本机' : '';
+  }
+}
+
+function caseImaEntryHtml(item) {
+  const query = item.title, books = item.books;
+  return `<article class="case-research-entry case-ima-note" data-ima-record="${esc(item.imaRecord)}">
+    <div class="case-research-entry-head"><span>ima 问答</span><time>${esc(fmt(item.created_at))}</time></div>
+    <strong>${esc(query)}</strong>${books ? `<p title="${esc(item.content)}">${esc(books)}</p>` : ''}
+    <div class="case-research-entry-actions">
+      <button type="button" class="case-ima-open" aria-label="打开问答 · ${esc(query)}" onclick="openCaseImaNote(this)">打开问答 ↗</button>
+      <button type="button" onclick="confirmUnlinkCaseImaNote(this)">解除关联</button>
+    </div>
+  </article>`;
+}
+
+function openCaseImaNote(button) {
+  const record = button.closest('[data-ima-record]').dataset.imaRecord;
+  const research = state.caseResearch;
+  if (!caseImaLocal || $('caseImaReader') || !research.imaNotes?.some(row => row.imaRecord === record)) return;
+  const panel = document.createElement('dialog'), frame = document.createElement('iframe');
+  panel.id = 'caseImaReader';
+  frame.title = 'ima 问答与原文';
+  panel.setAttribute('aria-label', frame.title);
+  // Pass an exact, in-memory read operation. No question, ID or answer in URLs or web storage.
+  frame.stellaImaNote = {
+    read:async signal => {
+      try { return await caseImaRequest('open', research.caseId, record, signal); }
+      catch (error) {
+        if (error.status === 404 && state.caseResearch === research) refreshCaseImaNotes();
+        throw error;
+      }
+    },
+    close:() => panel.close()
+  };
+  frame.onload = () => {
+    if (!panel.open) return;
+    if (!frame.contentDocument?.querySelector('.ima-case-reader[open]')) {
+      panel.close(); toast('请刷新后重新打开 ima 问答。');
+    } else frame.focus();
+  };
+  panel.onclose = () => {
+    frame.stellaImaNote = null;
+    panel.remove();
+    if (state.caseResearch === research) button.focus({preventScroll:true});
+  };
+  frame.src = '/static/ima-case-reader.html';
+  panel.append(frame);
+  document.body.append(panel);
+  panel.showModal();
+}
+
+function confirmUnlinkCaseImaNote(button) {
+  const record = button.closest('[data-ima-record]').dataset.imaRecord;
+  const research = state.caseResearch;
+  const item = research.imaNotes?.find(row => row.imaRecord === record);
+  if (!item || !requireOnlineAction()) return;
+  caseEntryReturnFocus = button;
+  const modal = ensureCaseResearchTimelineModal();
+  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="caseImaUnlinkTitle">
+    <header class="case-timeline-modal-head"><div><small id="caseImaUnlinkTitle">解除案件关联</small></div>
+      <button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header>
+    <div class="case-timeline-modal-body"><p>${esc(item.title)}</p><p>只从当前案件移除入口。最近提问中的问答和其他案件的关联都会保留。</p></div>
+    <footer class="case-timeline-modal-foot"><span></span><div>
+      <button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">取消</button>
+      <button class="btn primary" type="button">解除关联</button></div></footer>
+    </section>`;
+  const confirm = modal.querySelector('.primary');
+  confirm.onclick = async () => {
+    if (state.caseResearch !== research) return;
+    confirm.disabled = true;
+    try {
+      await caseImaRequest('unlink', research.caseId, record);
+      caseImaEvents?.postMessage('refresh');
+      if (state.caseResearch !== research) return;
+      if (confirm.isConnected) closeCaseResearchTimelineModal();
+      refreshCaseImaNotes();
+      toast('已解除关联，原问答仍保留在最近提问中');
+    } catch (error) { toast(error.message || '解除关联失败'); }
+    finally { confirm.disabled = false; }
+  };
+  modal.classList.add('show');
+  document.body.classList.add('case-memo-modal-open');
+  modal.querySelector('.case-timeline-modal-close').focus();
+}
+
 function caseResearchItems() {
   const data = state.caseResearch.data || {};
-  return state.caseResearch.section === 'notes' ? (data.notes || []) : state.caseResearch.section === 'memo' ? (data.memo_entries || []) : (data.ledgers || []);
+  if (state.caseResearch.section === 'notes') return [...(state.caseResearch.imaNotes || []), ...(data.notes || [])];
+  return state.caseResearch.section === 'memo' ? (data.memo_entries || []) : (data.ledgers || []);
 }
 
 function caseResearchFilteredItems() {
   const query = String(state.caseResearch.query || '').trim().toLowerCase();
   if (!query) return caseResearchItems();
-  return caseResearchItems().filter(item => [item.title, item.content, item.selected_text, item.happened_at, item.created_at, item.updated_at]
+  return caseResearchItems().filter(item => [item.imaRecord ? 'ima 问答' : '', item.title, item.content, item.selected_text, item.happened_at, item.created_at, item.updated_at]
     .join(' ').toLowerCase().includes(query));
 }
 
 function caseResearchEntriesHtml() {
   const items = caseResearchFilteredItems();
   const label = caseResearchLabel(state.caseResearch.section);
-  if (state.caseResearch.section === 'notes') return items.length ? `<div class="case-research-timeline">${items.map(item => `<article class="case-research-entry case-reading-note" tabindex="0" role="button" aria-label="查看笔记：${esc(item.title)}" onclick="openCaseReadingNoteView(${Number(item.id)})" onkeydown="if(event.target===this && (event.key==='Enter'||event.key===' ')){event.preventDefault();openCaseReadingNoteView(${Number(item.id)})}"><div class="case-research-entry-head"><strong>${esc(item.title)}</strong><time>${esc(dateOnly(item.created_at))}</time></div><p>${esc(item.content.length > 220 ? item.content.slice(0,220)+'…' : item.content)}</p>${item.selected_text ? `<p>${esc(item.selected_text.length > 220 ? item.selected_text.slice(0,220)+'…' : item.selected_text)}</p>` : ''}<div class="case-research-entry-actions"><button type="button" onclick="event.stopPropagation();openCaseReadingNoteView(${Number(item.id)})">查看</button><button type="button" onclick="event.stopPropagation();openCaseReadingNoteSource(${Number(item.id)})">跳转原文</button><button class="danger" type="button" onclick="event.stopPropagation();confirmUnlinkCaseReadingNote(${Number(item.id)})">删除</button></div></article>`).join('')}</div>` : '<div class="case-research-empty">暂无匹配的阅读笔记</div>';
+  if (state.caseResearch.section === 'notes') {
+    const retry = state.caseResearch.imaError ? '<button class="btn" type="button" onclick="refreshCaseImaNotes()">重新加载 ima 问答</button>' : '';
+    return retry + (items.length ? `<div class="case-research-timeline">${items.map(item => item.imaRecord ? caseImaEntryHtml(item) : `<article class="case-research-entry case-reading-note" tabindex="0" role="button" aria-label="查看笔记：${esc(item.title)}" onclick="openCaseReadingNoteView(${Number(item.id)})" onkeydown="if(event.target===this && (event.key==='Enter'||event.key===' ')){event.preventDefault();openCaseReadingNoteView(${Number(item.id)})}"><div class="case-research-entry-head"><strong>${esc(item.title)}</strong><time>${esc(dateOnly(item.created_at))}</time></div><p>${esc(item.content.length > 220 ? item.content.slice(0,220)+'…' : item.content)}</p>${item.selected_text ? `<p>${esc(item.selected_text.length > 220 ? item.selected_text.slice(0,220)+'…' : item.selected_text)}</p>` : ''}<div class="case-research-entry-actions"><button type="button" onclick="event.stopPropagation();openCaseReadingNoteView(${Number(item.id)})">查看</button><button type="button" onclick="event.stopPropagation();openCaseReadingNoteSource(${Number(item.id)})">跳转原文</button><button class="danger" type="button" onclick="event.stopPropagation();confirmUnlinkCaseReadingNote(${Number(item.id)})">删除</button></div></article>`).join('')}</div>` : '<div class="case-research-empty">暂无匹配的阅读笔记</div>');
+  }
   if (!items.length) {
     const hasQuery = String(state.caseResearch.query || '').trim();
     return `<div class="case-research-empty">${hasQuery ? `未找到匹配的${label}` : `暂无${label}，可点击右上角“新增”记录案件进展。`}</div>`;
@@ -402,7 +539,7 @@ function caseResearchWorkspaceHtml(item) {
     <h3>${label}</h3>
     <button type="button" class="case-research-close" onclick="closeCaseResearchWorkspace()" aria-label="关闭${label}"><i class="apex-close-icon" aria-hidden="true"></i></button>
     ${research.loading ? '' : `<div class="case-research-workspace-actions">
-      <button class="btn" type="button" onclick="exportCaseResearchEntries()">导出 Excel</button>
+      <button class="btn" type="button" data-notes-export onclick="exportCaseResearchEntries()">导出 Excel</button>
       ${research.section === 'notes' ? '' : `<button class="btn primary" type="button" onclick="openCaseResearchEntryEditor()">新增${research.section === 'memo' ? '备忘录' : '台账'}</button>`}
     </div>`}
   </header>`;
@@ -461,17 +598,19 @@ async function openCaseResearchWorkspace(caseId, section) {
   if (state.editing?.tab !== 'cases' || Number(state.editing?.item?.id) !== id) {
     return openCaseResearchShortcut(id, target);
   }
-  state.caseResearch = { caseId: id, section: target, projectId: 0, data: null, loading: true, error: '', query: '', sideExpanded: true };
+  state.caseResearch?.imaLoad?.abort();
+  const research = state.caseResearch = { caseId: id, section: target, projectId: 0, data: null, loading: true, error: '', query: '', sideExpanded: true };
   refreshCaseResearchWorkspace();
   try {
     const data = target === 'notes' ? {notes: await api(`/api/case-reading-notes/${id}`)} : await api(`/api/case-research/cases/${id}`);
-    if (state.caseResearch.caseId !== id || state.caseResearch.section !== target) return;
+    if (state.caseResearch !== research) return;
     state.caseResearch.data = data;
     state.caseResearch.projectId = Number(data.project?.id || data.case?.project_id || 0);
     state.caseResearch.loading = false;
     refreshCaseResearchWorkspace();
+    if (target === 'notes') refreshCaseImaNotes();
   } catch (e) {
-    if (state.caseResearch.caseId !== id || state.caseResearch.section !== target) return;
+    if (state.caseResearch !== research) return;
     state.caseResearch.loading = false;
     state.caseResearch.error = e.message || `${caseResearchLabel(target)}加载失败`;
     refreshCaseResearchWorkspace();
@@ -820,12 +959,13 @@ async function deleteCaseResearchEntry(entryId) {
 async function reloadCaseResearchWorkspace() {
   const id = Number(state.caseResearch.caseId || 0);
   if (!id) return;
-  const section = state.caseResearch.section;
+  const research = state.caseResearch, section = research.section;
   const data = section === 'notes' ? {notes: await api(`/api/case-reading-notes/${id}`)} : await api(`/api/case-research/cases/${id}`);
-  if (Number(state.caseResearch.caseId) !== id || state.caseResearch.section !== section) return;
+  if (state.caseResearch !== research) return;
   state.caseResearch.data = data;
   state.caseResearch.projectId = Number(data.project?.id || data.case?.project_id || 0);
   refreshCaseResearchWorkspace();
+  if (section === 'notes') refreshCaseImaNotes();
 }
 
 function openCaseFiles(caseId, caseTitle) {

@@ -180,6 +180,9 @@ header.bar button,#paper-tools button{
 .docx-editor .docx-toolbar{margin:0;padding-block:2px;border-radius:var(--apex-radius-md,10px)}
 /* The outline adjusts the left gutter as the page scales. Follow the pointer immediately. */
 .docx-editor .docx-editor__scroll-container{transition:none}
+/* Keep the insertion stroke crisp in narrow and justified Chinese text.
+   Do not restyle the native IME cursor or the drag-and-drop indicator. */
+#mount .docx-page-content>[data-docx-caret]{width:1px}
 .docx-editor .docx-ruler-frame,.docx-editor .docx-editor__scroll-container>.docx-nav{transition:none}
 #mount[data-zooming] .docx-paginated-surface{will-change:transform}
 #mount[data-zooming] .docx-editor__scroll-container::after{

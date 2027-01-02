@@ -252,7 +252,9 @@ def register_inbox_routes(app, get_db: Callable[[], Any]) -> None:
             total = conn.execute(f"SELECT count(*) FROM case_manager_judicial_messages m LEFT JOIN case_manager_cases c ON c.id=COALESCE(m.matched_case_id,m.suggested_case_id) WHERE {sql_where}", args).fetchone()[0]
             rows = conn.execute(f"""SELECT m.*,COALESCE(c.title,'') AS case_title,{display_category} AS display_category FROM case_manager_judicial_messages m
                  LEFT JOIN case_manager_cases c ON c.id=COALESCE(m.matched_case_id,m.suggested_case_id)
-                 WHERE {sql_where} ORDER BY datetime(m.received_at) DESC,m.id DESC LIMIT ? OFFSET ?""", [*args,size,offset]).fetchall()
+                 WHERE {sql_where} ORDER BY datetime(CASE
+                    WHEN m.service IN ('manual-phone','manual-iphone-shortcut','manual-iphone-shortcut-retry') AND m.received_at=''
+                    THEN m.created_at ELSE m.received_at END) DESC,m.id DESC LIMIT ? OFFSET ?""", [*args,size,offset]).fetchall()
         items = []
         for row in rows:
             if home:

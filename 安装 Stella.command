@@ -96,15 +96,23 @@ trap 'rm -f "$work/refs" "$work/Python.pkg"; rmdir "$work" 2>/dev/null' EXIT
 
 # A negative hint before asking for tools. Never authorizes execution.
 echo '正在确认国内下载服务。'
+attempt=0
 while true; do
-  if curl -fsS --max-time 10 --max-filesize 65536 -H 'Cache-Control: no-cache' \
+  if curl -q -fsS --max-time 15 --max-filesize 65536 -H 'Cache-Control: no-cache' \
      'https://gitee.com/liuzongjin/stella-releases.git/info/refs?service=git-upload-pack' -o "$work/refs" 2>/dev/null; then
     if LC_ALL=C grep -aEq '0{40} capabilities\^\{\}' "$work/refs"; then
       stop '国内下载服务还没有提供可安装的版本。请等待官网更新，当前无需安装其他工具。'
     fi
     LC_ALL=C grep -aEq ' refs/heads/stella-releases([[:space:][:cntrl:]]|$)|version 2' "$work/refs" && break
   fi
+  if (( attempt < 3 )); then
+    attempt=$((attempt + 1))
+    echo '暂时无法连接，正在自动重试，请保留安装窗口。'
+    sleep $((2 * attempt))
+    continue
+  fi
   ask '暂时无法确认可安装的版本。请检查网络，稍后再试。' '重试' || exit 0
+  attempt=0
 done
 tools_ready() {
   xcode-select -p >/dev/null 2>&1 && xcrun --find swiftc >/dev/null 2>&1 && xcrun --find git >/dev/null 2>&1
@@ -149,7 +157,8 @@ python_package() {
   local pkg="$work/Python.pkg" url
   for url in https://mirrors.tuna.tsinghua.edu.cn/python https://mirrors.huaweicloud.com/python https://www.python.org/ftp/python; do
     echo '正在下载运行工具，连接过慢会自动切换线路。'
-    curl -fL --proto '=https' --connect-timeout 8 --max-time 150 --speed-limit 65536 --speed-time 15 \
+    curl -q -fL --proto '=https' --retry 2 --retry-delay 3 --retry-connrefused --retry-max-time 160 \
+      --connect-timeout 8 --max-time 150 --speed-limit 65536 --speed-time 15 \
       --max-filesize 45720356 --progress-bar "$url/3.12.10/python-3.12.10-macos11.pkg" -o "$pkg" || continue
     matches_python_package "$pkg" || continue
     pkgutil --check-signature "$pkg" 2>/dev/null | grep -Fq 'Developer ID Installer: Python Software Foundation (BMM5U3QVKW)' &&

@@ -153,10 +153,22 @@
   <link rel="stylesheet" href="/static/styles/workspace/settings-choices.css?v=20261215settings">
   <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
   <script defer src="/static/automation-filing-menus.js?v=20261215settings"></script>
-  <script src="/static/apex-file-picker.js?v=20261217fp1"></script>
+  <script src="/static/apex-file-picker.js?v=9c077360dafce4d5"></script>
 <script src="/static/apex-page-lifecycle.js?v=2026101601"></script>
 <script src="/static/apex-downloads.js?v=658707e71fc0ce71"></script>  <link rel="stylesheet" href="/static/workbuddy-entry.css?v=1ae5a31c86bdeea4">
-  <script defer src="/static/workbuddy-entry.js?v=c31fcd1f7db47004"></script>
+  <script defer src="/static/workbuddy-entry.js?v=b49a0028e03c6988"></script>
+  <link rel="stylesheet" href="/static/organizer-agents.css?v=8f2d9413889b36b2">
+  <link rel="stylesheet" href="/static/case-organizer.css?v=34ca1e5b9d867248">
+  <script src="/static/case-file-scroll.js?v=0a5ac09bece21613"></script>
+  <script defer src="/static/organizer-agents.js?v=eb53f68679e904f2"></script>
+  <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
+  <script defer src="/static/case-organizer-reader.js?v=b8100dc2381edd0c"></script>
+  <script defer src="/static/case-organizer.js?v=34f96ec9042396f3"></script>
+  <script defer src="/static/case-organizer-entry.js?v=ba4d241a726d12eb"></script>
+  <link rel="stylesheet" href="/static/case-file-views.css?v=f6cb3af3d332b2aa">
+  <link rel="stylesheet" href="/static/case-directory.css?v=2dcccca8c47c8e47">
+  <script src="/static/case-directory.js?v=bbe43307dca90851"></script>
+  <script defer src="/static/case-file-views.js?v=dc98551d8d39dd34"></script>
   <script defer src="/static/mobile-layout.js?v=2026122701" data-page="case-files" data-sheet="tools"></script>
 </head>
 <body>
@@ -164,33 +176,115 @@
   <header class="titlebar">
     <div class="identity"><div class="app-icon" id="appIcon"></div><div><h1 id="caseTitle">案件文件</h1><p id="folderPath">正在读取案件文件夹…</p></div></div>
     <div class="connection"><span class="dot" id="statusDot"></span><span id="statusText">正在连接</span></div>
+    <button id="cfvHistory" class="btn" title="核对磁盘目录、查看整理记录或撤销" hidden>整理记录</button>
+    <button id="cfvOrganize" class="btn" aria-label="整理案件文件夹" hidden>整理案件文件夹</button>
   </header>
-  <nav class="toolbar" id="toolbar">
+  <nav id="cfvNav" aria-label="文件视图" hidden>
+    <div class="cfv-segments">
+      <button data-view="disk" aria-pressed="true">实际目录</button>
+      <button data-view="events" aria-pressed="false">时间轴</button>
+      <button data-view="stages" aria-pressed="false">阶段</button>
+      <button data-view="parties" aria-pressed="false">当事人</button>
+      <button data-view="kinds" aria-pressed="false">材料性质</button>
+      <button data-view="specials" aria-pressed="false">专项程序</button>
+    </div>
+
+  </nav>
+  <nav class="toolbar" id="toolbar" aria-label="文件操作" data-settings-choices>
     <button class="btn icon" id="backBtn" title="返回上一层">‹</button>
-    <button class="btn" id="finderBtn">在访达中打开</button>
-    <button class="btn" id="bindBtn">重新绑定</button>
-    <span class="divider"></span>
+    <div id="diskCrumbs" aria-label="当前位置" class="disk-only"></div>
     <select class="select" id="sortKey" title="排列方式"><option value="name">名称</option><option value="kind">种类</option><option value="last_opened_at">上次打开日期</option><option value="added_at">添加日期</option><option value="modified_at">修改日期</option><option value="created_at">创建日期</option><option value="size">大小</option></select>
     <button class="btn icon" id="sortDirection" title="升序">↑</button>
-    <label class="source-toggle"><input type="checkbox" id="showHidden"><span>显示隐藏项目</span></label>
+
     <span class="divider"></span>
     <div class="file-search"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><input type="search" id="fileSearch" aria-label="搜索文件夹与文件名称" placeholder="搜索文件夹与文件名称" autocomplete="off"><label class="fuzzy-toggle" title="允许近似名称匹配"><input type="checkbox" id="fuzzySearch"><span>模糊</span></label></div>
     <span class="divider"></span>
     <button class="btn" id="checkDocumentBtn" type="button" hidden title="打开这份文书，再选择用来核对的证据。不会自动发送。">核对文书事实</button>
-    <button class="btn" id="openBtn" disabled>打开</button><button class="btn" id="renameBtn" disabled>重命名</button><button class="btn" id="moveBtn" disabled>移动到</button><button class="btn danger" id="trashBtn" disabled>移到废纸篓</button>
-    <span class="divider"></span>
-    <label class="source-toggle"><input type="checkbox" id="authoritative"><span>权威法律来源</span></label><label class="source-toggle"><input type="checkbox" id="publicWeb"><span>一般互联网</span></label>
-    <button class="btn primary" id="askBtn" disabled>AI增强</button>
+    <div id="diskOptions" class="disk-only" hidden>
+      <button class="btn" id="diskPreview">预览</button>
+      <button class="btn" id="openBtn" disabled>打开</button>
+      <button class="btn" id="renameBtn" disabled>重命名</button>
+      <button class="btn" id="moveBtn" disabled>移动到</button>
+      <button class="btn" id="diskLocate" hidden>所在文件夹</button>
+      <button class="btn" id="askBtn" disabled>AI 增强</button>
+    </div>
+    <button id="diskRefresh" class="btn icon disk-only" title="刷新文件列表" aria-label="刷新文件列表"></button>
+    <button id="diskMore" class="btn disk-only" aria-expanded="false" aria-controls="diskPopover">更多</button>
     <label id="hideAnalyzedControl" class="hide-analyzed-control" title="已分析文件不在列表和搜索结果中显示，文件夹仍可浏览" hidden><input type="checkbox" id="hideAnalyzed">隐藏已分析文件</label><div class="archive-picker-actions"><span id="archiveSelectionCount" class="archive-selection-count" role="status">已选 0 项</span><button class="btn primary" id="archiveAssignBtn" disabled aria-controls="archiveAssignmentMenu" aria-haspopup="menu" aria-expanded="false">选择归档类型</button><div id="archiveAssignmentMenu" class="archive-assignment-menu" role="menu" hidden></div></div>
   </nav>
-  <section class="workspace" id="workspace"><div class="empty">正在加载…</div></section>
-  <footer class="statusbar"><span class="selection-summary" id="selectionSummary">按住 Command 可跨目录多选</span><span class="path-summary" id="pathSummary"></span></footer>
+  <section class="cfv-only cfv-tools settings-menus" data-settings-choices aria-label="分类操作" hidden>
+    <select id="cfvTarget" class="select" aria-label="选择整理结果"></select>
+    <strong id="cfvTotal"></strong>
+    <button class="btn" id="cfvRefresh">刷新</button>
+    <button class="btn" id="cfvUndo" disabled>撤销归类</button>
+    <div class="cfv-spacer"></div>
+    <button class="btn" id="cfvSelected" aria-pressed="false" disabled>已选 0 份</button>
+    <button class="btn" id="cfvClear" disabled>清空选择</button>
+    <button class="btn primary" id="cfvEdit" disabled>编辑分类</button>
+  </section>
+  <section class="cfv-only workspace apf-picker" id="cfvWorkspace" aria-label="分类浏览" hidden>
+    <div class="empty" id="cfvEmpty" role="status">正在读取整理结果…</div>
+    <div id="cfvPanes" hidden>
+      <section class="cfv-pane" aria-label="分类分组">
+        <div class="cfv-heading" id="cfvGroupTitle"></div>
+        <label class="apf-search"><input type="search" id="cfvFindGroup" placeholder="搜索分组" aria-label="搜索分组" autocomplete="off"></label>
+        <div class="cfv-list" id="cfvGroups"></div>
+
+      </section>
+      <section class="cfv-pane" aria-label="分类中的文件">
+        <div class="cfv-heading"><span id="cfvCount" role="status"></span><button id="cfvSelectAll">全选</button></div>
+        <label class="apf-search"><input type="search" id="cfvFindFile" placeholder="搜索文件、路径、分类或事件" aria-label="搜索文件、路径、分类或事件" autocomplete="off" data-apex-page-search></label>
+        <div class="cfv-list" id="cfvFiles"></div>
+
+      </section>
+      <aside id="cfvInspector" aria-label="当前文件">
+        <div class="cfv-heading"><strong id="cfvName"></strong><button id="cfvExpand">放大预览</button><button id="cfvCollapse">返回列表</button></div>
+        <div class="preview-body" id="cfvPreview"></div>
+        <div id="cfvInfo"></div>
+        <div class="cfv-actions">
+          <button id="cfvOpen" class="btn">打开原件</button>
+          <button id="cfvReveal" class="btn" title="在系统文件管理器中定位">定位原件</button>
+          <button id="cfvInFolder" class="btn" hidden>在实际目录中查看</button>
+        </div>
+      </aside>
+    </div>
+  </section>
+  <section class="workspace" id="workspace" aria-label="实际目录"><div class="empty">正在加载…</div></section>
+  <footer class="statusbar"><span class="selection-summary" id="selectionSummary">勾选可多选，拖入文件夹可移动</span><button class="disk-only" id="diskClear" hidden>取消选择</button><span class="path-summary" id="pathSummary"></span></footer>
+  <footer id="cfvFoot" class="cfv-only" hidden>
+    <span id="cfvHint"></span>
+    <div id="cfvBatch" hidden>
+      <button id="cfvOpenSelected" class="btn">打开所选</button>
+      <button id="cfvExport" class="btn">导出所选</button>
+      <button id="cfvTask" class="btn">加入 AI 任务</button>
+    </div>
+    <span>归类不移动原件，预览不会发送给 AI</span>
+  </footer>
 </main>
-<div class="mask" id="dialogMask"><section class="dialog"><h3 id="dialogTitle"></h3><p id="dialogText"></p><div id="dialogBody"></div><div class="dialog-actions"><button class="btn" id="dialogCancel">取消</button><button class="btn primary" id="dialogConfirm">确认</button></div></section></div>
+<section id="diskPopover" class="disk-only" aria-label="更多文件操作" hidden>
+  <button id="finderBtn">打开案件文件夹</button>
+  <button id="bindBtn">重新选择案件文件夹</button>
+  <label><input type="checkbox" id="showHidden">显示隐藏项目</label>
+  <hr>
+  <button id="diskUndo">撤销上次操作</button><button id="diskRedo">重做</button>
+  <button id="diskPaste">粘贴到当前文件夹</button>
+  <div id="diskFileActions">
+    <button id="diskCopy">复制</button><button id="diskCut">剪切</button>
+    <button id="diskGroup">用所选项目新建文件夹</button><button id="diskMerge">合并为 PDF</button>
+    <button class="danger" id="trashBtn" disabled>移到废纸篓</button>
+  </div>
+  <hr>
+  <strong>AI 增强时还可参考</strong>
+  <label><input type="checkbox" id="authoritative">权威法律来源</label>
+  <label><input type="checkbox" id="publicWeb">一般互联网</label>
+</section>
+<div class="mask" id="dialogMask" data-settings-choices><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle"><h3 id="dialogTitle"></h3><p id="dialogText"></p><div id="dialogBody"></div><div class="dialog-actions"><button class="btn" id="dialogCancel">取消</button><button class="btn primary" id="dialogConfirm">确认</button></div></section></div>
 <div class="preview-mask" id="previewMask" aria-hidden="true"><section class="preview-panel" role="dialog" aria-modal="true" aria-labelledby="previewTitle"><header class="preview-head"><span></span><strong id="previewTitle">快速查看</strong><button class="preview-close" id="previewClose" aria-label="关闭预览"><i class="apex-close-icon" aria-hidden="true"></i></button></header><div class="preview-body" id="previewBody"></div><footer class="preview-foot">按空格键或 Esc 关闭快速查看</footer></section></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 <script>
   const $=id=>document.getElementById(id);const params=new URLSearchParams(location.search);const caseId=Number(params.get('case_id')||0);const suppliedTitle=params.get('title')||'案件文件';const workflowPicker=params.get('workflow_picker')==='1';let workflowActive=true,workflowAllowFolders=false,workflowFoldersOnly=false,workflowAiOnly=false,workflowMultiple=false,workflowSingle=false,hideAnalyzed=false,analyzedPaths=new Set();const archivePicker=params.get('archive_picker')==='1'||workflowPicker;function pickerEvent(type){return workflowPicker?type.replace('apex:archive-','apex:workflow-'):type;}if(workflowPicker){document.documentElement.classList.add('workflow-picker');document.getElementById('archiveAssignBtn').textContent='添加到本次任务';}
+  const windowsExplorer = /^win/i.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || '');
+  $('finderBtn').textContent = windowsExplorer ? '在资源管理器中打开' : '在访达中打开';
   if (archivePicker) {
     document.documentElement.classList.add('archive-picker');
     document.querySelector('.app').classList.add('apf-picker');
@@ -209,19 +303,16 @@
   function renderSortDirection() {
     const button = $('sortDirection'), ascending = state.direction === 'asc';
     button.title = ascending ? '升序' : '降序';
-    if (!archivePicker) {
-      button.textContent = ascending ? '↑' : '↓';
-      return;
-    }
+
     button.setAttribute('aria-label', button.title);
     button.innerHTML = navigationIcon(ascending ? 'M9 15V3M4 8l5-5 5 5' : 'M9 3v12M4 10l5 5 5-5');
   }
   function applyTheme(dark){document.documentElement.classList.toggle('dark-mode',!!dark)}
   try{const systemThemeMedia=window.matchMedia?.('(prefers-color-scheme: dark)');applyTheme(systemThemeMedia?.matches===true);if(systemThemeMedia?.addEventListener)systemThemeMedia.addEventListener('change',event=>applyTheme(event.matches));else if(systemThemeMedia?.addListener)systemThemeMedia.addListener(event=>applyTheme(event.matches));addEventListener('storage',event=>{if(event.key==='theme')applyTheme(event.newValue==='dark')});addEventListener('message',event=>{if(event.data?.type==='theme'||event.data?.type==='setTheme')applyTheme(!!event.data.dark)});if(typeof BroadcastChannel!=='undefined'){const channel=new BroadcastChannel('legal-kb-theme');channel.onmessage=event=>applyTheme(event.data==='dark')}}catch(_){ }
-  const state={binding:null,columns:[],active:null,selected:new Map(),selectionAnchor:null,sortKey:'name',direction:'asc',showHidden:false,eventSource:null,poll:null,busy:false,clipboard:null,undoStack:[],redoStack:[],scrollPositions:new Map(),horizontalScroll:0,searchQuery:'',searchResults:[],searchTruncated:false,columnWidths:{},rename:null,archiveStatuses:{}};
+  const state={binding:null,columns:[],active:null,selected:new Map(),selectionAnchor:null,sortKey:'name',direction:'asc',showHidden:false,eventSource:null,poll:null,busy:false,clipboard:null,undoStack:[],redoStack:[],scrollPositions:new Map(),horizontalScroll:0,searchQuery:'',searchResults:[],searchTruncated:false,searchRequest:0,columnWidths:{},rename:null,archiveStatuses:{}};
   const icons={folder:`<svg class="icon-svg" viewBox="0 0 22 18" aria-hidden="true"><path d="M1.5 4.2c0-1 .8-1.7 1.7-1.7h5l1.7 2h8.9c1 0 1.7.8 1.7 1.7v8.6c0 1-.8 1.7-1.7 1.7H3.2c-1 0-1.7-.8-1.7-1.7z" fill="#52a9ff"/><path d="M2.2 6h17.6" stroke="#fff" stroke-opacity=".48"/></svg>`,file:`<svg class="icon-svg" viewBox="0 0 18 21" aria-hidden="true"><path d="M3 1h7l5 5v12.5A1.5 1.5 0 0113.5 20h-10A1.5 1.5 0 012 18.5v-16A1.5 1.5 0 013.5 1z" fill="#f4f4f5" stroke="#b8b8bd"/><path d="M10 1v5h5" fill="#fff" stroke="#b8b8bd"/></svg>`,link:`<svg class="icon-svg" viewBox="0 0 20 20"><path d="M7.5 12.5l5-5M6 15H4a3 3 0 010-6h3M14 5h2a3 3 0 010 6h-3" fill="none" stroke="#7c7c82" stroke-width="1.6" stroke-linecap="round"/></svg>`};
   const finderIconColorMap={red:'#ff3b30',orange:'#ff9500',blue:'#0a84ff',yellow:'#ffcc00',green:'#34c759',purple:'#af52de',gray:'#8e8e93'};
-  $('appIcon').innerHTML=icons.folder;$('caseTitle').textContent=suppliedTitle+' · 案件文件';$('caseTitle').title=$('caseTitle').textContent;
+  $('appIcon').innerHTML=icons.folder;$('caseTitle').textContent=suppliedTitle;$('caseTitle').title=$('caseTitle').textContent;
   function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
   function encodePath(v){return encodeURIComponent(String(v??'')).replace(/'/g,'%27')}
   async function api(url,options={}){const response=await fetch(url,options);const data=await response.json().catch(()=>({}));if(!response.ok){const detail=typeof data.detail==='object'?data.detail:({message:data.detail||data.message});const error=new Error(detail.message||`请求失败（${response.status}）`);error.detail=data.detail;error.status=response.status;throw error}return data}
@@ -235,21 +326,34 @@
   function columnWidth(path){const key=columnWidthKey(path);return clampColumnWidth(Object.prototype.hasOwnProperty.call(state.columnWidths,key)?state.columnWidths[key]:defaultColumnWidth())}
   function loadPreferences(){try{const saved=JSON.parse(localStorage.getItem(sortStorageKey())||'{}');state.sortKey=saved.key||'name';state.direction=saved.direction==='desc'?'desc':'asc';state.showHidden=!!saved.showHidden;state.columnWidths=saved.columnWidths&&typeof saved.columnWidths==='object'?Object.fromEntries(Object.entries(saved.columnWidths).map(([key,value])=>[key,clampColumnWidth(value)])):{} }catch(_){state.columnWidths={}}$('sortKey').value=state.sortKey;renderSortDirection();$('showHidden').checked=state.showHidden}
   function savePreferences(){localStorage.setItem(sortStorageKey(),JSON.stringify({key:state.sortKey,direction:state.direction,showHidden:state.showHidden,columnWidths:state.columnWidths}))}
-  function compareText(a,b){return String(a||'').localeCompare(String(b||''),'zh-CN',{numeric:true,sensitivity:'base'})}
+  const sortNames=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+  function compareText(a,b){return sortNames.compare(String(a||''),String(b||''))}
   function sorted(items){const dir=state.direction==='asc'?1:-1;return [...items].sort((a,b)=>{if(a.is_directory!==b.is_directory)return a.is_directory?-1:1;if(state.sortKey==='size'&&a.is_directory)return compareText(a.name,b.name);let av=a[state.sortKey],bv=b[state.sortKey];if(state.sortKey==='name'||state.sortKey==='kind')return compareText(av,bv)*dir;const am=av===null||av==='',bm=bv===null||bv==='';if(am!==bm)return am?1:-1;if(am&&bm)return compareText(a.name,b.name);const diff=(Number(av)||Date.parse(av)||0)-(Number(bv)||Date.parse(bv)||0);return (diff||compareText(a.name,b.name))*dir})}
   function formatSize(value){if(value==null)return'';const units=['B','KB','MB','GB','TB'];let n=Number(value),i=0;while(n>=1024&&i<units.length-1){n/=1024;i++}return`${n>=10||i===0?n.toFixed(0):n.toFixed(1)} ${units[i]}`}
-  function formatDate(value){if(!value)return'—';const d=new Date(value);return Number.isNaN(d.getTime())?'—':new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'}).format(d)}
+  const displayDate=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'});
+  function formatDate(value){if(!value)return'—';const d=new Date(value);return Number.isNaN(d.getTime())?'—':displayDate.format(d)}
   function itemMeta(item){if(state.sortKey==='size')return item.is_directory?'':formatSize(item.size);if(['last_opened_at','added_at','modified_at','created_at'].includes(state.sortKey))return formatDate(item[state.sortKey]);if(state.sortKey==='kind')return item.kind||'';return item.is_directory?'›':(item.extension?item.extension.slice(1).toUpperCase():'')}
   const finderTagColors=new Set(['red','orange','blue','yellow','green','purple','gray']);
   function finderTagHtml(tags){const list=Array.isArray(tags)?tags.map(tag=>({color:String(tag?.color||''),name:String(tag?.name||'')})).filter(tag=>finderTagColors.has(tag.color)):[];if(!list.length)return'';const label=list.map(tag=>tag.name).filter(Boolean).join('、');return`<span class="finder-tags"${label?` title="访达标签：${esc(label)}" aria-label="访达标签：${esc(label)}"`:''}>${list.map(tag=>`<span class="finder-tag-dot ${tag.color}" aria-hidden="true"></span>`).join('')}</span>`}
   const finderColorOptions=[{index:6,color:'red',label:'红色'},{index:7,color:'orange',label:'橙色'},{index:3,color:'blue',label:'蓝色'},{index:5,color:'yellow',label:'黄色'},{index:4,color:'green',label:'绿色'},{index:2,color:'purple',label:'紫色'},{index:1,color:'gray',label:'灰色'}];
-  function finderColorMenuHtml(folderPath){const targetCall=folderPath===undefined?'':`,decodeURIComponent('${encodePath(folderPath)}')`,label=folderPath===undefined?'设置颜色':'设置当前文件夹及全部内容颜色';return`<div class="menu-folder-label">${label}</div><div class="menu-color-group" role="group" aria-label="设置访达颜色">${finderColorOptions.map(option=>`<button type="button" class="menu-color-option" title="${option.label}" aria-label="设置为${option.label}" onclick="setFinderColor(${option.index}${targetCall})"><span class="finder-tag-dot ${option.color}" aria-hidden="true"></span></button>`).join('')}<button type="button" class="menu-color-option clear" title="移除颜色" aria-label="移除访达颜色" onclick="setFinderColor(null${targetCall})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>`}
+  function finderColorMenuHtml(folderPath){if(CaseDirectory.windows)return '';const targetCall=folderPath===undefined?'':`,decodeURIComponent('${encodePath(folderPath)}')`,label=folderPath===undefined?'设置颜色':'设置当前文件夹及全部内容颜色';return`<div class="menu-folder-label">${label}</div><div class="menu-color-group" role="group" aria-label="设置访达颜色">${finderColorOptions.map(option=>`<button type="button" class="menu-color-option" title="${option.label}" aria-label="设置为${option.label}" onclick="setFinderColor(${option.index}${targetCall})"><span class="finder-tag-dot ${option.color}" aria-hidden="true"></span></button>`).join('')}<button type="button" class="menu-color-option clear" title="移除颜色" aria-label="移除访达颜色" onclick="setFinderColor(null${targetCall})"><i class="apex-close-icon-sm" aria-hidden="true"></i></button></div>`}
   function scrollKey(path){return path||'__case_root__'}
-  function captureScrollPositions(){const columns=$('columns');if(columns)state.horizontalScroll=columns.scrollLeft;document.querySelectorAll('.column[data-column-path]').forEach(column=>{const list=column.querySelector('.column-list');if(list)state.scrollPositions.set(scrollKey(column.dataset.columnPath||''),list.scrollTop)})}
-  function applyScrollPositions(){document.querySelectorAll('.column[data-column-path]').forEach(column=>{const list=column.querySelector('.column-list'),saved=state.scrollPositions.get(scrollKey(column.dataset.columnPath||''));if(list&&Number.isFinite(saved))list.scrollTop=saved});const columns=$('columns');if(columns)columns.scrollLeft=state.horizontalScroll}
+  function captureScrollPositions(){const columns=$('columns');if(columns&&!columns.querySelector('.search-view'))state.horizontalScroll=columns.scrollLeft;document.querySelectorAll('.column[data-column-path]:not(.search-view)').forEach(column=>{const list=column.querySelector('.column-list');if(list)state.scrollPositions.set(scrollKey(column.dataset.columnPath||''),list.scrollTop)})}
+  function applyScrollPositions(){document.querySelectorAll('.column[data-column-path]:not(.search-view)').forEach(column=>{const list=column.querySelector('.column-list'),saved=state.scrollPositions.get(scrollKey(column.dataset.columnPath||''));if(list&&Number.isFinite(saved))list.scrollTop=saved});const columns=$('columns');if(columns)columns.scrollLeft=state.horizontalScroll}
   function restoreScrollPositions(){applyScrollPositions();requestAnimationFrame(applyScrollPositions)}
-  async function loadColumn(path,index=0,focusPath=''){captureScrollPositions();const data=await api(`/api/case-manager/cases/${caseId}/local-files/list?path=${encodeURIComponent(path||'')}&show_hidden=${state.showHidden?'true':'false'}`);state.workOutputNames=data.work_output_names||[data.work_output_name||state.binding?.subdirs?.ai_answer].filter(Boolean); if(!path)$('appIcon').innerHTML=finderFolderIcon(data.folder_finder_tags);state.columns=state.columns.slice(0,index);state.columns.push({path:data.path,folderFinderTags:data.folder_finder_tags||[],items:data.items||[]});renderColumns();if(focusPath){const row=document.querySelector(`[data-path="${CSS.escape(focusPath)}"]`);row?.scrollIntoView({block:'nearest'})}requestAnimationFrame(()=>{const columns=$('columns');if(columns)columns.scrollLeft=columns.scrollWidth})}
-  function renderColumns(){if(state.searchQuery)return renderSearchResults();captureScrollPositions();const host=$('workspace');host.innerHTML=`<div class="columns" id="columns">${state.columns.map((column,index)=>columnHtml(column,index)).join('')}</div>`;updateActions();restoreScrollPositions()}
+  function readColumn(path,signal) {
+    return api(`/api/case-manager/cases/${caseId}/local-files/list?path=${encodeURIComponent(path||'')}&show_hidden=${state.showHidden?'true':'false'}`, {signal,cache:'no-store'});
+  }
+  let navigationRequest = 0;
+  async function loadColumn(path,index=0,focusPath=''){
+    captureScrollPositions();
+    const previous=state.columns, request=++navigationRequest;
+    let data;
+    try {data=await readColumn(path)}
+    catch (error) {if(request===navigationRequest && previous===state.columns)throw error;return false}
+    if(request!==navigationRequest || previous!==state.columns)return false;
+    state.workOutputNames=data.work_output_names||[data.work_output_name||state.binding?.subdirs?.ai_answer].filter(Boolean); if(!path)$('appIcon').innerHTML=finderFolderIcon(data.folder_finder_tags);state.columns=state.columns.slice(0,index);state.columns.push({path:data.path,folderFinderTags:data.folder_finder_tags||[],items:data.items||[]});renderColumns();if(focusPath){const row=document.querySelector(`[data-path="${CSS.escape(focusPath)}"]`);row?.scrollIntoView({block:'nearest'})}requestAnimationFrame(()=>{const columns=$('columns');if(columns)columns.scrollLeft=columns.scrollWidth});return true}
+  function renderColumns(){if(state.searchQuery)return renderSearchResults();captureScrollPositions();if(!archivePicker)return CaseDirectory.render();const host=$('workspace');host.innerHTML=`<div class="columns" id="columns">${state.columns.map((column,index)=>columnHtml(column,index)).join('')}</div>`;updateActions();restoreScrollPositions()}
   function inWorkOutput(item){
     return state.workOutputNames?.some(name=>item.path===name||item.path.startsWith(name+'/'));
   }
@@ -320,16 +424,49 @@
   function visibleItems(items){return items.filter(item=>!isWorkflowOutput(item)&&(!hideAnalyzed||item.is_directory||!analyzedPaths.has(item.path)));}
   function columnHtml(column,index){const items=visibleItems(sorted(column.items));const rootName=state.binding?.real_path?.split('/').filter(Boolean).pop()||'案件文件夹',name=column.path?column.path.split('/').pop():rootName,fullPath=column.path?`${state.binding?.real_path||rootName}/${column.path}`:(state.binding?.real_path||rootName);return`<section class="column" data-column="${index}" data-column-path="${esc(column.path)}" style="--column-width:${columnWidth(column.path)}px"><header class="column-head" title="${esc(fullPath)}" oncontextmenu="openFolderContext(event,'${encodePath(column.path)}')"><span class="column-name">${esc(name)}${finderTagHtml(column.folderFinderTags)}</span><span>${items.length} 项</span></header><div class="column-list">${items.length?items.map(item=>rowHtml(item,index)).join(''):`<div class="empty"><span>${hideAnalyzed&&column.items.length?'没有未分析的文件':'此文件夹为空'}</span></div>`}</div><div class="column-resizer" data-column-path="${esc(column.path)}" title="拖动调整分栏宽度" role="separator" aria-orientation="vertical" aria-label="拖动调整分栏宽度"></div></section>`}
   function archiveStatusHtml(item){if(!archivePicker||item.is_directory)return'';const value=state.archiveStatuses[item.path];if(!value)return'';const label=value==='confirmed'?'已入卷':value==='excluded'?'不入卷':'待核对';return`<span class="archive-file-status ${esc(value)}">${label}</span>`}
-  function rowHtml(item,index){
-    if (archivePicker) return pickerRow(item, index);
-    const checked=state.selected.has(item.path),pathActive=state.columns[index+1]?.path===item.path,active=!workflowMultiple&&state.active?.path===item.path&&!pathActive,renaming=state.rename?.path===item.path,nameHtml=renaming?`<input class="inline-rename-input" data-inline-rename="1" value="${esc(item.name)}" maxlength="240" aria-label="重命名 ${esc(item.name)}" onclick="event.stopPropagation()" ondblclick="event.stopPropagation()" onkeydown="handleInlineRenameKey(event)">`:`<span class="file-name">${esc(item.name)}</span>`,encodedPath=encodePath(item.path);return`<div class="file-row ${checked?'checked':''} ${pathActive?'path-active':''} ${active?'active':''} ${renaming?'renaming':''}" draggable="${archivePicker||renaming?'false':'true'}" data-path="${esc(item.path)}" data-index="${index}" data-dir="${item.is_directory?'1':'0'}" title="${esc(item.name)}" onclick="selectItem(event,${index},'${encodedPath}')" ondblclick="openItem('${encodedPath}')" oncontextmenu="openContext(event,${index},'${encodedPath}')" ondragstart="dragStart(event,'${encodedPath}')" ondragover="dragOver(event)" ondragleave="this.classList.remove('drop-target')" ondrop="dropItem(event,'${encodedPath}',${item.is_directory?'true':'false'})">${item.is_symlink?icons.link:(item.is_directory?finderFolderIcon(item.finder_tags):icons.file)}${nameHtml}<span class="file-meta">${finderTagHtml(item.finder_tags)}${item.is_directory?'<span class="chevron">›</span>':esc(itemMeta(item))}</span></div>`}
+  function rowHtml(item,index){return pickerRow(item,index)}
   function findItem(index,path){return state.columns[index]?.items.find(item=>item.path===path)}
-  function searchRowHtml(item){
-    if (archivePicker) return pickerRow(item, -1);
-    const active=!workflowMultiple&&state.active?.path===item.path,checked=state.selected.has(item.path),renaming=state.rename?.path===item.path,nameHtml=renaming?`<input class="inline-rename-input" data-inline-rename="1" value="${esc(item.name)}" maxlength="240" aria-label="重命名 ${esc(item.name)}" onclick="event.stopPropagation()" ondblclick="event.stopPropagation()" onkeydown="handleInlineRenameKey(event)">`:`<span class="search-row-name">${esc(item.name)}</span>`,encodedPath=encodePath(item.path);return`<div class="search-row ${checked?'checked':''} ${active?'active':''} ${renaming?'renaming':''}" data-path="${esc(item.path)}" title="${esc(item.path)}" onclick="selectSearchResult(event,'${encodedPath}')" ondblclick="openSearchResult('${encodedPath}')" oncontextmenu="openContext(event,-1,'${encodedPath}')">${item.is_symlink?icons.link:(item.is_directory?finderFolderIcon(item.finder_tags):icons.file)}<span class="search-row-copy">${nameHtml}<span class="search-row-path">${esc(parentPath(item.path)||'案件根目录')}</span></span><span class="search-row-kind">${finderTagHtml(item.finder_tags)}<span>${esc(item.kind||'')}</span></span></div>`}
-  function renderSearchResults(){const host=$('workspace');const results=visibleItems(state.searchResults),total=results.length;host.innerHTML=`<div class="search-view"><header class="search-head"><span>“${esc(state.searchQuery)}” · ${total} 个结果${state.searchTruncated?'（仅显示前 200 项）':''}</span><span>${$('fuzzySearch').checked?'模糊搜索':'名称包含'}</span></header><div class="search-list">${total?results.map(searchRowHtml).join(''):'<div class="empty"><span><strong>没有找到匹配项目</strong>请调整关键词或开启模糊搜索</span></div>'}</div></div>`;updateActions()}
-  async function performSearch(resetSelection=false){const query=$('fileSearch').value.trim(),queryChanged=query!==state.searchQuery;state.searchQuery=query;if(!query){state.searchResults=[];state.searchTruncated=false;state.active=null;if(!workflowMultiple)state.selected.clear();state.selectionAnchor=null;renderColumns();return}try{const result=await api(`/api/case-manager/cases/${caseId}/local-files/search?q=${encodeURIComponent(query)}&fuzzy=${$('fuzzySearch').checked?'true':'false'}&show_hidden=${state.showHidden?'true':'false'}`);if(query!==$('fileSearch').value.trim())return;state.searchResults=result.items||[];state.searchTruncated=!!result.truncated;if(queryChanged||resetSelection){state.active=null;if(!workflowMultiple)state.selected.clear();state.selectionAnchor=null}else if(!workflowMultiple){const available=new Set(state.searchResults.map(item=>item.path));for(const path of state.selected.keys())if(!available.has(path))state.selected.delete(path);if(state.active&&!available.has(state.active.path))state.active=null}renderSearchResults()}catch(e){notify(e.message)}}
-  function scheduleSearch(){clearTimeout(scheduleSearch.timer);scheduleSearch.timer=setTimeout(performSearch,280)}
+  function searchRowHtml(item){return pickerRow(item,-1)}
+  function renderSearchResults(){if(!archivePicker)return CaseDirectory.render();const host=$('workspace');const results=visibleItems(state.searchResults),total=results.length;host.innerHTML=`<div class="search-view"><header class="search-head"><span>“${esc(state.searchQuery)}” · ${total} 个结果${state.searchTruncated?'（仅显示前 200 项）':''}</span><span>${$('fuzzySearch').checked?'模糊搜索':'名称包含'}</span></header><div class="search-list">${total?results.map(searchRowHtml).join(''):'<div class="empty"><span><strong>没有找到匹配项目</strong>请调整关键词或开启模糊搜索</span></div>'}</div></div>`;updateActions()}
+  async function performSearch(resetSelection=false){
+    const request=++state.searchRequest,query=$('fileSearch').value.trim(),queryChanged=query!==state.searchQuery;
+    const current=()=>request===state.searchRequest && query===$('fileSearch').value.trim();
+    function reset(){
+      state.searchResults=[];
+      state.searchTruncated=false;
+      state.active=state.selectionAnchor=null;
+      if(!workflowMultiple)state.selected.clear();
+    }
+    state.searchQuery=query;
+    state.searchMessage='';
+    if(!query){reset();renderColumns();return}
+    if(!archivePicker && (queryChanged||resetSelection)){
+      reset();
+      state.searchMessage='正在搜索…';
+      renderSearchResults();
+    }
+    try{
+      const result=await api(`/api/case-manager/cases/${caseId}/local-files/search?q=${encodeURIComponent(query)}&fuzzy=${$('fuzzySearch').checked?'true':'false'}&show_hidden=${state.showHidden?'true':'false'}`);
+      if(!current())return;
+      if(queryChanged||resetSelection)reset();
+      state.searchMessage='';
+      state.searchResults=result.items||[];
+      state.searchTruncated=!!result.truncated;
+      if(!workflowMultiple){
+        const available=new Set(state.searchResults.map(item=>item.path));
+        for(const path of state.selected.keys())if(!available.has(path))state.selected.delete(path);
+        if(state.active&&!available.has(state.active.path))state.active=null;
+      }
+      renderSearchResults();
+    }catch(e){
+      if(!current())return;
+      reset();
+      state.searchMessage='搜索失败，请重新搜索';
+      renderSearchResults();
+      notify(e.message);
+    }
+  }
+  function scheduleSearch(){navigationRequest++;clearTimeout(scheduleSearch.timer);scheduleSearch.timer=setTimeout(performSearch,280)}
   function selectWithModifiers(event,item,items,scope){
     if(workflowSingle){
       state.selected.clear();
@@ -358,9 +495,9 @@
     }
     state.active=workflowMultiple||state.selected.has(item.path)?item:([...state.selected.values()].pop()||null);
   }
-  window.selectSearchResult=function(event,encoded){if(document.activeElement===$('fileSearch'))$('fileSearch').blur();const path=decodeURIComponent(encoded),item=state.searchResults.find(entry=>entry.path===path);if(!item)return;if((workflowMultiple||workflowSingle)&&item.is_directory)return revealSearchResult(path);selectWithModifiers(event,item,visibleItems(state.searchResults),'search');syncSelectionClasses()}
+  window.selectSearchResult=function(event,encoded){if(document.activeElement===$('fileSearch'))$('fileSearch').blur();const path=decodeURIComponent(encoded),item=state.searchResults.find(entry=>entry.path===path);if(!item)return;if((workflowMultiple||workflowSingle)&&item.is_directory)return revealSearchResult(path);selectWithModifiers(event,item,visibleItems(archivePicker?state.searchResults:sorted(state.searchResults)),'search');syncSelectionClasses()}
   window.openSearchResult=function(encoded){const path=decodeURIComponent(encoded),item=state.searchResults.find(entry=>entry.path===path);if(!item)return;if(item.is_directory)return revealSearchResult(path);openItem(encoded)}
-  async function revealSearchResult(path){const item=state.searchResults.find(entry=>entry.path===path);if(!item)return;state.searchQuery='';state.searchResults=[];$('fileSearch').value='';state.columns=[];if(!workflowMultiple)state.selected.clear();state.active=null;state.selectionAnchor=null;await loadColumn('',0);const folderPath=item.is_directory?item.path:parentPath(item.path);let current='';for(const part of folderPath.split('/').filter(Boolean)){current=current?`${current}/${part}`:part;const parentIndex=state.columns.length-1;const folder=state.columns[parentIndex]?.items.find(entry=>entry.path===current);if(folder)state.active=folder;await loadColumn(current,parentIndex+1)}if(!item.is_directory){const visible=state.columns.at(-1)?.items.find(entry=>entry.path===item.path);if(visible){state.active=visible;state.selected.set(visible.path,visible);renderColumns();requestAnimationFrame(()=>document.querySelector(`[data-path="${CSS.escape(visible.path)}"]`)?.scrollIntoView({block:'nearest'}))}}}
+  async function revealSearchResult(path,forRename=false){const item=forRename?state.selected.get(path):state.searchResults.find(entry=>entry.path===path);if(!item)return;state.searchRequest++;state.searchQuery='';state.searchResults=[];$('fileSearch').value='';state.columns=[];if(!workflowMultiple)state.selected.clear();state.active=null;state.selectionAnchor=null;if(!await loadColumn('',0))return;const folderPath=item.is_directory&&!forRename?item.path:parentPath(item.path);let current='';for(const part of folderPath.split('/').filter(Boolean)){current=current?`${current}/${part}`:part;const parentIndex=state.columns.length-1;const folder=state.columns[parentIndex]?.items.find(entry=>entry.path===current);if(folder && archivePicker)state.active=folder;if(!await loadColumn(current,parentIndex+1))return}if(!item.is_directory||forRename){const visible=state.columns.at(-1)?.items.find(entry=>entry.path===item.path);if(visible){state.active=visible;state.selected.set(visible.path,visible);renderColumns();if(!archivePicker)CaseDirectory.reveal(visible.path);requestAnimationFrame(()=>document.querySelector(`[data-path="${CSS.escape(visible.path)}"]`)?.scrollIntoView({block:'nearest'}))}}}
   window.selectItem=async function(event,index,encoded){if(document.activeElement===$('fileSearch'))$('fileSearch').blur();const path=decodeURIComponent(encoded),item=findItem(index,path);if(!item)return;
     if((workflowMultiple||workflowSingle)&&item.is_directory){
       state.active=item;state.selectionAnchor=null;
@@ -373,11 +510,48 @@
       }catch(error){notify(error.message);}
       return;
     }
-    const items=visibleItems(sorted(state.columns[index]?.items||[])),scope=`column:${state.columns[index]?.path||''}`;selectWithModifiers(event,item,items,scope);if(!workflowMultiple&&(item.is_directory||(!event.metaKey&&!event.ctrlKey&&!event.shiftKey))){state.columns=state.columns.slice(0,index+1);document.querySelectorAll('.column[data-column]').forEach(column=>{if(Number(column.dataset.column)>index)column.remove()})}syncSelectionClasses();if(item.is_directory)await loadColumn(item.path,index+1)}
-  window.openItem=async function(encoded){const path=decodeURIComponent(encoded),item=state.columns.flatMap(c=>c.items).find(x=>x.path===path)||(state.active?.path===path?state.active:null);if(archivePicker&&item&&!item.is_directory){state.active=item;return previewActive()}if(item?.is_directory){if(state.searchQuery)return revealSearchResult(path);const index=state.columns.findIndex(c=>c.items.some(x=>x.path===path));return loadColumn(path,index+1)}try{await api(`/api/case-manager/cases/${caseId}/local-files/open`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})});setTimeout(refreshColumns,700)}catch(e){notify(e.message)}}
+    const items=visibleItems(sorted(state.columns[index]?.items||[])),scope=`column:${state.columns[index]?.path||''}`;selectWithModifiers(event,item,items,scope);if(!workflowMultiple&&(item.is_directory||(!event.metaKey&&!event.ctrlKey&&!event.shiftKey))){state.columns=state.columns.slice(0,index+1);if(!archivePicker)CaseDirectory.trim(index);else document.querySelectorAll('.column[data-column]').forEach(column=>{if(Number(column.dataset.column)>index)column.remove()})}syncSelectionClasses();if(item.is_directory)try{await loadColumn(item.path,index+1)}catch(e){notify(e.message)}}
+  window.openItem=async function(encoded){const path=decodeURIComponent(encoded),item=state.columns.flatMap(c=>c.items).find(x=>x.path===path)||state.searchResults.find(x=>x.path===path)||(state.active?.path===path?state.active:null);if(archivePicker&&item&&!item.is_directory){state.active=item;return previewActive()}if(item?.is_directory){if(state.searchQuery)return revealSearchResult(path);const index=state.columns.findIndex(c=>c.items.some(x=>x.path===path));return loadColumn(path,index+1)}try{await api(`/api/case-manager/cases/${caseId}/local-files/open`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})});setTimeout(refreshColumns,700)}catch(e){notify(e.message)}}
   window.revealInFinder=async function(encoded){const path=encoded?decodeURIComponent(encoded):(state.active?.path||selectedItems()[0]?.path);if(!path)return notify('请先选择文件或文件夹');try{await api(`/api/case-manager/cases/${caseId}/local-files/reveal`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})})}catch(e){notify(e.message)}}
-  function closePreview(){$('previewMask').classList.remove('show');$('previewMask').setAttribute('aria-hidden','true');$('previewBody').replaceChildren()}
-  async function previewActive(){if($('previewMask').classList.contains('show'))return closePreview();const item=state.active||selectedItems()[0];if(!item)return notify('请先选择要预览的文件或文件夹');$('previewTitle').textContent=item.name;$('previewBody').innerHTML='<div class="preview-unsupported">正在生成预览…</div>';$('previewMask').classList.add('show');$('previewMask').setAttribute('aria-hidden','false');try{const result=await api(`/api/case-manager/cases/${caseId}/local-files/preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:item.path})});$('previewTitle').textContent=result.name||item.name;if(result.preview_kind==='pdf')$('previewBody').innerHTML=`<iframe src="${esc(result.url)}#toolbar=0" title="${esc(result.name)}"></iframe>`;else if(result.preview_kind==='html_url')$('previewBody').innerHTML=`<iframe src="${esc(result.url)}" title="${esc(result.name)}"></iframe>`;else if(result.preview_kind==='image')$('previewBody').innerHTML=`<img src="${esc(result.url)}" alt="${esc(result.name)}">`;else if(result.preview_kind==='thumbnail')$('previewBody').innerHTML=`<img src="${result.data_url}" alt="${esc(result.name)}">`;else if(result.preview_kind==='html'){const frame=document.createElement('iframe');frame.title=result.name||item.name;frame.sandbox='allow-same-origin';$('previewBody').replaceChildren(frame);frame.srcdoc=result.content||''}else if(result.preview_kind==='text')$('previewBody').innerHTML=`<pre class="preview-text">${esc(result.content)}${result.truncated?'\n\n— 预览已截取前 2 MB —':''}</pre>`;else if(result.preview_kind==='folder')$('previewBody').innerHTML=`<div class="preview-folder">${icons.folder}<strong>${esc(result.name)}</strong><span>文件夹 · ${Number(result.item_count||0)} 项</span><span>修改日期 ${esc(formatDate(result.modified_at))}</span></div>`;else $('previewBody').innerHTML='<div class="preview-unsupported"><strong>暂时无法生成此文件的页面内预览</strong><br>仍可使用“打开”按钮调用默认应用。</div>'}catch(e){closePreview();notify(e.message)}}
+  let previewRequest, previewReturn;
+  function closePreview(){
+    previewRequest?.abort();
+    previewRequest=null;
+    $('previewMask').classList.remove('show');
+    $('previewMask').setAttribute('aria-hidden','true');
+    $('previewBody').replaceChildren();
+    previewReturn?.focus?.({preventScroll:true});
+    previewReturn=null;
+  }
+  async function previewActive(){
+    if($('previewMask').classList.contains('show'))return closePreview();
+    const item=state.active||selectedItems()[0];
+    if(!item)return notify('请先选择要预览的文件或文件夹');
+    previewReturn=document.activeElement;
+    const request=previewRequest=new AbortController();
+    $('previewTitle').textContent=item.name;
+    $('previewBody').innerHTML='<div class="preview-unsupported">正在生成预览…</div>';
+    $('previewMask').classList.add('show');
+    $('previewMask').setAttribute('aria-hidden','false');
+    $('previewClose').focus();
+    try{
+      const result=await api('/api/case-manager/cases/'+caseId+'/local-files/preview',
+        {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:item.path}),signal:request.signal});
+      if(previewRequest!==request)return;
+      $('previewTitle').textContent=result.name||item.name;
+      renderFilePreview($('previewBody'),result,item);
+    }catch(e){if(previewRequest===request){closePreview();notify(e.message)}}
+  }
+  function renderFilePreview(host,result,item){
+    if(result.preview_kind==='pdf')host.innerHTML=`<iframe src="${esc(result.url)}#toolbar=0" title="${esc(result.name)}"></iframe>`;
+    else if(result.preview_kind==='html_url')host.innerHTML=`<iframe src="${esc(result.url)}" title="${esc(result.name)}"></iframe>`;
+    else if(result.preview_kind==='image')host.innerHTML=`<img src="${esc(result.url)}" alt="${esc(result.name)}">`;
+    else if(result.preview_kind==='thumbnail')host.innerHTML=`<img src="${esc(result.data_url)}" alt="${esc(result.name)}">`;
+    else if(result.preview_kind==='html'){const frame=document.createElement('iframe');frame.title=result.name||item.name;frame.sandbox='allow-same-origin';host.replaceChildren(frame);frame.srcdoc=result.content||''}
+    else if(result.preview_kind==='text')host.innerHTML=`<pre class="preview-text">${esc(result.content)}${result.truncated?'\n\n— 预览已截取前 2 MB —':''}</pre>`;
+    else if(result.preview_kind==='folder')host.innerHTML=`<div class="preview-folder">${icons.folder}<strong>${esc(result.name)}</strong><span>文件夹 · ${Number(result.item_count||0)} 项</span><span>修改日期 ${esc(formatDate(result.modified_at))}</span></div>`;
+    else host.innerHTML='<div class="preview-unsupported"><strong>暂时无法生成此文件的页面内预览</strong><br>仍可使用“打开”按钮调用默认应用。</div>'
+  }
   function selectedItems(){const selected=[...state.selected.values()];return selected.length?selected:(state.active?[state.active]:[])}
   function selectedFactDocument(){
     if (archivePicker || !window.frameElement?.classList.contains('case-files-frame') ||
@@ -392,6 +566,7 @@
   function itemFullPath(item){return item?.path?absolutePath(item.path):(state.binding?.real_path||'')}
   function updateActions(){const files=archivePicker?[...state.selected.values()].filter(archiveItemSelectable):selectedItems(),one=files.length===1,multiple=files.length>1,statusbar=document.querySelector('.statusbar'),selectionSummary=$('selectionSummary'),pathSummaryEl=$('pathSummary');
     $('checkDocumentBtn').hidden = !selectedFactDocument();
+    if (!archivePicker) return CaseDirectory.update(files);
     if (timelineSelection) {
       ApexFilePicker.sync($('workspace'));
       $('backBtn').disabled = !state.searchQuery && state.columns.length <= 1;
@@ -404,41 +579,90 @@
       if (count.textContent !== text) count.textContent = text;
       $('archiveAssignBtn').disabled = !files.length;
     }
-    $('openBtn').disabled=!one;$('renameBtn').disabled=!one;$('moveBtn').disabled=!files.length;$('trashBtn').disabled=!files.length;$('askBtn').disabled=!files.some(x=>x.is_directory||x.ai_supported);$('backBtn').disabled=!state.searchQuery&&state.columns.length<=1;const names=files.map(x=>x.name),paths=files.map(itemFullPath).filter(Boolean);if(multiple){selectionSummary.innerHTML=`<span class="selection-label">已选择 ${files.length} 项</span><span class="selection-names">${esc(names.join('、'))}</span>`;pathSummaryEl.innerHTML=`<span class="path-label">完整路径</span><span class="path-list">${esc(paths.join('\n'))}</span>`}else{selectionSummary.textContent=files.length?`已选择 ${files.length} 项 · ${names[0]||''}`:(workflowFoldersOnly?'勾选文件夹，点击名称展开':workflowSingle?'选择一份文件，双击预览':workflowPicker?'勾选材料，双击或按空格预览':archivePicker?'勾选文件后选择归档类型，双击预览':'拖动框选；Shift 连选；Command 跨目录多选；⌘C/⌘V 与访达互传文件；右键文件夹标题可递归设置颜色');const pathSummary=paths[0]||(state.searchQuery?(state.active?.path||`正在搜索：${state.searchQuery}`):absolutePath(state.columns.at(-1)?.path||''));pathSummaryEl.textContent=pathSummary;pathSummaryEl.title=pathSummary}statusbar?.classList.toggle('multiple-selection',multiple);pathSummaryEl.title=paths.join('\n')}
-  async function refreshColumns(){if(!state.binding?.bound||state.rename)return;const paths=state.columns.map(c=>c.path);for(let i=0;i<paths.length;i++){try{const data=await api(`/api/case-manager/cases/${caseId}/local-files/list?path=${encodeURIComponent(paths[i])}&show_hidden=${state.showHidden?'true':'false'}`);state.workOutputNames=data.work_output_names||[data.work_output_name||state.binding?.subdirs?.ai_answer].filter(Boolean);state.columns[i]={path:data.path,folderFinderTags:data.folder_finder_tags||[],items:data.items||[]}}catch(_){state.columns=state.columns.slice(0,i);break}}for(const [path] of state.selected){
-      const parent=state.columns.find(column=>column.path===parentPath(path));
+    $('openBtn').disabled=!one;$('renameBtn').disabled=!one;$('moveBtn').disabled=!files.length;$('trashBtn').disabled=!files.length;$('askBtn').disabled=!files.some(x=>x.is_directory||x.ai_supported);$('backBtn').disabled=!state.searchQuery&&state.columns.length<=1;const names=files.map(x=>x.name),paths=files.map(itemFullPath).filter(Boolean);if(multiple){selectionSummary.innerHTML=`<span class="selection-label">已选择 ${files.length} 项</span><span class="selection-names">${esc(names.join('、'))}</span>`;pathSummaryEl.innerHTML=`<span class="path-label">完整路径</span><span class="path-list">${esc(paths.join('\n'))}</span>`}else{selectionSummary.textContent=files.length?`已选择 ${files.length} 项 · ${names[0]||''}`:(workflowFoldersOnly?'勾选文件夹，点击名称展开':workflowSingle?'选择一份文件，双击预览':workflowPicker?'勾选材料，双击或按空格预览':'勾选文件后选择归档类型，双击预览');const pathSummary=paths[0]||(state.searchQuery?(state.active?.path||`正在搜索：${state.searchQuery}`):absolutePath(state.columns.at(-1)?.path||''));pathSummaryEl.textContent=pathSummary;pathSummaryEl.title=pathSummary}statusbar?.classList.toggle('multiple-selection',multiple);pathSummaryEl.title=paths.join('\n')}
+  async function refreshColumns(){if(!state.binding?.bound||state.rename||document.body.classList.contains('organizer-route')||CaseDirectory.dragging()||document.documentElement.classList.contains('cfv-active'))return;const previous=state.columns,paths=previous.map(c=>c.path);for(let i=0;i<paths.length;i++){try{const data=await readColumn(paths[i]);if(previous!==state.columns)return;state.workOutputNames=data.work_output_names||[data.work_output_name||state.binding?.subdirs?.ai_answer].filter(Boolean);state.columns[i]={path:data.path,folderFinderTags:data.folder_finder_tags||[],items:data.items||[]}}catch(error){
+      if(previous!==state.columns)return;
+      if(!i&&!archivePicker){connectionFailed(error);return}
+      state.columns=state.columns.slice(0,i);break
+    }}
+    // Explicit checks can belong to folders no longer visible in the columns.
+    // Read each closed parent just once, and discard stale selections.
+    const parents=new Map(state.columns.map(column=>[column.path,column]));
+    if(!archivePicker && !state.searchQuery){
+      const columns=state.columns;
+      for(const parent of new Set([...state.selected.keys()].map(parentPath))){
+        if(parents.has(parent))continue;
+        try{parents.set(parent,await readColumn(parent))}
+        catch(error){notify(error.message)}
+        if(columns!==state.columns||state.searchQuery)return;
+      }
+    }
+    for(const [path] of state.selected){
+      const parent=parents.get(parentPath(path));
       const found=parent?.items.some(item=>item.path===path)||state.searchResults.some(item=>item.path===path);
       if(!timelineSelection&&!found&&(!workflowMultiple||parent))state.selected.delete(path);
+      else if(!archivePicker && found && parent){
+        const latest=parent.items.find(item=>item.path===path);
+        if(latest){state.selected.set(path,latest);if(state.active?.path===path)state.active=latest}
+      }
     }
+    if(!archivePicker && state.active && !state.selected.has(state.active.path)) state.active = [...state.selected.values()].at(-1)||null;
     if(workflowMultiple)notifyArchiveSelection();
     if(state.searchQuery)return performSearch();renderColumns()}
   function parentPath(path){const parts=String(path||'').split('/');parts.pop();return parts.join('/')}
   function pushHistory(action){state.undoStack.push(action);if(state.undoStack.length>50)state.undoStack.shift();state.redoStack=[]}
-  async function performMove(paths,target,record=true){const result=await api(`/api/case-manager/cases/${caseId}/local-files/move`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths,target_directory:target})});if(record)pushHistory({type:'move',items:result.items||[]});return result}
-  async function performCopy(paths,target,record=true){const result=await api(`/api/case-manager/cases/${caseId}/local-files/copy`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths,target_directory:target})});if(record)pushHistory({type:'copy',sources:[...paths],target,created:(result.items||[]).map(item=>item.path)});return result}
+  function checkTargetNames(paths){
+    const names=paths.map(path=>path.split('/').pop().normalize('NFC').toLowerCase());
+    if(new Set(names).size!==names.length)throw new Error('选中项中有同名文件，请先改名或分开粘贴');
+  }
+  async function performMove(paths,target,record=true){checkTargetNames(paths);const result=await api(`/api/case-manager/cases/${caseId}/local-files/move`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths,target_directory:target})});if(record)pushHistory({type:'move',items:result.items||[]});return result}
+  async function performCopy(paths,target,record=true){checkTargetNames(paths);const result=await api(`/api/case-manager/cases/${caseId}/local-files/copy`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths,target_directory:target})});if(record)pushHistory({type:'copy',sources:[...paths],target,created:(result.items||[]).map(item=>item.path)});return result}
   async function moveMappings(items,direction){const groups=new Map();for(const item of items){const source=direction==='undo'?item.path:item.old_path;const target=parentPath(direction==='undo'?item.old_path:item.path);if(!groups.has(target))groups.set(target,[]);groups.get(target).push(source)}for(const [target,paths] of groups)await performMove(paths,target,false)}
   async function undoAction(){if(state.busy)return;const action=state.undoStack.pop();if(!action)return notify('没有可撤销的操作');state.busy=true;try{if(action.type==='rename'){await api(`/api/case-manager/cases/${caseId}/local-files/rename`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:action.path,new_name:action.oldName})})}else if(action.type==='move'){await moveMappings(action.items,'undo')}else if(action.type==='copy'){await api(`/api/case-manager/cases/${caseId}/local-files/trash`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths:action.created,confirmed:true})})}state.redoStack.push(action);state.selected.clear();await refreshColumns();notify('已撤销')}catch(e){state.undoStack.push(action);notify(e.message)}finally{state.busy=false}}
   async function redoAction(){if(state.busy)return;const action=state.redoStack.pop();if(!action)return notify('没有可重做的操作');state.busy=true;try{if(action.type==='rename'){const result=await api(`/api/case-manager/cases/${caseId}/local-files/rename`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:action.oldPath,new_name:action.newName})});action.path=result.path}else if(action.type==='move'){await moveMappings(action.items,'redo')}else if(action.type==='copy'){const result=await performCopy(action.sources,action.target,false);action.created=(result.items||[]).map(item=>item.path)}state.undoStack.push(action);state.selected.clear();await refreshColumns();notify('已重做')}catch(e){state.redoStack.push(action);notify(e.message)}finally{state.busy=false}}
   function copySelection(mode='copy'){const items=selectedItems();if(!items.length)return notify('请先选择文件或文件夹');state.clipboard={mode,paths:items.map(item=>item.path),names:items.map(item=>item.name)};if(mode==='copy'){nativeClipboard('writeFiles',{paths:items.map(item=>absolutePath(item.path))}).catch(()=>{})}notify(mode==='cut'?`已剪切 ${items.length} 项`:`已复制 ${items.length} 项`)}
 
-  function absolutePath(relative){const base=state.binding?.real_path||'';return base?base.replace(/\/+$/,'')+'/'+relative:relative}
+  function absolutePath(relative){
+    const base=state.binding?.real_path||'';
+    if(!base||!relative)return base||relative;
+    const sep=base.includes('\\')?'\\':'/';
+    return base.replace(/[\\/]+$/,'')+sep+relative.split('/').join(sep);
+  }
 
   function isNativeShell(){return !!(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.clipboard)}
   function nativeClipboard(action,payload={},timeoutMs=2500){return new Promise((resolve,reject)=>{if(!isNativeShell()){reject(new Error('当前环境不支持系统剪贴板'));return}const requestId='cfclip'+Date.now()+Math.floor(Math.random()*1e6);let settled=false,timer=null;const finish=(callback,value)=>{if(settled)return;settled=true;clearTimeout(timer);if(window.__cfClipboardReply===onReply)window.__cfClipboardReply=null;callback(value)};const onReply=(replyId,replyPayload)=>{if(replyId===requestId)finish(resolve,replyPayload||{})};window.__cfClipboardReply=onReply;window.webkit.messageHandlers.clipboard.postMessage({action,requestId,...payload});timer=setTimeout(()=>finish(reject,new Error('系统剪贴板响应超时')),timeoutMs)})}
   addEventListener('message',event=>{if(!event.data||event.data.type!=='cfClipboardReply')return;if(typeof window.__cfClipboardReply==='function')window.__cfClipboardReply(event.data.requestId,event.data.payload)})
 
   async function pasteSelection(targetOverride){if(state.busy)return;if(state.searchQuery)return notify('请先退出搜索，再选择粘贴位置');const target=typeof targetOverride==='string'?targetOverride:(state.columns.at(-1)?.path||'');const clipboard=state.clipboard;state.busy=true;try{if(clipboard?.paths?.length){if(clipboard.mode==='cut'){await performMove(clipboard.paths,target,true);state.clipboard=null;notify('已移动到当前文件夹')}else{await performCopy(clipboard.paths,target,true);notify('已粘贴到当前文件夹')}}else{let external=[];try{const result=await nativeClipboard('readFiles');external=result.paths||[]}catch(_){ }if(!external.length){notify('剪贴板中没有案件文件');return}await api(`/api/case-manager/cases/${caseId}/local-files/paste-external`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths:external,target_directory:target})});notify(`已从访达粘贴 ${external.length} 项`)}state.selected.clear();await refreshColumns()}catch(e){notify(e.message)}finally{state.busy=false}}
-  function showDialog({title,text='',body='',confirm='确认',danger=false,onConfirm}){$('dialogTitle').textContent=title;$('dialogText').textContent=text;$('dialogBody').innerHTML=body;$('dialogConfirm').textContent=confirm;$('dialogConfirm').className=`btn ${danger?'danger':'primary'}`;$('dialogMask').classList.add('show');$('dialogConfirm').onclick=async()=>{try{await onConfirm?.();closeDialog()}catch(e){notify(e.message)}}}
-  function closeDialog(){$('dialogMask').classList.remove('show')}
+  function showDialog({title,text='',body='',confirm='确认',danger=false,onConfirm}){
+    showDialog.prior=document.activeElement;
+    $('dialogConfirm').disabled=$('dialogCancel').disabled=false;$('dialogTitle').textContent=title;$('dialogText').textContent=text;$('dialogBody').innerHTML=body;$('dialogConfirm').textContent=confirm;$('dialogConfirm').className=`btn ${danger?'danger':'primary'}`;$('dialogMask').classList.add('show');$('dialogConfirm').onclick=async()=>{
+      if($('dialogConfirm').disabled)return;
+      $('dialogConfirm').disabled=$('dialogCancel').disabled=true;
+      try{await onConfirm?.();$('dialogCancel').disabled=false;closeDialog()}
+      catch(e){notify(e.message)}
+      finally{$('dialogCancel').disabled=$('dialogConfirm').disabled=false}
+    };
+    $('dialogCancel').focus({preventScroll:true});
+  }
+  function closeDialog(){if($('dialogCancel').disabled)return;$('dialogMask').classList.remove('show');window.StellaFileViews?.editorClosed();if(!document.documentElement.classList.contains('cfv-active')){CaseDirectory.closeMove();showDialog.prior?.focus?.({preventScroll:true})}}
   $('dialogCancel').onclick=closeDialog;$('dialogMask').onclick=e=>{if(e.target===$('dialogMask'))closeDialog()}
   $('previewClose').onclick=closePreview;$('previewMask').onclick=event=>{if(event.target===$('previewMask'))closePreview()}
-  function beginInlineRename(){const items=selectedItems();if(items.length!==1)return notify('请先选择一个文件或文件夹');const item=items[0];if(state.rename?.path===item.path){document.querySelector('[data-inline-rename]')?.focus();return}state.rename={path:item.path,name:item.name,isDirectory:!!item.is_directory};renderColumns();const input=document.querySelector('[data-inline-rename]');if(!input)return;input.focus();const extensionIndex=state.rename.isDirectory?-1:item.name.lastIndexOf('.');const selectionEnd=extensionIndex>0?extensionIndex:item.name.length;input.setSelectionRange(0,selectionEnd)}
+  async function beginInlineRename(){
+    const items=selectedItems();
+    if(items.length!==1)return notify('请先选择一个文件或文件夹');
+    const item=items[0];
+    if(!state.searchQuery && !state.columns.some(column=>column.path===parentPath(item.path))){
+      try{await revealSearchResult(item.path,true)}catch(error){notify(error.message);return}
+      if(state.selected.size!==1||!state.selected.has(item.path))return notify('找不到所选项目，请重新选择');
+    }
+    state.rename={path:item.path,name:item.name,isDirectory:!!item.is_directory};renderColumns();const input=document.querySelector('[data-inline-rename]');if(!input){state.rename=null;notify('找不到所选项目，请重新选择');return}input.focus();const extensionIndex=state.rename.isDirectory?-1:item.name.lastIndexOf('.');const selectionEnd=extensionIndex>0?extensionIndex:item.name.length;input.setSelectionRange(0,selectionEnd)}
   function cancelInlineRename(){if(!state.rename)return;state.rename=null;renderColumns()}
   function handleInlineRenameKey(event){if(event.isComposing)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancelInlineRename()}else if(event.key==='Enter'){event.preventDefault();event.stopPropagation();commitInlineRename()}}
   async function commitInlineRename(){const rename=state.rename,input=document.querySelector('[data-inline-rename]');if(!rename||!input)return;const newName=input.value.trim();if(!newName){notify('名称不能为空');input.focus();input.select();return}if(newName===rename.name){cancelInlineRename();return}state.rename=null;renderColumns();state.busy=true;try{const data=await api(`/api/case-manager/cases/${caseId}/local-files/rename`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:rename.path,new_name:newName})});pushHistory({type:'rename',oldPath:data.old_path,path:data.path,oldName:rename.name,newName});state.selected.clear();state.active=null;await refreshColumns();notify('已重命名')}catch(e){state.rename=rename;renderColumns();requestAnimationFrame(()=>{const retry=document.querySelector('[data-inline-rename]');retry?.focus();retry?.select()});notify(e.message)}finally{state.busy=false}}
   function renameSelected(){beginInlineRename()}
-  function moveSelected(){const items=selectedItems();if(!items.length)return;const dirs=[{path:'',name:'案件根目录'},...state.columns.filter(c=>c.path).map(c=>({path:c.path,name:c.path}))];showDialog({title:`移动 ${items.length} 项`,text:'选择案件文件夹内的目标位置。',body:`<select id="moveTarget">${dirs.map(d=>`<option value="${esc(d.path)}">${esc(d.name)}</option>`).join('')}</select>`,confirm:'移动',onConfirm:async()=>{await performMove(items.map(x=>x.path),$('moveTarget').value,true);state.selected.clear();await refreshColumns();notify('移动完成')}})}
-  function trashSelected(){const items=selectedItems();if(!items.length)return;const folders=items.filter(x=>x.is_directory).length;showDialog({title:'移到废纸篓？',text:`将 ${items.length} 项移到 macOS 废纸篓${folders?`，其中包含 ${folders} 个文件夹`:''}。可稍后从废纸篓恢复。`,body:`<div class="ocr-list">${items.map(x=>esc(x.name)).join('<br>')}</div>`,confirm:'移到废纸篓',danger:true,onConfirm:async()=>{await api(`/api/case-manager/cases/${caseId}/local-files/trash`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths:items.map(x=>x.path),confirmed:true})});state.selected.clear();await refreshColumns();notify('已移到废纸篓')}})}
+  function moveSelected(){CaseDirectory.move(selectedItems())}
+  function trashSelected(){const bin=CaseDirectory.bin;const items=selectedItems();if(!items.length)return;const folders=items.filter(x=>x.is_directory).length;showDialog({title:"移到"+bin+"？",text:`将 ${items.length} 项移到${bin}${folders?`，其中包含 ${folders} 个文件夹`:''}。请核对所选内容。`,body:`<div class="ocr-list">${items.map(x=>esc(x.path)).join('<br>')}</div>`,confirm:"移到"+bin,danger:true,onConfirm:async()=>{await api(`/api/case-manager/cases/${caseId}/local-files/trash`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths:items.map(x=>x.path),confirmed:true})});state.selected.clear();await refreshColumns();notify('已移到'+bin)}})}
   function startColumnResize(event){const handle=event.target.closest?.('.column-resizer');if(!handle||event.button!==0)return;const column=handle.closest('.column');if(!column)return;event.preventDefault();event.stopPropagation();const path=column.dataset.columnPath||'',startX=event.clientX,startWidth=columnWidth(path);let width=startWidth;handle.classList.add('resizing');document.body.style.cursor='col-resize';const previousUserSelect=document.body.style.userSelect;document.body.style.userSelect='none';const move=moveEvent=>{width=clampColumnWidth(startWidth+moveEvent.clientX-startX);column.style.setProperty('--column-width',`${width}px`)};const finish=()=>{handle.classList.remove('resizing');document.body.style.cursor='';document.body.style.userSelect=previousUserSelect;removeEventListener('pointermove',move,true);removeEventListener('pointerup',finish,true);removeEventListener('pointercancel',finish,true);removeEventListener('blur',finish,true);state.columnWidths[columnWidthKey(path)]=width;savePreferences()};addEventListener('pointermove',move,true);addEventListener('pointerup',finish,true);addEventListener('pointercancel',finish,true);addEventListener('blur',finish,true)}
   function itemForSelectionRow(row){const path=row.dataset.path;if(row.classList.contains('search-row'))return state.searchResults.find(item=>item.path===path);const index=Number(row.closest('.column')?.dataset.column||0);return findItem(index,path)}
   function archiveSelectedPaths(){return [...state.selected.values()].filter(archiveItemSelectable).map(item=>item.path)}
@@ -470,7 +694,7 @@
     document.querySelectorAll('.file-row,.search-row').forEach(row=>{
       const index=Number(row.closest('.column')?.dataset.column??-1);
       const path=row.dataset.path;
-      const checkbox=row.querySelector('.workflow-file-check');
+      const checkbox=row.querySelector('.workflow-file-check,.disk-check');
       const checked=state.selected.has(path) && (!archivePicker || !!checkbox);
       const pathActive=index>=0&&state.columns[index+1]?.path===path;
       if(checkbox)checkbox.checked=checked;
@@ -485,12 +709,9 @@
     updateActions();
     notifyArchiveSelection();
   }
-  function startMarqueeSelection(event){if(workflowSingle||event.button!==0||event.target.closest('.file-row,.search-row,.column-head,.search-head,.column-resizer'))return;const list=event.target.closest('.column-list,.search-list');if(!list)return;event.preventDefault();const startX=event.clientX,startY=event.clientY,additive=workflowMultiple||event.metaKey||event.ctrlKey,base=additive?new Map(state.selected):new Map();if(!additive){state.selected.clear();state.active=null;syncSelectionClasses()}const marquee=document.createElement('div');marquee.className='selection-marquee';document.body.appendChild(marquee);const move=moveEvent=>{const left=Math.min(startX,moveEvent.clientX),top=Math.min(startY,moveEvent.clientY),right=Math.max(startX,moveEvent.clientX),bottom=Math.max(startY,moveEvent.clientY);Object.assign(marquee.style,{left:left+'px',top:top+'px',width:(right-left)+'px',height:(bottom-top)+'px'});state.selected=new Map(base);let last=null;list.querySelectorAll('.file-row,.search-row').forEach(row=>{const box=row.getBoundingClientRect();if(box.right>=left&&box.left<=right&&box.bottom>=top&&box.top<=bottom){const item=itemForSelectionRow(row);if(item&&(!workflowMultiple||(!item.is_directory&&archiveItemSelectable(item)))){state.selected.set(item.path,item);last=item}}});state.active=last||[...state.selected.values()].pop()||null;syncSelectionClasses()};const up=()=>{marquee.remove();if(timelineSelection)notifyArchiveSelection();removeEventListener('pointermove',move,true);removeEventListener('pointerup',up,true);if(state.active){const scope=list.classList.contains('search-list')?'search':`column:${list.closest('.column')?.dataset.columnPath||''}`;state.selectionAnchor={scope,path:state.active.path}}};addEventListener('pointermove',move,true);addEventListener('pointerup',up,true)}
-  window.dragStart=function(event,encoded){if(archivePicker){event.preventDefault();return}const path=decodeURIComponent(encoded);if(!state.selected.has(path)){const item=state.columns.flatMap(c=>c.items).find(x=>x.path===path);state.selected.clear();if(item)state.selected.set(path,item)}event.dataTransfer.setData('text/case-file-paths',JSON.stringify(selectedItems().map(x=>x.path)));event.dataTransfer.effectAllowed='move'}
-  window.dragOver=function(event){if(event.currentTarget.dataset.dir==='1'){event.preventDefault();event.currentTarget.classList.add('drop-target')}}
-  window.dropItem=async function(event,encoded,isDir){if(archivePicker)return;event.currentTarget.classList.remove('drop-target');if(!isDir)return;event.preventDefault();try{const paths=JSON.parse(event.dataTransfer.getData('text/case-file-paths')||'[]');await performMove(paths,decodeURIComponent(encoded),true);state.selected.clear();await refreshColumns();notify('移动完成')}catch(e){notify(e.message)}}
+  function startMarqueeSelection(event){if(event.pointerType==='touch'||workflowSingle||event.button!==0||event.target.closest('.file-row,.search-row,.column-head,.search-head,.column-resizer'))return;const list=event.target.closest('.column-list,.search-list');if(!list||event.clientX>=list.getBoundingClientRect().left+list.clientWidth)return;event.preventDefault();const startX=event.clientX,startY=event.clientY,additive=workflowMultiple||event.metaKey||event.ctrlKey,base=additive?new Map(state.selected):new Map();if(!additive){state.selected.clear();state.active=null;syncSelectionClasses()}const marquee=document.createElement('div');marquee.className='selection-marquee';document.body.appendChild(marquee);const move=moveEvent=>{const left=Math.min(startX,moveEvent.clientX),top=Math.min(startY,moveEvent.clientY),right=Math.max(startX,moveEvent.clientX),bottom=Math.max(startY,moveEvent.clientY);Object.assign(marquee.style,{left:left+'px',top:top+'px',width:(right-left)+'px',height:(bottom-top)+'px'});state.selected=new Map(base);let last=null;list.querySelectorAll('.file-row,.search-row').forEach(row=>{const box=row.getBoundingClientRect();if(box.right>=left&&box.left<=right&&box.bottom>=top&&box.top<=bottom){const item=itemForSelectionRow(row);if(item&&(!workflowMultiple||(!item.is_directory&&archiveItemSelectable(item)))){state.selected.set(item.path,item);last=item}}});state.active=last||[...state.selected.values()].pop()||null;syncSelectionClasses()};const up=()=>{marquee.remove();if(timelineSelection)notifyArchiveSelection();removeEventListener('pointermove',move,true);removeEventListener('pointerup',up,true);if(state.active){const scope=list.classList.contains('search-list')?'search':`column:${list.closest('.column')?.dataset.columnPath||''}`;state.selectionAnchor={scope,path:state.active.path}}};addEventListener('pointermove',move,true);addEventListener('pointerup',up,true)}
   window.setFinderColor=async function(colorIndex,folderPath){const folderMode=folderPath!==undefined,items=folderMode?[]:selectedItems(),paths=folderMode?[folderPath]:items.map(item=>item.path);if(!paths.length)return notify('请先选择文件或文件夹');document.querySelector('.menu')?.remove();state.busy=true;try{const result=await api(`/api/case-manager/cases/${caseId}/local-files/finder-tags`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths,color_index:colorIndex})});state.selected.clear();state.active=null;await refreshColumns();const option=finderColorOptions.find(item=>item.index===colorIndex),count=Number(result.affected_count)||paths.length;notify(option?`已设置${option.label}标签颜色，共 ${count} 项`:`已移除标签颜色，共 ${count} 项`)}catch(e){notify(e.message)}finally{state.busy=false}}
-  window.openFolderContext=function(event,encoded){if(archivePicker){event.preventDefault();return}event.preventDefault();const path=decodeURIComponent(encoded);document.querySelector('.menu')?.remove();const menu=document.createElement('div');menu.className='menu';menu.innerHTML=finderColorMenuHtml(path);document.body.appendChild(menu);const bounds=menu.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(event.clientX,innerWidth-bounds.width-8))+'px';menu.style.top=Math.max(8,Math.min(event.clientY,innerHeight-bounds.height-8))+'px';setTimeout(()=>addEventListener('click',()=>menu.remove(),{once:true}),0)}
+  window.openFolderContext=function(event,encoded){if(archivePicker||CaseDirectory.windows){event.preventDefault();return}event.preventDefault();const path=decodeURIComponent(encoded);document.querySelector('.menu')?.remove();const menu=document.createElement('div');menu.className='menu';menu.innerHTML=finderColorMenuHtml(path);CaseDirectory.localize(menu);document.body.appendChild(menu);const bounds=menu.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(event.clientX,innerWidth-bounds.width-8))+'px';menu.style.top=Math.max(8,Math.min(event.clientY,innerHeight-bounds.height-8))+'px';setTimeout(()=>addEventListener('click',()=>menu.remove(),{once:true}),0)}
   function openArchiveContext(event,index,encoded){
     event.preventDefault();
     const path=decodeURIComponent(encoded),item=findItem(index,path)||state.searchResults.find(entry=>entry.path===path);
@@ -503,7 +724,7 @@
     document.querySelector('.menu')?.remove();
     const menu=document.createElement('div');
     menu.className='menu';menu.setAttribute('role','menu');
-    menu.innerHTML=`<button type="button" data-action="preview">快速查看 <span>Space</span></button>${workflowMultiple||workflowSingle||item.is_directory?'':'<button type="button" data-action="assign">选择归档类型</button>'}<button type="button" data-action="finder">在访达中打开</button>`;
+    menu.innerHTML=`<button type="button" data-action="preview">快速查看 <span>Space</span></button>${workflowMultiple||workflowSingle||item.is_directory?'':'<button type="button" data-action="assign">选择归档类型</button>'}<button type="button" data-action="finder">${windowsExplorer ? '在资源管理器中显示' : '在访达中打开'}</button>`;
     menu.addEventListener('click',click=>{
       const action=click.target.closest('button')?.dataset.action;
       if(!action)return;
@@ -512,13 +733,13 @@
       else if(action==='assign')$('archiveAssignBtn').click();
       else revealInFinder(encoded);
     });
-    document.body.appendChild(menu);
+    CaseDirectory.localize(menu);document.body.appendChild(menu);
     const bounds=menu.getBoundingClientRect();
     menu.style.left=Math.max(8,Math.min(event.clientX,innerWidth-bounds.width-8))+'px';
     menu.style.top=Math.max(8,Math.min(event.clientY,innerHeight-bounds.height-8))+'px';
     setTimeout(()=>addEventListener('click',()=>menu.remove(),{once:true}),0);
   }
-  window.openContext=function(event,index,encoded){if(archivePicker){openArchiveContext(event,index,encoded);return}event.preventDefault();const path=decodeURIComponent(encoded),item=findItem(index,path)||(state.searchResults.find(entry=>entry.path===path));if(item&&!state.selected.has(path)){state.selected.clear();state.selected.set(path,item);state.active=item;syncSelectionClasses()}document.querySelector('.menu')?.remove();const files=selectedItems(),parentPaths=new Set(files.map(x=>x.parent_path||parentPath(x.path))),sameFolder=files.length>1&&parentPaths.size===1;const pdfReady=files.length>1&&files.every(x=>!x.is_directory&&!x.is_symlink&&['.pdf','.png','.jpg','.jpeg'].includes(x.extension||''));const menu=document.createElement('div');menu.className='menu';menu.innerHTML=`<button onclick="openItem('${encoded}')">打开 <span>⌘O</span></button><button onclick="previewActive()">快速查看 <span>Space</span></button><button onclick="revealInFinder('${encoded}')">在访达中打开</button><div class="sep"></div><button onclick="copySelection('copy')">复制 <span>⌘C</span></button><button onclick="copySelection('cut')">剪切 <span>⌘X</span></button><button onclick="pasteSelection()">粘贴 <span>⌘V</span></button><div class="sep"></div><button onclick="renameSelected()">重命名</button><button onclick="moveSelected()">移动到…</button>${sameFolder?'<button onclick="newFolderWithSelection()">用所选项目新建文件夹</button>':''}${pdfReady?'<button onclick="mergeSelectedToPdf()">合并为 PDF</button>':''}${finderColorMenuHtml()}<div class="sep"></div><button class="danger" onclick="trashSelected()">移到废纸篓</button>`;document.body.appendChild(menu);const bounds=menu.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(event.clientX,innerWidth-bounds.width-8))+'px';menu.style.top=Math.max(8,Math.min(event.clientY,innerHeight-bounds.height-8))+'px';setTimeout(()=>addEventListener('click',()=>menu.remove(),{once:true}),0)}
+  window.openContext=function(event,index,encoded){if(archivePicker){openArchiveContext(event,index,encoded);return}event.preventDefault();const path=decodeURIComponent(encoded),item=findItem(index,path)||(state.searchResults.find(entry=>entry.path===path));if(item&&!state.selected.has(path)){state.selected.clear();state.selected.set(path,item);state.active=item;syncSelectionClasses()}document.querySelector('.menu')?.remove();const files=selectedItems(),parentPaths=new Set(files.map(x=>x.parent_path||parentPath(x.path))),sameFolder=files.length>1&&parentPaths.size===1;const pdfReady=files.length>1&&files.every(x=>!x.is_directory&&!x.is_symlink&&['.pdf','.png','.jpg','.jpeg'].includes(x.extension||''));const menu=document.createElement('div');menu.className='menu';menu.innerHTML=`<button onclick="openItem('${encoded}')">打开 <span>⌘O</span></button><button onclick="previewActive()">快速查看 <span>Space</span></button><button onclick="revealInFinder('${encoded}')">${windowsExplorer ? '在资源管理器中显示' : '在访达中打开'}</button><div class="sep"></div><button onclick="copySelection('copy')">复制 <span>⌘C</span></button><button onclick="copySelection('cut')">剪切 <span>⌘X</span></button><button onclick="pasteSelection()">粘贴 <span>⌘V</span></button><div class="sep"></div><button onclick="renameSelected()">重命名</button><button onclick="moveSelected()">移动到…</button>${sameFolder?'<button onclick="newFolderWithSelection()">用所选项目新建文件夹</button>':''}${pdfReady?'<button onclick="mergeSelectedToPdf()">合并为 PDF</button>':''}${finderColorMenuHtml()}<div class="sep"></div><button class="danger" onclick="trashSelected()">移到废纸篓</button>`;CaseDirectory.localize(menu);document.body.appendChild(menu);const bounds=menu.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(event.clientX,innerWidth-bounds.width-8))+'px';menu.style.top=Math.max(8,Math.min(event.clientY,innerHeight-bounds.height-8))+'px';setTimeout(()=>addEventListener('click',()=>menu.remove(),{once:true}),0)}
   // 列表空白处属于当前文件夹，提供文件操作而不是 WebKit 的“打开帧框”。
   document.addEventListener('contextmenu',event=>{
     if(event.defaultPrevented||!(event.target instanceof Element))return;
@@ -535,7 +756,7 @@
     }else if(list.classList.contains('search-list')){
       menu.innerHTML='<button type="button" data-action="refresh">刷新搜索结果</button>';
     }else{
-      menu.innerHTML=`<button type="button" data-action="paste">粘贴到当前文件夹 <span>⌘V</span></button><button type="button" data-action="finder">在访达中打开案件文件夹</button><div class="sep"></div><button type="button" data-action="refresh">刷新文件列表</button>`;
+      menu.innerHTML=`<button type="button" data-action="paste">粘贴到当前文件夹 <span>⌘V</span></button><button type="button" data-action="finder">${windowsExplorer ? '在资源管理器中打开案件文件夹' : '在访达中打开案件文件夹'}</button><div class="sep"></div><button type="button" data-action="refresh">刷新文件列表</button>`;
     }
     menu.addEventListener('click',click=>{
       const action=click.target.closest('button')?.dataset.action;
@@ -545,7 +766,7 @@
       else if(action==='finder')$('finderBtn').click();
       else refreshColumns();
     });
-    document.body.appendChild(menu);
+    CaseDirectory.localize(menu);document.body.appendChild(menu);
     const bounds=menu.getBoundingClientRect();
     menu.style.left=Math.max(8,Math.min(event.clientX,innerWidth-bounds.width-8))+'px';
     menu.style.top=Math.max(8,Math.min(event.clientY,innerHeight-bounds.height-8))+'px';
@@ -553,14 +774,21 @@
   });
   window.newFolderWithSelection=async function(){const items=selectedItems();if(items.length<2)return notify('请先选择至少两个项目');try{const result=await api(`/api/case-manager/cases/${caseId}/local-files/new-folder-with-selection`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths:items.map(x=>x.path)})});const folderName=result.folder?.split('/').pop()||'新建文件夹';state.selected.clear();await refreshColumns();notify(`已将 ${items.length} 项归入“${folderName}”`)}catch(e){notify(e.message)}}
   window.mergeSelectedToPdf=async function(){const items=selectedItems();if(items.length<2)return notify('请先选择至少两个 PDF 或图片文件');try{const result=await api(`/api/case-manager/cases/${caseId}/local-files/merge-pdf`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths:items.map(x=>x.path)})});state.selected.clear();await refreshColumns();notify(`已合并为“${result.name||'PDF'}”`)}catch(e){notify(e.message)}}
-  async function chooseFolder(){const selected=await api(`/api/case-manager/cases/${caseId}/folder-binding/select`,{method:'POST'});if(selected.cancelled)return;await api(`/api/case-manager/cases/${caseId}/folder-binding`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder_path:selected.folder_path})});await initialize();notify('案件文件夹已绑定')}
+  async function chooseFolder(){try{const selected=await api(`/api/case-manager/cases/${caseId}/folder-binding/select`,{method:'POST'});if(selected.cancelled)return;await api(`/api/case-manager/cases/${caseId}/folder-binding`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder_path:selected.folder_path})});await initialize();if(state.columns.length)notify('案件文件夹已绑定')}catch(error){notify(error.message)}}
   const OCR_CONSENT_KEY='caseFiles.cloudOcrConsentUntil';
   function activeOcrConsent(){const until=Number(localStorage.getItem(OCR_CONSENT_KEY)||0);if(until>Date.now())return until;if(until)localStorage.removeItem(OCR_CONSENT_KEY);return 0}
   function rememberOcrConsent(value){const durations={day:86_400_000,week:604_800_000,month:2_592_000_000},until=Date.now()+(durations[value]||0);if(until>Date.now())localStorage.setItem(OCR_CONSENT_KEY,String(until));return until>Date.now()?until:0}
-  async function prepareAI(){const items=selectedItems().filter(x=>x.is_directory||x.ai_supported);if(!items.length)return notify('请先选择支持问答的文件或文件夹');$('askBtn').disabled=true;$('askBtn').textContent='正在准备…';const paths=items.map(x=>x.path),savedConsent=activeOcrConsent();let model='';try{model=parent.document.getElementById('ask-model-select')?.value||''}catch(_){}try{let result=await api(`/api/case-manager/cases/${caseId}/local-files/ai/prepare`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths,allow_cloud_ocr:!!savedConsent,model})});const files=result.files||items;if(result.consent_required?.length&&!savedConsent){showDialog({title:'需要云端 OCR',text:'以下图片或扫描 PDF 需要发送到现有 OCR 服务识别。您可以选择在一段时间内不再重复确认。',body:`<div class="ocr-list">${result.consent_required.map(x=>esc(x.name)).join('<br>')}</div><label style="display:grid;gap:7px;font-size:12px;color:var(--muted)"><span>以后不再提示</span><select id="ocrConsentDuration"><option value="once">仅本次</option><option value="day">一天内</option><option value="week">一星期内</option><option value="month">一个月内</option></select></label>`,confirm:'同意并继续',onConfirm:async()=>{const consentUntil=rememberOcrConsent($('ocrConsentDuration').value);const prepared=await api(`/api/case-manager/cases/${caseId}/local-files/ai/prepare`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths,allow_cloud_ocr:true,model})});if(prepared.truncated)notify('文件夹内容较多，本次使用前 100 个支持的文件');openAsk(prepared.files||files,consentUntil)}})}else{if(result.truncated)notify('文件夹内容较多，本次使用前 100 个支持的文件');openAsk(files,savedConsent)}}catch(e){notify(e.message)}finally{$('askBtn').disabled=false;$('askBtn').textContent='AI增强'}}
+  async function prepareAI(){const items=selectedItems().filter(x=>x.is_directory||x.ai_supported);if(!items.length)return notify('请先选择支持问答的文件或文件夹');$('askBtn').disabled=true;$('askBtn').textContent='正在准备…';const paths=items.map(x=>x.path),savedConsent=activeOcrConsent();let model='';try{model=parent.document.getElementById('ask-model-select')?.value||''}catch(_){}try{let result=await api(`/api/case-manager/cases/${caseId}/local-files/ai/prepare`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths,allow_cloud_ocr:!!savedConsent,model})});const files=result.files||items;if(result.consent_required?.length&&!savedConsent){showDialog({title:'需要云端 OCR',text:'以下图片或扫描 PDF 需要发送到现有 OCR 服务识别。您可以选择在一段时间内不再重复确认。',body:`<div class="ocr-list">${result.consent_required.map(x=>esc(x.name)).join('<br>')}</div><label style="display:grid;gap:7px;font-size:12px;color:var(--muted)"><span>以后不再提示</span><select id="ocrConsentDuration"><option value="once">仅本次</option><option value="day">一天内</option><option value="week">一星期内</option><option value="month">一个月内</option></select></label>`,confirm:'同意并继续',onConfirm:async()=>{const consentUntil=rememberOcrConsent($('ocrConsentDuration').value);const prepared=await api(`/api/case-manager/cases/${caseId}/local-files/ai/prepare`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paths,allow_cloud_ocr:true,model})});if(prepared.truncated)notify('文件夹内容较多，本次使用前 100 个支持的文件');openAsk(prepared.files||files,consentUntil)}})}else{if(result.truncated)notify('文件夹内容较多，本次使用前 100 个支持的文件');openAsk(files,savedConsent)}}catch(e){notify(e.message)}finally{$('askBtn').disabled=false;$('askBtn').textContent='AI 增强'}}
   function openAsk(items,ocrConsentUntil=0){const context={type:'case_files',caseId,caseTitle:suppliedTitle,paths:items.map(x=>x.path),files:items.map(x=>({path:x.path,name:x.name})),includeAuthoritative:$('authoritative').checked,includePublicWeb:$('publicWeb').checked,allowCloudOcr:Number(ocrConsentUntil)>Date.now(),ocrConsentUntil:Number(ocrConsentUntil)||0};parent.postMessage({type:'openCaseFilesAsk',context},location.origin)}
-  function startEvents(){state.eventSource?.close();clearInterval(state.poll);if(!window.ApexLifecycle.active||(workflowPicker&&!workflowActive))return;const es=new EventSource(`/api/case-manager/cases/${caseId}/local-files/events`);state.eventSource=es;es.addEventListener('ready',()=>setConnected(true,'实时同步'));es.addEventListener('change',()=>{clearTimeout(startEvents.refresh);startEvents.refresh=setTimeout(refreshColumns,300)});es.onerror=()=>{setConnected(false,'轮询同步');es.close();state.poll=window.ApexLifecycle.interval(refreshColumns,2000)}}
-  async function initialize(){if(!caseId){$('workspace').innerHTML='<div class="empty"><span><strong>缺少案件信息</strong>无法打开案件文件页面</span></div>';return}loadPreferences();try{state.binding=await api(`/api/case-manager/cases/${caseId}/folder-binding`);if(!state.binding.bound){$('folderPath').textContent='尚未绑定本地案件文件夹';setConnected(false,'未绑定');$('workspace').innerHTML=`<div class="unbound"><div class="hero"><div class="hero-icon">${icons.folder}</div><h2>连接本地案件文件夹</h2><p>文件仍保留在原来的 Mac 文件夹中。连接后可在这里分栏浏览、整理，并选择文件发起 AI增强。</p><div class="hero-actions"><button class="btn primary" onclick="chooseFolder()">选择文件夹</button></div></div></div>`;$('toolbar').style.display='none';return}$('toolbar').style.display='flex';$('folderPath').textContent=state.binding.real_path||'';setConnected(true,'实时同步');state.columns=[];state.selected.clear();await loadColumn('',0);startEvents()}catch(e){$('workspace').innerHTML=`<div class="empty"><span><strong>无法读取案件文件夹</strong>${esc(e.message)}</span></div>`;setConnected(false,'连接失败')}}
+  function startEvents(){state.eventSource?.close();clearInterval(state.poll);if(!window.ApexLifecycle.active||document.body.classList.contains('organizer-route')||(workflowPicker&&!workflowActive)||document.documentElement.classList.contains('cfv-active'))return;const es=new EventSource(`/api/case-manager/cases/${caseId}/local-files/events`);state.eventSource=es;es.addEventListener('ready',()=>setConnected(true,'实时同步'));es.addEventListener('change',()=>{clearTimeout(startEvents.refresh);startEvents.refresh=setTimeout(refreshColumns,300)});es.onerror=()=>{setConnected(false,'定时刷新');es.close();state.poll=window.ApexLifecycle.interval(refreshColumns,2000)}}
+  async function initialize(){window.StellaFileViews?.reset();if(!archivePicker)CaseDirectory.reset();if(!caseId){$('workspace').innerHTML='<div class="empty"><span><strong>缺少案件信息</strong>无法打开案件文件页面</span></div>';return}loadPreferences();try{state.binding=await api(`/api/case-manager/cases/${caseId}/folder-binding`);if(!state.binding.bound){$('folderPath').textContent='尚未绑定本地案件文件夹';setConnected(false,'未绑定');$('workspace').innerHTML=`<div class="unbound"><div class="hero"><div class="hero-icon">${icons.folder}</div><h2>连接本地案件文件夹</h2><p>选择存放本案材料的文件夹，即可浏览、搜索和整理文件。连接时不会移动文件。</p><div class="hero-actions"><button class="btn primary" onclick="chooseFolder()">选择文件夹</button></div></div></div>`;$('toolbar').style.display='none';return}$('toolbar').style.display='flex';$('folderPath').textContent=state.binding.real_path||'';setConnected(true,'实时同步');state.columns=[];state.selected.clear();await loadColumn('',0);startEvents();window.StellaFileViews?.ready()}catch(e){connectionFailed(e)}}
+  function connectionFailed(e){
+    if(!archivePicker){
+      window.StellaFileViews?.reset();
+      CaseDirectory.reset();
+      state.binding=null;
+    }
+    $('workspace').innerHTML=`<div class="empty"><span><strong>无法读取案件文件夹</strong>${esc(e.message)}<div class="hero-actions"><button class="btn primary" onclick="initialize()">重新连接</button><button class="btn" onclick="chooseFolder()">选择其他文件夹</button></div></span></div>`;setConnected(false,'连接失败')}
   // A body-level overlay escapes the toolbar's backdrop containing block.
   document.body.appendChild($('archiveAssignmentMenu'));
   function closeAssignmentMenu(returnFocus=false){$('archiveAssignmentMenu').hidden=true;$('archiveAssignBtn').setAttribute('aria-expanded','false');if(returnFocus)$('archiveAssignBtn').focus();}
@@ -596,11 +824,11 @@
     }
     if(!workflowAllowFolders || live && !analyzedPaths.size){hideAnalyzed=false;$('hideAnalyzed').checked=false;}if(hideAnalyzed){for(const [path,item] of state.selected)if(!item.is_directory&&analyzedPaths.has(path))state.selected.delete(path);}renderColumns();syncSelectionClasses()}else if(event.data.type===pickerEvent('apex:archive-clear-selection')){state.selected.clear();state.active=null;syncSelectionClasses()}});
   $('hideAnalyzed').onchange=()=>{hideAnalyzed=workflowAllowFolders&&$('hideAnalyzed').checked;if(hideAnalyzed){for(const [path,item] of state.selected)if(!item.is_directory&&analyzedPaths.has(path))state.selected.delete(path);if(state.active&&!state.active.is_directory&&analyzedPaths.has(state.active.path))state.active=null;}state.selectionAnchor=null;renderColumns();syncSelectionClasses();};
-  $('sortKey').onchange=()=>{state.sortKey=$('sortKey').value;savePreferences();renderColumns()};$('sortDirection').onclick=()=>{state.direction=state.direction==='asc'?'desc':'asc';renderSortDirection();savePreferences();renderColumns()};$('showHidden').onchange=async()=>{state.showHidden=$('showHidden').checked;savePreferences();await refreshColumns()};$('fileSearch').oninput=scheduleSearch;$('fuzzySearch').onchange=()=>{if($('fileSearch').value.trim())performSearch(true)};$('backBtn').onclick=()=>{if(state.searchQuery){$('fileSearch').value='';performSearch()}else if(state.columns.length>1){state.columns.pop();state.active=null;renderColumns()}};$('finderBtn').onclick=()=>api(`/api/case-manager/cases/${caseId}/folder-binding/open`,{method:'POST'}).catch(e=>notify(e.message));$('bindBtn').onclick=chooseFolder;$('openBtn').onclick=()=>{const item=selectedItems()[0];if(item)openItem(encodeURIComponent(item.path))};$('renameBtn').onclick=renameSelected;$('moveBtn').onclick=moveSelected;$('trashBtn').onclick=trashSelected;$('askBtn').onclick=prepareAI;
+  $('sortKey').onchange=()=>{state.sortKey=$('sortKey').value;savePreferences();renderColumns()};$('sortDirection').onclick=()=>{state.direction=state.direction==='asc'?'desc':'asc';renderSortDirection();savePreferences();renderColumns()};$('showHidden').onchange=async()=>{state.showHidden=$('showHidden').checked;savePreferences();await refreshColumns()};$('fileSearch').oninput=scheduleSearch;$('fuzzySearch').onchange=()=>{if($('fileSearch').value.trim())performSearch(true)};$('backBtn').onclick=()=>{if(state.searchQuery){$('fileSearch').value='';performSearch()}else if(state.columns.length>1){if(!archivePicker)return CaseDirectory.back();state.columns.pop();state.active=null;renderColumns()}};$('finderBtn').onclick=()=>api(`/api/case-manager/cases/${caseId}/folder-binding/open`,{method:'POST'}).catch(e=>notify(e.message));$('bindBtn').onclick=chooseFolder;$('openBtn').onclick=()=>{const item=selectedItems()[0];if(item)openItem(encodeURIComponent(item.path))};$('renameBtn').onclick=renameSelected;$('moveBtn').onclick=moveSelected;$('trashBtn').onclick=trashSelected;$('askBtn').onclick=prepareAI;
   function forwardCommandKey(eventType,repeat=false,code='',keyLocation=0){if(parent===window)return;parent.postMessage({type:'openPagesCommandKey',eventType,repeat:!!repeat,code,location:keyLocation},location.origin)}
   function isEditableTarget(target){return target instanceof Element&&!!target.closest('input,textarea,select,[contenteditable="true"]')}
   $('workspace').addEventListener('pointerdown',startColumnResize,true);$('workspace').addEventListener('pointerdown',startMarqueeSelection)
-  document.addEventListener('pointerdown',event=>{if(!state.rename||event.target.closest?.('[data-inline-rename]'))return;if(event.target.closest?.('.column-resizer')){cancelInlineRename();event.stopImmediatePropagation();return}cancelInlineRename()},true)
+  document.addEventListener('pointerdown',event=>{if(!state.rename||event.target.closest?.('[data-inline-rename],[data-inline-rename-action]'))return;if(event.target.closest?.('.column-resizer')){cancelInlineRename();event.stopImmediatePropagation();return}cancelInlineRename()},true)
   function pickerKeydown(event) {
     if (event.key === 'Escape' && $('previewMask').classList.contains('show')) return closePreview();
     if (event.target.closest?.('.settings-choices') || (isEditableTarget(event.target) && !event.target.matches('.apf-check'))) return;
@@ -622,13 +850,42 @@
       $('backBtn').click();
     } else if (command) event.preventDefault();
   }
-  document.addEventListener('keydown',event=>{if(event.target instanceof Element&&event.target.closest('#archiveAssignmentMenu'))return;if(archivePicker)return pickerKeydown(event);if(event.key==='Meta'){forwardCommandKey('down',event.repeat,event.code,event.location);return}if(event.metaKey)forwardCommandKey('cancel');if(isEditableTarget(event.target))return;const key=event.key.toLowerCase();if((event.metaKey||event.ctrlKey)&&key==='a'){event.preventDefault();state.selected.clear();const items=state.searchQuery?state.searchResults:sorted(state.columns.at(-1)?.items||[]);items.forEach(item=>state.selected.set(item.path,item));state.active=items[0]||null;syncSelectionClasses();notify(`已选择 ${items.length} 项`)}else if((event.metaKey||event.ctrlKey)&&key==='c'){event.preventDefault();copySelection('copy')}else if((event.metaKey||event.ctrlKey)&&key==='x'){event.preventDefault();copySelection('cut')}else if((event.metaKey||event.ctrlKey)&&key==='v'){event.preventDefault();pasteSelection()}else if((event.metaKey||event.ctrlKey)&&key==='z'&&event.shiftKey){event.preventDefault();redoAction()}else if((event.metaKey||event.ctrlKey)&&(key==='z'||key==='y')){event.preventDefault();key==='z'?undoAction():redoAction()}else if((event.metaKey||event.ctrlKey)&&key==='o'){event.preventDefault();if(state.active)openItem(encodeURIComponent(state.active.path))}else if(event.key===' '&&state.active){event.preventDefault();previewActive()}else if(event.key==='Enter'&&state.active){event.preventDefault();beginInlineRename()}else if(event.key==='Backspace'&&(state.searchQuery||state.columns.length>1)){event.preventDefault();if(state.searchQuery){$('fileSearch').value='';performSearch()}else{state.columns.pop();state.active=null;renderColumns()}}else if(event.key==='Escape'){document.querySelector('.menu')?.remove();if($('previewMask').classList.contains('show'))closePreview();else closeDialog()}},true);addEventListener('keyup',event=>{if(event.key==='Meta')forwardCommandKey('up',false,event.code,event.location)},true);addEventListener('blur',()=>{forwardCommandKey('blur');setTimeout(refreshColumns,250)});addEventListener('focus',()=>setTimeout(refreshColumns,250));addEventListener('beforeunload',()=>state.eventSource?.close());
-  document.addEventListener('copy',event=>{if(archivePicker||isEditableTarget(event.target))return;event.preventDefault();copySelection('copy')});document.addEventListener('cut',event=>{if(archivePicker||isEditableTarget(event.target))return;event.preventDefault();copySelection('cut')});document.addEventListener('paste',event=>{if(archivePicker||isEditableTarget(event.target))return;event.preventDefault();pasteSelection()});
+  // Classification and organizer controls never inherit disk shortcuts or paste.
+  function fileManagerOwnsInput(event) {
+    return !document.documentElement.classList.contains('cfv-active') &&
+      !$('dialogMask').classList.contains('show') && !$('previewMask').classList.contains('show') &&
+      !document.body.classList.contains('organizer-route') &&
+      !event.target.closest?.('dialog[open], #cfvNav, .settings-choices, [aria-modal="true"]:not(.preview-panel,.dialog)');
+  }
+  document.addEventListener('keydown',event=>{
+    if(!document.documentElement.classList.contains('cfv-active') && !event.isComposing){
+      if($('previewMask').classList.contains('show')){
+        if(['Escape',' '].includes(event.key)){event.preventDefault();closePreview()}
+        if(event.key==='Tab'){event.preventDefault();$('previewClose').focus()}
+        return;
+      }
+      if($('dialogMask').classList.contains('show')){
+        if(!document.querySelector('.settings-choices') && event.key==='Escape')closeDialog();
+        if(event.key==='Tab'&&!document.querySelector('.settings-choices'))CaseDirectory.trap(event,$('dialogMask'));
+        return;
+      }
+    }
+    if(!fileManagerOwnsInput(event)||event.target.closest?.('#archiveAssignmentMenu'))return;if(archivePicker)return pickerKeydown(event);
+    if(event.isComposing||event.defaultPrevented)return;
+    if(event.target.closest?.('button') && ['Enter',' '].includes(event.key))return;
+    if(event.key==='F2' && !isEditableTarget(event.target) && state.selected.size===1){event.preventDefault();beginInlineRename();return}
+    if(event.key==='Meta'){forwardCommandKey('down',event.repeat,event.code,event.location);return}if(event.metaKey)forwardCommandKey('cancel');if(isEditableTarget(event.target))return;const key=event.key.toLowerCase();if((event.metaKey||event.ctrlKey)&&key==='a'){event.preventDefault();state.selected.clear();const items=state.searchQuery?state.searchResults:sorted(state.columns.at(-1)?.items||[]);items.forEach(item=>state.selected.set(item.path,item));state.active=items[0]||null;syncSelectionClasses();notify(`已选择 ${items.length} 项`)}else if((event.metaKey||event.ctrlKey)&&key==='c'){event.preventDefault();copySelection('copy')}else if((event.metaKey||event.ctrlKey)&&key==='x'){event.preventDefault();copySelection('cut')}else if((event.metaKey||event.ctrlKey)&&key==='v'){event.preventDefault();pasteSelection()}else if((event.metaKey||event.ctrlKey)&&key==='z'&&event.shiftKey){event.preventDefault();redoAction()}else if((event.metaKey||event.ctrlKey)&&(key==='z'||key==='y')){event.preventDefault();key==='z'?undoAction():redoAction()}else if((event.metaKey||event.ctrlKey)&&key==='o'){event.preventDefault();if(state.active)openItem(encodeURIComponent(state.active.path))}else if(event.key===' '&&state.active){event.preventDefault();previewActive()}else if(event.key==='Enter'&&state.active){event.preventDefault();beginInlineRename()}else if(event.key==='Backspace'&&(state.searchQuery||state.columns.length>1)){event.preventDefault();if(state.searchQuery){$('fileSearch').value='';performSearch()}else{if(!archivePicker)return CaseDirectory.back();state.columns.pop();state.active=null;renderColumns()}}else if(event.key==='Escape'){document.querySelector('.menu')?.remove()}},true);addEventListener('keyup',event=>{if(event.key==='Meta')forwardCommandKey('up',false,event.code,event.location)},true);addEventListener('blur',()=>{forwardCommandKey('blur');setTimeout(refreshColumns,250)});addEventListener('focus',()=>setTimeout(refreshColumns,250));addEventListener('beforeunload',()=>state.eventSource?.close());
+  document.addEventListener('copy',event=>{if(archivePicker||!fileManagerOwnsInput(event)||isEditableTarget(event.target))return;event.preventDefault();copySelection('copy')});document.addEventListener('cut',event=>{if(archivePicker||!fileManagerOwnsInput(event)||isEditableTarget(event.target))return;event.preventDefault();copySelection('cut')});document.addEventListener('paste',event=>{if(archivePicker||!fileManagerOwnsInput(event)||isEditableTarget(event.target))return;event.preventDefault();pasteSelection()});
+  window.addEventListener('apex:organizer-route',()=>{
+    startEvents();
+    if(!document.body.classList.contains('organizer-route'))refreshColumns();
+  });
   window.ApexLifecycle.onChange(active=>{
     startEvents();
     if(active&&state.binding?.bound)refreshColumns();
   });
   window.addEventListener('pagehide',()=>{state.eventSource?.close();clearInterval(state.poll);});
+  if(!archivePicker)CaseDirectory.setup();
   initialize().finally(()=>{if(archivePicker)parent.postMessage({type:pickerEvent('apex:archive-picker-ready'),version:1,caseId},location.origin);});
 </script>
 <script src="/static/search-shortcut.js?v=2"></script>

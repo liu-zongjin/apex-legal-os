@@ -203,15 +203,23 @@ def check(browser, session, mock, engine):
         el("#ai-welcome h2").filter(has_text="记一条待办").wait_for()
         # Simulate an independent window connecting Kimi after this iframe loaded.
         page.evaluate("StellaTaskCenter.update({workbuddy:false,codex:false,kimi:true})")
-        el('[data-setup="codex"]').click()
-        el("#cx-check").wait_for()
-        brand("Kimi 任务中心", ["kimi"])
-        page.evaluate("() => StellaTaskCenter.refresh()")
-        brand("AI扩展任务中心", [])
-        el("#cx-check").click()
-        el("#cx-status").filter(has_text="已通过").wait_for()
-        sizes("connect")
-        el("#cx-access").click()
+        if page.evaluate("StellaTaskCenter.codexQuickConnect"):
+            el('[data-setup="codex"]').filter(has_text="一键连接 Codex").click()
+            el("#wb-request").wait_for()
+            brand("Codex 任务中心", ["codex"])
+            assert "turn/start" not in mock.calls
+            el('.wb-nav a[href="#workbuddy-access-title"]').click()
+            assert not el('[data-workbuddy-scope][aria-checked=true]').count()
+        else:
+            el('[data-setup="codex"]').click()
+            el("#cx-check").wait_for()
+            brand("Kimi 任务中心", ["kimi"])
+            page.evaluate("() => StellaTaskCenter.refresh()")
+            brand("AI扩展任务中心", [])
+            el("#cx-check").click()
+            el("#cx-status").filter(has_text="已通过").wait_for()
+            sizes("connect")
+            el("#cx-access").click()
         el('#wb-grant-everything').click()
         el("#wb-request").wait_for()
         brand("Codex 任务中心",["codex"])
@@ -942,7 +950,7 @@ def check(browser, session, mock, engine):
         recent["/api/codex/tasks"] = dict(items=[live], past=[dict(saved,past=True,archived=True,state="done"), *expired])
         recent["/api/workbuddy/tasks"] = dict(items=[], past=buddy)
         el('.wb-nav a[href="#wb-quick-title"]').click()
-        rows = el("#wb-journal > .wb-saved-row > .wb-record-toggle")
+        rows = el("#wb-journal > .wb-journal-item > .wb-saved-row > .wb-record-toggle")
         assert el("#wb-more-tasks").count()==0
         codex_ids = [live["id"], saved["id"]]
         rows.first.wait_for()

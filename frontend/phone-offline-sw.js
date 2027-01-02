@@ -1,12 +1,12 @@
 // Only the data-free offline entry and its static files may be cached.
 // All other requests, including authorization failures, go to the computer.
-const cacheName = 'stella-phone-entry-v14';
+const cacheName = 'stella-phone-entry-v15';
 const shell = '/phone-offline';
 const files = [shell, '/static/color-theme.js?v=10', '/static/apex-design-tokens.css?v=4069aedb52d7d507',
   '/manifest.webmanifest?v=stella-phone-2', '/apple-touch-icon-180x180.png', '/apple-touch-icon.png',
   '/app-icon-192.png?v=stella-phone-2', '/app-icon-512.png?v=stella-phone-2',
   '/static/phone-offline-ui.js?v=7', '/static/phone-offline.css?v=3', '/static/phone-offline.js?v=9',
-  '/static/phone-sync-refresh.js?v=7'];
+  '/static/phone-sync-refresh.js?v=8'];
 
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);

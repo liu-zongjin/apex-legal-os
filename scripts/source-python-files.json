@@ -39,6 +39,11 @@
       134521,
       "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
     ],
+    "asyncssh==2.25.0": [
+      "5f/cd/f1b802b2ad284986ef9a296528f8f9389bc7db00619dd2fa97b3f128e91f/asyncssh-2.25.0-py3-none-any.whl",
+      422478,
+      "2626c70f7af6f1fece861d5cd00126cf438746f3df5260faf60c4a2dbc2b3cb4"
+    ],
     "beautifulsoup4==4.15.0": [
       "88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl",
       109924,
@@ -48,6 +53,11 @@
       "6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
       127913,
       "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+    ],
+    "cffi==2.1.1": [
+      "54/7d/16e5a096677b5e313ca80cd5e5170efa3ea44624a82bb111925522da64b1/cffi-2.1.1-cp312-cp312-macosx_11_0_arm64.whl",
+      184719,
+      "f81b3b8f3d4e343550fa4baa0e479bba9f2d29ce9c2e9b51d1ce1718d7442fcf"
     ],
     "charset-normalizer==3.5.3": [
       "c6/3b/df144a2ee54de30605fb046b80c5948dca47499383e5efecfbca3c46c2f7/charset_normalizer-3.5.3-cp312-cp312-macosx_10_13_universal2.whl",
@@ -63,6 +73,11 @@
       "a7/06/3d6badcf13db419e25b07041d9c7b4a2c331d3f4e7134445ec5df57714cd/coloredlogs-15.0.1-py2.py3-none-any.whl",
       46018,
       "612ee75c546f53e92e70049c9dbfcc18c935a2b9a53b66085ce9ef6a6e5c0934"
+    ],
+    "cryptography==51.0.1": [
+      "49/7f/8e4e67c45d820ac683a7c99e0542f2f2a30cc7431f1233bda41669edbd29/cryptography-51.0.1-cp311-abi3-macosx_11_0_arm64.whl",
+      4032048,
+      "bd30acaa76c9f3a0037cb2a9250558bf207b98b9fc97dc1322654986f8a789c2"
     ],
     "ddddocr==1.5.6": [
       "54/74/418c1c0be49463799f9eeb307a8aa4013ff5fca5e0387f0ef2762fcdb4e2/ddddocr-1.5.6-py3-none-any.whl",
@@ -199,6 +214,11 @@
       246682,
       "5d007560c8c372efdff9e4579c2846d71de737e4605f611437255e81efcca2c5"
     ],
+    "pycparser==3.12": [
+      "b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+      62600,
+      "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+    ],
     "pydantic-core==2.27.2": [
       "d3/f3/c97e80721735868313c58b89d2de85fa80fe8dfeeed84dc51598b92a135e/pydantic_core-2.27.2-cp312-cp312-macosx_11_0_arm64.whl",
       1811340,
@@ -218,6 +238,11 @@
       "16/f8/8396ca7218622cb3600c919b320a24f05b7c14bd81eea03f3f2182844a06/PyMuPDF-1.24.11-cp38-abi3-macosx_11_0_arm64.whl",
       18152689,
       "20c8eb65b855a33411246d6697a3f3166727fe2d8585753cf0db648730104be6"
+    ],
+    "pynacl==1.6.2": [
+      "be/7b/4845bbf88e94586ec47a432da4e9107e3fc3ce37eb412b1398630a37f7dd/pynacl-1.6.2-cp38-abi3-macosx_10_10_universal2.whl",
+      388458,
+      "c949ea47e4206af7c8f604b8278093b674f7c79ed0d4719cc836902bf4517465"
     ],
     "pypdf2==3.0.1": [
       "8e/5e/c86a5643653825d3c913719e788e41386bee415c2b87b4f955432f2de6b2/pypdf2-3.0.1-py3-none-any.whl",
@@ -346,6 +371,11 @@
       134521,
       "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
     ],
+    "asyncssh==2.25.0": [
+      "5f/cd/f1b802b2ad284986ef9a296528f8f9389bc7db00619dd2fa97b3f128e91f/asyncssh-2.25.0-py3-none-any.whl",
+      422478,
+      "2626c70f7af6f1fece861d5cd00126cf438746f3df5260faf60c4a2dbc2b3cb4"
+    ],
     "beautifulsoup4==4.15.0": [
       "88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl",
       109924,
@@ -355,6 +385,11 @@
       "6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
       127913,
       "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+    ],
+    "cffi==2.1.1": [
+      "10/69/43965eccfdead3b9220015fd1320e117be8c6ed01a62ffab76eeb752f5d5/cffi-2.1.1-cp312-cp312-macosx_10_15_x86_64.whl",
+      184821,
+      "c8c69575568085ba0b1b10c0249d779a214aea6f6522e949a0fc9fb0fcb449d0"
     ],
     "charset-normalizer==3.5.3": [
       "c6/3b/df144a2ee54de30605fb046b80c5948dca47499383e5efecfbca3c46c2f7/charset_normalizer-3.5.3-cp312-cp312-macosx_10_13_universal2.whl",
@@ -370,6 +405,11 @@
       "a7/06/3d6badcf13db419e25b07041d9c7b4a2c331d3f4e7134445ec5df57714cd/coloredlogs-15.0.1-py2.py3-none-any.whl",
       46018,
       "612ee75c546f53e92e70049c9dbfcc18c935a2b9a53b66085ce9ef6a6e5c0934"
+    ],
+    "cryptography==48.0.1": [
+      "1b/bc/ee4137cbbe105652c0ee4252792b78fc8e7afa4b8e61d9d5dc05a7f45731/cryptography-48.0.1-cp311-abi3-macosx_10_9_universal2.whl",
+      8008324,
+      "3e4a1a3232eef2e6c732827d5722db29a0cc8b27af2a4d865b094cf954be9ca1"
     ],
     "ddddocr==1.5.6": [
       "54/74/418c1c0be49463799f9eeb307a8aa4013ff5fca5e0387f0ef2762fcdb4e2/ddddocr-1.5.6-py3-none-any.whl",
@@ -506,6 +546,11 @@
       245242,
       "76168cef4397494250e9f4e73eb3752b146de1dd950040b29186d0cce1d5ca13"
     ],
+    "pycparser==3.12": [
+      "b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+      62600,
+      "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+    ],
     "pydantic-core==2.27.2": [
       "d6/74/51c8a5482ca447871c93e142d9d4a92ead74de6c8dc5e66733e22c9bba89/pydantic_core-2.27.2-cp312-cp312-macosx_10_12_x86_64.whl",
       1893127,
@@ -525,6 +570,11 @@
       "f5/75/b059d603530d99926de2b6a64314f3534e2149ee5496142de550c66907ac/PyMuPDF-1.24.11-cp38-abi3-macosx_10_9_x86_64.whl",
       18895391,
       "24c35ba9e731027ff24566b90d4986e9aac75e1ce47589b25de51e3c687ddb73"
+    ],
+    "pynacl==1.6.2": [
+      "be/7b/4845bbf88e94586ec47a432da4e9107e3fc3ce37eb412b1398630a37f7dd/pynacl-1.6.2-cp38-abi3-macosx_10_10_universal2.whl",
+      388458,
+      "c949ea47e4206af7c8f604b8278093b674f7c79ed0d4719cc836902bf4517465"
     ],
     "pypdf2==3.0.1": [
       "8e/5e/c86a5643653825d3c913719e788e41386bee415c2b87b4f955432f2de6b2/pypdf2-3.0.1-py3-none-any.whl",
@@ -660,6 +710,11 @@
       134521,
       "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
     ],
+    "asyncssh==2.25.0": [
+      "5f/cd/f1b802b2ad284986ef9a296528f8f9389bc7db00619dd2fa97b3f128e91f/asyncssh-2.25.0-py3-none-any.whl",
+      422478,
+      "2626c70f7af6f1fece861d5cd00126cf438746f3df5260faf60c4a2dbc2b3cb4"
+    ],
     "beautifulsoup4==4.15.0": [
       "88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl",
       109924,
@@ -669,6 +724,11 @@
       "6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
       127913,
       "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+    ],
+    "cffi==2.1.1": [
+      "d9/79/615cc094e2fb508cade7de88d3b4f6c4ec2bab695c97bce9153dc65aadf5/cffi-2.1.1-cp312-cp312-win_amd64.whl",
+      185919,
+      "f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a"
     ],
     "charset-normalizer==3.5.3": [
       "82/78/7913aa5816c1606298274f47caf208efdd4245a0da1e309a13e518cc007b/charset_normalizer-3.5.3-cp312-cp312-win_amd64.whl",
@@ -689,6 +749,11 @@
       "a7/06/3d6badcf13db419e25b07041d9c7b4a2c331d3f4e7134445ec5df57714cd/coloredlogs-15.0.1-py2.py3-none-any.whl",
       46018,
       "612ee75c546f53e92e70049c9dbfcc18c935a2b9a53b66085ce9ef6a6e5c0934"
+    ],
+    "cryptography==51.0.1": [
+      "18/83/bf4889a36372945397435ab22b9129de03c8c3c6ae5f511fdb160e97797f/cryptography-51.0.1-cp311-abi3-win_amd64.whl",
+      3968981,
+      "4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854"
     ],
     "ddddocr==1.5.6": [
       "54/74/418c1c0be49463799f9eeb307a8aa4013ff5fca5e0387f0ef2762fcdb4e2/ddddocr-1.5.6-py3-none-any.whl",
@@ -825,6 +890,11 @@
       247965,
       "57f5e987c36d3146c0dd2528cd42151cf96cd359b9d67cfff836995cc5df9a3d"
     ],
+    "pycparser==3.12": [
+      "b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+      62600,
+      "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+    ],
     "pydantic-core==2.27.2": [
       "1f/ea/cd7209a889163b8dcca139fe32b9687dd05249161a3edda62860430457a5/pydantic_core-2.27.2-cp312-cp312-win_amd64.whl",
       1989046,
@@ -844,6 +914,11 @@
       "f6/03/99895f003d7ff59c83d524aeccecff4e1ee1f39a7724f88acfda4f67b8bc/PyMuPDF-1.24.11-cp38-abi3-win_amd64.whl",
       15984328,
       "745ce77532702d6ddeeecb47306d3669629aa5ff82708318cd652881f493b0ba"
+    ],
+    "pynacl==1.6.2": [
+      "41/ad/334600e8cacc7d86587fe5f565480fde569dfb487389c8e1be56ac21d8ac/pynacl-1.6.2-cp38-abi3-win_amd64.whl",
+      239754,
+      "62985f233210dee6548c223301b6c25440852e13d59a8b81490203c3227c5ba0"
     ],
     "pypdf2==3.0.1": [
       "8e/5e/c86a5643653825d3c913719e788e41386bee415c2b87b4f955432f2de6b2/pypdf2-3.0.1-py3-none-any.whl",

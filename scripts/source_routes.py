@@ -47,6 +47,43 @@ def read_git(executable, *args, timeout):
     return result.stdout if result.returncode == 0 else ''
 
 
+def install_transfer(action, progress=None, *, budget=100):
+    """Only retry the remote Git read. Never replay checkout, verification or installation."""
+    deadline = time.monotonic() + budget
+    for delay in (2, 5, 10, 0):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise Unavailable('网络等待超时，请检查连接后重试。')
+        try:
+            return action(remaining)
+        except subprocess.CalledProcessError as exc:
+            error = (exc.stderr or b'').lower()
+            # A bad ref, certificate, access denial, object or local disk error is final.
+            if (any(word in error for word in (b'certificate', b'authentication', b'permission denied',
+                    b'no space left', b'corrupt', b'fsck', b'not found', b'error: 401', b'error: 403'))
+                    or not any(word in error for word in (b'timed out', b'timeout', b'could not resolve',
+                    b'failed to connect', b'could not connect', b'connection reset', b'connection refused',
+                    b'network is unreachable', b'early eof', b'unexpected disconnect', b'empty reply',
+                    b'connection was aborted', b'http/2 stream', b'framing layer', b'curl 18 ',
+                    b'curl 56 ', b'error: 408', b'error: 429', b'error: 500', b'error: 502', b'error: 503', b'error: 504'))):
+                raise
+        except subprocess.TimeoutExpired:
+            pass
+        if not delay or deadline - time.monotonic() <= delay:
+            raise Unavailable('多次连接仍未完成，请检查网络后重试。')
+        if progress:
+            progress(f'连接中断，{delay} 秒后自动重试，请保留安装窗口。')
+        time.sleep(delay)
+
+
+def install_git(executable, root, *args, progress=None, transfer=False, env=None):
+    env = dict(os.environ if env is None else env, LC_ALL='C')
+    return install_transfer(lambda remaining: git_bytes(
+        executable, root, '-c', 'http.lowSpeedLimit=' + ('16384' if transfer else '64'), '-c', 'http.lowSpeedTime=18',
+        *args, env=env, timeout=remaining if transfer else min(20, remaining)),
+        progress, budget=600 if transfer else 100)
+
+
 def probe(root, executable, url, run=read_git):
     try:
         raw = run(executable, '-C', str(root), '-c', 'credential.helper=', '-c', 'http.lowSpeedLimit=64',
@@ -149,7 +186,7 @@ def git_bytes(executable, root, *args, timeout=8, env=None):
                           timeout=timeout, check=True).stdout
 
 
-def read_document(executable, root):
+def read_document(executable, root, *, installing=False, progress=None):
     """Read only a small Git blob, without checking out or executing release-branch files."""
     env = dict(os.environ)
     try:
@@ -163,7 +200,11 @@ def read_document(executable, root):
         def run(*args):
             return git_bytes(executable, directory, *args, env=env)
         run('init', '--bare', '-q')
-        run('fetch', '--no-tags', '--depth=1', METADATA, RELEASES)
+        args = ('fetch', '--no-tags', '--depth=1', METADATA, RELEASES)
+        if installing:
+            install_git(executable, directory, *args, env=env, progress=progress)
+        else:
+            run(*args)
         tip = run('rev-parse', '--verify', 'FETCH_HEAD^{commit}').decode().strip()
         if not REVISION.fullmatch(tip):
             raise ValueError('清单提交无效')
@@ -182,9 +223,18 @@ def mirror_authority(executable, root):
         return None
 
 
-def approve(root, executable, run=read_git, *, domestic_only=False):
-    mirror = probe(root, executable, GITEE, run)
-    signed = mirror_authority(executable, root) if mirror else None
+def approve(root, executable, run=read_git, *, domestic_only=False, progress=None):
+    if domestic_only:
+        output = install_git(executable, root, 'ls-remote', '--refs', GITEE, STABLE, progress=progress)
+        revision, sep, ref = output.decode('ascii').rstrip('\r\n').partition('\t')
+        if not sep or ref != STABLE or not REVISION.fullmatch(revision):
+            raise Unavailable('没有可核实的稳定版本。')
+        mirror = {STABLE: revision}
+        document = read_document(executable, root, installing=True, progress=progress)
+        signed = signed_target(document, KEY, verifier(executable))
+    else:
+        mirror = probe(root, executable, GITEE, run)
+        signed = mirror_authority(executable, root) if mirror else None
     if signed and signed['revision'] == mirror[STABLE]:
         return {STABLE: mirror[STABLE]}, ((GITEE,) if domestic_only else (GITEE, GITHUB)), signed
     if not domestic_only:
@@ -218,7 +268,7 @@ def verify_tree(executable, repository, revision, signed):
             raise ValueError('候选公钥与受信公钥不一致。')
 
 
-def bootstrap(destination, executable, *, resume_revision=None):
+def bootstrap(destination, executable, *, resume_revision=None, progress=None):
     """Acquire a new tree or recheck a failed first install without overwriting it."""
     destination = Path(destination)
     if resume_revision is not None:
@@ -232,7 +282,7 @@ def bootstrap(destination, executable, *, resume_revision=None):
                                               'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
                                               'GIT_ALTERNATE_OBJECT_DIRECTORIES')):
         raise Unavailable('当前终端指定了其他 Git 目录，请改用普通终端。')
-    refs, _, signed = approve(destination.parent, executable, domestic_only=True)
+    refs, _, signed = approve(destination.parent, executable, domestic_only=True, progress=progress)
     expected = refs[STABLE]
     def run(*args, timeout=30):
         return git_bytes(executable, destination, *args, timeout=timeout)
@@ -240,8 +290,8 @@ def bootstrap(destination, executable, *, resume_revision=None):
         destination.mkdir(mode=0o700)
         run('init', '-q')
         run('remote', 'add', 'origin', GITEE)
-        run('-c', 'http.lowSpeedLimit=65536', '-c', 'http.lowSpeedTime=15',
-            'fetch', '--no-tags', '--depth=1', GITEE, STABLE, timeout=600)
+        install_git(executable, destination, 'fetch', '--no-tags', '--depth=1', GITEE, STABLE,
+                    progress=progress, transfer=True)
         if run('rev-parse', 'FETCH_HEAD').decode().strip() != expected:
             raise Unavailable('下载期间目标版本发生变化。请重新核验，未检出代码。')
     elif (resume_revision != expected or
@@ -271,7 +321,8 @@ def main():
             executable = shutil.which('git')
             if not executable or args.root or args.git:
                 raise Unavailable('请检查 Git 和目标目录。')
-            print(bootstrap(args.bootstrap, executable, resume_revision=args.resume_revision))
+            print(bootstrap(args.bootstrap, executable, resume_revision=args.resume_revision,
+                            progress=lambda text: print(text, file=sys.stderr, flush=True)))
         elif args.resume_revision is not None:
             parser.error('续传需要指定启动目录。')
         elif args.root and args.git:

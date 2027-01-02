@@ -1208,6 +1208,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/local-files/citation-location",
+      "source": "backend/case_files.py"
+    },
+    {
+      "method": "POST",
       "path": "/api/case-manager/cases/{case_id}/local-files/citation-page",
       "source": "backend/case_files.py"
     },
@@ -1295,6 +1300,106 @@
       "method": "POST",
       "path": "/api/case-manager/cases/{case_id}/local-files/trash",
       "source": "backend/case_files.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/analyze",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/cases/{case_id}/organizer/draft",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/execute",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/history",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/cases/{case_id}/organizer/home",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/open-folder",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/pick",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/preview",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/revise",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/scan",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/stop",
+      "source": "backend/folder_organizer.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/cases/{case_id}/organizer/views",
+      "source": "backend/folder_organizer_views.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/cases/{case_id}/organizer/views/content",
+      "source": "backend/folder_organizer_views.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/views/edit",
+      "source": "backend/folder_organizer_views.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/views/export",
+      "source": "backend/folder_organizer_views.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/views/open",
+      "source": "backend/folder_organizer_views.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/cases/{case_id}/organizer/views/preview",
+      "source": "backend/folder_organizer_views.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/views/refresh",
+      "source": "backend/folder_organizer_views.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/views/reveal",
+      "source": "backend/folder_organizer_views.py"
+    },
+    {
+      "method": "POST",
+      "path": "/api/case-manager/cases/{case_id}/organizer/views/selection",
+      "source": "backend/folder_organizer_views.py"
     },
     {
       "method": "PUT",
@@ -1799,6 +1904,11 @@
     {
       "method": "PUT",
       "path": "/api/case-manager/judicial-messages/settings",
+      "source": "backend/judicial_messages.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/case-manager/judicial-messages/setup/iphone-switches",
       "source": "backend/judicial_messages.py"
     },
     {

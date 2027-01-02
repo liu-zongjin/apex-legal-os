@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import datetime as dt
 import hashlib
 import heapq
 import hmac
@@ -1595,6 +1596,10 @@ class CaseVisualizationService:
                 if identity in seen or type(diagram['revision']) is not int or diagram['revision'] < 1:
                     raise ValueError('invalid diagram identity or revision')
                 seen.add(identity)
+                times = diagram.get('source_times', {})
+                if not isinstance(times, dict) or any(value is not None and not isinstance(value, str)
+                                                       for value in times.values()):
+                    raise ValueError('invalid diagram citation times')
                 document = diagram['document']
                 _layout_document(document, template['layout'], _validate_saved_sources(document['sources']),
                                  cell_pilot=diagram['template_id'] in PILOT_CELL_TEMPLATES)
@@ -1680,7 +1685,14 @@ class CaseVisualizationService:
                 diagrams.remove(current)
                 if not delete:
                     saved = {**current, 'document': drafts[0]['document'],
-                             'revision': current['revision'] + 1, 'updated_at': stamp()}
+                             'revision': current['revision'] + 1, 'updated_at': dt.datetime.now(dt.timezone.utc).isoformat()}
+                    # Edits to a diagram do not reset the time of its existing
+                    # citations. A later file may already reuse the old name.
+                    prior = {ref['id']: ref for ref in current['document']['sources']}
+                    saved['source_times'] = {
+                        ref['id']: current.get('source_times', {}).get(ref['id']) or current.get('updated_at')
+                        for ref in saved['document']['sources'] if prior.get(ref['id']) == ref
+                    }
                     if 'review' in drafts[0]:
                         saved['review'] = drafts[0]['review']
                     _retain_review(saved, current)
@@ -1698,7 +1710,7 @@ class CaseVisualizationService:
                 raise HTTPException(409, '图稿无法保存，请检查案件文件夹写入权限') from error
             return saved
 
-    def _review_versions(self, root, sources, needed):
+    def _review_versions(self, root, sources, needed, diagram):
         by_path = {}
         observed = {}
         preview_paths = {}
@@ -1711,17 +1723,19 @@ class CaseVisualizationService:
                 observed[identity] = ('unknown', None)
                 continue
             path = source['path']
-            if path not in by_path:
+            recorded = diagram.get('source_times', {}).get(identity) or diagram.get('updated_at')
+            key = path, recorded
+            if key not in by_path:
                 try:
-                    resolved, relative = self.workflow._source_path(root, path)
+                    resolved, relative = self.workflow._source_path(root, path, recorded)
                     metadata = resolved.stat()
-                    by_path[path] = (
+                    by_path[key] = (
                         (_stat_version(metadata), relative.as_posix())
                         if stat.S_ISREG(metadata.st_mode) and relative.parts[0] not in output else (None, None)
                     )
                 except (OSError, HTTPException):
-                    by_path[path] = (None, None)
-            fingerprint, resolved_path = by_path[path]
+                    by_path[key] = (None, None)
+            fingerprint, resolved_path = by_path[key]
             if resolved_path and resolved_path != path:
                 preview_paths[identity] = resolved_path
             version = source.get('version')
@@ -1751,7 +1765,7 @@ class CaseVisualizationService:
         items = list(_review_items(diagram, assess_cells=True))
         sources = diagram['document']['sources']
         needed = {ref for item in items for ref in item['source_ids']}
-        observed, preview_paths = self._review_versions(root, sources, needed)
+        observed, preview_paths = self._review_versions(root, sources, needed, diagram)
         return items, observed, preview_paths
 
     def _review_response(self, diagram, snapshot):
@@ -1868,7 +1882,7 @@ class CaseVisualizationService:
                 if any(ref not in refs or not isinstance(token, str) or not re.fullmatch(r'[a-f0-9]{64}', token)
                        for ref, token in checks.items()):
                     raise HTTPException(422, '选定出处的核对记录无效')
-                observed, _ = self._review_versions(root, sources.values(), set(refs))
+                observed, resolved = self._review_versions(root, sources.values(), set(refs), original)
                 for ref in refs:
                     state, fingerprint = observed[ref]
                     if state in ('changed', 'missing'):
@@ -1878,7 +1892,7 @@ class CaseVisualizationService:
                         raise HTTPException(409, '请重新打开复核并对照当前原件后再确认')
                     if check and not hmac.compare_digest(check, self._review_source_signature([ref], observed)):
                         raise HTTPException(409, '复核期间关联原件发生变化，请重新打开复核并对照原件')
-                    versions[sources[ref]['path']] = fingerprint
+                    versions[resolved.get(ref, sources[ref]['path'])] = fingerprint
                 records[key] = {'signature': current['signature'], 'confirmed_at': stamp(),
                                 'source_signature': self._review_source_signature(refs, observed)}
             else:
@@ -1891,7 +1905,7 @@ class CaseVisualizationService:
         if (not isinstance(version_token, str) or not re.fullmatch(r'[a-f0-9]{64}', version_token)
                 or not hmac.compare_digest(response['version_token'], version_token)):
             raise HTTPException(409, '复核期间关联原件发生变化，请重新打开复核并对照原件')
-        items, observed, _ = snapshot
+        items, observed, resolved = snapshot
         draft = copy.deepcopy(diagram)
         records = draft.setdefault('review', {}).setdefault('confirmations', {})
         paths = {source['id']: source['path'] for source in diagram['document']['sources']}
@@ -1906,7 +1920,7 @@ class CaseVisualizationService:
                 'signature': item['signature'], 'confirmed_at': confirmed_at,
                 'source_signature': self._review_source_signature(refs, observed),
             }
-            versions.update((paths[ref], observed[ref][1]) for ref in refs)
+            versions.update((resolved.get(ref, paths[ref]), observed[ref][1]) for ref in refs)
             count += 1
         if count:
             diagram = self.write(case_id, location, original=diagram, drafts=[draft], versions=versions)
@@ -2332,7 +2346,8 @@ def register_case_visualization_routes(app, workflow, require_action):
                     continue
                 _add_warnings(document, [warning[:240] for warning in warnings[:12]])
                 drafts.append({'id': uuid.uuid4().hex, 'revision': 1, 'template_id': template_id,
-                               'document': document, 'generation': settings, 'updated_at': stamp()})
+                               'document': document, 'generation': settings,
+                               'updated_at': dt.datetime.now(dt.timezone.utc).isoformat()})
             if not drafts:
                 raise HTTPException(failures[0][0], ' '.join(message for _, message in failures))
             await _run_in_thread(service.write, case_id, location, drafts=drafts, versions=versions,

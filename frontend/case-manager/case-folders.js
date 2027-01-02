@@ -2,6 +2,12 @@
 const caseFolderRecoveryChoices = new Map();
 const caseFolderClaimedNotices = new Map();
 
+function caseFolderOpenLabel() {
+  const platform = window.StellaPlatform?.platform || globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || '';
+  if (/^win/i.test(platform)) return '在资源管理器中打开';
+  return /^(darwin|mac)/i.test(platform) ? '在 Finder 中打开' : '打开案件文件夹';
+}
+
 async function refreshVisibleCaseFolder(caseId, context = '') {
   const panel = $(context === 'seriesChild' ? 'seriesChildFolderPanel' : 'caseAutomationPanel');
   if (!panel || panel.dataset.folderCaseId !== String(Number(caseId))) return;
@@ -15,11 +21,10 @@ function caseFolderRecoveryMarkup(caseId, binding, context = '') {
   const candidates = recovery.candidates || [];
   caseFolderRecoveryChoices.set(context === 'seriesChild' ? 'seriesChild' : 'case', {caseId:Number(caseId), old_path:binding.real_path, candidates});
   const choose = `selectCaseFolder(${Number(caseId)}, '${context}')`;
-  const message = recovery.parent_available === false
-    ? '原位置暂时无法访问，请检查磁盘连接，或手动选择文件夹。'
-    : candidates.length
-      ? '原文件夹无法访问。以下文件夹可能是原来的案件文件夹，请核对后确认。'
-      : '未找到可确认的原文件夹，请检查磁盘连接或手动选择。';
+  const message = recovery.parent_available === false ? '原位置暂时无法访问，请检查磁盘连接，或手动选择文件夹。'
+    : candidates.length ? '原文件夹无法访问。以下文件夹可能是原来的案件文件夹，请核对后确认。'
+    : binding.status === 'replaced' ? '原路径的文件夹标识已变化，无法自动确认。请核对文件内容后，手动选择本案文件夹。'
+    : '未找到可确认的原文件夹，请检查磁盘连接或手动选择。';
   return `<div class="case-folder-recovery" role="status"><p>${esc(message)}</p>
     ${candidates.length ? `<ul>${candidates.map((candidate, index) => `<li><div><strong>${esc(candidate.name)}</strong><small>${esc(candidate.path)} · ${esc(candidate.reason)}</small></div><button class="btn" type="button" onclick="confirmCaseFolderRecovery(${Number(caseId)}, ${index}, '${context}')">确认绑定</button></li>`).join('')}</ul>` : ''}
     ${recovery.truncated ? '<p>原目录项目较多，仅检查了前 2000 项；可手动选择。</p>' : ''}
@@ -111,7 +116,8 @@ async function loadCaseAutomationPanel(caseId) {
       <div class="case-section-head case-folder-head">
         <h3>${caseDetailIcon('folder')}案件文件夹与文书</h3>
         <div class="case-folder-actions">
-          ${binding.available ? `<button class="btn case-folder-finder-btn" type="button" onclick="openCaseFolder(${caseId})">在 Finder 中打开</button>` : ''}
+          ${binding.available ? `<button class="btn" type="button" onclick="openCaseFiles(${caseId}, state.editing?.item?.title)" title="浏览实际目录、时间轴、阶段、当事人、材料性质和专项程序">案件文件</button>` : ''}
+          ${binding.available ? `<button class="btn case-folder-finder-btn" type="button" onclick="openCaseFolder(${caseId})">${caseFolderOpenLabel()}</button>` : ''}
           ${!binding.bound ? `<button class="btn case-folder-finder-btn" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
           <div class="case-folder-entry-pair">
             <button class="btn case-folder-workflows-btn" type="button" onclick="openCaseWorkflows(${caseId})">
@@ -375,9 +381,9 @@ async function renderSeriesChildFolderPanel(caseId) {
     const readonly = isOfflineReadonly();
     let actions = '';
     if (readonly) {
-      actions = binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : '';
+      actions = binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">${caseFolderOpenLabel()}</button>` : '';
     } else if (binding.bound) {
-      actions = `${binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : ''}
+      actions = `${binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">${caseFolderOpenLabel()}</button>` : ''}
         <button class="btn" type="button" onclick="selectCaseFolder(${id}, 'seriesChild')">重新绑定</button>
         <button class="btn danger" type="button" onclick="unbindSeriesChildFolder(${id})">解绑</button>`;
     } else {

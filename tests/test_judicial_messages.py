@@ -156,6 +156,18 @@ class JudicialMessageParsingTests(unittest.TestCase):
         self.assertEqual(fields["event_type"], "开庭")
         self.assertEqual(fields["event_at"], "2026-12-15 14:30")
 
+    def test_delayed_notice_never_reinterprets_explicit_year(self):
+        body = "【模拟法院】原定于2026 年 12 月 2 日09:30开庭，现改为2026年12月15日14:30开庭。"
+        fields = extract_fields(body, "2027-01-01 09:00")
+        self.assertEqual(fields["datetimes"], ["2026-12-02 09:30", "2026-12-15 14:30"])
+        self.assertEqual(fields["event_at"], "2026-12-15 14:30")
+        # A genuinely yearless date in the same notice can still be inferred.
+        fields = extract_fields("【模拟法院】原定2026年12月2日09:30开庭，现改为1月6日14:30开庭。",
+                                "2027-01-01 09:00")
+        self.assertEqual(fields["datetimes"], ["2026-12-02 09:30", "2027-01-06 14:30"])
+        self.assertEqual(fields["event_at"], "2027-01-06 14:30")
+        self.assertEqual(extract_fields("2025年2月29日09:30开庭", "2024-01-01")["datetimes"], [])
+
     def test_rescheduled_hearing_infers_the_new_year_only_when_allowed(self):
         text = "开庭时间由2026年12月2日09:30调整至12月15日下午2时30分，请准时出席。"
         fields = extract_fields(text, "2026-11-24 18:00:00")
@@ -1354,6 +1366,53 @@ class JudicialAutomationWorkflowTests(unittest.TestCase):
             failed = local.post(f"{self.sms_path}/setup/permissions")
             self.assertEqual(failed.status_code, 500)
             self.assertIn("隐私与安全性", failed.json()["detail"])
+
+    def test_iphone_switches_cover_independent_history_without_disclosing_messages(self):
+        from fastapi.testclient import TestClient
+        from backend.phone_sync_routes import allowed_request
+
+        path = self.sms_path + "/setup/iphone-switches"
+        local = TestClient(self.client.app, base_url="http://localhost", client=("127.0.0.1", 12345))
+        self.addCleanup(local.close)
+        headers = {"X-Stella-Desktop": "1"}
+        self.assertFalse(allowed_request("GET", path))
+        self.assertEqual(self.client.get(path, headers=headers).status_code, 403)
+        self.assertEqual(local.get(path).status_code, 403)
+        for key, value in (("Origin", "http://localhost:9876"), ("X-Forwarded-For", "192.168.1.1")):
+            self.assertEqual(local.get(path, headers={**headers, key:value}).status_code, 403)
+
+        def check(total, matched, positions):
+            response = local.get(path, headers=headers)
+            self.assertIn("no-store", response.headers["cache-control"])
+            self.assertEqual(response.json(), dict(total=total, matched=matched, positions=positions))
+
+        check(0, 0, [])
+        def record(body):
+            return self.insert_sms(body, "2026-11-26 09:00", "示例案号")
+        for i, assignment in enumerate(("is_deleted=1", "workflow_status='ignored'",
+                "service='manual-iphone-shortcut'", "service='manual-iphone-shortcut-retry'",
+                "service='manual-phone'")):
+            identity = record(f"电子送达平台第{i}次通知")
+            with self.db() as conn:
+                conn.execute(f"UPDATE case_manager_judicial_messages SET {assignment} WHERE id=?", (identity,))
+        check(0, 0, [])
+        record("仲裁委员会开庭通知")
+        record("仲裁院缴费通知")
+        check(2, 2, [2])
+        record("人民法院送达通知")
+        check(3, 3, [1, 2])
+        record("没有匹配词的旧通知")
+        check(4, 3, [])
+        # A greedy first term would need three switches. The newer
+        # 200 rows have a two-switch cover, despite overlaps with 法.
+        with self.db() as conn:
+            conn.executemany("""INSERT INTO case_manager_judicial_messages
+                (fingerprint,received_at,raw_body,service,created_at,updated_at)
+                VALUES (?,'now',?,'SMS','now','now')""",
+                [(str(i), ("法院仲裁", "法庭平台", "仲裁", "平台")[i%4]) for i in range(200)])
+        check(200, 200, [2, 4])
+        with self.db() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM case_manager_judicial_messages").fetchone()[0], 209)
 
     def test_setup_enable_only_changes_the_schedule_switch(self):
         from fastapi.testclient import TestClient

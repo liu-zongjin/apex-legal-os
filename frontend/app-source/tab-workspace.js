@@ -836,6 +836,17 @@ function createTabPage(tab, articleSearchMatch = null, { restored = false, edito
       break;
 
     case TAB_TYPES.CASE_FILES:
+      if (tab.data?.organizer) {
+        const frame = document.createElement('iframe');
+        frame.className = 'tab-iframe case-organizer-frame';
+        frame.title = '整理案件文件夹';
+        const params = new URLSearchParams({case_id:tab.data.caseId, agent:tab.data.agent || 'native'});
+        if (tab.data.draftId) params.set('draft_id',tab.data.draftId);
+        if (tab.data.audit) params.set('audit','1');
+        frame.src = '/static/case-organizer.html?' + params;
+        pageEl.replaceChildren(frame);
+        break;
+      }
       pageEl.innerHTML = `<iframe src="/case-files?case_id=${encodeURIComponent(tab.data?.caseId || '')}&title=${encodeURIComponent(tab.data?.caseTitle || '案件')}" class="tab-iframe case-files-frame" frameborder="0" title="案件文件"></iframe>`;
       break;
 

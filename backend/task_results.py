@@ -41,6 +41,8 @@ def _conversation(saved, speaker):
 
 
 def can_followup(saved):
+    if saved.get("organizer_id"):
+        return False
     if saved.get("request"):
         return True
     _, visible = _conversation(saved, embedded_agent(saved) or "workbuddy")
@@ -87,6 +89,8 @@ def snapshot(task):
         data["opening_request"] = task["opening_request"]
     if task.get("temporary_origin"):
         data.update(kind=task["temporary_origin"]["kind"], names=task["temporary_origin"]["names"])
+    if task.get("organizer_id"):
+        data["organizer_id"] = task["organizer_id"]
     reference = draft_reference(task)
     if reference:
         data["draft_version"] = reference
@@ -508,7 +512,8 @@ class Results:
             json_array_length(document,'$.chat') AS has_chat,
             {has_draft} AS has_draft,
             EXISTS(SELECT 1 FROM split_folders WHERE id=results.id) AS has_split,
-            CASE WHEN json_extract(document,'$.request')<>'' THEN 1
+            CASE WHEN json_extract(document,'$.organizer_id') IS NOT NULL THEN 0
+                 WHEN json_extract(document,'$.request')<>'' THEN 1
                  ELSE has_followup(document,interrupted) END AS can_followup,
             json_extract(document,'$.workflow') AS workflow"""
         if ima_fields:
@@ -576,6 +581,8 @@ class Results:
             row = db.execute("SELECT * FROM results WHERE id=? AND owner=?", (key, owner)).fetchone()
         _check(row and (not require_shared or (grant and row["shared"] == grant)), "未找到或无权读取该记录。", 404)
         data = json.loads(row["document"])
+        if require_shared:
+            data.pop("organizer_id", None)
         process = data.pop("process", None)
         if process and include_process and not require_shared:
             data["process"] = [dict(step, text=COMMAND_ACTIONS.get(step.get("action"), NATIVE_TOOLS[step["kind"]])) for step in process

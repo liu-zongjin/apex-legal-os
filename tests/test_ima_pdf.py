@@ -284,6 +284,16 @@ class ImaPdfTests(unittest.TestCase):
         with self.assertRaisesRegex(pdf.PdfError, '书签'):
             pdf.verify(MEDIA, 4, 4, 'print', 'Quoted text', 'phrase')
 
+    def test_neighbor_already_read_for_footer_is_available_without_another_fetch(self):
+        self.peer.data = footered_book(['', '', 1, 2, 3, 4, 5])
+        first = pdf.reader_page(MEDIA, 4, 'print', 'Quoted text', defer_ocr=True)
+        self.assertEqual(self.connect.call_count, 1)
+        other = first['companion']
+        self.assertEqual((other['page'], other['printed']), (7, '5'))
+        self.assertFalse(other['matched'] or other['highlights'])
+        self.assertEqual(other['image'], pdf.preview(MEDIA, 7))
+        self.assertIsNone(pdf.reader_page(MEDIA, 4, 'pdf', '', defer_ocr=True)['companion'])
+
     def test_reader_corrects_only_a_unique_long_quote_with_a_continuous_neighbor_footer(self):
         quote = 'a long exact passage'
         labels = ('', '', '1', '2', '3', '4', '5')
@@ -371,6 +381,48 @@ class ImaPdfTests(unittest.TestCase):
                  {'text': '下一段', 'rect': (20, 36, 100, 46)}]
         self.assertEqual(pdf._scan_paragraphs(lines), ['上一段\n接上文', '下一段'])
 
+    def test_reader_groups_sparse_requests_but_stays_within_the_byte_ceiling(self):
+        # End of file, a nearby xref table, a page image and a large stream.
+        self.peer.data = b'x' * (220 * pdf._BLOCK + 37)
+        stream = pdf._Ranges(MEDIA, None, reading=True)
+        stream.block(0)
+        stream.seek(-1, 2)
+        self.assertEqual(stream.read(1), b'x')
+        for i in range(215, 220):
+            stream.seek(i * pdf._BLOCK)
+            self.assertEqual(stream.read(32), b'x' * 32)
+        stream.seek(90 * pdf._BLOCK + 15)
+        self.assertEqual(stream.read(5 * pdf._BLOCK), b'x' * (5 * pdf._BLOCK))
+        self.assertLessEqual(len(self.peer.requests), 4)
+        self.assertFalse(any(a <= 40 * pdf._BLOCK <= b for a, b in self.peer.requests))
+        with self.assertRaisesRegex(pdf.PdfError, '2 MiB'):
+            stream.read()
+        self.assertLessEqual(sum(b - a + 1 for a, b in self.peer.requests), pdf._LIMIT)
+
+    def test_scan_can_paint_before_ocr_then_identify_the_same_original(self):
+        with patch.object(pdf, '_recognize_page', side_effect=AssertionError):
+            view = pdf.reader_page(MEDIA, 4, 'pdf', 'sample quote', defer_ocr=True)
+        self.assertTrue(view['pending'])
+        self.assertFalse(view['matched'] or view['highlights'])
+        count = len(self.peer.requests)
+        with patch.object(pdf, '_recognize_page', return_value=[
+                {'rect': (2, 10, 128, 30), 'text': 'sample quote'}]):
+            result = pdf.finish_marks(view, 'sample quote')
+        self.assertTrue(result['matched'] and result['ocr'] and result['highlights'])
+        self.assertIs(result['image'], view['image'])
+        self.assertEqual(len(self.peer.requests), count)
+        self.assertFalse(result.get('pending'))
+
+    def test_fragment_highlight_is_unique_and_never_claims_a_full_match(self):
+        passage = 'a sufficiently long fragment'
+        self.peer.data = footered_book(['1', '2'], texts=[passage, passage + ' and ' + passage])
+        view = pdf.reader_page(MEDIA, 1, 'pdf', 'other ' + passage)
+        self.assertFalse(view['matched'])
+        self.assertTrue(view['highlights'])
+        self.assertIn('部分', view['warning'])
+        self.assertFalse(pdf.reader_page(MEDIA, 2, 'pdf', 'other ' + passage)['highlights'])
+        self.assertFalse(pdf.reader_page(MEDIA, 1, 'pdf', 'different fragment')['highlights'])
+
     def test_invalid_ranges_unsafe_hosts_and_cancelled_calls_never_connect(self):
         with self.assertRaises(pdf.PdfError):
             pdf.reader_page(MEDIA, 1, 'pdf', '字' * 257)
@@ -408,7 +460,8 @@ class ImaPdfTests(unittest.TestCase):
         with self.assertRaisesRegex(pdf.PdfError, '2 MiB'):
             stream.read()
         self.assertEqual(stream.bytes, 2 * 1024 * 1024)
-        self.assertEqual(len(self.peer.requests), 64)
+        self.assertEqual(len(stream.blocks), 64)
+        self.assertLessEqual(len(self.peer.requests), 10)
         stream = pdf._Ranges(MEDIA, None)
         stream.block(0)
         self.peer.tag = 'v2'

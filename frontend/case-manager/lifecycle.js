@@ -1,5 +1,8 @@
 
 window.addEventListener('online', recoverOnlineIfPossible);
+window.addEventListener('stella:judicial-arrival', scheduleJudicialArrival);
+window.addEventListener('apex:page-visibility', () => { if (judicialRefreshAllowed()) scheduleJudicialArrival(); });
+document.addEventListener('visibilitychange', () => { if (judicialRefreshAllowed()) scheduleJudicialArrival(); });
 // Safari 的 online/offline 只代表网络接口状态，不能证明 Tailscale 或桌面服务可达。
 // 两种事件都通过真实会话探针复核，避免网络切换时错误覆盖可用的离线工作区。
 window.addEventListener('offline', recoverOnlineIfPossible);
@@ -16,7 +19,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) recoverOnlineIfPossible();
 }, 5000);
 (window.ApexLifecycle?.interval || window.setInterval)(() => {
-  if (!document.hidden && activeTab === 'judicialMessages' && !state.offlineMode) loadJudicialMessages(true);
+  if (judicialRefreshAllowed()) loadJudicialMessages(true, true);
 }, 60000);
 window.matchMedia('(max-width: 760px)').addEventListener('change', () => {
   if (activeTab === 'caseCalendar') renderCaseCalendar();

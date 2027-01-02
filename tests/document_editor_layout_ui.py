@@ -235,6 +235,26 @@ def check_toolbar_hints(page, ed, article):
       button.dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}));
       return shown && hint.hidden;
     }""")
+    # The two ends of the toolbar are in different layers. Even a longer
+    # save action must not steal the chevron's hit area or cover its divider.
+    for width, label, office in [(1440, "保存到本机", False), (1190, "保存到本机", True),
+                                 (1280, "暂存新版", False), (1600, "另存新版", True)]:
+        page.set_viewport_size({"width": width, "height": 900})
+        ed.evaluate("""([label,office])=>{
+          document.querySelector('#save').textContent=label;
+          document.querySelector('#office').hidden=!office;
+        }""", [label, office])
+        ed.wait_for_function("""()=>{
+          const box=s=>document.querySelector(s).getBoundingClientRect();
+          const gap=box('#preview').left-box('.wr-collapse').right;
+          return gap>=12 && gap<=14 && box('.wr-pages').right<=box('.wr-extra').left &&
+            box('.wr-quick').right+5<=box('.bar-identity').left;
+        }""", timeout=2500)
+        for selector in (".wr-collapse", "#preview", "#close"):
+            assert ed.locator(selector).evaluate("""button=>{
+              const {left,right,top,height}=button.getBoundingClientRect();
+              return [left+3,right-3].every(x=>button.contains(document.elementFromPoint(x,top+height/2)));
+            }"""), (width, selector)
 
 
 def check_home(page, ed):
@@ -1880,6 +1900,8 @@ if __name__ == "__main__":
         browser = getattr(p, args.browser).launch(headless=True, executable_path=executable)
         try:
             if "full" in args.samples and not args.wps:
+                from tests import document_editor_caret_ui as caret
+                exercise(browser, client, "caret", False, False, caret.sample(), caret.check)
                 exercise(browser, client, "paper", False, False, paper_sample(), check_editor_pdf)
                 exercise(browser, client, "duplex", False, False, duplex_sample(), check_duplex_numbers)
                 exercise(browser, client, "background", False, False, fixture("A"))

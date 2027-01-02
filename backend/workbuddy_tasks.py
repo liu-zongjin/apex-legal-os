@@ -516,6 +516,11 @@ class Tasks:
         from .task_case_output import record_id
         info = {k: task[k] for k in ("id", "kind", "title", "state", "created_at")}
         info["record_id"] = task["history_key"][:32] if task.get("history_key") else record_id(task["id"])
+        if task.get("organizer_id") and task["state"] != "cancelled":
+            info["organizer_id"] = task["organizer_id"]
+            if task.get("organizer_batches"):
+                info["suggested"] = sum(len(p["items"]) for p in task["organizer_batches"].values())
+                info["suggestion_total"] = len(task["organizer"]["files"])
         if detail and "draft_turn" in task:
             info["draft_turn"] = task["draft_turn"]
         if detail and "context_only" in task:
@@ -599,7 +604,7 @@ class Tasks:
                 info["approval"] = task.get("approval")
                 info["model"] = task.get("model", "")
                 info["effort"] = task.get("effort", "")
-                info["can_reply"] = bool(task.get("thread")) and task["state"] not in ("review", "cancelled", "failed")
+                info["can_reply"] = bool(task.get("thread")) and not task.get("organizer_id") and task["state"] not in ("review", "cancelled", "failed")
         if detail:
             if task.get("case_output"):
                 info["case_output"] = task["case_output"]
@@ -703,6 +708,9 @@ class Tasks:
         return data
 
     def finish(self, task, state, result=""):
+        task.pop("organizer", None)
+        task.pop("organizer_coverage", None)
+        task.pop("organizer_batches", None)
         task.pop("pleading", None)
         task.pop("quoted_draft", None)
         if not embedded_agent(task):
@@ -712,7 +720,7 @@ class Tasks:
             task.pop("return_target", None)
             task.pop("workspace_inputs", None)
         # Only the same live agent thread may re-open non-writing attachments for a follow-up.
-        keep_pages = (state == "done" and embedded_agent(task) and task.get("thread")
+        keep_pages = (state == "done" and embedded_agent(task) and task.get("thread") and not task.get("organizer_id")
                       and task["kind"] not in (*WRITES, "filing", "create_case", "pdf_split"))
         if not keep_pages:
             self.discard_inputs(task)
@@ -826,6 +834,9 @@ class Tasks:
                 data["rule"] += "可用 stella_read_case_material 的 reviewed 查看用户勾选的复核记录。记录是线索，事实仍以原件为据。"
         if task.get("case_only"):
             data["rule"] += "本案专用，限本次选材、用户勾选的复核记录及本次要求，禁用其他资料、建案、外部检索与独立连接。"
+        if task.get("organizer"):
+            from .task_organizer import instructions
+            instructions(task, data)
         if task.get("pleading") and not followup and page == 1:
             from .pleading_tasks import assignment
             assignment(task, data)
@@ -846,6 +857,16 @@ class Tasks:
             _check(isinstance(error, str) and len(error) <= 500, "请简述无法处理的原因。")
             self.finish(task, "failed", error)
             return {"state": "failed"}
+        if task.get("organizer"):
+            from .task_organizer import submit
+            text = args.get("result")
+            _check(set(args) == {"task_id", "result"} and isinstance(text, str), "请仅交回整理建议 JSON。")
+            _check(len(text.encode(errors="replace")) <= MAX_SUBMISSION, "整理建议过大，请精简后交回。", 413)
+            report = submit(task, get_db, text)
+            if isinstance(report, dict):
+                return report
+            self.finish(task, "done", report)
+            return {"state": "done", "message": report}
         _check(task["kind"] != "pdf_split", "拆分任务须提交分件页码和标题。")
         if task["kind"] in ("filing", "create_case") or "case_draft" in args:
             self.check_complete(task)

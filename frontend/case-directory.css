@@ -1,0 +1,293 @@
+/* File manager chrome. The embedded archive and workflow pickers keep their own layout. */
+html.archive-picker .disk-only, :root body .app [hidden], #diskPopover[hidden],
+#diskPopover [hidden], #cfvCollapse { display:none!important }
+:root:not(.archive-picker) {
+  --text:var(--apex-text); --muted:var(--apex-text-secondary);
+  --line:var(--apex-border-subtle); --solid:var(--apex-surface-solid);
+  --soft:var(--apex-surface-muted); --panel:var(--apex-surface);
+  --surface-solid:var(--solid); --text-secondary:var(--muted); --blue:var(--kb-theme-primary);
+  --file-bg:color-mix(in srgb,var(--solid),var(--muted) 7%);
+  --file-hover:color-mix(in srgb,var(--muted) 10%,transparent);
+}
+html:root:not(.archive-picker) body {
+  background:linear-gradient(160deg,var(--soft),var(--file-bg));font:14px/1.5 var(--apex-font-sans);
+}
+html:root:not(.archive-picker) .app {
+  padding:var(--apex-space-4) var(--apex-space-5) var(--apex-space-2);
+  gap:var(--apex-space-2);height:100dvh;
+}
+html:not(.archive-picker) .app:not(:has(#cfvNav:not([hidden]))) {
+  grid-template-rows:auto minmax(0,1fr);
+}
+html:not(.archive-picker) .app:not(:has(#cfvNav:not([hidden]))) :is(#toolbar,.statusbar){display:none!important}
+html:not(.archive-picker) :is(.titlebar,.toolbar,.statusbar,.cfv-tools,#cfvFoot){
+  min-height:0; padding:0; background:none; border:0; box-shadow:none;
+  border-radius:0; -webkit-backdrop-filter:none; backdrop-filter:none;
+}
+html:not(.archive-picker) .titlebar{flex-wrap:nowrap;gap:var(--apex-space-4);padding:var(--apex-space-1) 0 var(--apex-space-2)}
+.titlebar #cfvOrganize {padding:0 var(--apex-space-4);border-radius:99px;height:38px;font-size:13px;font-weight:600}
+:root:not(.archive-picker) .identity {gap:var(--apex-space-3);flex:1;min-width:0}
+:root:not(.archive-picker) .identity .app-icon {height:42px;width:44px;box-shadow:none;background:none;border:0}
+.identity .app-icon svg {height:100%;width:100%;filter:drop-shadow(0 3px 4px rgba(48,127,212,.15))}
+:root:not(.archive-picker) .identity h1 {font-size:20px;line-height:1.35;font-weight:650;letter-spacing:-.35px}
+:root:not(.archive-picker) .identity p{margin-top:2px;max-width:100%;font-size:12px}
+html.cfv-active .identity p{display:block!important}
+.disk-glyph {height:18px;width:18px;display:block;flex:none}
+#cfvNav{gap:var(--apex-space-4);flex-wrap:wrap}
+#cfvNav .cfv-segments {
+  display:flex;align-items:stretch;flex:0 1 auto;width:auto;max-width:none;
+  padding:var(--apex-space-1);background:var(--file-hover);border-radius:var(--apex-radius-lg);
+}
+#cfvNav .cfv-segments button{
+  display:flex;align-items:center;justify-content:center;gap:6px;min-height:34px;
+  font-size:13px;color:var(--muted);padding:0 clamp(9px,1.3vw,22px);font-weight:550;
+  transition:background-color var(--apex-duration-fast) var(--apex-ease);
+}
+#cfvNav .cfv-segments button:hover {background:var(--apex-glass)}
+#cfvNav .cfv-segments button[aria-pressed=true]{
+  color:var(--kb-theme-ink);background:var(--solid);font-weight:650;
+  box-shadow:var(--apex-shadow-sm),0 0 0 1px var(--line);
+}
+#cfvNav .file-search{
+  flex:1 1 210px;max-width:385px;min-width:190px;margin-left:auto;height:38px;
+  background:var(--solid);border:1px solid var(--line);border-radius:var(--apex-radius-lg);
+  box-shadow:var(--apex-shadow-sm);padding-inline:var(--apex-space-3)
+}
+#cfvNav #fileSearch{font:13.5px/1.4 var(--apex-font-sans);background:transparent!important;box-shadow:none!important;outline:0}
+#cfvNav .file-search:focus-within{border-color:var(--kb-theme-ink);box-shadow:0 0 0 3px var(--kb-theme-soft)}
+#cfvNav .fuzzy-toggle{font-size:12px;gap:3px;cursor:pointer}
+#cfvNav .fuzzy-toggle input{margin:0;cursor:pointer}
+.cfv-active #cfvNav .file-search{display:none}
+html:not(.archive-picker) :is(#toolbar,.cfv-tools){
+  min-height:38px;gap:var(--apex-space-1);flex-wrap:wrap;overflow:visible;font:13px/1.4 var(--apex-font-sans)
+}
+html:not(.archive-picker) #toolbar > :is(.divider,.archive-picker-actions){display:none}
+:root:not(.archive-picker) :is(#toolbar,.cfv-tools,#cfvFoot,#cfvInspector) :is(.btn,.select):not(.primary) {
+  background-color:transparent; color:var(--text); border:1px solid transparent;
+  border-radius:var(--apex-radius-md); padding-inline:var(--apex-space-2);
+}
+:root:not(.archive-picker) :is(#toolbar,.cfv-tools,#cfvFoot,#cfvInspector) :is(.btn,.select):not(.primary):enabled:hover,
+#diskCrumbs button:hover, .column-head button:hover{background-color:var(--file-hover)}
+:root:not(.archive-picker) :is(#toolbar,.cfv-tools) .select:not(.primary){
+  padding-right:26px;field-sizing:content;min-width:72px;max-width:204px;
+  background-color:var(--apex-glass);border-color:var(--line);text-overflow:ellipsis
+}
+:root:not(.archive-picker) #toolbar :is(.icon,#sortDirection){width:34px;padding-inline:0}
+#diskCrumbs{display:flex;align-items:center;min-width:0;flex:1 1 94px;overflow:auto;scrollbar-width:none}
+#diskCrumbs::-webkit-scrollbar{display:none}
+#diskCrumbs button,.column-head button,#diskClear{
+  display:flex;align-items:center;gap:var(--apex-space-1);
+  font:inherit;background:transparent;color:var(--muted);border:0;border-radius:var(--apex-radius-sm);
+  padding:0 var(--apex-space-1);height:32px;cursor:pointer;white-space:nowrap;flex:none
+}
+#diskCrumbs button span{max-width:180px;overflow:hidden;text-overflow:ellipsis}
+#diskCrumbs button:last-child{color:var(--text);font-weight:600}
+#diskCrumbs button:not(:first-child) svg{width:13px;color:var(--muted)}
+#diskOptions{display:flex;align-items:center;gap:2px}
+#diskOptions .btn {font-weight:550}
+#diskOptions #askBtn:not(:disabled), #diskClear, #toolbar #checkDocumentBtn:not(:disabled),
+.cfv-tools #cfvSelected[aria-pressed=true]:not(:disabled) {color:var(--kb-theme-ink)!important;font-weight:600}
+#diskOptions #askBtn:not(:disabled), .cfv-tools #cfvSelected[aria-pressed=true]:not(:disabled){background:var(--kb-theme-soft)}
+#diskOptions button:disabled{display:none}
+:root:not(.archive-picker) .app>.workspace {
+  min-width:0;border:1px solid var(--line);border-radius:var(--apex-radius-xl);
+  box-shadow:var(--apex-shadow-sm),0 6px 24px color-mix(in srgb,var(--muted) 7%,transparent);
+  background:var(--solid);
+}
+html:not(.archive-picker) .app #workspace .column {
+  container:disk / inline-size; min-width:min(var(--column-width),100%);
+  background:var(--soft);flex-basis:min(var(--column-width),100%);
+}
+html:not(.archive-picker) .app #workspace .column:last-child{max-width:none;flex-grow:1;background:var(--solid)}
+html:not(.archive-picker) .column:last-child .column-resizer{display:none}
+#workspace .disk-all {margin-inline:var(--apex-space-1)}
+html:not(.archive-picker) #workspace .column-head{
+  font:12px/1.4 var(--apex-font-sans);min-width:0;gap:var(--apex-space-1);
+  justify-content:start;align-items:center;padding:0 var(--apex-space-3);height:42px;
+  background:var(--soft)
+}
+#workspace .column-name{color:var(--text);min-width:0;flex:1;font-weight:600}
+#workspace .column-name span{overflow:hidden;text-overflow:ellipsis}
+#workspace .column-name small{font-weight:400;color:var(--muted);font-size:12px;flex:none}
+#workspace .column-list,#workspace .search-list{min-height:0;overscroll-behavior:contain}
+:root:not(.archive-picker) #workspace :is(.column-list,.search-list){padding:0 var(--apex-space-2);scrollbar-gutter:stable}
+:root:not(.archive-picker) #workspace .apf-row {
+  display:flex;margin:0;padding:0 var(--apex-space-2);gap:var(--apex-space-2);
+  height:44px;font-size:14px;line-height:1.4;cursor:pointer;background:transparent;
+  border:0;color:var(--text);border-radius:var(--apex-radius-md);-webkit-user-select:none
+}
+#workspace .apf-row .apf-body{min-width:0}
+:root:not(.archive-picker) #workspace .apf-row:hover{background:var(--file-hover)}
+:root:not(.archive-picker) #workspace .apf-row:is(.active,.checked,.path-active){background:var(--kb-theme-soft);color:var(--kb-theme-ink)}
+#workspace .apf-row:is(.checked,.path-active) .apf-name {font-weight:600}
+#workspace .apf-row .apf-icon{cursor:grab;flex-basis:24px}
+#workspace .apf-row .apf-icon svg{width:24px;height:24px}
+#workspace .apf-row .apf-icon .icon-svg{width:26px;height:24px}
+#workspace .apf-row .apf-copy{margin-inline:var(--apex-space-1);overflow:hidden}
+#workspace .renaming .apf-copy{display:flex;align-items:center;gap:var(--apex-space-1)}
+#workspace .renaming .inline-rename-input{flex:1;min-width:0;height:32px;margin:0}
+#workspace .renaming .apf-copy button{flex:none;padding:0 var(--apex-space-2);height:32px;font-size:13px}
+#workspace .apf-row.renaming :is(.apf-detail,.disk-date,.disk-size,.disk-kind,.disk-mini,.apf-chevron){display:none!important}
+#workspace :is(.disk-date,.disk-size,.disk-kind,.disk-mini) {
+  display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;
+  font:12.5px/1.5 var(--apex-font-sans);color:var(--muted);font-variant-numeric:tabular-nums;flex:none
+}
+#workspace .disk-kind{width:clamp(90px,17cqw,230px)}
+#workspace .disk-date{width:clamp(100px,17cqw,190px)}
+#workspace .disk-size{width:clamp(72px,11cqw,134px);text-align:right}
+#workspace button.disk-size {display:flex;justify-content:end}
+#workspace .column-head button{padding-inline:0}
+#workspace .column-head .disk-name{display:none}
+#workspace .disk-mini{display:none!important}
+#workspace .apf-row .apf-chevron{color:var(--muted);height:16px}
+#workspace .column-head{padding-inline-end:42px!important}
+#workspace .apf-row:not(.apf-folder) .apf-body::after{content:"";width:14px;flex:none}
+#workspace .column-head button:is(:hover,:focus-visible){color:var(--kb-theme-ink)}
+@container disk (max-width: 640px){
+  #workspace :is(.column-head,.apf-body) :is(.disk-date,.disk-size,.disk-kind){display:none}
+  #workspace .column-head{padding-inline-end:var(--apex-space-2)!important}
+  #workspace .apf-row:not(.apf-folder) .apf-body::after{display:none}
+  #workspace .apf-body .disk-mini{display:block!important;max-width:25%;font-size:11px}
+}
+@container disk (max-width: 330px){
+  #workspace .apf-body .disk-mini{display:none!important}
+}
+html:not(.archive-picker) .app>.statusbar{
+  display:flex;min-width:0;justify-content:start;gap:var(--apex-space-2);
+  padding-inline:var(--apex-space-2);font:12px/1.45 var(--apex-font-sans);min-height:32px
+}
+#selectionSummary{min-width:0}
+#pathSummary{margin-left:auto;max-width:55%}
+#diskClear {min-height:30px;flex:none}
+#diskClear:hover{text-decoration:underline}
+html:not(.archive-picker) .empty svg{display:block;width:42px;height:42px;margin:0 auto var(--apex-space-3);color:var(--muted)}
+#diskPopover,.menu{
+  position:fixed;z-index:35;padding:var(--apex-space-2);min-width:220px;max-width:calc(100vw - 16px);
+  max-height:calc(100dvh - 16px);overflow:auto;background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--apex-radius-lg);box-shadow:var(--apex-shadow-float);
+  -webkit-backdrop-filter:blur(var(--apex-blur));backdrop-filter:blur(var(--apex-blur));font-size:13.5px;
+}
+#diskPopover :is(button,label,#diskFileActions button),#moveFolders button {
+  width:100%;min-height:35px;display:flex;align-items:center;gap:var(--apex-space-2);
+  border:0;border-radius:var(--apex-radius-sm);background:transparent;cursor:pointer;
+  padding-inline:var(--apex-space-2);color:inherit;font:inherit;text-align:start;
+}
+#diskPopover :is(button:enabled,label):hover, #diskPopover #diskFileActions button:hover,
+#moveFolders button:hover{background:var(--kb-theme-soft);color:var(--kb-theme-ink)}
+#diskPopover #diskFileActions .danger{color:var(--danger)}
+#diskPopover button:disabled{opacity:.5;cursor:default}
+#diskPopover strong{font-weight:550;font-size:12px;color:var(--muted);padding:var(--apex-space-2)}
+#diskPopover input{accent-color:var(--kb-theme-primary);width:16px;height:16px;margin:0}
+#diskPopover hr{border:none;height:1px;background:var(--line);margin:var(--apex-space-1)}
+:root:not(.archive-picker) :is(.btn,button,input,select):focus-visible{outline:2px solid var(--kb-theme-ink);outline-offset:-2px}
+html:not(.archive-picker) .dialog{max-width:100%;min-width:0;max-height:90dvh;overflow:auto;overflow-wrap:anywhere}
+.dialog .ocr-list{overflow-wrap:anywhere}
+#moveFolders {height:min(26vh,255px);overflow:auto;overscroll-behavior:contain}
+#moveFolders span {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#moveFolders svg {flex:none}
+.disk-moving,.disk-to{display:flex;align-items:baseline;gap:var(--apex-space-2);font-size:13px}
+.disk-moving strong{flex:none}
+.disk-moving-list{max-height:88px;overflow:auto}
+.disk-to{margin-block:var(--apex-space-3);background:var(--kb-theme-soft);padding:var(--apex-space-3);color:var(--kb-theme-ink);border-radius:var(--apex-radius-md);align-items:center}
+#moveHelp{font-size:13px;color:var(--muted)}
+#moveBack{height:32px;font-size:13px;border:0;color:var(--kb-theme-ink)}
+.disk-dragging #workspace .drop-target,.disk-dragging #diskCrumbs .drop-target{
+  background:var(--kb-theme-soft)!important;box-shadow:inset 0 0 0 2px var(--kb-theme-ink)!important
+}
+.disk-dragging #workspace .column-list,.disk-dragging #columns{scroll-snap-type:none}
+.preview-close{display:grid;place-items:center;width:var(--apex-close-hit);height:var(--apex-close-hit)}
+.preview-panel,.preview-body{min-width:0;grid-template-columns:minmax(0,1fr)}
+.preview-body{grid-template-rows:minmax(0,1fr)}
+.preview-folder strong,.preview-unsupported{overflow-wrap:anywhere;max-width:100%}
+.preview-panel{max-width:100%}
+.toast{width:max-content;max-width:90%;overflow-wrap:anywhere}
+@media(max-width:1100px){
+  #cfvNav .cfv-segments button{padding-inline:var(--apex-space-2)}
+  #diskOptions .disk-glyph{display:none}
+}
+@media(max-width:940px){
+  #cfvNav .cfv-segments {flex:auto}
+  #cfvNav .cfv-segments button{flex:auto}
+  #cfvNav .cfv-segments .disk-glyph{display:none}
+  #cfvNav {gap:var(--apex-space-2)}
+  #diskOptions{order:9}
+}
+@media(max-width:760px){
+  html:root:not(.archive-picker) .app{padding:var(--apex-space-2);gap:var(--apex-space-1)}
+  html:root:not(.archive-picker) .titlebar{gap:var(--apex-space-2);padding:0 0 var(--apex-space-1)}
+  :root:not(.archive-picker) .identity h1{font-size:16px}
+  :root:not(.archive-picker) .identity .app-icon{width:32px;height:32px}
+  .identity p,.connection,#pathSummary{display:none!important}
+  html.cfv-active .titlebar .identity p{display:none!important}
+  .titlebar #cfvOrganize{padding:0 var(--apex-space-3);font-size:12px;height:34px}
+  #cfvNav .file-search{max-width:none}
+  #cfvNav .cfv-segments button{font-size:12px}
+  #cfvNav .cfv-segments {min-width:100%}
+  html:not(.archive-picker) #toolbar #checkDocumentBtn{order:10}
+  #diskOptions{flex-wrap:wrap}
+  #diskCrumbs{max-width:100%}
+  #diskOptions .btn{padding-inline:6px!important}
+}
+@media(max-width:540px){
+  #cfvNav .cfv-segments{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  #cfvNav .cfv-segments button{padding-inline:0}
+  #cfvNav .cfv-segments .disk-glyph{display:block;width:15px;height:15px}
+  #diskMore .disk-glyph,#diskRefresh{display:none}
+  #diskCrumbs{flex-basis:54px}
+  #diskOptions{width:100%;gap:0}
+  #diskOptions .btn{font-size:12px;flex:auto}
+  :root:not(.archive-picker) #toolbar .select:not(.primary){min-width:0;max-width:102px}
+  #cfvNav .file-search{min-width:0}
+  .dialog-actions .btn{white-space:normal;height:auto;min-height:36px}
+}
+@media (prefers-reduced-transparency:reduce){
+  #diskPopover,.menu,.mask,.preview-mask{backdrop-filter:none;-webkit-backdrop-filter:none}
+  #diskPopover,.menu{background:var(--solid)}
+}
+@media (prefers-reduced-motion:reduce){
+  :root:not(.archive-picker) :is(.app,.dialog,.toast,.menu) *{transition:none;animation:none;scroll-behavior:auto}
+}
+/* Center overlays inside the padded viewport, even when the original filename is one long word. */
+.mask,.preview-mask {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.mask .dialog,.preview-mask .preview-panel {min-width:0;max-width:100%;max-height:100%}
+#diskPopover {overscroll-behavior:contain}
+#moveFolders {border-block:1px solid var(--line);margin-block:var(--apex-space-2)}
+#moveFolders .empty{padding:var(--apex-space-3)}
+#moveTarget {max-height:18dvh;overflow:auto}
+#cfvPanes #cfvPreview .preview-text {overflow-wrap:anywhere}
+#cfvPanes #cfvInspector .cfv-actions {gap:var(--apex-space-1)}
+:root:not(.archive-picker) #cfvInspector .cfv-actions button {
+  background:var(--solid);border:1px solid var(--line);box-shadow:var(--apex-shadow-sm)
+}
+#cfvInspector .cfv-actions #cfvInFolder{margin-left:auto}
+#cfvWorkspace #cfvInfo{scrollbar-width:thin}
+#cfvWorkspace .cfv-guide{font-size:13px;line-height:1.5}
+#cfvEmpty,.unbound{overflow:auto}
+@media(max-width:890px) {
+  #cfvInspector .cfv-actions #cfvInFolder{margin-left:0}
+  .cfv-tools :is(#cfvClear,#cfvEdit,#cfvUndo,#cfvSelected):disabled{display:none}
+  #cfvPanes #cfvInspector .cfv-actions {gap:var(--apex-space-1)}
+}
+@media(max-width:760px){
+  .mask,.preview-mask{padding:var(--apex-space-3)}
+  .mask .dialog{padding:var(--apex-space-4)}
+  .preview-mask .preview-panel {width:100%;height:100%}
+  .mask .dialog #moveFolders{min-height:96px}
+  :root:not(.archive-picker) #cfvInspector .cfv-actions .btn{padding-inline:var(--apex-space-1)}
+  .cfv-tools #cfvSelected:not(:disabled){margin-left:auto}
+  .cfv-tools:has(#cfvSelected:enabled) .cfv-spacer{display:block;flex-basis:100%}
+  .cfv-tools:has(#cfvSelected:enabled) #cfvSelected {margin-left:0}
+  .cfv-tools:has(#cfvSelected:enabled) #cfvEdit{margin-left:auto}
+}
+@media(max-height:580px){
+  html:root:not(.archive-picker) .app{padding-block:var(--apex-space-2);gap:var(--apex-space-1)}
+  html:root:not(.archive-picker) .app>.titlebar {padding:0}
+  html:root:not(.archive-picker) .titlebar .identity p{display:none!important}
+  :root:not(.archive-picker) .identity h1{font-size:16px;-webkit-line-clamp:1}
+}
+@media(max-height:470px) {
+  #cfvNav .cfv-segments {display:flex;flex-wrap:nowrap;min-width:0}
+  #cfvNav .cfv-segments .disk-glyph{display:none}
+  #cfvNav .cfv-segments button{padding-inline:2px;font-size:12px}
+  .app>.statusbar,#cfvFoot:not(:has(#cfvBatch:not([hidden]))) {display:none!important}
+}

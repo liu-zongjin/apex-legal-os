@@ -1,5 +1,143 @@
 # APEX System Map
 
+## Judicial SMS delivery
+
+`backend/phone_sms_gateway.py` handles the dedicated HTTPS LAN path under
+`/phone-sms`. Its ticket and credential are distinct from ordinary device
+access. `backend/phone_sms.py` commits pending messages and idempotent receipts
+in the judicial database. A same-origin case manager can request the
+desktop settings panel with `apex:open-phone-sms` version 1. This navigation
+does not enable a device. The browser keeps an encrypted outbox until a
+matching receipt. The automatic invitation pins the local IPv4 address and
+certificate for the Android client in `phone-companion/`. An eligible installer
+and explicit permission are required for new SMS events. A Wi-Fi constrained
+job can request expedited scheduling and fall back to a regular job.
+The Android installer in the private desktop is an optional fixed artifact.
+`backend/phone_android.py` pins the exact signed APK bytes. A desktop-only
+action stages one explicit APK inside a temporary ZIP and opens the system
+Bluetooth file chooser. The user selects the receiving phone. Opening the
+chooser neither starts the LAN listener nor confirms transfer or installation.
+USB transfer uses the original APK. Neither path requires a browser certificate.
+An optional explicit request opens a two-minute read-only HTTPS download on the existing LAN
+listener, separate from the native SMS invitation. While paused, its listener
+cannot accept previous grants or enable sync. Refresh, close, network change
+or explicit pairing invalidates the installation URL. If the browser cannot
+authenticate the desktop, save the verified file locally and use USB instead.
+No grant, SMS contents or workspace identity is embedded in the package.
+Android 0.4 requests RECEIVE_SMS before camera access and pairing. A denial can
+be retried inside the assistant. The receiver remains inactive until the user
+confirms the pinned desktop. It screens new messages using judicial inbox text scores, with
+no sender trust bonus. Only an automatic native grant accepts `auto_content`;
+the desktop rescans the original. A separate opt-in enables local InboxJob
+checks with READ_SMS. Only explicitly chosen history ranges precede opt-in.
+The encrypted outbox reconciles broadcast and inbox observations before
+delivery. The progress cursor advances after durable capture. Local row IDs
+and matching digests never accompany the notice. Older pairings require
+phone confirmation of the new scope. Old sealed events keep their wire IDs.
+The standalone iOS application is on hold. Mac users can open Messages setup
+without pairing. An explicit local download serves a fixed Apple-verified
+shortcut over a two-minute ticket. The automatic and repair QR codes open
+a local HTML page. Only its exact path plus the .shortcut suffix serves the
+verified file. Both paths share the same expiry and origin. Prefer the local
+name when available. Switching to the current address replaces the ticket.
+The page and attachment GET flags indicate requests only, never installation,
+pairing or delivery. Ordinary download tickets only accept GET/HEAD, even
+with existing grants. In an isolated development run with
+STELLA_RUN_IPHONE_PROBE=1 only, a separate script-free test ticket
+also accepts one fixed POST payload on that exact HTTPS URL from a local
+non-browser client. It echoes the test nonce and marks the in-memory ticket
+only. Downloads cannot mark it. The probe cannot enable sync, issue grants,
+send notices, or open the SSH listener. The iOS 27 device rejected the
+local self-signed certificate. Both the diagnostic download and ticket
+are disabled by default. A test receipt does not prove device identity.
+The previous notification-only template remains available for old clients.
+
+Mac setup defaults to Messages. The user explicitly enables the existing
+schedule when ready. Opening the guide neither pairs a phone nor scans messages.
+For direct delivery, the visible guide alone requests the desktop-only
+`GET /api/case-manager/judicial-messages/setup/iphone-switches`. SQLite checks
+the seven literals against at most 200 recent active non-phone inbox entries.
+Only counts and the smallest set of matching row positions leave the endpoint.
+An unmatched entry suppresses subset recommendations. A match describes
+historical text only and cannot establish delivery, lock state or future coverage.
+
+The iOS 27 workflow groups seven literal Message Contains triggers before
+one optional 10:00 retry. Every accepted body must match at least one hint,
+but no hint authorizes storage or delivery on its own. An absent condition
+fails native export. An explicit empty string can export but has no proven
+match-all semantics on an iPhone. Repeated rows can drop terms.
+Mac export does not verify iPhone automation enablement or locked delivery.
+The notification trigger provides a preview and a contact, with no guaranteed
+original sender handle or complete body. Do not substitute either for Message
+input. The desktop switch diagram is guidance only, never inferred state.
+A foreground check and a fresh message share one SSH action. CHECK-CONTENT-3
+confirms support for the LIVE and BACKLOG envelopes on an automatic grant.
+LIVE carries CONTENT only. BACKLOG wraps the original pending CONTENT or
+NOTICE, without changing the stored file, event ID or normalized digest.
+Only a new committed inbox row advances that route's arrival time. The row
+retains its original manual-iphone-shortcut or manual-iphone-shortcut-retry service on
+replay. The manual- prefix preserves manual review and forbids guessing a
+year for undated notices. Neither Mac Messages imports nor checks are iPhone arrivals.
+The v2 TRIAL protocol remains isolated for old clients. The main workflow
+and onboarding no longer generate or prompt for synthetic messages.
+The phone screens the body before file access, again on retry,
+and the desktop enforces the shared auto_content policy. Both ends guard
+against common location and parcel coincidences in personal messages. A new CONTENT event
+requires a saved CHECK-CONTENT, CHECK-CONTENT-2 or CHECK-CONTENT-3 from the automatic SMS device. Ordinary CHECK
+does not expand an old connection. Legacy NOTICE retains the 12368 filter and
+its original receipt identity. Only a device-local folder is eligible. See docs/PHONE_SMS.md
+for pending file and trust limitations. The outbound built-in SSH action talks
+to a dedicated AsyncSSH listener on the selected LAN interface (18869). No OS
+accounts, process launches, shell, forwarding or shared directories. The
+invitation is one-use and distinct from HTTPS grants. Enrollment and readback
+of the device-specific credential precede a verified CHECK. The desktop can
+resume a pending attempt after the QR has been consumed. Its non-secret attempt
+and host key fingerprint disappear from the pending view once the first CHECK
+is saved. A failed first save never returns READY. A subsequent connection
+check watches only that device for a newer confirmation time. Scoped closes
+match invitation type and attempt. Retrying a failed receiver never enables
+paused sync or issues a ticket. Transient address or port conflicts retry on
+the existing network watcher with capped backoff while access is still valid.
+The scanner-capable workflow has its own name and on-device profile. Removing
+a shortcut does not guarantee removal of a previous file. Its download page
+offers a constant run link that only requests the camera and a separate
+open-shortcut link that only names the editor target. Neither contains
+a host address, credentials, device ID or grant. Only an explicit desktop action
+issues the separate S27 code. The scanner ignores all saved endpoints and
+credentials, verifies the returned host and unchanged profile, reads back
+the new value and confirms that same attempt. It never processes the outbox.
+Messages cannot launch pairing. Time retries use only the new profile.
+In the Shortcuts app a user may explicitly choose to check a saved connection.
+Only that choice can copy a still-valid legacy grant after a successful check.
+The generic workflow is signed by Apple before local distribution. Pairing
+and delivery stay on the LAN. Older clients retain their separately pinned
+repair file. Queued items belong to their original device.
+On a paired phone CHECK precedes any outbox access and cannot prove
+delivery. A filtered new event is saved locally before its first send, ahead
+of backlog enumeration. Only a matching device and event receipt permits
+removal. Missing local file access can still delay a locked device. All deliveries
+use the SMS channel lock, authorization lifetime, idempotent commit and refresh.
+Pause, loss of the address and final revocation close the dedicated listener.
+
+The compatibility iPhone adapter runs inside Scriptable. A second 120-second invitation
+binds a handset public key to the local workspace. The handset pins the
+desktop public key from this QR. Each direction uses an authenticated NaCl box,
+including initial enrollment and a separate check tied to the pairing attempt.
+The Scriptable request to the private IPv4 HTTPS listener allows a self-issued
+certificate for this request only and rejects redirects. Neither TLS nor the
+network address authenticates this endpoint. Only sealed messages and public
+keys are sent. The receiver key stays in the private listener directory, with
+DPAPI on Windows. No iPhone grant is usable as an Android, browser or
+workspace credential. The phone stores pending ciphertext in its local library,
+checks each returned nonce, workspace, device, event and receipt before removal,
+and retries on subsequent events and a user-selected daily automation. Unknown
+senders cannot be inferred from text. Original receipt time remains unknown
+when unavailable. The separate Files experiment uses synthetic samples only.
+Only the desktop receives the content-free
+`judicial` invalidation on the existing changes stream. The case frame
+coalesces arrivals while preserving edits, with a one-minute fallback.
+No production relay is connected. See [phone notices](../PHONE_SMS.md).
+
 ## Reader passage questions (2026-12-20)
 
 The reader shares one sidebar between notes and passage questions. Both the
@@ -267,6 +405,129 @@ provides touch and keyboard access. Pointer movement only previews the order.
 On drop or keyboard movement the list emits a bubbling `apex:reorder` with the
 row element and zero-based `from` and `to` indices. The owning editor updates
 the row, restores focus and keeps its existing save and undo behavior.
+
+## Case folder organization and file views (2026-12-31)
+
+The case hub, file manager and extension workspace use `StellaOrganizerEntry.open`.
+The active source frame opens `case-organizer.html` as its own case file tab.
+The parent checks the source, case and recipient. Reopening the same case,
+recipient and draft reuses the page and refreshes its return target. A normal
+directory tab remains independent. Outside the workspace the same renderer
+owns a browser history entry and suspends the hidden page's keyboard handlers.
+`case-file-scroll.js` windows the long lists in the directory, classification
+and proposal views. A directory drop confirms a physical move, a proposal drop
+edits one draft destination and a classification drop adds only a membership.
+Move and copy check destination collisions for the entire batch before writing.
+Local routes under `/api/case-manager/cases/{case_id}/organizer` store revisioned
+drafts in SQLite. The scanner checks the binding without running folder repair.
+Reference roots contribute fixed pattern counts only. The native reader binds
+one model configuration and checks optional OCR credentials before each page.
+Extension tasks use `organizer-review` and `organizer-start` for a particular
+recipient, case, draft revision and manifest. Refinement sends structure only.
+Classification separates procedure, document use, filing party, stage and
+the two dates. A missing required dimension or a contradictory suggestion
+produces a review row at its original path. This row is eligible for authorized
+analysis but contributes no disk operation or new index record. Only a current
+preview may start analysis or execution. Reclassification preserves explicit
+destinations and exclusions and invalidates stale restore points. Confirmed
+labels and event dates follow matching file versions on subsequent runs.
+Smart native analysis first screens batches of up to 24 authorized names,
+then reads unresolved items and approved case references. It scans up to eight leading PDF pages
+locally for at most two useful pages, sharing one budget for text and images.
+Full reading and structure-only refinement
+remain separate. Smart extension tasks request only destination folders.
+Stella numbers the approved paths in manifest order, up to 120 per page
+with smaller pages for long paths. The agent groups these numbers by
+relative folder. Only the server supplies basenames and original IDs.
+The server reviews eligible batches before saving the preview. Opening an
+older smart extension proposal with outstanding corrections requests a single
+revision-checked `review_routes` revision through the existing revise endpoint.
+GET stays read-only. The original becomes the restore point, and deliberately
+restoring it suppresses an automatic repeat. Optional alternate folders are
+display-only until adopted as a manual preview edit. Disk operations require
+separate confirmation of the displayed revision.
+An explicit cross-check, full reading or a legacy task retains the detailed
+protocol with up to 16 files per batch. Read permissions and recorded coverage
+remain tied to the authorized file IDs in both modes. Manual changes take
+priority over route suggestions. The live task validates and replaces retries by
+batch number. Only one complete result with all approved IDs may advance
+the draft. Codex can continue in the same thread after a new batch arrives.
+Each continuation checks the current grant and draft revision. A missing
+batch or a stale authorization cannot create a partial preview.
+For new paged tasks the service maps compact task-specific IDs back to
+the original IDs after validating membership and uniqueness. A PDF read
+can include the same page's image if its text layer contains only a folio.
+
+The disclosed `crosscheck` flag enables local comparison on approved court
+analysis only. The input is the active manifest excluding retained and manually
+corrected files. A transient index compares the visible regions of embedded
+images across the pages of selected evidence books. Printed roles must match
+the case, edition and filing stage before a link can supply the filing party.
+The index never enters the draft. Page references travel with the proposal,
+and only the native call reuses bounded text excerpts across its batches.
+Chat compilations, cropped images and continuous sequences of visually similar
+scans share the local comparison budget. Their page references and unverified
+AI explanations are review aids only. A verified volume label supports lookup
+by its filing party independently of who submitted the source file. It cannot
+by itself change the source file's classification or proposed destination.
+The local reader can open a linked book at a specific PDF page. A local PDF
+evidence book may use the full existing 100 MiB cache budget on its own.
+An unambiguous matching register and aligned printed pagination allow the
+reader to jump from the volume to its item in the register. An attributed
+working draft can be found using the preparation filter. This clue neither
+identifies who filed the original nor authorizes a move.
+
+Dates on individual chat records and similar exhibits remain timeline entries.
+They do not split one evidence packet into different receipt folders. Only an
+intact, visible packet offers a group edit. In the organizer, selecting a file
+opens `case-organizer-reader.js` without a model call. POST `organizer/preview`
+resolves a draft file ID, checks the case binding, revision and original file
+on each page and uses the shared attachment renderer for images or plain text.
+
+All three business types can suggest subfolders below the selected filing rule.
+Each branch can retain its existing topics and split repeated material groups
+independently. A manual destination takes precedence. The preview builds its
+tree from all ancestors, including directories without direct files. Searching
+a tree or a review list never limits the approved scope. The model can submit
+suggestions. A separate local confirmation starts disk I/O.
+
+The operations journal records source identity, parent identities, destination,
+digest and phase. Recovery verifies pending changes before resuming. A move
+updates live references and the ordered path history. Copies have independent
+destinations. A successful operation projects verified file IDs into the file
+views. Rebuilding a view reads the journal without running AI or file operations.
+Classification edits maintain their own undo history. The local event and
+same-origin parent message `apex:organizer-updated` identify the case by
+`caseId` (message version 1). Neither carries paths or material permissions.
+Embedded pickers retain their existing selection and authorization contracts.
+
+The review starts with every selected file and all its parent folders, including
+files remaining in place. Completed records compare file versions at their
+expected locations. A whole-case move also reports additional files and
+retained directories. Successful completion goes directly to the same case's
+file tab. Explicit history requests stay on the record for inspection and undo.
+The normal tab uses `organizer/home?brief=true` to restore a completed batch
+and remembers the selected view per case and batch. The one-shot request waits
+for the binding and directory without persisting paths in the workspace. POST
+`organizer/open-folder` resolves the revisioned record and rechecks the
+binding and copy identity before opening the directory.
+After a fully successful move, cleanup visits only confirmed source ancestors,
+deepest first. The batch parent journal records removal intent and removed
+directories for exclusive recreation on undo. Existing records require the
+explicit confirmed history action `cleanup`. The journal tracks affected
+older batches under the same binding. Only an exclusive recreation by undo can
+transfer a directory identity, in reverse batch order. Reading or rebuilding
+views never cleans directories.
+
+`folder_organizer_facets.py` computes groups for both existing and new records
+from saved metadata and this case's registers. It does not open originals.
+`links` describes association with a party, while `parties` retains the
+filing source. Filename, hearing and archive dates have a separate marker flag.
+Folder dates alone never count as receipts. Explicit receipt and submission
+labels can be verified against a prior path in the same case's move or copy
+journal only for the same file ID and output version. Month-only labels do
+not supply a specific date. Edits and undo retain user overrides
+without writing inferred associations into the next physical filing plan.
 
 ## Shared file picker (2026-12-17)
 
@@ -556,6 +817,20 @@ background verification until the case panel displays it. Ordinary and series
 child panels share the behavior, and relative file indexes remain intact.
 The case hub also uses the same binding and verified recovery endpoints when
 its current folder is unavailable, including a local picker and path fallback.
+
+On macOS, an accessible original under the current local home volume can have
+a new volume UUID and inode after a full home migration. In that case
+`case_folder_migration.py` checks ownership, access, canonical path, original
+bookmark resolution and exact birth time. It checks a bounded sample of small
+local archives against saved digests. A conflicting sample excludes the folder.
+Without a sample, the same volume transition must also be verified for an
+independent directory with a different creation time. Each directory and
+database row is rechecked in one transaction before replacing native identities.
+Paths, original binding dates and file records are retained. The private
+`case_manager_folder_migrations` table links the old and new identities only
+for saved draft verification. Explicit rebinding or a path change clears this
+link. Task authorizations do not follow the migration. An occupied original
+path never triggers suggestions based only on name similarity.
 
 ## Windows source browser launcher (2026-11-27)
 
@@ -1217,14 +1492,19 @@ views, and merges old calculator tabs on session restore.
 - `frontend/ima-settings.js` 供四个中心的连接管理和检索窗口共用。`status`、`settings` 只读本机状态，`check` 仅读目录，同一凭证的成功状态复用 5 分钟。WorkBuddy 只检查本机连接，远端授权在提问时确认。
 - `ima_credentials.resolve` 自动选择完整的一组环境变量或本机 ima 配置，不拼接来源。专用凭证验证后存入 macOS 钥匙串或 Windows DPAPI。配置文件只记录连接模式。断开直连不删除外部配置。更换时重新验证当前智能体权限，清除旧会话引用、原文关联和关键词缓存。
 - `data/ima-preferences.json` 记录查找范围、检索方式、语义与缓存开关、PDF 缩放和按凭证区分的常用库摘要。偏好损坏时保留原文件并提示重新保存，不影响授权管理。
-- `frontend/ima-search.js` 只由本机任务中心加载。主题按库名归类，仅供展示。提问复用 WorkBuddy 临时 custom 任务，只交办所选书目、问题和检索要求，预填后由用户确认发送。当前窗口可见时检查任务状态，取得结果前校验连接与任务。仅当用户选用且原对话匹配才追加到草稿。
+- `frontend/ima-search.js` 供本机任务中心和案件问答阅读页复用。主题按库名归类，仅供展示。提问复用 WorkBuddy 临时 custom 任务，只交办所选书目、问题和检索要求，预填后由用户确认发送。当前窗口可见时检查任务状态，取得结果前校验连接与任务。仅当用户选用且原对话匹配才追加到草稿。
 - 「最近提问」沿用本机 WorkBuddy 会话库和账号归属。仅同源任务中心通过 `X-Stella-Ima: 1` 和 `X-Stella-Retention: always` 发起的无附件、无案件关联的独立检索归入「ima 知识检索」，默认长期保留。普通任务即使包含相同文字也不进入此类。本机副本可回读问题、选材路径和回答，不保存 PDF 原件、临时调阅凭据或密钥。临时任务到期不清理长期副本，副本不延长任务或原件授权。已过期且未保存的旧记录无法补回。
+- 本机案件阅读笔记通过 `POST /api/workbuddy/tasks/ima-cases` 建立或读取关联。按本机同源请求、当前 WorkBuddy 归属、已完成的独立检索、案件 ID 和创建时间复核。关系表 `ima_case_links` 只引用原结果和案件，不向任务添加案件或材料，不进入文章笔记、手机快照或 Excel。移除单个关联不删原回答，删除会话由外键清理入口。
+- 案件列表只读取提问、书目和记录摘要。点击后，同源 `ima-case-reader.html` 通过内存中的 `stellaImaNote` 回调读取已关联的精确记录，在原案件上方只读展示，原文按当前授权另行定位。跨页面仅通过 `apex:ima-case-notes` 广播 `refresh`，网页存储与地址中不写入问答、记录号或书名。
 - 提问列表提供记录数、内容大小和问题、书名、路径检索。原提问的完成状态只取首次回答。后续对话由 `has_chat` 标明，删除预览提示整条会话的影响。列表勾选删除（每批 1 至 100 条）和「储存管理 → AI 会话记录」按日期及任务类型清理共用 `backend/task_result_storage.py`。先预览，再按当前账号、筛选条件和记录版本复核确认，跳过收藏和使用中的记录。
-- 标签页会话存储按任务中心、编辑器和连接的绑定摘要保留至多 10 个日志标记，另存一次性窗口状态，不保存任务 ID、问题、书目、回答或 PDF 引用。任务中心恢复原编辑器后，打开的检索窗口先校验连接并回读可用记录，再按需加载目录，不重发或自动读原件。未交办的问题和手工摘录不随刷新保存。特定检索前缀的本机历史请求返回完整问题和资料路径，打开时仍核对记录号、会话、任务类型及原请求。`remember-books` 和 `recall-books` 在服务内存中关联原 PDF 引用和记录号，绑定当前智能体、WorkBuddy、ima 账号和编辑器，至多 64 条，不续期。旧记录须用户核对版本后打开。只对可唯一识别的原书生成页码入口，点击后才读原件。
-- `POST /api/ima/{operation}` 只供本机同源任务页，按当前智能体连接和 ima 凭证绑定短期引用。客户端不能指定下载链接、访问头或任意文件路径。`titles` 每批至多 8 个已授权库，最多并发 4 个库，各取一页。先查个人和共享库，订阅按需勾选并逐库返回。片段检索按库拆分，按所选文件标识或直属文件夹筛选。
+- 标签页会话存储按任务中心、编辑器和连接的绑定摘要保留至多 10 个日志标记，另存一次性窗口状态，不保存任务 ID、问题、书目、回答或 PDF 引用。任务中心恢复原编辑器后，打开的检索窗口先校验连接并回读可用记录，再按需加载目录，不重发或自动读原件。未交办的问题和手工摘录不随刷新保存。特定检索前缀的本机历史请求返回完整问题和资料路径，打开时仍核对记录号、会话、任务类型及原请求。`remember-books` 和 `recall-books` 在服务内存中关联原 PDF 引用和记录号，绑定当前智能体、WorkBuddy、ima 账号和编辑器，至多 64 条，不续期。原关联失效后，从核验过的原始提问路径生成入口，不采信回答中的额外书目。主动点选最近提问时可以提前读第一个原文件夹的目录，同目录多本共用结果，不读 PDF。点击出处后复核同库、逐级目录及完整文件名，重名须点选，分页不全不得自动打开。仅有库名和文件名且根目录无结果时，点击后可在该库精确匹配搜索结果。路径一致不能证明文件内容未换版。
+- `POST /api/ima/{operation}` 只供本机同源任务页及案件问答阅读页，按当前智能体连接和 ima 凭证绑定短期引用。客户端不能指定下载链接、访问头或任意文件路径。`titles` 每批至多 8 个已授权库，最多并发 4 个库，各取一页。先查个人和共享库，订阅按需勾选并逐库返回。片段检索按库拆分，按所选文件标识或直属文件夹筛选。
 - 书目和片段共用 `_KeywordPages`。按连接授权、ima 账号、库、实际检索词和游标复用成功的关键词响应，返回时重新筛选范围。仅保留在进程内，最多 15 分钟、192 页响应、8 MiB，单页超 1 MiB 不缓存。订阅请求串行，220021 后暂停该账号当天的订阅库关键词请求，缓存仍可读。运行目录下 `data/ima-subscription-quota.json` 仅保存本机日期和当日账号摘要，次日由用户再次触发。
 - `title-hints` 仅匹配已列出的至多 100 个库和 96 份近期资料，不访问远程。名称匹配复用首页本机向量模型，按批对候选名称排序，保留词面命中，补充至多 8 条语义相关结果。缺少模型时使用关键词，不自动下载模型，不为 PDF 正文建向量索引。
-- `read-page` 返回单页 PNG，`X-Stella-Page` 只含页序、显示信息和归一化高亮区域。阅读器印刷页优先取数字书签，若与可识别的页脚冲突则提示按 PDF 页序核对。书签缺失时仅在目标页及邻页页脚连续且位置相符时定位。精准检索按印刷页核对仍要求数字书签。原件先验分段响应及版本，单次最多 10 页、2 MiB，不接收整文件回退。扫描页仅在本机识别，阅读时无短引不做 OCR。
+- `read-page` 返回单页 PNG，`X-Stella-Page` 只含页序、显示信息、归一化高亮区域和可选的本次识别标记。阅读器印刷页优先取数字书签，若与可识别的页脚冲突则提示按 PDF 页序核对。书签缺失时仅在目标页及邻页页脚连续且位置相符时定位。精准检索按印刷页核对仍要求数字书签。原件先验分段响应及版本，单次最多 10 页、2 MiB，不接收整文件回退。扫描页仅在本机识别，阅读时无短引不做 OCR。
+- 阅读器合并相邻分段请求，先在后台解码新图再替换原页。开启「复用检索结果」并指定 progressive 时，按本机连接、选材引用、页序类型、页码和引文摘要复用渲染页。仅在进程内保留最多 5 分钟、16 项、24 MiB，包含页脚核对时已读取的相邻页。命中仍复查账号和选材期限，不延长有效期。刷新绕过当前书缓存，清除缓存、关闭复用或更换授权会阻止在途读取回填。不会保留下载地址、原 PDF 或 OCR 文本。
+- 任务中心和案件阅读笔记共用 `frontend/ima-reader.js`。滚动区只挂载当前页和前后各至多 3 页，用估算高度保留其余书页的滚动范围。可见页按需串行读取，启用复用后可沿滚动方向提前读取将进入视野的页。逐张解码后释放临时 URL，离开阅读器或授权失效时清空书页。滚动页码取自 PDF 页序，印刷页和引文标记只来自对应书页的返回值。触控板和触屏缩放锚定纸面上的手势落点，独立于右侧回答。
+- `read-marks` 仅使用同一请求标记对应的本机渲染页完成 OCR，不能传入图片或 URL。唯一的长片段只标部分命中，不作整句核验或页码更正依据。切页或离开时废弃过期识别结果。缩放和位置只留在编辑器内存中。
 - 阅读器按已选书目的完整文件名唯一绑定，优先采用逐字短引。回执仅含目录范围时，点击后按原问题调用 `verify` 的 `related` 模式，沿用单次 10 页、2 MiB 限制。候选以原页文字或本机 OCR 排序，不改写回执。由页脚定位的印刷页未命中时，仅对长度至少 12 个字符的引文检查相邻 PDF 页的原生文字，唯一命中且页脚连续时提示更正。
 - Mac 的阅读器辅助功能只在用户点选时读取 ima 的当前 PDF 控件，要求文件名匹配。预填不发送。预填前复核同一空输入框。回读须匹配先前的预填凭据，连续两次读取到同一输入框和相同的最近完整问答。页码与引用分开，题名相同不能证明同一版本。无本机辅助功能权限时不展示阅读器入口，WorkBuddy 独立检索仍可使用。
 
@@ -1259,6 +1539,8 @@ views, and merges old calculator tabs on session restore.
 - 知识库「新建文章」与「编辑正文」直接打开 Word 编辑器。阅读页选区操作、表格型工作簿与案件记录保留原入口。没有已存 Word 文件的文章用 `article-document.js` 在窗口内生成 DOCX，以段落标识对应原 HTML，选区浮条支持加粗、高亮、标红、下划线和斜体。空表题只保留在原表格中，多段表题按原结构回存，须与原表格保持相邻。修改嵌套列表会阻止保存，扫描页或嵌套表格等无法可靠还原时提示原因并禁止写回。
 - `article-images.js` 优先复用当前文章已加载的同源图片。网页图片沿用阅读页的 `getProxyImageUrl` 和 `/proxy/image`，本机上传图与内嵌图继续按原方式读取。临时 DOCX 内嵌位图，含图段落使用最小行高。加载失败或超限时显示占位，保存时还原原图，仅对新增或已缩放的图片写回显示宽高。修改占位图尺寸时阻止保存并提示撤销。
 - `word-ribbon.jsx`、`ribbon.css` 共用开始、插入、页面、引用、审阅、视图、工具与表格及图片上下文操作。两个入口共用选区、字号、快捷键、撤销和缩放。文章保存与文稿另存仍分别交给宿主。
+- 精简视图顶部按钮间距由 `word-ribbon.jsx` 监听快捷组和文件组的宽度变化，`ribbon.css` 为标题、收起和预览留位。退出精简视图时解除监听。
+- `caret-geometry.js` 在中文和连续标点所在行核对水平文字光标与鼠标落点。仅在页、行、段落和文本范围对应时采用已绘制文字的位置，保留原有分页、文档坐标和打印输出。字体加载完成时沿用编辑器的事件监听，重新定位当前光标，避开组字和选区。升级排版引擎时用 `tests/document_editor_caret_ui.py` 复测字宽变化、点击和实际输入位置。
 - 折叠后，`tool-strip.jsx` 仅在鼠标悬停时浮出工具栏，固定前不改变正文位置。`editor-dialog.jsx` 和 `engine-dialog.js` 共用 WebKit 焦点处理。`word-selection.js` 在失焦、取消捕获或主键松开时结束拖选，停止边缘滚动。
 - `deletion-balloons.jsx` 从未配对的修订记录和已发布的页面坐标生成删文引线与批注框。编辑时只挂载视口附近的页边内容，按原修订地址交给审阅窗格处理。嵌入式显示偏好只保存在本机。预览、打印和 PDF 使用相同的锚点，页边无法完整容纳删文时提示切换嵌入方式。
 - `word-review.jsx` 为功能区、修订列表和页边批注框共享当前文字修订。按类型、作者和原文或改文共同筛选，手动刷新按两侧完整修订地址与内容保留当前项。跟踪模式提交前核对引擎计划涉及的节点，普通模式重新核对包内地址、类型与内容。拒绝扩大处理范围。批注框署名、时间与引线的偏好只影响屏幕。打印签名另外校验每页删文全文、署名和重复次数。
@@ -1337,12 +1619,13 @@ views, and merges old calculator tabs on session restore.
 - 临时会话沿用 Stella 专用 CLI 登录的设备标识。`POST /api/kimi/check` 只检查本机登录和模型目录，不发送推理请求。仅在本机同源页面明确请求 `POST /api/kimi/test-model` 且 `test_model: true` 时，按当前账号及授权发起无工具的固定问候测试，仅返回是否收到模型回复或归类后的错误，不保存任务。ACP 的 `-32000` 可表示订阅受限、模型权限不足或登录失效，不能单凭错误码要求重登。中断原因只作状态展示，已收到的回复仍按原下标和版本导出。
 - `backend/kimi_client.py` 通过标准输入输出与 Kimi Code CLI 2.11.0 或更高版本建立 ACP 会话，核验版本、恢复能力和手动权限模式。每个任务使用独立临时目录，按需启动 CLI 并恢复同一会话。`POST /api/kimi/check?models_only=1` 从 ACP 配置项读取模型及思考档位。Kimi 仅允许隔离模式，禁用客户端接续、原生文件读写、终端和外部检索。每个任务的回环 MCP 端点使用独立随机凭据，仅提供该任务已获授权的 Stella 工具。工具调用仍须核对任务范围，新增资料须经本机审批。表单识别不开放 MCP 工具。
 - `backend/codex_client.py` 通过本机 Codex App Server 的标准输入输出通信。发送材料前核对临时会话与所选权限。隔离会话不加载客户端的历史连接器，不代为保存账号凭据。`backend/codex_tasks.py` 只公开任务与授权范围内的 Stella 工具。对话和输入最多在内存中保留两小时，重启服务、变更授权或撤销连接后清除。持久化的业务记录、操作摘要和用户选择保存的结果独立保留。
+- Windows 版 Codex 一键连接由 `/api/ai-task-center` 的 `X-Stella-Codex-Quick-Connect` 响应头标明可用。仅用户主动点击时调用 `PUT /api/codex/settings?connect=1`，核验登录与隔离会话后以全关闭的资料权限首次连接，已有授权保持不变。打开页面和 `/check` 不创建授权。`backend/codex_windows.py` 从同用户进程、安装记录和快捷方式定位组件，校验控制台程序及发布者签名。连接记录中的 `windows_cli` 仅供本机重新定位，使用前重新校验，不返回给前端。
 - `frontend/task-workspace.js` 和 `workbuddy-tasks.js` 复用工作区、任务详情与历史。常用排序、保存偏好和用户主动保存的指令按智能体保存在本机浏览器。建议仅匹配当前输入及文件名，切换保留草稿，仍须用户发送。各智能体的 `/tasks/preview` 接口使用当前智能体的日程、文章或期限读取权限。期限速览合并保全、上诉和异议记录，按到期日升序分页，只查本机今天至第七天，有案件概况权限才附案名。速览只返回列表，分析文章时按用户点选的 ID 读取正文，避免入库顺序变化导致错发。
 - 快捷操作和侧栏复用 `task-workspace.js` 的 `journalPage`。快捷操作按当前智能体和账号，从有效任务与排除活动副本的本机历史中按 `created_at` 取最近一组对话，不应用历史筛选。点「查看全部对话」打开未筛选的历史首页，侧栏「任务与历史」保留原筛选及页码。历史可按原案、材料、任务类型、收藏和文稿标记筛选，保存副本作为筛选项，操作明细单独查看。用户选案或搜索时，按各连接独立查询本机摘要，点击匹配数才带着筛选条件切换，不在智能体间转交对话。文稿按需读取并复核版本，单份直开，多份由用户选择。
 - 「任务与历史」默认合并当前智能体的临时任务和已保存问答，临时任务在前，按同一任务的保存键在历史分页前去重。连接器的 `journal_tasks` 按会话选取最新一轮，取消续问后回到已保存的问答或仍有效的上一轮临时任务。进度轮询另保留首次任务的取消回执。文稿与拆分目录按原任务绑定或保存记录重新校验，续问不延长文件授权。沿用本机同源任务接口，`search` 搜索用户要求、公开问答和材料名，`X-Stella-History` 仅在列表需要时提供短摘要。按原位置还原交回结果。用户在问答下方发送后，`/tasks/continue` 按账号、智能体、保存键与版本复核。有明确绑定的可回复线程走原 `reply`。跨期由 `task_results.continuation` 仅带入可见问答文字（最近 60000 字符），另开隔离线程，原件和业务操作均不恢复。WorkBuddy 通过短期交接让用户在客户端确认。新回复沿用原记录、成果、收藏和到期日，正文变化使原客户端读取许可失效。通过 `trace` 和 `activity` 按准确绑定往返，推测关联不取正文。回执只保留必要的展示信息和本地编号。`activity-file` 点击后根据操作编号、清单位置复核材料权限、所属案件、文件记录及摘要，调用既有案件文件定位入口。案管识别按表单区分，跳转功能页不代表识别已保存。
 - `backend/task_results.py` 按智能体在各自的连接器目录维护 `results.sqlite3`。Codex 和 Kimi 临时会话的材料授权最长 2 小时，服务重启后结束。WorkBuddy 的材料授权最长 30 分钟，临时恢复记录与成果库独立。新任务默认长期保存，`X-Stella-Retention` 可选 always、7、30、temporary（兼容空值），仅本次临时选项在发送成功后复原。`X-Stella-Layout` 记录 Word 版式。选择保留时从创建开始按任务摘要键更新同一行，交回立即保存，结束时补全对话。只保存结果、任务要求、允许的对话与必要的元数据。起草文书保留方案或案件与本机版本引用，按当前账号和原智能体核对版本。原件、临时文书文件、任务令牌、工具参数、审批对象不入成果库。查询、启动及定时清理非收藏的过期副本。复用已有任务操作路由的 save、history、saved、modify、saved-export。操作明细仅按任务摘要键关联，无法推断旧记录正文。
 - 历史检索从同库 FTS5 索引筛选，再按可见文字核对。首次建索引时包含原有记录，之后随新增、修改和删除更新。SQLite 不支持 trigram 时使用原文本检索。设置的储存管理通过本机 `/tasks/storage` 按当前账号统计内容字节数，按创建日期、案件和任务类型预览。确认清理时在同一事务内重新核对账号、预览范围和内容，跳过收藏与处理中的任务。清除对应的保存绑定，保留原件、业务文件、操作摘要和有效期内的临时任务。
-- `interrupted` 默认为 0，兼容已有成果。未完成副本只在本机任务历史呈现，有活动任务时优先使用实时状态。刷新通过按智能体区分的 sessionStorage 记录摘要与当前授权列表匹配，不存正文或任务令牌，不重放审批或业务动作。
+- `interrupted` 默认为 0，兼容已有成果。未完成副本只在本机任务历史呈现，有活动任务时优先使用实时状态。刷新通过按智能体区分的 sessionStorage 记录摘要与当前授权列表匹配，不存正文或任务令牌，不重放审批或业务动作。私有 Mac 服务自动切换版本前复查 HTTP 请求、在线任务、临时文件与 WorkBuddy 恢复状态，等待任务安全结束或自然到期。
 - `backend/codex_history.py` 仅在用户开启客户端接续时调用 Codex CLI 注册本机 `stella-history`。独立的 `codex_history_stdio.py` 只访问 `POST /api/codex/history-call`，此端点与 WorkBuddy 传输一样使用回环地址和独立凭据校验，拒绝浏览器及转发请求。在同一账号和授权下只读逐条分享的结果或按随机编号领取的临时内容。内容更新后需再次分享。更改连接权限、断开连接、关闭读取均使旧授权失效。交接内容留在内存，按页取完、来源到期或最多 10 分钟后清除。打开新对话仅预填通用指令和编号，不恢复隔离线程。补充材料与交接通过 multipart 的 supplement、handoff 提交。
 - 任务中心在展开模型菜单时按需读取当前连接器的目录。Codex 和 Kimi 的追问与思考强度菜单共用同一刷新流程。关闭菜单、切换智能体后忽略迟到的响应。目录没有后台轮询。
 - WorkBuddy 的 handoff_models 可附带白名单字段 credit_multiplier、efforts、default_effort、context_windows 和 default_window。缺少窗口档位时可单列 max_input_tokens 输入上限。以上仅用于展示目录信息。繁忙程度、实际消耗和会话档位由客户端提供，任务仅保留模型标识及名称。

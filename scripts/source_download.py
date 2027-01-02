@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -200,7 +201,7 @@ def transfer(url, partial, size, minimum_rate, *, offset=0, total=None, deadline
                     if slow>=2 and size-last>rate*5:
                         raise TimeoutError('持续低速')
             if output.tell()!=size:
-                raise OSError('文件传输中断')
+                raise ConnectionError('文件传输中断')
     print('完成',host,size-start,'bytes',round(time.monotonic()-started,2),'s',flush=True)
 
 
@@ -238,8 +239,19 @@ def download(urls, size, digest, folder=None, *, offset=0, total=None, deadline=
                             if len(urls)>1 and size-received >= 2*1024*1024 else (list(urls),{}))
         if browser_fallback:
             ordered.append(browser_fallback)
+        # Switch mirrors immediately. On a temporary outage allow two more rounds
+        # with backoff, under the same deadline and partial-file lock.
         attempts=ordered*2
+        interrupted=False
         for i,url in enumerate(attempts):
+            if i and i % len(ordered) == 0:
+                if interrupted:
+                    delay=(2, 5, 10)[i // len(ordered)-1]
+                    if check_deadline(deadline) + delay >= deadline:
+                        raise TimeoutError('本次下载等待时间过长，已保留进度。')
+                    print(f'连接中断，{delay} 秒后自动重试，已保留进度。',flush=True)
+                    time.sleep(delay)
+                interrupted=False
             check_deadline(deadline)
             try:
                 # A slow handshake can depress every probe. Try other mirrors
@@ -258,8 +270,13 @@ def download(urls, size, digest, folder=None, *, offset=0, total=None, deadline=
                 partial.replace(target)
                 return target
             except NETWORK as exc:
-                if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EROFS):
+                if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EROFS, errno.EACCES, errno.EPERM):
                     raise
+                if (isinstance(exc, (ConnectionError, TimeoutError, urllib.error.URLError, http.client.HTTPException))
+                        and getattr(exc, 'code', None) in (None, 408, 429, 500, 502, 503, 504)):
+                    interrupted=True
+                if interrupted and i+1==len(attempts) and len(attempts)<4*len(ordered):
+                    attempts.extend(ordered)
                 check_deadline(deadline)
                 if batch:
                     batch.failed(url)

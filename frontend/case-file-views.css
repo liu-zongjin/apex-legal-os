@@ -1,0 +1,257 @@
+/* Keep actual-directory controls and embedded selection frames independent. */
+.app:has(> #cfvNav:not([hidden])) { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+.cfv-active :is(#workspace, #toolbar, .app > .statusbar, .titlebar .connection),
+.cfv-only[hidden], .cfv-only [hidden], #cfvNav[hidden], #cfvEditFields [hidden] { display: none !important; }
+.cfv-active body { --surface-solid: var(--solid); }
+#cfvNav, .cfv-tools, #cfvFoot, .cfv-heading, .cfv-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--apex-space-2);
+  min-width: 0;
+  font: 13px/1.45 var(--apex-font-sans);
+}
+#cfvNav { justify-content: space-between; }
+#cfvHistory { flex:none; border-radius:99px; padding-inline:var(--apex-space-3); }
+#cfvHistory[hidden] { display:none!important; }
+@media (max-width:560px) {
+  .titlebar #cfvHistory { font-size:12px; padding-inline:var(--apex-space-2); }
+  .titlebar #cfvOrganize { padding-inline:var(--apex-space-2); }
+}
+.cfv-actions { flex-wrap: wrap; }
+.cfv-segments button, .cfv-heading button, #cfvGroups button, #cfvSuggestions button {
+  border: 0;
+  min-width: 0;
+  min-height: 32px;
+  border-radius: var(--apex-radius-md);
+  padding: var(--apex-space-1) var(--apex-space-2);
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+}
+.cfv-tools, #cfvFoot {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--apex-radius-lg);
+  padding: var(--apex-space-2);
+  flex-wrap: wrap;
+}
+.cfv-tools .btn, #cfvNav .btn, .cfv-actions .btn { padding-inline: var(--apex-space-2); }
+.cfv-tools .cfv-spacer { flex: 1; }
+.cfv-tools #cfvTarget { max-width: min(32%,330px); min-width: 100px; }
+#cfvTotal, #cfvSelected { font-variant-numeric: tabular-nums; }
+#cfvWorkspace { font: 13px/1.5 var(--apex-font-sans); }
+#cfvPanes {
+  display: grid;
+  height: 100%;
+  grid-template-columns: minmax(172px,21%) minmax(275px,35%) minmax(0,1fr);
+  background: var(--solid);
+}
+.cfv-pane, #cfvInspector {
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+  padding: var(--apex-space-2);
+  grid-template-rows: auto auto minmax(0,1fr);
+  gap: var(--apex-space-2);
+}
+.cfv-pane { border-right: 1px solid var(--line); }
+.cfv-heading {
+  justify-content: space-between;
+  min-height: 32px;
+  font-weight: 600;
+  padding-inline: var(--apex-space-2);
+}
+.cfv-heading :is(strong,span), #cfvGroups span, #cfvHint {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cfv-heading button { flex: none; font-size: 12px; color: var(--kb-theme-ink); }
+.cfv-list { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.cfv-list .empty { height: auto; padding: var(--apex-space-4) var(--apex-space-1); }
+#cfvGroups button {
+  width: 100%;
+  min-height: 42px;
+  text-align: start;
+  display: flex;
+  gap: var(--apex-space-2);
+  align-items: center;
+}
+#cfvGroups small {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+#cfvGroups button:hover, .cfv-heading button:enabled:hover { background: var(--soft); }
+#cfvGroups button[aria-pressed=true], #cfvSelected[aria-pressed=true], #cfvSuggestions button {
+  background: var(--kb-theme-soft);
+  color: var(--kb-theme-ink);
+  font-weight: 600;
+}
+#cfvGroups button.cfv-drop { box-shadow: inset 0 0 0 2px var(--kb-theme-ink); background: var(--kb-theme-soft); }
+#cfvFiles .apf-row { -webkit-user-select: none; user-select: none; }
+#cfvFiles [data-selected=true] .apf-name { color: var(--kb-theme-ink); font-weight: 600; }
+#cfvFiles [data-selected=true] { background:var(--kb-theme-soft); }
+#cfvFiles .apf-row[draggable=true] .apf-icon { cursor: grab; }
+#cfvFiles .apf-row[data-unavailable=true] .apf-detail { color: var(--danger); }
+#cfvBatch:not([hidden]) { display: flex; align-items: center; gap: var(--apex-space-1); }
+#cfvBatch .btn { font-size: 12px; padding-inline: var(--apex-space-2); }
+#cfvBatch [hidden], #cfvFoot:has(#cfvBatch:not([hidden])) #cfvHint { display: none; }
+#cfvBatchList { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: 13px/1.6 var(--apex-font-sans); }
+@media (max-width: 635px) {
+  #cfvBatch .btn { padding-inline: var(--apex-space-1); }
+  #cfvFoot:has(#cfvBatch:not([hidden])) > span:last-child { display: none; }
+  #cfvBatch:not([hidden]) { width: 100%; justify-content: space-between; }
+}
+#cfvInspector {
+  grid-template-rows: auto minmax(135px,1fr) auto auto;
+  padding: var(--apex-space-2) var(--apex-space-3) var(--apex-space-3);
+  background: var(--soft);
+  overflow: auto;
+}
+#cfvPreview {
+  background: var(--solid);
+  grid-template-columns: minmax(0,1fr);
+  grid-template-rows: minmax(0,1fr);
+  min-height: 0;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--apex-radius-md);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+#cfvPreview .preview-text { padding: var(--apex-space-4); text-align: start; }
+#cfvInfo {
+  overflow: auto;
+  max-height: min(20vh,165px);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+#cfvInfo dt { color: var(--muted); }
+#cfvInfo dl { margin: 0; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 0 var(--apex-space-2); }
+#cfvInfo dd { margin: 0; }
+#cfvFoot { justify-content: space-between; color: var(--muted); font-size: 12px; padding-inline: var(--apex-space-3); }
+#cfvHint { color: var(--text); }
+#cfvEditFields, #cfvEditFields label {
+  display: grid;
+  gap: var(--apex-space-2);
+  grid-template-columns: minmax(0,1fr);
+  font-size: 13px;
+}
+#cfvEditFields :is(input, select) { color: var(--text); background-color: var(--soft); }
+#cfvSuggestions { display: flex; flex-wrap: wrap; gap: var(--apex-space-1); max-height: 96px; overflow: auto; }
+#cfvSuggestions button { overflow-wrap: anywhere; font-size: 12px; }
+.cfv-active .dialog { max-height: 92dvh; overflow: auto; overflow-wrap: anywhere; }
+:is(#cfvNav, .cfv-only, #cfvEditFields) button:disabled { cursor: default; opacity: .48; }
+:is(#cfvNav, .cfv-only, #cfvEditFields) :is(button,select):focus-visible {
+  outline: 2px solid var(--kb-theme-ink);
+  outline-offset: -2px;
+}
+/* The sticky all-files row and normal rows occupy their full measured height. */
+#cfvGroups button:not([data-key]){
+  position:sticky;top:0;z-index:1;background:var(--solid)
+}
+#cfvGroups button:not([data-key])[aria-pressed=true]{
+  background:color-mix(in srgb,var(--kb-theme-ink) 10%,var(--solid));
+}
+#cfvGroups button[data-key]:not([aria-pressed=true]) .disk-glyph{color:var(--muted)}
+#cfvGroups button:not([aria-pressed=true]):hover{background:var(--file-bg)}
+#cfvGroups small{font-weight:500}
+#cfvGroups .cfv-drop{background:var(--kb-theme-soft)!important}
+#cfvFiles .apf-row {font-size:14px;padding-inline:var(--apex-space-2);gap:var(--apex-space-2)}
+#cfvFiles .apf-row .apf-icon{flex-basis:25px}
+#cfvFiles .apf-icon svg{width:24px;height:24px}
+#cfvFiles .apf-row[draggable=true] .apf-body{cursor:grab}
+#cfvFiles .apf-row[draggable=true] .apf-body:active{cursor:grabbing}
+#cfvFiles .apf-row .apf-copy {padding-inline:var(--apex-space-1)}
+#cfvFiles .apf-row[data-selected=true]{background:var(--kb-theme-soft)}
+#cfvFiles .apf-row[data-selected=false]:has(.apf-check:checked){background:var(--file-bg)}
+#cfvFiles .apf-detail{font-size:12px;line-height:1.5}
+#cfvFiles .apf-name {line-height:1.5}
+#cfvWorkspace .cfv-pane {padding:var(--apex-space-2) var(--apex-space-3)}
+#cfvWorkspace .apf-search {background:var(--soft);border-color:var(--line);padding-inline:var(--apex-space-2)}
+#cfvWorkspace .apf-search:focus-within{border-color:var(--kb-theme-ink)}
+#cfvWorkspace .apf-search input {font-size:13px}
+#cfvWorkspace .cfv-heading{font-size:13.5px;padding-inline:var(--apex-space-1)}
+#cfvInspector .cfv-heading {gap:var(--apex-space-2)}
+#cfvName {margin-right:auto}
+#cfvInfo{font:13px/1.65 var(--apex-font-sans);padding:0 var(--apex-space-1)}
+#cfvInfo dt{font-size:12px;line-height:22px}
+#cfvInfo dd {min-width:0}
+#cfvInfo dl {gap:2px var(--apex-space-3)}
+#cfvPreview .preview-text {font:14px/1.85 var(--apex-font-sans);padding:var(--apex-space-5)}
+.cfv-guide {display:grid;justify-items:center;gap:var(--apex-space-2);color:var(--muted);font-size:13px;padding:var(--apex-space-2)}
+.cfv-guide strong {font-size:15px;color:var(--text);font-weight:600}
+#cfvPreview .cfv-guide svg,#cfvEmpty .cfv-guide svg {width:44px;height:44px;stroke-width:1.2;color:var(--muted);margin-bottom:var(--apex-space-2)}
+#cfvInspector .cfv-actions {gap:var(--apex-space-1);flex-wrap:wrap}
+#cfvPanes:not(.has-file) :is(.cfv-actions,#cfvExpand){visibility:hidden}
+#cfvTotal {font-weight:500;color:var(--muted);margin-inline:var(--apex-space-2)}
+#cfvFoot {min-height:32px;line-height:1.5}
+#cfvFoot #cfvHint {color:var(--muted)}
+#cfvWorkspace .cfv-pane,#cfvWorkspace #cfvInspector {min-width:0;grid-template-columns:minmax(0,1fr)}
+#cfvEditFields label {font-weight:500}
+#cfvEditFields .select {height:36px}
+@media(max-width:1050px){
+  #cfvWorkspace .cfv-pane{padding-inline:var(--apex-space-2)}
+  #cfvInspector .cfv-actions .btn{font-size:12px}
+  #cfvInspector{padding-inline:var(--apex-space-2)}
+}
+@media(max-width:890px){
+  #cfvPanes {grid-template-columns:minmax(0,32%) minmax(0,1fr);grid-template-rows:minmax(0,1fr);position:relative}
+  #cfvPanes .cfv-pane:nth-child(2){border:0}
+  #cfvPanes:not(.inspecting) #cfvInspector{display:none}
+  #cfvPanes.inspecting{grid-template-rows:minmax(0,1fr) minmax(170px,46%)}
+  #cfvPanes #cfvInspector {
+    grid-column:1/-1;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    grid-template-rows:auto minmax(0,1fr) auto;
+    border-top:1px solid var(--line);padding:var(--apex-space-2)
+  }
+  #cfvPanes #cfvPreview{grid-row:2/4}
+  #cfvInspector .cfv-heading{grid-column:1/-1}
+  #cfvPanes #cfvInfo{max-height:none}
+  #cfvPanes #cfvInspector #cfvCollapse{display:inline-flex!important;align-items:center}
+  #cfvInfo dl{gap:0 var(--apex-space-2)}
+}
+@media(max-width:760px){
+  #cfvTotal{font-size:12px;margin-inline:var(--apex-space-1)}
+  .cfv-tools .btn .disk-glyph {display:none}
+  .cfv-tools .btn{font-size:12px;padding-inline:var(--apex-space-1)!important}
+  .cfv-tools #cfvTarget {max-width:130px!important}
+  #cfvFoot > span:last-child{display:none}
+  #cfvFiles .apf-row{gap:var(--apex-space-1);padding-inline:var(--apex-space-1)}
+  #cfvPanes .cfv-pane{padding-inline:var(--apex-space-1);gap:var(--apex-space-1)}
+  #cfvPanes .cfv-heading {font-size:12px;gap:var(--apex-space-1)}
+  #cfvPanes .cfv-heading button {padding-inline:var(--apex-space-1)}
+}
+@media(max-width:560px), (max-width:890px) and (max-height:640px){
+  #cfvPanes.inspecting{grid-template-rows:minmax(0,1fr)}
+  #cfvPanes.inspecting #cfvInspector {
+    position:absolute;z-index:3;inset:0;
+    grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(85px,1fr) auto auto;
+    background:var(--solid);border:0;gap:var(--apex-space-1)
+  }
+  #cfvPanes #cfvPreview{grid-row:auto}
+  #cfvPanes #cfvInfo {max-height:16dvh}
+  #cfvPanes .cfv-actions{justify-content:center}
+}
+@media(max-width:560px){
+  #cfvPanes {grid-template-columns:minmax(104px,34%) minmax(0,1fr)}
+  #cfvPanes #cfvGroups button{gap:var(--apex-space-1);font-size:12px;padding-inline:var(--apex-space-1)}
+  #cfvGroups .disk-glyph,#cfvFiles .apf-row .apf-icon,#cfvPanes .apf-search svg{display:none}
+  #cfvPanes .apf-search input{font-size:12px}
+  #cfvFiles .apf-row{font-size:13px}
+  #cfvFiles .apf-detail{font-size:11px}
+  #cfvSelected{margin-left:auto}
+  .cfv-tools .cfv-spacer {display:none}
+  #cfvFoot #cfvHint{white-space:normal}
+}
+@media(max-height:550px){
+  #cfvPanes .cfv-pane{gap:var(--apex-space-1);padding-block:var(--apex-space-1)}
+  #cfvWorkspace .cfv-heading{min-height:28px}
+}
+@media(prefers-reduced-transparency:reduce){
+  .cfv-tools,#cfvFoot,.cfv-segments {background:var(--solid)}
+}

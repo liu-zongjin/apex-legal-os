@@ -1052,6 +1052,24 @@ class DraftTests(unittest.TestCase):
             conn.execute("UPDATE case_manager_folder_bindings SET native_locator='volume-b' WHERE case_id=1")
         self.post("pleading-load", status=409, **request)
 
+    def test_saved_draft_uses_only_the_verified_migration_to_the_current_binding(self):
+        info, record, doc = self._remounted_draft()
+        before = record.read_bytes(), doc.read_bytes()
+        request = dict(case_id=1, version_id=info["id"])
+        with self.app.get_db() as conn:
+            conn.execute("UPDATE case_manager_folder_bindings SET native_locator='volume-b' WHERE case_id=1")
+            conn.execute("""INSERT INTO case_manager_folder_migrations
+                            SELECT case_id,inode+1,'volume-a',inode,native_locator
+                            FROM case_manager_folder_bindings WHERE case_id=1""")
+        self.post("pleading-load", status=409, **request)
+        with self.app.get_db() as conn:
+            conn.execute("UPDATE case_manager_folder_migrations SET previous_inode=current_inode WHERE case_id=1")
+        self.assertEqual(self.post("pleading-load", **request)["id"], info["id"])
+        self.assertEqual((record.read_bytes(), doc.read_bytes()), before)
+        with self.app.get_db() as conn:
+            conn.execute("UPDATE case_manager_folder_bindings SET native_locator='volume-c' WHERE case_id=1")
+        self.post("pleading-load", status=409, **request)
+
     def test_output_rename_during_drafting_keeps_sources_and_saves_to_current_folder(self):
         from backend.case_automation import save_case_folder_names
         self.pdf = self.root / "合同.txt"

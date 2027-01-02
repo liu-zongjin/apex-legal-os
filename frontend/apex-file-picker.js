@@ -151,5 +151,5 @@
       }
     });
   }
-  window.ApexFilePicker = Object.freeze({row, tree, attach, sync, folderIcon});
+  window.ApexFilePicker = Object.freeze({row, tree, attach, sync, folderIcon, fileIcon});
 })();

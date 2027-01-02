@@ -1894,6 +1894,85 @@ class HandoffTests(unittest.TestCase):
         self.assertNotIn("ima_question", live[key])
         self.assertIn("ima_question", live[legacy])
 
+    def test_ima_case_notes_point_to_one_saved_answer_without_changing_the_task(self):
+        with self.app.get_db() as db:
+            db.execute("ALTER TABLE case_manager_cases ADD COLUMN deleted_at TEXT DEFAULT ''")
+            db.execute("ALTER TABLE case_manager_cases ADD COLUMN created_at TEXT DEFAULT 'original'")
+        self.headers.update({"X-Stella-Ima": "1", "X-Stella-Retention": "always"})
+        paths = ["样例库 / 版本二.pdf"]
+        text = self.ima_request("同一个问题", paths)
+        def send(answer):
+            key = self.prepare("custom", text=text)
+            self.read(key)
+            self.submit(key, result=answer)
+            return self.post("details", id=key)["record_id"]
+
+        first = send("第一份回答")
+        second = send("第二份回答")
+        row, = self.ima_history(record_id=first)["items"]
+        before = self.post("saved", id=row["id"])
+
+        def action(op, case=1, record=first, status=200):
+            params = {} if op == "list" else {"record_id": record}
+            if op != "cases":
+                params["case_id"] = case
+            return self.post("ima-cases", status, op=op, **params)
+
+        self.assertFalse(action("list")["items"])
+        action("link", True, status=422)
+        action("link", 2, status=404)
+        action("link", 4, status=404)
+        action("link", record="*"*32, status=422)
+        action("open", status=404)
+        for _ in range(2):
+            self.assertEqual(action("link")["items"], [{"id": 1, "title": "示例合同争议"}])
+        action("link", 3)
+        self.assertEqual({c["id"] for c in action("cases")["items"]}, {1, 3})
+        item, = action("list")["items"]
+        self.assertEqual((item["record_id"], item["ima_question"], item["ima_paths"]), (first, "同一个问题", paths))
+        self.assertNotIn("第一份回答", str(item))
+        self.assertNotIn("敏感备注", str(action("cases")))
+        self.assertEqual(action("open")["result"], "第一份回答")
+        action("open", record=second, status=404)
+        self.assertEqual(self.post("saved", id=row["id"]), before)
+        grant = self.app.pairing.read_bytes()
+        self.app.pairing.write_text(json.dumps(dict(json.loads(grant), account="other-owner")))
+        try:
+            self.assertFalse(action("list")["items"])
+            for op in ("link", "unlink", "open", "cases"):
+                action(op, status=404)
+        finally:
+            self.app.pairing.write_bytes(grant)
+        self.assertEqual(action("open")["result"], "第一份回答")
+        action("unlink")
+        action("open", status=404)
+        self.assertFalse(action("list")["items"])
+        self.assertEqual(action("open", 3)["result"], "第一份回答")
+        with self.app.get_db() as db:
+            db.execute("UPDATE case_manager_cases SET created_at='reused' WHERE id=3")
+        self.assertFalse(action("list", 3)["items"])
+        self.assertFalse(action("cases")["items"])
+        action("open", 3, status=404)
+        action("link", 3)
+        self.post("modify", op="delete", id=row["id"])
+        self.assertFalse(action("list", 3)["items"])
+        action("open", 3, status=404)
+        self.assertEqual(self.ima_history()["items"][0]["record_id"], second)
+        action("link", record=second)
+        filters = {"type": row["title"], "ids": [self.ima_history()["items"][0]["id"]]}
+        preview = self.post("storage", op="preview", filters=filters)
+        self.post("storage", op="clear", filters=filters, confirmation=preview["confirmation"])
+        self.assertFalse(action("list")["items"])
+        self.headers.pop("X-Stella-Ima")
+        unrelated = send("普通任务的回答")
+        action("link", record=unrelated, status=404)
+        for headers in ({"Origin": self.app.origin}, {**self.headers, "Sec-Fetch-Site": "cross-site"}):
+            self.assertEqual(self.client.post(BASE+"/ima-cases", headers=headers,
+                                              json={"op":"list", "case_id":1}).status_code, 403)
+        for agent in ("codex", "kimi", "harness"):
+            self.assertEqual(self.client.post("/api/"+agent+"/tasks/ima-cases", headers=self.headers,
+                                              json={"op":"list", "case_id":1}).status_code, 403)
+
     def test_ima_archive_rejects_forged_sources_and_cross_agent_queries(self):
         text = self.ima_request("测试")
         self.headers.update({"X-Stella-Ima": "1", "X-Stella-Retention": "always"})

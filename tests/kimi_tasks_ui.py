@@ -10,12 +10,58 @@ FRONT = Path(__file__).resolve().parents[1] / "frontend"
 ORIGIN = "http://127.0.0.1:17753"
 
 
+def check_sticky_history(page, first, second):
+    """Two open conversations must hand off the entire heading at the viewport edge."""
+    def scroll_inside(toggle):
+        toggle.evaluate("""b=>{
+          const body=document.getElementById(b.getAttribute('aria-controls'));
+          window.scrollBy(0,body.getBoundingClientRect().top+260);
+        }""")
+        page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        header=toggle.locator("..")
+        assert abs(header.bounding_box()["y"]) <= 1, header.bounding_box()
+        action=toggle.locator(".wb-row-action")
+        expect(action).to_have_text("收起")
+        assert action.evaluate("""a=>{
+          const r=a.getBoundingClientRect();
+          return a.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }""")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+
+    for width,height,scheme in [(1440,900,"light"),(390,844,"dark")]:
+        page.set_viewport_size(dict(width=width,height=height))
+        page.emulate_media(color_scheme=scheme)
+        for toggle in (first,second):
+            toggle.locator(".wb-row-body").click()
+            expect(toggle).to_have_attribute("aria-expanded","true")
+        scroll_inside(first)
+        first.locator("..").locator(".wb-edit-draft").click(trial=True)
+        if capture:=os.getenv("STELLA_UI_CAPTURE"):
+            page.screenshot(path=Path(capture)/f"history-sticky-{os.getenv('WB_ENGINE')}-{width}.png")
+        scroll_inside(second)
+        assert first.evaluate("b=>b.parentElement.getBoundingClientRect().bottom<=1")
+        second.locator(".wb-row-action").click()
+        expect(second).to_have_attribute("aria-expanded","false")
+        assert abs(second.bounding_box()["y"]) <= 1, second.bounding_box()
+        scroll_inside(first)
+        first.press("Enter")
+        expect(first).to_have_attribute("aria-expanded","false")
+        assert abs(first.bounding_box()["y"]) <= 1, first.bounding_box()
+    page.emulate_media(color_scheme="light")
+    page.set_viewport_size(dict(width=1440,height=900))
+    page.evaluate("window.scrollTo(0,0)")
+
+
 def check_journal(page, saved):
     """A live prefix must not shift the archive offset, focus, or saved actions."""
     live = [dict(id=f"WB{i:016x}", kind="custom", title=f"任务 {i}", state="done", remaining=300,
                  created_at="2099-01-02T10:00:00") for i in range(3)]
     copies = [dict(saved, id=f"{i:032x}"*2, record_id=f"{i:032x}", title=f"已保存 {i}",
                    can_followup=True, has_chat=True, star=False) for i in range(38)]
+    for copy in copies[1:3]:
+        copy["chat"]=[dict(who="user",text="请核对各项材料"),
+                      dict(who="kimi",text="\n\n".join(f"第 {i} 项材料的核对结果。" for i in range(45)))]
+    copies[1].update(title="示例工程建设有限公司与示例材料供应有限公司买卖合同纠纷案",has_draft=True)
     fail = 0
     delayed = []
     def route_journal(route):
@@ -37,7 +83,7 @@ def check_journal(page, saved):
     pattern=ORIGIN+"/api/kimi/tasks**"
     page.route(pattern, route_journal)
     el=page.locator
-    rows=el("#wb-journal > .wb-saved-row > .wb-record-toggle")
+    rows=el("#wb-journal > .wb-journal-item > .wb-saved-row > .wb-record-toggle")
     # A newer local conversation wins over the live prefix on Quick. Both are
     # still available in history, with the original archive offsets.
     copies[0]["created_at"]="2099-01-03T10:00:00"
@@ -59,6 +105,8 @@ def check_journal(page, saved):
         assert previous in before and after==following
         rows.click()
     el("#wb-all-conversations").click()
+    expect(rows).to_have_count(20)
+    check_sticky_history(page,rows.nth(4),rows.nth(5))
     seen=[]
     for count in (20,20,1):
         expect(rows).to_have_count(count)

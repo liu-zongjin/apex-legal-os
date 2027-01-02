@@ -4345,6 +4345,8 @@ function openNewCaseDetail() {
 }
 
 function resetCaseResearchWorkspace() {
+  state.caseResearch?.imaLoad?.abort();
+  $('caseImaReader')?.close();
   state.caseResearch = { caseId: 0, section: '', projectId: 0, data: null, loading: false, query: '', sideExpanded: true };
 }
 
@@ -4352,22 +4354,157 @@ function caseResearchLabel(section) {
   return section === 'notes' ? '阅读笔记' : section === 'memo' ? '案件备忘录' : '案件台账';
 }
 
+// Keep local answer references out of article notes, phone snapshots and Excel exports.
+const caseImaLocal = !phoneLan && ['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+const caseImaEvents = caseImaLocal && window.BroadcastChannel ? new BroadcastChannel('apex:ima-case-notes') : null;
+if (caseImaEvents) caseImaEvents.onmessage = event => {
+  if (event.data === 'refresh') refreshCaseImaNotes();
+};
+
+async function caseImaRequest(op, caseId, recordId, signal) {
+  const response = await fetch('/api/workbuddy/tasks/ima-cases', {
+    method:'POST', cache:'no-store', signal,
+    headers:{'X-Stella-Tasks':'1','Content-Type':'application/json'},
+    body:JSON.stringify({op,case_id:caseId,record_id:recordId})
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw Object.assign(new Error(data?.detail || '暂时无法读取本机 ima 问答。'), {status:response.status});
+  return data;
+}
+
+async function refreshCaseImaNotes() {
+  const research = state.caseResearch;
+  if (!caseImaLocal || isOfflineReadonly() || research.section !== 'notes' || !research.data) return;
+  research.imaLoad?.abort();
+  const hadLinks = !!(research.imaNotes?.length || research.imaError);
+  const request = research.imaLoad = new AbortController();
+  try {
+    const data = await caseImaRequest('list', research.caseId, undefined, request.signal);
+    if (request.signal.aborted || state.caseResearch !== research) return;
+    research.imaNotes = data.items.map(row => ({
+      imaRecord:row.record_id, title:row.ima_question || 'ima 知识检索',
+      content:row.ima_paths.join('、'), books:row.ima_paths.map(p => p.split(' / ').at(-1)).join('、'), created_at:row.created_at
+    }));
+    research.imaError = '';
+  } catch (error) {
+    if (request.signal.aborted || state.caseResearch !== research) return;
+    research.imaNotes = [];
+    research.imaError = error.status === 403 ? '' : 'ima 问答加载失败';
+  }
+  if (!hadLinks && !research.imaNotes.length && !research.imaError) return;
+  const results = $('caseResearchTimelineResults');
+  if (!results) return;
+  const html = caseResearchEntriesHtml();
+  if (html !== results.innerHTML) results.innerHTML = html;
+  const exportBtn = $('caseResearchFloatHost')?.querySelector('[data-notes-export]');
+  if (exportBtn) {
+    exportBtn.disabled = !!research.imaNotes.length && !research.data.notes.length;
+    exportBtn.title = research.imaNotes.length ? '仅导出文章笔记，ima 问答保留在本机' : '';
+  }
+}
+
+function caseImaEntryHtml(item) {
+  const query = item.title, books = item.books;
+  return `<article class="case-research-entry case-ima-note" data-ima-record="${esc(item.imaRecord)}">
+    <div class="case-research-entry-head"><span>ima 问答</span><time>${esc(fmt(item.created_at))}</time></div>
+    <strong>${esc(query)}</strong>${books ? `<p title="${esc(item.content)}">${esc(books)}</p>` : ''}
+    <div class="case-research-entry-actions">
+      <button type="button" class="case-ima-open" aria-label="打开问答 · ${esc(query)}" onclick="openCaseImaNote(this)">打开问答 ↗</button>
+      <button type="button" onclick="confirmUnlinkCaseImaNote(this)">解除关联</button>
+    </div>
+  </article>`;
+}
+
+function openCaseImaNote(button) {
+  const record = button.closest('[data-ima-record]').dataset.imaRecord;
+  const research = state.caseResearch;
+  if (!caseImaLocal || $('caseImaReader') || !research.imaNotes?.some(row => row.imaRecord === record)) return;
+  const panel = document.createElement('dialog'), frame = document.createElement('iframe');
+  panel.id = 'caseImaReader';
+  frame.title = 'ima 问答与原文';
+  panel.setAttribute('aria-label', frame.title);
+  // Pass an exact, in-memory read operation. No question, ID or answer in URLs or web storage.
+  frame.stellaImaNote = {
+    read:async signal => {
+      try { return await caseImaRequest('open', research.caseId, record, signal); }
+      catch (error) {
+        if (error.status === 404 && state.caseResearch === research) refreshCaseImaNotes();
+        throw error;
+      }
+    },
+    close:() => panel.close()
+  };
+  frame.onload = () => {
+    if (!panel.open) return;
+    if (!frame.contentDocument?.querySelector('.ima-case-reader[open]')) {
+      panel.close(); toast('请刷新后重新打开 ima 问答。');
+    } else frame.focus();
+  };
+  panel.onclose = () => {
+    frame.stellaImaNote = null;
+    panel.remove();
+    if (state.caseResearch === research) button.focus({preventScroll:true});
+  };
+  frame.src = '/static/ima-case-reader.html';
+  panel.append(frame);
+  document.body.append(panel);
+  panel.showModal();
+}
+
+function confirmUnlinkCaseImaNote(button) {
+  const record = button.closest('[data-ima-record]').dataset.imaRecord;
+  const research = state.caseResearch;
+  const item = research.imaNotes?.find(row => row.imaRecord === record);
+  if (!item || !requireOnlineAction()) return;
+  caseEntryReturnFocus = button;
+  const modal = ensureCaseResearchTimelineModal();
+  modal.innerHTML = `<section class="case-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="caseImaUnlinkTitle">
+    <header class="case-timeline-modal-head"><div><small id="caseImaUnlinkTitle">解除案件关联</small></div>
+      <button class="case-timeline-modal-close" type="button" onclick="closeCaseResearchTimelineModal()" aria-label="关闭"><i class="apex-close-icon" aria-hidden="true"></i></button></header>
+    <div class="case-timeline-modal-body"><p>${esc(item.title)}</p><p>只从当前案件移除入口。最近提问中的问答和其他案件的关联都会保留。</p></div>
+    <footer class="case-timeline-modal-foot"><span></span><div>
+      <button class="btn" type="button" onclick="closeCaseResearchTimelineModal()">取消</button>
+      <button class="btn primary" type="button">解除关联</button></div></footer>
+    </section>`;
+  const confirm = modal.querySelector('.primary');
+  confirm.onclick = async () => {
+    if (state.caseResearch !== research) return;
+    confirm.disabled = true;
+    try {
+      await caseImaRequest('unlink', research.caseId, record);
+      caseImaEvents?.postMessage('refresh');
+      if (state.caseResearch !== research) return;
+      if (confirm.isConnected) closeCaseResearchTimelineModal();
+      refreshCaseImaNotes();
+      toast('已解除关联，原问答仍保留在最近提问中');
+    } catch (error) { toast(error.message || '解除关联失败'); }
+    finally { confirm.disabled = false; }
+  };
+  modal.classList.add('show');
+  document.body.classList.add('case-memo-modal-open');
+  modal.querySelector('.case-timeline-modal-close').focus();
+}
+
 function caseResearchItems() {
   const data = state.caseResearch.data || {};
-  return state.caseResearch.section === 'notes' ? (data.notes || []) : state.caseResearch.section === 'memo' ? (data.memo_entries || []) : (data.ledgers || []);
+  if (state.caseResearch.section === 'notes') return [...(state.caseResearch.imaNotes || []), ...(data.notes || [])];
+  return state.caseResearch.section === 'memo' ? (data.memo_entries || []) : (data.ledgers || []);
 }
 
 function caseResearchFilteredItems() {
   const query = String(state.caseResearch.query || '').trim().toLowerCase();
   if (!query) return caseResearchItems();
-  return caseResearchItems().filter(item => [item.title, item.content, item.selected_text, item.happened_at, item.created_at, item.updated_at]
+  return caseResearchItems().filter(item => [item.imaRecord ? 'ima 问答' : '', item.title, item.content, item.selected_text, item.happened_at, item.created_at, item.updated_at]
     .join(' ').toLowerCase().includes(query));
 }
 
 function caseResearchEntriesHtml() {
   const items = caseResearchFilteredItems();
   const label = caseResearchLabel(state.caseResearch.section);
-  if (state.caseResearch.section === 'notes') return items.length ? `<div class="case-research-timeline">${items.map(item => `<article class="case-research-entry case-reading-note" tabindex="0" role="button" aria-label="查看笔记：${esc(item.title)}" onclick="openCaseReadingNoteView(${Number(item.id)})" onkeydown="if(event.target===this && (event.key==='Enter'||event.key===' ')){event.preventDefault();openCaseReadingNoteView(${Number(item.id)})}"><div class="case-research-entry-head"><strong>${esc(item.title)}</strong><time>${esc(dateOnly(item.created_at))}</time></div><p>${esc(item.content.length > 220 ? item.content.slice(0,220)+'…' : item.content)}</p>${item.selected_text ? `<p>${esc(item.selected_text.length > 220 ? item.selected_text.slice(0,220)+'…' : item.selected_text)}</p>` : ''}<div class="case-research-entry-actions"><button type="button" onclick="event.stopPropagation();openCaseReadingNoteView(${Number(item.id)})">查看</button><button type="button" onclick="event.stopPropagation();openCaseReadingNoteSource(${Number(item.id)})">跳转原文</button><button class="danger" type="button" onclick="event.stopPropagation();confirmUnlinkCaseReadingNote(${Number(item.id)})">删除</button></div></article>`).join('')}</div>` : '<div class="case-research-empty">暂无匹配的阅读笔记</div>';
+  if (state.caseResearch.section === 'notes') {
+    const retry = state.caseResearch.imaError ? '<button class="btn" type="button" onclick="refreshCaseImaNotes()">重新加载 ima 问答</button>' : '';
+    return retry + (items.length ? `<div class="case-research-timeline">${items.map(item => item.imaRecord ? caseImaEntryHtml(item) : `<article class="case-research-entry case-reading-note" tabindex="0" role="button" aria-label="查看笔记：${esc(item.title)}" onclick="openCaseReadingNoteView(${Number(item.id)})" onkeydown="if(event.target===this && (event.key==='Enter'||event.key===' ')){event.preventDefault();openCaseReadingNoteView(${Number(item.id)})}"><div class="case-research-entry-head"><strong>${esc(item.title)}</strong><time>${esc(dateOnly(item.created_at))}</time></div><p>${esc(item.content.length > 220 ? item.content.slice(0,220)+'…' : item.content)}</p>${item.selected_text ? `<p>${esc(item.selected_text.length > 220 ? item.selected_text.slice(0,220)+'…' : item.selected_text)}</p>` : ''}<div class="case-research-entry-actions"><button type="button" onclick="event.stopPropagation();openCaseReadingNoteView(${Number(item.id)})">查看</button><button type="button" onclick="event.stopPropagation();openCaseReadingNoteSource(${Number(item.id)})">跳转原文</button><button class="danger" type="button" onclick="event.stopPropagation();confirmUnlinkCaseReadingNote(${Number(item.id)})">删除</button></div></article>`).join('')}</div>` : '<div class="case-research-empty">暂无匹配的阅读笔记</div>');
+  }
   if (!items.length) {
     const hasQuery = String(state.caseResearch.query || '').trim();
     return `<div class="case-research-empty">${hasQuery ? `未找到匹配的${label}` : `暂无${label}，可点击右上角“新增”记录案件进展。`}</div>`;
@@ -4432,7 +4569,7 @@ function caseResearchWorkspaceHtml(item) {
     <h3>${label}</h3>
     <button type="button" class="case-research-close" onclick="closeCaseResearchWorkspace()" aria-label="关闭${label}"><i class="apex-close-icon" aria-hidden="true"></i></button>
     ${research.loading ? '' : `<div class="case-research-workspace-actions">
-      <button class="btn" type="button" onclick="exportCaseResearchEntries()">导出 Excel</button>
+      <button class="btn" type="button" data-notes-export onclick="exportCaseResearchEntries()">导出 Excel</button>
       ${research.section === 'notes' ? '' : `<button class="btn primary" type="button" onclick="openCaseResearchEntryEditor()">新增${research.section === 'memo' ? '备忘录' : '台账'}</button>`}
     </div>`}
   </header>`;
@@ -4491,17 +4628,19 @@ async function openCaseResearchWorkspace(caseId, section) {
   if (state.editing?.tab !== 'cases' || Number(state.editing?.item?.id) !== id) {
     return openCaseResearchShortcut(id, target);
   }
-  state.caseResearch = { caseId: id, section: target, projectId: 0, data: null, loading: true, error: '', query: '', sideExpanded: true };
+  state.caseResearch?.imaLoad?.abort();
+  const research = state.caseResearch = { caseId: id, section: target, projectId: 0, data: null, loading: true, error: '', query: '', sideExpanded: true };
   refreshCaseResearchWorkspace();
   try {
     const data = target === 'notes' ? {notes: await api(`/api/case-reading-notes/${id}`)} : await api(`/api/case-research/cases/${id}`);
-    if (state.caseResearch.caseId !== id || state.caseResearch.section !== target) return;
+    if (state.caseResearch !== research) return;
     state.caseResearch.data = data;
     state.caseResearch.projectId = Number(data.project?.id || data.case?.project_id || 0);
     state.caseResearch.loading = false;
     refreshCaseResearchWorkspace();
+    if (target === 'notes') refreshCaseImaNotes();
   } catch (e) {
-    if (state.caseResearch.caseId !== id || state.caseResearch.section !== target) return;
+    if (state.caseResearch !== research) return;
     state.caseResearch.loading = false;
     state.caseResearch.error = e.message || `${caseResearchLabel(target)}加载失败`;
     refreshCaseResearchWorkspace();
@@ -4850,12 +4989,13 @@ async function deleteCaseResearchEntry(entryId) {
 async function reloadCaseResearchWorkspace() {
   const id = Number(state.caseResearch.caseId || 0);
   if (!id) return;
-  const section = state.caseResearch.section;
+  const research = state.caseResearch, section = research.section;
   const data = section === 'notes' ? {notes: await api(`/api/case-reading-notes/${id}`)} : await api(`/api/case-research/cases/${id}`);
-  if (Number(state.caseResearch.caseId) !== id || state.caseResearch.section !== section) return;
+  if (state.caseResearch !== research) return;
   state.caseResearch.data = data;
   state.caseResearch.projectId = Number(data.project?.id || data.case?.project_id || 0);
   refreshCaseResearchWorkspace();
+  if (section === 'notes') refreshCaseImaNotes();
 }
 
 function openCaseFiles(caseId, caseTitle) {
@@ -5151,6 +5291,12 @@ function createCaseFolderLiquidMotion(host, onInteractive) {
 const caseFolderRecoveryChoices = new Map();
 const caseFolderClaimedNotices = new Map();
 
+function caseFolderOpenLabel() {
+  const platform = window.StellaPlatform?.platform || globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || '';
+  if (/^win/i.test(platform)) return '在资源管理器中打开';
+  return /^(darwin|mac)/i.test(platform) ? '在 Finder 中打开' : '打开案件文件夹';
+}
+
 async function refreshVisibleCaseFolder(caseId, context = '') {
   const panel = $(context === 'seriesChild' ? 'seriesChildFolderPanel' : 'caseAutomationPanel');
   if (!panel || panel.dataset.folderCaseId !== String(Number(caseId))) return;
@@ -5164,11 +5310,10 @@ function caseFolderRecoveryMarkup(caseId, binding, context = '') {
   const candidates = recovery.candidates || [];
   caseFolderRecoveryChoices.set(context === 'seriesChild' ? 'seriesChild' : 'case', {caseId:Number(caseId), old_path:binding.real_path, candidates});
   const choose = `selectCaseFolder(${Number(caseId)}, '${context}')`;
-  const message = recovery.parent_available === false
-    ? '原位置暂时无法访问，请检查磁盘连接，或手动选择文件夹。'
-    : candidates.length
-      ? '原文件夹无法访问。以下文件夹可能是原来的案件文件夹，请核对后确认。'
-      : '未找到可确认的原文件夹，请检查磁盘连接或手动选择。';
+  const message = recovery.parent_available === false ? '原位置暂时无法访问，请检查磁盘连接，或手动选择文件夹。'
+    : candidates.length ? '原文件夹无法访问。以下文件夹可能是原来的案件文件夹，请核对后确认。'
+    : binding.status === 'replaced' ? '原路径的文件夹标识已变化，无法自动确认。请核对文件内容后，手动选择本案文件夹。'
+    : '未找到可确认的原文件夹，请检查磁盘连接或手动选择。';
   return `<div class="case-folder-recovery" role="status"><p>${esc(message)}</p>
     ${candidates.length ? `<ul>${candidates.map((candidate, index) => `<li><div><strong>${esc(candidate.name)}</strong><small>${esc(candidate.path)} · ${esc(candidate.reason)}</small></div><button class="btn" type="button" onclick="confirmCaseFolderRecovery(${Number(caseId)}, ${index}, '${context}')">确认绑定</button></li>`).join('')}</ul>` : ''}
     ${recovery.truncated ? '<p>原目录项目较多，仅检查了前 2000 项；可手动选择。</p>' : ''}
@@ -5260,7 +5405,8 @@ async function loadCaseAutomationPanel(caseId) {
       <div class="case-section-head case-folder-head">
         <h3>${caseDetailIcon('folder')}案件文件夹与文书</h3>
         <div class="case-folder-actions">
-          ${binding.available ? `<button class="btn case-folder-finder-btn" type="button" onclick="openCaseFolder(${caseId})">在 Finder 中打开</button>` : ''}
+          ${binding.available ? `<button class="btn" type="button" onclick="openCaseFiles(${caseId}, state.editing?.item?.title)" title="浏览实际目录、时间轴、阶段、当事人、材料性质和专项程序">案件文件</button>` : ''}
+          ${binding.available ? `<button class="btn case-folder-finder-btn" type="button" onclick="openCaseFolder(${caseId})">${caseFolderOpenLabel()}</button>` : ''}
           ${!binding.bound ? `<button class="btn case-folder-finder-btn" type="button" onclick="selectCaseFolder(${caseId})">绑定案件文件夹</button>` : ''}
           <div class="case-folder-entry-pair">
             <button class="btn case-folder-workflows-btn" type="button" onclick="openCaseWorkflows(${caseId})">
@@ -5524,9 +5670,9 @@ async function renderSeriesChildFolderPanel(caseId) {
     const readonly = isOfflineReadonly();
     let actions = '';
     if (readonly) {
-      actions = binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : '';
+      actions = binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">${caseFolderOpenLabel()}</button>` : '';
     } else if (binding.bound) {
-      actions = `${binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">在 Finder 中打开</button>` : ''}
+      actions = `${binding.available ? `<button class="btn primary" type="button" onclick="openCaseFolder(${id})">${caseFolderOpenLabel()}</button>` : ''}
         <button class="btn" type="button" onclick="selectCaseFolder(${id}, 'seriesChild')">重新绑定</button>
         <button class="btn danger" type="button" onclick="unbindSeriesChildFolder(${id})">解绑</button>`;
     } else {
@@ -16508,7 +16654,7 @@ function judicialStatusBadge(status) {
 }
 
 let judicialListLoadSequence = 0;
-async function loadJudicialMessages(preserveScroll = false) {
+async function loadJudicialMessages(preserveScroll = false, background = false) {
   const sequence = ++judicialListLoadSequence;
   if (state.offlineMode) {
     state.judicialMessages.statusData = null;
@@ -16529,6 +16675,10 @@ async function loadJudicialMessages(preserveScroll = false) {
     const hadPreviousStatus = Boolean(jm.statusData);
     const [statusData, listData] = await Promise.all([api(`${JM_API}/status`), api(`${JM_API}?${params}`)]);
     if (sequence !== judicialListLoadSequence || state.offlineMode) return;
+    if (background && !judicialRefreshAllowed()) {
+      scheduleJudicialArrival();
+      return;
+    }
     jm.loadedFilters = {page, q, status, category, dateFrom, dateTo, newOnly};
     jm.statusData = statusData;
     jm.items = listData.items || [];
@@ -16549,12 +16699,32 @@ async function loadJudicialMessages(preserveScroll = false) {
     }
   } catch (e) {
     if (sequence !== judicialListLoadSequence) return;
+    if (background) return; // Keep current rows through a temporary outage. The next heartbeat retries.
     // If the query failed, keep the controls consistent with the rows still on screen.
     if (jm.loadedFilters) Object.assign(jm, jm.loadedFilters);
     toast(e.message || '司法短信加载失败');
   }
   if (activeTab === 'judicialMessages') renderJudicialMessages(preserveScroll);
   if (activeTab === 'home') await caseHomeRefreshSMS();
+}
+
+// The desktop changes stream contains only an invalidation. Coalesce a backlog
+// and defer during edits, including if typing starts while the read is in flight.
+let judicialArrivalTimer;
+function judicialRefreshAllowed() {
+  return activeTab === 'judicialMessages' && !document.hidden && window.ApexLifecycle?.active !== false &&
+    !state.offlineMode && !state.editing && !state.judicialMessages.selectedIds?.length &&
+    !document.querySelector('.jm-dd.open, .jm-page :is(input, textarea, select, [contenteditable=true]):focus');
+}
+function scheduleJudicialArrival() {
+  if (judicialArrivalTimer || activeTab !== 'judicialMessages') return;
+  const refresh = () => {
+    judicialArrivalTimer = null;
+    if (activeTab !== 'judicialMessages' || document.hidden || window.ApexLifecycle?.active === false) return;
+    if (judicialRefreshAllowed()) void loadJudicialMessages(true, true);
+    else judicialArrivalTimer = setTimeout(refresh, 1000);
+  };
+  judicialArrivalTimer = setTimeout(refresh, 200);
 }
 
 function setJudicialFilter(key, value) {
@@ -16740,8 +16910,14 @@ async function bulkIgnoreJudicialMessages() {
   } catch (e) { toast(e.message || '批量处理失败'); }
 }
 
+function judicialOpenPhoneInbox() {
+  if (window.parent !== window && ['localhost','127.0.0.1'].includes(location.hostname)) {
+    window.parent.postMessage({type:'apex:open-phone-sms',version:1}, location.origin);
+  } else toast('请在电脑工作台打开「设置」中的「手机同步」。');
+}
+
 function judicialHealthHtml() {
-  if(window.StellaPlatform?.judicial_message_input==='manual')return '<div class="jm-status-strip"><div class="jm-status-item ok"><span>支持粘贴短信、文本文件和截图导入；核对后沿用分析与案件关联流程。</span></div></div>';
+  if(judicialManualOnly())return '<div class="jm-status-strip"><button type="button" class="btn" onclick="judicialOpenPhoneInbox()">连接手机收司法短信</button><div class="jm-status-item"><span>iPhone 用自带的「快捷指令」，安卓用短信助手。收到新通知后，列表自动刷新。</span></div></div>';
   const health = state.judicialMessages.statusData;
   if (!health) return `<div class="jm-status-strip"><div class="jm-status-item error"><i class="jm-dot"></i><span class="jm-status-label">运行状态</span><strong>${state.offlineMode ? '离线模式不可读取短信' : '正在检查…'}</strong></div></div>`;
   const source = judicialSourceStatus(health);
@@ -16770,8 +16946,11 @@ function renderJudicialMessages(preserveScroll = false) {
   const newCount = Number(jm.statusData?.new_count || 0);
   const source = judicialSourceStatus(jm.statusData);
   const manual = judicialManualOnly();
+  const settings = jm.statusData?.settings;
+  const awaitingFirstScan = !manual && !state.offlineMode && source === 'ready' &&
+    [1, true].includes(settings?.enabled) && !settings.last_success_at && !settings.last_error;
   const unfiltered = !jm.q && !jm.category && !jm.status && !jm.dateFrom && !jm.dateTo && !jm.newOnly;
-  if (!manual && !state.offlineMode && source && !jm.items.length && !jm.total && unfiltered &&
+  if (!manual && !state.offlineMode && source && !awaitingFirstScan && !jm.items.length && !jm.total && unfiltered &&
       (source !== 'ready' || !jm.statusData.settings?.last_success_at)) {
     content.innerHTML = judicialSetupWelcome();
     return;
@@ -16786,18 +16965,22 @@ function renderJudicialMessages(preserveScroll = false) {
   const selectablePageIds = jm.items.map(item => Number(item.id));
   const allPageSelected = selectablePageIds.length > 0 && selectablePageIds.every(id => selectedIds.has(id));
   const cards = jm.items.length ? jm.items.map(item => {
+    const fromPhone = item.service === 'manual-iphone-shortcut' ? 'iPhone 直送'
+      : item.service === 'manual-iphone-shortcut-retry' ? 'iPhone 补发' : '';
     const action = item.workflow_status === 'auto_written'
       ? `<button class="btn" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">查看</button>`
       : item.workflow_status === 'pending' || item.workflow_status === 'suggested'
         ? `<button class="btn primary" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">确认关联</button><button class="btn" title="仅忽略本条，不影响后续短信" onclick="event.stopPropagation(); ignoreJudicialMessage(${item.id})">忽略本条</button>`
         : `<button class="btn" onclick="event.stopPropagation(); openJudicialMessage(${item.id})">查看</button>`;
     return `<article class="jm-card ${Number(item.is_new||0) ? 'is-new' : ''} ${selectedIds.has(Number(item.id)) ? 'selected' : ''}" onclick="openJudicialMessage(${item.id})">
-      <div><div class="jm-card-head"><input class="jm-card-select" type="checkbox" aria-label="选择短信" ${selectedIds.has(Number(item.id))?'checked':''} onclick="event.stopPropagation()" onchange="toggleJudicialSelection(${item.id},this.checked,this)">${Number(item.is_new||0) ? '<span class="jm-new-badge">本次新增</span>' : ''}${judicialStatusBadge(item.workflow_status)}${item.category ? `<span class="tag">${esc(item.category)}</span>` : ''}<strong>${esc(item.institution || item.sender || '疑似司法机构')}</strong></div>
+      <div><div class="jm-card-head"><input class="jm-card-select" type="checkbox" aria-label="选择短信" ${selectedIds.has(Number(item.id))?'checked':''} onclick="event.stopPropagation()" onchange="toggleJudicialSelection(${item.id},this.checked,this)">${Number(item.is_new||0) ? '<span class="jm-new-badge">本次新增</span>' : ''}${judicialStatusBadge(item.workflow_status)}${fromPhone ? `<span class="tag">${fromPhone}</span>` : ''}${item.category ? `<span class="tag">${esc(item.category)}</span>` : ''}<strong>${esc(item.institution || item.sender || '疑似司法机构')}</strong></div>
       <p class="jm-card-body">${linkifyJudicialMessageText(item.raw_body_preview || '正文已按隐私规则清除', item.raw_body || item.raw_body_preview || '')}</p>
-      <div class="jm-card-meta"><span>收到：${esc(fmt(item.received_at))}</span><span>案号：${esc((JSON.parse(item.case_numbers_json || '[]')).join('、') || '未识别')}</span><span>${item.workflow_status === 'suggested' ? '建议关联' : '关联'}：${esc(item.case_title || '待关联')}</span><span>类别/案件置信：${Number(item.category_confidence||0)}% / ${Number(item.case_confidence||0)}%</span></div></div>
+      <div class="jm-card-meta"><span>收到：${(fromPhone || item.service==='manual-phone') && !item.received_at ? '原时间未知' : esc(fmt(item.received_at))}</span><span>案号：${esc((JSON.parse(item.case_numbers_json || '[]')).join('、') || '未识别')}</span><span>${item.workflow_status === 'suggested' ? '建议关联' : '关联'}：${esc(item.case_title || '待关联')}</span><span>类别/案件置信：${Number(item.category_confidence||0)}% / ${Number(item.case_confidence||0)}%</span></div></div>
       <div class="jm-actions">${action}</div>
     </article>`;
-  }).join('') : `<div class="empty">${unfiltered && !manual && source === 'ready'
+  }).join('') : `<div class="empty">${unfiltered && awaitingFirstScan
+    ? '自动收件已开启。第一次检查完成后，找到的司法短信会出现在这里。'
+    : unfiltered && !manual && source === 'ready'
     ? '还没有识别到司法短信。手机上有、这里没有？请打开「同步助手」。'
     : '当前筛选条件下没有司法短信'}</div>`;
   const totalPages = Math.max(1, Math.ceil(jm.total / jm.pageSize));
@@ -17621,7 +17804,7 @@ function judicialSetupWelcome() {
 
 function openJudicialSyncGuide() {
   switchTab('judicialMessages');
-  return openJudicialPermissionGuide();
+  return openJudicialPermissionGuide({automatic:true});
 }
 
 function judicialPhoneHelp(expanded) {
@@ -17665,7 +17848,7 @@ function judicialPermissionHelp(target, name) {
   </details>`;
 }
 
-function judicialSetupContent(health, result) {
+function judicialSetupContent(health, result, automatic = false) {
   const source = judicialSourceStatus(health);
   const settings = health.settings || {};
   const target = health.python_executable || '';
@@ -17691,6 +17874,24 @@ function judicialSetupContent(health, result) {
     body = '<p>点下方「打开 Mac 信息」。如果提示登录，请使用 iPhone 上的 Apple 账户。看一下手机收到的短信有没有出现在里面。</p>';
     help = judicialPhoneHelp(source === 'empty');
     action = 'messages'; label = '打开 Mac 信息';
+  } else if (source === 'ready' && automatic && local && !result &&
+      [0, 1, true, false].includes(settings.enabled) && !settings.last_error) {
+    // The Mac can use its existing Messages reader. Keep a one-off import
+    // separate from consenting to future scans, even after granting access.
+    const enabled = !!settings.enabled;
+    title = enabled ? '已开启自动收件' : '这台 Mac 可以自动收件';
+    body = `<p>Stella 运行时，每 ${judicialInterval(health)} 分钟从 Mac 的「信息」里查找司法短信。无需在 iPhone 上设置快捷指令。</p>`;
+    if (!settings.initial_scan_completed) body += `<p>首次会检查最近 ${Number(settings.backfill_days || 90)} 天的短信。</p>`;
+    if (processing) body += `<p class="jm-setup-note">${processing}</p>`;
+    body += `<details class="matter-block" id="jmMoreActions"><summary>其他操作</summary>
+      <div class="jm-setup-tools">
+        <button type="button" class="btn" data-setup="scan">${enabled ? '立即扫描并导入' : '只扫描这一次'}</button>
+        <button type="button" class="btn" data-setup="settings">调整短信设置</button>
+        <button type="button" class="btn" data-setup="messages">查看 Mac 信息</button>
+      </div></details>`;
+    help = judicialPhoneHelp(false);
+    action = enabled ? 'done' : 'enable';
+    label = enabled ? '查看司法短信' : '开启自动收件';
   } else if (source === 'ready') {
     title = result ? (result.candidates ? `已导入 ${Number(result.candidates)} 条新司法短信` : '扫描完成，没有新的司法短信') : 'Stella 可以读取 Mac 上的短信了';
     body = `<p>${schedule}${!result && !settings.initial_scan_completed ? `首次扫描会查找最近 ${Number(settings.backfill_days || 90)} 天的司法短信。` : ''}</p>`;
@@ -17723,7 +17924,7 @@ function judicialSetupContent(health, result) {
     </section>${help}${info}` };
 }
 
-async function openJudicialPermissionGuide() {
+async function openJudicialPermissionGuide({automatic: autoSetup = false} = {}) {
   if (judicialManualOnly()) return openManualJudicialImport();
   if (!requireOnlineAction()) return;
   const editor = state.editing = { tab:'judicialMessages', mode:'smsSetup' };
@@ -17748,7 +17949,7 @@ async function openJudicialPermissionGuide() {
   const current = () => state.editing === editor && page.isConnected && $('drawer').classList.contains('show');
   let health, result, busy = false, checking = false, actionId = 0;
   function render(reset = false) {
-    const view = judicialSetupContent(health, result);
+    const view = judicialSetupContent(health, result, autoSetup);
     const opened = reset ? [] : Array.from(page.querySelectorAll('details[open]'), item => item.id);
     page.innerHTML = view.html;
     if (reset) $('drawerBody').scrollTop = 0;
@@ -17770,7 +17971,9 @@ async function openJudicialPermissionGuide() {
     try {
       const data = await api(JM_API + '/status', {bypassOffline:true});
       if (!current() || priorAction !== actionId) return;
-      const changed = judicialSourceStatus(data) !== judicialSourceStatus(health);
+      const changed = judicialSourceStatus(data) !== judicialSourceStatus(health) ||
+        (autoSetup && (data.settings?.enabled !== health?.settings?.enabled ||
+          !!data.settings?.last_error !== !!health?.settings?.last_error));
       if (!judicialSourceStatus(data)) throw new Error('没有收到检测结果');
       health = data;
       if (changed) result = null;
@@ -17815,11 +18018,12 @@ async function openJudicialPermissionGuide() {
         render(true);
         status.textContent = '';
       } else if (action === 'enable') {
-        await launch('enable');
+        const enabled = await launch('enable');
         if (!current()) return;
+        if (!enabled?.ok) throw new Error('未能开启自动收件');
         health.settings.enabled = 1;
         render();
-        status.textContent = '已开启定时读取。';
+        status.textContent = autoSetup ? '开启成功。以后到「司法短信」查看即可。' : '已开启定时读取。';
         if (activeTab === 'judicialMessages') await loadJudicialMessages(true);
       } else {
         status.textContent = '切回 Stella 后会自动检查，也可以点「重新检测」。';
@@ -17844,7 +18048,9 @@ async function openJudicialPermissionGuide() {
       }
     } catch (error) {
       if (!current()) return;
-      if (action === 'scan') {
+      if (action === 'enable') {
+        status.textContent = '没有确认开启成功，请点「重新检测」。';
+      } else if (action === 'scan') {
         status.textContent = '扫描未完成，请重新检测。也可以先手动导入短信。';
       } else if ($('jmAccessHelp')) {
         $('jmAccessHelp').open = true;
@@ -18256,6 +18462,9 @@ async function saveJudicialSettings() {
 }
 
 window.addEventListener('online', recoverOnlineIfPossible);
+window.addEventListener('stella:judicial-arrival', scheduleJudicialArrival);
+window.addEventListener('apex:page-visibility', () => { if (judicialRefreshAllowed()) scheduleJudicialArrival(); });
+document.addEventListener('visibilitychange', () => { if (judicialRefreshAllowed()) scheduleJudicialArrival(); });
 // Safari 的 online/offline 只代表网络接口状态，不能证明 Tailscale 或桌面服务可达。
 // 两种事件都通过真实会话探针复核，避免网络切换时错误覆盖可用的离线工作区。
 window.addEventListener('offline', recoverOnlineIfPossible);
@@ -18272,7 +18481,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) recoverOnlineIfPossible();
 }, 5000);
 (window.ApexLifecycle?.interval || window.setInterval)(() => {
-  if (!document.hidden && activeTab === 'judicialMessages' && !state.offlineMode) loadJudicialMessages(true);
+  if (judicialRefreshAllowed()) loadJudicialMessages(true, true);
 }, 60000);
 window.matchMedia('(max-width: 760px)').addEventListener('change', () => {
   if (activeTab === 'caseCalendar') renderCaseCalendar();

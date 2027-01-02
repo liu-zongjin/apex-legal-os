@@ -10,6 +10,8 @@ import time
 from fastapi import HTTPException
 
 EXCLUDED_TABLES = {
+    'folder_organizer_drafts', 'folder_organizer_views', 'folder_organizer_choices',
+    'folder_organizer_batches', 'folder_organizer_operations',
     'case_manager_contract_previews', 'case_manager_calendar_sync',
     'case_manager_court_online_probe_routes', 'case_manager_court_online_logs',
     'case_manager_message_scan_runs', 'case_manager_message_fingerprints',

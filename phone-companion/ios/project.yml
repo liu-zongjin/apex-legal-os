@@ -1,0 +1,28 @@
+name: StellaNotices
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  StellaNotices:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Stella 短信助手
+        NSCameraUsageDescription: 仅用于扫描本机电脑的短信配对码
+        NSLocalNetworkUsageDescription: 仅向已配对的 Stella 电脑投递指定司法通知
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [org.stella.notices.retry]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.stella.notices
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"

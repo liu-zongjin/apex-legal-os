@@ -431,7 +431,7 @@ function initOpenPagesOverview() {
     [TAB_TYPES.COURT_ONLINE]: ['刷新', '新增'],
     [TAB_TYPES.AUTOMATED_FILING]: ['新建立案任务', '绑定本地文件夹', '刷新材料分类'],
     [TAB_TYPES.MINGSI_MEETING]: ['今天', '检查可用性', '刷新时段'],
-    [TAB_TYPES.CASE_FILES]: ['在访达中打开', '打开', 'AI增强'],
+    [TAB_TYPES.CASE_FILES]: ['在资源管理器中打开', '在访达中打开', '打开', 'AI增强'],
     [TAB_TYPES.CASE_ARCHIVE]: ['重新扫描', '保存归档清单', '生成电子案卷'],
     [TAB_TYPES.AI_API_MANAGER]: ['刷新状态', '保存默认设置', '保存各功能设置'],
     [TAB_TYPES.OCR_SETTINGS]: ['保存配置', '打开 AI API 管理'],

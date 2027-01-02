@@ -1,13 +1,16 @@
 """Anonymous App Server exchanges over the real task/permissions routes."""
 from contextlib import ExitStack
+import ctypes
 import json
+import os
 from pathlib import Path
 import queue
 import re
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from backend import codex_client, codex_windows
 from backend.codex_client import AppServer, CodexError
 from tests import test_workbuddy_connector as connector
 from tests.test_workbuddy_tasks import DRAFT, connector_judgment
@@ -96,6 +99,284 @@ class Server:
                 self.complete()
             return {"turn":{"id":str(self.turn)}}
         return {}
+
+
+class WindowsCodexTests(unittest.TestCase):
+    def setUp(self):
+        fixture = connector.WorkBuddyConnectorTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.client = self.enterContext(fixture.client)
+        self.headers = {"Origin": fixture.origin}
+        self.root = fixture.runtime / "本机 用户"
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.root / "Local"), ProgramFiles=str(self.root / "Programs"),
+                                     APPDATA=str(self.root / "Roaming"), CODEX_HOME=str(self.root / ".codex")))
+        self.enterContext(patch.object(codex_client, "sys", platform="win32"))
+        self.enterContext(patch("backend.workbuddy_connector.sys", platform="win32"))
+        self.enterContext(patch("psutil.Process")).return_value.username.return_value = "local-user"
+        self.processes = self.enterContext(patch("psutil.process_iter", return_value=[]))
+        self.registry = self.enterContext(patch.object(codex_windows, "registry_folders", return_value=[]))
+        self.shortcuts = self.enterContext(patch.object(codex_windows, "shortcut_folders", return_value=[]))
+        self.which = self.enterContext(patch.object(codex_client.shutil, "which", return_value=None))
+        self.kernel = self.enterContext(patch("ctypes.WinDLL", create=True)).return_value
+        self.kernel.GetPackagesByPackageFamily.return_value = 0
+
+    def binary(self, relative):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture")
+        path.chmod(0o700)
+        return str(path)
+
+    def test_store_app_check_uses_bundled_cli_and_keeps_login_separate_from_grant(self):
+        package = "OpenAI.Codex_26.1.0.0_x64__2p2nqsd0c76g0"
+        root = self.root / "Other Drive/WindowsApps" / package
+
+        def packages(family, count, names, length, buffer):
+            if family != "OpenAI.Codex_2p2nqsd0c76g0":
+                return 0
+            if names is None:
+                count._obj.value, length._obj.value = 1, len(package) + 1
+                return 122
+            names[0] = package
+            return 0
+
+        def location(name, length, path):
+            self.assertEqual(name, package)
+            if path is None:
+                length._obj.value = len(str(root)) + 1
+                return 122
+            path.value = str(root)
+            return 0
+
+        self.kernel.GetPackagesByPackageFamily.side_effect = packages
+        self.kernel.GetPackagePathByFullName.side_effect = location
+        self.which.return_value = self.binary("Local/Microsoft/WindowsApps/codex.exe")
+        self.binary(root / "app/Codex.exe")
+        with patch.object(codex_client.subprocess, "Popen") as start:
+            def check():
+                return self.client.post("/api/codex/check", headers=self.headers)
+
+            self.assertFalse(self.client.get("/api/codex/settings").json()["installed"])
+            missing = check()
+            self.assertEqual(missing.status_code, 503)
+            self.assertIn("已检测到桌面应用", missing.json()["detail"])
+            self.assertIn("连接组件", missing.json()["detail"])
+            start.assert_not_called()
+            cli = self.binary(root / "app/resources/codex.exe")
+            self.assertTrue(self.client.get("/api/codex/settings").json()["installed"])
+            start.side_effect = PermissionError(cli)
+            denied = check()
+            self.assertEqual(denied.status_code, 503)
+            self.assertIn("无法启动", denied.json()["detail"])
+            self.assertNotIn(str(self.root), denied.text)
+            start.side_effect = None
+            server = Server()
+            with patch.object(AppServer, "_read"), patch.object(AppServer, "call", side_effect=server.call):
+                server.email = ""
+                self.assertFalse(check().json()["signed_in"])
+                self.assertEqual(start.call_args.args[0], [cli, "app-server", "--stdio"])
+                server.email = "user@example.invalid"
+                result = check().json()
+                self.assertTrue(result["installed"] and result["signed_in"])
+                self.assertFalse(result["enabled"] or result["registered"])
+                self.assertIn("test-model", result["models"])
+
+    def test_relocated_desktop_cli_requires_a_running_copy_in_its_own_folder(self):
+        folder = "Local/OpenAI/Codex/bin"
+        self.binary(folder + "/1111111111111111/codex.exe")
+        other = self.binary("Downloads/2222222222222222/codex.exe")
+        live = self.binary(folder + "/3333333333333333/codex.exe")
+        denied = Mock(info={"name": "codex.exe"})
+        denied.username.return_value = "local-user"
+        denied.exe.side_effect = PermissionError()
+        namesake = Mock(info={"name": "Codex.exe"})
+        namesake.username.return_value = "local-user"
+        namesake.exe.return_value = other
+        with patch("psutil.process_iter", return_value=[denied, namesake]), \
+                patch.object(codex_windows, "_signed_cli", side_effect=lambda p, _: str(p) == live):
+            self.assertIsNone(codex_client.executable())
+            namesake.exe.return_value = live
+            packaged = self.binary("Store/app/resources/codex.exe")
+            with patch.object(codex_client, "_windows_packages", return_value=[self.root / "Store"]):
+                self.assertEqual(codex_client.executable(), live)
+                namesake.exe.return_value = other
+                self.assertEqual(codex_client.executable(), packaged)
+
+    def running(self, path, user="local-user"):
+        process = Mock(info={"name": Path(path).name})
+        process.username.return_value = user
+        process.exe.return_value = path
+        self.processes.return_value.append(process)
+        return process
+
+    def connect(self, **values):
+        return self.client.put("/api/codex/settings?connect=1", headers=self.headers, json=values)
+
+    def test_running_portable_desktop_no_path_one_click_and_remember_verified_component(self):
+        app = self.running(self.binary("非默认盘/我的工具/ChatGPT.exe"))
+        cli = self.binary("非默认盘/我的工具/resources/codex-cli/bin/codex.exe")
+        self.which.return_value = self.binary("Other CLI/codex.exe")
+        server = Server()
+        with patch.object(codex_windows, "_signed_cli", side_effect=lambda p, _: str(p) == cli), \
+                patch.object(codex_client.subprocess, "Popen") as start, \
+                patch.object(AppServer, "_read"), patch.object(AppServer, "call", side_effect=server.call):
+            settings = self.client.get("/api/codex/settings").json()
+            self.assertTrue(settings["installed"])
+            self.assertEqual(self.client.get("/api/ai-task-center").headers["X-Stella-Codex-Quick-Connect"], "1")
+            start.assert_not_called()
+            response = self.connect()
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(start.call_args.args[0], [cli, "app-server", "--stdio"])
+            self.assertFalse(start.call_args.kwargs.get("shell"))
+            self.assertNotIn("windows_cli", response.json())
+            self.assertTrue(response.json()["registered"])
+            self.assertFalse(any(response.json()["permissions"].values()))
+            self.assertTrue(server.start_params["isolatedDynamicTools"])
+            self.assertNotIn("turn/start", server.calls)
+            self.assertTrue(self.client.get("/api/ai-task-center").json()["codex"])
+            app.cmdline.assert_not_called()
+            app.environ.assert_not_called()
+            self.processes.return_value.clear()
+            path = self.root.parent / "data/codex-connector/connection.json"
+            hint = json.loads(path.read_text())["windows_cli"]
+            self.assertEqual(codex_client.executable(hint), cli)
+        self.assertNotEqual(codex_client.executable(hint), cli)
+
+    def test_unrelated_processes_and_unsupported_binaries_are_not_launched(self):
+        other = self.running(self.binary("Other user/Codex.exe"), user="someone-else")
+        self.running(self.binary("User Folder/codex.exe"))
+        self.running(self.binary("Fake/Codex.exe"))
+        self.binary("Fake/resources/codex.exe")
+        with patch.object(codex_client.subprocess, "Popen") as start:
+            response = self.connect()
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertIn("连接组件不可用", response.json()["detail"])
+            self.assertNotIn("打开并登录", response.text)
+            self.assertNotIn("Fake", response.text)
+            other.exe.assert_not_called()
+            start.assert_not_called()
+
+    def test_discovery_checks_console_binary_trust_and_leaf_publisher(self):
+        path = Path(self.binary("安装路径/resources/codex.exe"))
+        image = bytearray(256)
+        image[:2] = b"MZ"
+        image[60] = 128
+        image[128:132] = b"PE\0\0"
+        image[128 + 92] = 2  # GUI
+        path.write_bytes(image)
+        self.assertFalse(codex_windows.verified(path))
+        self.kernel.WinVerifyTrust.assert_not_called()
+
+        actions = []
+        def verify(hwnd, policy, ref):
+            data = ref._obj
+            actions.append(data.action)
+            self.assertEqual(data.file.contents.path, str(path))
+            if data.action == 1:
+                data.state = 1
+                return status
+            return 0
+
+        def read_name(cert, kind, flags, oid, output, capacity):
+            self.assertEqual((cert, kind, oid), (42, 3, b"2.5.4.10"))
+            output.value = publisher
+            return len(publisher) + 1
+
+        self.kernel.WinVerifyTrust.side_effect = verify
+        self.kernel.WTHelperGetProvCertFromChain.return_value = ctypes.pointer(codex_windows._ProviderCert(cert=42))
+        self.kernel.CertGetNameStringW.side_effect = read_name
+        image[128 + 92] = 3  # Console
+        for status, publisher, expected in ((0, "OpenAI OpCo, LLC", True), (0, "Another Publisher", False),
+                                            (1, "OpenAI OpCo, LLC", False)):
+            image.append(0)  # A replacement must be verified again.
+            path.write_bytes(image)
+            self.assertIs(codex_windows.verified(path), expected)
+            self.assertIs(codex_windows.verified(path), expected)
+        self.assertEqual(actions, [1, 2] * 3)
+        self.assertEqual(self.kernel.CertGetNameStringW.call_count, 2)
+
+    def test_closed_desktop_installed_in_other_drive_and_retry_denied_launch(self):
+        active = self.running(self.binary("Private portable/codex.exe"))
+        installed = self.binary("应用软件/桌面版/app/resources/codex.exe")
+        self.registry.return_value = [self.root / "应用软件/桌面版"]
+        linked = self.binary("Shortcut Target/resources/codex.exe")
+        self.shortcuts.return_value = [self.root / "Shortcut Target"]
+        with patch.object(codex_windows, "_signed_cli", return_value=True), \
+                patch.object(codex_client.subprocess, "Popen", side_effect=[PermissionError(), Mock()]) as start, \
+                patch.object(AppServer, "_read"), patch.object(AppServer, "call", side_effect=Server().call):
+            self.assertEqual(self.connect().status_code, 200)
+            self.assertEqual([item.args[0][0] for item in start.call_args_list], [active.exe.return_value, installed])
+            self.processes.return_value.clear()
+            self.assertEqual(codex_client.executable(), installed)
+            self.registry.return_value.clear()
+            self.assertEqual(codex_client.executable(), linked)
+            self.shortcuts.return_value.clear()
+            standalone = self.binary("自定义工具/自带组件/codex.exe")
+            self.registry.return_value.append(Path(standalone).parent)
+            self.assertEqual(codex_client.executable(), standalone)
+            self.assertEqual(codex_windows._executable_dir(f'"{self.root / "桌面版/Codex.exe"}" "%1"'), self.root / "桌面版")
+            self.assertIsNone(codex_windows._executable_dir('cmd.exe /c "Codex.exe"'))
+
+    def test_connect_never_widens_or_replaces_a_grant_or_uses_a_different_login(self):
+        path = self.root.parent / "data/codex-connector/connection.json"
+        server = Server()
+        with patch("backend.codex_tasks.AppServer", return_value=server), patch("backend.codex_tasks.executable", return_value="fixture"):
+            self.assertEqual(self.client.put("/api/codex/settings?connect=1", json={}).status_code, 403)
+            self.assertEqual(self.client.put("/api/kimi/settings?connect=1", headers=self.headers, json={}).status_code, 400)
+            with patch("backend.workbuddy_connector.sys", platform="darwin"):
+                self.assertNotIn("X-Stella-Codex-Quick-Connect", self.client.get("/api/ai-task-center").headers)
+                self.assertEqual(self.connect().status_code, 400)
+            self.assertEqual(self.connect(knowledge=True).status_code, 422)
+            self.assertFalse(path.exists())
+            with patch.object(server, "open_thread", side_effect=CodexError("此版本未确认隔离会话")):
+                self.assertEqual(self.connect().status_code, 503)
+            self.assertFalse(path.exists())
+            response = self.client.put("/api/codex/settings", headers=self.headers, json={"cases": True})
+            self.assertEqual(response.status_code, 200)
+            saved = path.read_bytes()
+            self.assertTrue(self.connect().json()["permissions"]["cases"])
+            server.email = "different@example.invalid"
+            self.assertEqual(self.connect().status_code, 409)
+            self.assertEqual(path.read_bytes(), saved)
+
+    def test_sign_in_after_first_click_uses_new_desktop_login_and_rechecks_it(self):
+        logged_out, changed, ready = Server(), Server(), Server()
+        logged_out.email = ""
+        original = changed.open_thread
+
+        def switch(*args, **kwargs):
+            changed.email = "changed@example.invalid"
+            return original(*args, **kwargs)
+
+        changed.open_thread = switch
+        with patch("backend.codex_tasks.AppServer", side_effect=[logged_out, changed, ready]), \
+                patch("backend.codex_tasks.executable", return_value="fixture"):
+            response = self.connect().json()
+            self.assertFalse(response["signed_in"] or response["enabled"])
+            self.assertTrue(logged_out.closed)
+            self.assertEqual(self.connect().status_code, 409)
+            self.assertFalse(self.client.get("/api/ai-task-center").json()["codex"])
+            changed.closed = True
+            self.assertTrue(self.connect().json()["registered"])
+
+    def test_windows_cli_without_refreshed_path_and_native_path_priority(self):
+        cli = self.binary("Local/Programs/OpenAI/Codex/bin/codex.exe")
+        self.assertEqual(codex_client.executable(), cli)
+        self.which.return_value = self.binary("Tools/codex.exe")
+        self.assertEqual(codex_client.executable(), self.which.return_value)
+        self.kernel.GetPackagesByPackageFamily.assert_not_called()
+
+    def test_npm_resolves_native_components_only(self):
+        self.which.return_value = self.binary("My Tools/codex.cmd")
+        self.assertIsNone(codex_client.executable())
+        for machine, prefix, target in (
+            ("AMD64", "My Tools/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64", "x86_64-pc-windows-msvc/bin"),
+            ("ARM64", "Roaming/npm/node_modules/@openai/codex", "aarch64-pc-windows-msvc/codex"),
+        ):
+            with self.subTest(machine=machine), patch.object(codex_client.platform, "machine", return_value=machine):
+                cli = self.binary(f"{prefix}/vendor/{target}/codex.exe")
+                self.assertEqual(codex_client.executable(), cli)
 
 
 class CodexTests(unittest.TestCase):
@@ -1071,6 +1352,68 @@ class CodexTests(unittest.TestCase):
         self.post("modify", status=409, op="share", value=True, revision=saved["revision"])
         self.post("modify", op="delete")
         self.assertFalse(self.post("history")["items"])
+        self.assertEqual(self.server.turn, 1)
+
+    def _organizer_first_batch(self):
+        from tests.test_task_organizer import scenario
+        self.grant(case_materials=True)
+        self.organizer = scenario(self, "codex", mode="smart")
+        body = self.organizer.body
+        with patch("backend.task_organizer.PAGE_SIZE", 1):
+            review = self.client.post("/api/codex/tasks/organizer-review", headers=self.headers, json=body)
+            self.assertEqual(review.status_code, 200, review.text)
+            start = self.client.post("/api/codex/tasks/organizer-start", headers=self.headers,
+                                     json=dict(body, approved_for="Codex", review_id=review.json()["review_id"]))
+            self.assertEqual(start.status_code, 200, start.text)
+        self.key = start.json()["id"]
+        page = self.tool_result()["organizer"]
+        self.assertEqual(page["batches"], 3)
+        # Subsequent turns receive the next authorized page directly.
+        self.server.skip_read = True
+        return page
+
+    def _organizer_submit(self, page):
+        from tests.test_task_organizer import proposal
+        payload = dict(proposal(page["files"]), batch=page["batch"])
+        self.server.tool("stella_submit_task", task_id=self.key, result=json.dumps(payload))
+        return self.tool_result()
+
+    def test_organizer_continues_on_same_thread_only_after_new_batches(self):
+        page = self._organizer_first_batch()
+        thread = self.server.thread
+        threads = set(self.server.tools)
+        for target in (2, 3):
+            self.assertEqual(self._organizer_submit(page)["next_page"], target)
+            self.server.complete()
+            self.wait(lambda t: self.server.turn == target and t["running"])
+            self.assertEqual(self.server.thread, thread)
+            page = json.loads(self.server.params["input"][1]["text"])["organizer"]
+            self.assertEqual(page["batch"], target)
+            self.assertEqual(page["received"], list(range(1, target)))
+        self.assertEqual(self._organizer_submit(page)["state"], "done")
+        self.server.complete()
+        self.assertEqual(self.wait(lambda t: not t["running"])["state"], "done")
+        self.assertEqual(self.server.turn, 3)
+        self.assertEqual(set(self.server.tools), threads)
+        self.fixture.action.assert_not_called()
+
+    def test_organizer_duplicate_batch_cannot_keep_restarting_turns(self):
+        first = self._organizer_first_batch()
+        for turn in (1, 2):
+            self.wait(lambda t: self.server.turn == turn and t["running"])
+            self.assertEqual(self._organizer_submit(first)["state"], "reading")
+            self.server.complete()
+        self.assertEqual(self.wait(lambda t: not t["running"])["state"], "failed")
+        self.assertEqual(self.server.turn, 2)
+
+    def test_organizer_continuation_rechecks_preview_before_sending(self):
+        from backend import folder_organizer_store as store
+        self.assertEqual(self._organizer_submit(self._organizer_first_batch())["state"], "reading")
+        with self.organizer.db() as db:
+            draft = store.load(db, 1, self.organizer.body["draft_id"])
+        store.update(self.organizer.db, draft)
+        self.server.complete()
+        self.assertEqual(self.wait(lambda t: not t["running"])["state"], "failed")
         self.assertEqual(self.server.turn, 1)
 
     def test_delivery_saved_before_turn_end_and_no_duplicates_after_final_text(self):

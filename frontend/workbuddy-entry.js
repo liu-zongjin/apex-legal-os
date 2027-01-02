@@ -65,7 +65,7 @@
     popup.classList.remove('wb-above', 'wb-beside');
     if (anchor.id === 'knowledgePlus') {
       popup.classList.add('wb-beside');
-      const availableEnd = document.getElementById('pleadingsMode')?.getBoundingClientRect().left ?? innerWidth;
+      const availableEnd = anchor.nextElementSibling?.getBoundingClientRect().left ?? innerWidth;
       if (rect.right + popup.offsetWidth <= availableEnd - 8) {
         style.left = rect.right + 'px';
         style.top = rect.top + (rect.height - popup.getBoundingClientRect().height) / 2 + 'px';

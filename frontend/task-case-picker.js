@@ -256,7 +256,7 @@ window.StellaTaskCasePicker = function(host, {node,button,icon,api,localData,che
       view.append(heading,node('span',target.title),names,
         node('small','本次授权包括清单中的全部原件。文件名、正文和页图可能发往云端模型。'));
       const selected=new Set();
-      let caseOnly=false;
+      let caseOnly=caseOption && !fullAccess && target.onlySelected===true;
       const tools=node('div','','wb-grant-row wb-grant-option');
       const boundary=node('small');
       function describe() {
@@ -274,7 +274,7 @@ window.StellaTaskCasePicker = function(host, {node,button,icon,api,localData,che
           describe();
         },'wb-grant-switch');
         only.id='wb-case-only';
-        only.setAttribute('aria-pressed','false');
+        only.setAttribute('aria-pressed',String(caseOnly));
         only.setAttribute('aria-describedby','wb-grant-boundary');
         tools.append(only);
       }

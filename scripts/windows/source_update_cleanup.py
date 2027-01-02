@@ -29,7 +29,7 @@ SHORTCUT = re.compile(r'(?:shortcut-before-update-|stop-shortcut-before-update-)
 SWAP = re.compile(r'\.Stella-(?:stop-)?swap-[0-9a-f]{32}\.lnk\Z')
 KEY_TABLES = {'case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers',
               'case_manager_files', 'app_preferences', 'articles', 'knowledge_nodes', 'knowledge_issues',
-              'knowledge_claims', 'case_manager_judicial_messages'}
+              'knowledge_claims', 'case_manager_judicial_messages', 'phone_sms_receipts'}
 COUNT_TABLES = ('case_manager_cases', 'case_manager_parties', 'case_manager_case_numbers')
 
 

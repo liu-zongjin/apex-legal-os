@@ -133,6 +133,15 @@ class PhoneSyncMaterialTests(unittest.TestCase):
         self.assertTrue(material.is_local_hostname('a.local'))
         self.assertTrue(material.is_local_hostname('a' * 63 + '.local'))
 
+    def test_automatic_sms_card_size_preserves_the_complete_pin_and_token(self):
+        import cv2
+        import numpy as np
+        value = 'STELLA-SMS-1|wKgXCqurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur|'+'x'*43
+        payload = material.qr_data_uri(value).split(',',1)[1]
+        image = cv2.imdecode(np.frombuffer(base64.b64decode(payload),np.uint8),cv2.IMREAD_GRAYSCALE)
+        shown = cv2.resize(image,(196,196),interpolation=cv2.INTER_AREA)
+        self.assertEqual(cv2.QRCodeDetector().detectAndDecode(shown)[0],value)
+
     def test_qr_preserves_the_full_local_url_including_its_fragment(self):
         import cv2
         import numpy as np

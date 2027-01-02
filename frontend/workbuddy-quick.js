@@ -46,7 +46,7 @@
     lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 5v1',
     arrow: 'M6 18 18 6M7 6h11v11'
   };
-  Object.assign(icons, { research:icons.find_case, deadlines:icons.recent, brief:icons.today, digest:icons.notes });
+  Object.assign(icons, { organize_folder:icons.folder, research:icons.find_case, deadlines:icons.recent, brief:icons.today, digest:icons.notes });
   // These are composer templates, never direct desktop launch commands.
   const workflows = [
     ['timeline','案件时间轴','按日期梳理事件、当事人与出处','recent',
@@ -127,6 +127,10 @@
   }
   function handoffActions(source) {
     const items = [...source.filter(item => !item.workflow), ...workflows];
+    if (!items.some(a => a.id === 'organize_folder')) {
+      items.push({id:'organize_folder', group:'案件', title:'整理案件文件夹',
+        subtitle:'按阶段、来源或材料性质生成整理预览', scopes:['case_materials']});
+    }
     if (!items.some(a => a.id === 'filing')) {
       items.push({id:'filing', group:'案件', title:'一张网自动化立案',
         subtitle:'从文件夹或案件准备申请执行、民事一审材料', scopes:['case_materials']});
@@ -203,6 +207,11 @@
   }
   const arrange = document.getElementById('wb-arrange');
   const customize = document.getElementById('wb-customize');
+  const organize = document.getElementById('wb-organize-folder');
+  if (organize) {
+    organize.prepend(icon('organize_folder'));
+    organize.onclick = () => start('organize_folder', organize);
+  }
   let customization = null;
   function editModels(editing) {
     editingModels = editing;
@@ -529,6 +538,8 @@
     } else {
       visible = activeGroup === '全部' ? desktop : desktop.filter(item => item.group === activeGroup);
     }
+    // Keep the six user-customizable cards intact and show a direct entry on the default page.
+    if (organize) organize.hidden = !favorites || !!customization || visible.some(item => item.id === 'organize_folder');
     results.hidden = !query && !!visible.length;
     results.textContent = query ? visible.length ? '找到 ' + visible.length + ' 个操作' : '没有匹配的操作，试试「建案」或「待办」。'
       : visible.length ? '' : '当前分类暂无操作。';
@@ -583,7 +594,7 @@
       copyBtn.addEventListener('click', () => copy(item.id, copyBtn));
       card.append(launch);
       if (!customization) window.StellaWorkBuddy.workspacePins.addControl(card,item);
-      if (!['filing','pdf_split'].includes(item.id) && !direct(latest.agent)) card.append(copyBtn);
+      if (!['filing','pdf_split','organize_folder'].includes(item.id) && !direct(latest.agent)) card.append(copyBtn);
       grid.append(card);
     }
     if (customization) showPinEditor(desktop);

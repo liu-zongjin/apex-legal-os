@@ -180,7 +180,7 @@ def allow_laws(task, permissions):
 
 
 def actions(task, permissions):
-    if task["kind"] not in ("custom", "study", "research"):
+    if task.get("organizer_id") or task["kind"] not in ("custom", "study", "research"):
         return []
     available = ["preview_draft"]
     if task.get("materials"):

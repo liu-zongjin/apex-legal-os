@@ -30,7 +30,7 @@ BACKUPS = 'StellaSourceUpgradeBackups'
 PROTECTED = ('articles', 'case_manager_cases', 'case_manager_clients', 'case_manager_parties',
              'case_manager_case_numbers', 'case_manager_hearings', 'case_manager_todos',
              'case_manager_judicial_messages', 'case_manager_court_online_records', 'case_manager_files',
-             'knowledge_nodes', 'knowledge_issues', 'knowledge_claims')
+             'knowledge_nodes', 'knowledge_issues', 'knowledge_claims', 'phone_sms_receipts')
 DATA_PATHS = ('uploads', 'userdata', 'article_images', 'data', 'fada-wang',
               'local_ai_prefs.json', 'local_ai_secrets.py')
 BUSY = '原工作台仍在使用资料，暂时无法切换。请稍后重试。'

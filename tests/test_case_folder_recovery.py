@@ -15,6 +15,7 @@ from backend.case_automation import (bind_case_folder, ensure_case_automation_sc
                                      get_folder_binding, register_case_automation_routes,
                                      store_case_file)
 from backend.case_folder_recovery import consume_notice
+from backend.case_folder_migration import recover_mac_home
 from backend.case_files import _ensure_schema as ensure_file_index_schema
 from tests import test_case_automation as fixture_helpers
 
@@ -199,6 +200,128 @@ class CaseFolderRecoveryTests(unittest.TestCase):
 class NativeFolderTrackingTests(unittest.TestCase):
     setUp = CaseFolderRecoveryTests.setUp
     tearDown = CaseFolderRecoveryTests.tearDown
+
+    def _old_mac(self, case_id=1, path=None, *, birth=None, volume='old-volume'):
+        if path is not None:
+            with self.get_db() as conn:
+                conn.execute("INSERT INTO case_manager_cases VALUES(?,'匿名案件')", (case_id,))
+            bind_case_folder(self.get_db, case_id, str(path), path, path.stat())
+        with self.get_db() as conn:
+            data = json.loads(conn.execute("SELECT native_locator FROM case_manager_folder_bindings WHERE case_id=?",
+                                           (case_id,)).fetchone()[0])
+            data[1] = volume
+            if birth is not None:
+                data[3] = birth
+            conn.execute("UPDATE case_manager_folder_bindings SET device_id=device_id+1,inode=inode+900000,"
+                         "native_locator=?,status='replaced' WHERE case_id=?", (json.dumps(data), case_id))
+            return dict(conn.execute("SELECT * FROM case_manager_folder_bindings WHERE case_id=?", (case_id,)).fetchone())
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS bookmarks')
+    def test_migrated_home_restores_verified_originals_and_reissues_bookmarks(self):
+        archived = store_case_file(self.get_db, 1, 'court_document', '文件.pdf', b'original')
+        peer = self.parent / '另一案件'
+        peer.mkdir()
+        self._old_mac()
+        second = self._old_mac(2, peer)
+        other = self.parent / '不同来源'
+        other.mkdir()
+        self._old_mac(3, other, volume='unrelated')
+        with patch.object(Path, 'home', return_value=self.root), patch(
+                'backend.case_automation.find_candidates', side_effect=AssertionError('unexpected suggestions')):
+            result = get_folder_binding(self.get_db, 2, required=True)
+        self.assertEqual(result['real_path'], str(peer))
+        self.assertEqual(result['updated_at'], second['updated_at'])
+        self.assertIsNone(result['recovery'])
+        self.assertNotIn('native_locator', result)
+        self.assertEqual(list(peer.iterdir()), [])
+        self.assertEqual(Path(archived['absolute_path']).read_bytes(), b'original')
+        with self.get_db() as conn:
+            self.assertEqual(list(map(tuple, conn.execute(
+                'SELECT case_id,status FROM case_manager_folder_bindings ORDER BY case_id'))),
+                [(1,'active'),(2,'active'),(3,'replaced')])
+            self.assertEqual(conn.execute('SELECT count(*) FROM case_manager_folder_migrations').fetchone()[0], 2)
+        new = peer.rename(self.root / '移到别处')
+        self.assertEqual(get_folder_binding(self.get_db, 2, required=True)['real_path'], str(new))
+        with self.get_db() as conn:
+            self.assertEqual(conn.execute('SELECT case_id FROM case_manager_folder_migrations').fetchall()[0][0], 1)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS bookmarks')
+    def test_single_migrated_folder_needs_its_archive_and_rechecks_native_identity(self):
+        archived = store_case_file(self.get_db, 1, 'court_document', '通知.pdf', b'content')
+        file = Path(archived['absolute_path'])
+        before = self._old_mac()
+        with patch.object(Path, 'home', return_value=self.root):
+            file.write_bytes(b'changed')
+            self.assertFalse(get_folder_binding(self.get_db, 1)['available'])
+            file.write_bytes(b'content')
+            with patch('backend.case_folder_native.locate', return_value=self.parent):
+                self.assertFalse(get_folder_binding(self.get_db, 1)['available'])
+            with patch('backend.case_folder_native.matches', return_value=False):
+                self.assertFalse(get_folder_binding(self.get_db, 1)['available'])
+            result = get_folder_binding(self.get_db, 1, required=True)
+        self.assertEqual(result['inode'], self.old.stat().st_ino)
+        self.assertNotEqual(result['inode'], before['inode'])
+        self.assertEqual(result['device_id'], self.old.stat().st_dev)
+        self.assertEqual(result['real_path'], before['real_path'])
+        self.assertEqual(result['updated_at'], before['updated_at'])
+        self.assertTrue(get_folder_binding(self.get_db, 1)['available'])
+        bind_case_folder(self.get_db, 1, str(self.old), self.old, self.old.stat())
+        with self.get_db() as conn:
+            self.assertFalse(conn.execute('SELECT 1 FROM case_manager_folder_migrations').fetchone())
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS bookmarks')
+    def test_migration_declines_shared_root_wrong_birth_and_name_only_suggestions(self):
+        (self.parent / '示例案件其他名称').mkdir()
+        other = self.parent / '示例案件第二个名称'
+        other.mkdir()
+        self._old_mac()
+        self._old_mac(2, self.old)
+        self._old_mac(3, other, birth=1)
+        with patch.object(Path, 'home', return_value=self.root):
+            result = get_folder_binding(self.get_db, 1)
+            self.assertFalse(result['available'])
+            self.assertEqual(result['recovery']['candidates'], [])
+            self.assertFalse(get_folder_binding(self.get_db, 3)['available'])
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS bookmarks')
+    def test_migration_cannot_adopt_an_unrelated_volume_or_a_redirected_parent(self):
+        store_case_file(self.get_db, 1, 'court_document', '通知.pdf', b'content')
+        first = self._old_mac()
+        self.assertFalse(recover_mac_home(self.get_db, first))  # temporary directory is outside home
+        with patch.object(Path, 'home', return_value=self.root):
+            # A bad UUID alone does not establish that this Mac changed.
+            same = dict(first, device_id=self.old.stat().st_dev, inode=self.old.stat().st_ino)
+            with self.get_db() as conn:
+                conn.execute('UPDATE case_manager_folder_bindings SET device_id=?,inode=?',
+                             (same['device_id'], same['inode']))
+            self.assertFalse(get_folder_binding(self.get_db, 1)['available'])
+            with self.get_db() as conn:
+                conn.execute('UPDATE case_manager_folder_bindings SET device_id=?,inode=?',
+                             (first['device_id'], first['inode']))
+            target = self.parent.rename(self.root / '已改名')
+            self.parent.symlink_to(target, target_is_directory=True)
+            with patch('backend.case_folder_native.locate', return_value=self.old):
+                self.assertFalse(get_folder_binding(self.get_db, 1)['available'])
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS bookmarks')
+    def test_migration_rolls_back_group_if_another_binding_changed(self):
+        peer = self.parent / '另一案件'
+        peer.mkdir()
+        first = self._old_mac()
+        self._old_mac(2, peer)
+        from backend import case_folder_migration as migration
+        original = migration._archive_evidence
+        def rebind(conn, candidate):
+            if candidate.row['case_id'] == 2:
+                with self.get_db() as other:
+                    other.execute("UPDATE case_manager_folder_bindings SET native_locator=NULL WHERE case_id=2")
+            return original(conn, candidate)
+        with patch.object(Path, 'home', return_value=self.root), patch.object(
+                migration, '_archive_evidence', side_effect=rebind):
+            self.assertFalse(recover_mac_home(self.get_db, first))
+        with self.get_db() as conn:
+            self.assertEqual(dict(conn.execute('SELECT * FROM case_manager_folder_bindings WHERE case_id=1').fetchone()), first)
+            self.assertFalse(conn.execute('SELECT 1 FROM case_manager_folder_migrations').fetchone())
 
     def test_upgrade_move_then_rename_parent_without_marker_or_sibling_scan(self):
         with self.get_db() as conn:

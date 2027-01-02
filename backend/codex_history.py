@@ -40,9 +40,9 @@ def launch(key=""):
         raise HTTPException(409, "未能打开 Codex，请检查安装，或复制所选内容后手动粘贴。") from None
 
 
-def register(path):
+def register(path, hint=None):
     """Let the CLI edit its own config, never replace a different installation."""
-    cli = executable()
+    cli = executable(hint)
     _check(cli, "请先安装 Codex。", 409)
     args = ["-I", "-B", str(Path(__file__).resolve().with_name("codex_history_stdio.py")), str(path)]
     command = sys._base_executable
@@ -108,7 +108,7 @@ class Desktop:
             self.path.unlink(missing_ok=True)
         if op == "enable":
             self.verify(settings)
-            register(self.path)
+            register(self.path, settings.get("windows_cli"))
             if not self.current(settings):
                 self.cx.write(self.path, json.dumps({"connection":_digest(settings["token"]),
                              "port":settings["port"], "token":secrets.token_urlsafe(32)}).encode())

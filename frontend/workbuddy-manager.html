@@ -9,26 +9,34 @@
   <link rel="stylesheet" href="/static/color-theme.css?v=13">
   <link rel="stylesheet" href="/static/settings-return.css?v=3">
   <link rel="stylesheet" href="/static/workbuddy-entry.css?v=1ae5a31c86bdeea4">
-  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=ff799e0b54e3c5ce">
+  <link rel="stylesheet" href="/static/workbuddy-settings.css?v=3fc0126b7b3e781f">
   <link rel="stylesheet" href="/static/dot-grid-loader.css?v=2">
   <script defer src="/static/dot-grid-loader.js?v=3"></script>
-  <link rel="stylesheet" href="/static/ima-search.css?v=093ec31fc0d855b1">
+  <link rel="stylesheet" href="/static/ima-search.css?v=cb93e7df5104a908">
   <link rel="stylesheet" href="/static/ima-settings.css?v=b81ba5afc36e72de">
   <script src="/static/color-theme.js?v=10"></script>
   <script defer src="/static/settings-return.js?v=2"></script>
   <link rel="stylesheet" href="/static/apex-case-picker.css?v=35c1b1e219ca6958">
   <link rel="stylesheet" href="/static/apex-file-picker.css?v=20261217fp1">
-  <script defer src="/static/apex-file-picker.js?v=20261217fp1"></script>
-  <script defer src="/static/task-case-picker.js?v=6c6e080e6c2f425f"></script>
+  <script defer src="/static/apex-file-picker.js?v=9c077360dafce4d5"></script>
+  <script defer src="/static/task-case-picker.js?v=68e5f234b31f7718"></script>
   <script defer src="/static/apex-case-picker.js?v=1b140c2cd9e617cd"></script>
   <script defer src="/static/case-question-presets.js?v=e9eeeb45bf937725"></script>
-  <script defer src="/static/ai-task-center.js?v=d273b79babc6d772"></script>
-  <script defer src="/static/workbuddy-quick.js?v=747250603da656ec"></script>
+  <link rel="stylesheet" href="/static/case-organizer.css?v=34ca1e5b9d867248">
+  <link rel="stylesheet" href="/static/organizer-agents.css?v=8f2d9413889b36b2">
+  <script src="/static/case-file-scroll.js?v=0a5ac09bece21613"></script>
+  <script defer src="/static/organizer-agents.js?v=eb53f68679e904f2"></script>
+  <script defer src="/static/apex-date-picker.js?v=2026121301"></script>
+  <script defer src="/static/case-organizer-reader.js?v=b8100dc2381edd0c"></script>
+  <script defer src="/static/case-organizer.js?v=34f96ec9042396f3"></script>
+  <script defer src="/static/case-organizer-entry.js?v=ba4d241a726d12eb"></script>
+  <script defer src="/static/ai-task-center.js?v=d2048b62306fc592"></script>
+  <script defer src="/static/workbuddy-quick.js?v=97ca84d97aebf47f"></script>
   <script defer src="/static/app-source/ai-markdown.js?v=c0c5f1525f238d3c"></script>
   <script defer src="/static/app-source/ai-word-export.js?v=1069c94874db4189"></script>
   <script defer src="/static/filing-review.js?v=d93d8b66e7e70c98"></script>
   <script defer src="/static/task-workspace-pins.js?v=52209435d6bbe3e0"></script>
-  <script defer src="/static/task-workspace.js?v=4b5ff0a150b597a7"></script>
+  <script defer src="/static/task-workspace.js?v=683621fdcf942199"></script>
   <link rel="stylesheet" href="/static/task-progress.css?v=cd738ea81ae89c7a">
   <script defer src="/static/task-progress.js?v=f54f8eb905f7d38a"></script>
   <script defer src="/static/case-task-results.js?v=ec5898b4352836f4"></script>
@@ -38,11 +46,12 @@
   <script defer src="/static/pleading-composer.js?v=61b43f914074103e"></script>
   <script defer src="/static/harness-tasks.js?v=1fccee8de522f46f"></script>
   <script defer src="/static/task-model-settings.js?v=e61f11db84bd3446"></script>
-  <script defer src="/static/workbuddy-tasks.js?v=c5407ad21a0f123b"></script>
-  <script defer src="/static/ima-search.js?v=63c3b590cac59aac"></script>
-  <script defer src="/static/ima-settings.js?v=f157f52d7c08f557"></script>
+  <script defer src="/static/workbuddy-tasks.js?v=ae0aef46c1315b17"></script>
+  <script defer src="/static/ima-reader.js?v=bfa3163250f20aad"></script>
+  <script defer src="/static/ima-search.js?v=2b1948ef7596e00d"></script>
+  <script defer src="/static/ima-settings.js?v=2731d26d993a0808"></script>
   <script defer src="/static/workbuddy-guide.js?v=86130897956aceb3"></script>
-  <script defer src="/static/workbuddy-settings.js?v=2d8f739f3a5d3081"></script>
+  <script defer src="/static/workbuddy-settings.js?v=79f64bbdab89ad7c"></script>
   <link rel="stylesheet" href="/static/apex-reorder.css?v=d7a2fa910630102f">
   <script defer src="/static/apex-reorder.js?v=bdfdd42548991657"></script>
   <script defer src="/static/mobile-layout.js?v=2026122701" data-page="workbuddy-manager" data-sheet="centers"></script>
@@ -110,7 +119,7 @@
             <div><h2 id="cx-connect-title" tabindex="-1">连接 Codex</h2><p id="cx-status" role="status"></p></div>
           </div>
           <ol class="wb-steps" id="cx-steps">
-            <li><strong>在本机安装 Codex</strong><p>使用支持隔离会话的桌面应用或 <a href="https://developers.openai.com/codex/cli/" target="_blank" rel="noopener noreferrer">Codex CLI ↗</a>。Windows 请安装本机版本。</p></li>
+            <li><strong>在本机安装 Codex</strong><p>可使用桌面应用内置的命令行组件，或单独安装支持隔离会话的 <a href="https://developers.openai.com/codex/cli/" target="_blank" rel="noopener noreferrer">Codex CLI ↗</a>。Windows 请使用本机版。</p></li>
             <li><strong>登录并检查账号</strong><p>可沿用 Codex 已登录的账号。ChatGPT 按套餐计量，API Key 按用量计费。Stella 不保存登录凭据。</p></li>
             <li><strong>选择资料权限</strong><p>任务要求、所选材料和授权查询结果会交给 Codex 模型处理，可能发送至云端。只添加可分享的资料。写入前由你确认。</p></li>
           </ol>
@@ -342,6 +351,7 @@
           </div>
           <header class="workbuddy-access-head">
             <h2 id="wb-quick-title" tabindex="-1">快捷操作中心</h2>
+            <button type="button" class="wb-link" id="wb-organize-folder" hidden>整理案件文件夹</button>
             <div id="wb-category-slot" hidden></div>
             <button type="button" class="wb-link" id="wb-defaults" aria-pressed="false" aria-controls="wb-grid" hidden>默认模型</button>
             <button type="button" class="wb-link" id="wb-customize" aria-expanded="false" aria-controls="wb-grid wb-arrange" hidden>自定义常用</button>

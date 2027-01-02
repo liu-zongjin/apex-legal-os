@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import platform
 import queue
 import shutil
 import subprocess
@@ -16,25 +17,125 @@ class CodexError(Exception):
     """Display-safe message. RPC errors and stderr can contain private material."""
 
 
-def executable():
-    paths = []
+def _windows_packages():
+    """Ask Windows for this user's Store installs, including non-system drives."""
+    import ctypes as c
+
+    kernel = c.WinDLL("kernel32")
+    packages = kernel.GetPackagesByPackageFamily
+    location = kernel.GetPackagePathByFullName
+    size_ptr = c.POINTER(c.c_uint32)
+    packages.argtypes = [c.c_wchar_p, size_ptr, c.POINTER(c.c_wchar_p), size_ptr, c.c_wchar_p]
+    location.argtypes = [c.c_wchar_p, size_ptr, c.c_wchar_p]
+    insufficient_buffer = 122
+    for family in ("OpenAI.Codex_2p2nqsd0c76g0", "OpenAI.CodexBeta_2p2nqsd0c76g0"):
+        count, length = c.c_uint32(), c.c_uint32()
+        if packages(family, c.byref(count), None, c.byref(length), None) != insufficient_buffer:
+            continue
+        names = (c.c_wchar_p * count.value)()
+        buffer = c.create_unicode_buffer(length.value)
+        if packages(family, c.byref(count), names, c.byref(length), buffer):
+            continue
+        for name in names[:count.value]:
+            length = c.c_uint32()
+            if location(name, c.byref(length), None) != insufficient_buffer:
+                continue
+            path = c.create_unicode_buffer(length.value)
+            if not location(name, c.byref(length), path):
+                yield Path(path.value)
+
+
+def _windows_candidates(hint=None):
+    from . import codex_windows as windows
+
+    # Prefer a running, authenticated publisher's CLI even if PATH is stale.
+    seen = set()
+    for path in windows.running():
+        if path not in seen:
+            seen.add(path)
+            if windows.verified(path):
+                yield path
+    if isinstance(hint, str) and hint and windows.verified(Path(hint)):
+        yield Path(hint)
+
+    # Neither a Store launch alias nor the Electron GUI speaks app-server over stdio.
+    search = os.pathsep.join(p for p in os.get_exec_path() if p and Path(p).name.lower() != "windowsapps")
+    found = shutil.which("codex", path=search)
+    npm = []
+    if found:
+        path = Path(found)
+        if path.suffix.lower() == ".exe" and "windowsapps" not in (part.lower() for part in path.parts):
+            if os.path.isfile(path.parent / "resources/app.asar"):
+                yield from windows.bundled(path.parent)
+            else:
+                yield path
+        elif path.suffix.lower() == ".cmd":
+            npm.append(path.parent)
+    if os.getenv("APPDATA"):
+        npm.append(Path(os.environ["APPDATA"]) / "npm")
+    # Resolve the native component of codex.cmd without invoking a shell.
+    arm = platform.machine().lower() in ("arm64", "aarch64")
+    package = "codex-win32-arm64" if arm else "codex-win32-x64"
+    target = "aarch64-pc-windows-msvc" if arm else "x86_64-pc-windows-msvc"
+    for prefix in dict.fromkeys(npm):
+        scope = prefix / "node_modules/@openai"
+        cli = scope / "codex"
+        for root in (cli / "node_modules/@openai" / package, scope / package, cli):
+            for folder in ("bin", "codex"):
+                yield root / "vendor" / target / folder / "codex.exe"
+
+    # Stella's background process can predate the standalone installer's PATH update.
+    local = Path(os.environ["LOCALAPPDATA"]) if os.getenv("LOCALAPPDATA") else None
+    if local:
+        yield local / "Programs/OpenAI/Codex/bin/codex.exe"
+    home = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex")
+    yield home / "packages/standalone/current/bin/codex.exe"
+    yield home / "packages/standalone/current/codex.exe"
+    if local:
+        yield local / "OpenAI/Codex/bin/codex.exe"
+        yield from windows.bundled(local / "Programs/Codex")
+    if os.getenv("ProgramFiles"):
+        yield from windows.bundled(Path(os.environ["ProgramFiles"]) / "Codex")
+    for root in _windows_packages():
+        yield from windows.bundled(root / "app")
+    for path in windows.installed():
+        if path not in seen:
+            seen.add(path)
+            if windows.verified(path):
+                yield path
+
+
+def _candidates(hint=None):
+    if sys.platform == "win32":
+        yield from _windows_candidates(hint)
+        return
     if sys.platform == "darwin":
         for apps in (Path("/Applications"), Path.home() / "Applications"):
-            paths.extend([apps / "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-                          apps / "Codex.app/Contents/Resources/codex"])
+            yield apps / "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+            yield apps / "Codex.app/Contents/Resources/codex"
     found = shutil.which("codex")
     if found:
-        paths.append(Path(found))
-    if os.name == "nt":
-        # npm's cmd wrapper requires a shell. Resolve its official native binary instead.
-        if os.getenv("APPDATA"):
-            npm = Path(os.environ["APPDATA"]) / "npm"
-            paths.extend(npm.glob("node_modules/@openai/codex/node_modules/@openai/codex-win32-*/vendor/*/codex/codex.exe"))
-            paths.extend(npm.glob("node_modules/@openai/codex/vendor/*windows*/codex/codex.exe"))
-        paths = [p for p in paths if p.suffix.lower() == ".exe"]
-    else:
-        paths.extend(Path(p) / "codex" for p in ("/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local/bin")))
-    return next((str(p) for p in paths if p.is_absolute() and p.is_file() and os.access(p, os.X_OK)), None)
+        yield Path(found)
+    for folder in (Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path.home() / ".local/bin"):
+        yield folder / "codex"
+
+
+def _executables(hint=None):
+    seen = set()
+    for path in _candidates(hint):
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+                yield str(path)
+        except OSError:
+            # A protected package or an installation being updated can be inaccessible.
+            continue
+
+
+def executable(hint=None):
+    return next(_executables(hint), None)
 
 
 def _error(message):
@@ -51,9 +152,15 @@ def _error(message):
 
 
 class AppServer:
-    def __init__(self):
-        path = executable()
+    def __init__(self, hint=None):
+        paths = _executables(hint)
+        path = next(paths, None)
         if not path:
+            if sys.platform == "win32":
+                from . import codex_windows
+                if any(_windows_packages()) or any(codex_windows.running()):
+                    raise CodexError("已检测到桌面应用，但 Codex 连接组件不可用。请更新 Codex 后重试。")
+                raise CodexError("未找到可用的 Codex。请在这台电脑上打开并登录 Codex 桌面版，再点连接。")
             raise CodexError("没有找到 Codex，请安装或更新桌面应用或 Codex CLI。")
         self.work = tempfile.TemporaryDirectory(prefix="stella-codex-")
         self.lock = threading.Lock()
@@ -68,13 +175,21 @@ class AppServer:
                    "PATHEXT", "USERNAME", "CODEX_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
                    "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "XDG_CONFIG_HOME"}
         env = {k: v for k, v in os.environ.items() if k.upper() in allowed}
-        try:
-            self.process = subprocess.Popen([path, "app-server", "--stdio"], stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=self.work.name, env=env,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except OSError:
+        while path:
+            try:
+                self.process = subprocess.Popen([path, "app-server", "--stdio"], stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=self.work.name, env=env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                self.windows_cli = path if sys.platform == "win32" else None
+                break
+            except OSError:
+                # A protected package can be readable but not executable outside its app.
+                path = next(paths, None) if sys.platform == "win32" else None
+        else:
             self.work.cleanup()
-            raise CodexError("无法启动 Codex，请检查本机安装。") from None
+            if sys.platform == "win32":
+                raise CodexError("Windows 无法启动 Codex 的连接组件。请检查应用运行权限或更新 Codex 后再试。")
+            raise CodexError("无法启动 Codex，请检查本机安装。")
         threading.Thread(target=self._read, name="codex-stdio", daemon=True).start()
         try:
             self.call("initialize", {"clientInfo": {"name": "stella_local", "version": "1.0"},

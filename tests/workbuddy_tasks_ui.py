@@ -150,7 +150,7 @@ def test_ui(engine, fixture, origin, launcher):
         frame = page.frame_locator("iframe.workbuddy-frame")
         el = frame.locator
         journal = el("#wb-journal")
-        entries = journal.locator(":scope > .wb-saved-row > .wb-record-toggle")
+        entries = journal.locator(":scope > .wb-journal-item > .wb-saved-row > .wb-record-toggle")
         history = el('.wb-nav a[href="#workbuddy-activity-title"]')
         quick = el('.wb-nav a[href="#wb-quick-title"]')
         filters = el("#wb-history-filter")

@@ -66,7 +66,7 @@
           <div id="imas-options"></div>
           <div class="imas-row"><div><strong>语义检索</strong><p>用本机模型匹配库名和候选书名。</p></div>
             <button id="imas-semantic" class="settings-switch" role="switch" aria-checked="true" aria-label="默认使用语义检索"><span class="settings-switch-thumb"></span></button></div>
-          <div class="imas-row"><div><strong>复用检索结果</strong><p>仅在本机内存保留 15 分钟，减少重复请求。</p></div>
+          <div class="imas-row"><div><strong>复用检索结果</strong><p>仅在本机内存短时保留。检索结果 15 分钟，原文页 5 分钟，可随时清除。</p></div>
             <button id="imas-cache" class="settings-switch" role="switch" aria-checked="true" aria-label="复用检索结果"><span class="settings-switch-thumb"></span></button></div>
         </section>
         <div class="imas-actions imas-footer"><button id="imas-clear">清除检索缓存</button><button class="btn-primary" id="imas-save-prefs">保存偏好</button></div>
