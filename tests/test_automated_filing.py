@@ -596,6 +596,13 @@ class FilingCertificateRegressionTests(unittest.TestCase):
     def test_first_run_token_flow_finishes_with_no_synced_history(self):
         from unittest.mock import AsyncMock, patch
 
+        # The simulated court updates rows synchronously. Keep every read and
+        # yield to the event loop without charging network sleeps to the timeout.
+        real_sleep = asyncio.sleep
+
+        async def poll(delay):
+            await real_sleep(0 if delay == 0.3 else delay)
+
         samples = (
             ("北京市海淀区人民法院", "申请执行人执行异议之诉"),
             ("哈尔滨市南岗区人民法院", "买卖合同纠纷"),
@@ -708,6 +715,7 @@ class FilingCertificateRegressionTests(unittest.TestCase):
                         patch.object(filing, "_active_account_id", return_value="test-account"), \
                         patch.object(filing, "automated_filing_upload_file", new=AsyncMock(return_value="test-object")), \
                         patch.object(filing.httpx, "AsyncClient") as client, \
+                        patch.object(filing.asyncio, "sleep", new=poll), \
                         patch.object(filing.asyncio, "create_task", side_effect=capture_task):
                     client.return_value.__aenter__.return_value.post = AsyncMock()
                     asyncio.run(run())
@@ -717,6 +725,11 @@ class FilingCertificateRegressionTests(unittest.TestCase):
                 self.assertEqual(result["completed_count"], 7)
                 self.assertEqual(result["draft_id"], draft_id)
                 self.assertEqual(calls.count(("POST", f"{root}/layy")), 1)
+                self.assertEqual(calls.count(("GET", f"{root}/layy/ocr")), 1)
+                self.assertEqual(calls.count(("PATCH", f"{root}/layy/dsr")), 2)
+                self.assertNotIn(("POST", f"{root}/layy/dsr"), calls)
+                last_edit = max(i for i, item in enumerate(calls) if item == ("PATCH", f"{root}/layy/dsr"))
+                self.assertGreaterEqual(calls[last_edit + 1:].count(("GET", f"{root}/layy/layyxq/{draft_id}/0")), 4)
                 self.assertEqual(calls.count(("GET", "/yzw-zxfw-lafw/api/v1/ay/tree/batch")), 1)
 
     def test_unknown_create_result_does_not_repost_or_bind_another_blank(self):
